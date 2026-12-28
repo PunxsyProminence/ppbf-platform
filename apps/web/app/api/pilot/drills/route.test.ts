@@ -981,4 +981,27 @@ describe('GET says which drills a new assignment would refuse for a missing cue 
     expect(body.items.map((item: { drill_id: string; needs_cue?: true }) => [item.drill_id, item.needs_cue ?? false]))
       .toEqual([['d-ref-boxing', true], ['d-ref-cond', false]]);
   });
+
+  test.each<PilotRole>(['parent', 'volunteer', 'staff', 'platform_owner'])(
+    '%s cannot assign, so gets the items as listed with no needs_cue key',
+    async (role) => {
+      const listed = drill({ drill_id: 'd-bare', cues: [], reference_drill_id: 'ref-boxing' });
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+      mockListDrills.mockResolvedValueOnce([listed]);
+
+      const body = await (await GET(getRequest())).json();
+
+      expect(body.items).toStrictEqual([listed]);
+      expect(body.items[0]).not.toHaveProperty('needs_cue');
+    },
+  );
+
+  test.each<PilotRole>(['coach', 'admin', 'organization_admin'])('%s can assign, so is told needs_cue', async (role) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+    mockListDrills.mockResolvedValueOnce([drill({ drill_id: 'd-bare', cues: [] })]);
+
+    const body = await (await GET(getRequest())).json();
+
+    expect(body.items[0].needs_cue).toBe(true);
+  });
 });

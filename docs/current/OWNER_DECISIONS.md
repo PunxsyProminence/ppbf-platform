@@ -22,7 +22,22 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
-| OD-2026-12-24-001 | 2026-12-24 | A second gym in the app, built for wrestling: boys and girls, all levels, year round | PRIMARY |  | yes |
+| OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
+| OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
+| OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
+| OD-2026-12-27-003 | 2026-12-27 | The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training | PRIMARY |  |  |
+| OD-2026-12-27-002 | 2026-12-27 | POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video | PRIMARY |  |  |
+| OD-2026-12-27-001 | 2026-12-27 | NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries, not the new nutrition alerts | PRIMARY |  |  |
+| OD-2026-12-26-005 | 2026-12-26 | The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again" | REPORTED |  |  |
+| OD-2026-12-26-004 | 2026-12-26 | The drift from the algorithm: he asks for the cause and has it validated | REPORTED |  |  |
+| OD-2026-12-26-003 | 2026-12-26 | "#1 focus": the SHADOW algorithm, connected end to end, is the build priority | REPORTED |  |  |
+| OD-2026-12-26-002 | 2026-12-26 | 27C-F6: add a drill pick when the coach logs an attempt (answer "2") | REPORTED |  |  |
+| OD-2026-12-26-001 | 2026-12-26 | F-11 "how": staff confirm the name other families see for an athlete (answer "1") | REPORTED |  |  |
+| OD-2026-12-24-005 | 2026-12-24 | A second gym in the app, built for wrestling: boys and girls, all levels, year round | PRIMARY |  | yes |
+| OD-2026-12-24-004 | 2026-12-24 | CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket) | PRIMARY |  | yes |
+| OD-2026-12-24-003 | 2026-12-24 | Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity" | PRIMARY |  | yes |
+| OD-2026-12-24-002 | 2026-12-24 | "ok you guys are supposed to check on each other every 15 mins" | PRIMARY |  | yes |
+| OD-2026-12-24-001 | 2026-12-24 | API authorization audit questions: families see the paired child as first name and last initial (F-11), the wall of names is for members only (F-12), SHADOW tailors its answers by default (F-07) | PRIMARY |  | yes |
 | OD-2026-12-23-001 | 2026-12-23 | An AI call, not the owner's words: D2's v2 gap-outcome bar, NAP floor 0.96 and \|Kendall tau\| ceiling 0.9, for Rule 7 energy gap outcomes only | AI |  | yes |
 | OD-2026-12-20-011 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18 | APPLIED |  | yes |
 | OD-2026-12-20-010 | 2026-12-20 | An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored) | AI |  | yes |
@@ -437,7 +452,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-08-009 | 2026-10-08 | Second question round, part 2 (D13-D24): schedule, floor cards, purge, test logins, punch map, SHADOW model, sayings, API routes, engine unlocks, policy shelf, quotes, plate rules | RECONSTRUCTED | partly replaced by OD-2026-10-17-002 (D22) (2026-11-11) | yes |
 | OD-2026-10-08-008 | 2026-10-08 | Second question round, part 1 (D1-D12): drill versions, content import, stop rules, equipment, parent drill view, sparring wording, staging checks | RECONSTRUCTED | partly replaced by OD-2026-12-02-017 (D7: one universal injury stop rule, "Stop the drill for any injury."; every other stop decision stays the coach's call) (2026-12-02) | yes |
 | OD-2026-10-08-007 | 2026-10-08 | Read-back of the 15 inferred defaults: "Confirm all 15 (Recommended)" (row GO-RECS-CONFIRMED) | RECONSTRUCTED |  | yes |
-| OD-2026-10-08-006 | 2026-10-08 | Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym | RECONSTRUCTED |  | yes |
+| OD-2026-10-08-006 | 2026-10-08 | Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym | RECONSTRUCTED | partly replaced by OD-2026-12-24-005 (the overwatch note on A-Q22 that the build stays one-gym) (2026-12-28) | yes |
 | OD-2026-10-08-005 | 2026-10-08 | Teach, SHADOW and research questions A-Q10a/b/c, A-Q11 to A-Q14: Fighter 1 / Fighter 2, late angles, punch match window, passage text, the "20 passages" limit, closing a research requirement, "Allow public use" | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-004 | 2026-10-08 | Publications library is gym-wide ("Gym-wide (Recommended)", row Q-D); SUPERSEDES OD-2026-10-07-012 ruling 3 | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-003 | 2026-10-08 | Route survey Q1 to Q4 re-answered (R1-R4) and extended (PLAN-3): coach gym-wide reads kept with a recorded exception; platform owner off the gym routes; athlete rows hidden; family wording only; R1 SUPERSEDES OD-2026-10-07-011 Question 1 | RECONSTRUCTED |  | yes |
@@ -469,7 +484,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-06-021 | 2026-10-06 | Release 12: "staging OK" and "ran all 3"; production deployed from main `411333a2`; "bothe work" (Admin@ and ppbf@ Microsoft sign-in after the identity binding) | PRIMARY |  |  |
 | OD-2026-10-06-020 | 2026-10-06 | "how bout we clean house first", then "i want scratch polders gon": remove old worktree folders, scratch folders included | PRIMARY |  |  |
 | OD-2026-10-06-019 | 2026-10-06 | Route survey: Jason proposed "a mass of small model agenegts out under a fable" (multi-agent opt-in for the route list) | PRIMARY |  |  |
-| OD-2026-10-06-018 | 2026-10-06 | Route access checks cover one gym | PRIMARY |  |  |
+| OD-2026-10-06-018 | 2026-10-06 | Route access checks cover one gym | PRIMARY | partly replaced by OD-2026-12-24-005 (the gym-versus-gym checks are back in scope) (2026-12-28) |  |
 | OD-2026-10-06-017 | 2026-10-06 | "yes merge 1300 then stage": merge the CI time-limit PR, then stage Release 12 | PRIMARY |  |  |
 | OD-2026-10-06-016 | 2026-10-06 | CL-A19 recovery: who may reset a person's Microsoft link ("A: admin + platform + key (Recommended)"), and the reset signs out their devices ("Yes, sign out devices (Recommended)") | PRIMARY |  |  |
 | OD-2026-10-06-015 | 2026-10-06 | Release 11: "looks good lets deploy" and "staging OK"; production deployed from main `42b6025d` | PRIMARY |  |  |
@@ -817,9 +832,280 @@ and should not try to.
 
 ---
 
-## OD-2026-12-24-001 -- A second gym in the app, built for wrestling: boys and girls, all levels, year round
+## OD-2026-12-27-006 -- An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`
 
-**Provenance: PRIMARY.** Jason's typed messages on 2026-12-24 in a claude.ai chat session with Claude, read directly in that session. The UTC times were not captured.
+**Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC.
+
+**The call:** the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`.
+
+- **The set** (`SHADOW_LESSON_BAR_V2.md` section 8): the approved v1 lesson bar unchanged, plus `minimumTransferContexts` 1, `retentionWindowDays` 1, `minimumRetentionObservations` 1, `acceptedMatchStates` ['match'], `minimumNonoverlap` 0.96 and `maximumBaselineTrend` 0.2.
+
+- **Reviewer one, Claude:** an App Overwatch Opus reviewer, file `lesson-v2-ratify-claude.md`, first line "LESSON V2 RATIFY". It recomputed 14 of 240 qualifying candidates, with 0.96/0.2 the pre-registered pick. On the hold-out, the worst no-effect cell is 1782 of 40,000 = 4.455%, with a 95% upper bound of 4.66% (4.87% adjusted for 864 cells). Power at lags 5 and 8 is about 32%.
+- **Reviewer two, ChatGPT:** normal chat, not shown reviewer one.
+  - Round 1, "CHATGPT CONFLICT" (chat 6b3114d3-2cb0-83ea-9b4b-8a1b223615a6): the statistics pass, recomputed to the same figures, with the commit order pre-registration 1e21829b, then selection 3968f94a, then the hold-out and confirmation 3b3ad09f. No authorized source for transfer contexts = 1.
+  - Round 2, "CHATGPT LESSON V2 RATIFY" (chat 6b3115b1-1fdc-83e8-9636-ac483135127d), once given the source: the owner-approved P3 row ("A: Adopt as written (Rec.)", 2026-10-18; `learningPolicyApprovedV1.ts:8-16`, approved in `learningPolicyApprovedV1.ts` at `:35`, `:44` and `:54` as 1/2/3 contexts; the file's header says these payloads are in force only once ratified in the app), whose default is 2 contexts for "general". Since `minimumTransferContexts` counts "Distinct untrained task contexts" (`patterns/lessons.ts:84`), the value 1 means trained plus one untrained = 2.
+- **Provenance of each field:**
+  - `minimumTransferContexts` 1: P3-derived, a policy choice ratified by this call, not an explicit 2026-10-18 approval of the lesson field;
+  - `retentionWindowDays` and `minimumRetentionObservations`: from the v1 bar (`learningPolicyApprovedV1.ts:70`, `:73-76`);
+  - ['match']: the strictest categorical choice;
+  - 0.96/0.2: the pre-registered selection, confirmed once on the hold-out.
+
+**Scope:** behaviour lessons only, separate from OD-2026-12-23-001 (Rule 7 energy gap outcomes, 0.96/0.9).
+
+**Not ruled here:**
+
+- lifting any hold, or any production caller;
+- the in-app ratification by an organization admin.
+
+These wait for the evaluator item, which must build Bar v2 section 9 points 1-6, TIMING-3 [replaced by TIMING-4: OD-2026-12-27-005], calibration in the lesson path, a check of trained-context improvement before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
+
+**Owner's end-of-build review:** both reviewers named 0.98/0.6 as a fair alternative, which would need its own pre-registered run.
+
+Listed for the owner's end-of-build review.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-005 -- An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4
+
+**Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC, and its amendment to entry 5, #3005 comment 8122054011, 2026-12-27 13:59:15 UTC. TIMING-3 was agreed in round 3 and replaced in round 4 by TIMING-4.
+
+**The call (the rule):**
+
+- rule (a) is unchanged;
+- rule (b) is replaced by (b2): the median gym-local clock time, in seconds, of each phase lies within the other phase's clock-time range, inclusive; for an even count, the median is the mean of the two middle values;
+- the blockers are unchanged.
+
+**What carries over, as #3013 comment 8122053666 states it** (only rule (b) is replaced):
+
+- rule (a): all readings in both phases fall in the same half of the day, all before 12:00 or all at or after 12:00, by gym-local clock time.
+- the blockers:
+  - (a) or (b2) fails: `SERIES_TIMING_DIFFERS`;
+  - an unreadable `observedAt`, or a side with no reading: `SERIES_TIMING_UNDEFINED`.
+- Readings checked: the same `before` and `after` the phases use, after D25's exclusion (`patterns/lessons.ts` `oneSide`), #3013 comment 8121569981 point 5; TIMING-4 replaces only rule (b).
+
+**Why it changed:** a relay check (#3013 comment 8121786952) showed that containment passes an unchanged lesson only with probability b(b-1)/(n(n-1)), so 32% to 78% of honest lessons abstained.
+
+**Round 4:** "Both reviewers agree: Claude, and ChatGPT's "CHATGPT TIMING-4 AGREE" in round 4." (#3013 comment 8122053666). ChatGPT chat 6b311970-6708-83ea-bad0-90941eda6a68, first line "CHATGPT TIMING-4 AGREE". ChatGPT "withdraw[s] my approval of the original containment rule".
+
+**Measured (two independent runs of 200,000 trials):**
+
+- unchanged lessons that abstain under b2: 28.5% at 5/5 readings, 3.2% at 10/10, 0.4% at 15/15, 9.1% at 24/5, 0.8% at 24/10;
+- false passes at 15/15: start-of-class against end-of-class 0%, a partial shift about 0.07%, a half-overlapping shift about 13% (the accepted limit).
+
+**Limits of TIMING-4** (App Overwatch's fix order, #3005 comment 8122593115):
+
+- b2 can miss overlapping shifts: a half-overlapping shift passes about 13% of the time at 15/15 readings, and 9% to 13% at other counts (#3013 8122128241);
+- at the bar's minimum of 5 sessions a side, readings bunched within a session make 15% to 22% of unchanged lessons abstain. This is accepted as a stated limit, in the safe direction (#3013 8122128241, accepted in 8122290124);
+- classes that cross noon always abstain, under rule (a);
+- it is a timing-comparability safeguard, not proof of identical collection conditions. It is a PPBF implementation decision informed by WWC Standard 4, not a test WWC prescribes;
+- weekly cadence is not part of it, and stays with Bar v2 section 9 point 3;
+- the simulations are synthetic, not measured PPBF data.
+
+**History, TIMING-3 as agreed in round 3** (its rule (b) is replaced; the rest stands):
+
+- every reading counts, by its gym-local clock time from `observedAt`;
+- (a) all readings in both phases fall in the same half of the day: all before 12:00, or all at or after 12:00;
+- (b) every after-lesson reading lies within the baseline readings' clock-time range, both ends included;
+- either failing gives `SERIES_TIMING_DIFFERS`; an unreadable `observedAt`, or a side with no reading, gives `SERIES_TIMING_UNDEFINED`.
+
+- **Source:** the threshold report's W6 row, "same observers/timing", citing WWC 2022 p.108. WWC Procedures and Standards Handbook v5.0 (2022), p.108, Standard 4, as reviewer two quoted it: "In terms of timing, the major concern is whether the data collection takes place at a different time of day between conditions".
+- **Reviewers:**
+  - Claude (App Overwatch): first proposed a weekly-cadence rule, withdrew it on that source, and proposed TIMING-3;
+  - ChatGPT in normal chat, three rounds: TIMING OTHER (chat 6b3112e3-fb70-83e8-8ecc-0a06a9bcbe6d), TIMING-2 CHANGE (6b311364-e104-83ea-bdc4-a8ffbbf119c4), "CHATGPT TIMING-3 AGREE" (6b3113d4-e5cc-83ea-9989-7d6d633d5b89).
+- **Files:** App Overwatch's reviews folder, `item9-timing-claude.md` and `item9-timing-chatgpt.md`.
+
+**Limits the work item states, written for TIMING-3:**
+
+- containment shows consistency with the baseline's observed window, not equal timing distributions;
+- a wide baseline window can hide a shift inside it;
+- classes that cross noon always abstain;
+- this is a PPBF implementation decision informed by WWC Standard 4, not a test WWC prescribes;
+- weekly cadence is not part of it and stays with Bar v2 section 9 point 3.
+
+**Lane answer:** TIMING-4, #3013 comment 8122053666; TIMING-3, #3013 comment 8121569981. Listed for the owner's end-of-build review.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-004 -- "you can have it use public clips": the pose model's test run may use public video clips
+
+**Provenance: PRIMARY.** The owner in the App Overwatch chat. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. This lane did not receive or read the words directly.
+
+**The owner (2026-12-27 02:51:32 UTC):** *"you can have it use public clips"*
+
+**Context:** the pose test run, ALGO item 1.
+
+**Ruling:** the pose model's test run may use public video clips.
+
+**Not ruled here:** storing or showing those clips in the app.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-003 -- The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training
+
+**Provenance: PRIMARY.** The owner in the App Overwatch chat. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. This lane did not receive or read the words directly.
+
+**The owner (2026-12-26 19:23:22 UTC):** *"ok we are not just looking for problems and gaps in training we are also looking for efficient improvment in the athlete"*
+
+**Ruling:** the algorithm looks for efficient improvement in the athlete as well as for problems and gaps in training.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-002 -- POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video
+
+**Provenance: PRIMARY (option-card choices).** As the app reported it: the card was closed by a chat message before submit, and the app gave these as the choices made. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. The app's note is dated 2026-12-26 20:05:44 UTC, and its words were "a chat message closed these questions before their answers were submitted, nothing was refused" (App Overwatch's fix order, #3005 comment 8122593115). This lane did not receive or read the words directly.
+
+**The questions and the choices, as the item gives them** (the question text is the card's; the owner's choice is the option label after each question):
+
+```text
+{"POSE Q1 (official): ACTIVE_WORK.md:339 parks \"per-skill AI video scoring (punch detection, footwork, etc.)\". Does that line still stop the pose model's readings from reaching SHADOW from real Film Study video? A (recommended): allowed on real Film Study video once the model passes an accuracy test on real footage; it gives no score, a coach always reads first, and the rest stays parked. B: synthetic clips only, until the parked line is lifted as a whole. PLAIN: can the pose model look at real gym film once it has proved it's accurate, or only fake clips for now?":"A: Real film after test","POSE Q2 (official): may the model be run on film of athletes under 18? A (recommended): adults only at first, in the same order as training (OD-2026-10-03-019); no date of birth on file counts as under 18. B: anyone whose Film Study consent covers video. PLAIN: should the pose model read kids' film yet, or adults' first?":"B: Anyone consented"}
+```
+
+**Q2 went against the recommended option.**
+
+**Ruling:**
+
+- Q1: the pose model's readings may reach SHADOW from real Film Study video once the model passes an accuracy test on real footage. It gives no score, a coach always reads first, and the rest of `ACTIVE_WORK.md:339` stays parked.
+- Q2: the model may run on film of anyone whose Film Study consent covers video, under-18s included. This is not adults-first.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-001 -- NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries, not the new nutrition alerts
+
+**Provenance: PRIMARY (option-card answers).** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. The card was answered at 2026-12-27 01:38:38 UTC (App Overwatch's fix order, #3005 comment 8122593115). These close Questions 1 to 4 that OD-2026-12-19-001 records as still open. This lane did not receive or read the words directly.
+
+**The questions and the answers, as the item gives them** (the question text is the card's; the owner's answer is the option label after each "="):
+
+```text
+"NUTRI-2 Q1 (official). Asked Dec 19. A relayed note says you answered it in the SHADOW algorithm chat, but your words never reached the record, so main still lists it open (OWNER_DECISIONS:1022). When an adult's entered supplement dose is outside the Long Road dose: A (recommended) warn and alert (the entry saves, the athlete is warned, coaches are alerted, and a coach can set that athlete's own range with a reason); B refuse to save the number until a coach sets a range (the words still save). PLAIN: if a boxer types more creatine than the Long Road says, does the app save it and flag it, or block it?"="A: Warn and alert", "NUTRI-2 Q2 (official). Same status: answered by relay, never recorded. Sleep target for athletes aged 8 to 12: A (recommended) 9-12 hours (the sleep-medicine consensus, endorsed by the AAP); B 8-10 hours (the Long Road's single number). Ages 13-17 and adults stay at 8-10 hours either way. PLAIN: for the youngest boxers, should the app aim for 9-12 hours of sleep or 8-10?"="A: 9-12 hours", "NUTRI-2 Q3 (official). Same status: answered by relay, never recorded. For athletes under 18 (no date of birth counts as under 18), weight-cut plans and body-fat targets are: A (recommended) available only through an exception record signed by the coach and a named health professional, with every guardian's consent, stored and audited, using the strictest margins; B available as for adults, with age-tuned margins and the coach-set minors' limits, and no sign-offs; C off for under-18s. PLAIN: can a kid have a weight-cut plan in the app, and who has to sign off?"="B: Like adults", "NUTRI-2 Q4 (official). Same status: answered by relay, never recorded. Does a youth's linked parent see the youth's nutrition alerts? A (recommended) yes, only the nutrition, dose and body-mass alerts (calories or protein below target, weight coming off faster than planned, weight loss with no plan, a plan target below the minimum weight, a dose outside its range), never sleep or check-in alerts; B no, parents see the log entries only. PLAIN: when the app flags something about a kid's eating, supplements or weight, does the parent see that flag too?"="B: No, entries only".
+```
+
+**Q3 and Q4 went against the recommended option.**
+
+**Ruling:**
+
+- Q1: an adult's supplement dose outside the Long Road dose saves; the athlete is warned and coaches are alerted, and a coach may set that athlete's own range with a reason.
+- Q2: the sleep target for ages 8 to 12 is 9-12 hours. Ages 13-17 and adults stay at 8-10.
+- Q3: for under-18s, with no date of birth counting as under 18, weight-cut plans and body-fat targets are available as for adults, with age-tuned margins and the coach-set minors' limits, and no sign-offs.
+- Q4: a youth's linked parent sees the log entries only, not the nutrition alerts. Parents keep reading the log entries (OD-2026-12-16-005) and the body-mass flag (OD-2026-10-04-006); the answer adds no nutrition, dose or weight alerts for them. (#3005 comment 8108870461; added by App Overwatch's fix order, #3005 comment 8122886907.)
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-26-005 -- The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again"
+
+**Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26 14:24:36 UTC):** *"1approve 2 will be A and B done,....... put the layers in place to prevent this from happening again, the keep working"*
+
+The time is from App Overwatch's fix order, #3044 comment 8096286684.
+
+**The first question, App Overwatch's words, asked 14:10:07 UTC** (from App Overwatch's fix order, #3044 comment 8096286684): "Do you approve these three exceptions, the only cases where a new job may still be something other than algorithm work?" It listed exactly three:
+
+1. "A release already underway would ship something false or harmful, and the change can't just be left out of that release."
+2. "A serious safety, privacy or access defect is already live on the site."
+3. "A fix round on a change already being built."
+
+**The second question, App Overwatch's words** (from the Claude review, #3044 comment 8096267890, which read the transcript; this lane did not): "Which GPU test are you waiting to run?" Options: A "the pose model sending what it sees into SHADOW", B "SHADOW's own math", C "something else".
+
+**Ruling:**
+
+- "1approve" approves the three exceptions above to the algorithm-only rule.
+- Work he asks for himself was not in the question, and "1approve" does not cover it. The work item, and App Overwatch's standing instruction (#3005 comment 8095332514), list it as a fourth, "(J)". The fix order corrects the work item: it is his own standing authority.
+
+**App Overwatch's reading of the second answer, not his words:**
+
+- "2" puts both in scope before GPU testing: the pose model's output reaching SHADOW, and SHADOW's own math (the simulation).
+
+**What App Overwatch then set up for "put the layers in place", not an answer to either question and not his words** (the list is from the work item; that it answers neither question is from the Claude review, #3044 comment 8096267890):
+
+- The layers: one priority list, a dispatch gate, a drift check, findings tagged THIS-PR or PRE-EXISTING with PRE-EXISTING parked, and the priority in every 15-minute check.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-004 -- The drift from the algorithm: he asks for the cause and has it validated
+
+**Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26, between 14:00 and 14:10 UTC):** *"What caused that drift? Seems like everything we start to work on something new we end up drifting towards that even tho my russet says otherwise"*
+
+The whole message and the times here are from App Overwatch's fix order, #3044 comment 8096286684; the work item had only its opening words.
+
+**Jason (2026-12-26, between 14:00 and 14:10 UTC):** *"Validate the cause against and outside sourc3 and validated with chat gpt to do the same"*
+
+**App Overwatch's finding, not his words:** "The cause as validated: no priority source for the next item, and a self-feeding review loop (ChatGPT: both SUPPORTED, the first primary)." The validation itself was not read or checked by this lane.
+
+**Ruling:** the cause of the drift is to be validated against an outside source and with ChatGPT.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-003 -- "#1 focus": the SHADOW algorithm, connected end to end, is the build priority
+
+**Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26 14:00:41 UTC):** *"While we have definitely put a dent in things, we were supposed  to be focusing primarily  getting  the algorith connected end to end, I can not test it with a GPU until that is done, build what is need to get that done, #1 focus, finish what is being worked on now and everything that start now is there to support the algorithm, you seemed to have drifted towards the safety, legal and minors stuff"*
+
+The seconds are from App Overwatch's fix order, #3044 comment 8096286684.
+
+**Ruling:** as his words above. App Overwatch's standing instruction applying it is #3005 comment 8095332514.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-002 -- 27C-F6: add a drill pick when the coach logs an attempt (answer "2")
+
+**Provenance: REPORTED.** His answer to an App Overwatch question, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26 13:12:53 UTC), option-card answer:** *"2"*
+
+The question's text is not in the item. The time is from the Claude review, #3044 comment 8096267890, which read the transcript; this lane did not.
+
+**The option he picked, in App Overwatch's wording (not his words):** add a drill pick. The coach picks the drill when logging an attempt. App Overwatch states that this was against the "keep as is" recommendation and that the cost was stated in the option. Relay comment #3013 8093909812 (2026-12-26 13:14:16 UTC, read by this lane) names the option "Add a drill pick" and quotes it as "The coach picks the drill when logging an attempt. Pro: a separate count per drill."; the cost is not in that quotation.
+
+**Ruling:** the coach picks the drill when logging an attempt.
+
+**Work:** ATTEMPT-DRILL-1; its migration PR #3084 was open and not merged when this was written.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-001 -- F-11 "how": staff confirm the name other families see for an athlete (answer "1")
+
+**Provenance: REPORTED.** His answer to an App Overwatch AskUserQuestion card, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26 13:12:53 UTC), option-card answer:** *"1"*
+
+The question's text is not in the item. The time is from the Claude review, #3044 comment 8096267890, which read the transcript; this lane did not.
+
+**The option he picked, in App Overwatch's wording (not his words):** staff confirm it. Each athlete gets a "name other families see" field, prefilled with first name plus last initial, which staff confirm once. Until it is confirmed, families see "your partner" with no name. Relay comment #3005 8093904436 (2026-12-26 13:14:00 UTC, read by this lane) names the option "Staff confirm it" and gives the same terms.
+
+**Ruling:** as the option above. It says how OD-2026-12-24-001's F-11 (first name and last initial) is applied.
+
+**Work:** FAMILY-NAME-1, PRs #3010 and #3081, both open and not merged when this was written.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-24-005 -- A second gym in the app, built for wrestling: boys and girls, all levels, year round
+
+**Provenance: PRIMARY.** Jason's typed messages on 2026-12-24 in the claude.ai chat session that opened PR #3006, read directly in that session by the Claude that built it. That chat has no transcript file on the Overwatch PC, so the quotes cannot be checked from there. The UTC times were not captured.
 
 Jason: *"i want to start a 2nd wrestling gym in the App, same principles as the main, but build specifically for wrestling"*
 
@@ -835,7 +1121,92 @@ Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, 
 
 **What this changes:** OD-2026-10-06-018 (route access checks cover one gym) and the "build stays one-gym" reading in OD-2026-10-08-006 item 8 no longer hold for this work. The gym-versus-gym checks come back.
 
-**Not ruled here:** which club or organization the gym belongs to (asked, not answered); its name; when real members' records go in; who may belong to both gyms and how a person switches; whether girls and boys share a roster, practices or partners; which governing bodies' rules apply; anything in steps 2 and 3 beyond their order.
+**Not ruled here:** which club or organization the gym belongs to (asked, not answered); its name; when real members' records go in; who may belong to both gyms; whether girls and boys share a roster, practices or partners; which governing bodies' rules apply; anything in steps 2 and 3 beyond their order.
+
+**How a person in both gyms signs in** was asked in PR #3006 and is not ruled in this entry. App Overwatch applied OD-2026-10-01-007 item 2 (PR #3006, comment 8036853595): a separate login per gym, and no gym switch is built, unless Jason overrides it.
+
+**Status:** recorded 2026-12-24 by PR #3006.
+
+---
+
+## OD-2026-12-24-004 -- CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket)
+
+**Provenance: PRIMARY.** His two answers on two question cards in App Overwatch's session, read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (card questions at lines 63316 and 63725, his answers at lines 63350 and 63807; times UTC, US Eastern beside them).
+
+**Question "CI queue"** (asked 2026-12-24 21:52:21 UTC), App Overwatch, as written in part: "GitHub is running only about 3 jobs at a time for this account, not the usual 20. 37 runs are queued, mostly cloud-lane and Dependabot PR checks, and they sit ahead of the releases". Options as written: "Cancel PR runs (Recommended)", "Dependabot only", "Wait". He picked none of them and typed his own answer.
+
+**Jason (2026-12-24 22:15:29 UTC, 17:15 ET):** *"validate with outside source cause and fix"*
+
+**Question "GitHub cap"** (asked 22:24:01 UTC), App Overwatch, as written: "Cause confirmed from GitHub's limits page: the GitHub account is on Free, which runs at most 20 jobs at once, and we have been at exactly 20 since 17:15Z. I'm building a no-cost fix: draft PRs get light checks, and Dependabot's updates come as one PR. Should we also raise the cap itself?" Options as written: "Upgrade to Pro (Recommended)", "Ask GitHub Support", "Fix only" ("Official: change nothing on the account and rely on the light draft checks plus the single Dependabot PR. Plain: costs nothing; the queue should shrink a lot, but at busy times it can still back up.").
+
+**Jason (2026-12-25 00:29:22 UTC, 2026-12-24 19:29 ET), option-card answer:** *"Fix only"*
+
+**Ruling:** no paid upgrade and no support ticket. The CI queue is handled by the no-cost fix, which is PR #3039 (CI-CAPACITY-1: draft pull requests get light CI, full CI at ready for review; one grouped Dependabot PR for minor and patch updates). #3039 was open as a draft when this was written.
+
+**Earlier record on the same subject:** the "CI speed" card (2026-10-17, recorded further down this file) has him choosing to check the GitHub plan and, in its status line, answering "Upgraded" on 2026-10-18. The 2026-12-24 card says the account is on Free. Which is right for which account was not checked by this records pass.
+
+**Not ruled here:** any later upgrade; what to do with runs already queued, beyond fixing the cause.
+
+**Status:** recorded 2026-12-24 by PR.
+
+---
+
+## OD-2026-12-24-003 -- Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity"
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session and read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (lines 45763, 45904, 46140 and 61392; lines 45763, 45904 and 46140 were typed while a turn was running and are stored as queued human commands). His spelling is kept.
+
+**Jason (2026-12-24 10:43:39 UTC, 05:43 ET):** *"i a have a lot of usage to burn through withe the holiday 2x and a reset to use by tomorrow."*
+
+**Jason (2026-12-24 10:45:48 UTC, 05:45 ET):** *"ok we can run max lanes in the cloud"*
+
+**Jason (2026-12-24 10:47:50 UTC, 05:47 ET):** *"i have a lot of useage for the other two accounts to build in the cloaud"*
+
+**Jason (2026-12-24 20:24:49 UTC, 15:24 ET):** *"keep building and keep the cloude accounts operating at full capacity"*
+
+**Ruling:** keep building, and keep the cloud accounts working at full capacity. It goes with OD-2026-12-09-001 (the lane cap is as needed; about 400 lines per PR) and does not change it.
+
+**Applied (App Overwatch, not his words):** at 2026-12-24 20:25 UTC it lifted the 3-open-PR limit it had set for each cloud relay and gave both more work, saying once that every PR still needs both reviews, so more PRs would wait for review and more would touch the same files.
+
+**Not ruled here:** a number of lanes; any credit-billed feature; any change to the review a PR needs before it merges.
+
+**Status:** recorded 2026-12-24 by PR.
+
+---
+
+## OD-2026-12-24-002 -- "ok you guys are supposed to check on each other every 15 mins"
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session and read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (line 61333). His spelling is kept.
+
+**Jason (2026-12-24 20:23:33 UTC, 15:23 ET):** *"ok you guys are supposed to check on each other every 15 mins"*
+
+**Ruling, as App Overwatch applies it:** "you guys" is read as App Overwatch and the two cloud relays (the admin@ relay on issue #3005 and the second-account relay on issue #3013); they check each other about every 15 minutes. Which sessions he meant is App Overwatch's reading; the message does not name them.
+
+**Related:** OD-2026-09-30-007 records an earlier overnight request, "can you chek on the lanes every 15 mins". OD-2026-11-24-001 sets a 30-minute check for every AI.
+
+**Not ruled here:** a new interval for any session outside this reading; whether OD-2026-11-24-001's 30 minutes changes for other AIs.
+
+**Status:** recorded 2026-12-24 by PR.
+
+---
+
+## OD-2026-12-24-001 -- API authorization audit questions: families see the paired child as first name and last initial (F-11), the wall of names is for members only (F-12), SHADOW tailors its answers by default (F-07)
+
+**Provenance: PRIMARY.** His request and his three option-card answers in App Overwatch's session, read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (lines 59141, 59156 and 59177). The questions come from the API authorization and data-boundary audit (PR #2997). His spelling is kept.
+
+**Jason (2026-12-24 18:16:26 UTC, 13:16 ET),** typed after the three questions (F-11, F-12, F-07), pasted as a list: *"give options withs pros and con"*
+
+**The card (asked 18:16:54 UTC), answered 2026-12-24 18:30:33 UTC (13:30 ET), option-card answers:**
+
+1. "F-11: what should a family see of the other child in a mentor pairing?" Options as written: "B: First + last initial (Recommended)", "A: Full name (today)", "C: Initials only". Jason: *"B: First + last initial (Recommended)"*
+2. "F-12: who may see the signed-in wall of names (each child's initials, join year, still training)?" Options as written: "A: Members only (Recommended)" ("Athletes, parents, coaches and gym admin only; board refused. Matches the board seeing totals, not kids."), "B: Every signed-in role", "C: Board sees counts only". Jason: *"A: Members only (Recommended)"*
+3. "F-07: should SHADOW tailor its answers to a person by default?" Options as written: "C: Adults on, minors coach-on (Recommended)", "A: Off until gym admin", "B: On by default (today)". Jason: *"B: On by default (today)"*
+
+**Rulings:**
+1. F-11: a family (a parent or athlete) sees the other child in a mentorship pairing as first name plus last initial. PR #3010 applies it (open as a draft when this was written). #3007 (merged) had already stopped sending the other child's id and the coach's note.
+2. F-12: the signed-in wall of names is for members only: athletes, parents, coaches and the gym admin; the board is refused. No fix PR was found when this was written. This is the signed-in wall; the public wall and the gym TV stay as OD-2026-10-07-008 rules them.
+3. F-07: SHADOW tailors its answers to a person by default, as today. Ruled as intended; no fix. The recommended option (C) was not chosen.
+
+**Not ruled here:** how two children whose short names match are told apart; any other audit finding.
 
 **Status:** recorded 2026-12-24 by PR.
 
@@ -12061,6 +12432,8 @@ Overwatch listed 15 defaults in plain words: O1 both check-ins; O2 block; O3 rec
 
 ## OD-2026-10-08-006 -- Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym
 
+**Status, 2026-12-28:** partly replaced by OD-2026-12-24-005 (the overwatch note on A-Q22 that the build stays one-gym). The newer entry's own words: "i want to start a 2nd wrestling gym in the App"
+
 **Provenance: RECONSTRUCTED.** Quoted from `Documents\PPBF-overwatch\OWNER-QUESTIONS-LIVE.md` rows A-Q15 to A-Q22 and PLAN-4 (dated 2026-10-08), as copied by overwatch; the records lane did not re-read the transcript. A card answer is a button pick: the option's label is quoted as picked; where he typed, his typed words are quoted. Text labelled "overwatch reading" or "overwatch note" is not his words. New; edits no earlier entry. PLAN-4 extends A-Q20 and says so below.
 
 - **A-Q15.** Parent Hub tabs with no feed: hide / keep as roadmap / build now? Jason: *"Keep as roadmap"*
@@ -12672,6 +13045,8 @@ Jason did not choose A or B: line 4585, *"how bout we clean house first"*. Later
 ---
 
 ## OD-2026-10-06-018 -- Route access checks cover one gym: "right now we are just focusining on one gy"
+
+**Status, 2026-12-28:** partly replaced by OD-2026-12-24-005 (the gym-versus-gym checks are back in scope). The newer entry's own words: "i want to start a 2nd wrestling gym in the App"
 
 **Provenance: PRIMARY.** Jason's typed message in the "Overwatch lane" session (transcript `a7361afb-1461-4223-9da3-20e915b4d60d.jsonl`, line 4538, 2026-10-07T02:32:13.790Z). Read by script (records pass, 2026-10-06, third batch). New; edits no earlier entry.
 

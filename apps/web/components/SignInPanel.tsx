@@ -15,6 +15,7 @@ import {
 import { createMicrosoftSignInHandler } from '@/src/client/loginPageHelpers';
 import { DEFAULT_PIN_LENGTH } from '@/src/server/pilot/pinPolicy';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+import { changingSession } from '@/src/lib/sessionChanged';
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS, signOutsAnswered, type SignOutOutcome } from '@/src/lib/signOut';
 
 /**
@@ -402,13 +403,13 @@ export default function SignInPanel({
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/auth/password/login`, {
+      const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/password/login`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password: emailPassword }),
         signal: controller.signal,
-      });
+      }));
 
       if (response.status === 429) {
         setMagicLinkRateLimited(true);
@@ -499,7 +500,7 @@ export default function SignInPanel({
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
 
-      const response = await fetch(`${apiBase()}/api/pilot/auth/login`, {
+      const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/login`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -508,7 +509,7 @@ export default function SignInPanel({
           pin: pinCode,
         }),
         signal: controller.signal,
-      });
+      }));
 
       clearTimeout(timeout);
 

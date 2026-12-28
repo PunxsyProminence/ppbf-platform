@@ -8,8 +8,9 @@ import BackHome from '@/components/BackHome';
 // Program phases (module 129): which block each program is in, declared
 // by a human. Starting a new phase closes the current one -- the old
 // phase stays on the record with its dates, so past sessions keep the
-// context they actually happened in. Nothing here decides anything about
-// an athlete.
+// context they actually happened in. A phase that starts later shows as
+// upcoming, and the current one stays current until then. Nothing here
+// decides anything about an athlete.
 
 interface PhaseRow {
   phase_id: string;
@@ -19,6 +20,8 @@ interface PhaseRow {
   started_on: string;
   ended_on: string | null;
   notes: string;
+  // Worked out by the server from the dates, on the gym's day.
+  state: 'current' | 'upcoming' | 'closed';
 }
 
 // The gym's program list (pilot.programs): a phase names a program picked
@@ -41,6 +44,7 @@ export default function ProgramPhasesPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [endingPhase, setEndingPhase] = useState<string | null>(null);
   const [endDate, setEndDate] = useState('');
+  const [cancellingPhase, setCancellingPhase] = useState<string | null>(null);
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
@@ -146,6 +150,29 @@ export default function ProgramPhasesPage() {
     }
   };
 
+  const handleCancel = async (phaseId: string) => {
+    setBusy(true);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phase_id: phaseId, cancel: true }),
+      });
+      if (!response.ok) {
+        const err = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `Cancel failed (${response.status})`);
+      }
+      setCancellingPhase(null);
+      await reload();
+      setErrorMessage(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to cancel the phase.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
@@ -155,8 +182,8 @@ export default function ProgramPhasesPage() {
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Program Phases</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Which block each program is in, stated by a person — foundation, competition prep,
-              off season. Starting a new phase closes the current one and keeps it on the record,
-              so past work keeps the context it actually happened in. A phase decides nothing about
+              off season. A new phase replaces the current one on the day it starts and keeps it
+              on the record, so past work keeps the context it actually happened in. A phase decides nothing about
               any athlete.
             </p>
           </header>
@@ -242,8 +269,10 @@ export default function ProgramPhasesPage() {
               {items.map((phase) => (
                 <li key={phase.phase_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
                   <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                    {phase.ended_on === null ? (
+                    {phase.state === 'current' ? (
                       <span className="badge badge--cleared"><i aria-hidden="true">●</i>current</span>
+                    ) : phase.state === 'upcoming' ? (
+                      <span className="badge badge--filed"><i aria-hidden="true">○</i>upcoming</span>
                     ) : (
                       <span className="badge badge--filed"><i aria-hidden="true">▣</i>closed</span>
                     )}
@@ -259,6 +288,12 @@ export default function ProgramPhasesPage() {
                         End phase
                       </button>
                     )}
+                    {phase.state === 'upcoming' && cancellingPhase !== phase.phase_id && (
+                      <button type="button" className="btn btn--ghost" disabled={busy}
+                        onClick={() => setCancellingPhase(phase.phase_id)}>
+                        Cancel queued phase
+                      </button>
+                    )}
                   </div>
                   {phase.focus ? (
                     <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Focus: {phase.focus}</p>
@@ -266,6 +301,22 @@ export default function ProgramPhasesPage() {
                   {phase.notes ? (
                     <p className="t-body mt-[var(--s1)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>{phase.notes}</p>
                   ) : null}
+
+                  {cancellingPhase === phase.phase_id && (
+                    <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s2)]">
+                      <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                        Remove this phase before it starts? Any phase it was going to replace carries on.
+                      </p>
+                      <button type="button" className="btn" disabled={busy}
+                        onClick={() => void handleCancel(phase.phase_id)}>
+                        Remove queued phase
+                      </button>
+                      <button type="button" className="btn btn--ghost" disabled={busy}
+                        onClick={() => setCancellingPhase(null)}>
+                        Keep it
+                      </button>
+                    </div>
+                  )}
 
                   {endingPhase === phase.phase_id && (
                     <div className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s2)]">

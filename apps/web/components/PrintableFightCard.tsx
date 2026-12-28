@@ -30,7 +30,7 @@ import type { FightCardPayload } from './profileClient';
  */
 
 export interface PrintableFightCardProps {
-  readonly card: FightCardPayload;
+  readonly card: FightCardPayload & { readonly staffOwnCard?: boolean };
   readonly now?: Date;
 }
 
@@ -45,7 +45,7 @@ export default function PrintableFightCard({ card, now = new Date() }: Printable
         <PrintPlate initials={card.initials} name={card.displayName} />
         <div className="print-card-identity">
           {card.ringName ? <p className="print-card-ring">&ldquo;{card.ringName}&rdquo;</p> : null}
-          <p className="print-card-programme">{card.programLabel}</p>
+          {card.staffOwnCard ? null : <p className="print-card-programme">{card.programLabel}</p>}
           {/* Law 3 -- the words carry it. A photocopier throws the tint away
               and the corner still reads. Absent until a corner is chosen
               (Jason 2026-10-19, Q3 "A: Hide until chosen (Rec.)"). */}
@@ -54,8 +54,12 @@ export default function PrintableFightCard({ card, now = new Date() }: Printable
       </div>
 
       <dl className="print-facts">
-        <dt>In your corner</dt>
-        <dd>{card.coachName ?? 'No coach of record yet'}</dd>
+        {card.staffOwnCard ? null : (
+          <>
+            <dt>In your corner</dt>
+            <dd>{card.coachName ?? 'No coach of record yet'}</dd>
+          </>
+        )}
 
         <dt>At the gym</dt>
         <dd>{card.timeAtGym ?? 'Start date not recorded'}</dd>

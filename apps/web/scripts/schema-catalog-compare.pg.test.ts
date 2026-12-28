@@ -67,6 +67,60 @@ function tree(base: string, migrations: Array<[string, string]> = [['noop', 'sel
 const BASE = 'create table pilot.t (id uuid primary key, a int not null, b text, c text, unique (a));\n';
 const file = (stem: string) => `pilot_slice_postgres_${stem}_migration.sql`;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(what: string, ready: () => Promise<boolean>) {
+  for (let i = 0; i < 600; i += 1) {
+    if (await ready()) return;
+    await sleep(50);
+  }
+  throw new Error(`never seen: ${what}`);
+}
+
+/** The statements running now that start this way (and, if asked, wait on a lock). */
+const active = async (admin: Client, like: string, waiting = false) => (await admin.query(
+  "select pid from pg_stat_activity where state = 'active' and query like $1 and (not $2 or wait_event_type = 'Lock')", [like, waiting])).rows;
+
+/**
+ * Every database and role a run made that is still there, databases first. The server finishes a statement whose
+ * client has gone, so this first waits until none of a run's statements is still going.
+ */
+const left = async (admin: Client): Promise<Array<{ kind: string; n: string }>> => {
+  await waitFor('the server done with the run', async () => (await active(admin, '%goback%')).length === 0);
+  return (await admin.query("select 'database' as kind, datname as n from pg_database where datname like 'goback%' union all select 'role', rolname from pg_roles where rolname like 'goback%' order by 1")).rows;
+};
+
+async function withAdmin(fn: (admin: Client) => Promise<void>) {
+  const admin = new Client({ connectionString: adminUrl() });
+  await admin.connect();
+  try { await fn(admin); } finally {
+    // What a failed case left (the script still running, a database, a role), so it fails alone.
+    for (const s of started.splice(0)) { s.child.kill('SIGKILL'); await s.exited; }
+    for (const { kind, n: name } of (await left(admin))) await admin.query(`drop ${kind} if exists ${name}${kind === 'database' ? ' with (force)' : ''}`);
+    await admin.end();
+  }
+}
+
+type Started = { child: ChildProcessByStdio<null, null, Readable>; stderr: () => string; exited: Promise<number | null> };
+const started: Started[] = [];
+const slow = (seconds: number) => tree(BASE, [['slow', `select pg_sleep(${seconds});`]]);
+
+/** The script's exit code, or 'still running' when it has none after 40 seconds: a hang fails its own case. */
+const exitOf = (s: Started) => Promise.race([s.exited, new Promise<string>((r) => { setTimeout(r, 40_000, 'still running').unref(); })]);
+
+/** Starts the script on a tree with a slow migration, for a signal to stop. */
+const start = (nodeArgs: string[] = [], seconds = 30) => startNode([...nodeArgs, SCRIPT, '--pg', adminUrl(), '--older', tree(BASE), '--newer', slow(seconds)]);
+
+function startNode(args: string[]): Started {
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+  // 'close', not 'exit': by then all of stderr has been read.
+  const s = { child, stderr: () => stderr, exited: new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code))) };
+  started.push(s);
+  return s;
+}
+
 async function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -100,7 +154,7 @@ afterAll(async () => {
     serverProcess.once('exit', () => { clearTimeout(done); resolve(); });
     serverProcess.kill('SIGTERM');
   });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
 });
 
 describe('real releases, read from git', () => {
@@ -543,20 +597,218 @@ describe('refusals (exit 2), never a guess', () => {
     expect([r.code, r.out.refused]).toEqual([2, expect.stringContaining('is a link')]);
   });
 
-  test('a lost connection or a signal refuses (exit 2) and leaves no database or role behind', async () => {
+  test('a lost connection refuses (exit 2) and leaves no database or role behind', async () => {
     const lost = await compare(tree(BASE), tree(BASE, [['kill', 'select pg_terminate_backend(pg_backend_pid());']]));
     expect(lost.code).toBe(2);
-    const child = spawn(process.execPath, [SCRIPT, '--pg', adminUrl(), '--older', tree(BASE), '--newer', tree(BASE, [['slow', 'select pg_sleep(30);']])], { stdio: 'ignore' });
-    const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
-    const admin = new Client({ connectionString: adminUrl() });
-    await admin.connect();
-    const left = async () => (await admin.query("select datname as n from pg_database where datname like 'goback%' union all select rolname from pg_roles where rolname like 'goback%'")).rows;
-    for (let i = 0; i < 200 && (await left()).length === 0; i += 1) await new Promise((r) => setTimeout(r, 100));
-    expect((await left()).length).toBeGreaterThan(0);
-    child.kill('SIGTERM');
-    expect(await exited).toBe(2);
-    expect(await left()).toEqual([]);
-    await admin.end();
+    await withAdmin(async (admin) => expect(await left(admin)).toEqual([]));
+  });
+
+  // A signal refuses (exit 2) and leaves nothing, whatever the script was doing. Each case makes its moment happen;
+  // none waits for luck. Where a lock on the server can hold the script at the moment, one does.
+  test.each(['SIGTERM', 'SIGINT'] as const)('a signal after the database is made, while migrations run (%s): nothing left', async (signal) => {
+    await withAdmin(async (admin) => {
+      const s = start();
+      await waitFor('the slow migration', async () => (await active(admin, 'select pg_sleep(30)%')).length === 1);
+      expect((await left(admin)).map((x) => x.kind)).toEqual(['database', 'role']);
+      s.child.kill(signal);
+      expect(await s.exited).toBe(2);
+      expect(await left(admin)).toEqual([]);
+      expect(s.stderr()).toContain(`refused: stopped by ${signal}`);
+      expect(s.stderr()).not.toContain('could not drop');
+    });
+  });
+
+  test.each([
+    ['create database', 'pg_database'],
+    ['create role', 'pg_authid'],
+    // The first tree is done and its own clean-up is running; the second tree must not start.
+    ['drop database', 'pg_database'],
+    ['drop role', 'pg_authid'],
+  ])('a signal during %s (lock on %s): nothing left', async (statement, table) => {
+    await withAdmin(async (admin) => {
+      // Reading the catalog still works under this lock; making or dropping a row in it waits.
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      const lock = async () => { await locker.query('begin'); await locker.query(`lock table ${table} in share row exclusive mode`); };
+      const late = statement.startsWith('drop');
+      if (!late) await lock();
+      const s = start([], late ? 2 : 30);
+      try {
+        if (late) {
+          await waitFor('the migration', async () => (await active(admin, 'select pg_sleep(2)%')).length === 1);
+          await lock();
+        }
+        await waitFor(`${statement} waiting on the lock`, async () => (await active(admin, `${statement} %goback%`, true)).length === 1);
+        s.child.kill('SIGTERM');
+        // Time for the script's clean-up to reach the server and wait on the same lock, if it does not wait its turn.
+        await sleep(1000);
+        expect((await active(admin, `${statement} %goback%`, true)).length).toBeGreaterThan(0);
+        expect(s.child.exitCode).toBeNull();
+      } finally {
+        await locker.end(); // lets the lock go
+      }
+      expect(await s.exited).toBe(2);
+      expect(await left(admin)).toEqual([]);
+      expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+      expect(s.stderr()).not.toContain('could not drop');
+    });
+  });
+
+  test('a signal during a create database that does not come back: its session is ended, nothing left', async () => {
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      try {
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        const s = start();
+        await waitFor('create database waiting on the lock', async () => (await active(admin, 'create database goback%', true)).length === 1);
+        s.child.kill('SIGTERM');
+        // The lock is still held, so only the script can have ended it.
+        await waitFor('create database ended', async () => (await active(admin, 'create database goback%')).length === 0);
+        await locker.query('commit');
+        expect(await s.exited).toBe(2);
+        expect(await left(admin)).toEqual([]);
+        expect(s.stderr()).not.toContain('could not drop');
+      } finally {
+        await locker.end();
+      }
+    });
+  });
+
+  /** Lets a stopped server process go on, unless it has ended. */
+  const resume = (pid: number) => { try { if (pid) process.kill(pid, 'SIGCONT'); } catch { /* gone */ } };
+
+  // A stopped server process is what a session that does not end, or a query that is never answered, looks like.
+  test.each([
+    ['ends late', true],
+    ['does not end', false],
+  ])('a signal during a create database whose session %s when terminated: dropped only once it is gone', async (_, resumes) => {
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      let pid = 0;
+      try {
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        const s = start();
+        await waitFor('create database waiting on the lock', async () => { pid = (await active(admin, 'create database goback%', true))[0]?.pid ?? 0; return pid > 0; });
+        process.kill(pid, 'SIGSTOP');
+        s.child.kill('SIGTERM');
+        const terminating = async () => (await active(admin, 'select pg_terminate_backend%')).length;
+        await waitFor('the session being terminated', async () => (await terminating()) === 1);
+        await waitFor('the server giving up on it (false)', async () => (await terminating()) === 0);
+        expect((await active(admin, 'create database goback%')).length).toBe(1);
+        if (resumes) {
+          resume(pid);
+          await locker.query('commit');
+        }
+        expect(await exitOf(s)).toBe(2);
+        expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+        if (resumes) {
+          expect(await left(admin)).toEqual([]);
+          expect(s.stderr()).not.toContain('clean-up incomplete');
+        } else {
+          expect(s.stderr()).toMatch(/clean-up incomplete: the database and role goback_\w+ may be left: its session \(pid \d+\) did not end/);
+        }
+      } finally {
+        resume(pid);
+        await locker.end();
+      }
+    });
+  });
+
+  test.each([
+    ['waits too long', false, 'statement timeout'],
+    ['is never answered', true, 'Query read timeout'],
+  ])('a signal whose own drop %s: exit 2 all the same, and it says what may be left', async (_, stopped, reason) => {
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      let pid = 0;
+      try {
+        const s = start();
+        await waitFor('the slow migration', async () => (await active(admin, 'select pg_sleep(30)%')).length === 1);
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        s.child.kill('SIGTERM');
+        await waitFor('the drop waiting on the lock', async () => { pid = (await active(admin, 'drop database %goback%', true))[0]?.pid ?? 0; return pid > 0; });
+        if (stopped) process.kill(pid, 'SIGSTOP');
+        expect(await exitOf(s)).toBe(2);
+        expect(s.stderr()).toMatch(new RegExp(`clean-up incomplete: the database and role goback_\\w+ may be left: .*${reason}`));
+        expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+      } finally {
+        if (stopped) resume(pid);
+        await locker.end();
+      }
+    });
+  });
+
+  test('a signal, and a second one, while two trees are applied at once: nothing left of either', async () => {
+    // The script itself applies one at a time; applyTree is exported, so a caller could do this.
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      const s = startNode(['--input-type=module', '-e', `import { applyTree } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+await Promise.allSettled(${JSON.stringify([slow(30), slow(3)])}.map((dir) => applyTree(${JSON.stringify(adminUrl())}, dir)));`]);
+      try {
+        await waitFor('both migrations', async () => (await active(admin, 'select pg_sleep(%')).length === 2);
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        s.child.kill('SIGINT');
+        await sleep(100);
+        s.child.kill('SIGTERM');
+        await waitFor('the first tree being dropped', async () => (await active(admin, 'drop database %goback%', true)).length === 1);
+        // The second tree ends by itself while the first one's drop still waits.
+        await waitFor('the second migration done', async () => (await active(admin, 'select pg_sleep(3)%')).length === 0);
+        await sleep(500);
+        // One clean-up at work, not one for each signal.
+        expect((await active(admin, 'drop database %goback%', true)).length).toBe(1);
+      } finally {
+        await locker.end();
+      }
+      expect(await s.exited).toBe(2);
+      expect(await left(admin)).toEqual([]);
+      expect(s.stderr()).toContain('refused: stopped by SIGINT');
+      expect(s.stderr()).not.toContain('could not drop');
+    });
+  });
+
+  // No lock can stop the script between two of its own statements, so these two load a file into it that signals it
+  // there and then orders its two connections the worst way: the clean-up's drops first, the script's next create
+  // before the exit. Each wait ends after a second when the other side (rightly) never comes.
+  test.each(['before the role is made', 'between the role and the database'])('a signal %s: nothing left', async (moment) => {
+    const preload = path.join(tmp, `signal-${moment.replace(/ /g, '-')}.cjs`);
+    fs.writeFileSync(preload, `const { Client } = require(${JSON.stringify(require.resolve('pg'))});
+const { connect, query } = Client.prototype;
+const before = ${JSON.stringify(moment.startsWith('before'))};
+const done = new Set();
+let own; // applyTree's admin connection: the first one made
+const until = async (what) => { for (let i = 0; i < 100 && !done.has(what); i += 1) await new Promise((r) => setTimeout(r, 10)); };
+const signal = () => { console.error('signalled here'); process.kill(process.pid, 'SIGTERM'); };
+Client.prototype.connect = async function (...args) {
+  const first = !own;
+  if (first) own = this;
+  await connect.apply(this, args);
+  if (first && before) { signal(); await until('clean-up drop role'); }
+};
+Client.prototype.query = async function (...args) {
+  const what = /^(create|drop) (role|database)/.exec(args[0])?.[0];
+  if (this !== own && what === 'drop role' && !before) await until('own create database');
+  try { return await query.apply(this, args); } finally {
+    done.add((this === own ? 'own ' : 'clean-up ') + what);
+    if (this === own && what === 'create role' && !before) { signal(); await until('clean-up drop database'); }
+    if (this !== own && what === 'drop role' && before) await until('own create role');
+  }
+};`);
+    await withAdmin(async (admin) => {
+      const s = start(['--require', preload]);
+      expect(await s.exited).toBe(2);
+      expect(s.stderr()).toContain('signalled here');
+      expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+      expect(await left(admin)).toEqual([]);
+      expect(s.stderr()).not.toContain('could not drop');
+    });
   });
 
   test('a Postgres that cannot be reached refuses (exit 2), never "no stop": the compare and the check', async () => {

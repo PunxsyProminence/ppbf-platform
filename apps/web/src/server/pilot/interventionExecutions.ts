@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
+import type { PoolClient } from 'pg';
+
 import { query, queryOne, withTransaction } from './db';
-import { ConflictError } from './errors';
-import { getProtocol } from './interventionProtocols';
+import { ConflictError, ValidationError } from './errors';
+import { getProtocol, getProtocolAthlete } from './interventionProtocols';
 import { recordChanged } from './interventionRecordChanged';
+import { ATTEMPT_CONTEXT_TYPES } from './trainingAttempts';
 
 export { RECORD_CHANGED_CODE, RECORD_CHANGED_MESSAGE, recordChanged } from './interventionRecordChanged';
 
@@ -50,6 +53,69 @@ export function trainedContextError(value: unknown): string | null {
   return null;
 }
 
+/** What an execution was trained in, in the key the behaviour reports carry (`context:<word>`): the
+ * lesson engine compares the two as text. The reports' nine setting words and nothing else (App
+ * Overwatch, comment 8071569751 on #3013: no drill or block from a screen). Read from the attempts'
+ * own list, because only staff behaviour routes may import the behaviour writer;
+ * interventionTrainedSetting.test.ts holds the two lists equal. */
+const TRAINED_SETTING_KEYS: readonly string[] = ATTEMPT_CONTEXT_TYPES.map((word) => `context:${word}`);
+
+/** Returns the reason a trained-setting key is refused, or null. Unanswered (absent or null) is legal. */
+export function trainedSettingError(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || !TRAINED_SETTING_KEYS.includes(value)) {
+    return `trained_task_context_key must be one of: ${TRAINED_SETTING_KEYS.join(', ')}.`;
+  }
+  return null;
+}
+
+// THE SESSION IS HELD FIRST (SWEEP-RACE-1). A write to an execution logged in a live session is that
+// session's activity, so it takes the session's row, for share and until it commits, before anything
+// else. The idle sweep (sessionScriptRuns.ts closeIdleSessionRuns) then either sees the write or
+// closes the session first. LOCK ORDER: the session, then the execution. Nothing before the commit
+// may call a reader that sweeps: a sweep waits for this row on its own connection.
+const SESSION_ENDED = 'That session run has ended.';
+
+/** Holds the session a new execution is started in, and refuses one that has ended (Overwatch
+ * 8093955153, Q2 A). A session that is not there is left to the insert's own foreign key. */
+async function holdLiveSession(client: PoolClient, organizationId: string, runId: string): Promise<void> {
+  // READ COMMITTED, set and not assumed: a start that waited reads the session as it now stands.
+  await client.query('set transaction isolation level read committed');
+  const run = await client.query<{ run_state: string | null }>(
+    'select run_state from pilot.session_script_runs where organization_id = $1 and run_id = $2 for share',
+    [organizationId, runId],
+  );
+  if (run.rows[0] && run.rows[0].run_state !== 'in_progress') throw new ValidationError(SESSION_ENDED);
+}
+
+/** Holds the session a record already belongs to, if any (a record never changes session). Ended or
+ * not, it is never refused: finishing and correcting what was recorded stay open after class. */
+async function holdSessionOf(client: PoolClient, organizationId: string, executionId: string): Promise<void> {
+  // READ COMMITTED, set and not assumed: a write that waited for a close still saves.
+  await client.query('set transaction isolation level read committed');
+  await client.query(
+    `select run_id from pilot.session_script_runs
+     where organization_id = $1
+       and run_id = (select session_run_id from pilot.intervention_executions
+                     where organization_id = $1 and execution_id = $2)
+     for share`,
+    [organizationId, executionId],
+  );
+}
+
+/** Runs a write, answering the table's own "the end is not before the start" check with its reason. */
+async function explainingInterval<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    const { code, constraint } = error as { code?: string; constraint?: string };
+    if (code === '23514' && constraint === 'pilot_intervention_executions_interval_check') {
+      throw new ValidationError('The start time must not be after the recorded end.');
+    }
+    throw error;
+  }
+}
+
 export interface InterventionExecutionRow {
   organization_id: string;
   execution_id: string;
@@ -90,6 +156,11 @@ export interface InterventionExecutionRow {
    * kept tap landed matches by this, never by athlete, protocol and run (W4 item 7). Null too on a
    * database without the request-key migration, where every read works as before. */
   request_key: string | null;
+  /** The account that made the lineage's first record: whose log the request key wrote. A correction
+   * is recorded by its corrector, so recorded_by_account_id cannot say. */
+  started_by_account_id: string;
+  /** The setting it was trained in (TRAINED_SETTING_KEYS), or null: unanswered. */
+  trained_task_context_key: string | null;
 }
 
 const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
@@ -102,9 +173,14 @@ const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
   e.deviations, e.deviation_reason, e.stop_change_reason, e.notes,
   e.correction_reason, e.created_at, e.xmin::text as row_version,
   (select to_jsonb(f) ->> 'request_key' from pilot.intervention_executions f
-    where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as request_key`;
+    where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as request_key,
+  (select f.recorded_by_account_id from pilot.intervention_executions f
+    where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as started_by_account_id,
+  to_jsonb(e) ->> 'trained_task_context_key' as trained_task_context_key`;
 // (Read through to_jsonb, not as a column, so a database without the request-key migration answers
-// null instead of failing every read: a start without a key works there, as it always did.)
+// null instead of failing every read: a start without a key works there, as it always did. The trained
+// setting's column, from the learning-loop migration, is read the same way, and the writes below name
+// it only when there is a value to store or to clear.)
 
 const FROM = `from pilot.intervention_executions e
   left join pilot.athletes a
@@ -130,6 +206,8 @@ export interface ExecutionFactsInput {
   deviationReason?: string;
   notes?: string;
   actualStart?: string;
+  /** Left out keeps what is recorded; null clears it. */
+  trainedTaskContextKey?: string | null;
 }
 
 // ONE TAP, ONE EXECUTION (finding F-135). A request key is a random id the
@@ -147,10 +225,20 @@ const REQUEST_KEY_INDEX = 'pilot_intervention_executions_one_per_request_key';
  * written by this request. */
 export type StartedExecution = InterventionExecutionRow & { replayed?: true };
 
+function requestKeyReused(): ConflictError {
+  return new ConflictError(
+    'This request was already used to log a different intervention.',
+    'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED',
+  );
+}
+
 /** The execution this request key started in this organization, as a replay;
  * null when the key names none. A key is one start's: sent again for another
  * athlete, protocol, decision or session it is refused, never answered with
- * the other execution and never used for a second one. The execution is
+ * the other execution and never used for a second one. So is one sent again
+ * with another trained setting or another typed start, while the record is as
+ * its start wrote it: once it has been written to, either may be a later
+ * answer. A measured start is not compared; the first send's stands. The execution is
  * answered as it stands now: the current record of its lineage when it has
  * been corrected since (a correction does not carry the key), whatever has
  * happened to its protocol. */
@@ -161,36 +249,55 @@ async function repeatOfStartedRequest(
     protocolId: string;
     decisionId?: string | null;
     sessionRunId?: string | null;
+    trainedTaskContextKey?: string | null;
+    actualStart?: string | null;
+    startIsMeasured?: boolean;
+    maySeeAthlete?: (athleteId: string) => Promise<boolean>;
   },
   requestKey: string,
-): Promise<StartedExecution | null> {
+): Promise<StartedExecution | 'hidden' | null> {
+  // Whose record the key names, and nothing else, before anything about it is read or said.
+  const owner = await queryOne<{ athlete_id: string }>(
+    'select athlete_id from pilot.intervention_executions where organization_id = $1 and request_key = $2',
+    [input.organizationId, requestKey],
+  );
+  if (!owner) return null;
+  if (owner.athlete_id !== input.athleteId) {
+    if (!(await input.maySeeAthlete?.(owner.athlete_id))) return 'hidden';
+    throw requestKeyReused();
+  }
   const first = await queryOne<{
     execution_id: string;
     lineage_id: string;
-    athlete_id: string;
     protocol_id: string;
     session_run_id: string | null;
     same_decision: boolean;
+    same_setting: boolean;
+    same_start: boolean;
   }>(
     // The decision is compared as a uuid, so a link sent in another spelling
     // of the same id is the same link.
-    `select execution_id, lineage_id, athlete_id, protocol_id, session_run_id,
-            decision_id is not distinct from $3::uuid as same_decision
-     from pilot.intervention_executions
+    `select execution_id, lineage_id, protocol_id, session_run_id,
+            decision_id is not distinct from $3::uuid as same_decision,
+            (updated_at <> created_at
+              or to_jsonb(e) ->> 'trained_task_context_key' is not distinct from $4::text) as same_setting,
+            ($6::boolean or updated_at <> created_at or actual_start is not distinct from $5::timestamptz) as same_start
+     from pilot.intervention_executions e
      where organization_id = $1 and request_key = $2`,
-    [input.organizationId, requestKey, input.decisionId ?? null],
+    [
+      input.organizationId, requestKey, input.decisionId ?? null, input.trainedTaskContextKey ?? null,
+      input.actualStart ?? null, input.startIsMeasured ?? false,
+    ],
   );
   if (!first) return null;
   if (
-    first.athlete_id !== input.athleteId
-    || first.protocol_id !== input.protocolId
+    first.protocol_id !== input.protocolId
     || !first.same_decision
+    || !first.same_setting
+    || !first.same_start
     || first.session_run_id !== (input.sessionRunId ?? null)
   ) {
-    throw new ConflictError(
-      'This request was already used to log a different intervention.',
-      'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED',
-    );
+    throw requestKeyReused();
   }
   const current = await queryOne<{ execution_id: string }>(
     `select execution_id from pilot.intervention_executions
@@ -218,14 +325,21 @@ export async function startExecution(input: {
   sessionRunId?: string | null;
   plannedStart?: string | null;
   actualStart?: string | null;
+  /** The start was worked out from the time since a tap, not typed: refused if that puts it before
+   * the live session it is logged in began. */
+  startIsMeasured?: boolean;
+  trainedTaskContextKey?: string | null;
   recordedByAccountId: string;
   /** The request's key, when it sent one. See ONE TAP, ONE EXECUTION. */
   requestKey?: string | null;
+  /** Whether the caller may see another athlete's records. A key that names one they may not see (or
+   * with this left out, any other athlete's) is a hidden not-found, like every record out of reach. */
+  maySeeAthlete?: (athleteId: string) => Promise<boolean>;
 }): Promise<StartedExecution | null> {
   const requestKey = input.requestKey ?? null;
   if (requestKey !== null) {
     const repeat = await repeatOfStartedRequest(input, requestKey);
-    if (repeat) return repeat;
+    if (repeat) return repeat === 'hidden' ? null : repeat;
   }
 
   const athlete = await queryOne<{ athlete_id: string }>(
@@ -235,10 +349,12 @@ export async function startExecution(input: {
   );
   if (!athlete) return null;
 
+  // A protocol designed for one athlete never silently applies to another, and nothing more of it is
+  // read for one it is not for.
+  const designedFor = await getProtocolAthlete(input.organizationId, input.protocolId);
+  if (!designedFor || (designedFor.athlete_id && designedFor.athlete_id !== input.athleteId)) return null;
   const protocol = await getProtocol(input.organizationId, input.protocolId);
   if (!protocol) return null;
-  // A protocol designed for one athlete never silently applies to another.
-  if (protocol.athlete_id && protocol.athlete_id !== input.athleteId) return null;
   // Revised or retired since the coach's list was loaded: told so, with the
   // sentence every other out-of-date save gets, instead of "Not found". Asked
   // only AFTER the two checks above, so it is said only of a protocol this
@@ -255,45 +371,72 @@ export async function startExecution(input: {
     if (!decision) return null;
   }
 
+  if (input.startIsMeasured && input.actualStart && input.sessionRunId) {
+    // Whole milliseconds, as the start holds: a session that began within the same one is not after it.
+    const run = await queryOne<{ began_after: boolean }>(
+      `select date_trunc('milliseconds', started_at) > $3::timestamptz as began_after
+       from pilot.session_script_runs where organization_id = $1 and run_id = $2`,
+      [input.organizationId, input.sessionRunId, input.actualStart],
+    );
+    if (run?.began_after) {
+      throw new ValidationError('started_ms_ago puts the start before this live session began.');
+    }
+  }
+
   const executionId = randomUUID();
-  // request_key is named only when the request sent one, so a start without a
-  // key is the statement it always was.
+  // request_key and the trained setting are named only when the request sent
+  // them, so a start without either is the statement it always was.
+  const optional: Array<[column: string, value: string]> = [];
+  if (requestKey !== null) optional.push(['request_key', requestKey]);
+  if (input.trainedTaskContextKey) optional.push(['trained_task_context_key', input.trainedTaskContextKey]);
   try {
-    await queryOne(
-      `insert into pilot.intervention_executions
+    await withTransaction(async (client) => {
+      if (input.sessionRunId) await holdLiveSession(client, input.organizationId, input.sessionRunId);
+      await client.query(
+        `insert into pilot.intervention_executions
          (organization_id, execution_id, lineage_id, version, athlete_id, decision_id,
           protocol_id, protocol_version, session_run_id, recorded_by_account_id,
-          planned_start, actual_start, planned_exposure, planned_task_context${requestKey === null ? '' : ', request_key'})
-       values ($1, $2, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12${requestKey === null ? '' : ', $13'})
-       returning execution_id`,
-      [
-        input.organizationId,
-        executionId,
-        input.athleteId,
-        input.decisionId ?? null,
-        input.protocolId,
-        protocol.version,
-        input.sessionRunId ?? null,
-        input.recordedByAccountId,
-        input.plannedStart ?? null,
-        input.actualStart ?? null,
-        JSON.stringify(protocol.intended_exposure ?? {}),
-        protocol.intended_task_context ?? '',
-        ...(requestKey === null ? [] : [requestKey]),
-      ],
-    );
+          planned_start, actual_start, planned_exposure, planned_task_context${optional.map(([column]) => `, ${column}`).join('')})
+       values ($1, $2, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12${optional.map((_, index) => `, $${13 + index}`).join('')})`,
+        [
+          input.organizationId,
+          executionId,
+          input.athleteId,
+          input.decisionId ?? null,
+          input.protocolId,
+          protocol.version,
+          input.sessionRunId ?? null,
+          input.recordedByAccountId,
+          input.plannedStart ?? null,
+          input.actualStart ?? null,
+          JSON.stringify(protocol.intended_exposure ?? {}),
+          protocol.intended_task_context ?? '',
+          ...optional.map(([, value]) => value),
+        ],
+      );
+    });
   } catch (error) {
     // The same tap's other send committed first (it was still in flight when
-    // this one looked): this one wrote nothing and is answered as its repeat.
+    // this one looked): this one wrote nothing and is answered as its repeat,
+    // also when the session ended in between.
     const { code, constraint } = error as { code?: string; constraint?: string };
-    if (requestKey !== null && code === '23505' && constraint === REQUEST_KEY_INDEX) {
+    const sessionEnded = error instanceof ValidationError && error.message === SESSION_ENDED;
+    if (requestKey !== null && (sessionEnded || (code === '23505' && constraint === REQUEST_KEY_INDEX))) {
       const repeat = await repeatOfStartedRequest(input, requestKey);
-      if (repeat) return repeat;
+      if (repeat) return repeat === 'hidden' ? null : repeat;
     }
     throw error;
   }
 
   return getExecution(input.organizationId, executionId);
+}
+
+/** Whose record this is and nothing else: what a route reads before it knows the caller may see it. */
+export async function getExecutionAthlete(organizationId: string, executionId: string): Promise<{ athlete_id: string } | null> {
+  return queryOne<{ athlete_id: string }>(
+    'select athlete_id from pilot.intervention_executions where organization_id = $1 and execution_id = $2',
+    [organizationId, executionId],
+  );
 }
 
 export async function getExecution(organizationId: string, executionId: string): Promise<InterventionExecutionRow | null> {
@@ -368,6 +511,28 @@ function factsParams(input: ExecutionFactsInput & { organizationId: string; exec
   ];
 }
 
+/** The SET for the trained setting, numbered after the statement's own parameters. Nothing when the
+ * request says nothing about it. A clear is always written, in the caller's one UPDATE: what the
+ * setting is now is never read first, since another write could fill it in between. The one thing
+ * asked is whether this database has the column yet (its migration may not have run). */
+async function settingSet(
+  input: ExecutionFactsInput & { organizationId: string; executionId: string },
+  parameter: number,
+): Promise<{ sql: string; params: string[] }> {
+  if (input.trainedTaskContextKey) {
+    return { sql: `trained_task_context_key = $${parameter},`, params: [input.trainedTaskContextKey] };
+  }
+  if (input.trainedTaskContextKey === null) {
+    const table = await queryOne<{ has_setting: boolean }>(
+      `select to_jsonb(e) ? 'trained_task_context_key' as has_setting
+       from pilot.intervention_executions e where organization_id = $1 and execution_id = $2`,
+      [input.organizationId, input.executionId],
+    );
+    if (table?.has_setting) return { sql: 'trained_task_context_key = null,', params: [] };
+  }
+  return { sql: '', params: [] };
+}
+
 /** Why a write to work in progress matched no row. No such record is the null
  * the routes hide as not-found. A record that IS there was closed or corrected
  * first, or is not the version the caller's screen was showing, and the coach
@@ -383,18 +548,34 @@ async function notInProgress(organizationId: string, executionId: string): Promi
   throw recordChanged();
 }
 
+/** One UPDATE of one execution, with its session held first (THE SESSION IS HELD FIRST). */
+async function updateInSession(
+  record: { organizationId: string; executionId: string },
+  sql: string,
+  params: unknown[],
+): Promise<{ execution_id: string } | null> {
+  return withTransaction(async (client) => {
+    await holdSessionOf(client, record.organizationId, record.executionId);
+    const { rows } = await client.query<{ execution_id: string }>(sql, params);
+    return rows[0] ?? null;
+  });
+}
+
 /** Updates ACTUAL facts on an in-progress execution. */
 export async function recordExecutionFacts(input: ExecutionFactsInput & ExpectedVersion & {
   organizationId: string;
   executionId: string;
 }): Promise<InterventionExecutionRow | null> {
-  const row = await queryOne<{ execution_id: string }>(
+  const setting = await settingSet(input, 13);
+  const row = await updateInSession(
+    input,
     `update pilot.intervention_executions set
+       ${setting.sql}
        ${FACTS_SET}
      where organization_id = $1 and execution_id = $2 and status = 'in_progress'
        and ($12::text is null or xmin::text = $12)
      returning execution_id`,
-    [...factsParams(input), input.expectedRowVersion ?? null],
+    [...factsParams(input), input.expectedRowVersion ?? null, ...setting.params],
   );
   if (!row) return notInProgress(input.organizationId, input.executionId);
   return getExecution(input.organizationId, input.executionId);
@@ -415,12 +596,17 @@ export async function closeExecution(input: ExecutionFactsInput & ExpectedVersio
   stopChangeReason?: string;
   actualEnd?: string | null;
 }): Promise<InterventionExecutionRow | null> {
-  const row = await queryOne<{ execution_id: string }>(
+  const setting = await settingSet(input, 16);
+  // An end nobody gave is the database's now. A start is on the web server's clock (the route), so a
+  // work item closed at once could read as ending before it began: never earlier than its start.
+  const row = await explainingInterval(() => updateInSession(
+    input,
     `update pilot.intervention_executions set
+       ${setting.sql}
        ${FACTS_SET},
        status = $12,
        stop_change_reason = coalesce($13, stop_change_reason),
-       actual_end = coalesce($14, actual_end, now())
+       actual_end = coalesce($14, actual_end, greatest(now(), coalesce($11, actual_start)))
      where organization_id = $1 and execution_id = $2 and status = 'in_progress'
        and ($15::text is null or xmin::text = $15)
      returning execution_id`,
@@ -430,8 +616,9 @@ export async function closeExecution(input: ExecutionFactsInput & ExpectedVersio
       input.stopChangeReason ?? null,
       input.actualEnd ?? null,
       input.expectedRowVersion ?? null,
+      ...setting.params,
     ],
-  );
+  ));
   if (!row) return notInProgress(input.organizationId, input.executionId);
   return getExecution(input.organizationId, input.executionId);
 }
@@ -440,13 +627,15 @@ export async function closeExecution(input: ExecutionFactsInput & ExpectedVersio
  * transaction that wrote the row as it stands, so it differs after ANY
  * committed write to the row, whichever columns that write touched and
  * whatever the clock said -- which a timestamp comparison cannot promise. */
-const ROW_VERSION_SQL = `select status, xmin::text as row_version
+const ROW_VERSION_SQL = `select status, xmin::text as row_version,
+    to_jsonb(intervention_executions) ->> 'trained_task_context_key' as trained_task_context_key
   from pilot.intervention_executions
   where organization_id = $1 and execution_id = $2`;
 
 interface ExecutionRowVersion {
   status: ExecutionStatus;
   row_version: string;
+  trained_task_context_key: string | null;
 }
 
 /** Correction is supersession: a NEW version row with a stated reason; the
@@ -501,7 +690,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
   // as it stood before the close and raised to the stale status, and the
   // closed original was stamped superseded, out of every current view.
   //
-  // So the first statement takes the row lock, and the transaction goes on
+  // So the first statement on this record takes its row lock, and the transaction goes on
   // only if the row is still the version this request read. From there every
   // other writer of this record waits: a close-out or a recorded fact
   // re-reads its `status = 'in_progress'` when the lock is released and
@@ -510,11 +699,12 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
   // is told the record changed. If the row moved first, this correction is
   // the one told, and nothing of it is written.
   //
-  // Lock order, for whoever adds a writer: this row first, then the athlete
+  // Lock order, for whoever adds a writer: the session's row, then this row, then the athlete
   // row (the successor's foreign key). The retention purge
   // (scripts/pilot-cleanup-deleted-data.mjs) takes the athlete first and
   // cascades here; it only runs on athletes the routes no longer admit.
-  const corrected = await withTransaction(async (client) => {
+  const corrected = await explainingInterval(() => withTransaction(async (client) => {
+    await holdSessionOf(client, input.organizationId, input.executionId);
     const held = await client.query<ExecutionRowVersion>(
       `${ROW_VERSION_SQL} for update`,
       [input.organizationId, input.executionId],
@@ -525,6 +715,12 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
     const expected = input.expectedRowVersion ?? seen.row_version;
     if (!current || current.row_version !== expected) throw recordChanged();
     const finalStatus = input.outcome ?? current.status;
+    // Reopened work has no end (cleared below), so the old one is not carried to be checked against a new start.
+    const reopening = finalStatus === 'in_progress' && current.status !== 'in_progress';
+    // Read under the lock, so carried as it stands. Named only when there is one.
+    const setting = input.trainedTaskContextKey === undefined
+      ? current.trained_task_context_key ?? null
+      : input.trainedTaskContextKey;
 
     await client.query(
       `insert into pilot.intervention_executions
@@ -533,15 +729,15 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
           recorded_by_account_id, planned_start, actual_start, actual_end, status,
           planned_exposure, planned_task_context, actual_exposure, trained_context,
           task_constraint, partner_context, adherence, deviations, deviation_reason,
-          stop_change_reason, notes, correction_reason)
+          stop_change_reason, notes, correction_reason${setting === null ? '' : ', trained_task_context_key'})
        select organization_id, $3, lineage_id, version + 1, execution_id,
               athlete_id, decision_id, protocol_id, protocol_version, session_run_id,
-              $4, planned_start, coalesce($5, actual_start), coalesce($6, actual_end), 'superseded',
+              $4, planned_start, coalesce($5, actual_start), coalesce($6, ${reopening ? 'null::timestamptz' : 'actual_end'}), 'superseded',
               planned_exposure, planned_task_context,
               coalesce($7::jsonb, actual_exposure), coalesce($8, trained_context),
               coalesce($9, task_constraint), coalesce($10, partner_context),
               coalesce($11, adherence), coalesce($12, deviations), coalesce($13, deviation_reason),
-              coalesce($14, stop_change_reason), coalesce($15, notes), $16
+              coalesce($14, stop_change_reason), coalesce($15, notes), $16${setting === null ? '' : ', $17'}
        from pilot.intervention_executions
        where organization_id = $1 and execution_id = $2
        returning execution_id`,
@@ -562,6 +758,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
         input.stopChangeReason ?? null,
         input.notes ?? null,
         input.correctionReason,
+        ...(setting === null ? [] : [setting]),
       ],
     );
 
@@ -617,7 +814,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
     // When the work is closed again the coach reviews it afresh and that
     // review is the one active verdict. Asked here, after the move and inside
     // the transaction, so it retires exactly the reviews this correction owns.
-    if (finalStatus === 'in_progress' && current.status !== 'in_progress') {
+    if (reopening) {
       await client.query(
         `update pilot.intervention_outcome_reviews set status = 'superseded', updated_at = now()
          where organization_id = $1 and execution_id = $2 and status = 'active'`,
@@ -643,7 +840,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
     );
 
     return newId;
-  });
+  }));
 
   return getExecution(input.organizationId, corrected);
 }

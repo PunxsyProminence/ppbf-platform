@@ -5,6 +5,7 @@ import { createOrUpdateAthleteAccountWithClient } from '@/src/server/pilot/auth'
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { isCompetitionGatedWaiverType, lockCompetitionSafety } from '@/src/server/pilot/competitionSafetyLock';
 import { withTransaction } from '@/src/server/pilot/db';
+import { neutralLoginRefusal } from '@/src/server/pilot/errors';
 import { MEDIA_CONSENT_WAIVER_TYPE } from '@/src/server/pilot/guardianConsent';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -881,6 +882,7 @@ export async function POST(request: NextRequest) { // NOSONAR
       guardian_parent_id: guardian?.parent_id ?? null,
     });
   } catch (error) {
-    return jsonError(error);
+    // A login of another gym and the platform owner's get one answer (F-13).
+    return jsonError(neutralLoginRefusal(error, 'intake/review-action'));
   }
 }

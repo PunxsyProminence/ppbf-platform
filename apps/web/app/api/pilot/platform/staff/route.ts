@@ -39,7 +39,11 @@ export async function GET(request: NextRequest) {
 
 /**
  * Provisions a Microsoft-authenticated staff account (coach, organization
- * admin, board, staff, volunteer, parent) in any organization.
+ * admin, board, staff, volunteer) in any organization.
+ *
+ * Not a parent. A parent login is linked to a named athlete, and the platform
+ * account never opens an athlete's record (OD-2026-09-28-005), so guardian
+ * invites are made by the gym's organization admin (/api/pilot/admin/staff).
  *
  * This does not send anything. It maps an email address onto a role, which is
  * what makes that person's Microsoft sign-in resolve to a PPBF session. The
@@ -77,6 +81,13 @@ export async function POST(request: NextRequest) {
     const loginEmail = body.login_email?.trim() || '';
     const role = body.role?.trim() || '';
 
+    // Refused before anything is read or written: provisioning answers an
+    // unknown, a deleted and an 18-or-over athlete id differently, and none of
+    // those answers may reach this account (audit F-04).
+    if (role === 'parent') {
+      throw new Error("Forbidden: the platform account does not create parent logins. Guardian invites are made by the gym's organization admin.");
+    }
+
     if (!organizationId || !loginEmail || !role) {
       throw new Error('Missing organization_id, login_email, or role');
     }
@@ -93,10 +104,8 @@ export async function POST(request: NextRequest) {
         }
       : undefined;
 
-    // The same rule the organization-admin invite holds. A parent account with
-    // no guardian link signs in successfully and sees no children, and the
-    // People console shows it as healthy -- so it has to be impossible from
-    // every surface that can create one, not just the one an admin uses.
+    // The parent role was refused above; this refuses a guardian link sent
+    // with any other role.
     requireGuardianLinkForParentInvite(role, guardian);
 
     // Optional -- see the org-admin staff route for why this is not required.
@@ -119,9 +128,9 @@ export async function POST(request: NextRequest) {
       accountIdHint: body.account_id?.trim() || undefined,
       guardian,
       volunteer,
-      // This route is platform-owner only and provisions every invitable role,
-      // including the organization_admin and board seats an org admin may not
-      // touch. Stating that authority is required: the peer-protection guard
+      // This route is platform-owner only and provisions every invitable role
+      // except parent, including the organization_admin and board seats an org
+      // admin may not touch. Stating that authority is required: the peer-protection guard
       // defaults to the org-admin set, which would refuse the owner a re-role
       // of the very accounts only this route can create.
       callerInvitableRoles: INVITABLE_STAFF_ROLES,

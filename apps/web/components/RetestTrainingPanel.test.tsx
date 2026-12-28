@@ -6,7 +6,7 @@
  * The coach's between-two-tests panel (lane ADAPT-1b, CAP-D-009). Pinned: it reads ONE athlete and
  * draws nothing for an answer about another; the standing line about what a difference may claim
  * is always shown; differences are "more"/"less"/"the same", never better, worse or improved;
- * another method is not compared and the shuttle gets no difference; an empty register reads "No
+ * another method is not compared, a missing or blank method reads as not recorded, and the shuttle gets no difference; an empty register reads "No
  * register marks", never "absent on 0"; a part that could not be read says so, never zero; a coach
  * outside the athlete's roster is told why no rest marks show; a failed read says it failed.
  */
@@ -118,6 +118,30 @@ test('differences are as recorded, with no better, worse or improved word', asyn
   // The standing line names "improvement" only to say a difference is not called one; the pairs never use such a word.
   const pairs = screen.getAllByTestId('retest-group').map((el) => el.textContent ?? '').join(' ');
   expect(pairs).not.toMatch(/better|worse|improv|declin|faster|slower|responder|score|rank/i);
+});
+
+test.each([
+  [null, 'stopwatch', 'the earlier result'],
+  ['   ', 'stopwatch', 'the earlier result'],
+  ['stopwatch', null, 'the later result'],
+  ['stopwatch', '   ', 'the later result'],
+  [null, null, 'either result'],
+  ['', '  ', 'either result'],
+])('a method of %j then %j reads as not recorded, not as taken another way', async (first, second, which) => {
+  const sprint = PAYLOAD.groups[1];
+  await show({
+    ...PAYLOAD,
+    groups: [{
+      ...sprint,
+      pairs: [{
+        earlier: result('2026-10-01', 2.1, { method: first }), later: result('2026-10-10', 2.0, { method: second }),
+        difference: { kind: 'not_compared' }, between: null,
+      }],
+    }],
+  });
+  expect(text()).toContain(`No method recorded for ${which}, so not compared.`);
+  expect(text()).not.toContain('Taken another way');
+  expect(text()).not.toMatch(/\(\s*\)/);
 });
 
 test('the days between are shown with each record as recorded', async () => {

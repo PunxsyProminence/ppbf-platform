@@ -523,11 +523,53 @@ describe('editing a library drill', () => {
     expect(refused).toMatchObject({ status: 409, code: 'DRILL_NAME_TAKEN' });
   });
 
-  it('refuses a scale level or stop rule the drill does not have', async () => {
+  it('adds a level the drill lacks as authored, on the new version only, labelled as the coach\'s', async () => {
+    const org = await newGym();
+    await seedDrill(org, { drillId: 'drl_add_level', name: 'Add Level' });
+    const result = await edit(org, {
+      drill_id: 'drl_add_level',
+      scale_levels: { C: { demand_description: 'Coach C.', contact_level: 'light_technical', coach_watch_point: 'Chin?' } },
+    });
+    expect(result).toMatchObject({ changed: true, version: 2, edited: ['scale_levels.C'] });
+    const levelsOf = async (drillId: string) => (await client.query(
+      `select scale_id, scale_level, is_starting_point, demand_description, constraint_applied, contact_level,
+              coach_watch_point, authoring_state
+         from pilot.drill_scale_levels where organization_id = $1 and drill_id = $2 order by scale_level`, [org, drillId],
+    )).rows;
+    const after = await levelsOf(result.drill_id);
+    expect(after.map((row) => row.scale_level)).toEqual(['A', 'B', 'C']);
+    expect(after[2]).toEqual({
+      scale_id: MINT.scale(result.drill_id, 'C'), scale_level: 'C', is_starting_point: false, demand_description: 'Coach C.',
+      constraint_applied: '', contact_level: 'light_technical', coach_watch_point: 'Chin?', authoring_state: 'authored',
+    });
+    // The levels it already had keep their own state.
+    expect(after.slice(0, 2).map((row) => row.authoring_state)).toEqual(['literature_grounded_draft', 'literature_grounded_draft']);
+    expect(await levelsOf('drl_add_level')).toHaveLength(2);
+    const labels = (await labelsOf(org, 'drl_add_level', 2)).field_labels;
+    expect(labels.scale_levels.C).toMatchObject({ status: 'REPORTED', sources: ['In-app edit'] });
+    // A and B were not touched: the group keeps its draft label.
+    expect(labels.scale_levels.draft).toBe(DRAFT);
+  });
+
+  it('adds a missing B as the starting point', async () => {
+    const org = await newGym();
+    await seedDrill(org, { drillId: 'drl_add_b', name: 'Add B' });
+    await client.query(`delete from pilot.drill_scale_levels where organization_id = $1 and drill_id = 'drl_add_b' and scale_level = 'B'`, [org]);
+    const result = await edit(org, { drill_id: 'drl_add_b', scale_levels: { B: { demand_description: 'Coach B.', contact_level: 'none' } } });
+    const { rows } = await client.query(
+      `select is_starting_point, authoring_state from pilot.drill_scale_levels
+        where organization_id = $1 and drill_id = $2 and scale_level = 'B'`, [org, result.drill_id],
+    );
+    expect(rows).toEqual([{ is_starting_point: true, authoring_state: 'authored' }]);
+  });
+
+  it('refuses a new level without what it demands or its contact, or a stop rule the drill does not have', async () => {
     const org = await newGym();
     await seedDrill(org, { drillId: 'drl_missing_part', name: 'Missing Part' });
-    expect(await rejection(edit(org, { drill_id: 'drl_missing_part', scale_levels: { C: { demand_description: 'C.' } } })))
-      .toMatchObject({ status: 400 });
+    for (const C of [{ demand_description: 'C.' }, { contact_level: 'none' }]) {
+      expect(await rejection(edit(org, { drill_id: 'drl_missing_part', scale_levels: { C } })))
+        .toMatchObject({ status: 400 });
+    }
     expect(await rejection(edit(org, { drill_id: 'drl_missing_part', stop_rules: [{ ordinal: 9, condition_text: 'X.' }] })))
       .toMatchObject({ status: 400 });
     expect(await versionsOf(org, 'drl_missing_part')).toHaveLength(1);

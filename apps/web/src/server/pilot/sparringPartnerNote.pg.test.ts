@@ -709,6 +709,48 @@ describe('SPAR-3 PR b: the recent-entries list (reviewer findings)', () => {
     expect(answer.status).toBe(404);
     expect(JSON.stringify(answer.body)).not.toContain('partner');
   });
+
+  test("F-09: another athlete's weight or check-in entry named as replaced answers exactly as an unknown id", async () => {
+    for (const [id, org, kind, unit, value] of [
+      ['obs-weight', ORG, 'body_weight', 'kilograms', 60],
+      ['obs-check-in', ORG, 'numeric', 'hours', 8],
+      // The same athlete id in another gym (see the template above).
+      ['obs-elsewhere-weight', OTHER_ORG, 'body_weight', 'kilograms', 60],
+      ['obs-elsewhere-check-in', OTHER_ORG, 'numeric', 'hours', 8],
+    ] as const) {
+      await activeClient!.query(
+        `insert into pilot.shadow_formula_observations
+           (observation_id, organization_id, athlete_id, context_id, observation_kind, numeric_value, unit, observed_at,
+            source_type, source_quality, source_reference_id, idempotency_key)
+         values ($1, $2, $3, 'check-in:ci-adult', $4, $5, $6, now(), 'manual', 'moderate', $1, $1)`,
+        [id, org, ADULT, kind, value, unit],
+      );
+    }
+    const correction = (athleteId: string, supersedesObservationId: string) => ({
+      athleteId,
+      contextId: 'sparring_f09',
+      kind: 'punch_landed',
+      value: 5,
+      unit: 'count',
+      dimensions: { punchType: 'Jab' },
+      observedAt: new Date().toISOString(),
+      idempotencyKey: `f09-${supersedesObservationId}`,
+      supersedesObservationId,
+    });
+    for (const as of [AS.minor(), AS.coach()]) {
+      const unknown = await post(as, correction(MINOR, 'no-such-observation'));
+      expect(unknown).toEqual({ status: 404, body: { error: 'Not found' } });
+      expect(await post(as, correction(MINOR, 'obs-weight'))).toEqual(unknown);
+      expect(await post(as, correction(MINOR, 'obs-check-in'))).toEqual(unknown);
+    }
+    // Another gym's entries are not this athlete's, though the athlete id is the same.
+    for (const id of ['obs-elsewhere-weight', 'obs-elsewhere-check-in']) {
+      expect(await post(AS.adult(), correction(ADULT, id))).toEqual({ status: 404, body: { error: 'Not found' } });
+    }
+    // The athlete whose entries they are still gets the sentence that says where to correct them.
+    expect((await post(AS.adult(), correction(ADULT, 'obs-weight'))).status).toBe(409);
+    expect((await post(AS.adult(), correction(ADULT, 'obs-check-in'))).status).toBe(409);
+  });
 });
 
 describe('SPAR-3 PR b: what a partner note is', () => {

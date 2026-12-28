@@ -16,6 +16,9 @@ import { ConflictError } from './errors';
 // the one pilot_drills_difficulty_check enforces. A drill's difficulty and the
 // difficulty recorded on an assignment of it are one vocabulary, so both sides
 // read it from here.
+/** Who may assign a drill: POST progression/assignments gates on this. */
+export const DRILL_ASSIGNER_ROLES = ['coach', 'admin', 'organization_admin'] as const;
+
 export const DRILL_DIFFICULTIES = ['beginner', 'intermediate', 'advanced', 'elite'] as const;
 
 export type DrillDifficulty = (typeof DRILL_DIFFICULTIES)[number];

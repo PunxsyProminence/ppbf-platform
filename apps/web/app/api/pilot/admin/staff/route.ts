@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
+import { NotFoundError, ValidationError, neutralLoginRefusal } from '@/src/server/pilot/errors';
+import { listGuardianRecordedNames } from '@/src/server/pilot/guardianRecordedNames';
 import {
   jsonError,
   requireMicrosoftAuthenticatedPrincipal,
@@ -40,6 +41,10 @@ function assertOrgAdminInvitableRole(role: string): asserts role is InvitableSta
 // whether a parent account resolves any children is part of whether that row
 // can be described as working at all, and a console that had the members but
 // not the links would show a stranded guardian as healthy.
+//
+// A guardian's row also carries the name this gym recorded for them, or null.
+// It is added here, not in listOrganizationMembers, which the platform staff
+// list reads as well.
 export async function GET(request: NextRequest) {
   try {
     const principal = await requireMicrosoftOrAttestedLocalPinPrincipal(request);
@@ -47,10 +52,11 @@ export async function GET(request: NextRequest) {
       throw new Error('Forbidden: role not allowed');
     }
 
-    const [members, guardianLinks, organizationName] = await Promise.all([
+    const [members, guardianLinks, organizationName, guardianNames] = await Promise.all([
       listOrganizationMembers(principal.organizationId),
       listOrganizationGuardianLinks(principal.organizationId),
       getOrganizationName(principal.organizationId),
+      listGuardianRecordedNames(principal.organizationId),
     ]);
 
     return NextResponse.json({
@@ -59,7 +65,9 @@ export async function GET(request: NextRequest) {
       // What the console prints as the gym; the id above stays for callers
       // that key on it and is never printed (F-008).
       organization_name: organizationName,
-      members,
+      members: members.map((member) => (member.role === 'parent'
+        ? { ...member, guardian_recorded_name: guardianNames.get(member.account_id) ?? null }
+        : member)),
       guardian_links: guardianLinks,
     });
   } catch (error) {
@@ -203,7 +211,8 @@ export async function POST(request: NextRequest) {
         { status: 409 },
       );
     }
-    return jsonError(error);
+    // A login of another gym and the platform owner's get one answer (F-13).
+    return jsonError(neutralLoginRefusal(error, 'admin/staff'));
   }
 }
 
@@ -211,8 +220,8 @@ export async function POST(request: NextRequest) {
  * Removes one guardian-to-athlete link, which is how a guardian linked to the
  * wrong child is corrected.
  *
- * Provisioning refuses to remove the last link an account holds, so this can
- * never be the step that strands a family: link the right athlete first, then
+ * Provisioning refuses to remove the last link an account holds, unless its
+ * login is deleted, so this can never be the step that strands a family: link the right athlete first, then
  * remove the wrong one.
  */
 export async function DELETE(request: NextRequest) {
@@ -224,8 +233,9 @@ export async function DELETE(request: NextRequest) {
 
     const body = (await request.json()) as {
       account_id?: string;
-      // A guardian with no login (OD-2026-10-07-009) is named by record
-      // instead; removeGuardianLink refuses this form for one that has a login.
+      // A guardian with no login (OD-2026-10-07-009), or whose login was
+      // deleted, is named by record instead; removeGuardianLink refuses this
+      // form for one whose login is not deleted.
       parent_id?: string;
       athlete_id?: string;
     };
@@ -244,14 +254,17 @@ export async function DELETE(request: NextRequest) {
       athleteId,
     });
 
+    // The login the link was on, whichever way the guardian was named.
+    const loginAccountId = accountId || removed.deletedLoginAccountId;
+
     await writePilotAuditEvent({
       event_type: 'update',
       actor_account_id: principal.accountId,
       actor_role: principal.role,
       organization_id: principal.organizationId,
       // A paper-only guardian has no account; the record id is the entity then.
-      entity_type: accountId ? 'account' : 'guardian',
-      entity_id: accountId || removed.parentId,
+      entity_type: loginAccountId ? 'account' : 'guardian',
+      entity_id: loginAccountId || removed.parentId,
       details: {
         action: 'organization_admin_remove_guardian_link',
         guardian_parent_id: removed.parentId,
@@ -260,7 +273,8 @@ export async function DELETE(request: NextRequest) {
         // child, and both go (GUARDREC-1, 8A-F3). A one-link row is unchanged.
         ...(removed.parentIds ? { guardian_parent_ids: removed.parentIds } : {}),
         guardian_athlete_id: removed.athleteId,
-        ...(accountId ? {} : { paper_only: true }),
+        ...(removed.deletedLoginAccountId ? { login_deleted: true } : {}),
+        ...(loginAccountId ? {} : { paper_only: true }),
       },
     });
 

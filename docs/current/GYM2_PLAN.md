@@ -1,6 +1,6 @@
 # GYM-2: a second gym, built for wrestling
 
-Authority: OD-2026-12-24-001. Read on `main` `ac828530cde66d64b16e0916a0cfdf7b85eb6ee6`, 2026-12-24. Source inspection unless a line says otherwise.
+Authority: OD-2026-12-24-005. Read on `main` `ac828530cde66d64b16e0916a0cfdf7b85eb6ee6`, 2026-12-24. Source inspection unless a line says otherwise.
 
 One app, one schema, one set of safety rules. The wrestling gym is an ordinary organization row plus a sport setting, not a copy of the code.
 

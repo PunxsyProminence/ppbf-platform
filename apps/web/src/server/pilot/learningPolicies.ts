@@ -2,11 +2,18 @@ import { isDeepStrictEqual } from 'node:util';
 import { query, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
 import {
-  APPROVED_ATHLETE_LESSON_V1,
+  assertApprovedGapOutcomeVerdictBar,
+  isPlainJsonData,
+  type GapOutcomeVerdictBar,
+  type RatifiedGapOutcomeVerdictBar,
+} from './gapOutcomeVerdictPolicy';
+import {
   APPROVED_CITATIONS_V1,
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from './lessonPolicyApprovedV2';
+import type { ApprovedLessonPolicySet, RatifiedLessonBar } from './lessonPolicyConverter';
 
 // The bars the learning loop's evaluators read (lane L49). Jason 2026-10-18,
 // Q3 "Needs to be backed by research", then his approval of the threshold
@@ -16,15 +23,37 @@ import {
 //   pattern_formation     when a behaviour is emerging, a pattern, established
 //   athlete_lesson        when a lesson improved, likely worked, worked
 //   observer_calibration  when a coach pair's reports are trusted to count
+// (and a fourth, below, that is not the learning loop's).
 // A bar is stored only with its cited sources, and only the organization
 // admin's ratification puts one in force (Jason 2026-10-18, "A: Gym admin only
 // (Rec.)"). Each version keeps who signed which numbers, when,
 // on what evidence; a new version supersedes the last rather than editing it.
 // The approved numbers are in learningPolicyApprovedV1.ts, waiting to be
-// ratified; nothing here applies them, and the save refuses any others.
+// ratified; nothing here applies them, and the save refuses any others. The
+// lesson bar is the exception: the save takes only the v2 set, the v1 bar with
+// its engine fields (lessonPolicyApprovedV2.ts, OD-2026-12-27-006), because the
+// v1 bar alone converts to nothing (SIA-07; D5 of OD-2026-12-20-004). App
+// Overwatch opened the save to it (#3013 comment 8122290124); no screen sends it
+// until the lesson evaluator is built (8125884498).
+//
+// A fourth kind, gap_outcome_verdict (SHADOW U5 step 4): the v2 gap-outcome
+// verdict bar, NAP floor 0.96 and |Kendall tau| ceiling 0.9, for Rule 7 energy
+// gap outcomes only (OD-2026-12-23-001; D2 and D5 of OD-2026-12-20-004). It is
+// kept in the same table and ratified the same way, but it is not one of the
+// learning loop's PolicyKinds: barFor and the pattern engine never shape or
+// read it (and the engine's fingerprint, knowledgeLadderWriter.ts, is
+// unchanged). Its approved set and its own gate are
+// gapOutcomeVerdictApprovedV2.ts and gapOutcomeVerdictPolicy.ts; it is off
+// until an organization admin ratifies it here, and its reader (gapOutcome.ts)
+// converts the stored record again.
 
 export const POLICY_KINDS = ['pattern_formation', 'athlete_lesson', 'observer_calibration'] as const;
 export type PolicyKind = (typeof POLICY_KINDS)[number];
+
+export const GAP_OUTCOME_VERDICT_KIND = 'gap_outcome_verdict';
+/** Every kind the table stores and the save knows. */
+export const RATIFIABLE_KINDS = [...POLICY_KINDS, GAP_OUTCOME_VERDICT_KIND] as const;
+export type RatifiableKind = (typeof RATIFIABLE_KINDS)[number];
 
 export const PATTERN_TIERS = ['emerging', 'pattern', 'established'] as const;
 export type PatternTier = (typeof PATTERN_TIERS)[number];
@@ -106,6 +135,8 @@ export interface ObserverCalibrationBar {
 }
 
 export type LearningBar = PatternFormationBar | AthleteLessonBar | ObserverCalibrationBar;
+/** What a stored row of any kind holds. */
+export type StoredBar = LearningBar | GapOutcomeVerdictBar | ApprovedLessonPolicySet;
 
 export interface Citation {
   source: string;
@@ -114,9 +145,9 @@ export interface Citation {
 
 export interface LearningPolicyRow {
   policy_id: string;
-  policy_kind: PolicyKind;
+  policy_kind: RatifiableKind;
   version: number;
-  parameters: LearningBar;
+  parameters: StoredBar;
   citations: Citation[];
   ratified_by_account_id: string;
   ratified_by_role: string;
@@ -340,14 +371,40 @@ export function barFor(kind: PolicyKind, raw: unknown): LearningBar {
 // ("A: Gym admin only (Rec.)") lets the gym admin "put the approved numbers in
 // force", not choose new ones. A different bar needs his approval and a code
 // change that adds it here.
-const APPROVED_BARS: Record<PolicyKind, { parameters: LearningBar; citations: Citation[] }> = {
+const APPROVED_BARS: Record<Exclude<PolicyKind, 'athlete_lesson'>, { parameters: LearningBar; citations: Citation[] }> = {
   pattern_formation: { parameters: APPROVED_PATTERN_FORMATION_V1, citations: APPROVED_CITATIONS_V1.pattern_formation },
-  athlete_lesson: { parameters: APPROVED_ATHLETE_LESSON_V1, citations: APPROVED_CITATIONS_V1.athlete_lesson },
   observer_calibration: { parameters: APPROVED_OBSERVER_CALIBRATION_V1, citations: APPROVED_CITATIONS_V1.observer_calibration },
 };
 
-/** Refused unless the bar and its sources are exactly the approved ones for its kind. */
-export function assertApprovedBar(kind: PolicyKind, parameters: LearningBar, citations: Citation[]): void {
+/**
+ * Refused unless the bar and its sources are exactly the approved ones for its
+ * kind; returns what is stored. The gap-outcome bar goes through its own gate
+ * (gapOutcomeVerdictPolicy.ts assertApprovedGapOutcomeVerdictBar): bar and
+ * sources together exactly one approved set, as plain data with no other key,
+ * at no looser or stricter number and in no other scope (its scope, Rule 7
+ * energy, 1-5, exclude_trigger, 5 and 5, is part of the bar). It is judged on
+ * what was sent, not on a barFor or citationsFrom copy, and what is stored is
+ * the approved set itself, never the caller's object. The lesson bar is judged
+ * and stored the same way: only the v2 set, the bar with its engine fields, as
+ * plain data (the same JSON gate).
+ */
+export function assertApprovedBar(
+  kind: RatifiableKind,
+  parameters: unknown,
+  citations: unknown,
+): { parameters: StoredBar; citations: Citation[] } {
+  if (kind === GAP_OUTCOME_VERDICT_KIND) {
+    const approved = assertApprovedGapOutcomeVerdictBar(parameters, citations);
+    return { parameters: approved.bar, citations: [...approved.citations] };
+  }
+  if (kind === 'athlete_lesson') {
+    // Plain data first, so nothing compared below can read differently later (#3013 comment 8129310674).
+    if (!isPlainJsonData(parameters) || !isPlainJsonData(citations)
+      || !isDeepStrictEqual(parameters, APPROVED_LESSON_POLICY_V2) || !isDeepStrictEqual(citations, APPROVED_LESSON_POLICY_V2_CITATIONS)) {
+      throw new ValidationError('Only the approved v2 lesson bar and its cited sources can be put in force (OD-2026-12-27-006).');
+    }
+    return { parameters: APPROVED_LESSON_POLICY_V2, citations: [...APPROVED_LESSON_POLICY_V2_CITATIONS] };
+  }
   const approved = APPROVED_BARS[kind];
   if (!isDeepStrictEqual(parameters, approved.parameters)) {
     throw new ValidationError('Only the approved numbers can be put in force (OD-2026-10-18-003).');
@@ -355,6 +412,7 @@ export function assertApprovedBar(kind: PolicyKind, parameters: LearningBar, cit
   if (!isDeepStrictEqual(citations, citationsFrom(approved.citations))) {
     throw new ValidationError('Only the approved cited sources can be put in force (OD-2026-10-18-003).');
   }
+  return { parameters: parameters as LearningBar, citations: citations as Citation[] };
 }
 
 const FIELDS = `policy_id, policy_kind, version, parameters, citations, ratified_by_account_id, ratified_by_role,
@@ -380,6 +438,55 @@ export async function listActiveLearningPolicies(organizationId: string): Promis
   );
 }
 
+/**
+ * The gym's gap-outcome verdict ratification in force, as its reader takes it
+ * (gapOutcome.ts assessGapOutcome, which converts it again against each gap's
+ * own scope and the approved sets), or null: none ratified means the bar is off.
+ * Takes this gym's rows (listActiveLearningPolicies); the bar names its version.
+ */
+export function gapOutcomeVerdictInForce(policies: readonly LearningPolicyRow[]): RatifiedGapOutcomeVerdictBar | null {
+  const row = policies
+    .filter((policy) => policy.policy_kind === GAP_OUTCOME_VERDICT_KIND && policy.status === 'active')
+    .sort((left, right) => right.version - left.version)[0];
+  if (!row) return null;
+  const bar: unknown = row.parameters;
+  const version = bar && typeof bar === 'object' ? (bar as { version?: unknown }).version : undefined;
+  // timestamptz: node-postgres returns a Date. An unreadable one is passed as it came, for the reader to refuse.
+  const at = new Date(row.ratified_at);
+  return {
+    policyVersion: typeof version === 'string' ? version : '',
+    ratifiedByAccountId: row.ratified_by_account_id,
+    ratifiedByRole: row.ratified_by_role,
+    ratifiedAt: Number.isNaN(at.getTime()) ? String(row.ratified_at) : at.toISOString(),
+    bar: row.parameters,
+    citations: row.citations,
+  };
+}
+
+/**
+ * The gym's lesson bar in force, as the converter takes it (convertLessonBar,
+ * which checks it against the approved sets again), or null: none ratified.
+ * Takes this gym's rows (listActiveLearningPolicies). A v1 bar saved before
+ * #3009 holds no engine fields; the converter refuses it, naming them. A row of
+ * any other shape is passed whole as the bar, which is refused too. Nothing in the app calls this yet.
+ */
+export function lessonBarInForce(policies: readonly LearningPolicyRow[]): RatifiedLessonBar | null {
+  const row = policies
+    .filter((policy) => policy.policy_kind === 'athlete_lesson' && policy.status === 'active')
+    .sort((left, right) => right.version - left.version)[0];
+  if (!row) return null;
+  const stored = row.parameters as Partial<ApprovedLessonPolicySet>;
+  const isSet = isPlainJsonData(stored) && isDeepStrictEqual(Object.keys(stored).sort(), ['bar', 'engineFields']);
+  const at = new Date(row.ratified_at);
+  return {
+    policyVersion: String(row.version),
+    ratifiedByAccountId: row.ratified_by_account_id,
+    ratifiedAt: Number.isNaN(at.getTime()) ? String(row.ratified_at) : at.toISOString(),
+    bar: isSet ? stored.bar as AthleteLessonBar : row.parameters as AthleteLessonBar,
+    engineFields: (isSet && stored.engineFields) || null,
+  };
+}
+
 export async function ratifyLearningPolicy(input: {
   organizationId: string;
   kind: string;
@@ -388,13 +495,14 @@ export async function ratifyLearningPolicy(input: {
   ratifiedByAccountId: string;
   ratifiedByRole: string;
 }): Promise<LearningPolicyRow> {
-  if (!(POLICY_KINDS as readonly string[]).includes(input.kind)) {
-    throw new ValidationError(`kind must be one of: ${POLICY_KINDS.join(', ')}.`);
+  if (!(RATIFIABLE_KINDS as readonly string[]).includes(input.kind)) {
+    throw new ValidationError(`kind must be one of: ${RATIFIABLE_KINDS.join(', ')}.`);
   }
-  const kind = input.kind as PolicyKind;
-  const parameters = barFor(kind, input.parameters);
-  const citations = citationsFrom(input.citations);
-  assertApprovedBar(kind, parameters, citations);
+  const kind = input.kind as RatifiableKind;
+  // The gap-outcome and lesson bars each have one shape, an approved set, judged on what was sent (OD-2026-12-23-001, OD-2026-12-27-006).
+  const { parameters, citations } = kind === GAP_OUTCOME_VERDICT_KIND || kind === 'athlete_lesson'
+    ? assertApprovedBar(kind, input.parameters, input.citations)
+    : assertApprovedBar(kind, barFor(kind, input.parameters), citationsFrom(input.citations));
   try {
     return await withTransaction(async (client) => {
       // The latest version of this kind, locked: two admins saving at once

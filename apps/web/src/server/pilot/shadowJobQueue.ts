@@ -35,7 +35,7 @@ import type { ShadowSessionType } from './shadowRouter';
  * cannot see a job enqueued a second later; this makes the guarantee a
  * property of the payload instead of a property of timing.
  */
-export const SHADOW_CONTEXT_CONTRACT_VERSION = 58;
+export const SHADOW_CONTEXT_CONTRACT_VERSION = 59;
 // 5: #1176 -- Film Study analysis now also checks every tagged athlete's
 // consent before enqueueing (shadow/video-analysis route).
 // 6: Film Study's consent check moved to filmStudyConsent.ts: photo-only and
@@ -225,6 +225,10 @@ export const SHADOW_CONTEXT_CONTRACT_VERSION = 58;
 // source's study_population and population_applicability labels, shown under the source when the job completes.
 // What goes into authorizedContext for the model is unchanged; bumped because a listed file moved. A v57 job
 // still queued at deploy is refused as STALE.
+// 59 (2026-12-25, audit F-02 and F-03, OD-2026-09-28-005): shadowLibrary.ts's review queue can leave out
+// documents filed against an athlete, and it gains the lookup the evidence review route uses. What goes into
+// authorizedContext is unchanged; bumped because a listed file moved. A v58 job still queued at deploy is
+// refused as STALE.
 // 3: the first bump made by the fingerprint below -- #1133, #1132 and
 // others changed watched files after v2 was recorded.
 // 2 was BUMPED for the near-miss
@@ -344,6 +348,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 56, sha256: '080bd3bdbbf4458d907bab659fc83d5cde3c205e3b99ab0ffba688e949bae4fd' },
   { version: 57, sha256: '3fa94fbd8a2e665cd26082f12b235642f1beebd52be187a00ed1ce960d458044' },
   { version: 58, sha256: '152f9d25c58ff01c025db54fa009f6c483c6a8d81d6950163bf9180c5ac4e278' },
+  { version: 59, sha256: 'afd84d3b970d7149605b3f4aed80098139a45257b4b3ee2d292b71fa01d52694' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

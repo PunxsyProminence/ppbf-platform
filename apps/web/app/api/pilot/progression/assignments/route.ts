@@ -4,7 +4,7 @@ import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { getCoachDisplayName } from '@/src/server/pilot/achievements';
 import { notesForAssignedWork } from '@/src/server/pilot/appNotes';
 import { readClosedCards } from '@/src/server/pilot/drillClosedCard';
-import { DRILL_DIFFICULTIES, getDrill, isDrillDifficulty } from '@/src/server/pilot/drills';
+import { DRILL_ASSIGNER_ROLES, DRILL_DIFFICULTIES, getDrill, isDrillDifficulty } from '@/src/server/pilot/drills';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { drillIsAtSparringLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import {
@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    requireRole(principal, ['coach', 'admin', 'organization_admin']);
+    requireRole(principal, [...DRILL_ASSIGNER_ROLES]);
 
     const body = (await request.json()) as {
       gap_id?: string;

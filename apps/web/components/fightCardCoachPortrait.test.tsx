@@ -92,3 +92,43 @@ describe('the corner line', () => {
     expect(screen.getByText('Red corner')).toBeTruthy();
   });
 });
+
+/* UI walk 2026-12-23, U-09: a staff member's own card carries no athlete-only
+   lines. Every other card reads as before. */
+describe('a staff member’s own card', () => {
+  const staff = () => ({
+    ...card({
+      accountId: 'acct-coach',
+      displayName: 'Ray Nolan',
+      program: 'unstated',
+      programLabel: 'Program not recorded',
+      coachName: null,
+      coachPortraitPath: null,
+      timeAtGym: '2 years at the gym',
+    }),
+    staffOwnCard: true,
+  });
+
+  it('has no coach of record and no program line, and keeps time at the gym', () => {
+    const { container } = render(<FightCard card={staff()} />);
+    expect(screen.queryByText('In your corner')).toBeNull();
+    expect(screen.queryByText('No coach of record yet')).toBeNull();
+    expect(container.querySelector('.fightcard-programme')).toBeNull();
+    expect(screen.getByText('At the gym')).toBeTruthy();
+    expect(screen.getByText('2 years at the gym')).toBeTruthy();
+  });
+
+  it('leaves an athlete’s card saying what it said before', () => {
+    render(
+      <FightCard
+        card={{
+          ...card({ program: 'unstated', programLabel: 'Program not recorded', coachName: null }),
+          staffOwnCard: false,
+        }}
+      />,
+    );
+    expect(screen.getByText('In your corner')).toBeTruthy();
+    expect(screen.getByText('No coach of record yet')).toBeTruthy();
+    expect(screen.getByText('Program not recorded')).toBeTruthy();
+  });
+});

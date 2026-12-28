@@ -357,7 +357,7 @@ describe('the session readers that skip the bootstrap-PIN stop are called only w
       .map(([name]) => name)
       .sort();
     expect(callers).toEqual(['resolveLabellingPrincipal', 'resolvePrincipal']);
-    expect(source.slice(...bodies.get('resolvePrincipal')!)).toContain('readSession(request, false)');
+    expect(source.slice(...bodies.get('resolvePrincipal')!)).toContain('readSession(request, false, withOwnName)');
   });
 
   // The two tests above read DIRECT calls. A second wrapper inside http.ts or
@@ -401,11 +401,13 @@ describe('the session readers that skip the bootstrap-PIN stop are called only w
     expect(mentionsOf(file, 'resolveLabellingPrincipal')).toBe(1);
 
     // Each function whose reachable code calls readSession with anything but
-    // `request, false`.
+    // `request, false`, alone or with `withOwnName` after it. That third
+    // argument only adds the signed-in person's own name columns to the same
+    // lookup; it admits nothing. The second stays the literal `false`.
     const admitting = [...bodies.entries()]
       .filter(([, span]) => reachableNames(source, bodies, span).spans.some(([start, end]) =>
         [...source.slice(start, end).matchAll(/\breadSession\s*\(([^)]*)\)/g)]
-          .some((call) => call[1].replace(/\s+/g, ' ').trim() !== 'request, false')))
+          .some((call) => !/^request, false(, withOwnName)?$/.test(call[1].replace(/\s+/g, ' ').trim()))))
       .map(([name]) => name);
     expect(admitting).toEqual(['resolveLabellingPrincipal']);
     expect(source.slice(...bodies.get('resolveLabellingPrincipal')!)).toContain('readSession(request, true)');

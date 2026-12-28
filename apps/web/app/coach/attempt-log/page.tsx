@@ -563,22 +563,26 @@ export default function AttemptLogPage() {
 
   // Reads the newest attempts again down to the oldest row already held, so a
   // return (or a review) never drops the older rows the coach scrolled to and
-  // shows a change to any of them (CAPS-1, 20D-F4).
+  // shows a change to any of them (CAPS-1, 20D-F4). It takes as many pages as
+  // that needs (27C-F7). The oldest held row is looked up after each page, so
+  // rows "Show older" adds while this is out are read again too.
   const reloadAttempts = useCallback(async (id: string, signal?: AbortSignal) => {
-    const target = attemptsRef.current[attemptsRef.current.length - 1];
     let rows: AttemptRow[] = [];
     let more = false;
-    for (let i = 0; i < 10; i += 1) {
-      const page = await fetchPage(id, signal, rows[rows.length - 1], target ? 200 : undefined);
+    for (;;) {
+      const held = attemptsRef.current;
+      const page = await fetchPage(id, signal, rows[rows.length - 1], held.length ? 200 : undefined);
+      // Another athlete is on screen: no more pages are read for this one.
+      if (currentAthlete.current !== id || signal?.aborted) return;
       rows = [...rows, ...page.items];
       more = page.more;
+      const target = attemptsRef.current[attemptsRef.current.length - 1];
       const last = rows[rows.length - 1];
-      const covered = !target || !last
+      const covered = !target || page.items.length === 0
         || last.attempted_at < target.attempted_at
         || (last.attempted_at === target.attempted_at && last.attempt_id <= target.attempt_id);
       if (!more || covered) break;
     }
-    if (currentAthlete.current !== id || signal?.aborted) return;
     attemptsRef.current = rows;
     setAttempts(rows);
     setHasMore(more);

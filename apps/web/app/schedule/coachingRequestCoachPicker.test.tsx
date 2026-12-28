@@ -50,12 +50,12 @@ const CLASSES = [{
   registered_count: 0,
 }];
 
-function installFetchMock(role: 'organization_admin' | 'coach', staffOk = true): jest.Mock {
+function installFetchMock(role: 'organization_admin' | 'coach', staffOk = true, accountId?: string): jest.Mock {
   const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (payload: unknown, ok = true) => Promise.resolve({ ok, json: () => Promise.resolve(payload) } as Response);
 
-    if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role, athlete_id: null });
+    if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role, athlete_id: null, account_id: accountId });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
     if (url.endsWith('/api/pilot/admin/staff')) {
       return staffOk ? json({ ok: true, members: MEMBERS }) : json({ error: 'Forbidden' }, false);
@@ -164,5 +164,29 @@ describe('the coaching-request coach picker (#1536)', () => {
     expect(screen.queryByText(/Acct/)).toBeNull();
     expect(screen.queryByText(/acct-jane/)).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/pilot/admin/staff'))).toBe(false);
+  });
+
+  test('a coach sees no coach line on a class they coach, and still sees who covers it (UI walk U-10)', async () => {
+    installFetchMock('coach', true, 'acct-jane');
+    await renderPage();
+
+    expect(await screen.findByText(/^Seats: 0\/16 \| Cover: coach name not available$/)).toBeInTheDocument();
+  });
+
+  test('another coach still sees the coach line on that class', async () => {
+    installFetchMock('coach', true, 'acct-other');
+    await renderPage();
+
+    expect(
+      await screen.findByText(/^Seats: 0\/16 \| coach name not available \| Cover: coach name not available$/),
+    ).toBeInTheDocument();
+  });
+
+  test('an admin whose account is named on a class still sees the coach line', async () => {
+    installFetchMock('organization_admin', true, 'acct-jane');
+    await renderPage();
+    await screen.findByLabelText(/Coach to assign/);
+
+    expect(screen.getByText(/^Seats: 0\/16 \| Coach Jane Doe \| Cover: Coach Sam Ruiz$/)).toBeInTheDocument();
   });
 });

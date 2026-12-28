@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
+import type { PilotRole } from '@/src/server/pilot/contracts';
+import { hiddenNotFound, jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import { resolveLibraryShelf } from '@/src/server/pilot/libraryShelf';
 import {
   completeShadowLibraryDocumentIndexing,
+  isGymWideShadowLibraryDocument,
   listShadowLibraryReviewQueue,
   reviewShadowLibraryDocument,
   reviewShadowLibrarySource,
@@ -21,8 +23,12 @@ type ReviewBody = {
 // Both methods take an optional `shelf` ('gym' default, or 'platform'; a query
 // parameter on GET, a body field on PATCH), resolved on the server by
 // libraryShelf.ts. Only the platform owner reviews the platform shelf
-// (OD-2026-10-02-013 answer 1B). Gym-shelf review is unchanged, platform owner
-// included (answer 5A, "as today").
+// (OD-2026-10-02-013 answer 1B). The platform owner still reviews the gym shelf
+// (answer 5A, "as today"), except a document filed against an athlete: that is
+// an individual athlete's file, which the platform account never sees
+// (OD-2026-09-28-005). It is left out of the queue on GET and answered with the
+// route's 404 on PATCH. The platform shelf holds no such document
+// (pilot_shadow_library_documents_platform_unscoped_check).
 
 // Sources carry either prefix, and both are real. createShadowLibrarySource
 // mints `source_<uuid>`, but the research corpus in
@@ -43,6 +49,11 @@ function isLibraryId(value: unknown, prefixes: readonly string[]): value is stri
   );
 }
 
+/** Whether this reviewer may act on this document. Only the platform owner is held to gym-wide ones. */
+async function mayReviewDocument(role: PilotRole, organizationId: string, documentId: string): Promise<boolean> {
+  return role !== 'platform_owner' || isGymWideShadowLibraryDocument({ organizationId, documentId });
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -57,6 +68,7 @@ export async function GET(request: NextRequest) {
     const queue = await listShadowLibraryReviewQueue({
       organizationId,
       limit,
+      gymWideDocumentsOnly: principal.role === 'platform_owner',
     });
     return NextResponse.json(queue);
   } catch (error) {
@@ -80,6 +92,7 @@ export async function PATCH(request: NextRequest) {
       if (!isLibraryId(body.entityId, DOCUMENT_ID_PREFIXES)) {
         return NextResponse.json({ error: 'Not found' }, { status: 404 });
       }
+      if (!(await mayReviewDocument(principal.role, organizationId, body.entityId))) return hiddenNotFound();
       await completeShadowLibraryDocumentIndexing({
         organizationId,
         actorAccountId: principal.accountId,
@@ -112,6 +125,7 @@ export async function PATCH(request: NextRequest) {
         verificationState,
       });
     } else if (body.entityType === 'document' && isLibraryId(body.entityId, DOCUMENT_ID_PREFIXES)) {
+      if (!(await mayReviewDocument(principal.role, organizationId, body.entityId))) return hiddenNotFound();
       await reviewShadowLibraryDocument({
         organizationId,
         actorAccountId: principal.accountId,

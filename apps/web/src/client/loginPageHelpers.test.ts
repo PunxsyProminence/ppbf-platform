@@ -2,8 +2,12 @@ import {
   createMicrosoftSignInHandler,
   getMicrosoftStartUrl,
 } from './loginPageHelpers';
+import { resetSessionChangedForTests, sessionChanging } from '@/src/lib/sessionChanged';
 
 describe('login page helpers', () => {
+  // The handler posts a notice; Node's real channel would otherwise stay open.
+  afterEach(() => resetSessionChangedForTests());
+
   test('builds the Microsoft start URL from the API base when origin matches', () => {
     const assign = global.window;
     Object.defineProperty(global, 'window', {
@@ -52,6 +56,11 @@ describe('login page helpers', () => {
       writable: true,
     });
 
+    (global.window as unknown as { location: { assign: (url: string) => void } }).location.assign = (url) => {
+      // The change is already announced when the page is left.
+      expect(sessionChanging()).toBe(true);
+      navigated.push(url);
+    };
     createMicrosoftSignInHandler('http://localhost:3000')();
 
     expect(navigated).toEqual(['http://localhost:3000/api/pilot/auth/microsoft/start']);

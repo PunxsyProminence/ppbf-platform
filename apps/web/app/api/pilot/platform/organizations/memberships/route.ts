@@ -12,7 +12,12 @@ export const runtime = 'nodejs';
 // (activation codes). Assigning the role here made an adult login an athlete
 // one with no athlete record, which upsertOrganizationMembership then refuses
 // to change back (audit CL-A5).
-const MANAGEABLE_ROLES: PilotRole[] = ['organization_admin', 'admin', 'coach', 'parent', 'board', 'volunteer', 'staff'];
+//
+// No 'parent' (audit F-04, App Overwatch on #3012): a login made a parent again
+// reaches every child its guardian record in that gym still names, and the
+// platform account never opens an athlete's record (OD-2026-09-28-005). The
+// gym's organization admin handles guardians.
+const MANAGEABLE_ROLES: PilotRole[] = ['organization_admin', 'admin', 'coach', 'board', 'volunteer', 'staff'];
 
 function isManageableRole(role: string): role is Exclude<PilotRole, 'platform_owner'> {
   return MANAGEABLE_ROLES.includes(role as PilotRole);
@@ -34,6 +39,12 @@ export async function POST(request: NextRequest) {
     const accountId = body.account_id?.trim() || '';
     const role = body.role?.trim() || '';
     const activeFlag = body.active_flag;
+
+    // Said plainly, before anything is read or written; the role list below
+    // would refuse it too.
+    if (role === 'parent') {
+      throw new Error("Forbidden: the platform account does not set the parent role. Guardian invites are made by the gym's organization admin.");
+    }
 
     if (!organizationId || !accountId || !role || typeof activeFlag !== 'boolean') {
       throw new Error('Missing organization_id, account_id, role, or active_flag');

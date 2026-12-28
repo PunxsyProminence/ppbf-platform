@@ -106,7 +106,7 @@ function shortAttempt(attempt: ClassifiedAttempt): string {
 function betweenLine(pair: MissToMakePair): string {
   const days = pair.daysBetween === 0 ? 'same day' : plural(pair.daysBetween, 'day');
   const same = pair.between.length === 0 ? 'no other attempts' : pair.between.map(shortAttempt).join(', ');
-  return `Between them: ${days} · At this measure: ${same} · ${plural(pair.otherBetween, 'attempt')} at other measures`;
+  return `Between them: ${days} · Read together: ${same} · ${plural(pair.otherBetween, 'attempt')} read separately`;
 }
 
 type Read<T> = { state: 'loading' } | { state: 'failed' } | { state: 'loaded'; items: T[] };
@@ -181,8 +181,8 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
         recorded for this athlete in between. These are differences in the records, not reasons. Nothing here says why.
       </p>
       <p className="t-body text-[color:var(--bone-300)]">
-        An attempt records its context (such as Session) but not which drill, scale level or session it was, so
-        those cannot be compared here.
+        When no assignment was recorded, attempts at the same metric and place are read together, whatever the
+        drill; a recorded session id is its own place. Drill and scale level are not compared here.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>

@@ -468,6 +468,17 @@ h6 {
   outline-offset: 2px;
 }
 
+/* THE SESSION BAR'S OWN RING (UI walk U-21). The ring above is brass-700, and
+   the bar's controls rest in 1px brass rims, so a focused control looked like
+   a resting one. On the bar the ring is brass-200, 3px, standing 3px off the
+   control: no control on the bar rests or hovers in any of the three.
+   src/design/sessionBarFocus.test.tsx computes it on the leather. Dialogs the
+   bar opens (search, commands) keep their own. */
+[data-session-bar] :is(a, button, input, select, textarea):focus-visible:not([role="dialog"] *) {
+  outline: 3px solid var(--brass-200);
+  outline-offset: 3px;
+}
+
 .tactical-panel {
   background: var(--canvas-tan);
   border: var(--border-medium) solid var(--black);

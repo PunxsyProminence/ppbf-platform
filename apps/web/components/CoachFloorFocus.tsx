@@ -740,7 +740,7 @@ export default function CoachFloorFocus({
             safety={
               <p className="cb-stag cb-home__safety">
                 <span>
-                  {HOME.safety} <Link href={SAFETY_HREF}>{HOME.safetyLink}</Link>.
+                  {HOME.safety} <Link href={SAFETY_HREF} className="inline-flex min-h-[var(--tap)] items-center">{HOME.safetyLink}</Link>.
                 </span>
               </p>
             }

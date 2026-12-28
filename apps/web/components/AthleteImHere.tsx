@@ -379,13 +379,13 @@ export function ImHereCard({ athleteId, read, sendingClassId, waitlistNotice, im
         <p className="t-body mt-[var(--s3)]">Looking for today&apos;s class…</p>
       ) : read.state === 'failed' ? (
         <p className="t-body mt-[var(--s3)]">
-          Today&apos;s class could not be read. <Link href="/schedule" className="underline">Open Schedule</Link>.
+          Today&apos;s class could not be read. <Link href="/schedule" className="inline-flex min-h-[var(--tap)] items-center underline">Open Schedule</Link>.
         </p>
       ) : (
         <>
         {read.classes.length === 0 ? (
           <p className="t-body mt-[var(--s3)]">
-            No class booked for you today. <Link href="/schedule" className="underline">Open Schedule</Link>.
+            No class booked for you today. <Link href="/schedule" className="inline-flex min-h-[var(--tap)] items-center underline">Open Schedule</Link>.
           </p>
         ) : null}
         {read.classes.length + read.open.length > 0 ? (

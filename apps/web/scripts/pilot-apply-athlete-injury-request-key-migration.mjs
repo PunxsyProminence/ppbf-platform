@@ -57,6 +57,35 @@ const READINESS_QUERY = `
     ) as index_ready
 `;
 
+/** A refusal this runner words itself: its message is safe to print. */
+class MigrationRefusal extends Error {}
+
+// The refusals of the connection-target guard (lib/postgres-write-target.mjs): bare tokens.
+const TARGET_REFUSALS = new Set([
+  'INVALID_POSTGRES_CONNECTION_STRING',
+  'INVALID_POSTGRES_PROTOCOL',
+  'INCOMPLETE_POSTGRES_TARGET',
+  'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME',
+  'MISSING_PPBF_EXPECTED_POSTGRES_DATABASE',
+  'POSTGRES_TARGET_MISMATCH',
+]);
+
+/** Five capitals and digits with at least one digit, so a system code such as EPIPE is not taken for one. */
+function sqlState(error) {
+  const code = error?.code;
+  return typeof code === 'string' && /^(?=.*[0-9])[0-9A-Z]{5}$/.test(code) ? `SQLSTATE ${code}` : 'no SQLSTATE';
+}
+
+/**
+ * What the log says about a failure. The log is read in a public repository's
+ * Actions, and a driver's message can carry a connection detail, so any error
+ * not worded here is a fixed message and its SQLSTATE, never its own text.
+ */
+export function describeFailure(error) {
+  if (error instanceof MigrationRefusal || (error instanceof Error && TARGET_REFUSALS.has(error.message))) return error.message;
+  return `ATHLETE_INJURY_REQUEST_KEY_APPLY_FAILED (${sqlState(error)})`;
+}
+
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
@@ -70,7 +99,7 @@ export async function applyMigrationTransaction(client, sql) {
     const row = readiness.rows[0];
     const missing = row ? Object.entries(row).filter(([, value]) => value !== true).map(([key]) => key) : ['readiness'];
     if (missing.length > 0) {
-      throw new Error(`ATHLETE_INJURY_REQUEST_KEY_NOT_READY: ${missing.join(', ')}`);
+      throw new MigrationRefusal(`ATHLETE_INJURY_REQUEST_KEY_NOT_READY: ${missing.join(', ')}`);
     }
     await client.query('COMMIT');
   } catch (error) {
@@ -81,7 +110,7 @@ export async function applyMigrationTransaction(client, sql) {
 
 export async function run() {
   const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING?.trim();
-  if (!connectionString) throw new Error('MISSING_AZURE_POSTGRES_CONNECTION_STRING');
+  if (!connectionString) throw new MigrationRefusal('MISSING_AZURE_POSTGRES_CONNECTION_STRING');
   const target = assertDeclaredWriteTargetFromEnv(connectionString);
 
   const migrationPath = path.resolve(
@@ -90,7 +119,14 @@ export async function run() {
   );
   const sql = await fs.readFile(migrationPath, 'utf8');
   const client = new Client({ connectionString, ssl: sslConfig() });
-  await client.connect();
+  // A connection lost mid-run also rejects the waiting query (or the next one), which is what
+  // gets reported; without a listener Node would print the driver's error and stack.
+  client.on('error', () => {});
+  try {
+    await client.connect();
+  } catch (error) {
+    throw new MigrationRefusal(`ATHLETE_INJURY_REQUEST_KEY_CONNECT_FAILED (${sqlState(error)})`);
+  }
   try {
     await applyMigrationTransaction(client, sql);
   } finally {
@@ -108,7 +144,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await run();
   } catch (error) {
     console.error('PILOT ATHLETE INJURY REQUEST KEY MIGRATION FAIL');
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(describeFailure(error));
     process.exit(1);
   }
 }

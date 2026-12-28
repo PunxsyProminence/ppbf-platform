@@ -656,6 +656,7 @@ export const ADMIN_NARROW_PAGES: ReadonlyArray<AdminNarrowPage> = [
       },
       '/api/pilot/admin/athlete-pin-directory': { ok: true, items: pinDirectory() },
     },
-    expectText: guardianEmail(5),
+    // Row 5's parent, named from the login: the page shows no address.
+    expectText: 'Guardian Of Thanh Huong Nguyen Kowalczyk Abernathy Pemberton',
   },
 ];

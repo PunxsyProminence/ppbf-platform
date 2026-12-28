@@ -324,7 +324,7 @@ export async function getCoachDisplayName(
   accountId: string,
 ): Promise<string> {
   const member = await memberName(organizationId, accountId);
-  return coachDisplayNameFor(member?.staff_display_name, member?.login_email);
+  return coachDisplayNameFor(member?.staff_display_name, member?.login_email, accountId);
 }
 
 /**
@@ -863,6 +863,52 @@ export async function listMentorshipsForAthlete(
      order by m.ended_on is null desc, m.started_on desc`,
     [organizationId, athleteId],
   );
+}
+
+/**
+ * WHAT A FAMILY IS SENT ABOUT A PAIRING (audit F-11).
+ *
+ * A pairing row names two children. An athlete or parent reading one of them
+ * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
+ * athlete is denied other athlete records, a parent unrelated ones). So the
+ * other child's athlete id is not sent, and neither is the coach's note on the
+ * pairing. The other child's recorded name is never sent. What is sent is the
+ * name staff confirmed for other families (confirmedNamesForFamilies), or null
+ * when none is confirmed: Jason 2026-12-26, "Until it is confirmed, families
+ * see 'your partner' with no name". The dates stay. The asked-about child's own
+ * name stays, and their own id in whichever column is theirs, which is how the
+ * screen tells which side of the pairing it is on.
+ *
+ * Named fields, never a spread (the contract familyRecordView.ts states): a
+ * column a later change adds to the row reaches a family only if it is
+ * written in here.
+ */
+export interface FamilyMentorship {
+  mentorship_id: string;
+  mentor_athlete_id: string | null;
+  mentor_name: string | null;
+  mentee_athlete_id: string | null;
+  mentee_name: string | null;
+  started_on: string;
+  ended_on: string | null;
+  note: null;
+}
+
+export function toFamilyMentorship(
+  row: Mentorship,
+  athleteId: string,
+  confirmedNames: ReadonlyMap<string, string>,
+): FamilyMentorship {
+  return {
+    mentorship_id: row.mentorship_id,
+    mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
+    mentor_name: row.mentor_athlete_id === athleteId ? row.mentor_name : (confirmedNames.get(row.mentor_athlete_id) ?? null),
+    mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
+    mentee_name: row.mentee_athlete_id === athleteId ? row.mentee_name : (confirmedNames.get(row.mentee_athlete_id) ?? null),
+    started_on: row.started_on,
+    ended_on: row.ended_on,
+    note: null,
+  };
 }
 
 const UNIQUE_VIOLATION = '23505';

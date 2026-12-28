@@ -30,6 +30,10 @@ const PLAYBACK_BLOCKED_LABEL: Partial<Record<NonNullable<PendingPublication['pla
   photo_only: 'Photos only',
 };
 
+// No name came back for the uploader: said in the platform's words for that
+// (FAMILY_NAME_FLOOR, profileIdentity.ts), never by account id (A-016).
+const NO_UPLOADER_NAME = 'Gym member';
+
 interface DraftPublication {
   publication_id: string;
   title: string;
@@ -528,7 +532,7 @@ export default function VideoCompliancePage() {
                         <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                         <dd>{item.athlete_name ?? item.athlete_id}</dd>
                         <dt className="text-[color:var(--brass-300)]">Uploaded by</dt>
-                        <dd>{item.uploader_name ?? item.uploader_account_id}</dd>
+                        <dd>{item.uploader_name ?? NO_UPLOADER_NAME}</dd>
                         <dt className="text-[color:var(--brass-300)]">Submitted</dt>
                         <dd>{formatDate(item.created_at)}</dd>
                       </dl>
@@ -619,7 +623,7 @@ export default function VideoCompliancePage() {
                           <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                           <dd>{draft.athlete_name ?? draft.athlete_id}</dd>
                           <dt className="text-[color:var(--brass-300)]">Created by</dt>
-                          <dd>{draft.uploader_name ?? draft.uploader_account_id}</dd>
+                          <dd>{draft.uploader_name ?? NO_UPLOADER_NAME}</dd>
                           <dt className="text-[color:var(--brass-300)]">Created</dt>
                           <dd>{formatDate(draft.created_at)}</dd>
                         </dl>
@@ -680,7 +684,7 @@ export default function VideoCompliancePage() {
                           <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                           <dd>{row.athlete_name ?? row.athlete_id}</dd>
                           <dt className="text-[color:var(--brass-300)]">Published by</dt>
-                          <dd>{row.uploader_name ?? row.uploader_account_id}</dd>
+                          <dd>{row.uploader_name ?? NO_UPLOADER_NAME}</dd>
                         </dl>
                       </div>
                       <button
@@ -724,7 +728,7 @@ export default function VideoCompliancePage() {
                           <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                           <dd>{row.athlete_name ?? row.athlete_id}</dd>
                           <dt className="text-[color:var(--brass-300)]">Created by</dt>
-                          <dd>{row.uploader_name ?? row.uploader_account_id}</dd>
+                          <dd>{row.uploader_name ?? NO_UPLOADER_NAME}</dd>
                         </dl>
                       </div>
                       <button

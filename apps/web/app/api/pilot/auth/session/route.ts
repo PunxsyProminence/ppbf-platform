@@ -7,6 +7,7 @@ import {
   type BoardSeatAssignment,
 } from '@/src/server/pilot/boardSeats';
 import { jsonError } from '@/src/server/pilot/http';
+import { sessionDisplayName } from '@/src/server/pilot/sessionDisplayName';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,7 +44,10 @@ async function readBoardSeats(organizationId: string, accountId: string): Promis
 
 export async function POST(request: NextRequest) {
   try {
-    const principal = await resolvePrincipal(request);
+    // The caller's own name is looked up only when the session bar asks
+    // (?name=1), in the session lookup itself.
+    const wantsName = request.nextUrl.searchParams.get('name') === '1';
+    const principal = await resolvePrincipal(request, wantsName);
     if (!principal) {
       return noStoreJson({ authenticated: false });
     }
@@ -55,8 +59,14 @@ export async function POST(request: NextRequest) {
       ? await readBoardSeats(principal.organizationId, principal.accountId)
       : [];
 
+    // Never on a starting PIN: that session may not read athlete data
+    // (http.ts, requirePrincipal).
+    const displayName = wantsName && principal.mustChangePin !== true ? sessionDisplayName(principal) : null;
+
     return noStoreJson({
       authenticated: true,
+      // Absent when not asked for, or there is nothing to call them.
+      display_name: displayName ?? undefined,
       account_id: principal.accountId,
       role: principal.role,
       organization_id: principal.organizationId,

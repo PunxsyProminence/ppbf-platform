@@ -26,7 +26,7 @@ import {
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
-import { ConflictError } from '@/src/server/pilot/errors';
+import { ConflictError, LoginHeldElsewhereError } from '@/src/server/pilot/errors';
 import { GuardianLinkEndedError } from '@/src/server/pilot/guardianAccess';
 import { queryOne, withTransaction } from '@/src/server/pilot/db';
 import { createShadowResearchRequirement } from '@/src/server/pilot/shadowResearch';
@@ -747,19 +747,74 @@ describe('intake promotion provisions guardians who can actually sign in', () =>
     },
   );
 
-  // createOrUpdateAthleteAccount refuses this itself, but only after
-  // upsertAthlete had written the athlete record: a 409 ("Account already
-  // exists in another organization") for a promotion that had half happened.
-  // Now a 403, before the first write.
-  test('an athlete account_id held in another organization is refused 403 before anything is written', async () => {
-    stubAccounts({ byId: { 'athlete-1': { organization_id: 'org-other', role: 'athlete' } } });
+  // A-017 (audit F-13): the admin is told neither which gym holds a login nor
+  // that it is the platform owner's; only the server log says why.
+  describe('a login another gym or the platform owner holds gets the one neutral refusal', () => {
+    const elsewhere = {
+      account_id: 'guardian-1', organization_id: 'org-other', role: 'parent', auth_provider: 'microsoft',
+      is_platform_owner: false, active_flag: true, deleted_at: null, athlete_id: null, account_deleted: false,
+    };
+    const owner = { ...elsewhere, role: 'platform_owner', is_platform_owner: true };
+    const holders: Array<[string, Record<string, unknown>, string]> = [
+      ['another gym, a parent', elsewhere, 'other_organization'],
+      ['another gym, a coach', { ...elsewhere, role: 'coach' }, 'other_organization'],
+      ['another gym, an athlete', { ...elsewhere, role: 'athlete', auth_provider: 'ppbf_local' }, 'other_organization'],
+      ['another gym, deleted there', { ...elsewhere, deleted_at: '2026-01-01', account_deleted: true, active_flag: false }, 'other_organization'],
+      ['the platform owner, homed in this gym', { ...owner, organization_id: 'org-real' }, 'platform_owner'],
+      ['the platform owner, homed elsewhere', owner, 'platform_owner'],
+      // The owner flag alone, on a login whose role would otherwise pass.
+      ['the platform owner, by the flag alone', { ...elsewhere, organization_id: 'org-real', role: 'athlete', is_platform_owner: true }, 'platform_owner'],
+    ];
+    const cases = holders.flatMap(([who, row, reason]) => [
+      [`athlete account_id held by ${who}`, { byId: { 'athlete-1': row } }, () => athletePromoteRequest({ account_id: 'athlete-1' }), reason] as const,
+      [`guardian email held by ${who}`, { byEmail: { 'guardian@example.org': row } }, () => promoteRequest(guardianBase), reason] as const,
+      [`guardian account_id held by ${who}`, { byId: { 'guardian-1': row } }, () => promoteRequest(guardianBase), reason] as const,
+    ]);
+    let warn: jest.SpyInstance;
+    beforeEach(() => { warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined); });
+    afterEach(() => warn.mockRestore());
 
-    const response = await POST(athletePromoteRequest({ account_id: 'athlete-1' }));
-    const payload = await response.json();
+    async function expectNeutral(request: NextRequest, reason: string) {
+      const response = await POST(request);
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 403, body: { error: 'This address or sign-in ID cannot be used here.' },
+      });
+      expect(warn.mock.calls).toEqual([['login-held-elsewhere-refused', { route: 'intake/review-action', reason }]]);
+    }
 
-    expect(response.status).toBe(403);
-    expect(payload.error).toBe('Forbidden: account already exists in another organization');
-    expectNothingWritten();
+    test.each(cases)('%s', async (_label, accounts, request, reason) => {
+      stubAccounts(accounts);
+      await expectNeutral(request(), reason);
+      expectNothingWritten();
+    });
+
+    test('an athlete account_id another gym took after the check', async () => {
+      stubAccounts({});
+      // Words auth.ts does not use: the route goes by the type.
+      mockAthleteAccount.mockRejectedValueOnce(new LoginHeldElsewhereError('Any other words', 'other_organization'));
+      await expectNeutral(athletePromoteRequest({ account_id: 'athlete-1' }), 'other_organization');
+      expect(mockUpdateStatus).not.toHaveBeenCalled();
+    });
+
+    test('any other refusal of the athlete login write is passed on as it was', async () => {
+      stubAccounts({});
+      mockAthleteAccount.mockRejectedValueOnce(new ConflictError('Conflict: not this one', 'EXISTING_ATHLETE_ACCOUNT_CONFLICT'));
+      const response = await POST(athletePromoteRequest({ account_id: 'athlete-1' }));
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 409, body: { error: 'Conflict: not this one', code: 'EXISTING_ATHLETE_ACCOUNT_CONFLICT' },
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('a guardian login that moved to another gym after the check', async () => {
+      stubAccounts({});
+      mockStaffProvision.mockRejectedValueOnce(
+        new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization'),
+      );
+      await expectNeutral(promoteRequest(guardianBase), 'other_organization');
+      expect(mockUpsertGuardian).not.toHaveBeenCalled();
+      expect(mockUpdateStatus).not.toHaveBeenCalled();
+    });
   });
 
   test('an existing athlete account in this organization is still re-provisioned', async () => {

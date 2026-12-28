@@ -293,3 +293,25 @@ describe('Workout Templates on the gym floor', () => {
     expect(marks.filter((line) => !/\bt-body\b|\bt-label\b|var\(--t-md\)/.test(line)).map((line) => line.trim())).toEqual([]);
   });
 });
+
+/**
+ * UI walk U-07 (2026-12-23): three inline links on floor pages measured 22 to
+ * 31px. A link wears no `.btn`, so neither kiosk rule reaches it; it takes the
+ * floor itself, and `inline-flex`, without which `min-height` does nothing on
+ * an inline box.
+ */
+describe('inline links on floor pages take the tap floor', () => {
+  it.each([
+    ['AthleteImHere.tsx', /<Link href="\/schedule"[^>]*>Open Schedule<\/Link>/g, 2],
+    ['CoachNeedsYouStrip.tsx', /<Link href="\/coach\/intelligence"[^>]*>More reads: The Morning Read<\/Link>/g, 1],
+    ['CoachFloorFocus.tsx', /<Link href=\{SAFETY_HREF\}[^>]*>\{HOME\.safetyLink\}<\/Link>/g, 1],
+  ])('%s', (file, pattern, count) => {
+    const code = stripSourceComments(readFileSync(path.resolve(__dirname, '../../components', file), 'utf8'));
+    const links = code.match(pattern) ?? [];
+    expect(links).toHaveLength(count);
+    for (const link of links) {
+      expect(link).toContain('inline-flex');
+      expect(link).toContain('min-h-[var(--tap)]');
+    }
+  });
+});

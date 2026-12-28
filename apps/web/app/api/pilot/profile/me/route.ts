@@ -123,18 +123,18 @@ export async function PATCH(request: NextRequest) {
     if ('nickname' in body) {
       const raw = body.nickname;
       if (raw === null || raw === '') {
-        // The member clearing their own. Not a moderation event: no lock, and
-        // the record must not read as staff having intervened.
+        // The member clearing their own. Not a moderation event: it sets no
+        // lock and ends none, and the record must not read as staff having
+        // intervened.
         await clearNickname(principal.organizationId, principal.accountId, null);
         changed.push('nickname_cleared_by_self');
       } else {
+        const locked = () => NextResponse.json(
+          { ok: false, error: NICKNAME_REJECTION_MESSAGE.locked_by_staff, reason: 'locked_by_staff' },
+          { status: 409 },
+        );
         const profile = await getAccountProfile(principal.organizationId, principal.accountId);
-        if (isNicknameLocked(profile.nicknameClearedAt, now)) {
-          return NextResponse.json(
-            { ok: false, error: NICKNAME_REJECTION_MESSAGE.locked_by_staff, reason: 'locked_by_staff' },
-            { status: 409 },
-          );
-        }
+        if (isNicknameLocked(profile.nicknameClearedAt, now)) return locked();
         const validation = validateNickname(raw);
         if (!validation.ok || !validation.value) {
           return NextResponse.json(
@@ -146,7 +146,8 @@ export async function PATCH(request: NextRequest) {
             { status: 400 },
           );
         }
-        await setNickname(principal.organizationId, principal.accountId, validation.value);
+        // The write asks again: a takedown may have landed since the read above.
+        if (!(await setNickname(principal.organizationId, principal.accountId, validation.value))) return locked();
         changed.push('nickname');
       }
     }

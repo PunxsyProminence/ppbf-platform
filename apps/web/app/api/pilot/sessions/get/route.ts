@@ -8,7 +8,7 @@ import {
   toAdultOwnSession,
   toFamilySession,
 } from '@/src/server/pilot/familyRecordView';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, nullIfAccessRefused, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 
@@ -28,7 +28,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ found: false });
     }
 
-    await assertActorCanAccessAthlete(principal, sessionRecord.athlete_id);
+    // Someone else's id answers exactly as an id that does not exist (F-10).
+    const allowed = await nullIfAccessRefused('sessions/get', () => assertActorCanAccessAthlete(principal, sessionRecord.athlete_id));
+    if (allowed === null) {
+      return NextResponse.json({ found: false });
+    }
+
     // The athlete gets named fields (#1558 item three); staff keep the row.
     // D18 (lane ADULTVIEW-1; an AI decision under Jason's 2026-12-11 words):
     // an athlete reading their OWN session who is 18 or over by the stored

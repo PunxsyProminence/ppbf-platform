@@ -575,7 +575,7 @@ describe('the dry run and the plan hash', () => {
       expect(lines.some((line) => line.startsWith(`    held ${D1}: kept: its current version v2 holds an in-app edit (purpose)`))).toBe(true);
       expect(lines.some((line) => line.startsWith('RESULT: DRY RUN'))).toBe(true);
     } finally {
-      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     }
     expect((await head(org, 'drill_library', D2)).version).toBe(1);
     expect(await head(org, 'drill_library', D1)).toMatchObject({ version: 2, purpose: 'Coach purpose.' });

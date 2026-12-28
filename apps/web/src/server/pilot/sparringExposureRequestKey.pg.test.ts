@@ -128,6 +128,7 @@ let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
 let applyRunner: Apply;
+let describeFailure: (error: unknown) => string;
 let migrationSql: string;
 let moduleClient: Client;
 
@@ -266,7 +267,9 @@ beforeAll(async () => {
 
   const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
   applyFullSchema = fullSchema.applyFullSchema as typeof applyFullSchema;
-  applyRunner = (await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href)).applyMigrationTransaction as Apply;
+  const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
+  applyRunner = runner.applyMigrationTransaction as Apply;
+  describeFailure = runner.describeFailure as typeof describeFailure;
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 
   await buildTemplate();
@@ -475,6 +478,88 @@ describe('sparring exposure request key migration', () => {
     } finally {
       await client.end();
     }
+  });
+
+  /** The runner as the workflow starts it: its own process, given only the environment. */
+  async function runCli(connectionString: string, expectedDatabase: string): Promise<{ code: number | null; output: string }> {
+    const child = spawn(process.execPath, [RUNNER_PATH], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        NODE_ENV: 'test',
+        PPBF_POSTGRES_DISABLE_SSL: 'true',
+        AZURE_POSTGRES_CONNECTION_STRING: connectionString,
+        PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+        PPBF_EXPECTED_POSTGRES_DATABASE: expectedDatabase,
+      },
+    });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+    const code = await new Promise<number | null>((resolve) => { child.once('close', resolve); });
+    return { code, output };
+  }
+
+  test('the runner applies it from the command line, and a failed connect prints a fixed message and its SQLSTATE', async () => {
+    const client = await freshDatabase('sekey_cli');
+    await client.end();
+    const applied = await runCli(connectionStringFor('sekey_cli'), 'sekey_cli');
+    expect(applied.output).toContain('PILOT SPARRING EXPOSURE REQUEST KEY MIGRATION PASS');
+    expect(applied.code).toBe(0);
+
+    // PostgreSQL's own words here would be: database "sekey_absent" does not exist.
+    const absent = await runCli(connectionStringFor('sekey_absent'), 'sekey_absent');
+    expect(absent).toEqual({ code: 1, output: 'PILOT SPARRING EXPOSURE REQUEST KEY MIGRATION FAIL\nSPARRING_EXPOSURE_REQUEST_KEY_CONNECT_FAILED (SQLSTATE 3D000)\n' });
+
+    const elsewhere = await runCli(connectionStringFor('sekey_cli'), 'another_database');
+    expect(elsewhere).toEqual({ code: 1, output: 'PILOT SPARRING EXPOSURE REQUEST KEY MIGRATION FAIL\nPOSTGRES_TARGET_MISMATCH\n' });
+  });
+
+  test('a refusal the runner words itself is printed as worded', async () => {
+    const client = await freshDatabase('sekey_not_ready_text', 'none');
+    try {
+      const refused = await applyRunner(client, 'select 1').catch((error: unknown) => error);
+      expect(describeFailure(refused)).toBe('SPARRING_EXPOSURE_REQUEST_KEY_NOT_READY: table_ready, column_ready, check_ready, index_ready');
+    } finally {
+      await client.end();
+    }
+
+    expect(await runCli('', 'postgres')).toEqual({
+      code: 1, output: 'PILOT SPARRING EXPOSURE REQUEST KEY MIGRATION FAIL\nMISSING_AZURE_POSTGRES_CONNECTION_STRING\n',
+    });
+  });
+
+  test('a connection cut while the runner waits prints a fixed message and its SQLSTATE, no driver text or stack', async () => {
+    const holder = await freshDatabase('sekey_cut');
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    try {
+      await holder.query('begin');
+      await holder.query('lock table pilot.sparring_exposure in access share mode');
+      const run = runCli(connectionStringFor('sekey_cut'), 'sekey_cut');
+      let cut = 0;
+      for (let i = 0; i < 300 && cut === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        cut = (await admin.query(
+          `select pg_terminate_backend(pid) from pg_stat_activity
+            where datname = 'sekey_cut' and wait_event_type = 'Lock' and pid <> pg_backend_pid()`,
+        )).rows.length;
+      }
+      expect(cut).toBe(1);
+      expect(await run).toEqual({ code: 1, output: 'PILOT SPARRING EXPOSURE REQUEST KEY MIGRATION FAIL\nSPARRING_EXPOSURE_REQUEST_KEY_APPLY_FAILED (SQLSTATE 57P01)\n' });
+    } finally {
+      await admin.end();
+      await holder.end();
+    }
+  });
+
+  test('a failure this runner did not word is never printed in its own words', () => {
+    const withCode = (code: unknown) => Object.assign(new Error('postgres://user:secret@host/db refused'), { code });
+    expect(describeFailure(withCode('42501'))).toBe('SPARRING_EXPOSURE_REQUEST_KEY_APPLY_FAILED (SQLSTATE 42501)');
+    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', '425011', 'x42501', 42501, undefined]) {
+      expect(describeFailure(withCode(code))).toBe('SPARRING_EXPOSURE_REQUEST_KEY_APPLY_FAILED (no SQLSTATE)');
+    }
+    expect(describeFailure('postgres://user:secret@host/db')).toBe('SPARRING_EXPOSURE_REQUEST_KEY_APPLY_FAILED (no SQLSTATE)');
   });
 });
 

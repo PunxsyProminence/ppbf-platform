@@ -270,7 +270,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
 
       {!readOnly && (
         <div className="mt-[var(--s4)] space-y-[var(--s3)]">
-          <label htmlFor="own-goal" className="t-label">
+          <label htmlFor="own-goal" className="t-label card-ink-label">
             What do you want to be able to do?
           </label>
           <input
@@ -282,7 +282,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
             placeholder="Run a mile without stopping"
           />
 
-          <label htmlFor="own-goal-why" className="t-label">
+          <label htmlFor="own-goal-why" className="t-label card-ink-label">
             Why it matters — only if you want to say
           </label>
           <input
@@ -294,7 +294,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
             placeholder="Because I quit last time"
           />
 
-          <label htmlFor="own-goal-date" className="t-label">
+          <label htmlFor="own-goal-date" className="t-label card-ink-label">
             A date, if there is one. Most goals do not need one.
           </label>
           <input
@@ -325,7 +325,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
           screen reader. role="status" announces it. */}
       {pressedGoal && (
         <p className="tcard-earned mt-[var(--s4)]" role="status">
-          <b>{pressedGoal.title}</b>
+          <b className="[overflow-wrap:anywhere]">{pressedGoal.title}</b>
           <span>You said you would. You did.</span>
         </p>
       )}
@@ -349,17 +349,17 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
 
       {working.length > 0 && (
         <div className="mt-[var(--s5)]">
-          <h4 className="t-label">Working on</h4>
+          <h4 className="t-label card-ink-label">Working on</h4>
           <ul className="mt-[var(--s3)] space-y-[var(--s3)]" role="list">
             {working.map((goal) => (
               <li
                 key={goal.goal_id}
-                className="rounded-[var(--r-md)] border-2 border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] p-[var(--s4)]"
+                className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] p-[var(--s4)]"
               >
-                <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">{goal.title}</p>
+                <p className="text-[length:var(--t-md)] text-[color:var(--card-ink)] [overflow-wrap:anywhere]">{goal.title}</p>
                 {goal.why_it_matters && (
                   <p
-                    className="mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]"
+                    className="mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--card-ink-muted)] [overflow-wrap:anywhere]"
                     style={{ fontFamily: 'var(--font-hand)' }}
                   >
                     {goal.why_it_matters}
@@ -389,13 +389,13 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
 
       {reached.length > 0 && (
         <div className="mt-[var(--s5)]">
-          <h4 className="t-label">Done</h4>
+          <h4 className="t-label card-ink-label">Done</h4>
           <ul className="mt-[var(--s3)] space-y-[var(--s2)]" role="list">
             {reached.map((goal) => (
               <li
                 key={goal.goal_id}
                 className={
-                  'rounded-[var(--r-md)] border-2 border-[color:var(--brass-600)] bg-[rgba(0,0,0,.3)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]'
+                  'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--card-ink)] [overflow-wrap:anywhere]'
                   + (pressed === `goal:${goal.goal_id}` ? ' tcard-seal-slot--pressed' : '')
                 }
               >
@@ -411,7 +411,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
                       onClick={() => void undoReached(goal.goal_id)}
                       disabled={undoing.has(`${athleteId}:${goal.goal_id}`)}
                       aria-label={`Undo "${goal.title}"`}
-                      className="btn btn--ghost min-h-[var(--tap)] disabled:opacity-60"
+                      className="btn min-h-[var(--tap)] disabled:opacity-60"
                     >
                       {undoing.has(`${athleteId}:${goal.goal_id}`) ? 'Undoing…' : 'Undo'}
                     </button>

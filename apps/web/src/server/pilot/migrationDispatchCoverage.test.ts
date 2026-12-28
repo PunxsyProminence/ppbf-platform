@@ -559,5 +559,28 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // pilot.learning_policies, which learning-loop creates; its SQL refuses to
     // run without the table.
     expect(at('learning-policy-gap-outcome-verdict-kind')).toBeGreaterThan(at('learning-loop'));
+    // progression-gap-start-day adds columns and a unique index to
+    // pilot.progression_gaps, which progression creates, and keys its attempt
+    // table onto it; its SQL refuses to run without the table.
+    expect(at('progression-gap-start-day')).toBeGreaterThan(at('progression'));
+    // athlete-track-progress-issue-fk replaces a key on the plan marks' table; its
+    // SQL refuses to run before athlete-track-session-progress creates it.
+    expect(at('athlete-track-progress-issue-fk')).toBeGreaterThan(at('athlete-track-session-progress'));
+    // athlete-track-session-issues keys its rows onto the development blocks
+    // and the issued workouts; its SQL refuses to run without either table.
+    expect(at('athlete-track-session-issues')).toBeGreaterThan(at('athlete-development-blocks'));
+    expect(at('athlete-track-session-issues')).toBeGreaterThan(at('workout-issues'));
+    // knowledge-ladder-lesson-start replaces the snapshot guard knowledge-ladder
+    // creates, so knowledge-ladder run after it would put the old rule back.
+    expect(at('knowledge-ladder-lesson-start')).toBeGreaterThan(at('knowledge-ladder'));
+    // behaviour-key-direction adds a column to pilot.behaviour_keys and replaces its
+    // guard function, both from learning-loop; its SQL refuses to run without the table.
+    expect(at('behaviour-key-direction')).toBeGreaterThan(at('learning-loop'));
+    // behaviour-drafts adds two columns to pilot.behaviour_observations (learning-loop), and its
+    // SQL refuses to run without it; its guard reads tables and columns these others add.
+    for (const prerequisite of ['learning-loop', 'video-sessions', 'capture-sessions', 'drill-library-v3', 'session-scripts', 'data-retention-deletion']) {
+      expect(at(prerequisite)).toBeGreaterThan(-1);
+      expect(at('behaviour-drafts')).toBeGreaterThan(at(prerequisite));
+    }
   });
 });

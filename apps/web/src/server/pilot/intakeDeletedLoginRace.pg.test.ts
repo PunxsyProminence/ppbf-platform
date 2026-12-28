@@ -18,10 +18,19 @@
 //   4. A LOGIN LINKED MID-RETIRE. A login with no athlete_id gets no lock key.
 //      The retire statement waits on that row while intake commits a new
 //      athlete and links the login to it; the retire then leaves it alone.
+//   5. THE PLATFORM OWNER'S LOGIN (A-017b). The athlete-login write refuses a
+//      login marked the platform owner's, whenever the mark lands before its
+//      update, and changes nothing. It still takes an ordinary athlete login.
+//   6. ANOTHER GYM'S LOGIN (A-017b). The write refuses it with the typed
+//      LoginHeldElsewhereError, which neutralLoginRefusal answers neutrally.
+//   7. NO DEADLOCK WITH MEDIA CONSENT (A-017b). An adult athlete's own consent
+//      and a promotion of the same athlete, open together, both finish.
 //
 // Each fails if its guard is removed: the unconditional check (1), intake's
 // lock or the runner's lock (2), intake's lock or the lock SQL (3), the
-// retire statement's planned-athlete_id clause (4). Without the locks the two
+// retire statement's planned-athlete_id clause (4), the write's
+// is_platform_owner clause or its second read (5), the typed throw (6). (7)
+// fails if the write's read takes FOR UPDATE. Without the locks the two
 // sides each check before the other writes.
 //
 // WHY REAL POSTGRES. The guarantee is about two connections and advisory
@@ -43,7 +52,11 @@ import { pathToFileURL } from 'node:url';
 
 import { Client, Pool, type PoolClient } from 'pg';
 
-import { writePromotedAthleteRecord } from './intake';
+import { withdrawOwnMediaConsent } from './athleteMediaConsent';
+import { createOrUpdateAthleteAccountWithClient } from './auth';
+import { withTransaction } from './db';
+import { LOGIN_NOT_USABLE_HERE_MESSAGE, LoginHeldElsewhereError, neutralLoginRefusal } from './errors';
+import { assertAthleteAccountIdProvisionable, linkGuardianAthlete, writePromotedAthleteRecord } from './intake';
 
 jest.setTimeout(420_000);
 
@@ -106,6 +119,9 @@ const MIGRATIONS = [
   'pilot_slice_postgres_data_retention_deletion_migration.sql',
   // pilot.athletes.emergency_contact_note, which upsertAthlete writes.
   'pilot_slice_postgres_emergency_contact_note_migration.sql',
+  // The columns a media consent writes on pilot.waivers.
+  'pilot_slice_postgres_guardian_media_consent_migration.sql',
+  'pilot_slice_postgres_waiver_recorded_by_migration.sql',
 ];
 
 const ORG = 'org-idlr';
@@ -338,6 +354,7 @@ afterEach(() => {
 // Each case starts from the organization and its coach alone, so a guard
 // removed for one case cannot fail the cases after it.
 beforeEach(async () => {
+  await client.query('delete from pilot.waivers');
   await client.query('delete from pilot.athletes');
   await client.query('delete from pilot.session_tokens');
   await client.query('delete from pilot.organization_memberships');
@@ -463,4 +480,249 @@ test('a login linked to a new athlete while the retire waits on it is left alone
   expect(await loginDeleted('idlr-kid-c')).toBe(false);
   expect(await athleteRow('ATH-C')).toEqual({ deleted: false });
   expect(await liveRecordsHeldByDeletedLogins()).toEqual([]);
+});
+
+describe("the athlete-login write and the platform owner's login (A-017b)", () => {
+  const LOGIN = 'idlr-kid-d';
+  const MARK_SQL = 'update pilot.accounts set is_platform_owner = true where account_id = $1';
+
+  // The whole login: its row, its membership and its sessions. The write
+  // changes all three when it is allowed.
+  async function wholeLogin() {
+    const [account, membership, sessions] = [
+      await client.query('select * from pilot.accounts where account_id = $1', [LOGIN]),
+      await client.query('select * from pilot.organization_memberships where account_id = $1', [LOGIN]),
+      await client.query('select * from pilot.session_tokens where account_id = $1', [LOGIN]),
+    ];
+    return { account: account.rows, membership: membership.rows, sessions: sessions.rows };
+  }
+
+  // The write as intake promotion makes it, in one transaction with intake's
+  // own check. `afterCheck` runs between the two; `afterRead` runs once,
+  // between the write's first read of the login and its update.
+  function write(
+    { afterCheck, afterRead }: { afterCheck?: () => Promise<unknown>; afterRead?: () => Promise<unknown> } = {},
+  ): Promise<void> {
+    let hook = afterRead;
+    return withTransaction(async (tx) => {
+      if (afterCheck) {
+        await assertAthleteAccountIdProvisionable({ accountId: LOGIN, athleteId: 'ATH-D', organizationId: ORG }, tx);
+        await afterCheck();
+      }
+      await createOrUpdateAthleteAccountWithClient(
+        new Proxy(tx, {
+          get(target, prop) {
+            if (prop !== 'query') return Reflect.get(target, prop);
+            return async (text: string, values?: unknown[]) => {
+              const result = await target.query(text, values);
+              if (hook && text.includes('from pilot.accounts where account_id = $1')) {
+                const run = hook;
+                hook = undefined;
+                await run();
+              }
+              return result;
+            };
+          },
+        }),
+        LOGIN,
+        'ATH-D',
+        ORG,
+      );
+    });
+  }
+
+  // The one neutral answer another gym's login gets too.
+  async function expectNeutralRefusal(refusal: Promise<unknown>, reason = 'platform_owner'): Promise<void> {
+    const error = await refusal.then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(LoginHeldElsewhereError);
+    expect(error).toMatchObject({ reason });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(neutralLoginRefusal(error, 'test')).toMatchObject({ status: 403, message: LOGIN_NOT_USABLE_HERE_MESSAGE });
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  // If the write ever locks the login as it reads it, a mark made between its
+  // read and its update cannot land: fail then, not at the suite's timeout.
+  beforeAll(() => client.query("set lock_timeout = '10s'"));
+  afterAll(() => client.query('reset lock_timeout'));
+
+  // An active athlete login with a PIN, a membership and a live session, so a
+  // write that goes through shows on all of them.
+  beforeEach(async () => {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, pin_hash)
+       values ($1, 'athlete', $2, 'ppbf_local', true, 'made-up-hash')`,
+      [LOGIN, ORG],
+    );
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+       values ($1, $2, 'athlete', true)`,
+      [LOGIN, ORG],
+    );
+    await client.query(
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id)
+       values ('made-up-token-hash', $1, $2)`,
+      [LOGIN, ORG],
+    );
+  });
+
+  test.each([
+    ['a first link', null],
+    ['a repeat for the same athlete', 'ATH-D'],
+  ])('an ordinary athlete login is taken (%s)', async (_label, linkedTo) => {
+    await client.query('update pilot.accounts set athlete_id = $2 where account_id = $1', [LOGIN, linkedTo]);
+
+    await write();
+
+    const after = await wholeLogin();
+    expect(after.account).toMatchObject([
+      { role: 'athlete', athlete_id: 'ATH-D', active_flag: false, pin_hash: null, is_platform_owner: false },
+    ]);
+    expect(after.membership).toMatchObject([{ role: 'athlete', active_flag: false }]);
+    expect(after.sessions).toMatchObject([{ revoked_at: expect.any(Date) }]);
+  });
+
+  test.each([
+    ['the flag alone', MARK_SQL],
+    ['the role alone', "update pilot.accounts set role = 'platform_owner' where account_id = $1"],
+  ])("a login already marked the platform owner's is refused and left as it was (%s)", async (_label, markSql) => {
+    await client.query(markSql, [LOGIN]);
+    const before = await wholeLogin();
+
+    await expectNeutralRefusal(write());
+
+    expect(await wholeLogin()).toEqual(before);
+  });
+
+  test.each([
+    ["between intake's check and the write", 'afterCheck'],
+    ["between the write's read and its update", 'afterRead'],
+  ])('a mark committed %s is refused and left as it was', async (_label, when) => {
+    let marked: unknown = null;
+
+    await expectNeutralRefusal(write({ [when]: async () => {
+      await client.query(MARK_SQL, [LOGIN]);
+      marked = await wholeLogin();
+    } }));
+
+    expect(marked).not.toBeNull();
+    expect(await wholeLogin()).toEqual(marked);
+  });
+
+  test('a login that moves to another gym between the read and the update gets the same refusal', async () => {
+    await client.query(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ('org-idlr-moved', 'org-idlr-moved', 'inactive')`,
+    );
+    try {
+      await expectNeutralRefusal(write({ afterRead: () => client.query(
+        "update pilot.accounts set organization_id = 'org-idlr-moved' where account_id = $1", [LOGIN],
+      ) }), 'other_organization');
+    } finally {
+      await client.query('delete from pilot.session_tokens');
+      await client.query('delete from pilot.organization_memberships');
+      await client.query('delete from pilot.accounts where account_id = $1', [LOGIN]);
+      await client.query("delete from pilot.organizations where organization_id = 'org-idlr-moved'");
+    }
+  });
+
+  test("a login that becomes a coach's between the read and the update is an ordinary 409", async () => {
+    await expect(write({ afterRead: () => client.query("update pilot.accounts set role = 'coach' where account_id = $1", [LOGIN]) }))
+      .rejects.toMatchObject({ status: 409, code: 'EXISTING_ATHLETE_ACCOUNT_CONFLICT' });
+  });
+
+  test('a mark still uncommitted when the write starts is waited for, then refused', async () => {
+    const marker = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await marker.connect();
+    try {
+      await marker.query('begin');
+      await marker.query(MARK_SQL, [LOGIN]);
+
+      const refusal = write();
+      const settled = refusal.then(() => false, () => false);
+      expect(await Promise.race([waitForLockWaiter('transactionid'), settled])).toBe(true);
+      await marker.query('commit');
+
+      await expectNeutralRefusal(refusal);
+    } finally {
+      await marker.query('rollback').catch(() => {});
+      await marker.end();
+    }
+
+    expect(await wholeLogin()).toMatchObject({
+      account: [{ is_platform_owner: true, athlete_id: null, active_flag: true, pin_hash: 'made-up-hash' }],
+      membership: [{ active_flag: true }],
+      sessions: [{ revoked_at: null }],
+    });
+  });
+
+  // The promotion holds the login, updated, while the athlete's own consent
+  // holds the consent-set lock and inserts a waiver that references the login.
+  // The promotion then asks for that lock. If the insert had to wait for the
+  // promotion, each would be waiting for the other. An adult's promotion ends
+  // in the ordinary refusal of a guardian link, not in a deadlock (40P01).
+  test('an adult athlete withdrawing media consent while a promotion is open: both finish', async () => {
+    const record = { organizationId: ORG, accountId: LOGIN, athlete: { ...athlete('ATH-D'), dob: '1990-01-01' } };
+    await writePromotedAthleteRecord(record);
+    await client.query("update pilot.accounts set athlete_id = 'ATH-D' where account_id = $1", [LOGIN]);
+
+    let consentPast = false;
+    let promotionWaited = false;
+    let consent: Promise<unknown> = Promise.resolve();
+    const promotion = withTransaction(async (tx) => {
+      await writePromotedAthleteRecord(record, tx);
+      await createOrUpdateAthleteAccountWithClient(tx, LOGIN, 'ATH-D', ORG);
+
+      consent = withTransaction(async (consentTx) => {
+        await withdrawOwnMediaConsent({ organizationId: ORG, athleteId: 'ATH-D', recordedByAccountId: LOGIN }, consentTx);
+        consentPast = true;
+        // Still open: it holds the consent-set lock until the promotion wants it.
+        promotionWaited = await waitForLockWaiter('advisory', 30_000);
+      }).then(() => 'recorded', (error: { code?: string }) => error.code ?? 'error')
+        .finally(() => { consentPast = true; });
+
+      // The consent has written its waiver or failed, or is blocked on this
+      // transaction.
+      while (!consentPast && !(await waitForLockWaiter('transactionid', 100)));
+      await linkGuardianAthlete(
+        { organizationId: ORG, parentId: 'idlr-parent', athleteId: 'ATH-D', relationshipToAthlete: 'guardian' }, tx,
+      );
+    }).then(() => 'linked', (error: { code?: string }) => error.code ?? 'error');
+
+    const promoted = await promotion;
+    expect({ consent: await consent, promotion: promoted }).toEqual({ consent: 'recorded', promotion: 'GUARDIAN_LINK_ENDED' });
+    expect(promotionWaited).toBe(true);
+    const waivers = await client.query('select status, recorded_by_account_id from pilot.waivers');
+    expect(waivers.rows).toEqual([{ status: 'withdrawn', recorded_by_account_id: LOGIN }]);
+  });
+});
+
+// Holds the class and the reason, and not the words: a route has to be able to
+// answer neutrally whatever the message says.
+test("another gym's login is refused with the typed error, which neutralLoginRefusal answers neutrally (A-017b)", async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const login = () => client.query("select * from pilot.accounts where account_id = 'idlr-kid-there'");
+  await client.query(
+    `insert into pilot.organizations (organization_id, organization_name, status) values ('org-idlr-other', 'org-idlr-other', 'inactive')`,
+  );
+  try {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('idlr-kid-there', 'athlete', 'org-idlr-other', 'ppbf_local')`,
+    );
+    const before = (await login()).rows;
+
+    const error = await withTransaction((tx) => createOrUpdateAthleteAccountWithClient(tx, 'idlr-kid-there', 'ATH-E', ORG))
+      .then(() => null, (thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(LoginHeldElsewhereError);
+    expect(error).toMatchObject({ reason: 'other_organization' });
+    expect(neutralLoginRefusal(error, 'test')).toMatchObject({ status: 403, message: LOGIN_NOT_USABLE_HERE_MESSAGE });
+    expect((await login()).rows).toEqual(before);
+  } finally {
+    warn.mockRestore();
+    await client.query("delete from pilot.accounts where account_id = 'idlr-kid-there'");
+    await client.query("delete from pilot.organizations where organization_id = 'org-idlr-other'");
+  }
 });

@@ -6,6 +6,7 @@
  */
 
 import { endThisSession, endThisSessionWithOutcome, signOutsAnswered } from './signOut';
+import { resetSessionChangedForTests, subscribeSessionChange } from './sessionChanged';
 
 type Held = { resolve: (status: number) => void; reject: () => void };
 
@@ -81,5 +82,39 @@ describe('SIGNOUT-3: signOutsAnswered', () => {
       credentials: 'include',
       keepalive: true,
     });
+  });
+});
+
+// Every sign-out control goes through endThisSession, /login?logout=true and
+// the tablet's idle sign-out included.
+describe('a sign-out says the session is changing, whatever comes back', () => {
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { addEventListener: () => {}, removeEventListener: () => {}, localStorage: { setItem: () => {} } },
+    });
+  });
+  afterEach(() => {
+    // Node has a real BroadcastChannel: close it, or the run never ends.
+    resetSessionChangedForTests();
+    if (realWindow) Object.defineProperty(globalThis, 'window', realWindow);
+    else delete (globalThis as { window?: unknown }).window;
+  });
+
+  test.each<[number | 'throw']>([[200], [401], [500], [503], ['throw']])('on %s: as it goes out and as it ends', async (status) => {
+    const told = jest.fn();
+    subscribeSessionChange(told);
+    let heardBeforeSending = -1;
+    const fetcher = (async () => {
+      await Promise.resolve();
+      heardBeforeSending = told.mock.calls.length;
+      if (status === 'throw') throw new TypeError('Failed to fetch');
+      return { ok: status < 300, status };
+    }) as unknown as typeof fetch;
+    await endThisSession(fetcher);
+
+    expect(heardBeforeSending).toBe(1);
+    expect(told).toHaveBeenCalledTimes(2);
   });
 });

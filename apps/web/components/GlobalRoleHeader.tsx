@@ -10,6 +10,7 @@ import {
   subscribeRoleSession,
 } from "./roleSession";
 import { apiBase } from '@/lib/apiBase';
+import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import { roleWords } from '@/src/shared/roleWords';
 import { isRefusalSurface } from "./buildingMap";
 import ChromeLink from "./ChromeLink";
@@ -21,9 +22,12 @@ import JobBar from "./JobBar";
 import CardCatalog from "./CardCatalog";
 import CommandsOverlay from "./CommandsOverlay";
 import SafetyAttentionBadge from "./SafetyAttentionBadge";
+import SignedInName from "./SignedInName";
 import SoundToggle from "./SoundToggle";
+import { openInPlaceOnClick } from "./useTabParam";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
+import { announceRedirectSignInEnd } from "@/src/lib/sessionChanged";
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
 
@@ -99,6 +103,12 @@ export default function GlobalRoleHeader() {
     if (session === null) setStretch(stretch + 1);
   }
   const signOutState = signOutAttempt && signOutAttempt.stretch === stretch ? signOutAttempt.state : "idle";
+
+  /* Back from Microsoft sign-in: the other windows are told, on whatever page
+     the callback landed (the bar is on every one). */
+  useEffect(() => {
+    announceRedirectSignInEnd();
+  }, [pathname]);
 
   /* This bar is the one component mounted on every route (see app/layout.tsx),
      so it is the only place guaranteed to run regardless of which page-level
@@ -211,6 +221,7 @@ export default function GlobalRoleHeader() {
     return (
       <div
         data-wall-session-exit=""
+        data-session-bar=""
         style={{ position: "fixed", top: "var(--s4)", right: "var(--s4)", zIndex: 900 }}
         className="mat-leather flex items-center gap-[var(--s3)] rounded-[var(--r-sm)] border-2 border-[var(--brass-700)] p-[var(--s2)] shadow-[0_3px_10px_rgba(0,0,0,.45)]"
       >
@@ -249,7 +260,7 @@ export default function GlobalRoleHeader() {
   // Minimal bar pre-auth, on login, and on a screen refusing this session.
   if (!session || pathname === "/login" || refusedHere) {
     return (
-      <header className={SHELL}>
+      <header data-session-bar="" className={SHELL}>
         <div className={BAR}>
           <span className={EYEBROW}>PPBF</span>
           {/* A refusal screen is still a signed-in screen: a marked gym tablet
@@ -295,8 +306,17 @@ export default function GlobalRoleHeader() {
     else router.replace("/login");
   }
 
+  /* The job bar's "Home" is the page the role lands on, so this "Home" names
+     the same one (UI walk U-17): one name, one place. An athlete has no job
+     bar, so theirs still goes by way of /dashboard, which loads the workspace
+     afresh. Changing its tab in place would go around the workspace's own tab
+     setter and leave a check-in acting on the tab they had left (review of
+     #3017, R1). */
+  const homeHref =
+    (session.role !== "athlete" && getPilotRoleDestination(session.role, session.boardSeat)) || "/dashboard";
+
   return (
-    <header className={SHELL}>
+    <header data-session-bar="" className={SHELL}>
       <div className={BAR}>
         {/* PHONE (parent walk 2026-10-19 item 11: the room name read "FRONT OF…").
             This group held the caption, the role plate and the corridor on one
@@ -324,8 +344,11 @@ export default function GlobalRoleHeader() {
               .plaque itself because that class pins 13px through the `font:`
               shorthand, which would beat the ladder size every other control on
               this bar uses. */}
-          <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
-            {roleWords(session.role)}
+          <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-[var(--s2)]">
+            <SignedInName key={`name:${session.role}:${pathname}`} role={session.role} />
+            <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
+              {roleWords(session.role)}
+            </span>
           </span>
           {/* Gym tablet idle sign-out (lane U1, AS2-b; OW25-53 A). Renders
               nothing on an unmarked device; on a marked one, a "Gym tablet"
@@ -417,9 +440,13 @@ export default function GlobalRoleHeader() {
               that the chassis has mounted. Re-reading the ruling, it names the
               duplicate in RoleStandaloneView, not this one. This is the
               original; the copy one band down is what goes. */}
-          <ChromeLink href="/dashboard" className={CONTROL_QUIET}>
-            Home
-          </ChromeLink>
+          {/* The same same-page handling as the job bar's Home: a Parent Hub tab
+              left open returns to Overview (review of #3017). */}
+          <span className="contents" onClickCapture={(event) => openInPlaceOnClick(event, homeHref)}>
+            <ChromeLink href={homeHref} className={CONTROL_QUIET}>
+              Home
+            </ChromeLink>
+          </span>
           <button type="button" onClick={() => void signOut()} disabled={signOutState === "pending"} className={CONTROL_EXIT}>
             Logout
           </button>

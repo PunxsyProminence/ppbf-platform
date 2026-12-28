@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 
 import { apiBase } from '@/lib/apiBase';
+import { changingSession } from '@/src/lib/sessionChanged';
 import { requiresDocumentLoad } from '@/components/cameraDocuments';
 import { clearRoleSession } from '@/components/roleSession';
 import { CONTROL_EXIT } from '@/components/sessionBarControls';
@@ -72,12 +73,12 @@ export default function ChangePinPage() {
 
     setBusy(true);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/auth/change-pin`, {
+      const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/change-pin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ current_pin: currentPin, new_pin: newPin }),
-      });
+      }));
       const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
 
       if (!response.ok || !payload.ok) {

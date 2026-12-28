@@ -184,6 +184,17 @@ describe('the printed card', () => {
     }
   });
 
+  it('leaves the coach of record and program off a staff member’s own sheet', () => {
+    const { container } = render(
+      <PrintableFightCard card={{ ...card({ coachName: null }), staffOwnCard: true }} />,
+    );
+
+    expect(screen.queryByText('In your corner')).toBeNull();
+    expect(screen.queryByText('No coach of record yet')).toBeNull();
+    expect(container.querySelector('.print-card-programme')).toBeNull();
+    expect(screen.getByText('At the gym')).toBeTruthy();
+  });
+
   it('is honest about what the platform does not know', () => {
     render(<PrintableFightCard card={card({ coachName: null, timeAtGym: null, ringName: null })} />);
 

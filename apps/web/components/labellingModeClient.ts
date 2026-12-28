@@ -1,4 +1,5 @@
 import { apiBase } from '@/lib/apiBase';
+import { announceSessionChange, changingSession } from '@/src/lib/sessionChanged';
 
 /**
  * The browser's only door to /api/pilot/teach-shadow/labelling-mode
@@ -55,6 +56,7 @@ export function localEndMs(endsAtIso: string, serverDateHeader: string | null, n
 
 /** A new document, not a soft navigation: nothing of the last page survives it. */
 export function leaveLabelling(destination = '/login'): void {
+  announceSessionChange();
   window.location.replace(destination);
 }
 
@@ -104,14 +106,15 @@ export interface ModeWriteResult {
 
 async function send(method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<ModeWriteResult> {
   try {
-    const response = await fetch(`${apiBase()}${URL_PATH}`, {
+    // Start, switch and end each rewrite the session cookie.
+    const response = await changingSession(fetch(`${apiBase()}${URL_PATH}`, {
       method,
       credentials: 'include',
       cache: 'no-store',
       ...(body === undefined
         ? {}
         : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-    });
+    }));
     const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: unknown };
     if (response.ok && payload.ok) return { ok: true, error: null, status: response.status };
     return {

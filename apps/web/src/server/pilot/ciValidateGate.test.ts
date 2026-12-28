@@ -258,6 +258,29 @@ describe('ci.yml is wired to the gate', () => {
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
 
+type Job = { name: string; status: string; conclusion: string | null };
+const job = (name: string, status: string, conclusion: string | null = null): Job => ({ name, status, conclusion });
+const ok = (name: string) => job(name, 'completed', 'success');
+const skipped = (name: string) => job(name, 'completed', 'skipped');
+/**
+ * A main run's jobs in its latest attempt, as the jobs API lists them. A job
+ * whose needs have not finished is not listed yet (OBSERVED on run
+ * 51649658815, 2026-12-24: static and every pg shard done, unit in progress,
+ * no validate entry). Only `green` tested its range and passed.
+ */
+const RUN = {
+  classifying: [job('classify', 'in_progress')],
+  queued: [ok('classify'), job('static', 'queued'), job('unit', 'queued')],
+  running: [ok('classify'), ok('static'), job('unit', 'in_progress'), ok('pg (1)')],
+  validating: [ok('classify'), ok('static'), ok('unit'), ok('pg (1)'), job('validate', 'in_progress')],
+  failed: [ok('classify'), ok('static'), ok('unit'), job('pg (3)', 'completed', 'failure'), job('validate', 'completed', 'failure')],
+  cancelled: [ok('classify'), ok('static'), job('unit', 'completed', 'cancelled'), job('validate', 'completed', 'failure')],
+  cancelledInValidate: [ok('classify'), ok('static'), ok('unit'), job('validate', 'completed', 'cancelled')],
+  superseded: [ok('classify'), skipped('static'), skipped('unit'), skipped('pg'), job('validate', 'completed', 'failure')],
+  docsOnly: [ok('classify'), skipped('static'), skipped('unit'), skipped('pg'), ok('validate')],
+  green: [ok('classify'), ok('static'), ok('unit'), ok('pg (1)'), ok('validate')],
+} satisfies Record<string, Job[]>;
+
 describe('the gate on a main commit already replaced', () => {
   const allSkipped = { static: 'skipped', unit: 'skipped', pg: 'skipped', e2e: 'skipped' } as const;
 
@@ -343,9 +366,10 @@ describe('supersede: the decision at the start of a main run', () => {
     execFileSync('git', ['clone', '-q', origin, dir], { stdio: ['ignore', 'pipe', 'pipe'] });
     return dir;
   };
-  const pushRun = (sha: string, id: number, staticJob: { status: string; conclusion: string | null } | null, event = 'push') => {
-    runsBySha[sha] = [...(runsBySha[sha] ?? []), { id, event, head_branch: 'main', head_sha: sha }];
-    jobsByRun[String(id)] = staticJob ? [{ name: 'classify', status: 'completed', conclusion: 'success' }, { name: 'static', ...staticJob }] : [{ name: 'classify', status: 'in_progress', conclusion: null }];
+  /** A run for this commit, with its latest attempt's jobs; `run` overrides the run's own fields. */
+  const pushRun = (sha: string, id: number, jobs: Job[], run: Record<string, string> = {}) => {
+    runsBySha[sha] = [...(runsBySha[sha] ?? []), { id, event: 'push', head_branch: 'main', head_sha: sha, ...run }];
+    jobsByRun[String(id)] = jobs;
   };
 
   function runSupersede(cwd: string, sha: string, extraEnv: Record<string, string> = {}): Promise<{ status: number; stdout: string; outputs: Record<string, string>; summary: string }> {
@@ -421,7 +445,7 @@ describe('supersede: the decision at the start of a main run', () => {
       expect(orphan.outputs.range_base).toBe(commits[0]);
       expect(orphan.stdout).toContain('has no ci run of its own');
 
-      pushRun(newer, 40, null); // the head's own run exists (still classifying)
+      pushRun(newer, 40, RUN.classifying); // the head's own run exists
       const { status, outputs, summary } = await runSupersede(lagging, commits[3]);
       expect(status).toBe(0);
       expect(outputs.superseded_by).toBe(newer);
@@ -430,7 +454,7 @@ describe('supersede: the decision at the start of a main run', () => {
       expect(summary).toContain(newer);
 
       // A re-run is never marked superseded: it walks and runs in full.
-      pushRun(commits[2], 32, { status: 'completed', conclusion: 'success' });
+      pushRun(commits[2], 32, RUN.green);
       const rerun = await runSupersede(lagging, commits[3], { RUN_ATTEMPT: '2' });
       expect(rerun.outputs.superseded_by).toBe('');
       expect(rerun.outputs.range_base).toBe(commits[2]);
@@ -440,25 +464,106 @@ describe('supersede: the decision at the start of a main run', () => {
     }
   });
 
-  it('newest: diffs from the last commit whose own run ran, and lists the commits it carries', async () => {
+  it('newest: diffs from the last commit whose own run finished green, and lists the commits it carries', async () => {
     const checkout = clone('newest');
-    pushRun(commits[2], 12, { status: 'completed', conclusion: 'skipped' }); // c2 was replaced
-    pushRun(commits[1], 11, { status: 'in_progress', conclusion: null }); // c1 is running in full
-    const { status, outputs, summary } = await runSupersede(checkout, commits[3]);
+    pushRun(commits[2], 12, RUN.superseded); // c2 was replaced
+    pushRun(commits[1], 11, RUN.running); // c1 is running in full: it may yet be cancelled
+    pushRun(commits[0], 10, RUN.green);
+    const { status, stdout, outputs, summary } = await runSupersede(checkout, commits[3]);
 
     expect(status).toBe(0);
     expect(outputs.superseded_by).toBe('');
+    expect(outputs.range_base).toBe(commits[0]);
+    expect(outputs.carried).toBe(`${commits[2]} ${commits[1]}`);
+    expect(stdout).toContain(`diffing from ${commits[0]}, the last commit whose own run finished green`);
+    expect(summary).toContain(`- \`${commits[2]}\``);
+    expect(summary).toContain(`- \`${commits[1]}\``);
+  });
+
+  /*
+   * ChatGPT review N2 (Release S3, 2026-12-24): the walk used to stop at an
+   * ancestor whose static job was queued, running or passed. When that run was
+   * then cancelled or failed in another job, no run tested its diff -- pg was
+   * skipped on main for two commits that day until a manual re-run.
+   */
+  it.each([
+    ['still classifying', RUN.classifying],
+    ['queued', RUN.queued],
+    ['running (static passed, unit still going)', RUN.running],
+    ['running its validate', RUN.validating],
+    ['failed in pg after static passed', RUN.failed],
+    ['cancelled after static passed', RUN.cancelled],
+    ['cancelled in validate', RUN.cancelledInValidate],
+    ['superseded (heavy jobs skipped)', RUN.superseded],
+    ['docs-only (no heavy job ran)', RUN.docsOnly],
+    ['validate green but static missing', [ok('classify'), ok('unit'), ok('validate')]],
+  ])('walks past an ancestor whose run is %s, so this run carries its diff', async (_label, jobs) => {
+    const checkout = clone(`past-${Math.random().toString(36).slice(2)}`);
+    pushRun(commits[2], 72, jobs);
+    pushRun(commits[1], 71, RUN.green);
+    const { outputs } = await runSupersede(checkout, commits[3]);
+
     expect(outputs.range_base).toBe(commits[1]);
     expect(outputs.carried).toBe(commits[2]);
-    expect(summary).toContain(`- \`${commits[2]}\``);
+  });
+
+  it('stops at an ancestor whose run finished green, even one whose run reports cancelled', async () => {
+    const checkout = clone('green');
+    // Run 51620737932 (2026-12-24): cancelled after every job passed; validate,
+    // which runs always(), still went green. Its range was tested.
+    pushRun(commits[2], 82, RUN.green, { status: 'completed', conclusion: 'cancelled' });
+    pushRun(commits[1], 81, RUN.green);
+    const { outputs } = await runSupersede(checkout, commits[3]);
+
+    expect(outputs.range_base).toBe(commits[2]);
+    expect(outputs.carried).toBe('');
+  });
+
+  it('a superseded commit is carried by the head, and again when the head is cancelled', async () => {
+    const lagging = clone('lagging-carried'); // checked out at c3, the replaced commit
+    const head = commitIn(writer, 'c4');
+    git(writer, 'push', '-q', 'origin', 'main');
+    try {
+      pushRun(head, 90, RUN.classifying);
+      const replaced = await runSupersede(lagging, commits[3]);
+      expect(replaced.outputs.superseded_by).toBe(head);
+
+      // The head's own run: c3 replaced, c2 still running (the old rule
+      // stopped here), c1 green. It carries c3's diff, and c2's.
+      pushRun(commits[3], 93, RUN.superseded);
+      pushRun(commits[2], 92, RUN.running);
+      pushRun(commits[1], 91, RUN.green);
+      const atHead = clone('at-head');
+      const headRun = await runSupersede(atHead, head);
+      expect(headRun.outputs.superseded_by).toBe('');
+      expect(headRun.outputs.range_base).toBe(commits[1]);
+      expect(headRun.outputs.carried).toBe(`${commits[3]} ${commits[2]}`);
+
+      // The head's run is then cancelled: the head is red, and whatever runs
+      // next -- a re-run of the head, or a newer push -- carries c3 again.
+      jobsByRun['90'] = RUN.cancelled;
+      const rerun = await runSupersede(atHead, head, { RUN_ATTEMPT: '2' });
+      expect(rerun.outputs.range_base).toBe(commits[1]);
+      expect(rerun.outputs.carried).toBe(`${commits[3]} ${commits[2]}`);
+
+      const newer = commitIn(writer, 'c5');
+      git(writer, 'push', '-q', 'origin', 'main');
+      const next = await runSupersede(clone('after-cancel'), newer);
+      expect(next.outputs.superseded_by).toBe('');
+      expect(next.outputs.range_base).toBe(commits[1]);
+      expect(next.outputs.carried).toBe(`${head} ${commits[3]} ${commits[2]}`);
+    } finally {
+      git(writer, 'reset', '-q', '--hard', commits[3]);
+      git(writer, 'push', '-q', '-f', 'origin', 'main');
+    }
   });
 
   it('a pull-request run, a failed or cancelled run, or a run not yet classified does not stop the walk', async () => {
     const checkout = clone('walk');
-    pushRun(commits[2], 22, { status: 'completed', conclusion: 'success' }, 'pull_request');
-    pushRun(commits[2], 23, { status: 'completed', conclusion: 'failure' }); // a red run: carried again
-    pushRun(commits[1], 21, null); // classify still running: no static job yet
-    pushRun(commits[0], 20, { status: 'completed', conclusion: 'cancelled' });
+    pushRun(commits[2], 22, RUN.green, { event: 'pull_request' });
+    pushRun(commits[2], 23, RUN.failed); // a red run: carried again
+    pushRun(commits[1], 21, RUN.classifying); // no static job yet
+    pushRun(commits[0], 20, RUN.cancelled);
     const root = git(checkout, 'rev-list', '--max-parents=0', 'HEAD');
     const { outputs } = await runSupersede(checkout, commits[3]);
 
@@ -547,6 +652,9 @@ describe('ci.yml is wired to the supersede check', () => {
   });
 
   it('leaves no other workflow a job named static, the job the walk reads', () => {
+    // The walk finds static and validate by the name the jobs API reports,
+    // which is the job key while the job sets no `name:` of its own.
+    for (const name of ['static', 'validate']) expect(jobs.get(name)!.header).not.toMatch(/\n {4}name:/);
     const dir = path.dirname(workflowPath);
     const clashes = fs
       .readdirSync(dir)

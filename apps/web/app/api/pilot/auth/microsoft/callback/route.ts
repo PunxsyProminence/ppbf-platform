@@ -7,6 +7,7 @@ import { sanitizedSqlState } from '@/src/server/pilot/db';
 import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import { loginWithMicrosoftEmail } from '@/src/server/pilot/auth';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
+import { SIGNED_IN_COOKIE } from '@/src/lib/sessionChanged';
 import {
   MICROSOFT_AUTH_ISSUED_AT_COOKIE,
   MICROSOFT_AUTH_NONCE_COOKIE,
@@ -233,6 +234,8 @@ export async function GET(request: NextRequest) {
       path: '/',
       maxAge: SESSION_ABSOLUTE_LIFETIME_SECONDS,
     });
+    // Read and removed by the landing page's header, which tells other windows.
+    response.cookies.set(SIGNED_IN_COOKIE, '1', { sameSite: 'lax', secure, path: '/', maxAge: 5 * 60 });
     response.cookies.set(MICROSOFT_AUTH_USED_STATE_COOKIE, hashStateForReplayGuard(queryState), {
       httpOnly: true,
       sameSite: 'lax',

@@ -146,17 +146,22 @@ export async function getPerformanceRollup(
   organizationId: string,
   athleteIds: readonly string[],
   windowDays: number,
+  asOf?: Date,
 ): Promise<AthletePerformanceRow[]> {
   if (athleteIds.length === 0) return [];
 
   // ONE CUTOFF for every count: gym-local calendar days. A window of N days is
   // today and the N-1 days before it, so a 7-day window is exactly 7 days.
   // Calendar arithmetic on the day string, so a DST change cannot move it.
-  const today = gymDayIso();
+  const today = gymDayIso(asOf ?? new Date());
   if (!today) throw new Error('performance rollup: could not read the gym day');
   const startDay = shiftDay(today, -(windowDays - 1));
   const midDay = shiftDay(startDay, Math.floor(windowDays / 2));
   const ids = [...athleteIds];
+  // With an asOf, nothing dated after it (or its gym day) is counted. Without
+  // one the windows stay open-ended, as before.
+  const lastDay = asOf ? today : null;
+  const lastInstant = asOf?.toISOString() ?? null;
 
   const [sessionRows, readinessRows, trainingRows, gapRows, assignmentRows] = await Promise.all([
     query<SessionsAgg>(
@@ -206,8 +211,9 @@ export async function getPerformanceRollup(
               ))::int as session_load_count
        from pilot.sessions
        where organization_id = $1 and athlete_id = any($2::text[]) and date >= $3::date
+         and ($4::date is null or date <= $4::date)
        group by athlete_id`,
-      [organizationId, ids, startDay],
+      [organizationId, ids, startDay, lastDay],
     ),
     query<ReadinessAgg>(
       `select athlete_id,
@@ -229,8 +235,9 @@ export async function getPerformanceRollup(
        where organization_id = $1 and athlete_id = any($2::text[]) and measured_at >= ($3::date::timestamp at time zone '${GYM_TIME_ZONE}')
          and ${readinessValidatedScopeSql()}
          and score between ${READINESS_VALUE_MIN} and ${READINESS_VALUE_MAX}
+         and ($5::timestamptz is null or measured_at <= $5::timestamptz)
        group by athlete_id`,
-      [organizationId, ids, startDay, midDay],
+      [organizationId, ids, startDay, midDay, lastInstant],
     ),
     query<TrainingDaysAgg>(
       `select athlete_id,
@@ -244,8 +251,9 @@ export async function getPerformanceRollup(
        from pilot.attendance_reconciled
        where organization_id = $1 and athlete_id = any($2::text[])
          and attendance_date >= $3::date
+         and ($5::date is null or attendance_date <= $5::date)
        group by athlete_id`,
-      [organizationId, ids, startDay, midDay],
+      [organizationId, ids, startDay, midDay, lastDay],
     ),
     query<GapsAgg>(
       `select athlete_id,
@@ -264,11 +272,12 @@ export async function getPerformanceRollup(
               (avg(completion_percentage) filter (
                 where status <> 'cancelled'
                   and assigned_at >= ($3::date::timestamp at time zone '${GYM_TIME_ZONE}')
+                  and ($4::timestamptz is null or assigned_at <= $4::timestamptz)
               ))::float8 as avg_assignment_completion
        from pilot.drill_assignments
        where organization_id = $1 and athlete_id = any($2::text[])
        group by athlete_id`,
-      [organizationId, ids, startDay],
+      [organizationId, ids, startDay, lastInstant],
     ),
   ]);
 

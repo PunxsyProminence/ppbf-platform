@@ -46,10 +46,11 @@ export async function listAthleteCoachMessages(
 ): Promise<AthleteCoachMessage[]> {
   // A LEFT join: a message stays readable if its writer's account is later
   // removed; it then reads as from the gym's coaches.
-  const rows = await query<{ note_id: string; note_text: string; created_at: string; login_email: string | null; staff_display_name: string | null; author_role: string }>(
+  const rows = await query<{ note_id: string; note_text: string; created_at: string; author_account_id: string | null; login_email: string | null; staff_display_name: string | null; author_role: string }>(
     `select co.note_id::text as note_id,
             co.note_text,
             to_char(co.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+            co.coach_account_id as author_account_id,
             a.login_email,
             ${storedStaffNameSql('co.organization_id', 'co.coach_account_id')} as staff_display_name,
             co.author_role
@@ -66,7 +67,7 @@ export async function listAthleteCoachMessages(
     note_id: row.note_id,
     note_text: row.note_text,
     created_at: row.created_at,
-    from_name: row.author_role === 'coach' ? coachDisplayNameFor(row.staff_display_name, row.login_email) : 'Your gym',
+    from_name: row.author_role === 'coach' ? coachDisplayNameFor(row.staff_display_name, row.login_email, row.author_account_id ?? undefined) : 'Your gym',
   }));
 }
 
@@ -84,11 +85,12 @@ export async function listGuardianCopiesOfAthleteMessages(
   athleteIdsInScope: readonly string[],
 ): Promise<GuardianCopyOfAthleteMessage[]> {
   if (athleteIdsInScope.length === 0) return [];
-  const rows = await query<{ note_id: string; athlete_id: string; note_text: string; created_at: string; login_email: string | null; staff_display_name: string | null; author_role: string }>(
+  const rows = await query<{ note_id: string; athlete_id: string; note_text: string; created_at: string; author_account_id: string | null; login_email: string | null; staff_display_name: string | null; author_role: string }>(
     `select co.note_id::text as note_id,
             co.athlete_id,
             co.note_text,
             to_char(co.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+            co.coach_account_id as author_account_id,
             a.login_email,
             ${storedStaffNameSql('co.organization_id', 'co.coach_account_id')} as staff_display_name,
             co.author_role
@@ -106,6 +108,6 @@ export async function listGuardianCopiesOfAthleteMessages(
     athlete_id: row.athlete_id,
     note_text: row.note_text,
     created_at: row.created_at,
-    from_name: row.author_role === 'coach' ? coachDisplayNameFor(row.staff_display_name, row.login_email) : 'Your gym',
+    from_name: row.author_role === 'coach' ? coachDisplayNameFor(row.staff_display_name, row.login_email, row.author_account_id ?? undefined) : 'Your gym',
   }));
 }

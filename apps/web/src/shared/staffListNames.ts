@@ -33,7 +33,7 @@ export interface StaffListSource {
  */
 export function staffListNameFor(source: StaffListSource): string {
   const mayBeNamed = canCarryStaffDisplayName(source.role ?? '') && source.membership_active !== false;
-  const typed = mayBeNamed ? bareTypedStaffName(source.staff_display_name) : null;
+  const typed = mayBeNamed ? bareTypedStaffName(source.staff_display_name, source.account_id) : null;
   return typed ?? deriveStaffDisplayName(source.login_email) ?? STAFF_LIST_NAME_FLOOR;
 }
 

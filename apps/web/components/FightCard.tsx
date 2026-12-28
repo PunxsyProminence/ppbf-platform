@@ -32,7 +32,8 @@ import { cardPhotoUrl, type FightCardPayload } from './profileClient';
  */
 
 export interface FightCardProps {
-  readonly card: FightCardPayload;
+  /** staffOwnCard: a staff member's own card, set by buildFightCard. */
+  readonly card: FightCardPayload & { readonly staffOwnCard?: boolean };
   /** Renders the settings link. Only ever true on the member's own surface. */
   readonly own?: boolean;
   readonly className?: string;
@@ -71,7 +72,7 @@ export default function FightCard({ card, own = false, className = '' }: FightCa
             <p className="fightcard-ring">&ldquo;{card.ringName}&rdquo;</p>
           )}
 
-          <p className="fightcard-programme">{card.programLabel}</p>
+          {!card.staffOwnCard && <p className="fightcard-programme">{card.programLabel}</p>}
 
           {/* Law 3 -- the dye is never the only channel. The words are here
               whether or not the colour survives the screen, the printer, or the
@@ -86,32 +87,36 @@ export default function FightCard({ card, own = false, className = '' }: FightCa
           )}
 
           <dl className="fightcard-facts pt-[var(--s3)]">
-            <dt className={FACT_LABEL}>In your corner</dt>
-            <dd className={FACT_LABEL}>
-              {card.coachName ? (
-                <span className="inline-flex items-center gap-[var(--s3)]">
-                  <ProfilePortrait
-                    /* Keyed on the address: the parent hub reuses this card
-                       across a child switch, and a failed load on one child's
-                       coach must not hold the next child's on the plate. */
-                    key={card.coachPortraitPath ?? ''}
-                    accountId={null}
-                    src={cardPhotoUrl(apiBase(), card.coachPortraitPath)}
-                    initials={card.coachInitials ?? '—'}
-                    name={card.coachName}
-                    photoAvailable={card.coachPhotoAvailable}
-                    size="sm"
-                    decorative
-                  />
-                  {card.coachName}
-                </span>
-              ) : (
-                /* Honest, not blank: the platform genuinely does not have a
-                   coach of record for this member, and saying so is better
-                   than an em dash the reader has to interpret. */
-                'No coach of record yet'
-              )}
-            </dd>
+            {!card.staffOwnCard && (
+              <>
+                <dt className={FACT_LABEL}>In your corner</dt>
+                <dd className={FACT_LABEL}>
+                  {card.coachName ? (
+                    <span className="inline-flex items-center gap-[var(--s3)]">
+                      <ProfilePortrait
+                        /* Keyed on the address: the parent hub reuses this card
+                           across a child switch, and a failed load on one child's
+                           coach must not hold the next child's on the plate. */
+                        key={card.coachPortraitPath ?? ''}
+                        accountId={null}
+                        src={cardPhotoUrl(apiBase(), card.coachPortraitPath)}
+                        initials={card.coachInitials ?? '—'}
+                        name={card.coachName}
+                        photoAvailable={card.coachPhotoAvailable}
+                        size="sm"
+                        decorative
+                      />
+                      {card.coachName}
+                    </span>
+                  ) : (
+                    /* Honest, not blank: the platform genuinely does not have a
+                       coach of record for this member, and saying so is better
+                       than an em dash the reader has to interpret. */
+                    'No coach of record yet'
+                  )}
+                </dd>
+              </>
+            )}
 
             <dt className={FACT_LABEL}>At the gym</dt>
             <dd className={FACT_LABEL}>{card.timeAtGym ?? 'Start date not recorded'}</dd>

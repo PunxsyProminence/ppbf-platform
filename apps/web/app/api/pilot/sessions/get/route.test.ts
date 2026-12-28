@@ -190,8 +190,9 @@ describe('POST /api/pilot/sessions/get, D18 adult read-back', () => {
 
     const response = await post();
 
-    expect(response.status).toBe(403);
-    expect(await response.text()).not.toContain('sparring');
+    // F-10: the same answer as a session id that does not exist.
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('{"found":false}');
     expect(dobReads()).toHaveLength(0);
   });
 

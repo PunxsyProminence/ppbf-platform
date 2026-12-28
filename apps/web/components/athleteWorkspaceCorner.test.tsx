@@ -73,6 +73,7 @@ beforeEach(() => {
     if (url.includes('/api/pilot/athlete/check-in')) return jsonResponse({ today: null, recent: [] });
     if (url.includes('/api/pilot/progression/assignments')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/goals/list')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/goals/active-count')) return jsonResponse({ smart_active: 0, own_words_active: 0, own_words_total: 0 });
     if (url.includes('/api/pilot/announcements/get')) return jsonResponse({ ok: true, announcements: [] });
     if (url.includes('/api/pilot/drill-library')) return jsonResponse({ drills: [] });
     if (url.includes('/api/pilot/shadow/observation-projection')) return jsonResponse({ items: [] });

@@ -7,6 +7,7 @@ import { PASSWORD_RULE_SUMMARY } from '@/src/server/pilot/passwordPolicy';
 import { clearRoleSession, readRoleSession } from '@/components/roleSession';
 
 import MagicLinkPage from './page';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 const replace = jest.fn();
 jest.mock('next/navigation', () => ({
@@ -130,9 +131,13 @@ describe('whether the prompt is shown', () => {
     ['true', true],
   ])('password_setup %s: no prompt, straight on to where the link lands', async (_label, value) => {
     serve(value);
+    const told = jest.fn();
+    const off = subscribeSessionChange(told);
     render(<MagicLinkPage />);
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/parent/dashboard'));
     expect(replace).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledTimes(2);
+    off();
     expect(readRoleSession()?.role).toBe('parent');
     expect(screen.queryByRole('heading', { name: 'Make A Password' })).toBeNull();
     expect(setCalls).toHaveLength(0);
@@ -177,10 +182,14 @@ test('Not Now skips: no password request, and the parent lands where the link la
 describe('saving', () => {
   test('sends the password exactly as typed, to the set route, and shows saved; Continue lands where the link lands', async () => {
     await reachPrompt([answer(200, { ok: true })]);
+    const told = jest.fn();
+    const off = subscribeSessionChange(told);
     type(PASSWORD);
     fireEvent.click(saveButton());
 
     await screen.findByRole('status');
+    expect(told).toHaveBeenCalledTimes(2);
+    off();
     expect(screen.getByRole('status').textContent)
       .toBe('Password saved. Next time, sign in with your email and this password in any browser.');
     expect(setCalls).toHaveLength(1);

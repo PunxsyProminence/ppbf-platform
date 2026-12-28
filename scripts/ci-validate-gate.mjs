@@ -153,15 +153,47 @@ export function judge(needs) {
 // Every uncertain case widens the diff, never narrows it: an unreadable head,
 // a head that does not contain this commit, a head with no ci.yml push run of
 // its own (a [skip ci] push would otherwise leave the commits before it
-// untested), an API error, or no ancestor within MAX_WALK whose own run ran
-// -- all diff from the root commit, which turns on every suite.
+// untested), an API error, or no ancestor within MAX_WALK whose own run
+// finished green -- all diff from the root commit, which turns on every suite.
 //
 // A re-run (runAttempt > 1) is never marked superseded: a person asked for
 // this commit to be tested, and "re-run all jobs" would otherwise turn a red
 // newest run into a skipped one. It walks like the newest commit does.
+//
+// WHY A SUPERSEDED COMMIT IS NEVER LEFT OUT. The walk stops only at a run
+// that finished green (passed() below), and a superseded run never does: its
+// static is skipped and its validate red. So the first run after it that
+// finishes green has it inside its range, whichever commit that run is for.
+// If the head's run is cancelled or fails instead, the head is red -- nothing
+// reads as tested -- and the next full run (a newer push, or a re-run of the
+// head) walks past both and carries them.
 
 export const MAX_WALK = 100;
-const RUNNING = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
+
+/**
+ * Whether a ci.yml run tested its own range and passed, by its latest
+ * attempt's jobs. Both must have completed with success:
+ *
+ *   validate  needs every other job and runs always(), so it finishes only
+ *             after them, and judge() is green only when every part classify
+ *             said must run finished `success` and the run was not superseded.
+ *             A run still going, failed, cancelled or replaced is not counted:
+ *             a running one can still be cancelled, and then nobody would have
+ *             tested its diff (ChatGPT review N2, 2026-12-24).
+ *   static    skipped on a docs-only run, where no heavy job ran. Requiring it
+ *             keeps this a narrowing of the rule it replaced (static queued,
+ *             running or passed), so the change can only widen a range.
+ *
+ * The run's own conclusion is not read: a run cancelled after its jobs all
+ * passed reports `cancelled` while validate, which runs always(), is green.
+ */
+export function passed(jobs) {
+  const succeeded = (name) => {
+    const named = jobs.filter((job) => job.name === name);
+    return named.length > 0 && named.every((job) => job.status === 'completed' && job.conclusion === 'success');
+  };
+  return succeeded('static') && succeeded('validate');
+}
 
 const ciPushRuns = async (api, repo, sha) =>
   ((await api(`/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=20`))
@@ -219,42 +251,38 @@ export async function decideSupersede({ sha, repo, git, api, maxWalk = MAX_WALK,
   }
 
   // The newest commit (or a re-run): walk back to the first ancestor whose
-  // own push run of ci.yml runs or passed its heavy jobs (static queued,
-  // running or passed). A failed, cancelled or skipped static is walked past,
-  // so this run carries that commit's diff too.
+  // own push run of ci.yml finished green (passed() above). Every other
+  // ancestor -- its run queued, running, failed, cancelled, superseded or
+  // docs-only -- is walked past, so this run carries that commit's diff too.
+  // A diff tested twice costs runner time; a diff no run tests is a gap.
   const listed = tryGit(['rev-list', '--first-parent', `--max-count=${maxWalk + 1}`, sha]);
   if (!listed.ok) return everything('the ancestors could not be listed: running everything');
   const ancestors = listed.out.split('\n').filter(Boolean).slice(1);
   try {
     for (let i = 0; i < ancestors.length; i += 1) {
       const parent = ancestors[i];
-      let ran = false;
+      let green = false;
       for (const run of await ciPushRuns(api, repo, parent)) {
         const { jobs = [] } = await api(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
-        const staticJob = jobs.find((job) => job.name === 'static');
-        if (
-          staticJob &&
-          (RUNNING.has(staticJob.status) ||
-            (staticJob.status === 'completed' && staticJob.conclusion === 'success'))
-        ) {
-          ran = true;
+        if (passed(jobs)) {
+          green = true;
           break;
         }
       }
-      if (ran) {
+      if (green) {
         const carried = ancestors.slice(0, i);
         return {
           supersededBy: '',
           rangeBase: parent,
           carried,
-          reason: `newest main commit; diffing from ${parent}, the last commit whose own run ran`,
+          reason: `newest main commit; diffing from ${parent}, the last commit whose own run finished green`,
         };
       }
     }
   } catch (error) {
     return everything(`reading earlier runs failed (${error.message}): running everything`);
   }
-  return everything(`no commit within ${maxWalk} whose own run ran: running everything`);
+  return everything(`no commit within ${maxWalk} whose own run finished green: running everything`);
 }
 
 async function supersedeCli() {

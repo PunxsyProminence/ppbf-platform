@@ -6,6 +6,7 @@ import { COACHING_CONTENT_READER_ROLES } from '@/src/server/pilot/coachingConten
 import { setDrillHomeSafe } from '@/src/server/pilot/drillHomeSafeMarks';
 import { reinstateDrillVersion } from '@/src/server/pilot/drillVersioning';
 import {
+  DRILL_ASSIGNER_ROLES,
   DRILL_DIFFICULTIES,
   DrillNameTakenError,
   DrillRestoreRefusedError,
@@ -198,7 +199,11 @@ export async function GET(request: NextRequest) {
     const body: DrillLibraryResponse = {
       ok: true,
       organization_id: principal.organizationId,
-      items: await markNeedsCue(principal.organizationId, items),
+      // needs_cue is for the roles that may assign a drill. Every other reader,
+      // guardians included, gets the items as they are, with no such key.
+      items: DRILL_ASSIGNER_ROLES.some((role) => role === principal.role)
+        ? await markNeedsCue(principal.organizationId, items)
+        : items,
     };
     return NextResponse.json(body);
   } catch (error) {
