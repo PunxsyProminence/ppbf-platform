@@ -647,6 +647,19 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       throw deactivatedGuardianLoginConflict(loginEmail);
     }
 
+    // Until one login can switch between gyms, a guardian's is used in one
+    // (GYM2_PLAN.md, 1c). Read here, with the login's row held by the write above.
+    if (role === 'parent') {
+      const usedElsewhere = await client.query<{ used: boolean }>(
+        `select exists (select 1 from pilot.organization_memberships
+                         where account_id = $1 and organization_id <> $2 and active_flag) as used`,
+        [accountId, organizationId],
+      );
+      if (usedElsewhere.rows[0]?.used) {
+        throw new LoginHeldElsewhereError('Forbidden: this login is in use in another organization', 'other_organization');
+      }
+    }
+
     await client.query(
       `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
        values ($1, $2, $3, true)

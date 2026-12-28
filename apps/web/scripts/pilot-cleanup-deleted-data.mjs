@@ -2140,6 +2140,12 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
   for (const accountId of accountIds) {
     await client.query('savepoint purge_account');
     try {
+      // Its closed side in another gym is purged first (the order above); if that
+      // one was refused, this login waits: its email is still to be cleared there.
+      const closedSide = await client.query(
+        `select 1 from pilot.accounts c where c.account_id like 'closed-' || md5($1) || '-%' limit 1`, [accountId],
+      );
+      if (closedSide.rowCount) throw Object.assign(new Error('its closed side in another gym was not purged'), { constraint: 'closed_side_remains' });
       // Read before the guardian record and its links go (SHADOW_OPERATIONAL_TABLES):
       // the guardian's names, and the children whose turns those names must leave.
       const guardianNames = tables.shadowChatAudit || tables.deidentifyKeys || tables.behaviourObservations

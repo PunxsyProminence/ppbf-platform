@@ -17,6 +17,8 @@ import { linkedAthleteIdsIncludingAdults } from './guardianAccess';
 export interface GymUsingLogin {
   organization_id: string;
   role: PilotRole;
+  /** False for one of its staff that gym switched off. */
+  active: boolean;
 }
 
 /**
@@ -42,7 +44,7 @@ export async function otherGymUsingLogin(
   organizationId: string,
 ): Promise<GymUsingLogin | null> {
   const found = await client.query<GymUsingLogin>(
-    `select organization_id, role from (
+    `select organization_id, role, active_flag as active from (
        select m.organization_id, m.role, 0 as after, m.active_flag, m.created_at
          from pilot.organization_memberships m
         where m.account_id = $1 and m.organization_id <> $2 and (m.active_flag or m.role <> 'parent')
@@ -60,7 +62,8 @@ export async function otherGymUsingLogin(
 
 /**
  * Moves the login's home to the gym that still uses it, when this gym is its
- * home. A sign-in opens the home gym, and the home role is that gym's.
+ * home. A sign-in opens the home gym, and the home role is that gym's; so is
+ * whether the login is switched off.
  *
  * A session is refused while its role needs another credential than the home
  * role's (auth.ts sessionCredentialFits). Changing the home role would let one
@@ -74,9 +77,9 @@ export async function leaveHomeGym(
   next: GymUsingLogin,
 ): Promise<void> {
   const moved = await client.query(
-    `update pilot.accounts set organization_id = $3, role = $4, updated_at = now()
+    `update pilot.accounts set organization_id = $3, role = $4, active_flag = active_flag and $5, updated_at = now()
       where account_id = $1 and organization_id = $2`,
-    [accountId, organizationId, next.organization_id, next.role],
+    [accountId, organizationId, next.organization_id, next.role, next.active],
   );
   const needed = requiredCredentialFor({ role: next.role });
   if (moved.rowCount && needed !== 'magic_link') {

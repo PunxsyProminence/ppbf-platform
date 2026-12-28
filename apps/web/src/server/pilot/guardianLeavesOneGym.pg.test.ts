@@ -379,7 +379,8 @@ test('someone the other gym switched off as a coach is still that gym\'s to swit
   await db.query(`update pilot.organization_memberships set role = 'coach', active_flag = false where organization_id = $1 and account_id = $2`, [GYM_B, PARENT]);
   await db.query(`delete from pilot.parents where organization_id = $1 and account_id = $2`, [GYM_B, PARENT]);
   await deleteFrom(GYM_A);
-  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, role: 'coach', deleted: false });
+  // Still switched off there, too.
+  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, role: 'coach', deleted: false, active_flag: false });
   expect(await closedLogins(GYM_A)).toHaveLength(1);
 });
 
@@ -408,8 +409,26 @@ test('someone already a guardian in one gym and staff in the other can have that
   await upsertOrganizationMembership(PARENT, GYM_B, 'volunteer', true);
   await upsertOrganizationMembership(PARENT, GYM_B, 'volunteer', false);
   expect(await opens(GYM_B)).toBe('401');
-  // Switched off, they would be joining again.
-  await expect(upsertOrganizationMembership(PARENT, GYM_B, 'volunteer', true)).rejects.toMatchObject({ code: 'GUARDIAN_IN_ANOTHER_GYM' });
+  // Switched off and already moved here, their role can still be lowered.
+  await upsertOrganizationMembership(PARENT, GYM_B, 'staff', false);
+  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, role: 'staff', active_flag: false });
+});
+
+test('someone who is staff in another gym is not made a guardian in this one', async () => {
+  const { createOrUpdateMicrosoftStaffAccount } = await import('./staffProvisioning');
+  // As the platform owner's route leaves a coach added to a second gym: home here, active in both.
+  await db.query(`update pilot.accounts set role = 'coach' where account_id = $1`, [PARENT]);
+  await db.query(`update pilot.organization_memberships set role = 'coach' where account_id = $1`, [PARENT]);
+  await db.query('update pilot.parents set account_id = null where account_id = $1', [PARENT]);
+  const invite = () => createOrUpdateMicrosoftStaffAccount({
+    loginEmail: `${PARENT}@example.org`, role: 'parent', organizationId: GYM_A, guardian: { athleteId: ONLY_CHILD, fullName: 'Pat Example', relationshipToAthlete: 'mother' },
+  });
+  await expect(invite()).rejects.toMatchObject({ name: 'LoginHeldElsewhereError', reason: 'other_organization' });
+  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_A, role: 'coach' });
+  // Once the other gym has let them go, as before.
+  await db.query('update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2', [PARENT, GYM_B]);
+  await invite();
+  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_A, role: 'parent' });
 });
 
 test('an intake save on the child at the same moment is not aborted', async () => {
@@ -486,6 +505,24 @@ test('the purge clears the email they signed in with from this gym\'s notes, and
     await purge();
     expect([ordinary, (await note()).includes('zebulon')]).toEqual([ordinary, after === 'kept']);
   }
+});
+
+test('a login waits for its closed side: if that was not purged, the email to clear there is kept', async () => {
+  await deleteFrom(GYM_A);
+  await deleteFrom(GYM_B);
+  await db.query(`update pilot.accounts set deleted_at = now() - interval '3 years' where deleted_at is not null`);
+  await db.query(`update pilot.athletes set deleted_at = null`);
+  await db.query(`create function pilot.refuse_closed() returns trigger language plpgsql as $$ begin raise exception 'refused' using constraint = 'test_refusal'; end $$`);
+  await db.query(`create trigger refuse_closed before delete on pilot.accounts for each row when (old.account_id like 'closed-%') execute function pilot.refuse_closed()`);
+  try {
+    await purge();
+    expect(await login(PARENT)).toMatchObject({ deleted: true });
+  } finally {
+    await db.query('drop function pilot.refuse_closed() cascade');
+  }
+  await purge();
+  expect(await login(PARENT)).toBeUndefined();
+  expect(await closedLogins(GYM_A)).toEqual([]);
 });
 
 /** The real purge script, applied, as the scheduled job runs it. */
