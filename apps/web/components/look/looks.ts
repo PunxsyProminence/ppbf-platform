@@ -38,7 +38,7 @@ export const LOOK_FOR_EVERYBODY = {
   drills: 'new',
   coachHome: 'old',
   classTimer: 'new',
-  athleteCorner: 'old',
+  athleteCorner: 'new',
   checkIn: 'old',
   familyHome: 'new',
   frontWindow: 'new',

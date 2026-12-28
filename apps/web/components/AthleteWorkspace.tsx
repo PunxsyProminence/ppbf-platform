@@ -47,7 +47,8 @@ import {
 } from './RoleSummaryPanels';
 import ShadowChatButton from './ShadowChatButton';
 import { observationsForAthlete, reviewStateLine } from './shadowObservationsForAthlete';
-import AthleteCorner from './AthleteCorner';
+import AthleteCorner, { type AthleteCornerProps } from './AthleteCorner';
+import AthleteCornerRoom, { type CornerSteps, type StepMark } from './AthleteCornerRoom';
 import AthleteArrivalSteps, { type ArrivalStepsDone } from './AthleteArrivalSteps';
 import { TabletDoneBar, TabletWho, useGymTabletMarked, useShowArrival } from './TabletArrival';
 import type { FightCardPayload } from './profileClient';
@@ -83,6 +84,7 @@ import { ImHereCard, todaysLimit, useImHere, useTodaySchedulerRead, type TodaySc
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
+import { useRoomLook } from './look/roomLook';
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 import { SessionDetail } from './RecordDetails';
 
@@ -1096,6 +1098,9 @@ const KIOSK_TAB_ACTIVE = 'border-[color:var(--brass-600)] bg-[var(--brass-500)] 
 const KIOSK_TAB_INACTIVE =
   'border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-400)] hover:text-[color:var(--bone-100)]';
 
+/* What the workspace is for, said on Today only. */
+const WORKSPACE_LEAD = "Say how you feel, do today's work, and keep your goals where you can see them.";
+
 /* Kiosk panel shells — the sheet's materials instead of bordered rectangles. */
 const PANEL = 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]';
 const PANEL_RAISED = 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]';
@@ -1389,6 +1394,7 @@ function EndTrainingControl({ children, failure, note }: { children: ReactNode; 
 }
 
 export default function AthleteWorkspace() {
+  const cornerLook = useRoomLook('athleteCorner');
   /* What the hold banner's last read found, for the restriction notice beside it (RESTRICT-1, 20G-F4). */
   const [holdRead, setHoldRead] = useState<HoldReadOutcome>('loading');
   /* The workspace opens on How I feel today, Today's first tab (lane AS-8,
@@ -4269,6 +4275,8 @@ export default function AthleteWorkspace() {
      other group keep their order, except that on Today the rail comes after
      I'm here. */
   const arrivalOrder = activeTab === 'bio-checkin';
+  // The new corner opens with the page's own first words, so the old header gives way to it there.
+  const newCorner = cornerLook === 'new' && cornerShownOn(activeTab);
   /* ARRIVAL MODE ON A GYM TABLET (ARRIVAL-1 PR d; the mock's "Shared door
      tablet"). On How I feel today, on a device the gym admin marked a gym
      tablet, the page is only the arrival steps: Report pain and any hold, the
@@ -4306,6 +4314,20 @@ export default function AthleteWorkspace() {
     feel: todayCheckIn !== null && todayCheckIn.checked_in_on === stripDay,
     training: athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && (Boolean(checkInTime) || checkedOutToday),
   };
+  /* THE NEW LOOK'S FOUR STEPS (issue #3131). The marks above, and "Done" for training ended today, by the athlete or by the
+     app. A read still loading or failed is 'unknown', so it never reads as "not yet"; so are a class read and a check-in from
+     an earlier gym day. "Not yet" for I'm here needs a class today that nobody has marked. */
+  const mark = (known: boolean, done: boolean): StepMark => (!known ? 'unknown' : done ? 'done' : 'open');
+  const hereKnown = hereRead.state === 'read' && scheduleRead.state === 'read' && gymDayIso(scheduleRead.readAt) === stripDay;
+  const hereOpen = hereRead.state === 'read' && hereRead.classes.some((klass) => klass.status !== 'cancelled' && !hereRead.marks.has(klass.class_id));
+  const feelKnown = !checkInLoading && checkInLoadError === null && (todayCheckIn === null || todayCheckIn.checked_in_on === stripDay);
+  const trainingKnown = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded';
+  const cornerSteps: CornerSteps = {
+    here: hereKnown && !arrivalDone.here && !hereOpen ? 'none' : mark(hereKnown, arrivalDone.here),
+    feel: mark(feelKnown, arrivalDone.feel),
+    train: mark(trainingKnown, arrivalDone.training),
+    done: mark(trainingKnown, heldClosedByApp || (!checkInTime && checkedOutToday)),
+  };
   /* CHECK IN -- the athlete's own arrival record.
 
      The ~70 lines of sliders that stood here wrote to local React state and
@@ -4341,6 +4363,31 @@ export default function AthleteWorkspace() {
      "who can see this" line shows when the athlete is not known to be an adult, the same rule as the check-in's lines. */
   const nutritionLogCard = <AthleteNutritionLog isAdult={isAdultAthlete} isAdultKnown={isAdultKnown} />;
 
+  /* My Corner in either look (issue #3131): the same props, so the same reads, words and presses. */
+  const cornerProps: AthleteCornerProps = {
+    sessionState: storedSessionLoad,
+    identityState: athleteIdentityState,
+    checkedInAt: checkInTime,
+    closedByApp: heldClosedByApp,
+    checkingIn: isCheckingIn,
+    onCheckIn: () => void handleCheckIn(),
+    onRetrySession: () => void loadStoredSessions(),
+    coachWork: openCoachWorkRead,
+    onOpenFloor: () => setActiveTab('athlete-floor'),
+    goals: goalsRead,
+    onOpenGoals: () => setActiveTab('smart-goals'),
+    onReportPain: goToPainReport,
+    onAskShadow: () => setActiveTab('message-coach'),
+    checkedOutToday: checkedOutToday,
+    checkInFailed: checkInFailed,
+    afterPain: <><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>,
+    beforeTraining: arrivalOrder ? <>{newCorner ? null : <AthleteArrivalSteps done={arrivalDone} />}{imHere}{checkInPanel}{nutritionLogCard}</> : undefined,
+    endTraining: endTraining,
+    afterEnd: afterTrainingCards ? <>{afterSparring}{afterTrainingCards}</> : afterSparring,
+    checkInLineRef: cornerLineRef,
+    tabletArrival,
+  };
+
   return (
     /* Gym-floor kiosk surface: ink ground with the floor room's brick wall
        (PAGE_MAP), the same room pattern /schedule uses. Law 5 applies to
@@ -4348,8 +4395,10 @@ export default function AthleteWorkspace() {
     <div ref={roomRef} className="room room--floor min-h-screen rounded-[var(--r-lg)] bg-[var(--hide-950)] text-[color:var(--bone-200)] font-sans">
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
         {/* HEADER */}
+        {(!newCorner || tabletMarked) && (
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
           {tabletMarked && <TabletWho name={fightCard?.displayName ?? null} />}
+          {!newCorner && (
           <div>
             {/* Coach in the corner, not a product manager. "Athlete
                 Development Workspace" and "execute daily work... achieve SMART
@@ -4365,7 +4414,7 @@ export default function AthleteWorkspace() {
                 Under "SHADOW" or "Schedule" it would be describing a screen
                 the athlete is not looking at. */}
             {activeGroup === 'today' && !tabletArrival && (
-              <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Say how you feel, do today&apos;s work, and keep your goals where you can see them.</p>
+              <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">{WORKSPACE_LEAD}</p>
             )}
             {/* The motto strip is gone from here, from the coach workspace, from
                 the parent hub and from the funding centre -- the same six words
@@ -4378,7 +4427,9 @@ export default function AthleteWorkspace() {
                 asks for 19.1px on anything an athlete reads on the floor, and
                 this was rendering at roughly half of it. */}
           </div>
+          )}
         </div>
+        )}
 
         {/* #82: an active training hold, in the athlete's own language.
             Same self-contained contract as ProfileHeader -- renders nothing
@@ -4402,29 +4453,18 @@ export default function AthleteWorkspace() {
             opening screen (Overwatch Q-PHONE A on #2036; measured there). The
             same handlers, the same reads. See AthleteCorner.tsx. */}
         {cornerShownOn(activeTab) && (
-          <AthleteCorner
-            sessionState={storedSessionLoad}
-            identityState={athleteIdentityState}
-            checkedInAt={checkInTime}
-            closedByApp={heldClosedByApp}
-            checkingIn={isCheckingIn}
-            onCheckIn={() => void handleCheckIn()}
-            onRetrySession={() => void loadStoredSessions()}
-            coachWork={openCoachWorkRead}
-            onOpenFloor={() => setActiveTab('athlete-floor')}
-            goals={goalsRead}
-            onOpenGoals={() => setActiveTab('smart-goals')}
-            onReportPain={goToPainReport}
-            onAskShadow={() => setActiveTab('message-coach')}
-            checkedOutToday={checkedOutToday}
-            checkInFailed={checkInFailed}
-            afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
-            beforeTraining={arrivalOrder ? <><AthleteArrivalSteps done={arrivalDone} />{imHere}{checkInPanel}{nutritionLogCard}</> : undefined}
-            endTraining={endTraining}
-            afterEnd={afterTrainingCards ? <>{afterSparring}{afterTrainingCards}</> : afterSparring}
-            checkInLineRef={cornerLineRef}
-            tabletArrival={tabletArrival}
-          />
+          newCorner ? (
+            <AthleteCornerRoom
+              {...cornerProps}
+              group={activeGroupLabel}
+              tab={activeTabLabel}
+              lead={tabletArrival ? null : WORKSPACE_LEAD}
+              name={tabletMarked ? null : fightCard?.displayName ?? null}
+              clock={formatGymTimeOfDay(new Date(tileClockMs).toISOString())}
+              next={tabletArrival ? null : nextSessionLine}
+              steps={cornerSteps}
+            />
+          ) : <AthleteCorner {...cornerProps} />
         )}
 
         {/* Attendance where the athlete already is (lane U2, audit UX-A A-4;
