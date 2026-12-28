@@ -494,13 +494,32 @@ describe('what else is refused, in plain words', () => {
     expect(await draftCount()).toBe(before);
   });
 
-  test('a clip that already has a draft for that behaviour, under any video; another behaviour is another draft', async () => {
-    const clip = await video({ bytes: 'one clip uploaded twice' });
-    const again = await video({ bytes: 'one clip uploaded twice' });
-    await make(clip);
-    await refused('This clip already has a draft for that behaviour.', () => make(clip));
-    await refused('This clip already has a draft for that behaviour.', () => make(again));
-    await expect(make(clip, { behaviourKey: await addKey() })).resolves.toMatchObject({ chances: 3 });
+  const taken = 'This clip already has a draft, and another would show the same readings.';
+  test.each<[string, (draftId: string) => Promise<unknown>]>([
+    ['open', async () => {}],
+    ['closed', (id) => db.query('update pilot.behaviour_observations_drafts set closed_at = now() where draft_id = $1', [id])],
+  ])('a clip whose draft is %s, under any name, video or athlete', async (_name, end) => {
+    const bytes = `one clip, its draft ${_name}`;
+    const clip = await video({ bytes });
+    await end((await make(clip)).draftId);
+    const behaviourKey = await addKey();
+    await refused(taken, () => make(clip));
+    await refused(taken, () => make(clip, { behaviourKey }));
+    await refused(taken, async () => make(await video({ bytes }), { behaviourKey }));
+    await refused(taken, async () => make(await video({ bytes, athlete: TEAMMATE }), { behaviourKey, athleteId: TEAMMATE }));
+  });
+
+  test('not one whose draft was withdrawn, or that another rule read', async () => {
+    const clip = await video();
+    const { draftId } = await make(clip);
+    await drafts.withdrawBehaviourDraft({ actor: ADMIN, draftId });
+    const behaviourKey = await addKey();
+    const again = await make(clip, { behaviourKey });
+    await db.query("set session_replication_role = 'replica'");
+    await db.query(`update pilot.behaviour_observations_drafts set rule = 'another-rule-1' where draft_id = $1`, [again.draftId]);
+    await db.query("set session_replication_role = 'origin'");
+    await refused('This clip already has a draft for that behaviour.', () => make(clip, { behaviourKey }));
+    await expect(make(clip)).resolves.toMatchObject({ chances: 3 });
   });
 
   test('an athlete with a report on that behaviour from the day it was filmed; a tap in another draft, or a report from another day, is no bar', async () => {
@@ -583,14 +602,30 @@ describe('something changing at the same moment is waited for, then seen', () =>
     }
   });
 
-  test('two makes of one clip: one draft, and one audit event', async () => {
-    const clip = await video();
+  test('makes of one clip under different names and athletes: one draft, and one audit event', async () => {
+    const bytes = 'one clip, made at once';
+    const clips = [await video({ bytes }), await video({ bytes, athlete: TEAMMATE }), await video({ bytes })];
+    const names = [await addKey(), await addKey(), await addKey()];
     const audits = async () => (await db.query(`select count(*)::int as n from pilot.audit_events where entity_type = 'behaviour_draft'`)).rows[0].n as number;
     const before = await audits();
-    const results = await Promise.allSettled([make(clip), make(clip)]);
+    const results = await Promise.allSettled(clips.map((clip, i) => make(clip, { behaviourKey: names[i], athleteId: i === 1 ? TEAMMATE : ATHLETE })));
     expect(await audits()).toBe(before + 1);
-    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect((results.find((result) => result.status === 'rejected') as PromiseRejectedResult).reason.message).toBe('This clip already has a draft for that behaviour.');
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    for (const result of results) if (result.status === 'rejected') expect(result.reason.message).toBe('This clip already has a draft, and another would show the same readings.');
+  });
+
+  test('a make of the clip in flight: the second waits for it, and then sees it', async () => {
+    const clip = await video();
+    const { draftId } = await make(await video());
+    const behaviourKey = await addKey();
+    expect(await during(async (holder) => {
+      await holder.query(`select pg_advisory_xact_lock(hashtextextended('pilot.behaviour_drafts|' || $1 || '|' || $2, 0))`, [ORG, clip.hash]);
+      await holder.query(
+        `insert into pilot.behaviour_observations_drafts
+         select (jsonb_populate_record(d, jsonb_build_object('draft_id', gen_random_uuid(), 'behaviour_key', $2::text, 'clip_sha256', $3::text))).*
+           from pilot.behaviour_observations_drafts d where d.draft_id = $1`, [draftId, behaviourKey, clip.hash],
+      );
+    }, () => make(clip))).toBe('This clip already has a draft, and another would show the same readings.');
   });
 
   test('its name being retired: the make waits, and finds it retired', async () => {

@@ -28,8 +28,8 @@ import { assertConsentCoversVideo } from './videoPlaybackConsent';
 // from the stored video; (4) a run file that says synthetic, with the generator's times (poseDrafts/runFile.ts). None
 // opens the others.
 //
-// LOCK ORDER. Making: the consent-set lock and guardian links (assertFilmStudyConsent), the video's row, the behaviour
-// name's row, then the insert. The video release takes links, then the video (videoPlaybackConsent.ts), and the purge
+// LOCK ORDER. Making: the consent-set lock and guardian links (assertFilmStudyConsent), the video's row, the clip's own lock,
+// the behaviour name's row, then the insert. The video release takes links, then the video (videoPlaybackConsent.ts), and the purge
 // links, videos, then drafts. A tap, a close and a stop take the same first two, then the draft's row. Withdrawing takes the
 // draft's row alone.
 
@@ -182,6 +182,16 @@ export async function makeBehaviourDraft(input: {
       await assertDraftAdmin(actor, client); // reading the video took time
       const clip = await filmStudyClip(organizationId, videoSessionId, athleteId, client);
       if (clip.blob_path !== seen.blob_path) throw new ConflictError('That video has just changed. Try again.');
+      // One rule gives one clip one set of readings, whatever the name or the athlete: a second draft would be read by coaches
+      // who had seen the first one's (App Overwatch 8137295142). The lock is the clip's, so two makes at once cannot both pass.
+      await client.query(`select pg_advisory_xact_lock(hashtextextended('pilot.behaviour_drafts|' || $1 || '|' || $2, 0))`, [organizationId, clipHash]);
+      const same = await client.query(
+        `select 1 from pilot.behaviour_observations_drafts
+          where organization_id = $1 and clip_sha256 = $2 and rule = $3 and withdrawn_at is null
+          limit 1`,
+        [organizationId, clipHash, REAR_GLOVE_CHIN_RULE],
+      );
+      if (same.rows.length > 0) throw new ConflictError('This clip already has a draft, and another would show the same readings.');
       // Held for share until the draft commits: a retire of this name waits, then sees the draft (retireBehaviourKey).
       const names = await client.query<{ status: string }>(
         'select status from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for share', [organizationId, behaviourKey],
