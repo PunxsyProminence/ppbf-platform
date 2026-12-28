@@ -56,10 +56,20 @@ beforeEach(() => {
   }) as unknown as typeof fetch;
 });
 
+// The page's side of a make: each send is recorded as [video, 'sending'], and its answer as [video, outcome].
+function recorder() {
+  const calls: Array<[string, string]> = [];
+  const onMake = Object.assign((video: string) => {
+    calls.push([video, 'sending']);
+    return (outcome: string) => { calls.push([video, outcome]); };
+  }, { mock: { calls } });
+  return onMake;
+}
+
 function mount(videos: MakeVideo[] = VIDEOS) {
-  const onMade = jest.fn();
-  render(<PoseDraftMake athletes={athletes} videos={videos} onMade={onMade} />);
-  return { onMade };
+  const onMake = recorder();
+  render(<PoseDraftMake athletes={athletes} videos={videos} onMake={onMake} />);
+  return { onMake };
 }
 const box = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
 const options = (label: string) => Array.from(box(label).options).map((option) => option.textContent);
@@ -80,7 +90,7 @@ async function fillAll() {
 
 describe('the form', () => {
   test('a good make sends exactly the six things, the run file as its text, and asks the page to hold the video', async () => {
-    const { onMade } = mount();
+    const { onMake } = mount();
     await fillAll();
     // jsdom's file input always reads '' here, so the clearing is seen at its setter.
     const input = screen.getByLabelText('Run file') as HTMLInputElement;
@@ -91,7 +101,7 @@ describe('the form', () => {
     expect(posts).toEqual([{
       runFile: RUN_TEXT, athleteId: 'ath-1', videoSessionId: 'vid-1', behaviourKey: 'bk_jab', attemptContext: 'film_study', taskConstraint: 'controlled',
     }]);
-    expect(onMade.mock.calls).toEqual([['vid-1', true]]);
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'made']]);
     expect(cleared).toHaveBeenCalledWith('');
     expect(box('Released video').value).toBe('');
     expect(makeButton().disabled).toBe(true);
@@ -176,10 +186,10 @@ describe('the form', () => {
   });
 
   test('a video that leaves the library holds the button', async () => {
-    const onMade = jest.fn();
-    const { rerender } = render(<PoseDraftMake athletes={athletes} videos={VIDEOS} onMade={onMade} />);
+    const onMake = recorder();
+    const { rerender } = render(<PoseDraftMake athletes={athletes} videos={VIDEOS} onMake={onMake} />);
     await fillAll();
-    rerender(<PoseDraftMake athletes={athletes} videos={[video('vid-3')]} onMade={onMade} />);
+    rerender(<PoseDraftMake athletes={athletes} videos={[video('vid-3')]} onMake={onMake} />);
     expect(makeButton().disabled).toBe(true);
   });
 
@@ -211,22 +221,46 @@ describe('answers', () => {
     [422, 'The run file does not say synthetic.'],
   ])('a %i refusal is shown as sent, holds nothing, and keeps the form', async (status, words) => {
     postAnswer = () => reply({ ok: false, error: words }, status);
-    const { onMade } = mount();
+    const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText(words)).toBeTruthy();
-    expect(onMade).not.toHaveBeenCalled();
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'refused']]);
     expect(box('Released video').value).toBe('vid-1');
     expect(makeButton().disabled).toBe(false);
   });
 
+  test('the page is told just before the make goes out, so it can hold the video before any draft exists', async () => {
+    let postsAtSending = -1;
+    const onMake = jest.fn(() => { postsAtSending = posts.length; return () => {}; });
+    render(<PoseDraftMake athletes={athletes} videos={VIDEOS} onMake={onMake} />);
+    await fillAll();
+    fireEvent.click(makeButton());
+    await screen.findByText('The draft was made, with 12 chances.');
+    expect(postsAtSending).toBe(0);
+    expect(posts).toHaveLength(1);
+  });
+
+  test('after a fault the run file is still not in the page, and nothing of it is kept in storage', async () => {
+    postAnswer = () => reply({ error: 'Internal server error' }, 500);
+    mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    await screen.findByText(/^It is not known whether the draft was made/);
+    expect(document.body.innerHTML).not.toContain('RUN-FILE-CONTENT');
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      for (let i = 0; i < store.length; i += 1) expect(String(store.getItem(store.key(i)!))).not.toContain('RUN-FILE-CONTENT');
+    }
+    expect(document.cookie).not.toContain('RUN-FILE-CONTENT');
+  });
+
   test('a refusal with no words names the status', async () => {
     postAnswer = () => reply({}, 409);
-    const { onMade } = mount();
+    const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText('The server answered 409.')).toBeTruthy();
-    expect(onMade).not.toHaveBeenCalled();
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'refused']]);
   });
 
   test.each([
@@ -235,33 +269,33 @@ describe('answers', () => {
     ['no answer', () => Promise.reject(new Error('offline'))],
   ])('after %s it is not known whether a draft was made: the page holds the video and reads again', async (_name, answer) => {
     postAnswer = answer;
-    const { onMade } = mount();
+    const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
-    expect(await screen.findByText('It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.')).toBeTruthy();
-    expect(onMade.mock.calls).toEqual([['vid-1', false]]);
+    expect(await screen.findByText('It is not known whether the draft was made. Until a draft on that video is listed, its Film Study notes are not shown on this page.')).toBeTruthy();
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'not_known']]);
     expect(makeButton().disabled).toBe(false);
   });
 
   test('a good make whose answer has no count still says it was made', async () => {
     postAnswer = () => reply({ ok: true }, 201);
-    const { onMade } = mount();
+    const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText('The draft was made.')).toBeTruthy();
-    expect(onMade.mock.calls).toEqual([['vid-1', true]]);
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'made']]);
   });
 
   test('a run file that cannot be read sends nothing and holds nothing', async () => {
     const read = jest.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
       setTimeout(() => this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>), 0);
     });
-    const { onMade } = mount();
+    const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText('The run file could not be read, so nothing was sent.')).toBeTruthy();
     expect(posts).toHaveLength(0);
-    expect(onMade).not.toHaveBeenCalled();
+    expect(onMake.mock.calls).toEqual([]);
     read.mockRestore();
   });
 
@@ -295,5 +329,15 @@ describe('floors', () => {
     for (const each of boxes) expect(each.className.split(' ')).toContain('input--kiosk');
     expect(screen.getByRole('heading', { name: 'Make a pose draft' }).className).toBe('t-eyebrow');
     expect(document.querySelectorAll('p').length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('with the names read, the Behaviour box and the answer line are on the floors too', async () => {
+    mount();
+    await fillAll();
+    expect(box('Behaviour').className.split(' ')).toContain('input--kiosk');
+    fireEvent.click(makeButton());
+    const line = await screen.findByText('The draft was made, with 12 chances.');
+    expect(line.tagName).toBe('P');
+    expect(line.className).toContain('t-body');
   });
 });

@@ -2312,12 +2312,21 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     const LIBRARY = () => [video({ video_session_id: 'vid-x', title: 'Clip X', status: 'ready' })];
     const ROSTER = () => [{ athlete_id: 'ath-1', full_name: 'Roster Athlete One' }];
     const makeForm = () => screen.queryByRole('group', { name: 'Make a pose draft' });
+    const MAYBE = 'It is not known whether a pose draft was made on a video here, so its Film Study notes are not listed until a draft on it is.';
+    const NOT_KNOWN = 'It is not known whether the draft was made. Until a draft on that video is listed, its Film Study notes are not shown on this page.';
     const listReads = () => (global.fetch as unknown as jest.Mock).mock.calls
       .filter(([url, init]) => String(url).endsWith('/api/pilot/coach/behaviour-drafts') && !(init as RequestInit | undefined)?.method).length;
     // POST answers the make, PATCH the withdraw; any other call goes to the list and draft reads.
     function routes(reads: ReturnType<typeof drafts>, post: () => Response | Promise<Response>, onPatch: () => Response = () => reply({ ok: true })) {
       return (url: string, init?: RequestInit) => (init?.method === 'POST' ? post() : init?.method === 'PATCH' ? onPatch() : reads(url));
     }
+    // A list read runs past settle()'s few turns; this lets every answer in flight land.
+    const drain = async () => {
+      for (let i = 0; i < 4; i += 1) {
+        await settle();
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      }
+    };
     async function makeDraft() {
       const form = within(await screen.findByRole('group', { name: 'Make a pose draft' }));
       await form.findByRole('option', { name: 'Jab return' });
@@ -2376,6 +2385,8 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       expect(drawn('x')).toBe(false);
       expect(drawn('z')).toBe(true);
       expect(listReads()).toBe(before.lists + 1);
+      // A make known to be made is not one whose answer was lost.
+      expect(lines(MAYBE)).toBe(0);
       await act(async () => { reread.answer(list(row('d9'))); });
       await settle();
       expect(draftReads('d9')).toBe(1);
@@ -2397,13 +2408,16 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       render(<CoachVideoAnalysisPage />);
       await screen.findByText('Note x');
       await makeDraft();
-      await screen.findByText('It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.');
+      await screen.findByText(NOT_KNOWN);
       expect(drawn('x')).toBe(false);
       const notes = proposalReads();
       await act(async () => { reread.answer(list()); });
       await settle();
       expect(drawn('x')).toBe(false);
       expect(proposalReads()).toBe(notes);
+      // Not a quiet empty queue: both notes sections say a note may be held, at the body size.
+      expect(lines(MAYBE)).toBe(2);
+      for (const each of screen.getAllByText(MAYBE)) expect(each.className.split(' ')).toContain('t-body');
       await makeDraft();
       await screen.findByText('This clip already has a draft for that behaviour.');
       await settle();
@@ -2427,7 +2441,7 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       render(<CoachVideoAnalysisPage />);
       await screen.findByText('Note x');
       await makeDraft();
-      await screen.findByText('It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.');
+      await screen.findByText(NOT_KNOWN);
       fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
       expect(drawn('x')).toBe(false);
       fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
@@ -2483,6 +2497,164 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       await screen.findByText('The draft was withdrawn.');
       await screen.findByText('Note x');
       expect(lines(HELD)).toBe(0);
+    });
+
+    test('while a make is out its video is held, and a refusal gives it back without reading again', async () => {
+      const answer = later();
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: routes(drafts([list()]), () => answer.promise),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      const lists = listReads();
+      await makeDraft();
+      await waitFor(() => expect(drawn('x')).toBe(false));
+      expect(drawn('z')).toBe(true);
+      await act(async () => { answer.answer(reply({ ok: false, error: 'This clip already has a draft for that behaviour.' }, 409)); });
+      await screen.findByText('This clip already has a draft for that behaviour.');
+      expect(drawn('x')).toBe(true);
+      expect(listReads()).toBe(lists);
+    });
+
+    test('a make not known on a video another open draft holds is not let go by that draft, nor by one on another video', async () => {
+      let withdrawn = false;
+      let listed = 0;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: (url, init) => {
+          if (init?.method === 'POST') return Promise.reject(new Error('offline'));
+          if (init?.method === 'PATCH') { withdrawn = true; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d1')) return readOf('vid-x')();
+          if (url.endsWith('/behaviour-drafts/d2')) return readOf('vid-z')();
+          listed += 1;
+          // d1 holds vid-x before the make; after it, d2 opens on another video; d1 is withdrawn.
+          return withdrawn ? list(row('d2')) : listed === 1 ? list(row('d1')) : list(row('d1'), row('d2'));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText(/ · open$/);
+      await settle();
+      expect(drawn('x')).toBe(false);
+      await makeDraft();
+      await screen.findByText(NOT_KNOWN);
+      await waitFor(() => expect(draftReads('d2')).toBe(1));
+      await settle();
+      const withdraws = screen.getAllByRole('button', { name: 'Withdraw this draft' });
+      fireEvent.click(withdraws[0]!);
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await settle();
+      expect(drawn('x')).toBe(false);
+      expect(drawn('z')).toBe(false);
+      expect(lines(MAYBE)).toBe(2);
+    });
+
+    test('a draft first listed while a make is out is not taken for that make', async () => {
+      let lose!: (error: Error) => void;
+      const lost = new Promise<Response>((_resolve, reject) => { lose = reject; });
+      let stage = 0;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: (url, init) => {
+          if (init?.method === 'POST') return lost;
+          if (init?.method === 'PATCH') { stage += 1; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d2')) return readOf('vid-z')();
+          if (url.endsWith('/behaviour-drafts/d1')) return readOf('vid-x')();
+          // d2 is withdrawn while the make is out, and the read after it first shows d1 on the make's video.
+          return stage === 0 ? list(row('d2')) : stage === 1 ? list(row('d1')) : list();
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText(/ · open$/);
+      await settle();
+      await makeDraft();
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await waitFor(() => expect(draftReads('d1')).toBe(1));
+      await settle();
+      await act(async () => { lose(new Error('offline')); });
+      await screen.findByText(NOT_KNOWN);
+      await drain();
+      // The read after the answer has settled, showing d1: d1 was known when the make was answered, so x stays held.
+      expect(listReads()).toBe(3);
+      expect(lines(MAYBE)).toBe(2);
+      // d1 is withdrawn too: the lost make may still commit, so x stays held.
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await settle();
+      expect(drawn('x')).toBe(false);
+      expect(lines(MAYBE)).toBe(2);
+    });
+
+    test('a list read that settles while a make is out keeps the make\'s video held', async () => {
+      const answer = later();
+      let withdrawn = false;
+      let posted = 0;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: (url, init) => {
+          if (init?.method === 'POST') { posted += 1; return answer.promise; }
+          if (init?.method === 'PATCH') { withdrawn = true; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d2')) return readOf('vid-z')();
+          return withdrawn ? list() : list(row('d2'));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText(/ · open$/);
+      await drain();
+      await makeDraft();
+      await waitFor(() => expect(posted).toBe(1));
+      expect(drawn('x')).toBe(false);
+      const lists = listReads();
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await drain();
+      expect(listReads()).toBe(lists + 1);
+      await screen.findByText('Note z');
+      expect(drawn('x')).toBe(false);
+      await act(async () => { answer.answer(reply({ ok: false, error: 'This clip already has a draft for that behaviour.' }, 409)); });
+      await screen.findByText('Note x');
+    });
+
+    test('a draft whose read is still out when the make is answered is not taken for the make', async () => {
+      let lose!: (error: Error) => void;
+      const lost = new Promise<Response>((_resolve, reject) => { lose = reject; });
+      let open!: () => void;
+      const d1Read = new Promise<void>((resolve) => { open = resolve; });
+      let stage = 0;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: (url, init) => {
+          if (init?.method === 'POST') return lost;
+          if (init?.method === 'PATCH') { stage += 1; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d2')) return readOf('vid-z')();
+          if (url.endsWith('/behaviour-drafts/d1')) return d1Read.then(() => readOf('vid-x')());
+          return stage === 0 ? list(row('d2')) : stage === 1 ? list(row('d1')) : list();
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText(/ · open$/);
+      await drain();
+      await makeDraft();
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await waitFor(() => expect(draftReads('d1')).toBe(1));
+      await act(async () => { lose(new Error('offline')); });
+      await screen.findByText(NOT_KNOWN);
+      await act(async () => { open(); });
+      await drain();
+      expect(lines(MAYBE)).toBe(2);
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await drain();
+      expect(drawn('x')).toBe(false);
+      expect(lines(MAYBE)).toBe(2);
     });
   });
 });

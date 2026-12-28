@@ -8,8 +8,8 @@ import { apiBase } from '@/lib/apiBase';
 // The organization admin's form. The reader draws it inside the Pose drafts section after a list read that succeeded,
 // and the page asks for it only for a session whose role is exactly organization_admin. That is a display choice: the
 // server decides who may make a draft, and the four locks. The run file is read as text when it is sent, and is never
-// drawn, logged or kept. Refusals show as the route sent them. A draft made, or one that may have been, has its video's
-// notes held back at once by the page. Every control takes the kiosk floors (.btn--tap, .input--kiosk). Wording PROPOSED.
+// drawn, logged or kept. Refusals show as the route sent them. The page holds the video's notes back from the moment
+// the make is sent, lets go on a refusal, and keeps them held for a draft made, or one that may have been. Every control takes the kiosk floors (.btn--tap, .input--kiosk). Wording PROPOSED.
 
 // The window's lists (BehaviourSampleWindow.tsx); the test pins them to the server's.
 export const CONTEXTS: Array<{ value: string; label: string }> = [
@@ -45,14 +45,17 @@ const readText = (chosen: File) => new Promise<string>((resolve, reject) => {
 
 interface Key { behaviour_key: string; label: string; status: string }
 /** The page's library rows, as far as the form needs them. Released is `ready`. */
+export type MakeOutcome = 'made' | 'refused' | 'not_known';
+
 export interface MakeVideo { video_session_id: string; title: string; file_name: string; athlete_id: string | null; status: string }
 
-export default function PoseDraftMake({ athletes, videos, onMade }: {
+export default function PoseDraftMake({ athletes, videos, onMake }: {
   athletes: Array<{ athlete_id: string; full_name: string }>;
   /** The library the page holds. */
   videos: MakeVideo[];
-  /** A draft made (known), or one that may have been: the page holds this video's notes back and reads the list again. */
-  onMade: (videoSessionId: string, known: boolean) => void;
+  /** Called just before the make goes out: the page holds the video's notes back, and is given the answer through the
+   *  function it returns. */
+  onMake: (videoSessionId: string) => (outcome: MakeOutcome) => void;
 }) {
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
@@ -86,14 +89,16 @@ export default function PoseDraftMake({ athletes, videos, onMade }: {
     setBusy(true);
     setMessage('');
     const sent = { ...form };
-    let outcome: 'made' | 'refused' | 'not_known' = 'not_known';
-    let words = 'It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.';
+    let outcome: MakeOutcome = 'not_known';
+    let words = 'It is not known whether the draft was made. Until a draft on that video is listed, its Film Study notes are not shown on this page.';
+    let answered: ((outcome: MakeOutcome) => void) | null = null;
     try {
       const runFile = await readText(chosen).catch(() => null);
       if (runFile === null) {
         outcome = 'refused';
         words = 'The run file could not be read, so nothing was sent.';
       } else {
+        answered = onMake(sent.videoSessionId);
         const res = await fetch(`${apiBase()}/api/pilot/coach/behaviour-drafts`, {
           method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runFile, ...sent }),
         });
@@ -115,7 +120,7 @@ export default function PoseDraftMake({ athletes, videos, onMade }: {
     }
     making.current = false;
     setBusy(false);
-    if (outcome !== 'refused') onMade(sent.videoSessionId, outcome === 'made');
+    answered?.(outcome);
   };
 
   const select = (field: Field, label: string, options: Array<{ value: string; label: string }>) => (

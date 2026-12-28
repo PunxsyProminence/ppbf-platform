@@ -646,6 +646,8 @@ describe('5-C: withdraw and the make form', () => {
   test.each([
     ['a refusal', () => reply({ ok: false, error: 'That draft is closed, so it cannot be withdrawn.' }, 409), 'That draft is closed, so it cannot be withdrawn.'],
     ['a refusal of the role', () => reply({ ok: false, error: 'Only an organization admin of this gym can make or withdraw a draft.' }, 403), 'Only an organization admin of this gym can make or withdraw a draft.'],
+    ['a refusal of the session', () => reply({ ok: false, error: 'Sign in again.' }, 401), 'Sign in again.'],
+    ['a draft not found', () => reply({ ok: false, error: 'That draft is not here.' }, 404), 'That draft is not here.'],
     ['a fault', () => reply({ error: 'Internal server error' }, 500), 'It is not known whether the draft was withdrawn.'],
     ['a 503', () => reply({ error: 'Service unavailable' }, 503), 'It is not known whether the draft was withdrawn.'],
     ['no answer', () => Promise.reject(new Error('offline')), 'It is not known whether the draft was withdrawn.'],
