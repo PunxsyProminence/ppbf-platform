@@ -5,11 +5,11 @@ import type { PoolClient } from 'pg';
 import { GYM_TIME_ZONE, gymDayIso } from '../../lib/gymTime';
 import { assertAthleteBelongsToOrganization, type ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
-import { MAX_FUTURE_SKEW_MS, reportPlaceFor, TASK_CONSTRAINTS, type ContextRef } from './behaviourObservations';
+import { BEHAVIOUR_KEY_PATTERN, MAX_FUTURE_SKEW_MS, reportPlaceFor, TASK_CONSTRAINTS, type ContextRef } from './behaviourObservations';
 import { downloadPilotVideoFile } from './blob';
 import { query, withTransaction } from './db';
 import { isStagingRuntime } from './devSignIn';
-import { ConflictError, ForbiddenError, ValidationError } from './errors';
+import { ConflictError, ForbiddenError, ServiceUnavailableError, ValidationError } from './errors';
 import { assertFilmStudyConsent } from './filmStudyConsent';
 import { REGISTERED_CLIPS, REGISTERED_MODELS } from './poseDrafts/registered';
 import { readRearGloveChin, REAR_GLOVE_CHIN_RULE } from './poseDrafts/rules';
@@ -53,8 +53,9 @@ function refusalFrom(error: unknown): unknown {
 }
 
 /** Fail closed: signed in as an organization admin, and an active one in this gym (design section 6, "Roles proposed"). */
-async function assertDraftAdmin(actor: ActorIdentity): Promise<void> {
-  const rows = actor.role !== 'organization_admin' ? [] : await query(
+async function assertDraftAdmin(actor: ActorIdentity, client?: PoolClient): Promise<void> {
+  const read = async (sql: string, params: unknown[]) => (client ? (await client.query(sql, params)).rows : query(sql, params));
+  const rows = actor.role !== 'organization_admin' ? [] : await read(
     `select 1 from pilot.organization_memberships om
        join pilot.accounts acc on acc.account_id = om.account_id
       where om.account_id = $1 and om.organization_id = $2 and om.active_flag and om.role = 'organization_admin'
@@ -80,15 +81,20 @@ async function filmStudyClip(
     `select tag_id from pilot.video_clip_tags
       where organization_id = $1 and video_session_id = $2 and removed_at is null order by tag_id`,
   )).map((tag) => tag.tag_id).join();
+  const readClip = async (lock = ''): Promise<ClipRow> => {
+    const [row] = await read<ClipRow>(
+      `select blob_path, status, athlete_id, capture_take_id, recorded_at from pilot.video_sessions
+        where organization_id = $1 and video_session_id = $2${lock}`,
+    );
+    if (!row || row.athlete_id !== athleteId || row.capture_take_id !== null) {
+      throw new ValidationError('That is not a Film Study video of this athlete.');
+    }
+    return row;
+  };
+  await readClip(); // so a consent refusal is never about another child's video
   const tags = await liveTags();
   await assertFilmStudyConsent(organizationId, videoSessionId, athleteId, client);
-  const [clip] = await read<ClipRow>(
-    `select blob_path, status, athlete_id, capture_take_id, recorded_at from pilot.video_sessions
-      where organization_id = $1 and video_session_id = $2${client ? ' for share' : ''}`,
-  );
-  if (!clip || clip.athlete_id !== athleteId || clip.capture_take_id !== null) {
-    throw new ValidationError('That is not a Film Study video of this athlete.');
-  }
+  const clip = await readClip(client ? ' for share' : '');
   if (clip.status !== 'ready') throw new ValidationError('That video is not ready to use.');
   const recordedAt = clip.recorded_at;
   if (recordedAt === null) throw new ValidationError('That video has no recording time, so a tap could not be dated.');
@@ -121,6 +127,8 @@ export async function makeBehaviourDraft(input: {
   if (!(TASK_CONSTRAINTS as readonly string[]).includes(input.taskConstraint)) {
     throw new ValidationError(`taskConstraint must be one of: ${TASK_CONSTRAINTS.join(', ')}.`);
   }
+  if (!BEHAVIOUR_KEY_PATTERN.test(behaviourKey)) throw new ValidationError('That behaviour name is not on the active list.');
+  if (!/^[\x21-\x7e]{1,200}$/.test(videoSessionId)) throw new ValidationError('That is not a Film Study video of this athlete.');
   // Lock 4 is the reader's own: it refuses a file that does not say synthetic, with the generator's times.
   const result = readRunFile(input.runFile);
   if (!result.ok) throw new ValidationError(`The run file was refused: ${result.refusal.code}${result.refusal.path && ` at ${result.refusal.path}`}.`);
@@ -132,9 +140,14 @@ export async function makeBehaviourDraft(input: {
     throw new ValidationError('The run file names a model that is not registered.');
   }
 
-  // Lock 3, on the server's own hash. Consent is asked before the video is opened, and no lock is held while it is read.
+  // Lock 3. The run file's claim only saves opening a video that could not pass; the server's own hash decides. Consent is
+  // asked before the video is opened, and no lock is held while it is read.
+  if (!REGISTERED_CLIPS.includes(run.claimedClip.sha256)) throw new ValidationError('The run file is about a clip that is not registered.');
   const seen = await filmStudyClip(organizationId, videoSessionId, athleteId);
-  const clipHash = sha256(await downloadPilotVideoFile(seen.blob_path));
+  const file = await downloadPilotVideoFile(seen.blob_path).catch(() => {
+    throw new ServiceUnavailableError('That video\'s file could not be read. Try again, or upload it again.');
+  });
+  const clipHash = sha256(file);
   if (!REGISTERED_CLIPS.includes(clipHash)) throw new ValidationError('That video is not a registered test clip.');
   if (run.claimedClip.sha256 !== clipHash) throw new ValidationError('The run file is about another clip.');
 
@@ -142,6 +155,7 @@ export async function makeBehaviourDraft(input: {
     return await withTransaction(async (client) => {
       // READ COMMITTED, set and not assumed: what a lock waited for must be seen.
       await client.query('set transaction isolation level read committed');
+      await assertDraftAdmin(actor, client); // reading the video took time
       const clip = await filmStudyClip(organizationId, videoSessionId, athleteId, client);
       if (clip.blob_path !== seen.blob_path) throw new ConflictError('That video has just changed. Try again.');
       // Held for share until the draft commits: a retire of this name waits, then sees the draft (retireBehaviourKey).
@@ -151,11 +165,12 @@ export async function makeBehaviourDraft(input: {
       if (names.rows[0]?.status !== 'active') throw new ValidationError('That behaviour name is not on the active list.');
       const filmedOn = gymDayIso(clip.recorded_at)!;
       const { taskContextKey } = await reportPlaceFor(client, { organizationId, athleteId, session: { date: filmedOn }, context: input.context });
-      // The same punches must not count twice, live and on film. One filed later that day is not caught (design 5.4).
+      // The same punches must not count twice, live and on film: a report of a moment that day, or filed under that day
+      // whenever it was written. One filed after this draft is not caught (design 5.4).
       const live = await client.query(
         `select 1 from pilot.behaviour_observations
           where organization_id = $1 and athlete_id = $2 and behaviour_key = $3 and draft_id is null
-            and to_char(observed_at at time zone $4, 'YYYY-MM-DD') = $5
+            and (to_char(observed_at at time zone $4, 'YYYY-MM-DD') = $5 or session_key = 'day:' || $5)
           limit 1`,
         [organizationId, athleteId, behaviourKey, GYM_TIME_ZONE, filmedOn],
       );

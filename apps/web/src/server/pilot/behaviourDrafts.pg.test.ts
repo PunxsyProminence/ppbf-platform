@@ -40,12 +40,15 @@ const ORG = 'org-bm-1';
 const OTHER_ORG = 'org-bm-2';
 const COACH = 'acct-bm-coach';
 const LAPSED = 'acct-bm-lapsed';
+const SWITCHED_OFF = 'acct-bm-off';
+const REMOVED = 'acct-bm-removed';
 const GUARDIAN = 'acct-bm-guardian';
 const ATHLETE = 'ath-bm-1';
 const TEAMMATE = 'ath-bm-2';
 const KEY = 'bk_fixture_bm';
 const ADMIN: ActorIdentity = { accountId: 'acct-bm-admin', role: 'organization_admin', organizationId: ORG, athleteId: null };
 const FAR_ADMIN: ActorIdentity = { ...ADMIN, accountId: 'acct-bm-far', organizationId: OTHER_ORG };
+const SECOND_MODEL = { name: 'another-made-up-model', sha256: 'e'.repeat(64), runtime: 'another-runtime 2.0' };
 const MODEL = { name: 'made-up-model', sha256: 'a'.repeat(64), runtime: 'made-up-runtime 1.0' };
 const STAGING = {
   CONTAINER_APP_NAME: 'app-ppbf-staging',
@@ -53,6 +56,7 @@ const STAGING = {
   PPBF_POSE_DRAFT_TEST_ATHLETES: `${ORG}/${ATHLETE}, ${ORG}/${TEAMMATE}`,
 };
 const FILMED = gymDayIso(addGymDays(new Date(), -5))!;
+const DAY_BEFORE = gymDayIso(addGymDays(new Date(), -6))!;
 const RECORDED_AT = `${FILMED}T22:00:00.000Z`;
 
 let port: number;
@@ -118,10 +122,12 @@ const make = (clip: { id: string; hash: string }, over: Partial<Make> = {}) => d
 });
 const draftOf = async (id: string) => (await db.query<Row>('select * from pilot.behaviour_observations_drafts where draft_id = $1', [id])).rows[0];
 const draftCount = async () => (await db.query('select count(*)::int as n from pilot.behaviour_observations_drafts')).rows[0].n as number;
-/** The refusal's words, with nothing made. */
+/** The refusal's words, which name nobody and no video, with nothing made. */
 async function refused(words: string, attempt: () => Promise<unknown>): Promise<void> {
   const before = await draftCount();
-  await expect(attempt()).rejects.toThrow(words);
+  const { message } = await attempt().then(() => new Error('made'), (error: Error) => error);
+  expect(message).toContain(words);
+  expect(message).not.toMatch(/ath-bm|video-bm|acct-bm|Fixture/);
   expect(await draftCount()).toBe(before);
 }
 const tap = (draftId: string) => reports.recordBehaviourObservation({
@@ -142,6 +148,16 @@ const addKey = async () => {
   return `bk_fixture_bm_${made}`;
 };
 const retire = (behaviourKey: string) => reports.retireBehaviourKey({ organizationId: ORG, behaviourKey, accountId: ADMIN.accountId, role: ADMIN.role });
+
+/** Makes a draft on another name as makeBehaviourDraft does: the name held for share, then the insert. */
+async function copyDraft(client: Client, draftId: string, behaviourKey: string): Promise<void> {
+  await client.query('select 1 from pilot.behaviour_keys where behaviour_key = $1 for share', [behaviourKey]);
+  await client.query(
+    `insert into pilot.behaviour_observations_drafts
+     select (jsonb_populate_record(d, jsonb_build_object('draft_id', gen_random_uuid(), 'behaviour_key', $2::text))).*
+       from pilot.behaviour_observations_drafts d where d.draft_id = $1`, [draftId, behaviourKey],
+  );
+}
 
 /** Runs `act` while `holder` has its change uncommitted, and commits it once something waits on it. */
 async function during(change: (holder: Client) => Promise<unknown>, act: () => Promise<unknown>): Promise<string> {
@@ -199,12 +215,15 @@ beforeAll(async () => {
     `insert into pilot.organizations (organization_id, organization_name, status) values ($1, 'Fixture Gym', 'active'), ($2, 'Other Fixture Gym', 'active')`, [ORG, OTHER_ORG],
   );
   for (const [account, role, org] of [
-    [ADMIN.accountId, 'organization_admin', ORG], [COACH, 'coach', ORG], [LAPSED, 'organization_admin', ORG], [GUARDIAN, 'parent', ORG],
+    [ADMIN.accountId, 'organization_admin', ORG], [COACH, 'coach', ORG], [LAPSED, 'organization_admin', ORG],
+    [SWITCHED_OFF, 'organization_admin', ORG], [REMOVED, 'organization_admin', ORG], [GUARDIAN, 'parent', ORG],
     [FAR_ADMIN.accountId, 'organization_admin', OTHER_ORG],
   ]) {
     await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [account, role, org]);
     await db.query('insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, $4)', [account, org, role, account !== LAPSED]);
   }
+  await db.query('update pilot.accounts set active_flag = false where account_id = $1', [SWITCHED_OFF]);
+  await db.query('update pilot.accounts set deleted_at = now() where account_id = $1', [REMOVED]);
   await db.query(`insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-bm', $2, 'Fixture Guardian')`, [ORG, GUARDIAN]);
   for (const athlete of [ATHLETE, TEAMMATE]) {
     await db.query(
@@ -223,13 +242,14 @@ beforeAll(async () => {
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   await query('select 1'); // the pool is now on the local server, whatever lock 1 reads later
   Object.assign(process.env, STAGING);
-  (REGISTERED_MODELS as unknown[]).push(MODEL);
+  (REGISTERED_MODELS as unknown[]).push(MODEL, SECOND_MODEL);
   download.mockImplementation(async (blobPath) => stored.get(blobPath)!);
   drafts = await import('./behaviourDrafts');
   reports = await import('./behaviourObservations');
 });
 
 afterAll(async () => {
+  process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionString(DB_NAME);
   await closePool().catch(() => {});
   await db?.end().catch(() => {});
   if (!server || server.exitCode !== null) return;
@@ -262,6 +282,11 @@ describe('making a draft', () => {
     // The audit says who and which draft, and nothing that names the athlete or the video.
     const audit = (await db.query('select event_type, actor_account_id, entity_type, details from pilot.audit_events where entity_id = $1', [draftId])).rows;
     expect(audit).toEqual([{ event_type: 'create', actor_account_id: ADMIN.accountId, entity_type: 'behaviour_draft', details: {} }]);
+    // Nor do its mirrors.
+    for (const table of ['audit_events', 'shadow_events', 'shadow_telemetry_events']) {
+      const rows = JSON.stringify((await db.query(`select to_jsonb(t) as row from pilot.${table} t where to_jsonb(t)::text like '%' || $1 || '%'`, [draftId])).rows);
+      for (const text of [ATHLETE, clip.id, clip.hash, MODEL.name]) expect(rows).not.toContain(text);
+    }
   });
 
   test('a clip filmed late in the evening is that gym day\'s, not the next UTC day\'s', async () => {
@@ -311,11 +336,12 @@ describe('the four locks, each shut on its own', () => {
 
   test('lock 3: an unregistered clip is refused even when its run file says synthetic', async () => {
     const clip = await video({ registered: false });
-    await refused('That video is not a registered test clip.', () => make(clip));
+    await refused('The run file is about a clip that is not registered.', () => make(clip));
     // Nor does claiming a registered clip's hash help: the server goes by the stored video.
     const registered = await video();
     await refused('That video is not a registered test clip.', () => make({ id: clip.id, hash: registered.hash }));
-    await refused('The run file is about another clip.', () => make({ id: registered.id, hash: clip.hash }));
+    const other = await video();
+    await refused('The run file is about another clip.', () => make({ id: registered.id, hash: other.hash }));
   });
 
   test.each<[string, (file: File) => void]>([
@@ -335,6 +361,8 @@ describe('what else is refused, in plain words', () => {
     ['a coach who says admin', adminsOnly, async () => make(await video(), { actor: { ...ADMIN, accountId: COACH } })],
     ['an admin acting as a coach', adminsOnly, async () => make(await video(), { actor: { ...ADMIN, role: 'coach' } })],
     ['an admin no longer in this gym', adminsOnly, async () => make(await video(), { actor: { ...ADMIN, accountId: LAPSED } })],
+    ['an admin whose account is off', adminsOnly, async () => make(await video(), { actor: { ...ADMIN, accountId: SWITCHED_OFF } })],
+    ['an admin whose account is removed', adminsOnly, async () => make(await video(), { actor: { ...ADMIN, accountId: REMOVED } })],
     ['another gym\'s admin', adminsOnly, async () => make(await video(), { actor: { ...FAR_ADMIN, organizationId: ORG } })],
     ['a run file that is not JSON', 'The run file was refused: not_json.', async () => make(await video(), { runFile: 'Fixture Athlete' })],
     ['a run file too long to store', 'out_of_range at clip.length_ms', async () => {
@@ -346,10 +374,23 @@ describe('what else is refused, in plain words', () => {
         const clip = await video();
         return make(clip, { runFile: runFile(clip.hash, (file) => { file.model[part] = 'c'.repeat(64); }) });
       }]),
+    ['a mix of two registered models', 'The run file names a model that is not registered.', async () => {
+      const clip = await video();
+      return make(clip, { runFile: runFile(clip.hash, (file) => { file.model.runtime = SECOND_MODEL.runtime; }) });
+    }],
+    ['a video id with a NUL after it', 'That is not a Film Study video of this athlete.', async () => {
+      const clip = await video();
+      return make({ ...clip, id: `${clip.id}\0` });
+    }],
+    ['a name with a NUL after it', 'That behaviour name is not on the active list.', async () => make(await video(), { behaviourKey: `${KEY}\0` })],
+    ['a video whose file cannot be read', 'That video\'s file could not be read.', async () => {
+      download.mockRejectedValueOnce(new Error('BlobNotFound path/video-bm-0'));
+      return make(await video());
+    }],
     ['a task that is not one', 'taskConstraint must be one of', async () => make(await video(), { taskConstraint: 'hard' })],
     ['a context that is not one', 'context must be one of', async () => make(await video(), { context: { attemptContext: 'backyard' } })],
     ['a drill this gym does not have', 'That drill is not in this gym\'s library.', async () => make(await video(), { context: { drillId: 'drill-nowhere' } })],
-    ['a video that does not exist', 'That is not a Film Study video of this athlete.', async () => make({ id: 'video-nowhere', hash: 'd'.repeat(64) })],
+    ['a video that does not exist', 'That is not a Film Study video of this athlete.', async () => make({ ...(await video()), id: 'video-nowhere' })],
     ['another athlete\'s video', 'That is not a Film Study video of this athlete.', async () => make(await video({ athlete: TEAMMATE }))],
     ['a video of nobody', 'That is not a Film Study video of this athlete.', async () => make(await video({ athlete: null }))],
     ...['quarantined', 'infected', 'archived', 'processing'].map((status): [string, string, () => Promise<unknown>] => [
@@ -364,6 +405,26 @@ describe('what else is refused, in plain words', () => {
     }],
   ])('%s', async (_name, words, attempt) => refused(words, attempt));
 
+  test('an athlete deleted from the roster', async () => {
+    const clip = await video();
+    await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [ATHLETE]);
+    try {
+      await refused('athlete does not belong to organization', () => make(clip));
+    } finally {
+      await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [ATHLETE]);
+    }
+  });
+
+  test('another child\'s video is refused as that, never by that child\'s consent', async () => {
+    const clip = await video({ athlete: TEAMMATE });
+    await consent(TEAMMATE, 'withdrawn', false);
+    try {
+      await refused('That is not a Film Study video of this athlete.', () => make(clip));
+    } finally {
+      await consent(TEAMMATE, 'signed', true);
+    }
+  });
+
   test('teaching footage', async () => {
     const clip = await video();
     await db.query(
@@ -373,6 +434,15 @@ describe('what else is refused, in plain words', () => {
     await db.query(`insert into pilot.capture_takes (capture_take_id, recording_session_id, organization_id, take_number) values ('take-bm-1', 'rec-bm-1', $1, 1)`, [ORG]);
     await db.query(`update pilot.video_sessions set recording_session_id = 'rec-bm-1', capture_take_id = 'take-bm-1' where video_session_id = $1`, [clip.id]);
     await refused('That is not a Film Study video of this athlete.', () => make(clip));
+  });
+
+  test('a live report filed under the filmed day and written on another', async () => {
+    const behaviourKey = await addKey();
+    await reports.recordBehaviourObservation({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey, observerAccountId: COACH, authorRole: 'coach', session: { date: FILMED },
+      context: { attemptContext: 'open_floor' }, taskConstraint: 'live', polarity: 'occurrence', attributionTarget: 'athlete', attributionCertainty: 'stated',
+    });
+    await refused('This athlete already has a report on that behaviour from the day this was filmed.', async () => make(await video(), { behaviourKey }));
   });
 
   test.each<[string, 'signed' | 'withdrawn', string]>([
@@ -407,7 +477,7 @@ describe('what else is refused, in plain words', () => {
     });
     const { draftId } = await make(await video(), { behaviourKey });
     await tap(draftId);
-    await report(gymDayIso(addGymDays(new Date(), -6))!, '23:30:00'); // the filmed day already, in UTC
+    await report(DAY_BEFORE, '23:30:00'); // the filmed day already, in UTC
     await expect(make(await video(), { behaviourKey })).resolves.toMatchObject({ chances: 3 });
     await report(FILMED, '23:30:00');
     await refused('This athlete already has a report on that behaviour from the day this was filmed.', async () => make(await video(), { behaviourKey }));
@@ -464,9 +534,26 @@ describe('something changing at the same moment is waited for, then seen', () =>
     await refused('That video has just changed. Try again.', () => make(clip));
   });
 
-  test('two makes of one clip: one draft', async () => {
+  test('the maker losing the role while the video is read', async () => {
     const clip = await video();
+    const role = (to: string) => db.query('update pilot.organization_memberships set role = $2 where account_id = $1', [ADMIN.accountId, to]);
+    download.mockImplementationOnce(async (blobPath) => {
+      await role('coach');
+      return stored.get(blobPath)!;
+    });
+    try {
+      await refused('Only an organization admin of this gym', () => make(clip));
+    } finally {
+      await role('organization_admin');
+    }
+  });
+
+  test('two makes of one clip: one draft, and one audit event', async () => {
+    const clip = await video();
+    const audits = async () => (await db.query(`select count(*)::int as n from pilot.audit_events where entity_type = 'behaviour_draft'`)).rows[0].n as number;
+    const before = await audits();
     const results = await Promise.allSettled([make(clip), make(clip)]);
+    expect(await audits()).toBe(before + 1);
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect((results.find((result) => result.status === 'rejected') as PromiseRejectedResult).reason.message).toBe('This clip already has a draft for that behaviour.');
   });
@@ -478,7 +565,7 @@ describe('something changing at the same moment is waited for, then seen', () =>
       .toBe('That behaviour name is not on the active list.');
   });
 
-  test('its own READ COMMITTED, whatever the database\'s default', async () => {
+  test('its own READ COMMITTED, whatever the database\'s default, for a make and for a retire', async () => {
     const clip = await video();
     await db.query(`alter database ${DB_NAME} set default_transaction_isolation = 'repeatable read'`);
     process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionString(DB_NAME);
@@ -488,6 +575,9 @@ describe('something changing at the same moment is waited for, then seen', () =>
     try {
       expect(await during((holder) => holder.query(`update pilot.video_sessions set status = 'archived' where video_session_id = $1`, [clip.id]), () => make(clip)))
         .toBe('That video is not ready to use.');
+      const behaviourKey = await addKey();
+      const { draftId } = await make(await video());
+      expect(await during((holder) => copyDraft(holder, draftId, behaviourKey), () => retire(behaviourKey))).toBe('A draft is open on this behaviour. Close or withdraw it first.');
     } finally {
       await db.query(`alter database ${DB_NAME} reset default_transaction_isolation`);
       process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionString(DB_NAME);
@@ -526,6 +616,12 @@ describe('withdrawing a draft', () => {
     await expect(attempt(draftId)).rejects.toThrow(words);
     expect((await draftOf(draftId)).withdrawn_at).toBeNull();
     expect((await db.query(`select 1 from pilot.audit_events where entity_id = $1 and event_type = 'update'`, [draftId])).rows).toEqual([]);
+  });
+
+  test('waits for a close in flight, and says it is closed', async () => {
+    const { draftId } = await make(await video());
+    expect(await during((holder) => holder.query('update pilot.behaviour_observations_drafts set closed_at = now() where draft_id = $1', [draftId]), () => withdraw(draftId)))
+      .toBe('That draft is closed, so it cannot be withdrawn.');
   });
 
   test('waits for a tap in flight, and is then refused', async () => {
@@ -572,14 +668,7 @@ describe('retiring a name', () => {
   test('waits for a draft being made on it, and then sees it', async () => {
     const behaviourKey = await addKey();
     const { draftId } = await make(await video());
-    const outcome = await during(async (holder) => {
-      await holder.query('select 1 from pilot.behaviour_keys where behaviour_key = $1 for share', [behaviourKey]);
-      await holder.query(
-        `insert into pilot.behaviour_observations_drafts
-         select (jsonb_populate_record(d, jsonb_build_object('draft_id', gen_random_uuid(), 'behaviour_key', $2::text))).* from pilot.behaviour_observations_drafts d where d.draft_id = $1`,
-        [draftId, behaviourKey],
-      );
-    }, () => retire(behaviourKey));
+    const outcome = await during((holder) => copyDraft(holder, draftId, behaviourKey), () => retire(behaviourKey));
     expect(outcome).toBe(words);
   });
 });
