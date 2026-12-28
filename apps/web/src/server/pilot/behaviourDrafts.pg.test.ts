@@ -4,12 +4,12 @@
 // can be withdrawn until somebody taps it. A coach taps blind; closing lets the taps count; and a draft whose consent or video
 // is lost is closed by whoever finds it.
 //
-// Every id, name, hash and clip is made up. The registered lists are stand-ins: the real ones are pinned empty. Spins up the
-// disposable local-only embedded Postgres the other suites use. It NEVER connects to production or staging: the staging
+// Every id, name, hash and clip is made up, and the registered lists are stand-ins, except in "the real registered lists"
+// (ALGO-POSE-SLICE-3C). Spins up the disposable local-only embedded Postgres the other suites use. It NEVER connects to production or staging: the staging
 // address below is only read by lock 1, after the pool is already on the local server.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import nodeCrypto, { createHash, randomUUID } from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -311,10 +311,6 @@ describe('making a draft', () => {
 });
 
 describe('the four locks, each shut on its own', () => {
-  test('the real lists are empty: nothing can be made anywhere yet', () => {
-    expect(jest.requireActual('./poseDrafts/registered')).toEqual({ REGISTERED_CLIPS: [], REGISTERED_MODELS: [] });
-  });
-
   test.each<[string, Record<string, string | undefined>]>([
     ['1: production\'s app name', { CONTAINER_APP_NAME: 'app-ppbf-production' }],
     ['1: no app name', { CONTAINER_APP_NAME: undefined }],
@@ -366,6 +362,77 @@ describe('the four locks, each shut on its own', () => {
   ])('lock 4: a run file that %s', async (_name, change) => {
     const clip = await video();
     await refused('The run file was refused: wrong_value', () => make(clip, { runFile: runFile(clip.hash, change) }));
+  });
+});
+
+describe('the real registered lists (slice 3c)', () => {
+  const real = jest.requireActual<typeof import('./poseDrafts/registered')>('./poseDrafts/registered');
+  const [model] = real.REGISTERED_MODELS;
+  const clips = REGISTERED_CLIPS as string[];
+  const models = REGISTERED_MODELS as unknown[];
+  let standIns: [string[], unknown[]];
+  beforeEach(() => {
+    standIns = [clips.splice(0, clips.length, ...real.REGISTERED_CLIPS), models.splice(0, models.length, ...real.REGISTERED_MODELS)];
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    clips.splice(0, clips.length, ...standIns[0]);
+    models.splice(0, models.length, ...standIns[1]);
+  });
+
+  /** The clips are not in the repository, so a stand-in file is given the registered hash. Nothing else is hashed differently. */
+  async function realClip(hash: string) {
+    const clip = await video({ registered: false });
+    const bytes = stored.get(`path/${clip.id}`)!;
+    const hashOf = nodeCrypto.createHash;
+    jest.spyOn(nodeCrypto, 'createHash').mockImplementation((...args) => {
+      const hasher = hashOf(...args);
+      const update = hasher.update.bind(hasher) as (data: unknown, ...rest: unknown[]) => typeof hasher;
+      hasher.update = ((data: unknown, ...rest: unknown[]) => {
+        if (data === bytes) hasher.digest = (() => hash) as unknown as typeof hasher.digest;
+        update(data, ...rest);
+        return hasher;
+      }) as typeof hasher.update;
+      return hasher;
+    });
+    return { id: clip.id, hash };
+  }
+  const realRun = (hash: string, change: Row = {}) => runFile(hash, (file) => { Object.assign(file.model, model, change); });
+
+  test.each(real.REGISTERED_CLIPS.map((hash) => [hash]))('on staging, for the test athlete, clip %s and the model make a draft', async (hash) => {
+    const clip = await realClip(hash);
+    const { draftId } = await make(clip, { runFile: realRun(hash) });
+    expect(await draftOf(draftId)).toMatchObject({
+      clip_sha256: hash, model_name: model.name, model_sha256: model.sha256, model_runtime: model.runtime,
+    });
+  });
+
+  test('a clip that is not one of the six is refused, whatever its run file claims', async () => {
+    const clip = await video({ registered: false });
+    await refused('The run file is about a clip that is not registered.', () => make(clip, { runFile: realRun(clip.hash) }));
+    await refused('That video is not a registered test clip.', () => make(clip, { runFile: realRun(real.REGISTERED_CLIPS[0]) }));
+  });
+
+  test.each([
+    ['name', `${model.name} `], ['sha256', 'c'.repeat(64)], ['runtime', model.runtime.replace('CUDA', 'CPU')],
+  ])('the model with another %s is refused', async (part, value) => {
+    const clip = await realClip(real.REGISTERED_CLIPS[0]);
+    expect(value).not.toBe(model[part as keyof typeof model]);
+    await refused('The run file names a model that is not registered.', () => make(clip, { runFile: realRun(clip.hash, { [part]: value }) }));
+  });
+
+  test.each([
+    ['outside staging (lock 1)', 'CONTAINER_APP_NAME', 'app-ppbf-production'],
+    ['with no test athlete set (lock 2)', 'PPBF_POSE_DRAFT_TEST_ATHLETES', ''],
+  ])('a registered clip and model are still refused %s', async (_name, setting, value) => {
+    const clip = await realClip(real.REGISTERED_CLIPS[0]);
+    const before = process.env[setting];
+    process.env[setting] = value;
+    try {
+      await refused('Pose drafts are not open here.', () => make(clip, { runFile: realRun(clip.hash) }));
+    } finally {
+      process.env[setting] = before;
+    }
   });
 });
 

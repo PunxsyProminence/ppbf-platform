@@ -142,6 +142,12 @@ const UNCALLED: readonly Probe[] = [
   },
   {
     id: 'SIA-04',
+    fixed: 'something calls the step that watches a lesson\'s label',
+    needle: 'watchLessonLabel',
+    today: ['src/server/pilot/lessonLabelStep.ts'],
+  },
+  {
+    id: 'SIA-04',
     fixed: 'something calls the intervention-ledger reader for lessons',
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
