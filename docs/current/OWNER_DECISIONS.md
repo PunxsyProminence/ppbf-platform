@@ -22,7 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
-| OD-2026-12-28-003 | 2026-12-28 | Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app | PRIMARY |  | yes |
+| OD-2026-12-28-003 | 2026-12-28 | Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app | PRIMARY |  |  |
 | OD-2026-12-28-002 | 2026-12-28 | "remove these from the app for now": nine drills with no published source are hidden | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
@@ -847,9 +847,9 @@ He was replying to this line from a research summary: "Youth boxing: the America
 2. He has acknowledged the AAP/CPS position. A session building the app does not raise it again as an open question or a reason to hold youth work.
 3. Drill, workout and research briefs for the content lane leave the position statement out.
 
-**What was found:** no drill or workout row carries the statement. It is in the research evidence files and the SHADOW library (claims A3-051, A3-052, A5-151, A6-058, A8-038, B3-048; conflict ledger CT-11).
+4. Later the same day, when the session asked about it again, **Jason** answered: *"this idrift into safety again, we have always been a youth contact boxing club"*. Youth contact boxing is what the club has always done, not an expansion. A content session does not ask about it again.
 
-**Not ruled here:** whether those SHADOW records are taken out (not this lane's files; asked in the PR); ledger CT-11's note about a written, board-approved position. Findings on injury, head impact, age or dose are not the position statement and are still used.
+**Applied:** no drill or workout row carries the statement. The research evidence files and the SHADOW library do; they are not this lane's files and this entry changes nothing in them, conflict ledger CT-11 included. Findings on injury, head impact, age or dose are not the position statement and are still used.
 
 **Status:** recorded 2026-12-28 by PR.
 
