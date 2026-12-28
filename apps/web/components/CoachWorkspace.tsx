@@ -10,7 +10,7 @@ import { buildStepsBoard, type StepsTarget } from '@/src/lib/coachBoardSteps';
 import { BOARD_WORDS, boardDayView, buildBoardDay, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { boardSaying } from './class-board/saying';
 import type { LibraryQuote } from './gymSayings';
-import CoachFloorFocus, { type CoachFloorFocusProps, type FocusBadge, type FocusFeed, type FocusItem, type RegisterMark, type RegisterRead, type ShownClass } from './CoachFloorFocus';
+import CoachFloorFocus, { type CoachFloorFocusProps, type FocusFeed, type FocusItem, type RegisterMark, type RegisterRead, type ShownClass } from './CoachFloorFocus';
 import CoachHomeBoard, { needsWords } from './CoachHomeBoard';
 import CoachHomeRoom from './CoachHomeRoom';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
@@ -3684,17 +3684,6 @@ export default function CoachWorkspace() {
     },
     readsRetrying: liveReading || scheduleReading || accountRetrying || floorRead.reading,
   };
-  /* A tag's own mark in the new look: a hold or an injury this page has already read. An open training hold
-     escalation ends with its hold (trainingHolds.ts); the picked athlete's hold comes with the check-in. */
-  const tagBadges = new Map<string, FocusBadge>();
-  for (const athlete of athletes) if (athlete.injuryFlag) tagBadges.set(athlete.id, { tone: 'restricted', label: 'Injury flag active' });
-  for (const escalation of escalations) {
-    if (escalation.source_type === 'training_hold' && escalation.status !== 'resolved') tagBadges.set(escalation.athlete_id, { tone: 'restricted', label: 'Training hold' });
-  }
-  if (wellnessShown?.status === 'loaded' && wellnessShown.holdWarning !== null) {
-    tagBadges.set(wellnessShown.athleteId, { tone: 'restricted', label: wellnessShown.holdWarning === 'unreadable' ? 'Training hold: could not be read' : 'Training hold' });
-  }
-
   /* THE PARTS OF THE PAGE, in the order the old look draws them. Each is drawn once, here; the two looks at the foot
      of this function only put them in different places. */
   const masthead = (
@@ -5892,14 +5881,15 @@ export default function CoachWorkspace() {
     return (
       <CoachHomeRoom
         tab={activeTab}
-        top={boardShown ? <CoachHomeBoard floor={floorProps} counts={needsYouCounts} badges={tagBadges} /> : masthead}
+        top={boardShown ? <CoachHomeBoard floor={floorProps} counts={needsYouCounts} /> : masthead}
         needsYou={{ name: 'Needs you', holds: needsWords(needsYouCounts).words, body: <>{needsYouStrip}{safetyLists}</> }}
+        waiting={needsYouCounts.reduce((sum, one) => sum + one.count, 0)}
         notices={notices}
         tabRow={tabRow}
         folds={boardShown ? [
-          { name: 'Athletes', holds: 'The roster, and whoever you pick from it', body: <div className="space-y-6">{rosterAndPicked}</div> },
+          { name: 'Athletes', holds: 'The roster, and whoever you pick from it', body: <div className="space-y-6">{rosterAndPicked}</div>, open: athleteChosenByCoach },
           { name: "Today's session", holds: "What is running, today's classes and the gym TVs", body: <div className="grid grid-cols-1 md:grid-cols-2 gap-6">{todaysSession}</div> },
-          { name: 'Readiness, reviews and tasks', holds: 'The counts, and the work still open', body: <>{readinessTiles}{openTasks}</> },
+          { name: 'Readiness, reviews and tasks', holds: shadowQueueUnavailable ? 'The review queue could not be read' : 'The counts, and the work still open', body: <>{readinessTiles}{openTasks}</> },
           { name: 'Every page, by job', holds: 'Class, athletes, plan, safety and more', body: jobs },
         ] : []}
         foot={<>{boardShown && dashboardHelp}{standing}<WorkAxis /></>}

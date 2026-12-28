@@ -13,7 +13,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { BOARD_WORDS, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { STEP_WORDS, buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
-import CoachFloorFocus, { type CoachFloorFocusProps, type FocusBadge, type RegisterMark, type ShownClass } from './CoachFloorFocus';
+import CoachFloorFocus, { type CoachFloorFocusProps, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachHomeBoard from './CoachHomeBoard';
 import type { NeedsYouCount } from './CoachNeedsYouStrip';
 
@@ -114,7 +114,7 @@ const COUNTS: NeedsYouCount[] = [
   { key: 'pain', label: 'Pain reports', state: 'loaded', count: 2, href: '#b', safety: true, inPager: true },
   { key: 'cards', label: 'Cards to verify', state: 'loaded', count: 1, href: '/coach/cards', safety: false, inPager: false },
 ];
-const room = (floor: CoachFloorFocusProps, counts = COUNTS, badges: ReadonlyMap<string, FocusBadge> = new Map()) => <CoachHomeBoard floor={floor} counts={counts} badges={badges} />;
+const room = (floor: CoachFloorFocusProps, counts = COUNTS) => <CoachHomeBoard floor={floor} counts={counts} />;
 
 /** Everything a board says: its sentences, what its controls are called and where they go, its tags and its clock. */
 function says(box: HTMLElement) {
@@ -152,7 +152,10 @@ describe.each(Object.entries(STATES))('%s', (_state, props) => {
     for (const sentence of before.sentences) expect(after.all).toContain(sentence.replace(/\s+/g, ' '));
     const count = hereWords.replace(/^Who's here: /, '').replace(/\.$/, '');
     expect(screen.getByRole('heading', { name: /^Who's here/ })).toHaveTextContent(`Who's here: ${count === 'still reading' ? '…' : count}`);
-    if (/\d/.test(seatWords)) expect(after.all).toContain(seatWords.replace(/\.$/, ''));
+    // The old seats dial speaks a sentence and shows a word; the slate has the word.
+    const seatWord = seatWords.replace(/\.$/, '').replace('could not be read', 'Not read').replace('still reading', '…');
+    if (/Seats: /.test(after.all)) expect(after.all).toContain(seatWord || 'no seats dial');
+    else expect(seatWords).not.toMatch(/\d/);
   });
 
   it('opens the readings in the old words', () => {
@@ -167,7 +170,10 @@ describe.each(Object.entries(STATES))('%s', (_state, props) => {
     old.unmount();
     render(room(floor));
     fireEvent.click(screen.getByRole('button', { name: /^How they feel/ }));
-    expect(list(screen.getByRole('heading', { name: 'Readings' }))).toEqual(before);
+    const after = list(screen.getByRole('heading', { name: 'Readings' }));
+    // The old board keeps the count on its dial; here it stands over the list.
+    expect(after.words[0]?.endsWith(before.words[0] ?? 'nothing')).toBe(true);
+    expect({ ...after, words: after.words.slice(1) }).toEqual({ ...before, words: before.words.slice(1) });
   });
 });
 
@@ -181,11 +187,10 @@ describe('the tags', () => {
     expect(screen.getByRole('group', { name: 'Nia New, Here' })).toBeInTheDocument();
   });
 
-  it('a hold is on the tag, seen and spoken, in the app\'s own badge; and the note still says holds are not on this board', () => {
-    render(room(base(), COUNTS, new Map([['hal', { tone: 'restricted', label: 'Training hold' }]])));
-    const tag = screen.getByRole('button', { name: 'Hal Here, Here, Training hold' });
-    expect(tag.querySelector('.badge--restricted')).toHaveTextContent('▲Training hold');
-    expect(screen.getAllByText(/Training hold/)).toHaveLength(1);
+  it('says who is here and nothing about holds, and the note over the tags says where holds are', () => {
+    const { container } = render(room(base()));
+    expect(screen.getByRole('button', { name: 'Hal Here, Here' })).toBeInTheDocument();
+    expect(container.querySelectorAll('.tag .badge')).toHaveLength(0);
     expect(screen.getByRole('group', { name: 'Who must not spar or have contact' })).toHaveTextContent('Holds and restrictions are not on this board yet. See Athlete safety.');
   });
 });
@@ -201,11 +206,17 @@ describe('the doors', () => {
   const but = (key: string, over: Partial<NeedsYouCount>) => COUNTS.map((one) => (one.key === key ? { ...one, ...over } : one));
   const none = COUNTS.map((one) => ({ ...one, count: 0 }));
 
-  it('go where they say', () => {
-    render(room(base()));
+  it('go where they say, and who needs the coach comes before everything else on the board', () => {
+    const { container } = render(room(base()));
     const doors = within(screen.getByRole('navigation', { name: 'On the floor' }));
-    expect(doors.getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual(['#coach-needs-you-heading', '/coach/floor-groups', '/coach/test-day']);
+    expect(doors.getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual(['/coach/floor-groups', '/coach/test-day']);
     expect(doors.getByRole('button')).toHaveAccessibleName('How they feel 7 of 8 fresh check-ins, 1 not validated');
+    expect(container.querySelector('a, button, h2, h3')).toHaveAttribute('href', '#coach-needs-you-heading');
+  });
+
+  it('a door never counts readings that were not read', () => {
+    render(room(base({ readinessState: 'error' })));
+    expect(screen.getByRole('button', { name: /^How they feel/ })).toHaveAccessibleName('How they feel Readiness not read');
   });
 
   it('a list that was not read is named, and never taken for nothing', () => {
@@ -216,6 +227,7 @@ describe('the doors', () => {
     expect(needs(none.map((one) => ({ ...one, state: 'loading' })))).toEqual({ words: 'Still checking.', n: null });
     expect(needs(but('pain', { state: 'error', kept: true }))).toEqual({ words: '4+ waiting on you. A safety report is among them. Not checked: Pain reports.', n: '4+' });
     expect(needs(but('pain', { floor: true })).n).toBe('4+');
+    expect(needs(but('pain', { state: 'loading', count: 0 }))).toEqual({ words: '2+ waiting on you. A safety report is among them.', n: '2+' });
   });
 
   it('the readings open on the slate with focus, and close back to their door', () => {
@@ -238,6 +250,27 @@ it('the clock counts down by itself before a class', () => {
   expect(screen.getByRole('timer')).toHaveAccessibleName('The clock. Starts in 12 minutes');
   act(() => { jest.advanceTimersByTime(3 * 60_000); });
   expect(screen.getByRole('timer')).toHaveAccessibleName('The clock. Starts in 9 minutes');
+});
+
+it('the clock lights one lamp: amber before class and while paused, green while it runs, red over time', () => {
+  const lit = (floor: CoachFloorFocusProps) => {
+    const { container, unmount } = render(room(floor));
+    const on = [...container.querySelectorAll('.lamps > i')].map((one) => one.hasAttribute('data-lit'));
+    unmount();
+    return on;
+  };
+  expect(lit(base())).toEqual([false, true, false]);
+  expect(lit(live())).toEqual([false, false, true]);
+  expect(lit(live({ sessionPaused: true }))).toEqual([false, true, false]);
+  expect(lit(live({}, { elapsedSeconds: 1000 }))).toEqual([true, false, false]);
+});
+
+it('before the clock is known its box stands unlit and says nothing, so the plate under it does not move', () => {
+  const { container } = render(room(STATES['nothing read yet']()));
+  expect(screen.queryByRole('timer')).toBeNull();
+  expect(container.querySelector('.waiting')).toHaveAttribute('aria-hidden', 'true');
+  expect(container.querySelector('.waiting')).toHaveTextContent('');
+  expect(container.querySelector('.waiting [data-lit]')).toBeNull();
 });
 
 it('a step opens the plan\'s own note, one at a time', () => {
@@ -285,7 +318,7 @@ describe('the plate', () => {
     const plate = screen.getByRole('button', { name: 'Start or pick a session' });
     // Two taps before the first is drawn: one start.
     await act(async () => { plate.click(); plate.click(); await jest.advanceTimersByTimeAsync(100); });
-    const alert = container.querySelector('.cb-shelf__go [role=alert], .side > [role=alert]')?.textContent ?? '';
+    const alert = container.querySelector('.cb-shelf__go [role=alert], .go > [role=alert]')?.textContent ?? '';
     const result = { asked, went, alert, plate: plate.textContent, off: (plate as HTMLButtonElement).disabled };
     unmount();
     return result;

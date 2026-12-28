@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import CoachWorkspace from './CoachWorkspace';
-import { LOOK_FOR_EVERYBODY, LOOK_KEY } from './look/looks';
+import { LOOK_FOR_EVERYBODY, LOOK_KEY, type LookRoom } from './look/looks';
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -56,13 +56,15 @@ const ANSWERS: Record<string, unknown> = {
 };
 type Look = 'old' | 'new';
 let asked: string[] = [];
+/** What the server says now; a test may change its mind after the page is open. */
+let answers: Record<string, unknown> = {};
 
 async function open(look: Look, { over = {}, failed = false }: { over?: Record<string, unknown>; failed?: boolean } = {}) {
   cleanup();
   if (look === 'new') window.localStorage.setItem(LOOK_KEY, 'try');
   else window.localStorage.removeItem(LOOK_KEY);
   asked = [];
-  const answers: Record<string, unknown> = { ...ANSWERS, ...over };
+  answers = { ...ANSWERS, ...over };
   global.fetch = jest.fn(async (url: unknown, init?: RequestInit) => {
     const path = String(url).replace(/^.*\/api\/pilot\//, '');
     asked.push(`${init?.method ?? 'GET'} ${path} ${String(init?.body ?? '')}`);
@@ -117,6 +119,19 @@ describe('which look the page wears', () => {
     expect(box.querySelector('.coach-floor-focus--board')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Start or pick a session' })).toHaveLength(1);
   });
+
+  it('is its own switch: any other room turned on leaves this page alone', async () => {
+    const asked: Record<LookRoom, 'old' | 'new'> = LOOK_FOR_EVERYBODY;
+    const before = { ...asked };
+    try {
+      for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'coachHome' ? 'old' : 'new';
+      expect(isNew(await open('old'))).toBe(false);
+      for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'coachHome' ? 'new' : 'old';
+      expect(isNew(await open('old'))).toBe(true);
+    } finally {
+      Object.assign(asked, before);
+    }
+  });
 });
 
 describe.each([['every read answered', false], ['every read failed', true]])('%s', (_name, failed) => {
@@ -164,22 +179,15 @@ describe('a tag', () => {
     expect(row('a2')).toBeVisible();
   });
 
-  it('wears the hold this page already lists for them, and the note stands for everybody else', async () => {
+  /* An acknowledged hold leaves this page's lists while it still stands (trainingHolds.ts), and a read can fail. A tag
+     that showed the holds it had heard of would clear a held athlete the moment it stopped hearing. */
+  it('never shows a hold, known here or not, so none can go missing from it; the note says where holds are', async () => {
     const box = await open('new');
-    expect(screen.getByRole('button', { name: 'Dee Dunn, Here, Training hold' }).querySelector('.badge--restricted')).toHaveTextContent('Training hold');
-    expect(box.querySelectorAll('.tag .badge')).toHaveLength(1);
+    fireEvent.click(row('a0'));
+    await settle();
+    expect(screen.getByRole('button', { name: 'Dee Dunn, Here' })).toBeInTheDocument();
+    expect(box.querySelectorAll('.tag .badge')).toHaveLength(0);
     expect(within(box.querySelector('.room') as HTMLElement).getByText(/Holds and restrictions are not on this board yet/)).toBeInTheDocument();
-  });
-
-  it('wears the hold that comes with the picked athlete\'s check-in, and one that could not be read', async () => {
-    await open('new', { over: { escalations: { escalations: [] } } });
-    fireEvent.click(row('a0'));
-    await settle();
-    expect(screen.getByRole('button', { name: 'Ace Adams, Here, Training hold' })).toBeInTheDocument();
-    await open('new', { over: { escalations: { escalations: [] }, 'coach/athlete-check-in': { today: null, hold_warning: 'unreadable' } } });
-    fireEvent.click(row('a0'));
-    await settle();
-    expect(screen.getByRole('button', { name: 'Ace Adams, Here, Training hold: could not be read' })).toBeInTheDocument();
   });
 });
 
@@ -210,6 +218,36 @@ describe('the drawers', () => {
       fireEvent.click(box.querySelector(`a[href="${href}"]`) as HTMLElement);
       expect(needs.open).toBe(true);
     }
+  });
+
+  it('needs you, shut by hand, opens again when more comes in and on the next tab', async () => {
+    const box = await open('new');
+    drawer('Needs you').open = false;
+    const pain = answers['coach/pain-reports'] as { painReports: Record<string, unknown>[] };
+    const [first] = pain.painReports;
+    answers['coach/pain-reports'] = { ...pain, count: 2, painReports: [first, { ...first, nearMissId: 'n2', athleteId: 'a3', athleteName: 'Gia Grant' }] };
+    await act(async () => { await jest.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(drawer('Needs you').querySelector('summary')).toHaveTextContent('5 waiting on you.');
+    expect(drawer('Needs you').open).toBe(true);
+    drawer('Needs you').open = false;
+    fireEvent.click(tabNamed(box, 'Goals'));
+    await settle();
+    expect(drawer('Needs you').open).toBe(true);
+  });
+
+  it('the athletes drawer stands open while the coach has somebody picked, back from another tab too', async () => {
+    const box = await open('new');
+    fireEvent.click(row('a1'));
+    fireEvent.click(tabNamed(box, 'Goals'));
+    await settle();
+    fireEvent.click(tabNamed(box, 'Dashboard'));
+    await settle();
+    expect(drawer('Athletes').open).toBe(true);
+  });
+
+  it('a review queue that was not read says so on the front of its drawer', async () => {
+    await open('new', { over: { 'shadow/review-projection': undefined } });
+    expect(drawer('Readiness, reviews and tasks').querySelector('summary')).toHaveTextContent('The review queue could not be read');
   });
 
   it('a list that failed is named on the front of the drawer', async () => {
