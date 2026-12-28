@@ -5,7 +5,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
-import { filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
+import { fileKey, filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
 import { chosenFileIds, isUploadNotKnown, postUpload, UploadRefusedError } from '@/lib/uploadId';
 
 /*
@@ -44,6 +44,8 @@ export default function FilmStudyCapturePage() {
   // When a chosen file was filmed, in gym time (5-B). Both empty sends none, as before.
   const [filmedDay, setFilmedDay] = useState('');
   const [filmedTime, setFilmedTime] = useState('');
+  const filmedDayRef = useRef<HTMLInputElement | null>(null);
+  const filmedTimeRef = useRef<HTMLInputElement | null>(null);
   // After a chosen file's send: the filming time it carried, and why when it is not the boxes'.
   const [filmedLine, setFilmedLine] = useState('');
   const [uploaded, setUploaded] = useState(0);
@@ -177,7 +179,8 @@ export default function FilmStudyCapturePage() {
     setBusy(true);
     // The same file for the same athlete keeps its id, so choosing it again is stored once.
     const uploadId = idForChosen(chosen, subject.athleteId);
-    const sent = filmedTimes.timeFor(uploadId, subject.filmedAt);
+    const file = fileKey(chosen, subject.athleteId);
+    const sent = filmedTimes.timeFor(uploadId, filmedTimes.typedOrRetry(file, subject.filmedAt));
     // The boxes named this file, so, as with the title, the next starts without them unless they were changed since.
     const emptyBoxes = () => {
       setFilmedDay((current) => (current === subject.day ? '' : current));
@@ -189,13 +192,15 @@ export default function FilmStudyCapturePage() {
       // provenance claim on somebody else's bytes.
       const answer = await sendToFilmStudy(chosen, subject, sent, 'file_upload', uploadId);
       filmedTimes.answered(uploadId, 'stored');
+      filmedTimes.retryAfter(file, 'stored', sent);
       setFilmedLine(filmedAtLine(sent, subject.filmedAt, answer.already_saved === true));
       emptyBoxes();
     } catch (error) {
-      filmedTimes.answered(uploadId, error instanceof UploadRefusedError ? 'refused' : 'not_known');
-      // Kept only for a retry that needs them: one with no upload id, or after a refusal the page has forgotten. A
-      // lost answer's file keeps its time without them, so they would only carry it into another file.
-      if (filmedTimes.keeps(uploadId)) emptyBoxes();
+      const outcome = error instanceof UploadRefusedError ? 'refused' : 'not_known';
+      filmedTimes.answered(uploadId, outcome);
+      // This file's retry keeps its time without the boxes (retryAfter), so they would only carry it into another.
+      filmedTimes.retryAfter(file, outcome, sent);
+      emptyBoxes();
       setFilmedLine(filmedAtLine(sent, subject.filmedAt, false));
       // A chosen file has no held panel: its only next step is choosing it again.
       const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again for the same athlete: it is never stored twice.' : '';
@@ -340,6 +345,9 @@ export default function FilmStudyCapturePage() {
                     // for the next one; a title typed before the first pick stays.
                     if (athleteId && e.target.value !== athleteId) {
                       setTitle('');
+                      // The boxes said when that athlete's file was filmed, not this one's.
+                      setFilmedDay('');
+                      setFilmedTime('');
                       setFilmedLine('');
                       // An error about a held file is about that file, not this box (FILMCAP-1).
                       if (!held) setErrorMessage('');
@@ -403,11 +411,11 @@ export default function FilmStudyCapturePage() {
                 <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
                   <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
                     Day filmed
-                    <input type="date" className="input" value={filmedDay} disabled={phase !== 'idle' || busy} onChange={(e) => setFilmedDay(e.target.value)} />
+                    <input ref={filmedDayRef} type="date" className="input" value={filmedDay} disabled={phase !== 'idle' || busy} onChange={(e) => setFilmedDay(e.target.value)} />
                   </label>
                   <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
                     Time filmed
-                    <input type="time" className="input" value={filmedTime} disabled={phase !== 'idle' || busy} onChange={(e) => setFilmedTime(e.target.value)} />
+                    <input ref={filmedTimeRef} type="time" className="input" value={filmedTime} disabled={phase !== 'idle' || busy} onChange={(e) => setFilmedTime(e.target.value)} />
                   </label>
                 </div>
               </fieldset>
@@ -443,6 +451,11 @@ export default function FilmStudyCapturePage() {
                     }
                     // Read now, with the athlete and title: a refusal says which, and opens no picker.
                     setFilmedLine('');
+                    // A box the browser holds as part typed or impossible reports no value: it is refused, not taken as empty.
+                    if ([filmedDayRef.current, filmedTimeRef.current].some((box) => box && (box.validity.badInput || !box.validity.valid))) {
+                      setErrorMessage('The day or the time it was filmed could not be read.');
+                      return;
+                    }
                     const filmed = readFilmedAt(filmedDay, filmedTime, new Date());
                     if (!filmed.ok) {
                       setErrorMessage(filmed.reason);

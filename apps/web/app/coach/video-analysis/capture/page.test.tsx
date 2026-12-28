@@ -696,18 +696,93 @@ describe('5-B: when a chosen file was filmed', () => {
     expect(form.get('capture_source')).toBe('in_app_recording');
   });
 
-  test('a stored send empties the boxes, as it does the title; a refused one keeps them', async () => {
+  const dayBox = () => screen.getByLabelText('Day filmed') as HTMLInputElement;
+  const timeBox = () => screen.getByLabelText('Time filmed') as HTMLInputElement;
+
+  test('a stored send empties the boxes, as it does the title, so another file takes no time', async () => {
+    await renderPage();
+    await choose(T1, 'ath-1', clip('one.mp4'));
+    await waitFor(() => expect(dayBox().value).toBe(''));
+    expect(timeBox().value).toBe('');
+    await chooseAgain(clip('two.mp4'), 2);
+    expect(sentAt(1)).toBeNull();
+  });
+
+  test('after a refused send another file of the same athlete takes no time, unless one is typed again', async () => {
     uploadAnswers = [{ status: 400, error: 'That file is not a video.' }];
     await renderPage();
     await choose(T1, 'ath-1', clip('one.mp4'));
-    expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(T1.day);
-    expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe(T1.time);
+    await waitFor(() => expect(dayBox().value).toBe(''));
+    expect(timeBox().value).toBe('');
     await chooseAgain(clip('two.mp4'), 2);
-    await waitFor(() => expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(''));
-    expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe('');
-    expect(sentAt(1)).toBe(T1.iso);
+    expect(sentAt(1)).toBeNull();
+    boxes(T2.day, T2.time);
     await chooseAgain(clip('three.mp4'), 3);
-    expect(sentAt(2)).toBeNull();
+    expect(sentAt(2)).toBe(T2.iso);
+  });
+
+  test('after a refused send the same file again keeps the time that send carried, with the boxes empty', async () => {
+    uploadAnswers = [{ status: 400, error: 'That file is not a video.' }];
+    await renderPage();
+    await choose(T1, 'ath-1', clip('one.mp4'));
+    await waitFor(() => expect(dayBox().value).toBe(''));
+    await chooseAgain(clip('one.mp4'), 2);
+    expect(sentAt(1)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. No time was typed now`);
+  });
+
+  test('after a refused send, another athlete and another file: no recorded_at is sent', async () => {
+    uploadAnswers = [{ status: 400, error: 'That file is not a video.' }];
+    await renderPage();
+    await choose(T1, 'ath-1', clip('one.mp4'));
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    await chooseAgain(clip('two.mp4'), 2);
+    expect(uploads[1]!.get('athlete_id')).toBe('ath-2');
+    expect(sentAt(1)).toBeNull();
+  });
+
+  test('changing the athlete empties both boxes: a time typed for one athlete\'s file does not go with another\'s', async () => {
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T1.day, T1.time);
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    expect(dayBox().value).toBe('');
+    expect(timeBox().value).toBe('');
+    await chooseAgain(clip('two.mp4'), 1);
+    expect(sentAt(0)).toBeNull();
+  });
+
+  test.each([
+    ['the day box, part typed', 'Day filmed', { badInput: true, valid: false }],
+    ['the time box, part typed', 'Time filmed', { badInput: true, valid: false }],
+    ['the day box, not valid', 'Day filmed', { badInput: false, valid: false }],
+    ['the time box, not valid', 'Time filmed', { badInput: false, valid: false }],
+  ])('%s, which reads as empty, is refused: the picker does not open, nothing is sent', async (_name, label, validity) => {
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    Object.defineProperty(screen.getByLabelText(label), 'validity', { configurable: true, value: validity });
+    const opened = jest.spyOn(fileInput(), 'click');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('The day or the time it was filmed could not be read.');
+    expect(opened).not.toHaveBeenCalled();
+    await pick(clip());
+    expect(uploads).toHaveLength(0);
+  });
+
+  test('both boxes are held while a send is out', async () => {
+    let release!: () => void;
+    uploadAnswers = [{ status: 202, error: '', wait: new Promise<void>((resolve) => { release = resolve; }) }];
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T1.day, T1.time);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    await pick(clip());
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(dayBox()).toBeDisabled();
+    expect(timeBox()).toBeDisabled();
+    await act(async () => { release(); });
+    await waitFor(() => expect(dayBox()).not.toBeDisabled());
+    expect(timeBox()).not.toBeDisabled();
   });
 
   test('after a refused send the line still names the time that send carried', async () => {
@@ -730,18 +805,20 @@ describe('5-B: when a chosen file was filmed', () => {
     expect(sentAt(2)).toBeNull();
   });
 
-  test('with no upload id a lost answer keeps the boxes, so the retry still has its time', async () => {
+  test('with no upload id a lost answer empties the boxes too: the same file again keeps its time, another file takes none', async () => {
     const realCrypto = globalThis.crypto;
     Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
     try {
-      uploadAnswers = [{ status: 0, error: '' }];
+      uploadAnswers = [{ status: 0, error: '' }, { status: 0, error: '' }];
       await renderPage();
       await choose(T1, 'ath-1', clip('one.mp4'));
-      expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(T1.day);
-      expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe(T1.time);
+      await waitFor(() => expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(''));
+      expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe('');
       await chooseAgain(clip('one.mp4'), 2);
       expect(sentAt(1)).toBe(T1.iso);
       expect(uploads[0]!.get('video_session_id')).toBeNull();
+      await chooseAgain(clip('two.mp4'), 3);
+      expect(sentAt(2)).toBeNull();
     } finally {
       Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
     }

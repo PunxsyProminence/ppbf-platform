@@ -47,9 +47,30 @@ export function readFilmedAt(day: string, time: string, now: Date): FilmedAt {
  * under the id was refused. A 409 is no exception: the plan's case for one that settles a lost answer is dropped, as
  * this path sends no take (OVERWATCH 8154658873), so it is kept like any other 4xx. No upload id, nothing kept.
  */
+/** One chosen file for one athlete, as the page's retry memory knows it. */
+export function fileKey(file: File, athleteId: string): string {
+  return JSON.stringify([file.name, file.size, file.lastModified, athleteId]);
+}
+
+/*
+ * A RETRY KEEPS ITS TIME, ANOTHER FILE DOES NOT (OVERWATCH 8162127853, R3148-C02). The boxes are emptied after every
+ * answer, so a time typed for one file never goes with another. After a refusal or a lost answer, the time that send
+ * carried is kept for that file alone (its name, size, date and athlete, `fileKey`), with or without an upload id:
+ * chosen again with the boxes empty, it goes with that time. A time typed now goes instead, as before.
+ */
 export function filmedAtMemory() {
   const kept = new Map<string, { at: string | null; perhapsStored: boolean }>();
+  const retry = new Map<string, string | null>();
   return {
+    /** The boxes' time, or, when they are empty, the one kept for a retry of this same file. */
+    typedOrRetry(file: string, typed: string | null): string | null {
+      return typed ?? retry.get(file) ?? null;
+    },
+    /** After a send's answer: a refused or lost one keeps the time it carried, for that file alone. */
+    retryAfter(file: string, outcome: 'stored' | 'refused' | 'not_known', sent: string | null) {
+      if (outcome === 'stored') retry.delete(file);
+      else retry.set(file, sent);
+    },
     /** The time to send under this id: the kept one, else the boxes'. */
     timeFor(uploadId: string | null, typed: string | null): string | null {
       if (!uploadId) return typed;
@@ -63,10 +84,6 @@ export function filmedAtMemory() {
       if (!entry || !uploadId) return;
       if (outcome !== 'refused') entry.perhapsStored = true;
       else if (!entry.perhapsStored) kept.delete(uploadId);
-    },
-    /** Once its send is answered: whether a later send under this id carries its kept time, whatever the boxes hold. */
-    keeps(uploadId: string | null): boolean {
-      return Boolean(uploadId && kept.get(uploadId)?.perhapsStored);
     },
   };
 }

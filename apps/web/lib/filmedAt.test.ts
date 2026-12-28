@@ -1,4 +1,4 @@
-import { filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
+import { fileKey, filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
 
 /*
  * THE ZONE GUARD (ALGO-POSE-SLICE-5 plan, section 6; S5-07 d, S5R-04, S5R-09). Setting TZ inside Jest does not move
@@ -217,25 +217,36 @@ describe('filmedAtMemory: a file keeps the time it was first sent with', () => {
     expect(memory.timeFor(null, T1)).toBe(T1);
     memory.answered(null, 'stored');
     expect(memory.timeFor(null, T2)).toBe(T2);
-    expect(memory.keeps(null)).toBe(false);
+  });
+});
+
+describe('filmedAtMemory: a retry of the same file keeps its time, another file does not', () => {
+  const T1 = '2026-12-01T23:00:00.000Z';
+  const T2 = '2026-12-02T14:15:00.000Z';
+  const one = fileKey(new File(['x'], 'one.mp4', { lastModified: 7 }), 'ath-1');
+
+  test('one file for one athlete: its name, size, date and athlete', () => {
+    expect(fileKey(new File(['x'], 'one.mp4', { lastModified: 7 }), 'ath-1')).toBe(one);
+    expect(fileKey(new File(['x'], 'two.mp4', { lastModified: 7 }), 'ath-1')).not.toBe(one);
+    expect(fileKey(new File(['xy'], 'one.mp4', { lastModified: 7 }), 'ath-1')).not.toBe(one);
+    expect(fileKey(new File(['x'], 'one.mp4', { lastModified: 8 }), 'ath-1')).not.toBe(one);
+    expect(fileKey(new File(['x'], 'one.mp4', { lastModified: 7 }), 'ath-2')).not.toBe(one);
   });
 
-  test('keeps says when a send under the id carries its kept time whatever is typed', () => {
+  test.each(['refused', 'not_known'] as const)('after a send %s, empty boxes give that file its time; another file gets none', (outcome) => {
     const memory = filmedAtMemory();
-    expect(memory.keeps('a')).toBe(false);
-    memory.timeFor('a', T1);
-    expect(memory.keeps('a')).toBe(false);
-    memory.answered('a', 'refused');
-    expect(memory.keeps('a')).toBe(false);
-    memory.timeFor('a', T1);
-    memory.answered('a', 'not_known');
-    expect(memory.keeps('a')).toBe(true);
-    memory.answered('a', 'refused');
-    expect(memory.keeps('a')).toBe(true);
-    memory.timeFor('b', null);
-    memory.answered('b', 'stored');
-    expect(memory.keeps('b')).toBe(true);
-    expect(memory.timeFor('b', T2)).toBeNull();
+    memory.retryAfter(one, outcome, T1);
+    expect(memory.typedOrRetry(one, null)).toBe(T1);
+    expect(memory.typedOrRetry(fileKey(new File(['x'], 'two.mp4', { lastModified: 7 }), 'ath-1'), null)).toBeNull();
+  });
+
+  test('a time typed now goes instead, and a stored send keeps nothing for a retry', () => {
+    const memory = filmedAtMemory();
+    expect(memory.typedOrRetry(one, null)).toBeNull();
+    memory.retryAfter(one, 'refused', T1);
+    expect(memory.typedOrRetry(one, T2)).toBe(T2);
+    memory.retryAfter(one, 'stored', T1);
+    expect(memory.typedOrRetry(one, null)).toBeNull();
   });
 });
 
