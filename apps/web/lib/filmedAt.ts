@@ -71,6 +71,7 @@ export function filmedAtMemory() {
 export function filmedAtLine(sent: string | null, typed: string | null, alreadySaved: boolean): string {
   const named = sent ? `Filming time sent: ${formatGymDateTime(sent)}, gym time.` : 'No filming time was sent.';
   if (sent === typed) return named;
-  return `${named} The time typed now was not used: this file keeps the filming time it was first sent with${sent ? '' : ', which was none'}.`
+  const why = typed ? 'The time typed now was not used' : 'No time was typed now';
+  return `${named} ${why}: this file keeps the filming time it was first sent with${sent ? '' : ', which was none'}.`
     + (alreadySaved ? ' The stored file was not changed.' : '');
 }

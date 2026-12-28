@@ -72,7 +72,7 @@ class FakeMediaRecorder implements RecorderInstance {
 const uploads: FormData[] = [];
 let athleteListStatus = 200;
 // How the next uploads answer, front first; empty means success.
-let uploadAnswers: Array<{ status: number; error: string; body?: Record<string, unknown> }> = [];
+let uploadAnswers: Array<{ status: number; error: string; body?: Record<string, unknown>; wait?: Promise<void> }> = [];
 
 function mockFetch() {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -92,6 +92,7 @@ function mockFetch() {
     if (url.includes('/api/pilot/video/upload')) {
       uploads.push(init!.body as FormData);
       const answer = uploadAnswers.shift();
+      if (answer?.wait) await answer.wait;
       // status 0: the connection dropped before any answer came back.
       if (answer?.status === 0) throw new TypeError('Failed to fetch');
       if (answer && answer.status < 300) return { ok: true, status: answer.status, json: async () => answer.body ?? { ok: true } } as Response;
@@ -591,7 +592,7 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
 describe('5-B: when a chosen file was filmed', () => {
   const T1 = { day: '2026-12-01', time: '18:00', iso: '2026-12-01T23:00:00.000Z', words: 'December 1, 2026 at 6:00 PM' };
   const T2 = { day: '2026-12-02', time: '09:15', iso: '2026-12-02T14:15:00.000Z', words: 'December 2, 2026 at 9:15 AM' };
-  const T3 = { day: '2026-12-03', time: '20:30', iso: '2026-12-03T01:30:00.000Z', words: 'December 3, 2026 at 8:30 PM' };
+  const T3 = { day: '2026-12-03', time: '20:30', iso: '2026-12-04T01:30:00.000Z', words: 'December 3, 2026 at 8:30 PM' };
   const NOT_USED = 'The time typed now was not used: this file keeps the filming time it was first sent with.';
   const NOT_CHANGED = 'The stored file was not changed.';
   const SAVED = { status: 202, error: '', body: { already_saved: true } };
@@ -674,6 +675,93 @@ describe('5-B: when a chosen file was filmed', () => {
     expect(at).toBeLessThanOrEqual(Date.now());
     expect(form.get('capture_source')).toBe('in_app_recording');
     expect(screen.queryByText(/Fill in both/)).toBeNull();
+  });
+
+  test('Record still sends the recorder\'s own time when both boxes hold a good time', async () => {
+    await renderPage();
+    boxes(T1.day, T1.time);
+    const before = Date.now();
+    const form = await recordOneClip();
+    expect(form.get('recorded_at')).not.toBe(T1.iso);
+    const at = Date.parse(String(form.get('recorded_at')));
+    expect(at).toBeGreaterThanOrEqual(before - 1000);
+    expect(at).toBeLessThanOrEqual(Date.now());
+    expect(form.get('capture_source')).toBe('in_app_recording');
+  });
+
+  test('a stored send empties the boxes, as it does the title; a refused or lost one keeps them', async () => {
+    uploadAnswers = [{ status: 400, error: 'That file is not a video.' }, { status: 0, error: '' }];
+    await renderPage();
+    await choose(T1, 'ath-1', clip('one.mp4'));
+    expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(T1.day);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+      fireEvent.change(fileInput(), { target: { files: [clip('two.mp4')] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose a file instead' })).not.toBeDisabled());
+    expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe(T1.time);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+      fireEvent.change(fileInput(), { target: { files: [clip('three.mp4')] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(3));
+    await waitFor(() => expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(''));
+    expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe('');
+    expect(sentAt(2)).toBe(T1.iso);
+  });
+
+  test('boxes changed while the picker was open are kept after the send', async () => {
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T1.day, T1.time);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    boxes(T2.day, T2.time);
+    await pick(clip());
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose a file instead' })).not.toBeDisabled());
+    expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(T2.day);
+    expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe(T2.time);
+  });
+
+  test('the line is about the last chosen file only: a refused Choose, Record, or another athlete clears it', async () => {
+    const shown = () => screen.queryByText(/^(Filming time sent|No filming time was sent)/);
+    await renderPage();
+    await choose(T1);
+    expect(shown()).not.toBeNull();
+    boxes(T1.day, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Fill in both');
+    expect(shown()).toBeNull();
+    await choose(T2, 'ath-1', clip('two.mp4'));
+    expect(shown()).not.toBeNull();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    expect(shown()).toBeNull();
+    await choose(T3, 'ath-2', clip('three.mp4'));
+    expect(sentAt(2)).toBe(T3.iso);
+    expect(shown()).not.toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record for Film Study' })); });
+    expect(shown()).toBeNull();
+  });
+
+  test('the line is gone while a send is out, and after a failed send it still names the time sent', async () => {
+    let release!: () => void;
+    uploadAnswers = [{ status: 202, error: '' }, { status: 0, error: '', wait: new Promise<void>((resolve) => { release = resolve; }) }, { status: 0, error: '' }];
+    await renderPage();
+    await choose(T1);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time.`);
+    // The same file again, the boxes now T2: the send carries T1 and is lost; the line waits for its answer.
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T2.day, T2.time);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    await pick(clip());
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(screen.queryByText(/^(Filming time sent|No filming time was sent)/)).toBeNull();
+    await act(async () => { release(); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose a file instead' })).not.toBeDisabled());
+    expect(sentAt(1)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED}`);
+    expect(line()).not.toHaveTextContent(NOT_CHANGED);
   });
 
   test('a lost answer, then the same file with a changed time: the second send carries the first time, and the line says so', async () => {

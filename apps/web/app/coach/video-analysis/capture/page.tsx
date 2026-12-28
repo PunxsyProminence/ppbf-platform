@@ -146,6 +146,8 @@ export default function FilmStudyCapturePage() {
   }, [setErrorMessage]);
 
   function record() {
+    // The line was about a chosen file's send; it is not left beside a recording's.
+    setFilmedLine('');
     // Record waits while a file is held (the hook refuses too, and says why).
     if (held) {
       void recorder.start({ athleteId, title });
@@ -160,7 +162,7 @@ export default function FilmStudyCapturePage() {
   }
 
   // Fixed when the file picker is opened, for the same reason, with the filming time read from the boxes.
-  const fileSubject = useRef<{ athleteId: string; title: string; filmedAt: string | null } | null>(null);
+  const fileSubject = useRef<{ athleteId: string; title: string; filmedAt: string | null; day: string; time: string } | null>(null);
   // Ids of files chosen on this page, in its memory only (OVERWATCH, PR b point 3).
   const [idForChosen] = useState(chosenFileIds);
   // The filming time each id was first sent with (lib/filmedAt.ts).
@@ -176,7 +178,6 @@ export default function FilmStudyCapturePage() {
     // The same file for the same athlete keeps its id, so choosing it again is stored once.
     const uploadId = idForChosen(chosen, subject.athleteId);
     const sent = filmedTimes.timeFor(uploadId, subject.filmedAt);
-    setFilmedLine('');
     try {
       // capture_source says a file was chosen, not recorded. Calling a file
       // this app never recorded an in-app recording would be a false
@@ -184,6 +185,11 @@ export default function FilmStudyCapturePage() {
       const answer = await sendToFilmStudy(chosen, subject, sent, 'file_upload', uploadId);
       filmedTimes.answered(uploadId, 'stored');
       setFilmedLine(filmedAtLine(sent, subject.filmedAt, answer.already_saved === true));
+      // As with the title: the boxes named that file, so the next starts without them, unless changed since.
+      if (athleteIdRef.current === subject.athleteId) {
+        setFilmedDay((current) => (current === subject.day ? '' : current));
+        setFilmedTime((current) => (current === subject.time ? '' : current));
+      }
     } catch (error) {
       filmedTimes.answered(uploadId, error instanceof UploadRefusedError ? 'refused' : 'not_known');
       setFilmedLine(filmedAtLine(sent, subject.filmedAt, false));
@@ -330,6 +336,7 @@ export default function FilmStudyCapturePage() {
                     // for the next one; a title typed before the first pick stays.
                     if (athleteId && e.target.value !== athleteId) {
                       setTitle('');
+                      setFilmedLine('');
                       // An error about a held file is about that file, not this box (FILMCAP-1).
                       if (!held) setErrorMessage('');
                     }
@@ -431,13 +438,14 @@ export default function FilmStudyCapturePage() {
                       return;
                     }
                     // Read now, with the athlete and title: a refusal says which, and opens no picker.
+                    setFilmedLine('');
                     const filmed = readFilmedAt(filmedDay, filmedTime, new Date());
                     if (!filmed.ok) {
                       setErrorMessage(filmed.reason);
                       return;
                     }
                     setErrorMessage('');
-                    fileSubject.current = { athleteId, title, filmedAt: filmed.instant };
+                    fileSubject.current = { athleteId, title, filmedAt: filmed.instant, day: filmedDay, time: filmedTime };
                     fileInputRef.current?.click();
                   }}
                 >

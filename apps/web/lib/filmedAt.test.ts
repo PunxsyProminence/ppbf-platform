@@ -5,7 +5,8 @@ import { filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
  * the clock, so a two-zone test proves nothing. Instead, while filmedAt.ts runs, every call that reads the device's
  * zone throws: a zone-less string to Date or Date.parse, Date's number-fields constructor, local getters and setters,
  * getTimezoneOffset, toString and friends, toLocale*String without a timeZone, and Intl.DateTimeFormat without one.
- * The positive control below proves it throws on each, so a guard that misses one fails here.
+ * An object handed to Date is turned to its primitive first, as Date does. The positive control below calls every
+ * patched method and each other way in, so a guard that misses one fails here.
  */
 const RealDate = Date;
 const RealDateTimeFormat = Intl.DateTimeFormat;
@@ -25,6 +26,19 @@ const LOCAL = [
 ] as const;
 const LOCALE = ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'] as const;
 
+// What Date does with an object that is not a Date: its primitive, by Symbol.toPrimitive, then valueOf, then toString.
+function primitive(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || value instanceof RealDate) return value;
+  const object = value as { [Symbol.toPrimitive]?: (hint: string) => unknown; valueOf?: () => unknown; toString?: () => unknown };
+  if (typeof object[Symbol.toPrimitive] === 'function') return object[Symbol.toPrimitive]!('default');
+  for (const each of [object.valueOf, object.toString]) {
+    if (typeof each !== 'function') continue;
+    const result = each.call(object);
+    if (typeof result !== 'object' || result === null) return result;
+  }
+  return value;
+}
+
 function underGuard<T>(run: () => T): T {
   const proto = RealDate.prototype as unknown as Record<string, unknown>;
   const saved = new Map<string, unknown>();
@@ -32,7 +46,8 @@ function underGuard<T>(run: () => T): T {
   class GuardedDate extends RealDate {
     constructor(...args: unknown[]) {
       if (args.length > 1) refuse('Date(fields)');
-      if (typeof args[0] === 'string' && !HAS_ZONE.test(args[0].trim())) refuse(`Date('${args[0]}')`);
+      const value = primitive(args[0]);
+      if (typeof value === 'string' && !HAS_ZONE.test(value.trim())) refuse(`Date('${value}')`);
       super(...(args as []));
     }
     static parse(text: string): number {
@@ -82,8 +97,22 @@ describe('the zone guard (positive control)', () => {
     ['toLocaleString()', () => new Date(0).toLocaleString()],
     ["toLocaleDateString('en-US')", () => new Date(0).toLocaleDateString('en-US')],
     ["new Intl.DateTimeFormat('en-US')", () => new Intl.DateTimeFormat('en-US')],
+    // An object Date turns into a zone-less string: a String object, and one with its own toString.
+    ["new Date(new String('2026-12-01T18:00'))", () => new Date(new String('2026-12-01T18:00') as unknown as string)],
+    ["new Date({ toString })", () => new Date({ toString: () => '2026-12-01T18:00' } as unknown as string)],
   ])('throws on %s', (_name, call) => {
     expect(() => underGuard(call)).toThrow(ZoneRead);
+  });
+
+  // Every Date method that reads the device's zone, found from Date itself, not from the guard's own lists.
+  const ZONED = Object.getOwnPropertyNames(RealDate.prototype).filter((name) => (/^(get|set)/.test(name) && !name.includes('UTC') && !/^(get|set)Time$/.test(name))
+    || /^to(Date|Time)?String$/.test(name) || name.startsWith('toLocale'));
+  test('the guard is written for every zone-reading method Date has', () => {
+    expect(ZONED.length).toBeGreaterThanOrEqual(24);
+    expect([...LOCAL, ...LOCALE]).toEqual(expect.arrayContaining(ZONED));
+  });
+  test.each(ZONED)('throws on %s, as every zone-reading method does', (name) => {
+    expect(() => underGuard(() => (new Date(0) as unknown as Record<string, (...rest: unknown[]) => unknown>)[name]!(1))).toThrow(ZoneRead);
   });
 
   test('lets the zone-free calls through, and puts everything back', () => {
@@ -195,8 +224,12 @@ describe('filmedAtLine', () => {
   });
 
   test('says when the typed time was not used, and that the stored file was not changed', () => {
-    expect(line(T1, null, true)).toBe(
+    expect(line(T1, '2026-12-02T14:15:00.000Z', true)).toBe(
       'Filming time sent: December 1, 2026 at 6:00 PM, gym time. The time typed now was not used: this file keeps the filming time it was first sent with. The stored file was not changed.',
+    );
+    // Boxes left empty: nothing was typed, so the line does not say a typed time was set aside.
+    expect(line(T1, null, false)).toBe(
+      'Filming time sent: December 1, 2026 at 6:00 PM, gym time. No time was typed now: this file keeps the filming time it was first sent with.',
     );
     expect(line(null, T1, false)).toBe(
       'No filming time was sent. The time typed now was not used: this file keeps the filming time it was first sent with, which was none.',
