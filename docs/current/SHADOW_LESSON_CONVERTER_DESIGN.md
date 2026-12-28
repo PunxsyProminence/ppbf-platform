@@ -31,7 +31,7 @@ One pure function, `convertLessonBar(ratified) -> { verdictPolicy, dualCriterion
 | `lessonPolicy.minimumTransferContexts` | none | see 3c |
 | `lessonPolicy.acceptedMatchStates` | none | see 3d |
 | delivery | `requireDeliveryRecorded` | the engine already requires it always; the converter keeps the three adherence words apart (section 4) |
-| labels, follow-ups, regression, recheck | `labels`, `followUpWeeks`, `regressionAfterConsecutive`, `regressionWhenEffectRuleFails`, `recheckAfterAbsenceDays` | not engine inputs; consumed by the knowledge-ladder step (D3) that names `improved_after`, `likely_worked`, `worked_replicated` (INFERRED: `lessons.ts` has no demonstration count) |
+| labels, follow-ups, regression, recheck | `labels`, `followUpWeeks`, `regressionAfterConsecutive`, `regressionWhenEffectRuleFails`, `recheckAfterAbsenceDays` | not engine inputs; handed on unchanged as `labelRules` to the step that names `improved_after`, `likely_worked`, `worked_replicated` (section 8) |
 | `requireSameObserversAndTiming` | the flag | Built, on decision d1 (`SHADOW_LESSON_BAR_V2.md` section 6): whenever the engine compares before with after it checks that the same coaches recorded both, and the converter refuses a bar that waives it. It also checks that both were recorded at the same time of day (TIMING-4, same section), and abstains if not (`SERIES_TIMING_DIFFERS`) or if that cannot be compared (`SERIES_TIMING_UNDEFINED`) |
 
 D4(a): suggestion outcomes share test C but not the behaviour-specific transfer and retention fields. As built, this converter serves the behaviour-lesson path only; suggestion (gap) outcomes get their own approved, separately scoped verdict policy from `gapOutcomeVerdictPolicy.ts` (OD-2026-12-23-001), and neither path supplies the other's values.
@@ -92,3 +92,62 @@ The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under
 | Kantak & Winstein 2012, *Behav Brain Res* 228(1):219-231 | direction of the delayed-retention rule | existence and abstract only |
 | Stokes & Baer 1977, *J Appl Behav Anal* 10(2):349-367 | generalization must be checked | existence and abstract only |
 | WWC Procedures and Standards Handbook v5.0, ch. VI | demonstration counts behind the approved labels | NOT re-checked here (a 2026-12-21 search returned the v3-era three-demonstration rule and could not confirm v5.0's wording; the report cites WWC 2022 p.112 for it, REPORTED) |
+
+## 8. The label step (`lessonLabelStep.ts`)
+
+One pure module, no database and no clock, that says which label a lesson may carry and why. **Nothing calls it yet, no row carries a label, and the three lesson holds stand.** It is built in two parts. **Built:** giving a label (calls A, B, D and E; that an earlier relapsed lesson still counts, from C; and the probe, from F). **Designed here, built next:** taking a label back, saying that an earlier lesson relapsed, follow-ups and the re-check (calls G to N, and the rest of C and F). Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
+
+### 8a. How a label is given
+
+- The label belongs to one lesson: one current execution, judged by the engine once, at its look. The answer is its label or none, with every reason for each label not reached.
+- **A demonstration** is a lesson the engine found `eligible` under this bar version, whose pattern snapshot was `established` when it began and whose bars are still in force (SIA-23; `pilot.knowledge_ladder_established_when_begun`).
+- **`improved_after`** needs that one lesson. It claims no cause, so other lessons may overlap it.
+- **`likely_worked`** needs 2 and **`worked_replicated`** 3: this lesson and earlier ones like it (call A), each staggered (call B), each with a delayed probe that held (calls E and F).
+- Lessons that did not count are listed with their reasons and block nothing. The bar misses most lessons that work (`SHADOW_LESSON_BAR_V2.md`), so "no effect" is not failure.
+- It refuses a behaviour that is better when it shows more often (OD-2026-12-27-006), and any record of another gym, athlete or behaviour.
+- **The caller hands in every current execution of the behaviour**, undelivered ones too, each with its look made from the record as it now stands. A lesson left out can hide an overlap. A look made before the lesson's start, or with a reading on the wrong side of it, counts for nothing (`LOOK_OUT_OF_DATE`). **The caller must tie each look to its own execution, judged with the behaviour's own direction:** the engine's result carries neither, so this step cannot check it.
+- **The evaluator keeps the limits of the bar document's section 9** (a start within 8 sessions of the tier, 5 to 10 after points, and the rest). This step does not check them, so its label is right only for a lesson inside them.
+
+**The two compared lists are never stored as they are.** The engine's result now has `compared`: the attempts it counted before and after the lesson, each with only a reading id, a session, a time and a coded result. They let the label step read sessions without repeating the engine's rules. The ladder row's `evaluation` holds "ids and reason codes only" (`infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql`), so the evaluator must leave `compared` out of it.
+
+### 8b. The calls
+
+AI calls under OD-2026-12-20-003, not the owner's words. Two AI reviewers agreed on A to J. App Overwatch accepted A to J and asked for K to N to be listed (8133712546).
+
+| call | options | pick and why |
+| --- | --- | --- |
+| **A. The same lesson** | (a) any lesson on the behaviour; (b) the same protocol, any version; (c) the same protocol version | **c.** Three different drills that each worked once replicate nothing, and a revision can rewrite the drill |
+| **B. Staggered** | (a) different start times; (b) a number of days apart; (c) no other lesson on the behaviour is open at any time from this one's start to its look | **c.** It invents no number, and one improvement cannot be credited to two lessons. A lesson is open from its start until its look or its recorded end, whichever is later. A look that finds nothing still closes it. One never looked at, with no recorded end, or whose end cannot be read or is before its start, stays open (`OTHER_LESSON_OPEN`): closing the record writes an end, so one with none is taken as still being delivered. A record corrected to closed without an end stays open here until its end is added. One whose start is unknown stops the stronger labels (`OTHER_LESSON_START_UNKNOWN`). One recorded `not_delivered` is no lesson |
+| **C. An earlier lesson that relapsed** | (a) no longer a demonstration; (b) still one, and the answer says it relapsed | **b.** Its effect was found at its look. Under (a) a second lesson would usually have nothing to build on, because its pattern normally has to be `established` again (INFERRED) |
+| **D. The engine's answer for `improved_after`** | (a) `eligible`; (b) `eligible` without transfer and retention | **a.** The approved set requires both (`lessonPolicyApprovedV2.ts`). With no recorded end the engine counts retention from the start, so a lesson whose end was never recorded can read `improved_after`: that label claims no cause and needs no delayed check |
+| **E. Which demonstrations need a probe** | (a) every one counted; (b) any one | **a.** The stricter reading of "2 staggered + a delayed re-check". No record marks a reading as a probe, so it is the first coded session (one with an attempt the coaches do not dispute) from 24 hours to 7 days after the lesson's recorded end. With no end it is still being delivered, so nothing is a delayed check on it (`LESSON_NOT_ENDED`) |
+| **F. A probe or follow-up holds when** | (a) it shows no fault at all; (b) its session's fault rate is better than every baseline session's | **b.** The bar's own "inside the baseline range", for one session. If a baseline session had no fault, nothing can be better: `BASELINE_RANGE_REACHES_ZERO`, and the stronger labels abstain |
+| **G. The range for 3 faults in a row** | (a) any 3 faults in a row; (b) only in sessions back inside the baseline range, or worse | **b.** The approved words are "back inside the baseline range" (`learningPolicies.ts`). A clear chance, or a fault in a session outside the range, breaks the run. A disputed attempt is skipped |
+| **H. When the effect rule is read again** | (a) after every session; (b) at the follow-ups | **b.** The times are fixed beforehand, and fewer looks take back fewer labels wrongly. The same baseline is set against the latest 5 sessions since the look; fewer than 5, a split verdict, or different coaches or times of day is not regression (D26) |
+| **I. How far a label drops** | (a) one step; (b) altogether | **b.** Every label says the athlete is better after the lesson, and regression says that no longer holds |
+| **J. Getting it back** | (a) when readings improve again; (b) only by a new execution, at its own look | **b.** (a) would judge the same lesson twice |
+| **K. Which settings the 3 faults are counted in** | (a) the trained setting only; (b) any setting; (c) 3 in a row within any one setting | **b.** The bar names no setting, and the engine's before and after series are not split by setting either (`patterns/lessons.ts`). Its limit: clear chances on the bag between sparring faults break the run, so a fault back only in sparring can be missed |
+| **L. When another lesson on the behaviour starts** | (a) keep watching the first; (b) the watch ends; (c) the label drops | **b.** Later readings could be the new lesson's doing, so they can neither take the first label back nor support it. The label then says `WATCH_ENDED_BY_NEXT_LESSON`: earned, no longer checked, not to be shown as current. If the other lesson was already open at the look, or its start is not known, the label says so from the start. A session after the watch ends answers no follow-up either: a follow-up still open then reads as not checked, never as held. One recorded `not_delivered` ends nothing |
+| **M. Which session answers a follow-up** | (a) one a coach marks; (b) the first coded session from its due time until the next is due; (c) the nearest session either side | **b.** No record marks one, and the first cannot be chosen for its result. Weeks 1, 4 and 12 count from the lesson's recorded end. With no end, no follow-up is due or answered (`LESSON_NOT_ENDED`), so the lesson is never `stuck`. A session before the look can answer one but never takes a label back. With none, it is `missed`. Week 12 has no next one, so it stays `due`, and the answer gives the date of the session that answered it. When all three held, the lesson is `stuck` (`learningPolicies.ts`) |
+| **N. Days away** | (a) no coded reading of the behaviour; (b) no recorded visit in attendance; (c) only days marked absent | **b.** An athlete can train for weeks without this behaviour being coded. A day with no mark is "not marked", never an absence, so 14 days means "no recorded visit for 14 days", and it only prompts a re-check |
+
+### 8c. What these rules cost, and what they cannot reach
+
+Nothing here changes a limit or a ruling. The labels abstain as the rulings ask; these are facts for the end-of-build review.
+
+- **Under the approved limits, a first lesson that brings the fault below about half of the chances shuts out `likely_worked`.** A second lesson needs its pattern to be `established` when it begins, which takes the fault in at least 90% of the last 84 days' coded chances. The first lesson's good sessions are still in those 84 days, because the second must start within 8 sessions of the tier. Two assumptions: about the same number of chances each session, and the ladder saved between the two lessons. Without a save, the older `established` snapshot is still the current one (`pilot.knowledge_ladder_snapshot_when_begun`), and this limit does not bite.
+
+| fault share after each lesson | second lesson passes and its pattern is established, of 18,000 | the builder's own run, of 18,000 |
+| --- | --- | --- |
+| 0.1 | 0 | 0 |
+| 0.3 | 0 | 0 |
+| 0.5 | 23 | 15 |
+| 0.7 | 46 | 46 |
+
+- **`worked_replicated` cannot be reached** once the 8-session limit and call B are put together. Lessons may not overlap, and each look needs at least 5 sessions after its lesson, so a third always starts too late.
+- **A lesson that never gets a look, or never gets an end recorded, stays open for good (call B).** It stops `likely_worked` and `worked_replicated` on every later lesson on that behaviour until its record is completed. A lesson saved without a setting never gets a look, because `patterns/fromLedger.ts` turns it away (`NO_TRAINED_TASK_CONTEXT`), and neither does one the evaluator skips.
+- **Reading the effect rule again takes back labels that still hold.** At 2 chances a session, one follow-up takes back 36.7% to 40.7% of them when the fault share after the lesson is a steady 0.3, and 76.6% at 0.5 (the builder's own runs: 37.2% and 75.9%). At 10 chances and 0.5 it is 1.8% (1.4%).
+
+*Where the numbers come from: made-up lessons run through the repo's `assessRulingC` with the approved v2 values and independent chances. First table, the relay's set-up, which the builder repeated with other random numbers: 6,000 first lessons that passed at each of 2, 5 and 10 chances a session; 24 baseline sessions at a share of 0.95, 5 after the first lesson, 3 relapse sessions at 0.95, 5 after the second; the second baseline and the 90% share both read the last 25 sessions. Effect rule: 10 baseline sessions, 5 after, then the next 5; 4,000 a cell (the 40.7% run had fewer). The relay's figures are in 8133662454. The engine's other blockers, the tier's other minimums and the 8-session limit are left out, and most of these only make labels rarer. A rough guide, not calibrated rates.*
+
+No outside source was opened for any call in this section, and none is cited.
