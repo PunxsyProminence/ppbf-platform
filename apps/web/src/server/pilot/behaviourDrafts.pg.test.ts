@@ -49,6 +49,8 @@ const TEAMMATE = 'ath-bm-2';
 /** Children with nobody to sign for them, and with a guardian who has not signed. */
 const UNLINKED = 'ath-bm-3';
 const UNSIGNED = 'ath-bm-4';
+/** Signs for themselves (OD-2026-10-08-015). */
+const ADULT = 'ath-bm-5';
 const SECOND_COACH = 'acct-bm-coach-b';
 const KEY = 'bk_fixture_bm';
 const ADMIN: ActorIdentity = { accountId: 'acct-bm-admin', role: 'organization_admin', organizationId: ORG, athleteId: null };
@@ -58,7 +60,7 @@ const MODEL = { name: 'made-up-model', sha256: 'a'.repeat(64), runtime: 'made-up
 const STAGING = {
   CONTAINER_APP_NAME: 'app-ppbf-staging',
   AZURE_POSTGRES_CONNECTION_STRING: 'postgres://nobody:none@ppbf-pg-staging-0.postgres.database.azure.com:5432/ppbf_staging',
-  PPBF_POSE_DRAFT_TEST_ATHLETES: [ATHLETE, TEAMMATE, UNLINKED, UNSIGNED].map((athlete) => `${ORG}/${athlete}`).join(', '),
+  PPBF_POSE_DRAFT_TEST_ATHLETES: [ATHLETE, TEAMMATE, UNLINKED, UNSIGNED, ADULT].map((athlete) => `${ORG}/${athlete}`).join(', '),
 };
 const FILMED = gymDayIso(addGymDays(new Date(), -5))!;
 const DAY_BEFORE = gymDayIso(addGymDays(new Date(), -6))!;
@@ -220,7 +222,7 @@ beforeAll(async () => {
     `insert into pilot.organizations (organization_id, organization_name, status) values ($1, 'Fixture Gym', 'active'), ($2, 'Other Fixture Gym', 'active')`, [ORG, OTHER_ORG],
   );
   for (const [account, role, org] of [
-    [ADMIN.accountId, 'organization_admin', ORG], [COACH, 'coach', ORG], [SECOND_COACH, 'coach', ORG], [LAPSED, 'organization_admin', ORG],
+    [ADMIN.accountId, 'organization_admin', ORG], [COACH, 'coach', ORG], [SECOND_COACH, 'coach', ORG], ['acct-bm-admin-b', 'organization_admin', ORG], [LAPSED, 'organization_admin', ORG],
     [SWITCHED_OFF, 'organization_admin', ORG], [REMOVED, 'organization_admin', ORG], [GUARDIAN, 'parent', ORG],
     [FAR_ADMIN.accountId, 'organization_admin', OTHER_ORG],
   ]) {
@@ -230,15 +232,18 @@ beforeAll(async () => {
   await db.query('update pilot.accounts set active_flag = false where account_id = $1', [SWITCHED_OFF]);
   await db.query('update pilot.accounts set deleted_at = now() where account_id = $1', [REMOVED]);
   await db.query(`insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-bm', $2, 'Fixture Guardian')`, [ORG, GUARDIAN]);
-  for (const athlete of [ATHLETE, TEAMMATE, UNLINKED, UNSIGNED]) {
+  for (const athlete of [ATHLETE, TEAMMATE, UNLINKED, UNSIGNED, ADULT]) {
     await db.query(
       `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
-       values ($1, $2, 'Fixture Athlete', '2014-04-03', 'fixture', 'active', 'Fixture', true, $3, now(), now())`, [ORG, athlete, COACH],
+       values ($1, $2, 'Fixture Athlete', $4, 'fixture', 'active', 'Fixture', true, $3, now(), now())`, [ORG, athlete, COACH, athlete === ADULT ? '1996-04-03' : '2014-04-03'],
     );
-    if (athlete === UNLINKED) continue;
+    if (athlete === UNLINKED || athlete === ADULT) continue;
     await db.query(`insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-bm', $2, 'mother')`, [ORG, athlete]);
     if (athlete !== UNSIGNED) await consent(athlete, 'signed', true);
   }
+  await db.query(
+    `insert into pilot.accounts (account_id, role, organization_id, athlete_id, auth_provider) values ('acct-bm-adult', 'athlete', $1, $2, 'microsoft')`, [ORG, ADULT],
+  );
   await db.query(
     `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, $2, 'Fixture behaviour', 'SK-JAB-01', $3)`,
     [ORG, KEY, COACH],
@@ -675,6 +680,7 @@ describe('withdrawing a draft', () => {
 
 const COACH_A: ActorIdentity = { accountId: COACH, role: 'coach', organizationId: ORG, athleteId: null };
 const COACH_B: ActorIdentity = { ...COACH_A, accountId: SECOND_COACH };
+const SECOND_ADMIN: ActorIdentity = { ...ADMIN, accountId: 'acct-bm-admin-b' };
 const press = (draftId: string, chance = 1, polarity = 'occurrence', actor = COACH_A) => drafts.tapBehaviourDraft({ actor, draftId, chance, polarity });
 const close = (draftId: string, evenIfOneReader = true, actor = COACH_A) => drafts.closeBehaviourDraft({ actor, draftId, evenIfOneReader });
 const readDraft = (draftId: string, actor = COACH_A) => drafts.readBehaviourDraft({ actor, draftId });
@@ -688,6 +694,15 @@ const setVideo = (id: string, assignment: string) => db.query(`update pilot.vide
 const removeMaker = async (draftId: string) => {
   await db.query("set session_replication_role = 'replica'");
   await db.query('update pilot.behaviour_observations_drafts set created_by_account_id = null where draft_id = $1', [draftId]);
+  await db.query("set session_replication_role = 'origin'");
+};
+/** As the retention purge leaves a draft. */
+const purge = async (draftId: string) => {
+  await db.query("set session_replication_role = 'replica'");
+  await db.query(
+    `update pilot.behaviour_observations_drafts set athlete_id = 'anon_' || gen_random_uuid(), video_session_id = null, clip_sha256 = null,
+       run_file_sha256 = null, deidentified_at = now() where draft_id = $1`, [draftId],
+  );
   await db.query("set session_replication_role = 'origin'");
 };
 /** Each way a draft is lost for good, and how to put things back for the next test. */
@@ -707,10 +722,12 @@ describe('tapping a draft', () => {
   });
 
   test.each<[string, string, (draftId: string, clip: string) => Promise<unknown>]>([
-    ['its maker', 'You made this draft', (id) => press(id, 1, 'occurrence', ADMIN)],
+    ['its maker', 'You made a draft of this clip', (id) => press(id, 1, 'occurrence', ADMIN)],
     ['an athlete', 'Only staff of this gym can use a draft.', (id) => press(id, 1, 'occurrence', { ...COACH_A, role: 'athlete', athleteId: ATHLETE })],
     ['a coach signed in as an admin they are not', 'Only staff of this gym can use a draft.', (id) => press(id, 1, 'occurrence', { ...COACH_A, role: 'admin' })],
     ['staff whose membership ended', 'Only staff of this gym can use a draft.', (id) => press(id, 1, 'occurrence', { ...ADMIN, accountId: LAPSED })],
+    ['staff whose account is off', 'Only staff of this gym can use a draft.', (id) => press(id, 1, 'occurrence', { ...ADMIN, accountId: SWITCHED_OFF })],
+    ['staff whose account is removed', 'Only staff of this gym can use a draft.', (id) => press(id, 1, 'occurrence', { ...ADMIN, accountId: REMOVED })],
     ['another gym\'s staff', 'That draft is not in this gym.', (id) => press(id, 1, 'occurrence', FAR_ADMIN)],
     ['an id that is not one', 'draft is invalid.', (id) => press(`${id}\0`)],
     ['a chance it does not have', 'That chance is not in this draft.', (id) => press(id, 4)],
@@ -733,6 +750,90 @@ describe('tapping a draft', () => {
     expect(await taps(draftId)).toBe(0);
     expect((await readDraft(draftId)).mayTap).toBe(false);
     expect(await close(draftId)).toEqual({ closed: true, stopped: false });
+  });
+
+  test('is refused to whoever made an earlier, withdrawn draft of the clip: they held its run file too', async () => {
+    const clip = await video();
+    const first = await make(clip);
+    await drafts.withdrawBehaviourDraft({ actor: ADMIN, draftId: first.draftId });
+    const { draftId } = await make(clip, { actor: SECOND_ADMIN });
+    expect((await readDraft(draftId, ADMIN)).mayTap).toBe(false);
+    await expect(press(draftId, 1, 'occurrence', ADMIN)).rejects.toThrow('You made a draft of this clip');
+    await expect(press(draftId)).resolves.toMatchObject({ chance: 1 });
+    await removeMaker(first.draftId);
+    expect((await readDraft(draftId, COACH_B)).mayTap).toBe(false);
+    await expect(press(draftId, 1, 'occurrence', COACH_B)).rejects.toThrow('no longer on file');
+  });
+
+  const tagged = (clip: string) => db.query(
+    `insert into pilot.video_clip_tags (organization_id, tag_id, video_session_id, athlete_id, event_kind, note, tagged_by_account_id)
+     values ($1, $2, $3, $4, 'sparring', '', $5)`, [ORG, `vct_${randomUUID()}`, clip, TEAMMATE, COACH],
+  );
+  test('a tagged athlete\'s withdrawn consent refuses it and leaves the draft open, since the tag can come off', async () => {
+    const clip = await video();
+    const { draftId } = await make(clip);
+    await consent(TEAMMATE, 'withdrawn', false);
+    try {
+      await tagged(clip.id);
+      await expect(press(draftId)).rejects.toMatchObject({ code: 'GUARDIAN_CONSENT_WITHDRAWN' });
+      expect((await readDraft(draftId)).state).toBe('open');
+      expect((await drafts.listBehaviourDrafts(COACH_A)).find((draft) => draft.draftId === draftId)?.state).toBe('open');
+      await db.query('update pilot.video_clip_tags set removed_at = now(), removed_by_account_id = $2 where video_session_id = $1', [clip.id, COACH]);
+      await expect(press(draftId)).resolves.toMatchObject({ chance: 1 });
+    } finally {
+      await consent(TEAMMATE, 'signed', true);
+    }
+  });
+
+  test('this athlete\'s own withdrawal stops the draft even when something else is refused first', async () => {
+    const clip = await video();
+    const { draftId } = await make(clip);
+    await tagged(clip.id);
+    await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [TEAMMATE]);
+    await consent(ATHLETE, 'withdrawn', false);
+    try {
+      await expect(press(draftId)).rejects.toMatchObject({ code: 'POSE_DRAFT_STOPPED' });
+    } finally {
+      await consent(ATHLETE, 'signed', true);
+      await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [TEAMMATE]);
+    }
+    expect(await stateOf(draftId)).toBe('stopped and closed');
+  });
+
+  test.each<[string, 'withdrawn' | 'signed']>([['withdrawing', 'withdrawn'], ['narrowing to photos', 'signed']])('an adult %s their own consent stops it', async (_name, status) => {
+    const own = (to: string, coversVideo: boolean) => db.query(
+      `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name, signed_by_role, signed_at,
+         consent_version, status, covers_video, recorded_by_account_id)
+       values ($1, gen_random_uuid(), $2, null, 'photo_media', 'Fixture Adult', 'athlete_self', clock_timestamp(), 'v1', $3, $4, 'acct-bm-adult')`, [ORG, ADULT, to, coversVideo],
+    );
+    await own('signed', true);
+    const { draftId } = await make(await video({ athlete: ADULT }), { athleteId: ADULT });
+    await own(status, false);
+    await expect(press(draftId)).rejects.toMatchObject({ code: 'POSE_DRAFT_STOPPED' });
+    expect(await stateOf(draftId)).toBe('stopped and closed');
+  });
+
+  test('consent given again between the refusal and the stop: the refusal stands and the draft stays open', async () => {
+    const { draftId } = await make(await video());
+    await consent(ATHLETE, 'withdrawn', false);
+    // The tap's own rollback is the moment between the two.
+    const real = Client.prototype.query as (...args: unknown[]) => Promise<unknown>;
+    let restored = false;
+    const spy = jest.spyOn(Client.prototype, 'query').mockImplementation(async function between(this: Client, ...args: unknown[]) {
+      const answer = await real.apply(this, args);
+      if (!restored && /^rollback/i.test(String(args[0]))) {
+        restored = true;
+        await consent(ATHLETE, 'signed', true);
+      }
+      return answer;
+    } as never);
+    try {
+      await expect(press(draftId)).rejects.toMatchObject({ code: 'GUARDIAN_CONSENT_WITHDRAWN' });
+    } finally {
+      spy.mockRestore();
+      if (!restored) await consent(ATHLETE, 'signed', true);
+    }
+    expect([restored, await stateOf(draftId)]).toEqual([true, 'open']);
   });
 
   test('is refused for an athlete off the roster', async () => {
@@ -776,11 +877,13 @@ describe('tapping a draft', () => {
 });
 
 describe('closing a draft', () => {
-  test('asks first when fewer than two coaches have read it, and not once two have', async () => {
+  test('asks first until two coaches have read one same chance', async () => {
     const { draftId } = await make(await video());
     await expect(close(draftId, false)).rejects.toMatchObject({ code: 'POSE_DRAFT_ONE_READER' });
     await press(draftId, 1);
     await press(draftId, 2);
+    await expect(close(draftId, false)).rejects.toMatchObject({ code: 'POSE_DRAFT_ONE_READER' });
+    await press(draftId, 3, 'occurrence', COACH_B); // a chance the first coach did not read
     await expect(close(draftId, false)).rejects.toMatchObject({ code: 'POSE_DRAFT_ONE_READER' });
     expect([await stateOf(draftId), await listed(draftId)]).toEqual(['open', 0]);
     await press(draftId, 1, 'counterexample', COACH_B);
@@ -796,8 +899,7 @@ describe('closing a draft', () => {
 
   test.each<[string, (clip: string) => Promise<unknown>, () => Promise<unknown>]>([
     ...LOSSES,
-    ['the video is archived', (clip) => setVideo(clip, `status = 'archived'`), async () => {}],
-  ])('always closes, marked stopped, when %s; nobody is asked for a second reader', async (_name, lose, restore) => {
+  ])('always closes, marked stopped, when %s; nobody is asked for a second reader, since none could read it', async (_name, lose, restore) => {
     const clip = await video();
     const { draftId } = await make(clip);
     await press(draftId);
@@ -810,13 +912,38 @@ describe('closing a draft', () => {
     expect([await stateOf(draftId), await listed(draftId)]).toEqual(['stopped and closed', 1]);
   });
 
-  test('works for an athlete off the roster, and so frees the name', async () => {
+  test('while the video is archived: asks first, since that can be put right, then closes, marked stopped', async () => {
+    const clip = await video();
+    const { draftId } = await make(clip);
+    await setVideo(clip.id, `status = 'archived'`);
+    await expect(close(draftId, false)).rejects.toMatchObject({ code: 'POSE_DRAFT_ONE_READER' });
+    expect(await close(draftId)).toEqual({ closed: true, stopped: true });
+    expect(await stateOf(draftId)).toBe('stopped and closed');
+  });
+
+  test('a fault while it checks is no answer: nothing is closed', async () => {
+    const { draftId } = await make(await video());
+    await db.query('alter table pilot.waivers rename to waivers_away');
+    try {
+      await expect(close(draftId)).rejects.toMatchObject({ code: '42P01' });
+      await expect(press(draftId)).rejects.toMatchObject({ code: '42P01' });
+      await expect(readDraft(draftId)).rejects.toMatchObject({ code: '42P01' });
+    } finally {
+      await db.query('alter table pilot.waivers_away rename to waivers');
+    }
+    expect(await stateOf(draftId)).toBe('open');
+  });
+
+  test('works for an athlete off the roster, whose draft the list still gives, unnamed, and so frees the name', async () => {
     const behaviourKey = await addKey();
     const { draftId } = await make(await video(), { behaviourKey });
     await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [ATHLETE]);
     try {
       await expect(retire(behaviourKey)).rejects.toThrow('A draft is open on this behaviour.');
+      const given = async () => (await drafts.listBehaviourDrafts(COACH_A)).filter((draft) => draft.behaviourKey === behaviourKey);
+      expect(await given()).toEqual([{ draftId, athleteId: null, behaviourKey, filmedOn: FILMED, state: 'open', mayTap: false }]);
       expect(await close(draftId)).toMatchObject({ closed: true });
+      expect(await given()).toEqual([]);
       await expect(retire(behaviourKey)).resolves.toMatchObject({ status: 'retired' });
     } finally {
       await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [ATHLETE]);
@@ -825,6 +952,8 @@ describe('closing a draft', () => {
 
   test.each<[string, string, (draftId: string) => Promise<unknown>]>([
     ['an athlete', 'Only staff of this gym can use a draft.', (id) => close(id, true, { ...COACH_A, role: 'athlete', athleteId: ATHLETE })],
+    ['staff whose account is off', 'Only staff of this gym can use a draft.', (id) => close(id, true, { ...ADMIN, accountId: SWITCHED_OFF })],
+    ['staff whose account is removed', 'Only staff of this gym can use a draft.', (id) => close(id, true, { ...ADMIN, accountId: REMOVED })],
     ['another gym\'s staff', 'That draft is not in this gym.', (id) => close(id, true, FAR_ADMIN)],
     ['an id that is not one', 'draft is invalid.', () => close('x')],
     ['a withdrawn draft', 'That draft was withdrawn.', async (id) => { await drafts.withdrawBehaviourDraft({ actor: ADMIN, draftId: id }); return close(id); }],
@@ -880,6 +1009,13 @@ describe('reading a draft', () => {
     expect(await stateOf(draftId)).toBe('stopped and closed');
   });
 
+  test('a purged athlete\'s draft is nobody\'s to read, tap or close', async () => {
+    const { draftId } = await make(await video());
+    await purge(draftId);
+    for (const attempt of [readDraft(draftId), press(draftId), close(draftId)]) await expect(attempt).rejects.toThrow('That draft is not in this gym.');
+    expect(await stateOf(draftId)).toBe('open');
+  });
+
   test('a block that can be put right leaves it open', async () => {
     const clip = await video();
     const { draftId } = await make(clip);
@@ -897,7 +1033,7 @@ describe('reading a draft', () => {
     await expect(attempt(draftId)).rejects.toThrow(words);
   });
 
-  test('the list: this gym\'s, newest first, with no reading in it; lost ones closed, withdrawn ones and athletes off the roster left out', async () => {
+  test('the list: this gym\'s, newest first, with no reading in it; lost ones closed, withdrawn ones left out, and an athlete off the roster not named', async () => {
     const [kept, gone, lost] = [await video(), await video(), await video()];
     const ids = [(await make(kept)).draftId, (await make(gone)).draftId, (await make(lost)).draftId];
     await drafts.withdrawBehaviourDraft({ actor: ADMIN, draftId: ids[1] });
@@ -912,7 +1048,7 @@ describe('reading a draft', () => {
     await expect(drafts.listBehaviourDrafts({ ...COACH_A, accountId: GUARDIAN, role: 'parent' })).rejects.toThrow('Only staff of this gym');
     await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [ATHLETE]);
     try {
-      expect(mine(await drafts.listBehaviourDrafts(COACH_A))).toEqual([]);
+      expect(mine(await drafts.listBehaviourDrafts(COACH_A))).toEqual([{ ...facts, draftId: ids[0], athleteId: null, state: 'open', mayTap: false }]);
       await expect(readDraft(ids[0])).rejects.toThrow('Forbidden');
     } finally {
       await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [ATHLETE]);
@@ -1004,6 +1140,23 @@ describe('a tap or a close, against something changing at the same moment', () =
     expect(await stateOf(draftId)).toBe('closed');
   });
 
+  test.each<[string, (holder: Client, id: string) => Promise<unknown>]>([
+    ['withdrawn', (holder, id) => holder.query('update pilot.behaviour_observations_drafts set withdrawn_at = now() where draft_id = $1', [id])],
+    ['purged', async (holder, id) => {
+      await holder.query("set local session_replication_role = 'replica'");
+      await holder.query(`update pilot.behaviour_observations_drafts set deidentified_at = now(), video_session_id = null, clip_sha256 = null, run_file_sha256 = null,
+        athlete_id = 'anon_' || gen_random_uuid() where draft_id = $1`, [id]);
+    }],
+  ])('a lost draft being %s while the drafts are listed is left out, and the rest are listed', async (_name, end) => {
+    const [clip, other] = [await video(), await make(await video())];
+    const { draftId } = await make(clip);
+    await db.query('delete from pilot.video_sessions where video_session_id = $1', [clip.id]);
+    let ids: string[] = [];
+    expect(await during((holder) => end(holder, draftId), async () => { ids = (await drafts.listBehaviourDrafts(COACH_A)).map((draft) => draft.draftId); })).toBe('done');
+    expect(ids).toContain(other.draftId);
+    expect(ids).not.toContain(draftId);
+  });
+
   test('two closes at once: one close, one audit event', async () => {
     const { draftId } = await make(await video());
     expect(await Promise.all([close(draftId), close(draftId, true, COACH_B)])).toEqual([{ closed: true, stopped: false }, { closed: true, stopped: false }]);
@@ -1035,15 +1188,7 @@ describe('retiring a name', () => {
   test('is not held up by a purged athlete\'s open draft', async () => {
     const behaviourKey = await addKey();
     const { draftId } = await make(await video(), { behaviourKey });
-    await db.query("set session_replication_role = 'replica'");
-    try {
-      await db.query(
-        `update pilot.behaviour_observations_drafts set athlete_id = 'anon_' || gen_random_uuid(), video_session_id = null, clip_sha256 = null,
-           run_file_sha256 = null, deidentified_at = now() where draft_id = $1`, [draftId],
-      );
-    } finally {
-      await db.query("set session_replication_role = 'origin'");
-    }
+    await purge(draftId);
     await expect(retire(behaviourKey)).resolves.toMatchObject({ status: 'retired' });
   });
 

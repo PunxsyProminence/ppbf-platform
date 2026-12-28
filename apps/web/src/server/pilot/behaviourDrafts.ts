@@ -16,6 +16,7 @@ import { assertFilmStudyConsent } from './filmStudyConsent';
 import { REGISTERED_CLIPS, REGISTERED_MODELS } from './poseDrafts/registered';
 import { readRearGloveChin, REAR_GLOVE_CHIN_RULE } from './poseDrafts/rules';
 import { readRunFile } from './poseDrafts/runFile';
+import { assertConsentCoversVideo } from './videoPlaybackConsent';
 
 // ALGO-POSE-SLICE-3B (issue #3005, PLAN 8134691118, GO 8134910539; docs/current/SHADOW_POSE_LINK_DESIGN.md 5.4): a POSE
 // DRAFT, the pose model's reading of each chance in one clip. A draft counts for nothing: only a coach's own tap on a chance
@@ -273,37 +274,50 @@ async function auditDraft(client: PoolClient, actor: ActorIdentity, draftId: str
 
 interface DraftRow {
   draft_id: string; athlete_id: string; behaviour_key: string; video_session_id: string | null; filmed_on: string;
-  task_context_key: string; task_constraint: string; made_by: string | null; closed: boolean; stopped: boolean; withdrawn: boolean;
+  task_context_key: string; task_constraint: string; held: boolean; maker_gone: boolean; closed: boolean; stopped: boolean; withdrawn: boolean;
 }
-// A purged athlete's draft is nobody's to use.
+// $1 gym, $2 the reader's account. A purged athlete's draft is nobody's to use. Whoever made any draft of the clip, a withdrawn
+// one included, held its run file (DC-7): `held` is the reader, `maker_gone` one whose account has been removed.
+const MADE = 'select 1 from pilot.behaviour_observations_drafts m where m.organization_id = d.organization_id and (m.draft_id = d.draft_id or m.clip_sha256 = d.clip_sha256)';
 const DRAFTS = `select d.draft_id::text as draft_id, d.athlete_id, d.behaviour_key, d.video_session_id, to_char(d.filmed_on, 'YYYY-MM-DD') as filmed_on,
-       d.task_context_key, d.task_constraint, d.created_by_account_id as made_by,
+       d.task_context_key, d.task_constraint, exists (${MADE} and m.created_by_account_id = $2) as held,
+       exists (${MADE} and m.created_by_account_id is null) as maker_gone,
        d.closed_at is not null as closed, d.stopped_at is not null as stopped, d.withdrawn_at is not null as withdrawn
   from pilot.behaviour_observations_drafts d
  where d.organization_id = $1 and d.deidentified_at is null`;
 
-async function draftIn(organizationId: string, draftId: string, client?: PoolClient, lock = ''): Promise<DraftRow> {
-  const sql = `${DRAFTS} and d.draft_id::text = $2${lock}`;
-  const [draft] = client ? (await client.query<DraftRow>(sql, [organizationId, draftId])).rows : await query<DraftRow>(sql, [organizationId, draftId]);
+async function draftIn(actor: ActorIdentity, draftId: string, client?: PoolClient, lock = ''): Promise<DraftRow> {
+  const sql = `${DRAFTS} and d.draft_id::text = $3${lock}`;
+  const params = [actor.organizationId, actor.accountId, draftId];
+  const [draft] = client ? (await client.query<DraftRow>(sql, params)).rows : await query<DraftRow>(sql, params);
   if (!draft) throw new ValidationError('That draft is not in this gym.');
   return draft;
 }
 
-/**
- * What stops a draft for good (GO 8134910539, Q1 A): consent withdrawn or narrowed to photos, or the video gone or no longer
- * this athlete's Film Study video. Anything else can be put right, and leaves the draft open.
- */
-const STOPS = new Set([
-  CLIP_LOST, 'GUARDIAN_CONSENT_WITHDRAWN', 'GUARDIAN_CONSENT_EXCLUDES_VIDEO', 'ADULT_OWN_CONSENT_WITHDRAWN', 'ADULT_OWN_CONSENT_EXCLUDES_VIDEO',
-]);
-const stops = (error: unknown) => error instanceof PilotError && STOPS.has(error.code ?? '');
-
 const checkClip = (organizationId: string, draft: DraftRow, client?: PoolClient) =>
   filmStudyClip(organizationId, draft.video_session_id ?? '', draft.athlete_id, client);
 
+const CONSENT_LOST = new Set(['GUARDIAN_CONSENT_WITHDRAWN', 'GUARDIAN_CONSENT_EXCLUDES_VIDEO', 'ADULT_OWN_CONSENT_WITHDRAWN', 'ADULT_OWN_CONSENT_EXCLUDES_VIDEO']);
+
+/**
+ * Whether a failed check stops the draft for good (GO 8134910539, Q1 A): the video is gone or no longer this athlete's Film
+ * Study video, or this athlete's own consent is withdrawn or narrowed to photos. That is asked on its own, whatever else
+ * failed first. Anything else can be put right and leaves the draft open: a tagged athlete's consent too, since a tag comes off.
+ */
+async function isLost(organizationId: string, draft: DraftRow, failure: PilotError, client?: PoolClient): Promise<boolean> {
+  if (failure.code === CLIP_LOST) return true;
+  try {
+    await assertConsentCoversVideo(organizationId, draft.athlete_id, client);
+    return false;
+  } catch (error) {
+    if (!(error instanceof PilotError)) throw error;
+    return CONSENT_LOST.has(error.code ?? '');
+  }
+}
+
 /**
  * Closes an open draft, which lets its taps count. `ask` is a coach pressing Close: it always closes, marked stopped too when
- * any check fails, and is asked about first when fewer than two coaches have read it. Without it, only a draft that must stop
+ * any check fails, and is asked about first when no two coaches have read one chance. Without it, only a draft that must stop
  * is closed: stopping closes it in the same transaction, so none is left stopped with its taps hidden.
  */
 async function endDraft(actor: ActorIdentity, draftId: string, ask?: { evenIfOneReader: boolean }): Promise<{ closed: boolean; stopped: boolean }> {
@@ -311,20 +325,22 @@ async function endDraft(actor: ActorIdentity, draftId: string, ask?: { evenIfOne
   return withTransaction(async (client) => {
     // READ COMMITTED, set and not assumed: what a lock waited for must be seen.
     await client.query('set transaction isolation level read committed');
-    const before = await draftIn(organizationId, draftId, client);
+    const before = await draftIn(actor, draftId, client);
     const failure: unknown = before.closed || before.withdrawn ? null : await checkClip(organizationId, before, client).then(() => null, (error) => error);
     // A fault, or a tag added this moment, says nothing about the draft.
     if (failure && (!(failure instanceof PilotError) || failure.code === CLIP_MOVED)) throw failure;
+    const lost = failure instanceof PilotError && await isLost(organizationId, before, failure, client);
     // A tap in flight holds the draft for share: this waits for it, and then counts it.
-    const draft = await draftIn(organizationId, draftId, client, ' for update');
+    const draft = await draftIn(actor, draftId, client, ' for update of d');
     if (draft.withdrawn) throw new ConflictError('That draft was withdrawn.');
-    if (draft.closed || (!ask && !stops(failure))) return { closed: draft.closed, stopped: draft.stopped };
-    if (ask && !failure && !ask.evenIfOneReader) {
-      const readers = await client.query<{ n: number }>(
-        'select count(distinct observer_account_id)::int as n from pilot.behaviour_observations where organization_id = $1 and draft_id = $2', [organizationId, draftId],
+    if (draft.closed || (!ask && !lost)) return { closed: draft.closed, stopped: draft.stopped };
+    if (ask && !lost && !ask.evenIfOneReader) {
+      const pairs = await client.query(
+        `select 1 from pilot.behaviour_observations where organization_id = $1 and draft_id = $2
+          group by draft_chance having count(distinct observer_account_id) >= 2 limit 1`, [organizationId, draftId],
       );
-      if (readers.rows[0].n < 2) {
-        throw new ConflictError('Fewer than two coaches have read this draft. Once it is closed, nobody else can. Close it anyway?', 'POSE_DRAFT_ONE_READER');
+      if (pairs.rows.length === 0) {
+        throw new ConflictError('No chance in this draft has been read by two coaches. Once it is closed, none can be. Close it anyway?', 'POSE_DRAFT_ONE_READER');
       }
     }
     const set = (column: 'stopped_at' | 'closed_at') => client.query(
@@ -342,26 +358,30 @@ async function stopIfLost(actor: ActorIdentity, draft: DraftRow): Promise<DraftR
   if (draft.closed || draft.withdrawn) return draft;
   try {
     await checkClip(actor.organizationId, draft);
+    return draft;
   } catch (error) {
     if (!(error instanceof PilotError)) throw error;
-    if (stops(error)) {
-      await endDraft(actor, draft.draft_id);
-      return draftIn(actor.organizationId, draft.draft_id);
-    }
+    if (!(await isLost(actor.organizationId, draft, error))) return draft;
   }
-  return draft;
+  // Withdrawn, or tagged, at this moment: what it is now is answered below.
+  await endDraft(actor, draft.draft_id).catch((error) => { if (!(error instanceof PilotError)) throw error; });
+  return draftIn(actor, draft.draft_id);
 }
 
 /** The writer's required check (DraftTapCheck): run first in the tap's own transaction, it takes the links and the video. */
-const tapCheck = (actor: ActorIdentity): DraftTapCheck => async (client, { organizationId, draftId }) => {
-  const draft = await draftIn(organizationId, draftId, client);
+const tapCheck = (actor: ActorIdentity, onClipFailure: () => void): DraftTapCheck => async (client, { organizationId, draftId }) => {
+  const draft = await draftIn(actor, draftId, client);
   await readOnClient(client, () => assertActorCanAccessAthlete(actor, draft.athlete_id));
   // Neither comes undone, and the writer says which.
   if (draft.closed || draft.withdrawn) return;
+  await checkClip(organizationId, draft, client).catch((error) => {
+    if (error instanceof PilotError) onClipFailure();
+    throw error;
+  });
+  if (draft.held) throw new ForbiddenError('You made a draft of this clip, so you cannot tap it: your reading would not be blind.');
   // An account's id is its login email by default, so a removed maker can come back under the same one. With no maker on
   // file, nobody can be shown not to be them.
-  if (draft.made_by === null) throw new ConflictError('Whoever made this draft is no longer on file, so it takes no more taps. It can still be closed.');
-  await checkClip(organizationId, draft, client);
+  if (draft.maker_gone) throw new ConflictError('Whoever made a draft of this clip is no longer on file, so it takes no more taps. It can still be closed.');
 };
 
 /** A coach's own reading of one chance: shown or not shown. A tap that finds the draft must stop closes it, and is refused. */
@@ -369,14 +389,15 @@ export async function tapBehaviourDraft(input: { actor: ActorIdentity; draftId: 
   const { actor, draftId, chance, polarity } = input;
   await assertDraftStaff(actor);
   assertDraftId(draftId);
+  let clipFailed = false;
   try {
     const tap = await recordBehaviourObservation({
       organizationId: actor.organizationId, observerAccountId: actor.accountId, authorRole: actor.role, polarity,
-      draftChance: { draftId, chance, check: tapCheck(actor) },
+      draftChance: { draftId, chance, check: tapCheck(actor, () => { clipFailed = true; }) },
     });
     return { chance, polarity: tap.polarity };
   } catch (error) {
-    if (!stops(error) || !(await endDraft(actor, draftId)).stopped) throw error;
+    if (!clipFailed || !(await endDraft(actor, draftId)).stopped) throw error;
     throw new ConflictError('This video may no longer be used, so its draft is now closed. Taps already made are kept.', 'POSE_DRAFT_STOPPED');
   }
 }
@@ -389,24 +410,36 @@ export async function closeBehaviourDraft(input: { actor: ActorIdentity; draftId
 }
 
 export interface BehaviourDraftSummary {
-  draftId: string; athleteId: string; behaviourKey: string; filmedOn: string;
+  draftId: string;
+  /** Null in the list for an athlete no longer on the roster, whose open draft is there only to be closed. */
+  athleteId: string | null;
+  behaviourKey: string; filmedOn: string;
   state: 'open' | 'closed' | 'stopped' | 'withdrawn';
-  /** False for its maker, who held the run file. */
+  /** False for whoever made a draft of the clip, and for everyone once such a maker is off file. */
   mayTap: boolean;
 }
-const summaryOf = (draft: DraftRow, actor: ActorIdentity): BehaviourDraftSummary => ({
+const summaryOf = (draft: DraftRow): BehaviourDraftSummary => ({
   draftId: draft.draft_id, athleteId: draft.athlete_id, behaviourKey: draft.behaviour_key, filmedOn: draft.filmed_on,
   state: draft.withdrawn ? 'withdrawn' : draft.stopped ? 'stopped' : draft.closed ? 'closed' : 'open',
-  mayTap: !draft.closed && !draft.withdrawn && draft.made_by !== null && draft.made_by !== actor.accountId,
+  mayTap: !draft.closed && !draft.withdrawn && !draft.held && !draft.maker_gone,
 });
 
-/** The gym's drafts of athletes the caller may reach, newest first; withdrawn ones left out. */
+/**
+ * The gym's drafts of athletes the caller may reach, newest first; withdrawn ones left out. An open one of an athlete no longer
+ * on the roster is listed without the athlete: it still holds its behaviour name until somebody closes it.
+ */
 export async function listBehaviourDrafts(actor: ActorIdentity): Promise<BehaviourDraftSummary[]> {
   await assertDraftStaff(actor);
-  const drafts = await query<DraftRow>(`${DRAFTS} and d.withdrawn_at is null order by d.created_at desc, d.draft_id`, [actor.organizationId]);
+  const drafts = await query<DraftRow>(`${DRAFTS} and d.withdrawn_at is null order by d.created_at desc, d.draft_id`, [actor.organizationId, actor.accountId]);
   const reachable = await accessibleAthleteIds(actor, [...new Set(drafts.map((draft) => draft.athlete_id))]);
   const listed: BehaviourDraftSummary[] = [];
-  for (const draft of drafts) if (reachable.has(draft.athlete_id)) listed.push(summaryOf(await stopIfLost(actor, draft), actor));
+  for (const each of drafts) {
+    // One withdrawn or purged since the list was read is left out, and never fails the rest.
+    const draft = await stopIfLost(actor, each).catch((error) => { if (error instanceof PilotError) return null; throw error; });
+    if (!draft || draft.withdrawn) continue;
+    if (reachable.has(draft.athlete_id)) listed.push(summaryOf(draft));
+    else if (!draft.closed) listed.push({ ...summaryOf(draft), athleteId: null, mayTap: false });
+  }
   return listed;
 }
 
@@ -416,7 +449,7 @@ export interface BehaviourDraftView extends BehaviourDraftSummary {
     chance: number; startMs: number; middleMs: number; endMs: number;
     /** The caller's own latest tap. */
     mine: string | null;
-    /** Every coach's latest tap, counted. Null until the draft is closed. */
+    /** The coaches' latest taps, counted; one made under a since removed account stays. Null until the draft is closed. */
     taps: { shown: number; notShown: number } | null;
     /** The model's. Null until the draft is closed, and always on one that stopped. */
     reading: string | null;
@@ -428,7 +461,7 @@ export async function readBehaviourDraft(input: { actor: ActorIdentity; draftId:
   const { actor, draftId } = input;
   await assertDraftStaff(actor);
   assertDraftId(draftId);
-  const found = await draftIn(actor.organizationId, draftId);
+  const found = await draftIn(actor, draftId);
   await assertActorCanAccessAthlete(actor, found.athlete_id);
   const draft = await stopIfLost(actor, found);
   const rows = await query<{ chance: number; start_ms: number; middle_ms: number; end_ms: number; mine: string | null; shown: number | null; not_shown: number | null; reading: string | null }>(
@@ -446,7 +479,7 @@ export async function readBehaviourDraft(input: { actor: ActorIdentity; draftId:
     [actor.organizationId, draftId, actor.accountId],
   );
   return {
-    ...summaryOf(draft, actor), videoSessionId: draft.video_session_id, taskContextKey: draft.task_context_key, taskConstraint: draft.task_constraint,
+    ...summaryOf(draft), videoSessionId: draft.video_session_id, taskContextKey: draft.task_context_key, taskConstraint: draft.task_constraint,
     chances: rows.map((row) => ({
       chance: row.chance, startMs: row.start_ms, middleMs: row.middle_ms, endMs: row.end_ms, mine: row.mine,
       taps: row.shown === null || row.not_shown === null ? null : { shown: row.shown, notShown: row.not_shown }, reading: row.reading,
