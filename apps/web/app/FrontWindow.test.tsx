@@ -12,6 +12,7 @@ import type { AnchorHTMLAttributes } from 'react';
 
 import { LOOK_FOR_EVERYBODY, type LookRoom } from '@/components/look/looks';
 import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
+import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
 import type { OrganizationProfile } from '@/src/shared/organizationProfile';
 import { decodeQr } from '@/src/testing/decodeQr';
 import { PPBF_PROFILE, SECOND_GYM_PROFILE } from '@/src/testing/organizationProfileFixtures';
@@ -20,8 +21,10 @@ import HomePage from './page';
 
 jest.mock('next/link', () => ({ __esModule: true, default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props} /> }));
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
+let mockGear: PublicGearProduct[] = [];
+jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => mockGear }));
 let mockProfile: OrganizationProfile;
-jest.mock('@/src/server/pilot/organizationProfileStore', () => ({ getOperatingOrganizationProfile: async () => mockProfile }));
+jest.mock('@/src/server/pilot/organizationProfileStore', () => ({ getOperatingOrganizationProfile: async () => mockProfile, OPERATING_ORGANIZATION_ID: 'punxsy_prominence' }));
 
 /** A stored row with nothing filled in. */
 const BLANK: OrganizationProfile = {
@@ -50,6 +53,7 @@ const links = (page: HTMLElement) => [...page.querySelectorAll('a')].map((one) =
 
 afterEach(() => {
   cleanup();
+  mockGear = [];
   window.localStorage.clear();
   window.history.replaceState(null, '', '/');
 });
