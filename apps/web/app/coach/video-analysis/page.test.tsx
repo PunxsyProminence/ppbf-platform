@@ -1865,6 +1865,27 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     expect(lines(HELD)).toBe(2);
   });
 
+  // A verdict clears its own error, not the read's failure: "none" is never drawn from a list that could not be read (5-A2 review).
+  test('after a failed proposals read, a verdict that succeeds draws no "none" in either section', async () => {
+    let asked = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposalsGet: () => {
+        asked += 1;
+        return asked === 1 ? reply({ ok: true, proposals: [note('z', 'vid-z')] }) : reply({ error: 'Internal server error' }, 500);
+      },
+      poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(proposalReads()).toBe(2));
+    await screen.findByText('Note z');
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    await waitFor(() => expect(drawn('z')).toBe(false));
+    await settle();
+    expect(screen.queryByText(EMPTY_QUEUE_TEXT)).toBeNull();
+    expect(screen.queryByText('No accepted notes yet for athletes you can see.')).toBeNull();
+  });
+
   test('a 200 draft read that names no video is not an answer: the notes stay held back', async () => {
     global.fetch = mockFetch({ videos: () => [], proposals: () => NOTES, poseDrafts: drafts([list(row('d1'))], { d1: () => reply({ ok: true, draft: {} }) }) }) as unknown as typeof fetch;
     render(<CoachVideoAnalysisPage />);
