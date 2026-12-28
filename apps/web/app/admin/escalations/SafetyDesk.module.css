@@ -38,7 +38,7 @@
 .sheets td[data-what='Actions'] > div:has(> button + button) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .sheets td button { min-height: 58px; justify-content: center; text-align: center; }
 /* Why one was closed, read at the size of the rest. */
-.sheets td[data-what='Actions'] :is(p, p span, div > span:not(:first-child)) { max-width: none; font-size: var(--t-md); line-height: 1.35; letter-spacing: 0; text-transform: none; }
+.sheets td[data-what='Actions'] :is(p, p span, div > span:not(:first-child)) { max-width: 100%; overflow-wrap: anywhere; font-size: var(--t-md); line-height: 1.35; letter-spacing: 0; text-transform: none; }
 .tabs > button:not(.tab) { min-height: 58px; }
 .desk :is(a, button) { scroll-margin-block: 280px 90px; }
 
