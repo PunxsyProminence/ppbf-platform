@@ -2595,19 +2595,73 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       expect(drawn('z')).toBe(true);
     });
 
-    test('a refused make holds nothing and reads nothing again', async () => {
+    // A 409 is not this: it may mean an open draft holds the clip (R3149-C01, below).
+    test('a make refused but not with a 409 holds nothing, reads no list again, and draws its video\'s notes after a fresh read', async () => {
       global.fetch = mockFetch({
         videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
-        poseDrafts: routes(drafts([list()]), () => reply({ ok: false, error: 'This clip already has a draft for that behaviour.' }, 409)),
+        poseDrafts: routes(drafts([list()]), () => reply({ ok: false, error: 'The run file does not say synthetic.' }, 422)),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      const lists = listReads();
+      const notes = proposalReads();
+      await makeDraft();
+      await screen.findByText('The run file does not say synthetic.');
+      await drain();
+      expect(drawn('x')).toBe(true);
+      expect(listReads()).toBe(lists);
+      expect(proposalReads()).toBe(notes + 1);
+    });
+
+    test.each([
+      ['shows an open draft on that video', () => list(row('d7')), false],
+      ['fails', () => reply({ error: 'Internal server error' }, 500), false],
+      ['shows no open draft on that video', () => list(), true],
+    ])('R3149-C01 a make refused with 409 keeps its video held and reads the list again; that read %s', async (_name, second, back) => {
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: routes(drafts([list(), second()], { d7: readOf('vid-x') }), () => reply({ ok: false, error: 'This clip already has a draft, and another would show the same readings.' }, 409)),
       }) as unknown as typeof fetch;
       render(<CoachVideoAnalysisPage />);
       await screen.findByText('Note x');
       const lists = listReads();
       await makeDraft();
-      await screen.findByText('This clip already has a draft for that behaviour.');
-      await settle();
-      expect(drawn('x')).toBe(true);
-      expect(listReads()).toBe(lists);
+      await screen.findByText('This clip already has a draft, and another would show the same readings.');
+      await drain();
+      expect(listReads()).toBe(lists + 1);
+      expect(drawn('x')).toBe(back);
+      expect(drawn('z')).toBe(true);
+    });
+
+    test.each(['slow', 'failed'] as const)('R3149-C02 a video let go waits for a fresh proposals read: while it is %s, that video\'s notes stay off', async (mode) => {
+      let withdrawn = false;
+      const fresh = later();
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        proposalsGet: () => (!withdrawn ? reply({ proposals: NOTES }) : mode === 'slow' ? fresh.promise : reply({ error: 'Internal server error' }, 500)),
+        poseDrafts: (url, init) => {
+          if (init?.method === 'PATCH') { withdrawn = true; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d1')) return readOf('vid-x')();
+          return withdrawn ? list() : list(row('d1'));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note z');
+      expect(drawn('x')).toBe(false);
+      const before = proposalReads();
+      fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await waitFor(() => expect(proposalReads()).toBeGreaterThan(before));
+      await drain();
+      expect(drawn('x')).toBe(false);
+      // Slow: nothing is drawn, under the checking line, not a quiet empty queue. Failed: the others, under the error.
+      expect(drawn('z')).toBe(mode === 'failed');
+      expect(lines(CHECKING)).toBe(mode === 'slow' ? 2 : 0);
+      if (mode === 'slow') {
+        await act(async () => { fresh.answer(reply({ proposals: NOTES })); });
+        await screen.findByText('Note x');
+      }
     });
 
     test('withdrawing the open draft brings its note back once a list read shows it gone', async () => {
@@ -2630,7 +2684,7 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       expect(lines(HELD)).toBe(0);
     });
 
-    test('while a make is out its video is held, and a refusal gives it back without reading again', async () => {
+    test('while a make is out its video is held, and a refusal but a 409 gives it back without reading the list again', async () => {
       const answer = later();
       global.fetch = mockFetch({
         videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
@@ -2644,9 +2698,9 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       expect(drawn('z')).toBe(true);
       // Not a quiet empty queue while the make is out either.
       expect(ownLine(SENDING)).toBe(2);
-      await act(async () => { answer.answer(reply({ ok: false, error: 'This clip already has a draft for that behaviour.' }, 409)); });
-      await screen.findByText('This clip already has a draft for that behaviour.');
-      expect(drawn('x')).toBe(true);
+      await act(async () => { answer.answer(reply({ ok: false, error: 'That video is not in this gym.' }, 404)); });
+      await screen.findByText('That video is not in this gym.');
+      await screen.findByText('Note x');
       expect(lines(SENDING)).toBe(0);
       expect(listReads()).toBe(lists);
     });

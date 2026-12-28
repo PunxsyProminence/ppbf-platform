@@ -9,7 +9,9 @@ import { apiBase } from '@/lib/apiBase';
 // and the page asks for it only for a session whose role is exactly organization_admin. That is a display choice: the
 // server decides who may make a draft, and the four locks. The run file is read as text when it is sent, and is never
 // drawn, logged or kept. Refusals show as the route sent them. The page holds the video's notes back from the moment
-// the make is sent, lets go on a refusal, and keeps them held for a draft made, or one that may have been. Every control takes the kiosk floors (.btn--tap, .input--kiosk). Wording PROPOSED.
+// the make is sent, lets go on a refusal, and keeps them held for a draft made, or one that may have been. A 409 is
+// told apart: the clip may already have an open draft, so the page keeps it held until a list read settles (R3149-C01).
+// Every control takes the kiosk floors (.btn--tap, .input--kiosk). Wording PROPOSED.
 
 // The window's lists (BehaviourSampleWindow.tsx); the test pins them to the server's.
 export const CONTEXTS: Array<{ value: string; label: string }> = [
@@ -45,7 +47,7 @@ const readText = (chosen: File) => new Promise<string>((resolve, reject) => {
 
 interface Key { behaviour_key: string; label: string; status: string }
 /** The page's library rows, as far as the form needs them. Released is `ready`. */
-export type MakeOutcome = 'made' | 'refused' | 'not_known';
+export type MakeOutcome = 'made' | 'refused' | 'conflict' | 'not_known';
 
 export interface MakeVideo { video_session_id: string; title: string; file_name: string; athlete_id: string | null; status: string }
 
@@ -107,7 +109,7 @@ export default function PoseDraftMake({ athletes, videos, onMake }: {
           outcome = 'made';
           words = typeof body.draft?.chances === 'number' ? `The draft was made, with ${body.draft.chances} chances.` : 'The draft was made.';
         } else if (REFUSAL_STATUSES.has(res.status)) {
-          outcome = 'refused';
+          outcome = res.status === 409 ? 'conflict' : 'refused';
           words = typeof body.error === 'string' && body.error ? body.error : `The server answered ${res.status}.`;
         }
       }

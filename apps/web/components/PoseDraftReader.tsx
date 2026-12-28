@@ -33,6 +33,8 @@ interface Panel {
   draftId: string; draft: DraftView | null;
   /** clipRetry: the clip failed, not a 409 refusal, so loading it again can help. */
   clip: string | null; clipError: string; clipLoaded: boolean; clipRetry: boolean;
+  /** The server has said this clip may not be used: a link that lands after is dropped, and only Open asks again. */
+  barred: boolean;
   /** The chance shown, by index; chances.length is the end. */
   at: number;
 }
@@ -47,6 +49,11 @@ const ANSWER_WORD: Record<string, string> = { occurrence: 'Shown', counterexampl
 const READING_WORD: Record<string, string> = { shown: 'Shown', not_shown: 'Not shown', cannot_tell: 'Could not tell' };
 const SAME_AS: Record<string, string> = { shown: 'occurrence', not_shown: 'counterexample' };
 
+// No clip: a stopped draft, or one the server refused, keeps no playback (R3149-C03). Barred: the draft stopped, or access
+// or a consent was refused (http.ts jsonError sends the code; consent codes name CONSENT). Open asks the server again.
+const NO_CLIP = { clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: true };
+const clipBarred = (status: number, code: unknown) => status === 401 || status === 403 || status === 404
+  || code === 'POSE_DRAFT_STOPPED' || (typeof code === 'string' && code.includes('CONSENT'));
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
 const patch = (draftId: string, body: unknown) => call(`${DRAFTS}/${encodeURIComponent(draftId)}`, {
   method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -86,6 +93,14 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   const stopAt = useRef<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const namesAsked = useRef(false);
+  // A refused list takes the panel away, so a later list cannot bring its clip back without an Open (R3149-C03).
+  // Set while rendering, as React's guide does for a prop that changes; Open clears the stop time.
+  const listRefused = list.kind === 'refused';
+  const [refusalSeen, setRefusalSeen] = useState(listRefused);
+  if (refusalSeen !== listRefused) {
+    setRefusalSeen(listRefused);
+    if (listRefused) setPanel(null);
+  }
 
   const readNames = async () => {
     setNames(null);
@@ -124,14 +139,14 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       const res = await call(`/api/pilot/video/${encodeURIComponent(videoSessionId)}`);
       if (!res.ok) {
         const words = await clipRefusal(res);
-        update(mine, (p) => ({ ...p, clipError: words, clipRetry: res.status !== 409 }));
+        update(mine, (p) => (p.barred ? p : { ...p, clipError: words, clipRetry: res.status !== 409 }));
         return;
       }
       const data = (await res.json()) as { stream_url?: unknown };
       if (typeof data.stream_url !== 'string') throw new Error('no link');
-      update(mine, (p) => ({ ...p, clip: data.stream_url as string }));
+      update(mine, (p) => (p.barred ? p : { ...p, clip: data.stream_url as string }));
     } catch {
-      update(mine, (p) => ({ ...p, clipError: 'Could not load video', clipRetry: true }));
+      update(mine, (p) => (p.barred ? p : { ...p, clipError: 'Could not load video', clipRetry: true }));
     }
   };
 
@@ -145,7 +160,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       else if (body.draft && Array.isArray(body.draft.chances) && mine === opening.current) {
         const draft = body.draft;
         const first = draft.chances.findIndex((each) => each.mine === null);
-        setPanel((p) => (p ? { ...p, draft, at: at ?? (first < 0 ? 0 : first) } : p));
+        setPanel((p) => (p ? { ...p, draft, at: at ?? (first < 0 ? 0 : first), ...(draft.state === 'stopped' ? NO_CLIP : {}) } : p));
         return draft;
       }
     } catch { /* No answer: the words above. */ }
@@ -163,10 +178,10 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     stopAt.current = null;
     setMessage('');
     setClosing(null);
-    setPanel({ draftId, draft: null, clip: null, clipError: '', clipLoaded: false, clipRetry: false, at: 0 });
+    setPanel({ draftId, draft: null, clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: false, at: 0 });
     onChanged();
     const draft = await readDraft(draftId, mine);
-    if (draft?.videoSessionId) await loadClip(draft.videoSessionId, mine);
+    if (draft?.videoSessionId && draft.state !== 'stopped') await loadClip(draft.videoSessionId, mine);
   };
 
   const tap = async (polarity: 'occurrence' | 'counterexample') => {
@@ -179,7 +194,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     setMessage('');
     try {
       const res = await patch(draftId, { action: 'tap', chance: chance.chance, polarity });
-      const body = (await res.json().catch(() => ({}))) as { tap?: { polarity?: unknown }; error?: unknown };
+      const body = (await res.json().catch(() => ({}))) as { tap?: { polarity?: unknown }; error?: unknown; code?: unknown };
       if (mine !== opening.current) return;
       if (res.ok) {
         const saved = typeof body.tap?.polarity === 'string' ? body.tap.polarity : polarity;
@@ -190,6 +205,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         return;
       }
       if (!REFUSAL_STATUSES.has(res.status)) throw new Error('unknown');
+      if (clipBarred(res.status, body.code)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
       setMessage(wordsOf(body, res.status));
       onChanged();
       await readDraft(draftId, mine, at);
@@ -211,24 +227,28 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     const mine = opening.current;
     closingNow.current = true;
     setBusy(true);
+    // Held until the re-read lands, as a tap is, so no press can race its answer (R3149-C04).
     try {
-      const res = await patch(draftId, { action: 'close', evenIfOneReader });
-      const body = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
-      if (res.status === 409 && body.code === 'POSE_DRAFT_ONE_READER') {
-        setClosing({ draftId, ask: 'one_reader', words: wordsOf(body, res.status) });
-        return;
+      try {
+        const res = await patch(draftId, { action: 'close', evenIfOneReader });
+        const body = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown; stopped?: unknown };
+        if (res.status === 409 && body.code === 'POSE_DRAFT_ONE_READER') {
+          setClosing({ draftId, ask: 'one_reader', words: wordsOf(body, res.status) });
+          return;
+        }
+        if (res.ok ? body.stopped === true : clipBarred(res.status, body.code)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
+        setClosing(null);
+        setMessage(res.ok ? '' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was closed.');
+      } catch {
+        setClosing(null);
+        setMessage('It is not known whether the draft was closed.');
       }
-      setClosing(null);
-      setMessage(res.ok ? '' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was closed.');
-    } catch {
-      setClosing(null);
-      setMessage('It is not known whether the draft was closed.');
+      onChanged();
+      if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
     } finally {
       closingNow.current = false;
       setBusy(false);
     }
-    onChanged();
-    if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
   };
 
   // Withdraw takes the draft away and frees its clip; the server allows it only before the first tap.
@@ -239,18 +259,21 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     closingNow.current = true;
     setBusy(true);
     try {
-      const res = await patch(draftId, { action: 'withdraw' });
-      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-      setMessage(res.ok ? 'The draft was withdrawn.' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was withdrawn.');
-    } catch {
-      setMessage('It is not known whether the draft was withdrawn.');
-    } finally {
+      try {
+        const res = await patch(draftId, { action: 'withdraw' });
+        const body = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+        if (!res.ok && clipBarred(res.status, body.code)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
+        setMessage(res.ok ? 'The draft was withdrawn.' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was withdrawn.');
+      } catch {
+        setMessage('It is not known whether the draft was withdrawn.');
+      }
       setClosing(null);
+      onChanged();
+      if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
+    } finally {
       closingNow.current = false;
       setBusy(false);
     }
-    onChanged();
-    if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
   };
 
   const play = (from: number, to: number | null) => {
@@ -269,7 +292,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   );
 
   // A panel whose row has left the list, or left this coach's reach, is not drawn (the server refuses it anyway).
-  const panelGone = Boolean(panel && list.kind === 'list' && !list.drafts.some((row) => row.draftId === panel.draftId && row.athleteId !== null));
+  const panelGone = Boolean(panel && (listRefused || (list.kind === 'list' && !list.drafts.some((row) => row.draftId === panel.draftId && row.athleteId !== null))));
   const closingRow = closing && list.kind === 'list' ? list.drafts.find((row) => row.draftId === closing.draftId) : undefined;
   const draft = panel?.draft ?? null;
   const name = draft ? nameOf(draft.behaviourKey) : null;
@@ -328,7 +351,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         <div className="mt-[var(--s4)]">
           {!draft ? <p className={TEXT}>Reading the draft.</p> : null}
           {draft && draft.videoSessionId === null ? <p className={TEXT}>This draft&apos;s video is no longer on file, so it cannot be played.</p> : null}
-          {panel.clip ? (
+          {panel.clip && draft?.state !== 'stopped' ? (
             <video
               ref={video} src={panel.clip} controls preload="metadata"
               className="mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]"
@@ -406,9 +429,9 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           {draft?.state === 'withdrawn' ? <p className={TEXT}>This draft was withdrawn.</p> : null}
           {draft && (draft.state === 'closed' || draft.state === 'stopped') ? (
             <div className="mt-[var(--s3)]">
-              <p className="t-body">{name ?? 'A behaviour whose name could not be read'}: each chance, after the draft closed</p>
+              <p className="t-body">{name ?? 'A behaviour whose name could not be read'}: each chance of this AI draft, after it closed</p>
               {draft.state === 'stopped' ? (
-                <p className={TEXT}>This draft stopped: its video may no longer be used. Taps already made count. The model&apos;s readings are not shown.</p>
+                <p className={TEXT}>This draft stopped: its video may no longer be used. Taps already made count. The AI draft&apos;s readings are not shown.</p>
               ) : null}
               <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
                 {draft.chances.map((each) => {
@@ -418,7 +441,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
                     <li key={each.chance} className="t-body">
                       {`Chance ${each.chance}: you, ${each.mine ? ANSWER_WORD[each.mine] ?? each.mine : 'no answer'}`}
                       {each.taps ? ` · coaches, ${each.taps.shown} shown, ${each.taps.notShown} not shown` : ''}
-                      {reading !== null ? ` · model, ${READING_WORD[reading] ?? reading}` : ''}
+                      {reading !== null ? ` · AI draft, ${READING_WORD[reading] ?? reading}` : ''}
                       {differs ? ' · differs' : ''}
                     </li>
                   );

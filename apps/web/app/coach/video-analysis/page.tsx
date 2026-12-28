@@ -263,6 +263,8 @@ const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
 const SENDING_KEY = 'sending-';
 const MADE_KEY = 'made-';
 const MAYBE_KEY = 'maybe-';
+// Never changed in place: a let-go makes a new set (R3149-C02).
+const NOTHING_WAITING: { videos: ReadonlySet<string>; all: boolean } = { videos: new Set<string>(), all: false };
 const SENDING_LINE = 'A pose draft is being made on a video here, so its Film Study notes are not listed for now.';
 const MAYBE_LINE = 'It is not known whether a pose draft was made on a video here, so its Film Study notes are not listed until this page is opened again.';
 
@@ -356,12 +358,29 @@ export default function CoachVideoAnalysisPage() {
   const poseDraftsRead = useRef(0);
   const setHeld = (next: Record<string, string | null>) => { heldRef.current = next; setHeldByDraft(next); };
   const setUnresolved = (next: Record<string, 'reading' | 'failed'>) => { unresolvedRef.current = next; setUnresolvedDrafts(next); };
+  // R3149-C02: a video let go stays off until a proposals read sent after it answers; `all`, when an unresolved draft,
+  // whose video is not known, was let go. Each let-go is followed at once by a new read, and only the newest read is
+  // drawn, so the one that lands is always fresh enough to clear them all. While it is out, no note is drawn, under the
+  // checking line; once it fails, those videos stay off under the queue's own error.
+  const [awaitingFresh, setAwaitingFresh] = useState(NOTHING_WAITING);
+  const freshRef = useRef(awaitingFresh);
+  const setFresh = (next: { videos: ReadonlySet<string>; all: boolean }) => { freshRef.current = next; setAwaitingFresh(next); };
+  /** Sets the held set, and keeps every video it lets go off until a fresh read. True when one is let go. */
+  const letGo = (next: Record<string, string | null>, unknownVideo = false) => {
+    const still = new Set(Object.values(next));
+    const gone = Object.values(heldRef.current).filter((video): video is string => video !== null && !still.has(video));
+    setHeld(next);
+    if (gone.length === 0 && !unknownVideo) return false;
+    setFresh({ videos: new Set([...freshRef.current.videos, ...gone]), all: freshRef.current.all || unknownVideo });
+    return true;
+  };
 
   const unresolvedStates = Object.values(unresolvedDrafts);
   const notesHeldBack = unresolvedStates.includes('failed') ? 'failed'
-    : poseDrafts === null || unresolvedStates.includes('reading') ? 'checking' : '';
-  const heldVideos = new Set(Object.values(heldByDraft));
-  const shownProposals = notesHeldBack ? [] : allProposals.filter((p) => !heldVideos.has(p.video_session_id));
+    : poseDrafts === null || unresolvedStates.includes('reading')
+      || ((awaitingFresh.all || awaitingFresh.videos.size > 0) && !proposalsUnread) ? 'checking' : '';
+  const heldVideos = new Set([...Object.values(heldByDraft), ...awaitingFresh.videos]);
+  const shownProposals = notesHeldBack || awaitingFresh.all ? [] : allProposals.filter((p) => !heldVideos.has(p.video_session_id));
   const proposals = shownProposals.filter((p) => p.review_state === 'pending_review' || p.review_state === 'corrected');
   const acceptedProposals = shownProposals.filter((p) => p.review_state === 'accepted');
   const poseDraftUnchecked = poseDrafts?.kind === 'refused' || poseDrafts?.kind === 'unreadable';
@@ -440,6 +459,10 @@ export default function CoachVideoAnalysisPage() {
         const data = (await res.json()) as { proposals?: FilmStudyProposal[] };
         if (read !== proposalsRead.current) return;
         setAllProposals(data.proposals ?? []);
+        if (freshRef.current.all || freshRef.current.videos.size > 0) {
+          freshRef.current = NOTHING_WAITING;
+          setAwaitingFresh(NOTHING_WAITING);
+        }
         setProposalsError('');
         setProposalsUnread(false);
       } catch (err) {
@@ -508,18 +531,20 @@ export default function CoachVideoAnalysisPage() {
       for (const [key, video] of Object.entries(heldRef.current)) {
         if (key.startsWith(SENDING_KEY) || key.startsWith(MAYBE_KEY)) held[key] = video;
       }
-      const released = Object.keys(heldRef.current).some((key) => !(key in held))
-        || Object.keys(unresolvedRef.current).some((draftId) => !openIds.has(draftId));
-      setHeld(held);
+      const unresolvedGone = Object.keys(unresolvedRef.current).some((draftId) => !openIds.has(draftId));
+      const released = Object.keys(heldRef.current).some((key) => !(key in held)) || unresolvedGone;
+      letGo(held, unresolvedGone);
       setUnresolved(keepDrafts(unresolvedRef.current, openIds));
       if (released) loadProposals();
     })();
   };
 
-  // 5-C: a make holds its video from the moment it is sent, and a refusal lets go. A made key goes once its own draft read
-  // holds the video by the draft's id. A make whose answer was not known may commit at any time after: the server reads
-  // the video before its transaction, and a withdraw of any other draft frees the clip (behaviourDrafts.ts). No list read
-  // can show that it never will, so its key stays for the life of the page.
+  // 5-C: a make holds its video from the moment it is sent, and a refusal lets go, but a 409: it may mean an open draft
+  // already holds the clip, so it is held like a made one (R3149-C01). A made key goes once the next list read, with its
+  // draft reads, has settled: by then an open draft on the video holds it by the draft's id. A make whose answer was not
+  // known may commit at any time after: the server reads the video before its transaction, and a withdraw of any other
+  // draft frees the clip (behaviourDrafts.ts). No list read can show that it never will, so its key stays for the life of
+  // the page.
   const madeHolds = useRef(0);
   const holdMake = (videoSessionId: string) => {
     madeHolds.current += 1;
@@ -529,11 +554,11 @@ export default function CoachVideoAnalysisPage() {
       const next = { ...heldRef.current };
       delete next[sending];
       if (outcome === 'refused') {
-        setHeld(next);
+        if (letGo(next)) loadProposals();
         return;
       }
       madeHolds.current += 1;
-      const key = `${outcome === 'made' ? MADE_KEY : MAYBE_KEY}${madeHolds.current}`;
+      const key = `${outcome === 'not_known' ? MAYBE_KEY : MADE_KEY}${madeHolds.current}`;
       setHeld({ ...next, [key]: videoSessionId });
       loadPoseDrafts();
     };

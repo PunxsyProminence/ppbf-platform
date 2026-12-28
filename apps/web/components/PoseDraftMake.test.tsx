@@ -222,13 +222,13 @@ describe('answers', () => {
     [409, 'This clip already has a draft for that behaviour.'],
     [413, 'Unsupported upload: the request is larger than 1,048,576 bytes. Send fewer files at a time.'],
     [422, 'The run file does not say synthetic.'],
-  ])('a %i refusal is shown as sent, holds nothing, and keeps the form', async (status, words) => {
+  ])('a %i refusal is shown as sent and keeps the form; a 409 is told apart, so the page can keep the video held', async (status, words) => {
     postAnswer = () => reply({ ok: false, error: words }, status);
     const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText(words)).toBeTruthy();
-    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'refused']]);
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', status === 409 ? 'conflict' : 'refused']]);
     expect(box('Released video').value).toBe('vid-1');
     expect(makeButton().disabled).toBe(false);
   });
@@ -272,7 +272,7 @@ describe('answers', () => {
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText('The server answered 409.')).toBeTruthy();
-    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'refused']]);
+    expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'conflict']]);
   });
 
   test.each([
