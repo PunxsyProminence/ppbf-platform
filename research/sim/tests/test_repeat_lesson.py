@@ -1,0 +1,582 @@
+"""ALGO-REPEAT-LESSON-DESIGN: the twins against the app's own answers, the season's rules, the counts and the command (tiny)."""
+
+import hashlib
+import json
+import random
+import sys
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import repeat_lesson  # noqa: E402
+from ppbf_sim import lesson_series, run_a, run_lesson, single_case  # noqa: E402
+from repeat_sim import rules, run, season  # noqa: E402
+
+GOLDEN = json.loads((Path(__file__).parent.parent / "golden" / "lesson_repeat.json").read_text(encoding="utf-8"))
+STARTS = json.loads((Path(__file__).parent.parent / "golden" / "lesson_start.json").read_text(encoding="utf-8"))
+PRINTS = {
+    0: ("c8a4c3be9220", "882fcf1757c6", "a0f3868bd26b"),
+    1: ("c8a4c3be9220", "882fcf1757c6", "a0f3868bd26b"),
+    2: ("c8a4c3be9220", "882fcf1757c6", "a0f3868bd26b"),
+    3: ("dacc06d625b3", "b72fd44069ee", "a0f3868bd26b"),
+    4: ("e666b75a2c22", "b946ad6d3006", "fe33b5687658"),
+}
+SWITCH_PRINT = "c36c0a7ec070"
+HOUR, DAY = season.HOUR_MS, rules.DAY_MS
+
+
+def _sessions(rows):
+    return [(at, coach, [(c.isupper(), c.lower()) for c in chances]) for at, coach, chances in rows]
+
+
+def test_the_constants_are_the_approved_ones():
+    approved = GOLDEN["approved"]
+    assert (run_lesson.FLOORS[rules.FLOOR], run_lesson.CEILINGS[rules.CEILING]) == (approved["minimumNonoverlap"], approved["maximumBaselineTrend"])
+    assert rules.RETENTION_DAYS == approved["retentionWindowDays"]
+    assert approved["minimumTransferContexts"] == approved["minimumRetentionObservations"] == 1
+    assert rules.POINTS == approved["baselinePoints"] == approved["afterPoints"]
+    assert (rules.PROBE_FROM_MS, rules.PROBE_TO_MS) == (approved["delayedProbe"]["minimumHours"] * HOUR, approved["delayedProbe"]["withinDays"] * DAY)
+    assert rules.NEEDED == {name: label["demonstrations"] for name, label in approved["labels"].items()}
+    assert [name for name, label in approved["labels"].items() if label["staggered"] and label["delayedProbe"]] == list(run.DECIDING)
+    assert rules.FAULTS_IN_A_ROW == approved["regressionAfterConsecutive"]
+    assert run.LIMIT == approved["alpha"]
+
+
+@pytest.mark.parametrize("case", GOLDEN["cases"], ids=lambda c: c["id"])
+def test_golden_lessons(case):
+    lessons, blockers = [], []
+    for given in case["lessons"]:
+        before, after = _sessions(given["before"]), _sessions(given["after"])
+        blockers.append(rules.engine_blockers(before, after, given["start"], given["end"], given["look"], "a"))
+        lessons.append({**{k: given[k] for k in ("drill", "start", "end", "standing")}, "look": given["look"] if given["looked"] else None,
+                        "eligible": not blockers[-1], "probe": rules.probe_failure(before, after, given["start"], given["end"])})
+    for i, (lesson, expected) in enumerate(zip(lessons, case["expected"], strict=True)):
+        name, behind = rules.label(lesson, lessons)
+        assert {"openAlongside": [lessons.index(o) for o in rules.open_alongside(lesson, lessons)], "label": name,
+                "behind": [lessons.index(o) for o in behind]} == {k: expected[k] for k in ("openAlongside", "label", "behind")}
+        if expected["blockers"] is not None:
+            assert (blockers[i], lesson["probe"]) == (expected["blockers"], expected["probe"])
+
+
+def _ms(text):
+    return None if text is None else round(datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def test_golden_snapshot_when_begun():
+    saves = [(save["name"], _ms(save["at"])) for save in STARTS["saves"]]
+    tiers = {save["name"]: save["tier"] for save in STARTS["saves"]}
+    for answer in STARTS["answers"]:
+        name = rules.snapshot_when_begun(saves, _ms(answer["start"]), _ms("2027-01-01T00:00:00Z"))
+        assert (name, tiers.get(name) == "established") == (answer["current"], answer["established"])
+    assert {answer["current"] for answer in STARTS["answers"]} == {None, "first", "dated back", "again", "lapsed again"}
+
+
+def test_the_series_and_the_probe_of_one_setting_read_only_that_setting():
+    before = _sessions([[i * 3 * DAY, "x", "Ab"] for i in range(5)])
+    after = _sessions([[(15 + i * 3) * DAY, "x", chances] for i, chances in enumerate(["bb", "aB", "ab", "ab", "ab", "ab"])])
+    start = 12 * DAY + HOUR
+    assert (rules.rates(before), rules.rates(before, "a")) == ((0.5,) * 5, (1.0,) * 5)
+    assert rules.rates(after, "a") == (0.0,) * 5 and len(rules.rates(after)) == 6
+    assert rules.engine_blockers(before, after, start, start, 31 * DAY, "a", "a") == []
+    assert rules.probe_failure(before, after, start, start, "a") is None  # day 18: day 15 has no chance in setting a
+    assert rules.probe_failure(before, after, start, start, "c") == "NO_DELAYED_PROBE_IN_WINDOW"
+
+
+@pytest.mark.parametrize("chances,best,expected", [
+    (["AAA"], 0.9, 0),
+    (["A", "A", "A"], 0.9, 2),
+    (["AA", "aa", "AA"], 0.9, None),
+    (["AA", "Aa", "AA"], 0.9, None),  # half a session of faults is outside a 0.9 range, and breaks the run
+    (["AA", "Aa", "AA"], 0.5, 1),  # inside a 0.5 range it counts, and is the third in a row
+    (["AA", "aA", "Aa"], 0.5, None),  # a clear chance breaks the run
+    (["AA", "AA"], 0.9, 1),
+    (["aa", "AAa"], 0.0, None),
+    (["AAAa"], 0.0, 0),
+    ([], 0.5, None),
+])
+def test_three_faults_in_a_row_back_inside_the_baseline_range(chances, best, expected):
+    assert rules.relapsed_at(_sessions([[i * DAY, "x", each] for i, each in enumerate(chances)]), best) == expected
+
+
+def test_the_limit_counts_from_the_session_that_reached_the_tier():
+    assert [rules.within_limit(n, 8) for n in (0, 8, 9)] == [True, True, False]
+
+
+def test_the_short_way_to_ruling_c_is_the_twin():
+    rng, words = random.Random(3), set()
+    policy = {**run_a.CONTROL_POLICY, "minimumNonoverlap": 0.96, "maximumBaselineTrend": 0.2}
+    for _ in range(300):
+        n = rng.choice([4, 5, 9, 14])
+        before = [sum(rng.random() < 0.9 for _ in range(10)) / 10 for _ in range(n)]
+        after = [sum(rng.random() < rng.choice([0.3, 0.9]) for _ in range(10)) / 10 for _ in range(5)]
+        twin = single_case.assess_ruling_c({"baseline": before, "treatment": after, "direction": "decrease"}, policy, run_a.CONTROL_RULE)["verdict"]
+        assert rules.ruling_c(tuple(before), tuple(after)) == twin
+        words.add(twin)
+    assert len(words) == 4
+
+
+REAL = {**run.BASE, "chances": 10, "level": 0.95, "effect": 0.1, "works": "all", "sessions": 208, "trained": 1 / 3}
+
+
+def _seasons(cell, option, delay=8, off=(), seeds=range(60)):
+    return [season.athlete(random.Random(seed), cell, option, delay, off) for seed in seeds]
+
+
+def _tier(sessions, day, only=None):
+    shown = [(at // DAY, [fault for fault, setting in chances if only in (None, setting)]) for at, _, chances in sessions]
+    return not lesson_series.established_counts([(d, s) for d, s in shown if s], day)["shortfalls"]
+
+
+@pytest.mark.parametrize("option", run.OPTIONS)
+def test_every_lesson_keeps_the_rules_it_is_meant_to_keep(option):
+    cells = [{**REAL, "lasts": run.EIGHT_WEEKS}, {**REAL, "effect": 0.0, "works": "none"}]
+    if option == 4:
+        cells = [{**cell, "behaviours": 3, "onset": onset, "link": 0.5} for cell in cells for onset in (0, 12)]
+    seen = 0
+    for cell in cells:
+        for lessons in _seasons(cell, option, seeds=range(50)):
+            for i, lesson in enumerate(lessons):
+                seen += 1
+                assert not rules.open_alongside(lesson, lessons)
+                before, unit = lesson["before"], lesson["unit"]
+                last = before[-1][0]
+                assert lesson["start"] == last + 2 * HOUR and lesson["after"][0][0] > lesson["start"]
+                assert len(rules.rates(lesson["after"], unit.only)) == rules.POINTS and lesson["look"] == lesson["after"][-1][0] + HOUR
+                assert before[0][0] >= last - 84 * DAY
+                if option != 2:  # it reads only since the relapse
+                    assert _tier(before, last // DAY, unit.only)
+                assert i == 0 or lessons[i - 1]["look"] < lesson["start"]
+                assert lesson["blockers"] == rules.engine_blockers(before, lesson["after"], lesson["start"], lesson["start"], lesson["look"],
+                                                                   unit.only or 0, unit.only)
+                assert lesson["eligible"] == (not lesson["blockers"])
+    assert seen > 100
+
+
+def _starts(lessons):
+    """How many sessions after the first lesson each one began."""
+    return [round((lesson["start"] - lessons[0]["start"]) / DAY * 2 / 7) for lesson in lessons]
+
+
+def test_today_no_lesson_starts_past_the_limit_and_option_1_needs_a_pass_that_was_taken_back():
+    cell = {**REAL, "lasts": run.EIGHT_WEEKS}
+    alike = {**cell, "effect": 0.0, "works": "none", "level": 0.9}
+    for delay in run.DELAYS:
+        assert {o["waited"] for each in _seasons({**alike, "waits": True}, 0, delay) for o in each} == {delay}
+        assert {o["waited"] for each in _seasons(alike, 0, delay, seeds=range(300)) for o in each} == ({0} if delay == 3 else {0, 5, 6, 7, 8})
+    short = {**cell, "lasts": 18, "chances": 2}  # back before the first count is over
+    assert max(_starts(lessons)[-1] for lessons in _seasons(short, 0, seeds=range(200)) if lessons) <= 8
+    # Part of the fault left, and the one-fault rule off: a lesson can pass while the pattern still stands, and another can follow.
+    part, later, followed = {**REAL, "level": 0.98, "effect": 0.8, "lasts": run.EIGHT_WEEKS}, 0, 0
+    for lessons in _seasons(cell, 1) + _seasons(part, 1, off=("one_fault",), seeds=range(200)):
+        for i, lesson in enumerate(lessons):
+            followed += i > 0 and lessons[i - 1]["eligible"] and _starts(lessons)[i] <= 8
+            if _starts(lessons)[i] > 8:
+                later += 1
+                assert any(  # some lesson passed and was taken back before the one after it began
+                    earlier["eligible"] and rules.relapsed_at([s for s in lesson["before"] if earlier["look"] < s[0] < after["start"]], earlier["best"]) is not None
+                    for earlier, after in zip(lessons, lessons[1:i + 1]))
+    assert later > 5 and followed > 5
+
+
+def test_a_lesson_that_holds_gets_no_second_lesson_on_its_behaviour():
+    for option in (0, 1, 2):
+        assert all(sum(lesson["eligible"] for lesson in lessons) <= 1 for lessons in _seasons({**REAL, "effect": 0.01}, option))
+
+
+def test_a_fresh_window_starts_at_the_relapse():
+    fresh = [lesson for lessons in _seasons({**REAL, "lasts": run.EIGHT_WEEKS}, 2) for i, lesson in enumerate(lessons)
+             if _starts(lessons)[i] > 8]
+    assert fresh and all(lesson["before"][0][0] > 0 and lesson["unit"].since > 0 for lesson in fresh)
+    assert min(len(lesson["before"]) for lesson in fresh) < 15  # not 25
+
+
+def test_options_3_and_4_aim_at_another_setting_or_behaviour():
+    three = [lesson for lessons in _seasons({**REAL, "spread": 0.0}, 3) for lesson in lessons]
+    assert {(o["unit"].only, o["unit"].trained, o["unit"].behaviour) for o in three} == {(0, 0, 0), (1, 1, 0), (2, 2, 0)}
+    four = [lesson for lessons in _seasons({**REAL, "effect": 0.01, "behaviours": 3, "onset": 12}, 4) for lesson in lessons]
+    assert {(o["unit"].only, o["unit"].trained, o["unit"].behaviour) for o in four} == {(None, 0, 0), (None, 0, 1), (None, 0, 2)}
+    replicated = [o for o in four if o["label"] == "worked_replicated"]
+    assert replicated and all(len({each["unit"].behaviour for each in o["behind"]}) == 3 for o in replicated)
+
+
+def test_only_the_first_works_when_only_the_first_should():
+    first = [lesson for lessons in _seasons({**REAL, "works": "first", "lasts": run.EIGHT_WEEKS}, 1) for lesson in lessons[1:]]
+    assert first and not any(lesson["worked"] for lesson in first)
+    four = [o for lessons in _seasons({**REAL, "works": "first", "behaviours": 3}, 4) for o in lessons]
+    assert all(o["worked"] == (o["unit"].behaviour == 0) for o in four) and len({o["worked"] for o in four}) == 2
+
+
+def test_a_lesson_on_top_of_a_gain_that_does_it_all_has_done_nothing():
+    again = [each for option in (0, 1) for each in _seasons({**REAL, "effect": 0.7, "level": 0.98}, option, off=("limit",)) if len(each) > 1]
+    assert again and all([o["worked"] for o in each] == [True] + [False] * (len(each) - 1) for each in again)
+    spread = [each for each in _seasons({**REAL, "effect": 0.8}, 3) if len({o["unit"].only for o in each}) > 1]
+    alone = [each for each in _seasons({**REAL, "spread": 0.0}, 3) if len({o["unit"].only for o in each}) > 1]
+    assert spread and alone and not any(o["worked"] for each in spread for o in each[1:])
+    for each in alone:
+        firsts = {o["unit"].only: o for o in reversed(each)}
+        assert all(o["worked"] for o in firsts.values())
+    relapse = [each for each in _seasons({**REAL, "lasts": run.EIGHT_WEEKS}, 1) if _starts(each)[-1:] > [16]]
+    assert relapse and all(each[-1]["worked"] for each in relapse if each[-1]["start"] - each[-2]["start"] >= 56 * DAY)
+
+
+def test_the_tier_needs_the_fault_in_three_settings_except_where_a_setting_stands_alone():
+    cell = {**REAL, "chances": 2, "trained": 0.9, "works": "none", "effect": 0.0}
+    seen = [len({setting for *_, chances in o["before"] for fault, setting in chances if fault}) for option in (0, 1, 2) for each in _seasons(cell, option) for o in each]
+    assert seen and set(seen) == {3}
+    bar = json.loads((Path(__file__).parent.parent / "golden" / "lesson_series.json").read_text(encoding="utf-8"))["approved"]["established"]
+    assert bar["minimumContexts"] == season.CONTEXTS
+
+
+@pytest.mark.parametrize("works,expected", [("first", [True, False, False]), ("not_first", [False, True, True]), ("not_third", [True, True, False]),
+                                            ("all", [True] * 3), ("none", [False] * 3)])
+def test_which_lessons_work(works, expected):
+    assert [season._works({"effect": 0.1, "works": works}, turn) for turn in range(3)] == expected
+    assert not season._works({"effect": 0.0, "works": works}, 1)
+
+
+def test_a_lesson_a_trend_and_a_colleague_move_the_faults_the_way_they_should():
+    def after(**change):
+        lessons = [lesson for o in _seasons({**REAL, "works": "none", "effect": 0.0, **change}, 0) for lesson in o]
+        rates = [rate for lesson in lessons for rate in rules.rates(lesson["after"])]
+        return sum(rates) / len(rates)
+    same = after()
+    assert after(effect=0.1, works="all") < after(effect=0.5, works="all") < after(story="coach_60") < after(story="coach_80") < same
+    assert after(trend=0.1) < same
+    assert after(effect=0.1, works="all") < after(effect=0.1, works="all", spread=0.0) < same
+
+
+def test_a_gain_reaches_other_settings_and_behaviours_only_as_far_as_it_is_told_to():
+    cell = {"spread": 0.5, "carry": 0.1, "step": 2.0}
+    assert season._shifts([(10, 1, 0)], 9, cell, 2) == [[0.2, 0.1, 0.1], [2.0, 1.0, 1.0]]
+    assert season._shifts([(10, 1, 0)], 10, cell, 2) == season._shifts([], 0, cell, 2) == [[0.0] * 3] * 2
+    assert season._shifts([(10, 0, 0), (10, 0, 2)], 1, {**cell, "spread": 0.0}, 1) == [[2.0, 0.0, 2.0]]
+
+
+def test_the_colleague_takes_most_sessions_only_while_a_lesson_waits_for_its_look():
+    lessons = [o for each in _seasons({**REAL, "works": "none", "effect": 0.0, "story": "coach_80"}, 0) for o in each]
+    before, after = ([coach == "b" for o in lessons for _, coach, _ in o[side]] for side in ("before", "after"))
+    assert sum(after) / len(after) == pytest.approx(0.8, abs=0.06) and sum(before) / len(before) < 0.4
+
+
+THREE = {**REAL, "works": "none", "effect": 0.0, "behaviours": 3}
+
+
+def test_behaviours_share_their_ups_and_downs_as_far_as_they_are_linked():
+    def together(link):
+        pairs = []
+        for lessons in _seasons({**THREE, "level": 0.9, "link": link}, 4):
+            rate = {o["unit"].behaviour: {s[0]: r for s, r in zip(o["before"], rules.rates(o["before"]))} for o in lessons}
+            pairs += [(a, rate[1][at]) for at, a in rate.get(0, {}).items() if at in rate.get(1, {})]
+        x, y = zip(*pairs)
+        mean_x, mean_y = sum(x) / len(x), sum(y) / len(y)
+        spread = sum((a - mean_x) ** 2 for a in x) * sum((b - mean_y) ** 2 for b in y)
+        return sum((a - mean_x) * (b - mean_y) for a, b in pairs) / spread ** 0.5
+    assert together(1.0) > 0.4 > 0.2 > abs(together(0.0))
+
+
+def test_the_count_that_runs_out_first_is_taken_first_and_a_trend_starts_with_its_behaviour(monkeypatch):
+    units, passed_over = [], 0
+    monkeypatch.setattr(season, "Unit", lambda *a, real=season.Unit: units.append(real(*a)) or units[-1])
+    for seed in range(300):
+        units.clear()
+        for lesson in season.athlete(random.Random(seed), {**THREE, "level": 0.97}, 4, 8):
+            done = len([1 for day, _ in lesson["unit"].tier_sessions if day * DAY < lesson["start"]])
+            for other in units:
+                if other.reached and done - 8 <= other.reached <= done and rules.snapshot_when_begun(other.saves, lesson["start"], lesson["start"]):
+                    assert lesson["unit"].reached <= other.reached
+                    passed_over += lesson["unit"].reached < other.reached
+    assert passed_over > 0
+    late = _seasons({**THREE, "level": 0.95, "trend": 0.1, "onset": 30}, 4)
+    assert sum(any(o["unit"].behaviour == 2 for o in lessons) for lessons in late) > 20
+
+
+def test_a_fault_that_goes_by_itself_is_away_a_third_or_a_quarter_of_the_time():
+    for story, share in (("goes_fast", 6 / 18), ("goes_slow", 10 / 40)):
+        gone = season.away(random.Random(1), story)
+        states = [next(gone) for _ in range(40_000)]
+        assert not states[0] and sum(states) / len(states) == pytest.approx(share, abs=0.02)
+        turns = sum(a != b for a, b in zip(states, states[1:]))
+        assert turns / 40_000 == pytest.approx(2 / sum(season.AWAY[story]), rel=0.1)
+    steady = season.away(random.Random(1), "steady")
+    assert not any(next(steady) for _ in range(100))
+
+
+def test_switches_open_what_they_name():
+    cell = {**REAL, "lasts": run.EIGHT_WEEKS}
+    def starts(off):
+        return [_starts(lessons) for lessons in _seasons(cell, 0, off=off, seeds=range(30)) if lessons]
+    assert max(s[-1] for s in starts(("limit",))) > 8
+    alike = {**cell, "effect": 0.0, "works": "none"}
+    assert any(rules.open_alongside(o, each) for each in _seasons(alike, 0, off=("overlap",), seeds=range(30)) for o in each)
+    lessons = [lesson for each in _seasons(cell, 0, off=("limit", "d23", "baseline")) for lesson in each]
+    assert any(not _tier(lesson["before"], lesson["before"][-1][0] // DAY) for lesson in lessons)
+    assert all(lesson["probe"] is None for each in _seasons(cell, 0, off=("probe",)) for lesson in each)
+    off = [lesson for each in _seasons({**cell, "effect": 0.5}, 0, off=("one_fault",)) for lesson in each]
+    assert any(lesson["eligible"] and "POST_INTERVENTION_REGRESSION" in lesson["blockers"] for lesson in off)
+    trend = [lesson for each in _seasons({**cell, "level": 0.9}, 0, off=("trend",)) for lesson in each]
+    assert any("SCD_BASELINE_UNSTABLE" in rules.engine_blockers(o["before"], o["after"], o["start"], o["start"], o["look"], 0) and "SCD_BASELINE_UNSTABLE" not in o["blockers"]
+               for o in trend)
+    kept = [lesson for each in _seasons(cell, 0, off=("snapshot", "limit")) for lesson in each]
+    assert any(not _tier(lesson["before"], lesson["before"][-1][0] // DAY) for lesson in kept)
+
+
+def test_the_one_fault_rule_off_from_the_same_lessons_is_a_second_season():
+    for option, extra in ((0, {}), (3, {"spread": 0.0}), (4, {"behaviours": 3, "onset": 12})):
+        cell = {**REAL, "effect": 0.3, **extra}
+        for with_rule, without in zip(_seasons(cell, option), _seasons(cell, option, off=("one_fault",))):
+            short = season.one_fault_off(with_rule)
+            assert [(o["label"], o["week"], len(o["behind"])) for o in short] == [(o["label"], o["week"], len(o["behind"])) for o in without]
+
+
+def test_a_label_is_false_when_any_lesson_behind_it_did_nothing():
+    did, nothing = {"worked": True}, {"worked": False}
+    def lesson(own, name, behind, week):
+        return {**own, "label": name, "behind": behind, "week": week}
+    tally = run.new_tally()
+    run.count(tally, [lesson(did, "improved_after", [did], 6), lesson(nothing, None, [], 9), lesson(did, "likely_worked", [nothing, did], 12)])
+    run.count(tally, [lesson(did, "worked_replicated", [did, did, did], 20)])
+    run.count(tally, [lesson(nothing, "improved_after", [nothing], 6)])
+    run.count(tally, [])
+    assert (tally["athletes"], tally["taught"], tally["lessons"]) == (4, 3, 5)
+    assert tally["improved_after"] == {"athletes": 3, "true": 2, "false": 1, "given": 4, "given_false": 1, "weeks": {"6": 1, "20": 1}}
+    assert tally["likely_worked"] == {"athletes": 2, "true": 1, "false": 1, "given": 2, "given_false": 1, "weeks": {"20": 1}}
+    assert tally["worked_replicated"] == {"athletes": 1, "true": 1, "false": 0, "given": 1, "given_false": 0, "weeks": {"20": 1}}
+
+
+def _record(works, false, athletes=0, taught=10_000, capped=0):
+    tally = run.new_tally()
+    tally.update(athletes=10_000, taught=taught, capped=capped)
+    tally["likely_worked"].update({"false": false, "true": athletes, "athletes": athletes})
+    return {"cell": {"works": works, "n": false}, "tally": {name: tally for name in run.FAULT_RULES}}
+
+
+def test_an_option_holds_only_when_every_cell_and_label_does():
+    records = [_record("none", 0) for _ in range(190)] + [_record("first", 400), _record("all", 0, 2_500), _record("all", 0, 7_500)]
+    judged = run.judge(records)
+    assert judged["false_cells"] == 191 and judged["z"] == pytest.approx(3.6496, abs=1e-3)  # 5% over 382 looks
+    assert judged["as_built"]["worst"]["likely_worked"]["false"] == 400
+    assert judged["as_built"]["result"] == "holds" and judged["as_built"]["never_given"] == ["worked_replicated"] and judged["as_built"]["mean_reach"]["likely_worked"] == 0.5
+    def result(record):
+        return run.judge([*records, record])["as_built"]["result"]
+    assert result(_record("first", 440)) == "cannot tell"  # 4.4% itself, over 5% at its bound
+    assert result(_record("first", 401, taught=8_000)) == "fails"  # over 5% of those who were taught, 4% of all
+    assert result(_record("none", 0, taught=100)) == "cannot tell"  # too few to say
+    assert result(_record("none", 0, taught=1_000)) == "holds"
+    assert run.judge([_record("none", 0), _record("all", 0)])["as_built"]["result"] == "never given"  # a label nobody gets proves nothing
+    assert result(_record("none", 0, taught=0)) == "cannot tell"
+    assert result(_record("none", 0, taught=4_900, capped=1)) == "cannot tell"  # it hit the cap, whatever its bound
+    assert result(_record("none", 401, taught=4_900, capped=1)) == "fails"
+    assert run.judge([*records, _record("none", 0, taught=4_900, capped=1)])["as_built"]["capped"][0]["athletes"] == 10_000
+
+
+def test_each_option_is_picked_alone_and_a_tie_goes_to_the_shorter_delay():
+    def judged(holds, reach):
+        return {"as_built": {"result": "holds" if holds else "never given", "mean_reach": {"likely_worked": reach}}}
+    assert run.select({"0": {"3": judged(False, 0.9), "8": judged(False, 0.9)}, "1": {"3": judged(True, 0.1), "8": judged(True, 0.2)},
+                       "2": {"3": judged(True, 0.1), "8": judged(False, 0.9)}, "3": {"3": judged(True, 0.1), "8": judged(True, 0.1)}}) == {
+        "0": None, "1": "8", "2": "3", "3": "3"}
+
+
+def test_the_cells_are_the_registered_ones():
+    sizes = {option: (len(run.false_cells(option)), len(run.real_cells(option))) for option in run.OPTIONS}
+    assert sizes == {0: (444, 192), 1: (444, 192), 2: (444, 192), 3: (636, 384), 4: (984, 384)}
+    for option in run.OPTIONS:
+        cells = run.false_cells(option) + run.real_cells(option)
+        assert len({run_a.cell_key("repeat", cell) for cell in cells}) == len(cells)
+        parts = [job[0] for part in range(1, repeat_lesson.PARTS[option] + 1) for job in repeat_lesson.jobs("exploration", option, 8, part, False)]
+        assert sorted(run_a.cell_key("", c) for c in parts) == sorted(run_a.cell_key("", c) for c in cells)
+        for name in run.SENSITIVITY:
+            keys = [run_a.cell_key("repeat", cell) for cell in run.sensitivity_cells(option, name)]
+            assert len(set(keys)) == len(keys) and bool(keys) == (option == 4 or name not in run.ONLY_OPTION_4)
+    assert (len(run.SWITCHED_OFF), len(run.switch_cells())) == (38, 12)
+    registered = (repeat_lesson.OUT / "PREREGISTRATION.md").read_text(encoding="utf-8")
+    for seed in repeat_lesson.SEEDS.values():
+        assert str(seed) in registered
+
+
+def test_a_cell_where_nobody_is_taught_stops_at_the_cap(monkeypatch):
+    monkeypatch.setattr(season, "athlete", lambda *_: [])
+    _, tallies = run.run_chunk((0, run.BASE, 0, 8, (), (1, "cap"), 0, 2, "taught"))
+    assert [(t["athletes"], t["taught"], t["capped"]) for t in tallies.values()] == [(600, 0, 1)] * 2
+    _, tallies = run.run_chunk((0, run.BASE, 0, 8, (), (1, "cap"), 0, 700, "athletes"))
+    assert [(t["athletes"], t["capped"]) for t in tallies.values()] == [(700, 0)] * 2
+
+
+def _gain(start, until, setting_trained=0, behaviour=0):
+    return until, behaviour, setting_trained, {"start": start * DAY}
+
+
+def test_what_counts_as_having_done_something():
+    cell = {**REAL, "effect": 0.5, "spread": 0.0, "behaviours": 2, "carry": 0.0, "step": 1.0}
+    def did(only, earlier, until=99, days=(11, 14)):
+        lesson = {"unit": SimpleNamespace(behaviour=0, only=only), "start": 10 * DAY, "after": [(day * DAY, "a", []) for day in days]}
+        mine = [(until, 0, only or 0, lesson)] if until else []
+        return season._changed(lesson, earlier + mine, cell, 2)
+    assert did(None, []) and not did(None, [], until=0)
+    assert not did(None, [_gain(1, 99)])  # an earlier gain already does all of it
+    assert not did(None, [_gain(1, 99)], until=5)
+    assert did(None, [_gain(1, 12)])  # it runs out before the look: one session is enough
+    assert did(1, [_gain(1, 99, 0)]) and not did(1, [_gain(1, 99, 1)])  # only the setting it is measured in
+    assert not season._changed({"unit": SimpleNamespace(behaviour=0, only=1), "start": 10 * DAY, "after": [(11 * DAY, "a", [])]},
+                               [(99, 0, 0, {"start": 1 * DAY})], cell, 2)
+
+
+def test_reach_counts_true_labels_only():
+    real = _record("all", 0, 4_000)
+    real["tally"]["as_built"]["likely_worked"]["true"] = 1_000
+    assert run.judge([_record("none", 0), real])["as_built"]["mean_reach"]["likely_worked"] == pytest.approx(0.1)
+
+
+def test_a_coach_who_waits_leaves_time_for_the_others():
+    many = [each for each in _seasons({**THREE, "level": 0.97, "waits": True}, 4) if len(each) > 1]
+    assert any({lesson["waited"] for lesson in each} - {8} for each in many)
+    alone = [lesson["waited"] for each in _seasons({**REAL, "waits": True}, 0) for lesson in each]
+    assert alone and set(alone) == {8}
+
+
+def test_the_values_are_the_registered_ones():
+    """The cells one by one, by a fingerprint: a changed value must be a decision, with the pre-registration changed too."""
+    def print_of(cells):
+        return hashlib.sha256("\n".join(sorted(run_a.cell_key("", cell) for cell in cells)).encode()).hexdigest()[:12]
+    prints = {option: (print_of(run.false_cells(option)), print_of(run.real_cells(option)),
+                       print_of([cell for name in run.SENSITIVITY for cell in run.sensitivity_cells(option, name)])) for option in run.OPTIONS}
+    assert prints == PRINTS and print_of(run.switch_cells()) == SWITCH_PRINT
+    assert repeat_lesson.SIZES == {"false": 5_000, "real": 2_000, "sensitivity": 2_000, "switches": 1_000, "tiny": 2}
+    assert (repeat_lesson.CHUNK, run.MOST_DRAWS, run.LIMIT, run.DELAYS) == (100, 300, 0.05, (3, 8))
+    assert (season.AWAY_SHARE, season.AWAY, season.COACH, season.COLLEAGUE) == (
+        0.1, {"goes_fast": (12, 6), "goes_slow": (30, 10)}, {"coach_80": 0.8, "coach_60": 0.6}, (0.2, 0.8))
+    assert {job[3] for job in repeat_lesson.jobs("sensitivity", 1, 8, None, False, "snapshot_kept")} == {("snapshot",)}
+    assert {job[3] for job in repeat_lesson.jobs("sensitivity", 1, 8, None, False, "trend_10")} == {()}
+
+
+def test_chunks_differ_and_options_share_their_athletes(monkeypatch):
+    seen = []
+    monkeypatch.setattr(season, "athlete", lambda rng, *_: seen.append(rng.random()) or [])
+    for option, chunk in ((0, 0), (0, 1), (3, 0)):
+        run.run_chunk((0, run.BASE, option, 8, (), (1, "seeds"), chunk, 5, "athletes"))
+    assert seen[:5] == seen[10:] and len(set(seen[:10])) == 10
+
+
+def test_the_one_fault_rule_is_taken_off_a_whole_season_where_a_pass_changes_the_next_lesson(monkeypatch):
+    asked = []
+    monkeypatch.setattr(season, "athlete", lambda rng, cell, option, delay, off: asked.append((option, off)) or [])
+    for option in run.OPTIONS:
+        run.run_chunk((0, run.BASE, option, 8, (), (1, "off"), 0, 1, "athletes"))
+    assert [option for option, off in asked if off] == [1, 2]
+
+
+def test_a_gain_lasts_as_long_as_it_says_and_faults_can_leave_together(monkeypatch):
+    cell = {**REAL, "lasts": run.EIGHT_WEEKS, "step": 1.0}
+    gain = [(10 + cell["lasts"], 0, 0, None)]
+    assert season._shifts(gain, 65, cell, 1) != season.NONE[1] and season._shifts(gain, 66, cell, 1)[0] == season.NONE[1][0]
+    made = []
+    monkeypatch.setattr(season, "away", lambda *_, real=season.away: made.append(1) or real(*_))
+    for together, expected in ((True, 1), (False, 3)):  # one coming and going for all three, or one each
+        made.clear()
+        season.athlete(random.Random(5), {**THREE, "story": "goes_fast", "together": together}, 4, 8)
+        assert len(made) == expected
+
+
+def test_the_coaches_are_those_of_the_series_compared():
+    before = [(day * DAY, "a", [(True, 0)]) for day in range(9)] + [(9 * DAY, "b", [(True, 1)])]
+    after = [(day * DAY, coach, [(False, 0), (False, 1)]) for day, coach in ((20, "a"), (22, "b"))]
+    args = (before, after, 10 * DAY, 10 * DAY, 30 * DAY, 0)
+    assert "SERIES_OBSERVERS_DIFFER" in rules.engine_blockers(*args, only=0)
+    assert "SERIES_OBSERVERS_DIFFER" not in rules.engine_blockers(*args)
+
+
+def test_the_best_baseline_session_and_the_fresh_window():
+    for option in (1, 2):
+        for each in _seasons({**REAL, "lasts": run.EIGHT_WEEKS}, option):
+            for lesson in each:
+                assert lesson["best"] == min(rules.rates(lesson["before"]))
+    fresh = [each for each in _seasons({**REAL, "lasts": run.EIGHT_WEEKS}, 2) if len(each) > 1]
+    assert fresh
+    few = [each for each in _seasons({**REAL, "lasts": run.EIGHT_WEEKS, "chances": 2, "trained": 0.9}, 2, seeds=range(400)) if len(each) > 1]
+    assert few and all(len({setting for *_, s in lesson["before"] for fault, setting in s if fault}) == 3 for each in few for lesson in each)
+    for each in fresh:
+        first, later = each[0], each[1]
+        if first["eligible"]:  # taken back: the window opens on the session of the third fault in a row
+            assert later["before"][0][0] >= first["after"][-1][0] + 1 and all(fault for fault, _ in later["before"][0][2][-1:])
+
+
+def test_any_process_count_gives_the_same_records():
+    jobs = [({**REAL, "lasts": run.EIGHT_WEEKS}, 1, 8, (), 7, "athletes"), ({**REAL, "behaviours": 3, "link": 0.5}, 4, 8, (), 5, "athletes"),
+            ({**run.BASE, "chances": 10, "trend": 0.05}, 0, 8, (), 5, "taught")]
+    one = run.run_tasks(jobs, (repeat_lesson.SEEDS["tiny"], "test"), 3, 1)
+    assert one == run.run_tasks(jobs, (repeat_lesson.SEEDS["tiny"], "test"), 3, 2)
+    assert [r["tally"]["as_built"]["athletes"] for r in one[:2]] == [7, 5]
+    for rule in run.FAULT_RULES:  # drawn until five had a lesson: some never reach the tier
+        assert one[2]["tally"][rule]["taught"] == 5 < one[2]["tally"][rule]["athletes"]
+
+
+def test_the_commands_from_end_to_end(tmp_path, monkeypatch):
+    def do(*words):
+        repeat_lesson.main(["--tiny", "--out", str(tmp_path), *words])
+    monkeypatch.setitem(repeat_lesson.SIZES, "tiny", 1)
+    monkeypatch.setattr(run, "false_cells", lambda option, real=run.false_cells: real(option)[::31])
+    monkeypatch.setattr(run, "real_cells", lambda option, real=run.real_cells: real(option)[::31])
+    monkeypatch.setattr(run, "SWITCHED_OFF", run.SWITCHED_OFF[::12])
+    do("switches")
+    with pytest.raises(SystemExit, match="part"):
+        do("explore", "--option", "0", "--delay", "8", "--part", "3")
+    for option in run.OPTIONS:
+        for delay in run.DELAYS:
+            for part in range(1, repeat_lesson.PARTS[option] + 1):
+                do("explore", "--option", str(option), "--delay", str(delay), "--part", str(part))
+    with pytest.raises(SystemExit, match="once"):
+        do("explore", "--option", "0", "--delay", "3", "--part", "1")
+    monkeypatch.setattr(run, "judge", lambda records: {"as_built": {"result": "holds", "mean_reach": {"likely_worked": 0}}, "cells": len(records)})
+    do("select")
+    picks = json.loads((tmp_path / "selection.json").read_text(encoding="utf-8"))["picks"]
+    assert set(picks) == {str(option) for option in run.OPTIONS} and all(picks.values())
+    with pytest.raises(SystemExit, match="closed"):
+        do("explore", "--option", "0", "--delay", "3", "--part", "1")
+    with pytest.raises(SystemExit, match="missing"):
+        do("judge", "--option", "1")
+    for option in ("1", "4"):
+        for part in range(1, repeat_lesson.PARTS[int(option)] + 1):
+            do("confirm", "--option", option, "--part", str(part))
+        do("judge", "--option", option)
+    with pytest.raises(SystemExit, match="judged once"):
+        do("judge", "--option", "1")
+    monkeypatch.setattr(run, "sensitivity_cells", lambda option, name, real=run.sensitivity_cells: real(option, name)[::15])
+    do("sensitivity", "--option", "4")
+    assert len(list(tmp_path.glob("sensitivity_option4_*.json"))) == 8 and not list(tmp_path.glob("*.unfinished"))
+    do("benchmark", "--processes", "1")
+    selection = tmp_path / "selection.json"
+    text = selection.read_text(encoding="utf-8")
+    selection.write_text(text.replace('"4": "3"', '"4": "8"'), encoding="utf-8")
+    with pytest.raises(SystemExit, match="not what the exploration"):
+        do("confirm", "--option", "4", "--part", "1")
+    selection.write_text(text, encoding="utf-8")
+    (tmp_path / "confirmation_option1.json").rename(tmp_path / "kept.json")
+    file = tmp_path / "holdout_option1_delay3_part1.json"
+    text = file.read_text(encoding="utf-8")
+    file.write_text(text.replace('"code":null', '"code":["other"]'), encoding="utf-8")
+    with pytest.raises(SystemExit, match="of this code"):
+        do("judge", "--option", "1")
+    file.write_text(text, encoding="utf-8")
+    (tmp_path / "kept.json").rename(tmp_path / "confirmation_option1.json")
+    assert json.loads((tmp_path / "confirmation_option1.json").read_text(encoding="utf-8"))["result"] == "confirmed"
+    (tmp_path / "confirmation_option1.json").unlink()
+    file = tmp_path / f"holdout_option1_delay{picks['1']}_part3.json"
+    doc = json.loads(file.read_text(encoding="utf-8"))
+    doc["results"].pop()
+    file.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="in full"):
+        do("judge", "--option", "1")
+
+
+def test_a_real_run_refuses_uncommitted_code_and_never_mixes_with_a_try(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="its own --out"):
+        repeat_lesson.main(["--tiny", "select"])
+    with pytest.raises(SystemExit, match="its own --out"):
+        repeat_lesson.main(["--out", str(tmp_path), "select"])
+    monkeypatch.setattr(repeat_lesson.item8a, "_git", lambda *words: "changed")
+    with pytest.raises(SystemExit, match="uncommitted"):
+        repeat_lesson.main(["select"])
