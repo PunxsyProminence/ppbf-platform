@@ -38,8 +38,8 @@ afterEach(() => {
 });
 
 it('shows everybody the new look where Jason turned it on, and the old one everywhere else', () => {
-  // What everybody sees is Jason's to say, room by room. He said it for these two on 2026-12-27.
-  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills']);
+  // What everybody sees is Jason's to say, room by room. He said it for the first two on 2026-12-27, and on 2026-12-28 that a finished room goes live right away.
+  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills', 'athleteCorner']);
   expect(load('/coach/drills')).toBe('new');
 });
 
