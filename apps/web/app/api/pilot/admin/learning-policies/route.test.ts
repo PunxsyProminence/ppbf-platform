@@ -4,6 +4,9 @@ import { GET, POST } from './route';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { APPROVED_ATHLETE_LESSON_V1 } from '@/src/server/pilot/learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '@/src/server/pilot/lessonPolicyApprovedV2';
+import { query, withTransaction } from '@/src/server/pilot/db';
 import { listLearningPolicies, ratifyLearningPolicy } from '@/src/server/pilot/learningPolicies';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -25,6 +28,8 @@ jest.mock('@/src/server/pilot/learningPolicies', () => {
   const actual = jest.requireActual('@/src/server/pilot/learningPolicies');
   return { ...actual, listLearningPolicies: jest.fn().mockResolvedValue([]), ratifyLearningPolicy: jest.fn() };
 });
+
+jest.mock('@/src/server/pilot/db', () => ({ query: jest.fn(), withTransaction: jest.fn() }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockList = listLearningPolicies as jest.Mock;
@@ -155,5 +160,38 @@ describe('the gap-outcome verdict kind', () => {
     mockRequirePrincipal.mockResolvedValue(principal({ signInMethod: 'magic_link' } as unknown as Partial<PilotPrincipal>));
     expect((await POST(postRequest(GAP_BODY))).status).toBe(403);
     expect(mockRatify).not.toHaveBeenCalled();
+  });
+});
+
+// The real save behind the real route, over a mocked database (#3013 comment 8129310674).
+describe('the lesson bar kind, through the real save', () => {
+  const send = (parameters: unknown, citations: unknown = APPROVED_LESSON_POLICY_V2_CITATIONS) =>
+    POST(postRequest({ kind: 'athlete_lesson', parameters, citations }));
+
+  beforeEach(() => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockRatify.mockImplementation(jest.requireActual('@/src/server/pilot/learningPolicies').ratifyLearningPolicy);
+  });
+  afterEach(() => { mockRatify.mockReset(); });
+
+  test('a refused body is a 400 and opens no transaction', async () => {
+    const { bar, engineFields } = APPROVED_LESSON_POLICY_V2;
+    for (const response of [
+      await send(APPROVED_ATHLETE_LESSON_V1),
+      await send({ bar }),
+      await send({ bar, engineFields: { ...engineFields, minimumNonoverlap: 0.95 } }),
+      await send({ bar, engineFields, version: 2 }),
+      await send(APPROVED_LESSON_POLICY_V2, []),
+      await send(null),
+    ]) expect(response.status).toBe(400);
+    expect(mockRatify).toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  test('the approved set and its sources open one', async () => {
+    (withTransaction as jest.Mock).mockResolvedValue({ policy_id: 'pol-lesson', version: 1 });
+    expect((await send(APPROVED_LESSON_POLICY_V2)).status).toBe(201);
+    expect(withTransaction).toHaveBeenCalledTimes(1);
   });
 });

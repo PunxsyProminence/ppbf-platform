@@ -488,6 +488,13 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: ['wallDisplay.ts#resolveDisplayVisibility'],
     note: 'Reaches the public tier ONLY through a dated, guardian-signed consent row; defaults to initials.',
   },
+  'athletes.name_for_families': {
+    tier: 'organization',
+    enforcedBy: ['nameForFamilies.ts#confirmedNamesForFamilies', 'achievements.ts#toFamilyMentorship'],
+    note:
+      'The name staff confirmed for other families (Jason 2026-12-26). The one part of a paired child\'s '
+      + 'record a family of the same gym is sent, on the mentorship read; null until confirmed.',
+  },
   'athletes.dob': {
     tier: 'athlete_record',
     enforcedBy: ['access.ts#assertActorCanAccessAthlete', 'entities.ts#getAthletesForCoach'],
@@ -1009,6 +1016,29 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'only their own taps and the chance the count stands at; the reports route and the tier engine leave out an open window\'s taps '
       + '(PATTERN-1e). The window routes are staff only and check the athlete. The public-surface denylist entry '
       + 'pilot.behaviour_observations covers it (the wall tests match it as a substring). The purge de-identifies it with the reports.',
+  },
+  'behaviour_observations_drafts.athlete_id': {
+    tier: 'organization',
+    enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+    note:
+      'Which athlete a pose draft is about, with the video, the model run and the behaviour name '
+      + '(ALGO-POSE-SLICE-2, SHADOW_POSE_LINK_DESIGN.md 5.3). Staff only: no athlete or parent sees a draft '
+      + '(its section 9, Q6). It is read by behaviourObservations.ts recordDraftTap '
+      + 'and openDraftEpisodes and by the evidence mark in knowledgeLadderWriter.ts; behaviourDrafts.ts '
+      + 'makeBehaviourDraft, withdrawBehaviourDraft, tapBehaviourDraft, closeBehaviourDraft, listBehaviourDrafts and '
+      + 'readBehaviourDraft write or read it (the last four close one that must stop), and retireBehaviourKey reads whether one is open. '
+      + 'The slices that add a reader or a writer name it here. The denylist entry '
+      + 'pilot.behaviour_observations covers it by name, as a substring. The '
+      + 'purge gives it the token of the person\'s reports and clears the video id and the clip and run file hashes.',
+  },
+  'behaviour_observations_draft_chances.reading': {
+    tier: 'organization',
+    enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+    note:
+      'The pose model\'s reading of one chance in a draft: shown, not shown or cannot tell. Staff only, as the '
+      + 'draft it belongs to, and never counted as a coach\'s report. No coach may be shown it while the draft is '
+      + 'open, nor ever on one that stopped (design 5.4, 5.5): readBehaviourDraft, its one reader, asks for it only once the draft is closed. '
+      + 'It names no athlete.',
   },
   'session_run_athletes.athlete_id': {
     tier: 'organization',

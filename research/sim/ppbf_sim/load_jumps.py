@@ -1,7 +1,7 @@
 """Python twin of the weekly load-jump read (Rule 6's input).
 
 Source of truth: apps/web/src/server/pilot/weeklySessionLoad.ts
-(``classifyLoadWeek``, ``readLoadWeekCoverage``, ``readLoadJumps``) and the CORE-13
+(``classifyLoadWeek``, ``readLoadWeekCoverage``, ``readLoadJumps``, ``readLoadWaiting``) and the CORE-13
 ratio it calls (formulas/primitives.ts ``acuteChronicWorkloadRatio``). The loads
 this read hands CORE-13 always pass its scope checks (one organization, athlete
 and context, a valid timestamp, a moderate manual source), so only the ratio's
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 
-from .js_compat import js_number
+from .js_compat import js_number, number_text
 
 LOAD_JUMP_PRIOR_WEEKS = 4
 LOAD_JUMP_MIN_PRIOR_WEEKS = 3
@@ -106,3 +106,25 @@ def read_load_jumps(rows, coverage) -> list:
             "back_from_rest": status[1]["status"] == "rest_marked",
         })
     return readings
+
+
+def read_load_waiting(rows, coverage) -> list:
+    """Athletes whose partly rated weeks are what stops ``read_load_jumps`` from reading them."""
+    waiting = []
+    for athlete_id in dict.fromkeys(r["athlete_id"] for r in rows if 0 <= r["week_index"] <= LOAD_JUMP_PRIOR_WEEKS):
+        this_week, *usual_weeks = read_load_week_coverage(coverage, athlete_id)
+        partly = [week for week in usual_weeks if week["status"] == "partly_logged"]
+        if this_week["status"] not in ("logged", "partly_logged") or (this_week["status"] == "logged" and not partly):
+            continue
+        if sum(1 for week in usual_weeks if week["status"] != "not_logged") < LOAD_JUMP_MIN_PRIOR_WEEKS:
+            continue
+        missing = []
+        if this_week["status"] == "partly_logged":
+            missing.append(f"Ratings for this week: {number_text(this_week['rated'])} of {number_text(this_week['attended'])} "
+                           "attended sessions have a rating and minutes.")
+        if partly:
+            rated, attended = (number_text(sum(week[field] for week in partly)) for field in ("rated", "attended"))
+            missing.append(f"Ratings for the usual week: {len(partly)} of the {LOAD_JUMP_PRIOR_WEEKS} weeks before "
+                           f"{'is' if len(partly) == 1 else 'are'} partly rated ({rated} of {attended} sessions rated).")
+        waiting.append({"athlete_id": athlete_id, "missing": missing})
+    return waiting

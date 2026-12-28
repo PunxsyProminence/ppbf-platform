@@ -171,8 +171,10 @@ const TABLE_FILES = [
 // patternStanding.ts reads the reports for the tier engine; it files nothing and opens no window. knowledgeLadderWriter.ts
 // (SHADOW item 14) reads them the same way to save the standing in the knowledge ladder, through the staff-only
 // knowledge-ladder route; it too files no report and opens no window. The writer trusts its caller for the role and the
-// athlete, so a module importing it alone is held to this list too (#2987 review F9).
-const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
+// athlete, so a module importing it alone is held to this list too (#2987 review F9). behaviourDrafts.ts (ALGO-POSE-SLICE-3B)
+// makes and withdraws pose drafts; it asks reportPlaceFor for a day, never a run, so it reads no presence. knowledgeLadderSweep.ts is the nightly
+// job's caller of that writer (SIA-02): it answers counts only, and no route or other module may import it.
+const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows|Drafts)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-double-read/route.ts',
   'app/api/pilot/coach/behaviour-keys/route.ts',
@@ -183,7 +185,9 @@ const WRITER_ROUTES = [
   'app/api/pilot/coach/knowledge-ladder/route.ts',
 ];
 const WRITER_MODULES = [
+  'src/server/pilot/behaviourDrafts.ts',
   'src/server/pilot/behaviourSampleWindows.ts',
+  'src/server/pilot/knowledgeLadderSweep.ts',
   'src/server/pilot/knowledgeLadderWriter.ts',
   'src/server/pilot/patternStanding.ts',
 ];
@@ -460,7 +464,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     }
   });
 
-  it('the behaviour writer and the window module are imported only by the staff behaviour routes and two server modules', () => {
+  it('the behaviour writer and the window module are imported only by the staff behaviour routes and the server modules listed', () => {
     const all = ALL_SOURCE.map(relative);
     for (const file of [...WRITER_ROUTES, ...WRITER_MODULES]) expect(all).toContain(file);
     expect(ALL_SOURCE.filter((file) => WRITER_IMPORT.test(source(file))).map(relative).sort())
@@ -474,9 +478,10 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       'const writer = await import("./knowledgeLadderWriter");',
     ]) expect(WRITER_IMPORT.test(line)).toBe(true);
     expect(WRITER_IMPORT.test("import { x } from './knowledgeLadderWriterNotes';")).toBe(false);
-    // The one module that imports it today is the staff route.
+    // Two modules import it: the staff route, and the nightly job, which nothing under app, components or src imports.
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
-      .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts']);
+      .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/knowledgeLadderSweep.ts']);
+    expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderSweep(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
   });
 
   it.each(WRITER_ROUTES)('%s admits only coach, organization admin and the legacy admin name, on every handler', (route) => {

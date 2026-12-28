@@ -14,8 +14,8 @@ import BehaviourSampleWindow from './BehaviourSampleWindow';
 
 const KEYS = '/api/pilot/coach/behaviour-keys';
 const WINDOWS = '/api/pilot/coach/behaviour-windows';
-const OLD = { behaviour_key: 'k_drop', label: 'Drops the lead hand after the jab', status: 'active' };
-const NEW = { behaviour_key: 'k_new', label: 'Steps out after the cross', status: 'active' };
+const OLD = { behaviour_key: 'k_drop', label: 'Drops the lead hand after the jab', status: 'active', improvement_direction: null };
+const NEW = { behaviour_key: 'k_new', label: 'Steps out after the cross', status: 'active', improvement_direction: 'decrease' };
 const ROW = {
   window_id: 'win-1', athlete_id: 'ath-1', behaviour_key: 'k_new', context_kind: 'context', context_id: 'session',
   task_constraint: 'controlled', chances: 10, closed_at: null,
@@ -28,6 +28,12 @@ let calls: Call[];
 
 interface Server { names?: unknown[]; skillCodes?: unknown; list?: () => Response | Promise<Response>; save?: () => Response | Promise<Response> }
 
+/** The row the writer answers an add with: what was sent, under its key. */
+const savedAs = (body: Record<string, unknown> | null, behaviour_key = NEW.behaviour_key) => ({
+  behaviour_key, label: String(body?.label).trim(), status: 'active', skill_id: body?.skillId, improvement_direction: body?.improvementDirection,
+});
+const SENT = { label: NEW.label, skillId: 'SK-JAB-01', improvementDirection: 'decrease' };
+
 /** The routes as the screen sees them: the saved name is on the list from the next read. */
 function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list, save }: Server = {}) {
   calls = [];
@@ -36,7 +42,7 @@ function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list
     const call: Call = { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null, credentials: init?.credentials };
     calls.push(call);
     if (call.url === KEYS && call.method === 'POST') {
-      const answer = await (save ? save() : respond({ ok: true, key: NEW }, 201));
+      const answer = await (save ? save() : respond({ ok: true, key: savedAs(call.body) }, 201));
       saved = answer.ok;
       return answer;
     }
@@ -61,11 +67,12 @@ async function showList() {
   await press(/Watch a behaviour/);
 }
 
-async function fill(label: string, skill: string) {
+async function fill(label: string, skill: string, better = 'decrease') {
   await press('Add a behaviour name');
   await act(async () => {
     fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: label } });
     fireEvent.change(screen.getByLabelText('Skill'), { target: { value: skill } });
+    fireEvent.change(screen.getByLabelText('Better when it shows (the new name)'), { target: { value: better } });
   });
 }
 
@@ -77,12 +84,13 @@ test('with no active name yet, a coach adds one and can open a window and tap it
   await showList();
   expect(screen.getByText(/no active behaviour name yet/)).toBeInTheDocument();
   expect(screen.queryByLabelText('New behaviour name')).toBeNull();
-  await fill('Steps out after the cross', 'SK-STANCE-01');
+  await fill('Steps out after the cross', 'SK-STANCE-01', 'increase');
   await press('Save the name');
-  expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01' }]);
+  expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01', improvementDirection: 'increase' }]);
   expect(posts()[0].credentials).toBe('include');
   expect(screen.getByText('Saved: Steps out after the cross')).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('');
+  expect(screen.getByLabelText('Better when it shows (the new name)')).toHaveValue('');
   expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
   await press('Open the window');
   expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
@@ -106,32 +114,49 @@ test.each([
   await showList();
   await fill(NEW.label, 'SK-JAB-01');
   await press('Save the name');
-  expect(behaviourNames()).toEqual([OLD.label, NEW.label]);
+  expect(behaviourNames()).toEqual([OLD.label, `${NEW.label} (SK-JAB-01)`]);
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_new');
 });
 
 test('a name the server gives back because it was already there is not listed twice', async () => {
-  serve({ save: () => respond({ ok: true, key: OLD }, 201), list: () => respond({}, 500) });
+  serve({ save: () => respond({ ok: true, key: savedAs({ ...SENT, label: OLD.label }, OLD.behaviour_key) }, 201), list: () => respond({}, 500) });
   await showList();
   await fill(OLD.label, 'SK-JAB-01');
   await press('Save the name');
-  expect(behaviourNames()).toEqual([OLD.label]);
+  expect(behaviourNames()).toEqual([`${OLD.label} (SK-JAB-01)`]);
 });
 
-test('no skill is picked for the coach; the server\'s refusal is shown as it says it and the words are kept', async () => {
+test('no skill and no better way is picked for the coach; the server\'s refusal is shown as it says it and the words are kept', async () => {
   const reason = 'A behaviour name sits under one skill code from the skill graph, such as SK-JAB-01.';
   serve({ save: () => respond({ ok: false, error: reason }, 400) });
   await showList();
   await press('Add a behaviour name');
   expect(screen.getByLabelText('Skill')).toHaveValue('');
+  expect(screen.getByLabelText('Better when it shows (the new name)')).toHaveValue('');
   await act(async () => {
     fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: 'Drops it' } });
   });
   await press('Save the name');
-  expect(posts()[0].body).toEqual({ label: 'Drops it', skillId: '' });
+  expect(posts()[0].body).toEqual({ label: 'Drops it', skillId: '', improvementDirection: '' });
   expect(screen.getByText(`Not added: ${reason}`)).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('Drops it');
   expect(behaviourNames()).toEqual([OLD.label]);
+});
+
+test('a name another coach added the other way round is refused, put on the list, and what was typed is kept', async () => {
+  const words = 'That name is already on the list as better when it shows less often. Pick it in the list to change that.';
+  let names: unknown[] = [OLD];
+  serve({ save: () => { names = [OLD, NEW]; return respond({ ok: false, error: words }, 409); } });
+  const answered = global.fetch;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input) === KEYS && !init?.method
+    ? Promise.resolve(respond({ ok: true, keys: names, skillCodes: ['SK-JAB-01'] })) : answered(input, init))) as unknown as typeof fetch;
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01', 'increase');
+  await press('Save the name');
+  expect(screen.getByText(`Not added: ${words}`)).toBeInTheDocument();
+  expect(behaviourNames()).toEqual([OLD.label, NEW.label]);
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue(NEW.label);
 });
 
 test.each([
@@ -148,6 +173,130 @@ test.each([
   expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
 });
 
+test.each([
+  ['about another name', { label: 'Another name' }],
+  ['about the name under another skill', { skill_id: 'SK-STANCE-01' }],
+  ['with the other direction', { improvement_direction: 'increase' }],
+  ['with no direction', { improvement_direction: null }],
+  ['with no words', { label: undefined }],
+  ['with a number for its words', { label: 7 }],
+  // JSON cannot carry this one. It is the one non-string with a trim() of its own, so only the type check refuses it.
+  ['with a wrapped string for its words', { label: Object(NEW.label) as string }],
+  ['with no status', { status: undefined }],
+  ['about a retired name', { status: 'retired' }],
+  ['with no key', { behaviour_key: undefined }],
+  ['with no skill', { skill_id: undefined }],
+])('a success %s is not taken as the save', async (_how, wrong) => {
+  serve({ save: () => respond({ ok: true, key: { ...savedAs(SENT), ...wrong } }, 201) });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText('It is not known whether the name was added. Saving it again will not add it twice.')).toBeInTheDocument();
+  expect(screen.queryByText(/^Saved/)).toBeNull();
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(behaviourNames()).toEqual([OLD.label]);
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue(NEW.label);
+  expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
+});
+
+test.each([[''], ['   ']])('a blank name (%j) answered by a row with a blank name is not taken as the save', async (blank) => {
+  serve({ save: () => respond({ ok: true, key: { ...savedAs(SENT), label: blank } }, 201) });
+  await showList();
+  await fill(blank, 'SK-JAB-01');
+  await press('Save the name');
+  expect(posts()).toHaveLength(1);
+  expect(screen.getByText('It is not known whether the name was added. Saving it again will not add it twice.')).toBeInTheDocument();
+  expect(screen.queryByText(/^Saved/)).toBeNull();
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(behaviourNames()).toEqual([OLD.label]);
+});
+
+test('the same words in another case, as the writer matches them, are the save', async () => {
+  serve({ save: () => respond({ ok: true, key: { ...savedAs(SENT), label: ` ${NEW.label} ` } }, 201) });
+  await showList();
+  await fill(`  ${NEW.label.toUpperCase()}`, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText(`Saved: ${NEW.label}`)).toBeInTheDocument();
+});
+
+test('an add whose answer is lost may have said something about a name already here, so what is stored is unconfirmed', async () => {
+  serve({ save: () => Promise.reject(new Error('offline')) });
+  await showList();
+  await fill(OLD.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
+  await press('Read it again');
+  expect(screen.getByText(new RegExp(`^${OLD.label}: nobody has said yet`))).toBeInTheDocument();
+  // The list now says whether the name was added.
+  expect(screen.queryByText(/It is not known whether the name was added/)).toBeNull();
+});
+
+test.each([[401], [403], [409]])('an add refused with %i after the panel was hidden and opened again makes that list be read again', async (status) => {
+  let answer: (response: Response) => void = () => {};
+  serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads > 2) return new Promise<Response>(() => {});
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await fill(OLD.label, 'SK-JAB-01');
+  await press('Save the name');
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  expect(screen.getByText(new RegExp(`^${OLD.label}: nobody has said yet`))).toBeInTheDocument();
+  await act(async () => answer(respond({ ok: false, error: 'No.' }, status)));
+  expect(reads).toBe(3);
+  expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
+});
+
+test('a picked name that comes back retired is no longer the one picked', async () => {
+  serve({ names: [OLD, { ...NEW, behaviour_key: 'k_two', label: 'Leans in' }], save: () => Promise.reject(new Error('offline')) });
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== KEYS || init?.method) return answered(input, init);
+    reads += 1;
+    return reads === 1 ? answered(input, init)
+      : Promise.resolve(respond({ ok: true, keys: [{ ...OLD, status: 'retired' }, { ...NEW, behaviour_key: 'k_two', label: 'Leans in' }], skillCodes: [] }));
+  }) as unknown as typeof fetch;
+  await showList();
+  await fill('Another', 'SK-JAB-01');
+  await press('Save the name');
+  await press('Read it again');
+  expect(screen.getByText('Leans in: better when it shows less often.')).toBeInTheDocument();
+  await press('Open the window');
+  expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_two' });
+});
+
+test('an add refused over an empty list that then cannot be read offers to read it again', async () => {
+  let reads = 0;
+  serve({ names: [], save: () => respond({ ok: false, error: 'Already there.' }, 409) });
+  const answered = global.fetch;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== KEYS || init?.method) return answered(input, init);
+    reads += 1;
+    if (reads === 1) return answered(input, init);
+    return Promise.resolve(reads === 2 ? respond({}, 500) : respond({ ok: true, keys: [NEW], skillCodes: ['SK-JAB-01'] }));
+  }) as unknown as typeof fetch;
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01', 'increase');
+  await press('Save the name');
+  expect(screen.getByText('Not added: Already there.')).toBeInTheDocument();
+  expect(screen.getByText('The list of behaviour names may be out of date.')).toBeInTheDocument();
+  expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
+  await press('Read it again');
+  expect(behaviourNames()).toEqual([NEW.label]);
+  // The name the picker shows is the one a window is opened on.
+  await press('Open the window');
+  expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
+  expect(screen.queryByText('The list of behaviour names may be out of date.')).toBeNull();
+});
+
 test('while the save is out: no second save, no window opened on the old list, nothing typed or picked to lose', async () => {
   let answer: (response: Response) => void = () => {};
   serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
@@ -160,7 +309,8 @@ test('while the save is out: no second save, no window opened on the old list, n
   expect(screen.getByLabelText('Behaviour')).toBeDisabled();
   expect(screen.getByLabelText('New behaviour name')).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Skill')).toBeDisabled();
-  await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  expect(screen.getByLabelText('Better when it shows (the new name)')).toBeDisabled();
+  await act(async () => answer(respond({ ok: true, key: savedAs(SENT) }, 201)));
   expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
   expect(screen.getByLabelText('Behaviour')).toBeEnabled();
   expect(screen.getByText(`Saved: ${NEW.label}`)).toBeInTheDocument();
@@ -174,7 +324,7 @@ test('an answer for a panel since hidden and opened again changes nothing on it'
   await press('Save the name');
   await press(/^Hide/);
   await press(/Watch a behaviour/);
-  await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  await act(async () => answer(respond({ ok: true, key: savedAs(SENT) }, 201)));
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
   expect(screen.queryByText(/^Saved:/)).toBeNull();
   // The panel is not left busy by the dropped answer.

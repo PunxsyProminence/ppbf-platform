@@ -28,6 +28,7 @@ def adds_up(tally: dict) -> bool:
     - what a stricter variant flags, a looser one flags (``narrower``), and each athlete whom only the looser one finds
       has a day of their own;
     - "either" flags, and can read, what one item or the other does; what both do shrinks as a variant gets stricter.
+      An athlete whom both find within 7 days, both find within 14, and at all.
 
     A wrong tally can still pass, for one when two cells have their counts swapped: only a second run shows that.
     """
@@ -56,7 +57,7 @@ def adds_up(tally: dict) -> bool:
             shared[variant] = [f[energy] + f[soreness] - f[v] for f in (soon, late, ever, days)]
             if gained[v] > gained[energy] + gained[soreness] or readable[v] > readable[energy] + readable[soreness]:
                 return False
-    return all(min(both) >= 0 and all(a <= b for looser in shared if narrower(variant, looser)
+    return all(0 <= both[0] <= both[1] <= both[2] and both[3] >= 0 and all(a <= b for looser in shared if narrower(variant, looser)
                                       for a, b in zip(both, shared[looser])) for variant, both in shared.items())
 
 

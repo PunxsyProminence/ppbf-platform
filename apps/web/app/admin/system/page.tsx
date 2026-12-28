@@ -94,6 +94,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'evidence-corpus.yml', name: 'evidence-corpus', purpose: "Checks the SHADOW evidence corpus against its published tier spec.", runsOn: ['pull request', 'push', 'manual'] },
   { file: 'go-back-check.yml', name: 'go-back-check', purpose: 'Checks staging against an older released commit\'s database catalog before a go-back (read-only, staging only).', runsOn: ['manual'] },
   { file: 'import-shadow-research.yml', name: 'import-shadow-research', purpose: 'Imports the SHADOW research corpus.', runsOn: ['manual'] },
+  { file: 'knowledge-ladder-save.yml', name: 'knowledge-ladder-save', purpose: "Nightly: saves each athlete's SHADOW pattern standing where it changed, once its switch is on.", runsOn: ['schedule', 'manual'] },
   { file: 'load-licensed-excerpts.yml', name: 'load-licensed-excerpts', purpose: 'Loads licensed research excerpts into the SHADOW Library.', runsOn: ['manual'] },
   { file: 'merged-main-e2e.yml', name: 'merged-main-e2e', purpose: 'Runs the Playwright suites against merged main.', runsOn: ['manual', 'schedule'] },
   { file: 'migration-declaration.yml', name: 'migration-declaration', purpose: "Grades a pull request body's declarations.", runsOn: ['pull request'] },

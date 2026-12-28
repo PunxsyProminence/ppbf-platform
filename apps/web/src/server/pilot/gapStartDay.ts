@@ -1,4 +1,4 @@
-// SHADOW U5 build step 3, part b: writing and reading a gap's coach-recorded start day, the first day
+// SHADOW U5 build step 3, part b: writing a gap's coach-recorded start day, the first day
 // the athlete did the work. Design: docs/current/SHADOW_U5_DID_IT_WORK_DESIGN.md 7.3; "Settlement"
 // there gives the order of every step below. Storage: pilot_slice_postgres_progression_gap_start_day_migration.sql.
 //
@@ -11,7 +11,7 @@ import { formatGymDay, gymDayIso } from '../../lib/gymTime';
 import type { ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import { databaseNow } from './databaseClock';
-import { query, queryOne, withTransaction } from './db';
+import { queryOne, withTransaction } from './db';
 import { NotFoundError, ServiceUnavailableError, ValidationError } from './errors';
 import { ruleFromDetectedFrom } from './progressionSuggestions';
 
@@ -47,7 +47,7 @@ export function isCalendarDay(day: unknown): day is string {
 
 /**
  * The evaluation day of a gap that can take a start day, or null: a Rule 7 gap raised on energy, with
- * the day the server stamped at confirm (gaps/route.ts drops a sent one). Read by the write and by the screen's read.
+ * the day the server stamped at confirm (gaps/route.ts drops a sent one). Read by the write and by the results read.
  */
 export function startDayEvaluationDay(gap: {
   detected_from: string | null;
@@ -228,54 +228,4 @@ export async function recordGapStartDay(change: StartDayChange): Promise<StartDa
     )).catch(() => undefined);
     throw error;
   }
-}
-
-export interface GapStartDay {
-  gap_id: string;
-  evaluation_day: string;
-  start_day: string | null;
-  start_day_version: number;
-  start_day_changed: boolean;
-  can_record_start_day: true;
-  change_pending: boolean;
-}
-
-/** Closes an athlete's overdue attempts, 100 a pass, skipping any a writer holds. */
-async function expireOverdueAttempts(organizationId: string, athleteId: string): Promise<void> {
-  await settledTransaction((client) => client.query(
-    `update ${ATTEMPTS} set status = 'expired' where attempt_id in (
-       select attempt_id from ${ATTEMPTS}
-        where organization_id = $1 and athlete_id = $2 and status = 'pending' and ${OVERDUE}
-        order by created_at limit 100 for update skip locked)`,
-    [organizationId, athleteId],
-  ));
-}
-
-/**
- * The start day of each of an athlete's gaps that can take one. The day and the pending state come from
- * one statement, after the expiry pass has committed, so a read sees either the open attempt or its result.
- */
-export async function readGapStartDays(organizationId: string, athleteId: string): Promise<GapStartDay[]> {
-  await expireOverdueAttempts(organizationId, athleteId).catch(() => undefined);
-  const rows = await query<{
-    gap_id: string; detected_from: string | null; detection_data: Record<string, unknown> | null;
-    start_day: string | null; start_day_version: number; start_day_changed: boolean; change_pending: boolean;
-  }>(
-    `select g.gap_id, g.detected_from, g.detection_data, g.delivered_on::text as start_day, g.start_day_version, g.start_day_changed,
-            exists (select 1 from ${ATTEMPTS} t where t.organization_id = g.organization_id and t.athlete_id = g.athlete_id
-                       and t.gap_id = g.gap_id and t.status = 'pending') as change_pending
-       from pilot.progression_gaps g
-       join pilot.athletes a on a.organization_id = g.organization_id and a.athlete_id = g.athlete_id and a.deleted_at is null
-      where g.organization_id = $1 and g.athlete_id = $2`,
-    [organizationId, athleteId],
-  );
-  return rows.flatMap(({ detected_from, detection_data, ...row }) => {
-    const evaluationDay = startDayEvaluationDay({ detected_from, detection_data });
-    return evaluationDay === null ? [] : [{
-      ...row,
-      start_day: row.change_pending ? null : row.start_day,
-      evaluation_day: evaluationDay,
-      can_record_start_day: true as const,
-    }];
-  });
 }

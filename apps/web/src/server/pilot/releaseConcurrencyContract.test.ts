@@ -160,6 +160,8 @@ const OUTSIDE_THE_LOCK = [
   'seed-reference-data.yml',
   // A tenth writer (P3 PR 1b): the nightly session auto-close, with a group of its own.
   'session-autoclose.yml',
+  // The nightly knowledge ladder save (SIA-02), with a group of its own; append-only tables.
+  'knowledge-ladder-save.yml',
   // An eleventh (#1482 item 3): the nightly session-token cleanup, with a group of its own.
   'session-token-cleanup.yml',
   // A twelfth (RR-1): the intake research-requirement cleanup, with a group of its own.

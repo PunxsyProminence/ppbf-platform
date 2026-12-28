@@ -41,6 +41,7 @@ export type {
   SourceQuality,
   TaskConstraint,
   TransferEvidenceSummary,
+  // The shared shape; evaluateValidatedAthleteLesson returns AthleteLessonEvaluation (lessons.ts), with more blockers.
   ValidatedAthleteLessonEvaluation,
 } from './types';
 
@@ -94,9 +95,20 @@ export {
   evaluateValidatedAthleteLesson,
   summarizeRetentionEvidence,
   summarizeTransferEvidence,
+  type AthleteLessonEvaluation,
   type AthleteLessonPolicy,
   type EvaluateAthleteLessonInput,
+  type LessonOutcomeReview,
+  type LessonReasonCode,
 } from './lessons';
+
+export {
+  assessLessonCalibration,
+  type AssessLessonCalibrationInput,
+  type HeldLessonAttempt,
+  type LessonCalibration,
+  type LessonReadingVerdict,
+} from './lessonCalibration';
 
 // ── Phase A inference (Stack v1.1 §2.2-§2.5) ────────────────────────────────
 // Closed-form only: no service, no training, no runtime math dependency.

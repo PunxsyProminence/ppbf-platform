@@ -12,9 +12,11 @@ import {
 
 export const runtime = 'nodejs';
 
-// The staff-only results read behind "Readings before and after" (SHADOW U5
-// design sections 2 and 7.1). Its own route on purpose: the other gap routes
-// admit athletes and parents, and nothing here may travel on them.
+// The staff-only read behind the gap card: "Readings before and after" and the
+// start-day control (SHADOW U5 design sections 2 and 7.1). Its own route on
+// purpose: the other gap routes admit athletes and parents, and nothing here may
+// travel on them. It also names the account that read (the caller's own), so the
+// page saves as the account whose read it shows.
 //
 // Coach and organization admin only; the platform owner never opens an athlete
 // record (OD-2026-09-28-005). An athlete of another gym, a deleted one and an id
@@ -46,7 +48,7 @@ async function answer(request: NextRequest): Promise<NextResponse> {
 
     // Null: the athlete was deleted after the check above.
     const items = await readGapOutcomes(principal.organizationId, athleteId);
-    return items === null ? hiddenNotFound() : NextResponse.json({ items });
+    return items === null ? hiddenNotFound() : NextResponse.json({ items, read_by_account_id: principal.accountId });
   } catch (error) {
     return jsonError(error);
   }

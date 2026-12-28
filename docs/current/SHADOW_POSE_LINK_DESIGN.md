@@ -1,6 +1,6 @@
 # From the pose model to SHADOW: the smallest link
 
-Design only, 2026-12-26. Work item ALGO-POSE-LINK-PLAN (issue #3005, comment 8095345470; App Overwatch's GO is comment 8095627978). Nothing here is built. Read at main `e8fe6ba7`.
+Design only, 2026-12-26. Work item ALGO-POSE-LINK-PLAN (issue #3005, comment 8095345470; App Overwatch's GO is comment 8095627978). It was read at main `e8fe6ba7`, before anything here was built; section 6 lists the slices, and the parts corrected since cite their rulings.
 
 **Labels.** OBSERVED: read in the code or a source named here, or seen in a run described here. REPORTED: another session's statement, not checked. INFERRED: reasoned from what was observed. PROPOSAL: this document's suggestion. A row or bullet with a file and line and no label is OBSERVED.
 
@@ -16,7 +16,7 @@ No tier rule changes. What changes around the engine is which reports are held b
 
 **In version 1 the model's reading is a comparison, not a help.** The clip generator says when each punch was, and the coach judges every one. The model starts to save work only when it can find the punches itself (N5) and has passed an accuracy test. What version 1 gives is the safe path, and a true record of how often the model and the coaches agree.
 
-**Version 1 is for synthetic clips only.** It runs only on staging, in the test gym, on an invented athlete, and on clips whose hashes were registered when they were generated (section 5.4). Film of a real person waits on the conditions in section 9, four owner answers among them.
+**Version 1 is for synthetic clips only.** It runs only on staging, in the test gym, on an invented athlete, and on clips whose hashes were registered when they were generated (section 5.4). Film of a real person waits on the conditions in section 9.
 
 ## 2. What the model is
 
@@ -106,7 +106,7 @@ Every option keeps "AI drafts, coaches decide".
 1. A draft is made from a **run file** (section 5) for one Film Study clip, one athlete and one behaviour name.
 2. Whoever makes the draft says what the athlete was doing and the task, once, as in a window. A coach opens it and watches each chance. They tap Shown, Not shown, or skip.
 3. While the draft is open, nobody is shown the model's readings or another coach's taps, and the taps stay out of the reports list and the tiers. A second coach reads the same draft the same way.
-4. A coach closes it. The taps start to count under today's rules. The model's readings appear beside the coach's own. Nothing can be tapped or changed after that.
+4. A coach closes it. The taps start to count under today's rules. The model's readings appear beside the coach's own, unless the draft stopped (section 5.4). Nothing can be tapped or changed after that.
 
 - **For:** a model reading cannot be counted, because no tier reads the table it is in. The two coaches' agreement stays real. The report says where it came from. No tier rule changes.
 - **Against:** a migration and a new screen. The coach watches every chance, so in version 1 the model saves the coach nothing.
@@ -183,7 +183,7 @@ The behaviour name a coach reads should say the same thing in words, for example
 | `pilot.behaviour_observations_draft_chances` | Draft, chance number, the three times, the model's reading |
 | `pilot.behaviour_observations`: `draft_id`, `draft_chance` | Both null on every report made without a draft; both set on one made from a draft |
 
-- **One draft per clip and behaviour.** A unique key on gym, athlete, behaviour name and clip hash, among drafts not withdrawn. The hash is the server's own, worked out from the stored video, never the run file's claim. The app keeps no video hash today, so slice 3b adds that step. Without it, a second run of the same clip would count the same punches again: in a reviewer's run, 15 real chances filed through two drafts calibrated a pair and reached `emerging`. A clip that was re-cut or re-encoded has another hash and is not caught: a known limit.
+- **One draft per clip and behaviour, and at most one per clip and rule,** among drafts not withdrawn. The first is a unique key on gym, athlete, behaviour name and clip hash. The second is checked when a draft is made, across the gym, whatever the name or athlete (PR #3123, comment 8137295142): two drafts read by one rule hold the same readings, so closing one would show a coach the answers for the other. Two known limits: a purge clears the clip's hash, so neither this check nor the one on who may tap (section 5.4) sees a purged athlete's draft; and a person whose make was refused held a run file, and nothing records them. The hash is the server's own, worked out from the stored video, never the run file's claim. The app keeps no video hash today, so slice 3b adds that step. Without it, a second run of the same clip would count the same punches again: in a reviewer's run, 15 real chances filed through two drafts calibrated a pair and reached `emerging`. A clip that was re-cut or re-encoded has another hash and is not caught: a known limit.
 - **A wrong draft** can be withdrawn while it has no tap. After the first tap it cannot be withdrawn or replaced.
 - **The names start with `behaviour_observations`** so the public-surface denylist covers them, as it does the windows table (`pilot/privacyTiers.ts:1443`; `infra/pilot_slice_postgres_behaviour_sample_windows_migration.sql:10-12`).
 - **Append-only,** like the windows table. The only updates are closing, stopping, withdrawing, the purge's de-identification and an account's removal. Context and task are fixed when the draft is made, and every tap takes both from the draft, never from the request. The reports table would refuse two coaches' different contexts on one chance, but it does not compare the task (`infra/pilot_slice_postgres_learning_loop_migration.sql:281-289`), so the draft writer enforces the task itself, with a test.
@@ -194,25 +194,29 @@ The behaviour name a coach reads should say the same thing in words, for example
 
 ### 5.4 Making a draft, and the tap
 
-**Making one is refused** when any lock below is shut; the clip's hash is not the video's; the video is not Film Study media, is not this athlete's, or has no `recorded_at`; consent does not cover it; the clip already has a draft for that behaviour; or that athlete already has any report on that behaviour from that gym day that did not come from a draft. The last stops one punch counting twice, live and on film. A report filed later the same day is not caught: a known limit for slice 3b's plan.
+**Making one is refused** when any lock below is shut; the clip's hash is not the video's; the run file's model is not registered; the video is not Film Study media, is not this athlete's, is not `ready`, or has no `recorded_at`, or one more than ten minutes ahead of the server's clock (the reports' own allowance); consent does not cover it; the behaviour name is not on the active list; the clip already has a draft for that behaviour, or one the same rule read; or that athlete already has any report on that behaviour from that gym day that did not come from a draft. The last stops one punch counting twice, live and on film. A report filed after the draft is made is not caught: a known limit.
 
-**Four locks keep real film out until slice 10.** Each is checked by the server, and each has a test. They cover making a draft and, later, running the model in the app.
+**Four locks keep real film out until slice 10.** Each is checked by the server, and each has a test. They cover making a draft and, later, running the model in the app. Tapping, reading, listing and closing check the first lock too, each on its own, whatever drafts a database holds (issue #3005, comment 8139951342).
 
 1. **Staging, by two facts.** The server checks the two facts the staging sign-in uses, which production cannot have (`docs/current/STAGING_DEV_SIGN_IN.md`, "Why staging only"). No setting can stand in for them.
-2. **The test gym and its invented athletes.** A server setting, empty by default, names them. Any other gym or athlete is refused. Their ids stay out of this public repository.
+2. **The test gym and its invented athletes.** A server setting, `PPBF_POSE_DRAFT_TEST_ATHLETES`, empty by default, names them as `gym/athlete` pairs separated by commas. Any other gym or athlete is refused. Their ids stay out of this public repository.
 3. **A registered clip.** M2 prints the SHA-256 of each clip as it generates it, and a small reviewed PR adds those hashes to a list in the app's code. The server works out the stored video's own hash and refuses one that is not on the list. **The test that matters most:** an unregistered clip is refused even when its run file says synthetic.
 4. **The run file** says synthetic, with times from the generator.
 
-No single setting or claim opens it. Slice 10's PR opens them for daily use. Phase E, if the owner approves it, gets a separate door in its own PR, which runs the model on the approved footage only and can make no draft, report or tier.
+No single setting or claim opens it. Slice 10's PR opens them for daily use. Phase E gets a separate door in its own PR, which runs the model on the approved footage only and can make no draft, report or tier.
 
-**Closing.** A coach can always close an open draft. Closing checks consent and the video again, in its own transaction, before any tap is released; if either fails, the draft is stopped instead. If fewer than two coaches have read it, Close asks first: a clip closed early can never be read by a pair.
+**Closing.** Where drafts are open for use (lock 1), a coach can always close an open one. Closing checks consent and the video again, in its own transaction; if either fails, the draft is closed all the same and marked stopped too. If no chance has been read by two coaches, Close asks first: a clip closed early can never be read by a pair. It does not ask when the draft must stop, since nobody could read it.
 
-**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made **stay held back**. Closing a stopped draft does not release them, and a test pins "stopped, then closed". What becomes of them is Q5, and nothing here decides it.
+**Stopping.** A draft stops when a check finds that this athlete's own consent (their guardian's, or theirs as an adult) has been withdrawn or no longer covers video, or that the video is gone or is no longer this athlete's Film Study media. **Stopping closes it, in the same transaction**, and `stopped_at` records why. It takes no more taps, and those already made count from then: reports coaches already made stay. The model's readings are never shown on it. (PR #3086, comments 8102187206 and 8107043469; issue #3005, comment 8134910539.)
+
+- **When it is checked:** at a tap, and when staff list or open drafts.
+- **A block that can be put right** refuses the tap and leaves the draft open: a new guardian who has not signed yet, a video archived for now, or another athlete tagged on the clip whose consent does not cover it, since a tag can come off.
+- **The limit, accepted (8134910539):** if nobody taps, lists or opens drafts after a withdrawal, the draft stays open and its taps stay hidden until someone does. That is never a wrong output.
 
 **A tap** goes through `recordBehaviourObservation`, which gains one input beside `windowChance`: a draft and a chance.
 
 - **Observer:** the coach who tapped. The row stays `coach_tag` and `human_observed`, because the reading is that coach's own; `draft_id` says what prompted it (DC-3). The nearest wording in the engine agrees: a coach's recollection of film is a `coach_tag`, not video evidence (`pilot/patterns/evidence.ts:41-43`).
-- **Not the maker.** The person who made the draft held the run file, so they are not blind, and their tap is refused (DC-7).
+- **Not the maker.** Whoever made a draft of the clip, a withdrawn one included, held its run file, so they are not blind, and their tap is refused (DC-7). When such a maker's account has been removed, every tap is refused: an account's id is its login email by default, so the same person could come back under it (issue #3005, comment 8136568850). The draft can still be closed.
 - **Attempt:** fixed by draft and chance, the way a window chance is (`behaviourObservations.ts:367-374`), so two coaches' taps pair up. It uses the same kind of id, version 5, with its own namespace: that kind is what stops the free-form route from adding to it (`:357, :463`). The refusal's words name only a window and need widening.
 - **Session:** `day:` and the gym day of `recorded_at`, worked out by the gym-time function that exists (`gymDayIso`, `web/src/lib/gymTime.ts:182-194`). Two clips from one day are one session. A class run cannot be used: open PR #3083 makes the writer refuse a report under a class that has ended.
 - **Time:** `recorded_at`, an exact instant, plus the chance's middle time. A real video's time is never made up from its date: with no instant on record, there is no draft.
@@ -244,7 +248,7 @@ Algorithm calls are AI calls once two AI reviewers agree (OD-2026-12-11-005, OD-
 
 | Call | Recommended | Other options |
 |---|---|---|
-| DC-1 When the coach sees the model's reading | After the draft is closed | After each tap; or before (Option D's fault) |
+| DC-1 When the coach sees the model's reading | After the draft is closed; never on one that stopped (section 5.4) | After each tap; or before (Option D's fault) |
 | DC-2 Where the model's readings live | Their own table | `ai_proposed` rows among the reports (Option B) |
 | DC-3 What a confirmed report is | The coach's own, naming the draft | A new `source_type`, which changes the table's rule and what the engine reads as film |
 | DC-4 Body points from a run | Not stored | Stored with the draft, to draw a figure for the coach |
@@ -264,7 +268,7 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 |---|---|---|
 | M1 (queue item 20, ALGO-POSE-CONTRACT-05) | Retarget the model's contract to 0.5, points in `BODY_POINTS_0_4` order; retrain on synthetic data; export again. Confirm or answer N1 to N8 | nothing |
 | M2 | One command that makes the test clips, in a format browsers play (H.264 MP4, or VP8 or VP9 WebM), with a truth file; one that checks those clips against the registered hashes; one that runs the model and writes the run files. It prints each clip's hash for lock 3. Answer N9 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
-| M3 | A person finder: where the athlete is in the picture. The synthetic clips use the true points for the crop; real film needs this. **Synthetic clips only until Q1, Q2, Q3 and Q5 are answered.** Answer N6 and N10. Not designed here | the GPU test |
+| M3 | A person finder: where the athlete is in the picture. The synthetic clips use the true points for the crop; real film needs this. The wait on Q1, Q2, Q3 and Q5 is over: all four are answered (section 9). Film Study video still stays in the app (Q4). Answer N6 and N10. Not designed here | the GPU test |
 
 **In the app**
 
@@ -272,15 +276,16 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 |---|---|---|---|---|---|
 | 1 | Run file reader and the first rule: pure, no database, no route | `pilot/poseDrafts/runFile.ts`, `rules.ts` (new) | 250 | NONE | nothing |
 | 2 | Storage: two tables, two columns, guards, runner, purge, privacy entries | new `infra/` file and runner; `pilot-cleanup-deleted-data.mjs`; `privacyTiers.ts`; registration files | 400 | `pilot:apply-behaviour-drafts` (proposed name) | #3081 (holds `privacyTiers.ts`) |
-| 3a | The writer takes a draft chance; taps in open or stopped drafts are hidden from the reports list and the tiers; the ladder's mark (which carries `closed_at` and `stopped_at`) and the engine version | `behaviourObservations.ts`; `knowledgeLadderWriter.ts` | 250 | NONE | 2; #3083 (holds `behaviourObservations.ts`); in turn with ALGO-LADDER-CALLER |
-| 3b | Make, read, tap, close and withdraw a draft, with the refusals, the four locks and the video hash of section 5.4 | `pilot/behaviourDrafts.ts` (new); `videoDestination.ts` | 400 | NONE | 1, 3a |
-| 3c | Register M2's clip hashes | the list of lock 3 | 20 | NONE | 3b, M2 |
-| 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw. The Film Study proposals read leaves out a video with an open or stopped draft | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b |
+| 3a | The writer takes a draft chance; taps in drafts that are not closed are hidden from the reports list and the tiers; the ladder's mark (which carries `closed_at` and `stopped_at`) and the engine version | `behaviourObservations.ts`; `knowledgeLadderWriter.ts` | 250 | NONE | 2; #3083 (holds `behaviourObservations.ts`); in turn with ALGO-LADDER-CALLER |
+| 3b-1 | Make and withdraw a draft, with the refusals, the four locks and the video hash of section 5.4; retiring a name is refused while a draft on it is open | `pilot/behaviourDrafts.ts` (new); `pilot/poseDrafts/registered.ts` (new, empty) | 260 | NONE | 1, 3a |
+| 3b-2 | Read, tap, close and stop a draft, with the check at every tap | `pilot/behaviourDrafts.ts` | 190 | NONE | 3b-1 |
+| 3c | Register M2's clip hashes and its model: name, file hash and runtime together (comment 8134910539) | `pilot/poseDrafts/registered.ts` | 20 | NONE | 3b-2, M2 |
+| 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw. The Film Study proposals read leaves out a video with an open draft | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b-2 |
 | 5 | Coach screen: the clip at each chance, Shown, Not shown, skip, close, then the comparison. While a draft is open, every AI note on that video is hidden. A box for when it was filmed, day and time, beside "Choose a file" | new component on `web/app/coach/video-analysis/page.tsx`; `.../capture/page.tsx` | 400 | NONE | 4 |
-| 6 | Chain proof on real Postgres: the positive control of section 7.2, from run file to `emerging`; and every refusal | new `.pg.test.ts` | 50, plus tests | NONE | 3b, 4 |
+| 6 | Chain proof on real Postgres: the positive control of section 7.2, from run file to `emerging`; and every refusal | new `.pg.test.ts` | 50, plus tests | NONE | 3b-2, 4 |
 | — | **The GPU test (section 7)**; queue item 18, ALGO-GPU-TEST-READY | none | | | M1, M2, 1 to 6 on staging |
 
-Slices 3a, 3b and 4 must extend the list of files allowed to import the report writer, and hold the new routes to it (`pilot/sessionRunPresenceStaffOnly.convention.test.ts:175-189, :462-467`). Draft #3087 also edits that file.
+Slices 3b-1 and 4 must extend the list of files allowed to import the report writer, and hold the new routes to it (`pilot/sessionRunPresenceStaffOnly.convention.test.ts:175-189, :462-467`). Draft #3087 also edits that file.
 
 **After the test**
 
@@ -288,9 +293,9 @@ Slices 3a, 3b and 4 must extend the list of files allowed to import the report w
 |---|---|---|---|
 | 7a | On-device running with onnxruntime-web, and its timing. Touches `web/next.config.ts`. **Synthetic clips only, behind the four locks of section 5.4** | 300 | the GPU test; N8 |
 | 7b | Preparing frames and reading the points out, the same way as on the PC. **Synthetic clips only, behind the four locks** | 300 | 7a; N1 to N3, N7 |
-| 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5; **Q1, Q2, Q3 and Q5 answered (section 9)** |
+| 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5. Its wait on Q1, Q2, Q3 and Q5 is over (section 9) |
 | 9 | Accuracy view: the model against the coaches' blind readings, as counts. It reads drafts only, so the same locks hold it to synthetic clips, and it leaves out chances altered on purpose. The owner has chosen one blind two-coach check for Film Study's AI (Q-FILM-2, OD-2026-11-21-004); this could serve the same way for the pose model | 300 | 5 |
-| E | **A real-footage accuracy evaluation.** Its own phase, with its own plan and **its own yes from the owner**. It measures the model on real film and feeds nothing: no draft, no report, no tier. It does not open the locks; its own PR gives it a separate door. Not designed here | not sized | 7b, 8, M3; **Q1, Q2, Q3 and Q5 answered** |
+| E | **A real-footage accuracy evaluation.** Its own phase, with its own plan. It needs no separate yes from the owner: his Q1 choice covers it, and he is told when it runs (PR #3086, comment 8107043469, point 2). It reports adults and under-18s separately (comment 8102180554). Gold reference records are adults only (OD-2026-12-03-016), so by 8107043469 the under-18 half comes from coaches' confirmations and corrections of drafts, and the report says so; if that is too thin to pass or fail youth film, the plan says what is missing, and that becomes one owner question. Its plan gets the usual two reviews, and must say how those confirmations are gathered, since E itself makes no draft. It measures the model on real film and feeds nothing: no draft, no report, no tier. It does not open the locks; its own PR gives it a separate door. Not designed here | not sized | 7b, 8, M3 |
 | 10 | Open the locks to real film for daily use, and accept punch times marked by a coach | 50 | E passed, and every condition in section 9 |
 
 **Roles proposed.** Reading, tapping and closing: the windows route's own list, coach, organization admin and admin (`api/coach/behaviour-windows/route.ts:22`). Making or withdrawing a draft: organization admin only, as for the training export.
@@ -324,7 +329,7 @@ If one person plays every account, it still tests the chain. It does not test bl
 
 ### 7.1 Before starting (App Overwatch)
 
-1. M1 and M2 are done. Slices 1 to 6 are on staging with the migration applied, the test gym and athlete named (lock 2). M2 has made the three clips once, and slice 3c has registered their hashes (lock 3).
+1. M1 and M2 are done. Slices 1 to 6 are on staging with the migration applied, the test gym and athlete named (lock 2). M2 has made the three clips once, and slice 3c has registered their hashes (lock 3) and the model.
 2. The positive control below is green in CI at the version on staging.
 3. On staging, all invented: one adult athlete with their own signed media consent covering video, two coach accounts, and one organization admin with a Microsoft sign-in.
 4. The pattern bar and the calibration bar are in force there: the admin puts them in force on `/admin/learning-policies` (audit, A3). The staging sign-in notes are in `docs/current/STAGING_DEV_SIGN_IN.md`.
@@ -432,23 +437,23 @@ OBSERVED here, 2026-12-26, in this session's container and not on the owner's PC
 
 ## 9. Before any real person's film
 
-Five conditions for daily use. None is met today, and slice 10 waits for all of them.
+Five conditions for daily use. Only the first is met, and slice 10 waits for all of them.
 
-1. The owner has answered Q1, Q2, Q3 and Q5 below.
-2. The owner has separately said yes to an accuracy evaluation on real footage (phase E), and the model has passed it. That test is not designed or approved (OD-2026-10-02-011, section 3). It is kept apart from daily use, so real film can be measured without any of it reaching SHADOW.
+1. **Met.** Q1, Q2, Q3 and Q5 below are answered (PR #3086, comment 8102180554; OD-2026-12-27-002).
+2. The model has passed an accuracy evaluation on real footage (phase E). The owner's Q1 choice covers running it (PR #3086, comment 8107043469, point 2). That test is not designed. It is kept apart from daily use, so real film can be measured without any of it reaching SHADOW.
 3. The model runs inside the app on the gym's own devices (slices 7a and 7b). No Film Study video leaves the app (Q4).
 4. A person finder exists (slice M3).
 5. A coach can mark the punch times (slice 8).
 
-**The questions** were posted in full, with options, on issue #3005 (comment 8095808178). App Overwatch answered two from existing rulings (comment 8095823742) and sent four to the owner. Those four are **PENDING OWNER**: the recommended option is written here, not decided, and nothing that touches real film is built until they are answered, slice 8 and phase E included. Slices M1, M2 and 1 to 6 and the test on synthetic clips go ahead.
+**The questions** were posted in full, with options, on issue #3005 (comment 8095808178). App Overwatch answered two from existing rulings (comment 8095823742) and sent four to the owner. **All four are answered** (PR #3086, comment 8102180554; OD-2026-12-27-002): the owner chose Q1 and Q2, and App Overwatch applied Q3 and Q5 from existing rulings. Slices M1, M2 and 1 to 6 and the test on synthetic clips go ahead.
 
 | # | Question | State | Recommended option, or the answer |
 |---|---|---|---|
-| Q1 | "Per-skill AI video scoring (punch detection, footwork, etc.)" is parked, because the risk refused is "shipping machine scores about minors' athletic ability without proven accuracy" (`docs/current/ACTIVE_WORK.md:339`). Does the owner's instruction that the model reach SHADOW cover this link on real Film Study video? | PENDING OWNER | Yes for this link only, once the model passes its test: no score, and a coach reads first |
-| Q2 | May the model be run on film of athletes under 18? | PENDING OWNER | Adults only at first. An unknown date of birth counts as under 18 (OD-2026-10-04-010) |
-| Q3 | Does a signed consent that covers video also cover PPBF's own pose model reading that video? | PENDING OWNER | Yes: it is one more use inside Film Study, on the gym's own devices |
+| Q1 | "Per-skill AI video scoring (punch detection, footwork, etc.)" is parked, because the risk refused is "shipping machine scores about minors' athletic ability without proven accuracy" (`docs/current/ACTIVE_WORK.md:339`). Does the owner's instruction that the model reach SHADOW cover this link on real Film Study video? | Answered | The owner, "A: Real film after test" (OD-2026-12-27-002): on real Film Study video once the model passes an accuracy test on real footage. It gives no score, a coach always reads first, and the rest of the line stays parked |
+| Q2 | May the model be run on film of athletes under 18? | Answered | The owner, "B: Anyone consented" (OD-2026-12-27-002): anyone whose Film Study consent covers video, under-18s included. Training stays adults only (OD-2026-10-03-019), so readings on youth film may be less accurate |
+| Q3 | Does a signed consent that covers video also cover PPBF's own pose model reading that video? | Answered | By existing rulings, as App Overwatch applied them (PR #3086, comment 8102180554): yes. The gate is Film Study's own video consent check, unchanged (OD-2026-09-28-006, item 4; OD-2026-10-02-011) |
 | Q4 | May Film Study video be copied out of the app to the owner's PC to run the model? | Answered | No, by existing rulings: the model runs inside the app on the gym's own devices (OD-2026-10-02-011), and the only approved export is coach-marked points of adults (OD-2026-12-03-016) |
-| Q5 | Consent is withdrawn, or the video is deleted, while the athlete stays in the gym. What happens to an open draft, and to reports coaches already made from it? | PENDING OWNER | Reports already made stay, as the coach's own. Until this is answered, a stopped draft's taps are held back |
+| Q5 | Consent is withdrawn, or the video is deleted, while the athlete stays in the gym. What happens to an open draft, and to reports coaches already made from it? | Answered | By existing rulings, as App Overwatch applied them (PR #3086, comments 8102180554, 8102187206 and 8107043469): reports already made stay, as the coach's own. The draft takes no new taps, and those already made count once it is closed |
 | Q6 | Do athletes or parents see a draft, or the model's reading? | Answered | No, staff only, under the same principle as OD-2026-10-17-022 |
 
 ## 10. Not checked

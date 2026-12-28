@@ -139,6 +139,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/painNote.ts',
   'apps/web/src/shared/painScoreLabel.ts',
   'apps/web/src/shared/parentObservations.ts',
+  // The rule nameForFamilies.pg.test.ts proves through the confirm route (FAMILY-NAME-1 PR b).
+  'apps/web/src/shared/nameForFamilies.ts',
   'apps/web/src/shared/pilotRoleRouting.ts',
   'apps/web/src/shared/researchClassification.ts',
   'apps/web/src/shared/researchProvenance.ts',

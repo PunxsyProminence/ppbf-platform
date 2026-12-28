@@ -12,8 +12,9 @@
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
  * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
- * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the knowledge page's ladder, SIA-03, #2993;
- * the colleague's Join list, SIA-18, #3067; and what the intervention ledger records, SIA-05 and SIA-19, #3072).
+ * or screen (so far the controls that add and retire a behaviour name, SIA-01; the nightly save of the knowledge ladder, SIA-02,
+ * #3097; the knowledge page's ladder, SIA-03, #2993; the colleague's Join list, SIA-18, #3067; and what the intervention
+ * ledger records, SIA-05 and SIA-19, #3072).
  *
  * HOW TO READ RED. A scan sees text, so red here always means "read the change":
  *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
@@ -135,6 +136,18 @@ const UNCALLED: readonly Probe[] = [
   },
   {
     id: 'SIA-04',
+    fixed: 'something calls the step that gives a lesson its label',
+    needle: 'decideLessonLabel',
+    today: ['src/server/pilot/lessonLabelStep.ts'],
+  },
+  {
+    id: 'SIA-04',
+    fixed: 'something calls the step that watches a lesson\'s label',
+    needle: 'watchLessonLabel',
+    today: ['src/server/pilot/lessonLabelStep.ts'],
+  },
+  {
+    id: 'SIA-04',
     fixed: 'something calls the intervention-ledger reader for lessons',
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
@@ -151,6 +164,15 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   });
 });
 
+test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {
+  const page = 'app/admin/learning-policies/page.tsx';
+  expect(CLIENT.filter((file) => /api\/pilot\/admin\/learning-policies/.test(code(file)))).toEqual([page]);
+  // The page posts a bar only from its button, and a bar with a reason to wait gets no button (page.test.tsx renders it).
+  expect(code(page).match(/putInForce\(/g)).toHaveLength(2);
+  expect(code(page)).toMatch(/mayRatify && policies && !inForce && !bar\.waits && \(/);
+  expect(code(page)).toMatch(/kind: 'athlete_lesson',(?:(?!kind: ')[\s\S])*\bwaits: '/);
+});
+
 // The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
 // PostgreSQL in gapOutcomeResults.pg.test.ts. What the screen shows is tested in components/GapResults.test.tsx.
 test('SIA-11: the staff results read calls the gap outcome, and only its route calls the read (U5 design 7.1, since #3062)', () => {
@@ -160,11 +182,11 @@ test('SIA-11: the staff results read calls the gap outcome, and only its route c
   ]);
 });
 test('SIA-11: one client file calls the results route, and only the staff gap page mounts it (U5 design sections 2 and 3)', () => {
-  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapResults.tsx']);
+  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapStartDay.tsx']);
   expect(CLIENT.filter((file) => code(file).includes('<GapResults'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
 });
 
-describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {
+describe('SIA-01: a screen adds a behaviour name, and a screen retires one', () => {
   /**
    * Whether a file's code makes a POST request to the behaviour-names route: the path (written out, or held in a
    * constant, as the window panel holds its windows route), then `method: 'POST'` inside the same call.
@@ -186,24 +208,36 @@ describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () =
     expect(CLIENT.filter((file) => code(file).includes('<BehaviourNameAdd'))).toEqual(['components/BehaviourSampleWindow.tsx']);
   });
 
-  test('SIA-01 today: the only statement that changes a behaviour name is the purge\'s label scrub, so nothing retires one', () => {
-    expect(SERVER.filter((file) => /update\s+pilot\.behaviour_keys\b/i.test(code(file)))).toEqual(['scripts/pilot-cleanup-deleted-data.mjs']);
+  // The retire. This case replaced the one that pinned that nothing retires a name. Still a scan: the writer's
+  // behaviour is tested against PostgreSQL in behaviourObservations.pg.test.ts and behaviourSampleWindows.pg.test.ts.
+  test('one control sends the retire, the window panel mounts it, and one writer sets the status (SIA-01)', () => {
+    const retires = (file: string) => code(file).includes('/api/pilot/coach/behaviour-keys') && /status:\s*['"`]retired['"`]/.test(code(file));
+    expect(CLIENT.filter(retires)).toEqual(['components/BehaviourNameRetire.tsx']);
+    expect(CLIENT.filter((file) => code(file).includes('<BehaviourNameRetire'))).toEqual(['components/BehaviourSampleWindow.tsx']);
+    const setting = (file: string) => [...code(file).matchAll(/update\s+pilot\.behaviour_keys\s+set\s+([\s\S]*?)\s+where\b/gi)]
+      .flatMap((match) => [...match[1].matchAll(/(\w+)\s*=/g)].map((column) => column[1]));
+    expect(SERVER.filter((file) => /update\s+pilot\.behaviour_keys\b/i.test(code(file))).map((file) => [file, setting(file)])).toEqual([
+      ['scripts/pilot-cleanup-deleted-data.mjs', ['label']], ['src/server/pilot/behaviourObservations.ts', ['improvement_direction', 'status']],
+    ]);
   });
 });
 
-describe('SIA-02: nothing calls the ladder writer', () => {
-  const route = '/api/pilot/coach/knowledge-ladder';
-  const viaRoute = () => naming([...CLIENT, ...sources(['scripts']), ...ROOT_FILES], route);
-  // Its one server caller is its own route; a job that called the writer directly would be a second.
-  const ownFiles = ['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/knowledgeLadderWriter.ts'];
+// SIA-02, closed by #3097: a nightly job calls the writer. This case replaced the pair that looked for a
+// caller. It is still a scan; what the job saves is tested in knowledgeLadderSweep.pg.test.ts.
+describe('SIA-02: the nightly job calls the ladder writer', () => {
+  const sweep = 'src/server/pilot/knowledgeLadderSweep.ts';
+  const script = 'scripts/pilot-save-knowledge-ladder.ts';
 
-  test('SIA-02 today: no screen, script or root file names the writer\'s route, and only the route and the writer name the writer', () => {
-    expect(viaRoute()).toEqual([]);
-    expect(naming(SERVER, 'writePatternSnapshots')).toEqual(ownFiles);
-  });
-
-  test.failing('SIA-02: a screen or script names the writer\'s route, or a server job calls the writer', () => {
-    expect(viaRoute().length + calling(SERVER, 'writePatternSnapshots').filter((file) => !ownFiles.includes(file)).length).toBeGreaterThan(0);
+  test('SIA-02: the sweep and the route are the writer\'s two callers, the script is the sweep\'s, and a scheduled workflow runs the script', () => {
+    expect(calling(SERVER, 'writePatternSnapshots')).toEqual([
+      'app/api/pilot/coach/knowledge-ladder/route.ts', sweep, 'src/server/pilot/knowledgeLadderWriter.ts',
+    ]);
+    expect(calling(SERVER, 'runKnowledgeLadderSweep')).toEqual([script, sweep]);
+    const scripts = (JSON.parse(fs.readFileSync(path.join(WEB_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
+    expect(scripts['pilot:save-knowledge-ladder']).toBe(`tsx ${script}`);
+    const workflow = fs.readFileSync(path.join(WEB_ROOT, '../../.github/workflows/knowledge-ladder-save.yml'), 'utf8');
+    expect(workflow).toMatch(/^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: '50 6 \* \* \*'$/m);
+    expect(workflow).toMatch(/^ {10}npm .*run pilot:save-knowledge-ladder /m);
   });
 });
 
@@ -265,9 +299,11 @@ describe('SIA-05: the intervention ledger is given what the lesson engine reads 
 // Fixed by #3063 (the write route and its control); one case in the pair's place.
 describe('SIA-09: a route writes the coach-recorded start day, and one screen has its control', () => {
   // U5 design 7.3 names the route: POST /api/pilot/progression/gaps/start-day.
-  test('SIA-09 (#3063): the route handles GET and POST; one client file names it, and one page mounts its control', () => {
+  test('SIA-09 (#3063): the route only writes (POST); one client file names it, and one page mounts its control', () => {
     const route = code('app/api/pilot/progression/gaps/start-day/route.ts');
-    for (const method of ['GET', 'POST']) expect(route).toMatch(new RegExp(`export\\s+async\\s+function\\s+${method}\\b`));
+    expect(route).toMatch(/export\s+async\s+function\s+POST\b/);
+    // The day is read with the rest of the card, from the results read (SIA-11).
+    expect(route).not.toMatch(/export\s+async\s+function\s+GET\b/);
     expect(naming(CLIENT, '/api/pilot/progression/gaps/start-day')).toEqual(['components/GapStartDay.tsx']);
     expect(CLIENT.filter((file) => code(file).includes('<GapStartDayControl'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
   });
@@ -278,8 +314,8 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   const under = (folder: string) => SERVER.filter((file) => file.startsWith(`${folder}/`));
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
     'athleteCheckIns.ts', 'wellnessTrend.ts', 'weeklySessionLoad.ts'].map((name) => `${PILOT}/${name}`);
-  const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyConverter.ts',
-    'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
+  const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyApprovedV2.ts', 'lessonPolicyConverter.ts',
+    'lessonLabelStep.ts', 'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
 
   test('SIA-14 today: no pattern, ladder or lesson file reads check-ins or gaps, and no check-in or gap file reads the ladder or a behaviour', () => {
     expect(PATTERN_TRACK.length).toBeGreaterThan(15);
