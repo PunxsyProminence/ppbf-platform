@@ -1,0 +1,55 @@
+/* A DESK ROOM. The front desk (FrontDeskRoom.tsx), on the house look's walnut: folder tabs, and a steel rack of
+   manila time cards. No photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.desk { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 24px 28px; align-items: start; max-width: 1480px; margin: 0 auto; }
+.top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
+.top > div:first-child { flex: 1 1 420px; min-width: 0; }
+.top p:last-child { max-width: 68ch; margin-top: 8px; }
+.links { display: flex; flex-wrap: wrap; gap: 12px; }
+.today { grid-column: 1; grid-row: 2; display: grid; gap: 20px; min-width: 0; }
+/* The morning check is a wide strip elsewhere; here it stands in a narrow column. */
+.today :is(dl, ul) { grid-template-columns: minmax(0, 1fr); }
+.pages { grid-column: 1; grid-row: 3; scroll-margin-top: 170px; padding: 18px; border-top: 5px solid #6b3a12; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 12px 22px rgb(0 0 0 / .6); text-shadow: none; }
+.pages > nav { margin: 0; }
+.work { grid-column: 2; grid-row: 2 / span 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+
+/* Three folders standing in a drawer: the open one is taller, lighter and says so with its bar. */
+.tabs { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: end; border-bottom: 8px solid #17100b; }
+.tab { flex: 1 1 200px; min-height: 60px; padding: 10px 18px; border: 3px solid #17100b; border-bottom: 0; border-radius: 12px 12px 0 0; background: #c4a768 url('/look/manila.webp') 0 0 / 512px; background-blend-mode: multiply; color: #17120e; font: 400 20px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; cursor: pointer; }
+.tab:hover { background-color: #e0c78f; }
+.tab[aria-current] { min-height: 72px; background-color: #fff; box-shadow: inset 0 9px 0 #a3211a; }
+
+/* A new sign-in and its code: a typed slip, torn off along its top. */
+.slip > div { border-top: 6px dashed #17100b; }
+.slip dd { font: 400 clamp(26px, 3.4vw, 38px)/1.2 var(--typed); color: #17120e; overflow-wrap: anywhere; }
+
+/* The rack: a table laid out as cards. Each card stands in a steel slot, its name printed across the top. */
+.roster { min-width: 0; }
+.rack, .rack :is(tbody, caption) { display: block; }
+.rack caption { padding: 4px 0 12px; font: 400 24px/1.2 var(--head); letter-spacing: .02em; text-transform: uppercase; color: #fff4d9; }
+.rack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rack tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 26px 18px; padding: 24px 18px 30px; border: 6px solid #14150f; border-radius: 6px; background: linear-gradient(160deg, #5c5d50, #33342b 45%, #23241d); box-shadow: 0 10px 16px rgb(0 0 0 / .6), inset 0 2px 0 rgb(255 255 255 / .18); }
+.rack tbody > tr { position: relative; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-content: start; min-width: 0; padding: 0 0 12px; background: radial-gradient(circle at 50% 13px, #23241d 0 6px, #8a744a 7px, transparent 8px), #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 6px 10px rgb(0 0 0 / .6), 0 14px 0 -4px #14150f; color: #17120e; text-shadow: none; }
+.rack td { display: block; grid-column: 1 / -1; min-width: 0; padding: 9px 16px; border: 0; border-top: 1px solid rgb(23 16 11 / .42); font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+.rack td[data-what]::before { content: attr(data-what); content: attr(data-what) / ''; display: block; margin-bottom: 3px; font: 800 16px/1.2 var(--font-body); color: #4f0c08; }
+.rack td[data-what='Person'] { padding-top: 28px; border-top: 0; border-bottom: 4px double #17100b; }
+.rack td[data-what='Person']::before { content: none; }
+.rack td[data-what='Person'] > span:first-child { display: block; font: 400 25px/1.12 var(--head); letter-spacing: .01em; }
+.rack td[data-what='Role'] { grid-column: 1; border-top: 0; }
+.rack td[data-what='Sign-in'] { grid-column: 2; border-top: 0; border-left: 1px solid rgb(23 16 11 / .42); }
+/* The presses side by side; what an armed one says, and its two answers, take the card's width. */
+.rack td[data-what='Actions'] > div { flex-flow: row wrap; gap: 10px 12px; }
+.rack td[data-what='Actions'] > div > :is(p, div) { flex: 1 0 100%; }
+/* The words before a press are read in full: they keep the card's width. */
+.rack td p { max-width: none; }
+
+@media (max-width: 1000px) {
+  .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .desk > :is(.top, .today, .work, .pages) { grid-column: 1; grid-row: auto; }
+  .today :is(dl, ul) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+}
+@media (max-width: 560px) {
+  .tab { flex-basis: 100%; border-bottom: 3px solid #17100b; border-radius: 0; }
+  .tab + .tab { border-top: 0; }
+  .rack tbody { padding: 18px 8px 26px; }
+}
