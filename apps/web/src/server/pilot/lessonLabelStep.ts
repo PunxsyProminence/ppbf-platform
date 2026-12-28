@@ -50,6 +50,7 @@ export type LessonLabelReason =
   | 'LOOK_OUT_OF_DATE' // made for another start than the record now holds
   | 'OTHER_LESSON_OPEN'
   | 'OTHER_LESSON_START_UNKNOWN'
+  | 'LESSON_NOT_ENDED' // no usable recorded end, so nothing is known to be a delayed check
   | 'NO_DELAYED_PROBE_IN_WINDOW'
   | 'BASELINE_RANGE_REACHES_ZERO'
   | 'DELAYED_PROBE_NOT_HELD'
@@ -88,17 +89,18 @@ export type LessonLabelDecision =
 const timeOf = (time: string | null): number => (time === null ? Number.NaN : Date.parse(time));
 const lookOf = (lesson: LessonForLabel): number => timeOf(lesson.look?.evaluation.evaluatedAt ?? null);
 
-/** Whether the look was made on another start than the record now holds: before it, or with a reading on its wrong side. */
+/** Whether the look was made on another start than the record now holds (before it, or with a reading on its wrong side), or at no readable time. */
 function lookOutOfDate(lesson: LessonForLabel): boolean {
   const started = timeOf(lesson.startedAt);
   const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
-  return lookOf(lesson) < started
+  return Number.isNaN(lookOf(lesson)) || lookOf(lesson) < started
     || before.some((reading) => Date.parse(reading.observedAt) >= started) || after.some((reading) => Date.parse(reading.observedAt) < started);
 }
 
 /**
  * Call B: a lesson closes at its look or its recorded end, whichever is later. It never closes without both: closing the
- * record always writes an end (interventionExecutions.ts closeExecution), so one with none is still being delivered.
+ * record writes an end (interventionExecutions.ts closeExecution), so one with none is taken as still being delivered. A
+ * record corrected to closed without one stays open here until its end is added.
  */
 function closesAt(lesson: LessonForLabel): number {
   const closes = Math.max(lookOf(lesson), timeOf(lesson.endedAt));
@@ -114,17 +116,13 @@ function openAlongside(lesson: LessonForLabel, lessons: readonly LessonForLabel[
   ));
 }
 
-/** Where the engine starts retention (lessons.ts retentionFromMs): the lesson's end, or its start when it has no usable end. */
-function countedFrom(lesson: LessonForLabel): number {
-  const [started, ended] = [timeOf(lesson.startedAt), timeOf(lesson.endedAt)];
-  return ended >= started ? ended : started;
-}
-
 /** Calls E and F: the first coded session in the probe window, better than every baseline session. Null when it held. */
 function probeFailure(lesson: LessonForLabel, window: LessonLabelRules['delayedProbe']): LessonLabelReason | null {
+  const ended = timeOf(lesson.endedAt);
+  if (!(ended >= timeOf(lesson.startedAt))) return 'LESSON_NOT_ENDED';
   const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
   const probe = buildSessionRateSeries(after).find((session) => {
-    const waited = Date.parse(session.observedAt) - countedFrom(lesson);
+    const waited = Date.parse(session.observedAt) - ended;
     return waited >= window.minimumHours * MS_PER_HOUR && waited <= window.withinDays * MS_PER_DAY;
   });
   if (!probe || before.length === 0) return 'NO_DELAYED_PROBE_IN_WINDOW';

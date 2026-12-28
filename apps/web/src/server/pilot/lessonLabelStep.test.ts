@@ -140,6 +140,8 @@ describe('giving a label', () => {
       expect(result.label).toBeNull();
       expect(standing(result, 'improved_after').reasons).toContain('LOOK_OUT_OF_DATE');
     }
+    const unreadable = withLook(THREE[1], { evaluation: { ...THREE[1].look!.evaluation, evaluatedAt: 'not a time' } });
+    expect(decide([THREE[0], unreadable]).label).toBeNull();
     const unknown = decide([THREE[0], { ...THREE[1], startedAt: null }]);
     expect(unknown.label).toBeNull();
     expect(standing(unknown, 'improved_after').reasons).toContain('LESSON_START_UNKNOWN');
@@ -255,20 +257,25 @@ describe('calls E and F: the delayed probe', () => {
     expect(standing(result, 'likely_worked').reasons).toEqual(probes ? [] : ['NO_DELAYED_PROBE_IN_WINDOW', 'TOO_FEW_DEMONSTRATIONS']);
   });
 
-  test('it counts from the end as the engine does, and from the start when there is no usable end', () => {
-    for (const [endedAt, from] of [[at(63), at(63)], [null, at(60)], [at(59), at(60)]] as const) {
-      const two = { ...lesson('two', { start: 60 }), endedAt };
-      const { evaluation } = { evaluation: { ...two.look!.evaluation, evaluatedAt: at(72) } };
-      const reading = (ms: number) => [{ ...session('p', 0, 0, 'x')[0], observedAt: new Date(ms).toISOString() }];
-      for (const [wait, inWindow] of [[DAY - 1, false], [DAY, true]] as const) {
-        const after = reading(Date.parse(from) + wait);
-        const probe = decide([THREE[0], withLook(two, { evaluation: { ...evaluation, compared: { ...evaluation.compared!, after } } })]);
-        expect(probe.label).toBe(inWindow ? 'likely_worked' : 'improved_after');
-        const engine = summarizeRetentionEvidence({
-          ...SCOPE, interventionId: 'two', decisionId: 'd', startedAt: at(60), endedAt, trainedTaskContextKey: 'mitts', description: '',
-        }, after, policies.behaviourLesson.lessonPolicy, at(100));
-        expect(engine.count).toBe(inWindow ? 1 : 0);
-      }
+  test('it counts from the recorded end, as the engine counts retention', () => {
+    const two = { ...lesson('two', { start: 60 }), endedAt: at(63) };
+    const { evaluation } = two.look!;
+    for (const [wait, inWindow] of [[DAY - 1, false], [DAY, true]] as const) {
+      const after = [{ ...session('p', 0, 0, 'x')[0], observedAt: new Date(Date.parse(at(63)) + wait).toISOString() }];
+      const probe = decide([THREE[0], withLook(two, { evaluation: { ...evaluation, compared: { ...evaluation.compared!, after } } })]);
+      expect(probe.label).toBe(inWindow ? 'likely_worked' : 'improved_after');
+      const engine = summarizeRetentionEvidence({
+        ...SCOPE, interventionId: 'two', decisionId: 'd', startedAt: at(60), endedAt: at(63), trainedTaskContextKey: 'mitts', description: '',
+      }, after, policies.behaviourLesson.lessonPolicy, at(100));
+      expect(engine.count).toBe(inWindow ? 1 : 0);
+    }
+  });
+
+  test('a lesson with no usable end is still being delivered, so no session is a delayed check on it', () => {
+    for (const two of [lesson('two', { start: 60, end: null }), { ...THREE[1], endedAt: 'not a time' }, { ...THREE[1], endedAt: at(59) }]) {
+      const result = decide([THREE[0], two]);
+      expect(result.label).toBe('improved_after');
+      expect(standing(result, 'likely_worked')).toMatchObject({ state: 'not_reached', reasons: ['LESSON_NOT_ENDED', 'TOO_FEW_DEMONSTRATIONS'] });
     }
   });
 
