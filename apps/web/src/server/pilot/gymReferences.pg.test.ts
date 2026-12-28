@@ -12,7 +12,7 @@ import {
   ATHLETE, GYM_A, GYM_B, ONLY_GYM_B, call, keyValue, startTwoGyms, stopTwoGyms, type DropRule, type Handler,
 } from '@/src/testing/twoGyms';
 
-import { assertActivityOfAthlete, assertCoachOfGym, assertRecordsOfGym } from './gymReferences';
+import { activityOfGym, assertCoachOfGym, assertRecordsOfGym, standardOfGym } from './gymReferences';
 
 jest.setTimeout(300_000);
 
@@ -50,18 +50,57 @@ describe.each([
   });
 });
 
-describe('naming the activity a safety flag came from', () => {
-  const activity = (extra: number) => keyValue('activity_id', 'text', GYM_A, extra);
+test('refuses what is not a list of ids, a list inside the list included', async () => {
+  const own = keyValue('activity_id', 'text', GYM_A);
+  for (const sent of [own, { id: own }, [[own, 'nobody']], [7]]) {
+    await expect(assertRecordsOfGym(GYM_A, 'an activity', sent as unknown as string[], 'field')).rejects.toMatchObject({ ...refused, message: 'field must be a list of ids.' });
+  }
+});
 
-  test('accepts the athlete\'s own, a flag about no athlete, and none', async () => {
-    await expect(assertActivityOfAthlete(GYM_A, activity(0), ATHLETE, 'field')).resolves.toBeUndefined();
-    await expect(assertActivityOfAthlete(GYM_A, activity(1), null, 'field')).resolves.toBeUndefined();
-    await expect(assertActivityOfAthlete(GYM_A, null, ATHLETE, 'field')).resolves.toBeUndefined();
+describe('what must never be lost to a bad link', () => {
+  const activity = (extra: number) => keyValue('activity_id', 'text', GYM_A, extra);
+  const onlyTheirs = (column: string) => keyValue(column, 'text', GYM_B, ONLY_GYM_B, true);
+  const send = async (file: string, body: Record<string, unknown>) => {
+    const { POST } = await import(`@/app/api/pilot/${file}/route`) as { POST: Handler };
+    const answer = await call(POST, { id: '', path: `/api/pilot/${file}`, file: '' }, 'coach', GYM_A, { method: 'POST', body });
+    return { status: Number(answer.slice(0, 3)), said: JSON.parse(answer.slice(4)) as Record<string, Record<string, unknown>> };
+  };
+
+  test('keeps the athlete\'s own activity, and one on a flag about no athlete', async () => {
+    expect(await activityOfGym(GYM_A, activity(0), ATHLETE)).toBe(activity(0));
+    expect(await activityOfGym(GYM_A, activity(1), null)).toBe(activity(1));
+    expect(await activityOfGym(GYM_A, null, ATHLETE)).toBeNull();
   });
 
-  test('refuses another child\'s, and another gym\'s', async () => {
-    await expect(assertActivityOfAthlete(GYM_A, activity(1), ATHLETE, 'field')).rejects.toMatchObject(refused);
-    await expect(assertActivityOfAthlete(GYM_A, keyValue('activity_id', 'text', GYM_B, ONLY_GYM_B, true), ATHLETE, 'field')).rejects.toMatchObject(refused);
+  test('drops another child\'s activity, and another gym\'s', async () => {
+    expect(await activityOfGym(GYM_A, activity(1), ATHLETE)).toBeNull();
+    expect(await activityOfGym(GYM_A, onlyTheirs('activity_id'), ATHLETE)).toBeNull();
+    expect(await activityOfGym(GYM_B, onlyTheirs('activity_id'), ATHLETE)).toBe(onlyTheirs('activity_id'));
+  });
+
+  test('keeps this gym\'s standard and drops another gym\'s', async () => {
+    expect(await standardOfGym(GYM_A, keyValue('standard_id', 'text', GYM_A))).toBe(keyValue('standard_id', 'text', GYM_A));
+    expect(await standardOfGym(GYM_A, onlyTheirs('standard_id'))).toBeNull();
+    expect(await standardOfGym(GYM_B, onlyTheirs('standard_id'))).toBe(onlyTheirs('standard_id'));
+  });
+
+  test('a concern with a bad standard is filed without it, and the answer says so', async () => {
+    const { status, said } = await send('coach/behavior-standards', {
+      action: 'raise_concern', athlete_id: ATHLETE, reason: 'Ignored a stop call.', severity: 'critical', standard_id: onlyTheirs('standard_id'),
+    });
+    expect(status).toBe(200);
+    expect(said.item.dropped).toEqual(['standard_id']);
+    const [filed] = (await db.query('select source_id, severity, metadata from pilot.safety_escalations where escalation_id = $1', [said.item.escalation_id])).rows;
+    expect(filed).toMatchObject({ source_id: null, severity: 'critical', metadata: { standard_id: null } });
+  });
+
+  test('a safety flag with a bad activity is raised without it, and the answer says so', async () => {
+    const flag = { athlete_id: ATHLETE, flag_class: 'system_guidance', flag_code: 'load_spike', trigger_detail: 'Seen on the floor.' };
+    const bad = await send('safety-flags', { ...flag, source_activity_id: activity(1) });
+    expect(bad).toMatchObject({ status: 201, said: { flag: { source_activity_id: null }, dropped: ['source_activity_id'] } });
+    const good = await send('safety-flags', { ...flag, source_activity_id: activity(0) });
+    expect(good).toMatchObject({ status: 201, said: { flag: { source_activity_id: activity(0) } } });
+    expect(good.said).not.toHaveProperty('dropped');
   });
 });
 

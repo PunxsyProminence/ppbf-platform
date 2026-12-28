@@ -26,9 +26,10 @@ import {
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
-import { ConflictError, LoginHeldElsewhereError } from '@/src/server/pilot/errors';
+import { ConflictError, LoginHeldElsewhereError, ValidationError } from '@/src/server/pilot/errors';
 import { GuardianLinkEndedError } from '@/src/server/pilot/guardianAccess';
 import { queryOne, withTransaction } from '@/src/server/pilot/db';
+import { assertCoachOfGym } from '@/src/server/pilot/gymReferences';
 import { createShadowResearchRequirement } from '@/src/server/pilot/shadowResearch';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -68,6 +69,8 @@ jest.mock('@/src/server/pilot/shadowAuthority', () => {
 jest.mock('@/src/server/pilot/shadowEvents', () => ({ emitShadowEvent: jest.fn() }));
 jest.mock('@/src/server/pilot/shadowTelemetry', () => ({ writeShadowTelemetryEvent: jest.fn() }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
+// Proven on a real database in gymReferences.pg.test.ts; that promotion asks it is pinned below.
+jest.mock('@/src/server/pilot/gymReferences', () => ({ assertCoachOfGym: jest.fn() }));
 jest.mock('@/src/server/pilot/entities', () => ({ upsertAthlete: jest.fn() }));
 jest.mock('@/src/server/pilot/shadow', () => ({ buildReviewResearchFields: jest.fn(() => ({})) }));
 jest.mock('@/src/server/pilot/shadowResearch', () => ({ createShadowResearchRequirement: jest.fn() }));
@@ -708,6 +711,16 @@ describe('intake promotion provisions guardians who can actually sign in', () =>
       }),
     });
   }
+
+  test('a coach who is not of this gym is refused before anything is written', async () => {
+    (assertCoachOfGym as jest.Mock).mockRejectedValueOnce(new ValidationError('coach_id must name someone in this gym.'));
+
+    const response = await POST(athletePromoteRequest({ coach_id: 'acct-elsewhere' }));
+
+    expect(response.status).toBe(400);
+    expect(assertCoachOfGym).toHaveBeenLastCalledWith('org-real', 'acct-elsewhere', 'coach_id');
+    expectNothingWritten();
+  });
 
   test('rejects an athlete PIN instead of silently discarding it', async () => {
     // The predecessor of this test asserted the PIN was "provisioned" -- but

@@ -46,13 +46,13 @@ Every row a request touches is journaled with its gym, then put back. A route is
 - a parent's requests are sent again with the parent linked to the child in gym B only;
 - every working request is sent again with gym B's rows gone, so a count, a date or a status taken from gym B shows.
 
-**Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
+**Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. A safety flag and a conduct concern are now saved without a bad link, and the answer says it was dropped; the others are refused. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
 
 | Record | Link |
 |---|---|
 | SHADOW recommendation | formula result (also another child's) |
 | Safety flag | activity (also another child's) |
-| New athlete, a change of coach, a coach review | coach |
+| New athlete (roster form, or a promoted intake case), a change of coach, a coach review | coach |
 | Data collection request | assessment protocol |
 | Conduct concern | behavior standard |
 | Local finding | activities, assessments |
@@ -64,7 +64,7 @@ Every row a request touches is journaled with its gym, then put back. A route is
 
 **Deliberate breaks, one at a time, 2026-12-28:** the organization filter taken out of 29 writes and checks: 25 caught. Four did no harm without it: two injury updates cancel themselves when a second row matches, a gap id is unique across gyms, and one read still met its own gym's row first. Each of the seven new link checks taken out: caught. With the guardian check broken, the read sweep reports 31 routes.
 
-Thirty-five columns link to a gym's row by id alone (`linksByIdAlone` in the report), and others have no foreign key at all. There only the code stops a wrong link. Whether a link names another child of the SAME gym is checked where the table above says so, and is not swept.
+Thirty-five columns link to a gym's row by id alone (`linksByIdAlone` in the report), and others have no foreign key at all. There only the code stops a wrong link. Whether a link names another child of the SAME gym is checked where the table above says so, and is not swept. Known miss in the read sweep: whether a symptom report was answered (`sparringSymptoms.ts`, `answered_since`) can lose its gym filter unseen.
 
 ### 1c: one login, a gym switch
 
@@ -74,7 +74,7 @@ What is there: `pilot.organization_memberships` holds one role per person per gy
 
 What is missing:
 
-- **OWNER DECISION: deleting a guardian who is in both gyms.** Today one gym's admin deleting that guardian marks the shared login deleted, so they lose the other gym too (`dataDeletion.ts`; the sweep holds it as a known gap). Recommended: the gym that deletes removes its own membership and links, and the login goes only when no gym holds it.
+- **OWNER DECISION: deleting a guardian who is in both gyms.** No guardian can be in two gyms today: the route that adds a membership refuses the parent role. Once one can, one gym's admin deleting that guardian marks the shared login deleted, so they lose the other gym too (`dataDeletion.ts`; the sweep holds it as a known gap, by its full text). Recommended: the gym that deletes removes its own membership and links, and the login goes only when no gym holds it.
 - The same question when a guardian's login is moved to a new email (`guardianLoginMove.ts`): the old login is switched off once it backs no guardian record in any gym, even if that person coaches in the other gym.
 - A switch. Every sign-in mints the session in the account's home gym, and no route changes it.
 - A safe way to add a second membership. `/api/pilot/platform/organizations/memberships` moves the login's home gym instead, `/api/pilot/platform/staff` refuses a login that exists in another gym, and an athlete's login is refused a second gym.

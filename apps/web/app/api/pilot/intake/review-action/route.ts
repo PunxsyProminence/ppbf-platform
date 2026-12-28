@@ -7,6 +7,7 @@ import { isCompetitionGatedWaiverType, lockCompetitionSafety } from '@/src/serve
 import { withTransaction } from '@/src/server/pilot/db';
 import { neutralLoginRefusal } from '@/src/server/pilot/errors';
 import { MEDIA_CONSENT_WAIVER_TYPE } from '@/src/server/pilot/guardianConsent';
+import { assertCoachOfGym } from '@/src/server/pilot/gymReferences';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
   assertShadowAuthority,
@@ -581,6 +582,8 @@ export async function POST(request: NextRequest) { // NOSONAR
         });
       }
     }
+
+    await assertCoachOfGym(principal.organizationId, promotion.athlete.coach_id, 'coach_id');
 
     const athleteCreatedAt = new Date().toISOString();
 

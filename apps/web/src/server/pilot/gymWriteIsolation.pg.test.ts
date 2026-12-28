@@ -187,17 +187,19 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
 const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status)$/;
 
 /**
- * The two places one login shared by two gyms reaches across, by how the finding
- * starts. The suite fails if one stops happening, so its entry leaves with the
- * change. Nobody can be in two gyms until step 1c ships. See GYM2_PLAN.md, 1c.
+ * The two places one login shared by two gyms reaches across, in full: anything
+ * more is a new finding. The suite fails if one stops happening, so its entry
+ * leaves with the change. No guardian can be in two gyms until step 1c ships.
+ * See GYM2_PLAN.md, 1c.
  */
 const KNOWN_ACROSS = [
   // A GAP, waiting on an owner decision: deleting a guardian who is in both gyms ends the login in both.
   'DELETE /api/pilot/admin/data-deletion as organization_admin: UPDATE session_tokens',
   // As ruled: the old login stays on while it backs a guardian record in any gym (guardianLoginMove.ts), so the answer depends on gym B's.
-  'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows',
+  'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows: '
+    + 'INSERT audit_events, INSERT shadow_events, UPDATE accounts, UPDATE organization_memberships, UPDATE parents, UPDATE session_tokens, answer',
 ];
-const known = (leak: string) => KNOWN_ACROSS.some((start) => leak.startsWith(start));
+const known = (leak: string) => KNOWN_ACROSS.includes(leak);
 
 /**
  * Columns named like a link that are words, not one (read in source,
@@ -757,7 +759,7 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
     working.forEach(({ name, found }, index) => {
       const unsteady = new Set([...differing(first[index], second[index]), ...differing(second[index], restored[index])]);
       const swayed = differing(second[index], alone[index]).filter((cell) => !unsteady.has(cell));
-      if (swayed.length > 0) leaks.add(`${name} as ${found.role}: differs without gym B's rows: ${swayed.slice(0, 5).join(', ')}`);
+      if (swayed.length > 0) leaks.add(`${name} as ${found.role}: differs without gym B's rows: ${[...new Set(swayed.map((cell) => cell.replace(/^\d+ /, '').replace(/\.\w+$/, '')))].sort().join(', ')}`);
     });
     // Gym B came back exactly as it was.
     expect(changedFrom(pristine, await fingerprint())).toEqual([]);
@@ -778,7 +780,7 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
     expect(moved).toEqual([]);
     expect([...leaks].filter((leak) => !known(leak))).toEqual([]);
     const asked = (entry: string) => routes.some(({ method, path: route }) => entry === `${method} ${route}` || entry.startsWith(`${method} ${route} `));
-    expect(KNOWN_ACROSS.filter((start) => routes.some(({ method, path: route }) => start.startsWith(`${method} ${route} `)) && ![...leaks].some((leak) => leak.startsWith(start)))).toEqual([]);
+    expect(KNOWN_ACROSS.filter((leak) => routes.some(({ method, path: route }) => leak.startsWith(`${method} ${route} `)) && !leaks.has(leak))).toEqual([]);
     // Prove it, or add it to gymIsolationOpen.json.
     const listed = new Set(Object.values(OPEN.write).flat());
     expect([...Object.keys(unproven), ...Object.keys(refusedOnly)].filter((name) => !listed.has(name))).toEqual([]);
