@@ -1,27 +1,28 @@
 # SHADOW: from "find the problem" to "find the most efficient next step" (design only)
 
-**Status: DESIGN. No code, no migration, no number set, nothing in force.** Work item ALGO-IMPROVE-DESIGN (issue #3005, comment 8101310934; GO 8107008694). Read at main `8c6ac2a17de9893e5b774dfec378f971bf06d4a6`; every cited line reads the same at `b3fbd37` (2026-12-27).
+**Status: DESIGN. No code, no migration, no number set, nothing in force.** Work item ALGO-IMPROVE-DESIGN (issue #3005, comment 8101310934; GO 8107008694). Read at main `8c6ac2a17de9893e5b774dfec378f971bf06d4a6`; every cited line reads the same at `b3fbd37` (2026-12-27). **Changed on 2026-12-28** after the owner answered section 11.1 (owner's words: #3005 comment 8146110924; App Overwatch's reading and GO: 8146583711). `OD:` line numbers are still those of `b3fbd37`; the entry ids are the lasting reference.
 
 The owner, 2026-12-26, as quoted in the work item: *"ok we are not just looking for problems and gaps in training we are also looking for efficient improvment in the athlete"*.
 
-**Labels.** OBSERVED: read in the code, with file and line. INFERRED: reasoned from that. UNVERIFIED: not checked. Section 2's rows are OBSERVED unless marked. An outside claim carries a mark like [U3], which points to section 11.3. **No outside source was opened for this document**, because the session's network refuses them, so every [U] claim is UNVERIFIED.
+**Labels.** OBSERVED: read in the code, with file and line. INFERRED: reasoned from that. UNVERIFIED: not checked. Section 2's rows are OBSERVED unless marked. An outside claim carries a mark like [U3], which points to section 11.3. **No outside source was opened for this document**, because the session's network refuses them, so every [U] claim is UNVERIFIED. A mark like [O1] is a source App Overwatch opened, not this lane.
 
 **Paths.** `pilot/` is `apps/web/src/server/pilot/`, `infra/` is `infra/azure/`, `OD` is `docs/current/OWNER_DECISIONS.md`.
 
 ## 1. The answer in one page
 
-**Build Option A.** For one athlete and one target, the app shows the readings before and after a piece of work, and what the work cost in sessions, minutes and load. When a coach asks, it lists the next options, with each limit named. It puts options in order only when this athlete's own record supports an order. The coach picks, and the pick becomes an intervention the app can learn from.
+**Build Option A first, then add the gym's starting point (Option B).** For one athlete and one target, the app shows the readings before and after a piece of work, and what the work cost in sessions, minutes and load. When a coach asks, it lists the next options, with each limit named. It puts options in order only when this athlete's own record supports an order. The coach picks, and the pick becomes an intervention the app can learn from.
 
 What a reader should know first:
 
 1. **An order will be rare.** Comparing two options needs at least 20 separate readings on one target, and five of them must fall between accepting an option and starting it, **for each option** (section 4.4). Work that starts at the next session, as most likely does (INFERRED), gives no usable episode, and a drill picked outside the options screen almost never does. For many athletes the unordered list is all they will ever see. It is useful on its own, and it ships first.
 2. **No target closes the whole loop today** (section 7.1). The one gap the app can judge is about energy, and no drill is matched to energy. Behaviours have drills, but their verdict is on hold. The loop first closes for behaviours, after the lesson path (queue 8 to 12) and after more drills carry a skill code.
 3. **Only ruling C can say an improvement is supported.** Ordering needs something finer: in simulation ruling C finds about 7.9% of real one-SD improvements (`OD:827`). So ordering uses a separate comparison, which never claims that anything worked.
-4. **Until the simulation passes, coaches see raw facts only:** readings, dates and counts. No change figure, no ranges, no "higher" or "lower" about readings, no next-step prompt, no order (section 8). Pattern tiers rest on their own ratified bar and are not held back.
+4. **Until the simulation passes, coaches see raw facts only:** readings, dates and counts. No change figure, no ranges, no "higher" or "lower" about readings, no next-step prompt, no order (section 8). The one exception is the starting point, after its own simulation passes (section 8.1). Pattern tiers rest on their own ratified bar and are not held back.
 5. **Two gaps in today's records block learning about drills.** Nothing records which drill or workout an intervention was: the table has no such column (`infra/pilot_slice_postgres_intervention_executions_migration.sql:42-76`), and only 91 of the 768 drills in the seed file have a skill code (`apps/web/seed-data/drill-library/seed_drill_library.csv`).
 6. **"Stalled" is not delivered.** The work item asks for it. Saying it needs the smallest change that matters for each measure, and no source supplies one yet (section 3.2, answer 2).
+7. **A thin record gets a starting point from the gym** (section 4.6). It is a staff-only total with 10 or more other athletes behind it, and the athlete's own record then adjusts it. It covers coach-observed behaviours only, not energy. In a small gym it will often be missing.
 
-Three questions go to the owner (section 11.1): using other athletes' records, suggesting nutrition numbers, and letting the app say which work was followed by the larger change. The first build needs none of the answers.
+The owner has answered the three questions (section 11.1): yes to other athletes' records as a starting point behind the screen; a drafted nutrition number at every age, on published sources; and yes to saying which work was followed by the larger change. App Overwatch applied that as option A: never that it was the cause.
 
 ## 2. What exists today
 
@@ -51,7 +52,7 @@ Three questions go to the owner (section 11.1): using other athletes' records, s
 - **Harder is not better by itself.** The scaling manual in the drill library says: "Harder is only better if the target behavior still appears" (`infra/pilot_slice_postgres_drill_library_v3_migration.sql:49-51`).
 - **Some drill text is unreviewed.** In the seed file, 786 of 2,304 demand-level rows are marked `scaffold_needs_coach_review` and 228 `literature_grounded_draft` (`apps/web/seed-data/drill-library/seed_drill_scale_levels.csv`).
 
-**Approved proposal 021 (Adaptation Engine).** The owner approved the fourteen engine proposals as proposals; thresholds inside them are not ruled (`OD:11960, :11974, :11979`). This design keeps three of 021's boundaries: no fitness-fatigue model, no single "adaptation score" and no comparison between athletes (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:19, :25, :77`). It goes past a fourth: 021 allows only simple arithmetic on stored values and never its own inference that an attempt "improved after intervention X" (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). The comparison in section 4 is an inference. The reason to go further is the owner's request for efficiency. The two reviewers split on whether an AI may decide that, so it is Question 3 and call 9. Option D does not need the answer.
+**Approved proposal 021 (Adaptation Engine).** The owner approved the fourteen engine proposals as proposals; thresholds inside them are not ruled (`OD:11960, :11974, :11979`). This design keeps two of 021's boundaries: no fitness-fatigue model and no single "adaptation score" (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:19, :25`). It goes past two others, by the owner's answers of 2026-12-28. The comparison in section 4 is an inference, where 021 allowed only simple arithmetic. The starting point in section 4.6 pools athletes, for staff only, where 021 kept a coach's view to one athlete. 021 and 017 carry matching notes, and no athlete or parent ever sees another athlete's results (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:77`).
 
 ### 2.3 Rulings this design rests on
 
@@ -71,7 +72,8 @@ Three questions go to the owner (section 11.1): using other athletes' records, s
 | Owner's answers to NUTRI-2 Questions 1 to 4 (App Overwatch, #3005 comment 8108870461, 2026-12-27; the `OWNER_DECISIONS.md` entry is still to come) | Question 3: "B: Like adults", with the youth margins of NUTRI2_PLAN section 2.1 and the coach-set limits, a missing limit asking. Question 4: "B: No, entries only". Questions 1 (dose) and 2 (sleep) do not touch this design | Under-18s get the same nutrition pointer as adults (section 5). Nothing about nutrition here reaches a parent |
 | OD-2026-10-17-018 | No weekly contact number | Contact is never load, and never a cost |
 | OD-2026-11-17-004, extended to Rule 7 by OD-2026-11-18-004 (`OD:6598`) | No load ratio for under-18s and their parents | No ratio of load to a usual week is made here, for anyone |
-| OD-2026-11-11-002 (`OD:8181-8188`) | "richer views of their OWN record (never cross-athlete comparison)" | Own record first; Question 1 |
+| OD-2026-11-11-002 (`OD:8181-8188`) | "richer views of their OWN record (never cross-athlete comparison)" | The owner's intent, 2026-12-28: the athlete never sees other people's records, and SHADOW may use what it needs behind the screen. Section 4.6 is staff-only |
+| Owner's answers to section 11.1 (#3005 comment 8146110924; applied in 8146583711). OWNER_DECISIONS entry owed | Question 1: B, as a starting point. Question 2: B2, after the published research. Question 3: A, yes | Sections 4.6, 5 and 11.1. Every limit of B stands |
 
 SIA-14 (App Overwatch, comment 8036829339): "two tracks, by design". This design does not need check-ins to feed patterns. It shows the two tracks side by side and never mixes them, so there is no question to ask.
 
@@ -129,6 +131,8 @@ The whole prompt is off until section 8's row for it passes. It is not clearance
 
 When ruling C says "no improvement shown" and the answer is 4, the line reads: "Readings after were higher, but the checks did not support an improvement."
 
+**"Improved after".** For one piece of work, the line may read "Improved after this work" ("improved after" is the owner's phrase), when the answer is 4 **and** both of ruling C's tests met their bar on that episode. It states an order in time, and never that the work was the cause. It is a line about one piece of work, not the lesson label, and the two are never shown under one heading. Anything stronger comes only through the approved ladder: "Improved after lesson", "Likely worked", "Worked, replicated" (OD-2026-10-17-027, ruling 2; OD-2026-12-20-001).
+
 The screen never says "supported" about an episode. Only a gap's verdict or a lesson label may say that.
 
 A gap's own verdict keeps its place, words and window. It is labelled "the first five check-ins after the start day", so the two are not confused.
@@ -172,7 +176,7 @@ An unusable episode is listed with its reason and used for nothing else.
 
 A cost that is missing or zero reads "not known", and nothing is divided by it.
 
-Until section 8 passes, the screen lists the five readings before and the five after with their dates, and the costs, side by side. It shows no change, no average and no rate, because a signed change is "higher" or "lower" in another form. It applies no time limit either, since only the simulation may set one: the dates show the coach how old a reading is. The last five readings before the first session are listed even when rule 2 makes the episode unusable, with that reason beside them.
+Until section 8 passes, the screen lists the five readings before and the five after with their dates, and the costs, side by side. It shows no change, no average and no rate, because a signed change is "higher" or "lower" in another form. The starting point is the one exception, after its own simulation (section 8.1). It applies no time limit either, since only the simulation may set one: the dates show the coach how old a reading is. The last five readings before the first session are listed even when rule 2 makes the episode unusable, with that reason beside them.
 
 **The ratio problem.** Dividing change by cost is fair only if change grows in a straight line from zero cost [U6]. If early sessions bring more gain than later ones (INFERRED; no source is claimed), a short episode looks "efficient" only because it was short. So a rate never decides an order.
 
@@ -240,14 +244,85 @@ Even then most real differences will not show. By arithmetic, with independent r
 
 | Case | What the coach sees |
 |---|---|
-| Fewer than two options with a usable episode | "Not enough evidence to order these." Options by name |
-| No option can be named | "No clear difference between these for this athlete." |
+| Fewer than two options with a usable episode | "Not enough evidence to order these." Options by name. A starting point may appear (section 4.6) |
+| No option can be named | "No clear difference between these for this athlete." A starting point may appear (section 4.6) |
 | Sessions, days or starting level too different | "Not compared: tried under very different conditions." |
 | An option in the band has an unconfirmed heat or supervision limit | "Confirm the limits on C to compare." No option is named |
 | One option named | "Larger change for this athlete, in similar work, than A and C", with its readings |
 | An option whose readings went down | Listed by name with its readings. No label |
 | An option never tried by this athlete | "Not tried yet", in the same list, not below |
 | An option with a target the app cannot measure | "Not measured by the app", in the same list, not below |
+
+### 4.6 A starting point from the gym
+
+The owner's purpose: when an athlete's own record is thin, others give "a starting point", and the athlete's own record makes the adjustment. This is Option B, under every limit in section 11.1. It is staff-only. It is a separate line from the naming in 4.3, which does not change, and it appears only when 4.3 names nothing.
+
+**The gym total.** For one behaviour, one option at one demand and contact level, and one band of sessions delivered: each athlete's average change over usable episodes (4.1), then the average of those averages. Each athlete counts once.
+
+| Rule | Why |
+|---|---|
+| At least **11 contributing athletes**: the 10 of [O1], plus one | With 11, at least 10 others remain whoever the page is about, so the minimum never depends on whether this athlete is one of them. [O1] is a rule for published school results, borrowed here |
+| Under-18s and adults are never in one total. An episode joins a total only if **every** reading and delivered session in it falls in one age group. One that crosses the 18th birthday joins no total; it still counts in the athlete's own record, which mixes nobody. An athlete with no date of birth joins no total and gets no starting point | The owner's limit |
+| Only fields B allows are used to match | So days from first to last session and starting level do **not** match a total. Growth and room to improve are less controlled. The setting of a reading is not on B's list either, so a total cannot tell a gain seen only in practice. Training experience is allowed but left out, because it would split the groups further |
+| **No total for energy** | Its readings are check-in answers, which B may not use |
+| A coach's report that came from a pose draft is left out | B bars video and pose data. Such a report names its draft (`infra/pilot_slice_postgres_behaviour_drafts_migration.sql:4-9`). An episode with a reading that rests on one joins no total; its readings are not chosen again without it |
+| Only "shown" or "not shown" is read from a behaviour report, never its text | B bars behaviour notes |
+| No total across bands or age groups is shown | A small group could be found by subtraction |
+
+**Keeping one child from being worked out.** A total is a fixed snapshot.
+
+- **A new total is shown only if at least 11 of its contributions have never been in any total shown before** for that option, in any band, under any approved values, including one taken down. In any mix of totals, the newest one then holds at least 11 contributions that no earlier one holds, so whatever adding and subtracting leaves still covers 10 athletes besides the one being viewed. INFERRED from [O1]. Comparing totals in pairs is not enough: three can each differ by 11 and still leave one child. Row S7 is a hard rule in the app too, not only in the simulation.
+- The check uses random ids, one for each contribution, that hold no result and no athlete. **An id changes only when that athlete's own records behind it change:** another usable episode, one that stops being usable, or a corrected one. A setting that moves every figure at once, such as a behaviour's direction or new approved values, changes no id. If the records go back to what they were, the earlier id comes back. Otherwise one such change would make everybody look new, and one child could be found by subtraction.
+- **Counting to 11.** A contribution counts as never shown only if it holds an episode, or a corrected reading, that was never behind a shown total. So merging two bands makes nobody new. A changed contribution has a new id and counts once. It does not count if its figure, worked out in the same way, comes out the same. The server keeps the link from an athlete's contribution to its id until the final purge, when only that link goes. So an athlete restored before then with the same records does not count either.
+- **When a total comes down.** It is judged on the episodes it was made from. It is taken down whole, with nothing recalculated, as soon as one of **those** would no longer be used, or would give a different figure or age group, for any reason. Examples: an athlete deleted; an episode or one of its readings corrected; `confounded`; other work on the same target recorded later inside its span (4.1, rule 4); a corrected date of birth; a behaviour's direction set or changed.
+- **What leaves it up.** A new episode or a new athlete: they count toward the next total. A correction that changes nothing used, such as a typo in a note. New approved values that would use the same episodes in the same band.
+- If the change is undone, the same snapshot may be shown again with its first date, because it reveals nothing new. If a newer total was shown meanwhile, the newer one stays. One taken down for a deletion never returns.
+- A coach may guess from a take-down who was in it. That is accepted: it shows membership, never a result. Slice 21 records the kind of cause and the account that acted, never the athlete.
+- A snapshot also has a maximum age, set with the other approved values, after which it is taken down.
+- Totals are shown **only together with a starting-point line**, for the options that line compares. Two bare numbers side by side would read as an order that nothing has tested. With no line, the screen says "No starting point from this gym", unless the athlete's own record names an option.
+- What is shown is the full snapshot total, "10 or more athletes" and the date. It never shows a figure with this athlete taken out, the adjusted figure, the exact count, who is in it, or how this athlete compares with it.
+- **The cost:** in a small gym a total can hardly ever be replaced, and one corrected episode takes it away. With 12 contributors, 11 contributions must be ones never shown before: from a new usable episode of the same option in the same band, or from an athlete joining. That may take years, and once the maximum age has passed a small gym may have no total at all.
+
+**The adjustment.** For each option the starting value is the gym total, with this athlete's own share taken out on the server. It counts as **K episodes**:
+
+`adjusted change = (m x own average + K x gym average of the others) / (m + K)`, where *m* is this athlete's usable episodes of the option in the band, at whatever age they were done, because they are this athlete's own. The gym total is the one for the athlete's group today.
+
+With no episode of their own, the value is the gym's. Once *m* is larger than K, the athlete's own record counts for more than half, and its share keeps growing. K is one number for every option, chosen by simulation from a list fixed in advance. None is proposed here.
+
+**The range.** The own part has the error of section 4.3. For the gym part, S² is the variance between the *n* contributing athletes' averages. Two forms are tested, and **neither is the starting pick**: the exploration split chooses.
+
+| Form | Error of the gym part | What it speaks about |
+|---|---|---|
+| Wide | T² + S²/n, where T² is S² less the part due to reading error, and never below zero | This athlete's own lasting effect. With no own episodes it speaks when athletes respond alike, and rarely when they do not. With few athletes T² is itself uncertain, so S5 may find it too narrow |
+| Narrow | S²/n | The mix itself: the gym's average, moved toward this athlete. It speaks more, and says less about this athlete |
+
+Each part is multiplied by its share squared and the parts are added. The error of a **difference** adds both options' errors. That treats them as independent, which athletes in both totals break, so 8.1 varies the overlap. The smaller degrees of freedom apply; with no own episodes, the gym part's. If S is zero, nothing is said.
+
+**When the line appears.** All must hold, within one session band, using the totals for one age group:
+
+1. the option's adjusted change has its whole range above zero, and so does the difference between it and **every** other option with a total, of which there is at least one. An option left out because of a limit is named, as in 4.3;
+2. no limit stops it. An option past a limit is never the starting point. Every option with a total needs its heat and supervision limits confirmed first, tried or not; while one is unconfirmed, no line is shown for that band (section 6);
+3. the practice-only guard of section 5 does not stop it. That guard reads this athlete's **own** episodes, so it does not apply to an option they have not tried;
+4. the option's own average, if there is one, did not go the wrong way.
+
+**Ruling C is not used here** (call 22). The line is never an answer about one piece of work, so it may appear where section 3.3's answer is "not known". Baselines that were already rising are therefore a required case in 8.1. Where a card also says "the checks did not support an improvement", the line adds: "This answers a different question: where to start, not whether that work helped."
+
+If two bands point to different options, nothing is shown. If the athlete's own record names an option, that line stands alone.
+
+**What the coach reads.** The words follow what was calculated:
+
+> *No own episodes of these options:* Starting point from this gym: the average change was larger after A than after B or C, across 10 or more athletes for each. It is not this athlete's record, and it does not say A was the cause.
+
+> *Some own episodes:* Starting point: with this gym's averages and this athlete's own 3 episodes taken together, the change was larger after A than after B or C. It does not say A was the cause.
+
+If the totals shown point to another option that no limit stops, the second line adds: "On the gym's averages alone, it was larger after B." Options with no total stay in the list as "no gym total".
+
+**What it cannot tell.**
+
+- Coaches choose work by need, so athletes given A may differ from those given B. With age left out, growth cannot be told from training.
+- An athlete who responds less than the gym to everything will look worse on the options they have tried than on those they have not, and the other way round for one who responds more. The simulation must include both.
+- A gym average may be a gain seen only in practice, because the total does not know the setting.
+- A coach may still guess who is in a total. And 11 athletes with usable episodes of one option in one band will be rare (INFERRED). Slice 20 ends with a decision: is it worth building?
 
 ## 5. The recommender
 
@@ -260,17 +335,25 @@ Even then most real differences will not show. By arithmetic, with independent r
 | Drills | Active drills whose primary **or secondary** skill matches the target's (`pilot.drill_library.skill_id`, `pilot.drill_secondary_skills`), and their coach-set easier links | A drill that names the current one as its easier option (the link read the other way: INFERRED to mean harder, so it is worded "the current drill is recorded as an easier option for this one"); the next demand level, A to B to C, with its review mark shown when its text is a draft or a scaffold |
 | Workouts | Active templates with an item on such a drill | The same, at the next level |
 | Work this athlete has already done | Any drill or workout with an episode for this athlete on this target, if it is still active, whether or not its skill code matches. Without this, a drill accepted from the full list could never be compared later | The same |
-| Nutrition | Logged energy or protein **below** a target the coach has already set, from the rule already planned for it (`docs/current/NUTRI2_PLAN.md:269-270`). No number is suggested (Question 2) | None |
+| Nutrition | Logged energy or protein **below** a target the coach has already set, from the rule already planned for it (`docs/current/NUTRI2_PLAN.md:269-270`). From slice 18, also a drafted number (below) | None |
 
 - A library drill reaches an athlete only through the gym's own drill (`pilot.drills.reference_drill_id`). An option with none says "not in the gym's drills yet". A drill that still needs a coaching cue is shown as not assignable yet.
 - Drills with no skill code cannot be matched. The screen gives the count and links to the full list. Until more are coded, that count will be large. Secondary skills add almost nothing yet: the seed file has one.
 - **Energy has no skill code.** For an energy target no drill is matched, so the list holds only work this athlete has already done for energy, and says so. The coach picks from the full list. Picked on this screen, the drill is accepted and has an accept day, so the work can give an episode if five readings fall before the first session. Picked anywhere else, it has only the day it was recorded, normally the day the work starts, and will rarely give one.
 - **The nutrition pointer is the same at every age**, following the owner's "Like adults". It speaks only when logged intake is below the coach's target, so it never suggests eating less, to anyone. The rule behind it is off until the coach also sets a day count, and it needs a low end to the target. The wording is about the log: "Logged energy was below the target on N of the last 7 days. Food may not all be logged." For a minor, the coach-set limits are asked for first, as for every option (section 6).
+- **The drafted number (slice 18; Question 2, B2).** The coach asks, edits and saves; nothing is set by itself. During a weight-cut plan it is shown with the plan's status, as the pointer is. A minor's limits are asked for first.
+  - **It is a daily need, not a resting estimate.** NUTRI-2's adult equations (Mifflin-St Jeor, Cunningham) stay what they are: a helper about resting energy, with the floor "do not drop below the athlete's RMR" (`docs/current/NUTRI2_PLAN.md:177-180`; order 8147981404 says they are resting estimates). They are never offered as the daily number, and the two are shown under separate labels.
+  - **One source at every age:** the 2023 DRI equations [O2], cited with the page and the equation used. Its child equations cover ages 3 to under 19, and its adult equations 19 and over, with a separate equation for each sex and activity category (App Overwatch's copies: comments 8146695945 and 8148089457).
+  - **An 18-year-old gets the child equations**, because the source's own split puts them there: its child table runs to "<19 years", and its adult one is headed "Adults 19 years and older". The app still treats them as an adult in everything else.
+  - **Inputs:** age, height and weight; the activity level and the sex term, which the coach picks (the app stores no sex, and the activity level moves the result a lot). If any is missing, no number is given and the screen says which. The dates of the height and weight used are shown, because a growing child's old height gives a number that is too low. The sex term is used once and not stored, as in NUTRI-2.
+  - The source stands beside the draft, with "general-population estimate, not made for athletes". That label is this design's own caution: App Overwatch found no note about athletes on the page. It is never offered as a target for changing weight. NUTRI-2's youth reference stands beside a minor's macros. This design settles the energy number only. Whether a protein or other number is drafted, and from which source, is left to slice 18's plan: Question 2 covered those too, and the owner's answer is not narrowed here.
+  - **Pregnancy and breastfeeding are not covered.** The source has separate equations for them. The app stores no such field and does not ask, so a fixed line stands beside every drafted number, whoever it is for: "This number does not cover pregnancy or breastfeeding".
+  - No energy number is drafted for anyone until [O2] is recorded as approved, for that age group.
 - **A weight-cut plan is not an option here, for any athlete.** Plans, the youth margins and their checks belong to NUTRI-2 (N2-9b for under-18s). The pointer still shows during a plan, because a shortfall during a cut is what a coach most needs to see. Beside it stand the date the target was set and the plan's status: a link to the active plan, "no active plan", or "plan status could not be read". When both dates are known and the target is older than the plan, it adds "This target was set before the current plan." Today the status is always unknown, because no reader for plans exists yet (`pilot/nutritionRecoveryRules.ts:38`). NUTRI-2's own coach alerts are not changed.
 
 **2. Check limits** (section 6).
 
-**3. Order**, or abstain, inside one target and one kind. Drills, workouts and nutrition are never ordered against each other. This athlete's own episodes are the only evidence in Option A.
+**3. Order**, or abstain, inside one target and one kind. Drills, workouts and nutrition are never ordered against each other. This athlete's own episodes are the only evidence for naming. The gym's starting point is a separate line (section 4.6).
 
 **4. Show why.** The episodes behind each option: dates, sessions, days, readings before and after, costs, "in practice only" where it applies, the drill's stop rules, and whether the drill asks for coach authorization.
 
@@ -300,7 +383,7 @@ Limits are read before any ordering, for every option. **An option past a limit 
 | Supervision | The coach's own words (`pilot/athleteMinorLimits.ts:52`) | Code cannot compare text. It is shown word for word, and confirmed in the same way |
 | Weight-cut percent of body weight | `pilot/athleteMinorLimits.ts:51` | No option here is a weight cut, so there is nothing to compare. For a minor it is still asked for, and NUTRI-2's plans apply it |
 
-**An option is not compared or named until its uncheckable limits are confirmed.** Where the athlete has a heat or supervision limit set, each option that could be compared carries a "fits this limit" confirmation in the list, for a minor or an adult. It appears only once naming is switched on (slice 16) and at least two options in a band could be compared, so Option D never asks for it. Confirming is not an ask under rule 2.
+**An option is not compared or named until its uncheckable limits are confirmed.** Where the athlete has a heat or supervision limit set, each option that could be compared carries a "fits this limit" confirmation in the list, for a minor or an adult. It appears only once naming is switched on (slice 16) and at least two options in a band could be compared, or once the starting point is (slice 23), for every option with a gym total in a band where at least two have one. Option D never asks for it. Confirming is not an ask under rule 2.
 
 **Skipping one must not change the winner.** While any option with a usable episode in the band is unconfirmed, none in that band is named, and the screen says which to confirm. If the coach answers that an option does not fit, it is treated like one past a limit: out of the comparison, and the line about any named option says so by name. So every limit is dealt with before any ordering, as the work item asks. The coach can still accept an unconfirmed option.
 
@@ -387,20 +470,24 @@ INFERRED from how PostgreSQL's row locks and foreign keys work; the tests in sli
 | Close without accepting (13) | Draft id; request key; "none" or "something else"; optional reason | The stored outcome | A draft already accepted or already closed; a repeat of the same request writes nothing |
 | Issue (14) | Acceptance id; confirmations of any limit that changed since, by the rows shown; the scale level for a step that has none, when asked | Id of the assignment or workout; whether it was already issued. Or, with nothing written, what changed and must be confirmed | A repeat writes nothing; a restricted athlete at a sparring level; an acceptance of another athlete; a changed limit not confirmed |
 | The existing assignment read (14) | No change | Adds the level, A, B or C, and nothing else | An athlete and a parent see no limit, reason, draft id or acceptance id |
-| "Fits this limit" (16) | Draft id; one option on it; fits or not | The list as it now stands | An option not on the draft |
+| "Fits this limit" (16, or 23 if that comes first) | Draft id; one option on it; fits or not | The list as it now stands | An option not on the draft |
 | The next-step prompt (16) | Athlete; target | The prompt or nothing, with any hold or restriction warning | None of its own |
 
 Limits go to staff only, in every row. If the accepted drill or workout version was replaced before issuing, nothing is issued and the coach asks for a new list; that is a new draft, so the one-outcome rule does not stand in the way.
 
 Starting the work is a separate act, later than accepting, because a plan is not a delivery.
 
+**No active set, no starting point.** Its own values (K, the form of the range, the confidence level, the least number of own episodes, the maximum age), and those carried over from the first simulation, go into an approved set that an organization admin ratifies, as below. Without one in force for the gym, no total is made and no line is shown: slice 21's writer stays idle until slice 23's values are ratified. When a set is replaced, a total stays up only if the new set would use the same episodes in the same band.
+
 **Bars.** Reused with no change: 5 before and 5 after, ruling C's two tests, and the gap bar with its scope. New: one approved set holding ruling C's values for episodes and the comparison's own values, put in force the same way: frozen in code, then ratified by an organization admin.
+
+**The starting point's own rules (slice 21).** The table of contributors is read by the server only: no route returns it, and no log names it. The other rules above apply, with one more test in each slice: a request can never lead to a total on fewer than 11 athletes.
 
 **Deletion.** Coaching records are to be kept de-identified at the final purge (OD-2026-10-06-023, ruling 5, `OD:12575`). The working example is `pilot.behaviour_observations`: the athlete becomes a token and names are scrubbed from notes (`docs/DATA_RETENTION.md:363-371`). `improvement_drafts` follows it, with links to deleted rows emptied. Decisions and recommendations are not an example to copy: the purge job names neither, so they are deleted with the athlete today. The slice that adds the table also adds it to the purge and to the privacy list (`pilot/privacyTiers.ts`).
 
 ## 8. Simulation first
 
-No change figure, no range, no "higher" or "lower" about readings, no next-step prompt and no order is shown until this has run and two AI reviewers have approved the values. The plan follows items 8a and 8b (`research/sim/results/item8b/PREREGISTRATION_8b.md`) and lays out aims, data, targets, methods and measures in the ADEMP form [U10]. Its rules are merged before any run [U11]. Seeds, splits and the "hold-out runs once" rule are item 8's. **Synthetic data only.**
+No change figure, no range, no "higher" or "lower" about readings, no next-step prompt and no order is shown until this has run and two AI reviewers have approved the values. This is about the athlete's own record; the gym's starting point waits for a simulation of its own (section 8.1). The plan follows items 8a and 8b (`research/sim/results/item8b/PREREGISTRATION_8b.md`) and lays out aims, data, targets, methods and measures in the ADEMP form [U10]. Its rules are merged before any run [U11]. Seeds, splits and the "hold-out runs once" rule are item 8's. **Synthetic data only.**
 
 **Aim.** Does a coach with this draft get more true improvement from the same number of sessions than the same coach without it, and does the draft stay quiet when it should?
 
@@ -456,29 +543,62 @@ The hold-out then tests that one choice. If (d) or (e) wins the exploration, sec
 | 4 | The draft is not worse than (a) beyond a fixed margin at any coach level | It harms a good coach's athletes |
 | 5 | It speaks at least a fixed share of the time where a clear difference and enough readings exist (judged from the made-up athlete's history, not from the arm chosen), and is silent in the thin cases. The share of all work that gives a usable episode is reported beside it | It is almost always silent, or speaks on thin evidence |
 | 6 | Ranges contain the truth as often as they claim, under the generators that break its assumptions too | They are too narrow. Then answers 2 to 5 stay off as well |
-| 7 | Each answer in section 3.2, and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off. If answer 4 fails, no option can be named, so the result is "none supportable" |
+| 7 | Each answer in section 3.2, section 3.3's "Improved after", and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off. If answer 4 fails, no option can be named, so the result is "none supportable" |
 | 8 | A practice-only option is not named first more often than a fixed rate | One case goes over |
 | 9 | No option past a readable limit is ever named; nothing is listed for a minor with one of the four limits missing; no sparring-level option is ordered for a minor with no 7-day number; no option is named in a band where one with a usable episode is unconfirmed; an option left out because of a limit is always mentioned | A single case |
 | 10 | The committed choice (one order method, one version of rule 2 with its N, one range and one least number of episodes) is not worse, on true gain, than any **eligible** arm it was chosen over by more than a fixed margin. An arm thrown out for false orders is no rival. With no other eligible arm, the row is met | It is worse by more. Nothing is swapped in |
 
-**If rows 1 to 6 and 8 to 10 do not all pass in a scope, the result for that scope is "none supportable"**, as in item 8b's rule. Raw facts and the unordered list stay. There is no second hold-out.
+**If rows 1 to 6 and 8 to 10 do not all pass in a scope, the result for that scope is "none supportable"**, as in item 8b's rule. Raw facts and the unordered list stay, except for the starting point where section 8.1 lets it run. There is no second hold-out.
 
 **Values it would choose** (none is proposed here): the confidence level of the ranges; the allowance for neighbouring readings; the least number of usable episodes per option; the edges of the three bands; how old an input may be, and how long after the work a reading may fall; ruling C's NAP floor and trend ceiling for episodes.
 
 **One value it cannot choose:** the smallest change that matters. A simulation shows what can be detected, not what is worth having. That needs a source or a reliability study for each measure, then two reviewers.
 
-**What it will not show.** Real gyms may differ from made-up ones. The stored drafts, with what the coach chose, allow a later check on real picks, as item 8b's record asks (`OD:829`).
+### 8.1 The starting point has its own simulation
+
+It stays out of the first simulation. It is built on values that simulation settles, it covers behaviours only, and adding it would multiply the arms of a hold-out that runs once. It gets its own pre-registration, fresh seeds and its own single hold-out, **before any build that reads across athletes**.
+
+**When it may run.** If the behaviour scope of the first simulation passed. Or if that scope failed only because the draft was too quiet: row 5 for silence, row 3 for too little gain, rows 2 and 8 "not evaluated" for the same reason, or row 7 for the next-step prompt or "Improved after", which the starting point does not use; and no other row failed. Then naming stays off, and two reviewers may approve, **for the starting point only**, every value from the committed choice that a usable episode and its range need: the version of rule 2 with its N, how old an input may be, how long after the work a reading may fall, the range, the allowance for neighbouring readings, and the bands. The starting point's own pre-registration sets its confidence level and its least number of own episodes. In any other case it does not run.
+
+**Compared:** own record only; own record plus the starting point, for each K and each range; the coach's usual pick, at the coach levels of section 8. An arm is eligible only if it passes rows S1, S2 and S5. Then the most true gain wins.
+
+**Varied besides section 8's list:**
+
+- gyms from too small to large, and how many athletes are in both options' totals;
+- athletes whose best option is the gym's worst, and options that work the same for all or very differently;
+- athletes who respond less, or more, than the gym to everything, with only some options tried;
+- coaches who give A to the harder cases, and mixed ages inside the under-18 group. **How strong** each is, is fixed in the pre-registration;
+- baselines that were already rising, and gains seen only in practice, both in the gym totals and in the athlete's own episodes;
+- athletes joining, leaving and being deleted, and episodes corrected or marked `confounded` after a total was shown;
+- athletes who turn 18 partway, so that their page moves from one total to the other.
+
+| # | Must hold in the hold-out |
+|---|---|
+| S1 | False starting points stay under the fixed rate in **every** case where no option differs, coach selection, mixed growth and rising baselines included |
+| S2 | Starting points that are wrong **for this athlete** stay under a fixed rate, counted separately for athletes who differ from their gym and for those who respond less or more to everything |
+| S3 | More true gain than own record only, over a fixed number of sessions, by a fixed margin, at a named coach level that picks better than chance |
+| S4 | No worse than the coach's usual pick, and no worse than own record only, beyond a fixed margin, at **every** coach level and for each group in S2 |
+| S5 | The range covers what its form speaks about (section 4.6) as often as it claims |
+| S6 | After a fixed number of own episodes of every compared option, the option shown is the one with the larger own average, at a fixed rate |
+| S7 | No total on fewer than 11 athletes is used. No result of any **other** athlete, or of a group of fewer than 10 others, can be found by adding and subtracting **any** of the totals ever shown, or from a line that appears, changes or is missing. A single case fails. Membership shown by a take-down is accepted (section 4.6) |
+| S8 | Row 9 of section 8 holds for the starting point: a single case fails. An option whose gain is seen only in practice is the starting point no more often than a fixed rate of its own |
+
+Bounds, zero coverage and "none supportable" work as in section 8. If any row fails, the starting point is not built, and the rest stands as it is.
+
+### 8.2 What no simulation will show
+
+Real gyms may differ from made-up ones. The stored drafts, with what the coach chose, allow a later check on real picks, as item 8b's record asks (`OD:829`).
 
 ## 9. Options
 
-| | **A. Own record, abstains (recommended)** | **B. A, plus similar athletes** | **C. Learn by trying** | **D. Raw facts only** |
+| | **A. Own record, abstains (first)** | **B. A, plus a starting point from the gym (the owner's choice)** | **C. Learn by trying** | **D. Raw facts only** |
 |---|---|---|---|---|
 | What | Names an option as having the larger change only when this athlete's own episodes support it | Thin records borrow from athletes judged similar | The app deliberately varies suggestions to learn which works fastest | Readings, dates, costs and an unordered list |
 | For | Uses no other child's record; can be checked by hand; goes quiet when unsure | Speaks sooner; helps new athletes | Learns fastest; breaks the link between need and pick | Smallest; shows no estimate, so it needs no simulation |
-| Against | Quiet for most athletes, perhaps always for some | Needs Question 1. "Similar" may be wrong. A small gym has few to borrow from, and one child could be recognised | Experiments on children for the app's benefit; takes the choice from the coach | Only informs; does not find the most efficient step |
-| Rulings | Goes past one boundary of proposal 021 (Question 3) | OD-2026-11-11-002 bears on it, and several rules in the code forbid it (Question 1) | "Coaches decide" | None in the way |
+| Against | Quiet for most athletes, perhaps always for some | "Similar" may be wrong. A small gym has few to borrow from, and one child could be recognised | Experiments on children for the app's benefit; takes the choice from the coach | Only informs; does not find the most efficient step |
+| Rulings | Goes past one boundary of proposal 021, as the owner allowed | Allowed by the owner's answer to Question 1. Several rules in the code still forbid it (slices 21 and 22) | "Coaches decide" | None in the way |
 
-**A is recommended, with D as its first stage.** D ships while the simulation runs. If the simulation fails, or shows an order would almost never appear, D is the finished product. B adds a source of evidence and wastes nothing in A if the owner picks it later. C is not recommended and is not asked about.
+**The order is D, then A, then B.** D ships while the first simulation runs. If that fails, or shows an order would almost never appear, D is the finished product unless B's own simulation passes (section 8.1). B adds a source of evidence and wastes nothing in A. C is not recommended and is not asked about.
 
 ## 10. Build slices
 
@@ -487,7 +607,7 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | # | Slice | Depends on (queue number) | Migration |
 |---|---|---|---|
 | 1 | Limits: a pure module and its loader, `limitsStopReason` reused, the two added checks, golden vectors | None | No |
-| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the target, ask, accept and recorded days and the delivered sessions with their days as inputs; slices 9 and 12 store them. It holds every arm the simulation compares: the order methods, both versions of rule 2 and both ranges | None; better after Question 3 | No |
+| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the target, ask, accept and recorded days and the delivered sessions with their days as inputs; slices 9 and 12 store them. It holds every arm the simulation compares: the order methods, both versions of rule 2 and both ranges | None | No |
 | 3 | Simulation: (a) Python copies of 1 and 2 held to the golden vectors; then (b) pre-registration and made-up athletes, merged before any run. Two PRs | 1, 2; #3091 (6, merged), #3092 (16, merged) | No |
 | 4 | Simulation: runner, rule, hold-out, report, and the decision "is an order worth building?" | 3 | No |
 | 5 | Skill codes for library drills: several PRs, one category each, starting with skills that already have a behaviour name. 677 seeded drills have none, and each code is a judgment, drafted by AI and checked by two reviewers | None | No (seed data) |
@@ -501,10 +621,23 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | 13 | Accept, or close without accepting: optional clients on the three functions, one transaction, the locks and their two-connection tests | 12 | No |
 | 14 | Issue the work with its demand level: the level's field on the assignment, the athlete's card, the medical check at that level, the locks and their two-connection tests, and the link | 13 | Yes: the level's field |
 | 15 | The options screen, unordered (Option D complete) | 7, 8, 10, 14 | No |
-| 16 | The approved set and its ratify card; then answers, the next-step prompt and naming, each only if its row passed | 4 passed and approved; 15; Question 3; the lesson path (8 to 12) for behaviours | Yes: `policy_kind` is a closed list (`infra/pilot_slice_postgres_learning_policy_gap_outcome_verdict_kind_migration.sql:133`). Likely two PRs |
+| 16 | The approved set and its ratify card; then answers, the next-step prompt and naming, each only if its row passed | 4 passed and approved, or for the first part only, approved under 8.1's second path; 15; the lesson path (8 to 12) for behaviours | Yes: `policy_kind` is a closed list (`infra/pilot_slice_postgres_learning_policy_gap_outcome_verdict_kind_migration.sql:133`). Likely two PRs |
 | 17 | Lesson labels as supported improvement | Lesson path (8 to 12), with `increase` behaviours fixed or refused; #2993 (2) | No |
-| 18 | Nutrition | Question 2; the N2-8 rules; N2-9a for a plan's status, and N2-9b for an under-18's | Depends on the answer |
-| 19 | Similar athletes, with a simulation of its own | Question 1; 16 | Depends on the answer |
+| 18 | Nutrition: the pointer, then the drafted number at every age | The [O2] source recorded as approved, for each age group; the N2-8 rules; N2-9a for a plan's status, and N2-9b for an under-18's | To be settled in its plan |
+| 19 | Starting point: a pure module (total, snapshot rules, adjustment, both ranges), with golden vectors. For age: all under 18; all adult; a birthday during delivery; a birthday during the readings after; no date of birth; and a birthday between the "before" readings and the first session. For ids: no new total when one athlete is deleted and the rest are unchanged, when a band edge moves and one episode is added, when a direction is flipped and one athlete is added or deleted, when two bands are merged, with athletes who have episodes in both, and one athlete is added, or at the last step of this sequence: eleven contributors and one more; then the eleven marked `confounded` and eleven others in their place; then the marks undone, so that all twenty-three are in. For take-downs: a contributor's new episode leaves the total up; a corrected reading takes it down; undoing that brings it back. For pose drafts: an episode with such a reading joins no total. It is given made-up values and reads no table | 2, 4 | No |
+| 20 | Starting point: its simulation (8.1). Pre-registration first, then runner, hold-out, report, and the decision "is it worth building?" | 19; 4, as 8.1 says | No |
+| 21 | Snapshot storage: totals, contributors, writer, take-down for any reason in 4.6, stable ids, purge and privacy list. **The first slice that reads across athletes**, so it also changes the guards below | 20 passed; [O1] recorded as approved; 9, 12; the first part of 16 (the approved set and its ratify card), which 8.1's second path may also use | Yes |
+| 22 | The attempts table's comment, only if a later slice reads attempts across athletes. Nothing here does | That slice | Yes: released alone |
+| 23 | The starting-point line on the options screen, its approved values, and the "fits this limit" confirmation if 16 has not built it | 15, 21, and the same first part of 16. Naming need not be on | Yes, if 16's closed list needs a new kind |
+
+**Guards that now conflict, changed only in the slice that first reads across athletes:**
+
+| Guard | What it says | Change |
+|---|---|---|
+| `pilot/falseProgress.ts:18-19` | "No cross-athlete reads, ever" | Slice 21: say the rule is this module's own. It keeps reading one athlete. `pilot/progressionSuggestions.ts:626-627` quotes the line and changes with it |
+| `pilot/learningPolicyApprovedV1.ts:24-26` | A lesson about one athlete "never generalizes by itself" | Slice 21: add that a gym total is a starting point and never a lesson. The rule itself stands |
+| `infra/pilot_slice_postgres_training_attempts_migration.sql:21-22` | No "cross-athlete comparison surface" on attempts | Slice 22, if ever. Totals use behaviour reports, not attempts. The same rule is repeated at `pilot/trainingAttempts.ts:19-20`, `pilot/pressureContactSteps.ts:34-35` and `pilot/sessionStartEnd.ts:30-31` |
+| `infra/pilot_slice_postgres_intervention_protocols_migration.sql:22-24` and `pilot/interventionProtocols.ts:14-16` | Athlete-specific learning "must never auto-generalize" | None. The rule stands: a gym total is not a protocol or a lesson, and it issues nothing |
 
 Slices 12 to 15 may pass 400 lines. If so, they split here: **12** the table with its purge and privacy entries, then the writer, so nothing is ever written without deletion protection; **13** the optional clients, then the acceptance; **14** the level field and the athlete's card, then issuing with its check and link; **15** the read route, then the screen.
 
@@ -512,7 +645,15 @@ Slices 1 to 5 touch no screen and need no migration, so once the GPU-test items 
 
 ## 11. Questions, calls and sources
 
-### 11.1 Questions for the owner
+### 11.1 Questions for the owner: all three answered
+
+Answered on 2026-12-28 (his words: #3005 comment 8146110924; App Overwatch's reading: 8146583711; OWNER_DECISIONS entry owed). The questions stay below as they were asked.
+
+| Question | Answer | Applied |
+|---|---|---|
+| 1. Other athletes' records | **B**, as a starting point that the athlete's own record adjusts. He chose it over the recommended A, with its cost in view | Section 4.6. Every limit of B stands. The minimum is 10 other athletes [O1] |
+| 2. A nutrition number | **B2**, a drafted number at every age, after the published research | Section 5 and slice 18. Energy at every age from [O2] |
+| 3. Saying which work was followed by the larger change | **A**, yes. He adds that finding what causes improvement is the whole purpose of SHADOW | Sections 3.3 and 4.3. "Improved after" for one piece of work; more only through the approved ladder |
 
 **QUESTION FOR Jason: (1) may SHADOW use other athletes' records to suggest a next step for one athlete?**
 
@@ -560,40 +701,60 @@ The raw facts and the plain list do not wait on this. An answer before slices 2 
 
 Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "worked", "efficient"), the 021 proposal's own open questions, comment 8107008694.
 
+**Open for a later owner question** (App Overwatch, #3129 comment 8147235616: the strict reading stands for the first version; that comment covers the first two rows only). To be raised only if the starting point's simulation shows it matters. Nothing waits on it.
+
+| May gym totals also use | Cost of leaving it out |
+|---|---|
+| Check-in answers, so that energy gets a starting point | Energy has none, however many athletes a gym has |
+| Days from first to last session, and starting level | Growth, and room to improve, are less controlled. Days sit close to "attendance", which B bars; starting level is on neither of B's lists |
+| The setting of a reading. **App Overwatch was not asked about this one:** it is this design's own strict reading | A total cannot tell a gain seen only in practice |
+
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e` and on call 16 at `89819e79`. Call 17 was added after the reviews at `47ba5679` (comments 8110733556 and 8110821638), and both voted on it at `ef87c256`. The other votes did not change. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e` and on call 16 at `89819e79`. Call 17 was added after the reviews at `47ba5679` (comments 8110733556 and 8110821638), and both voted on it at `ef87c256`. After the owner's answers of 2026-12-28, calls 1, 2, 10 and 16 were voted on again and calls 18 to 21 were added; both voted on those eight at `9f111b0a`. Call 22 came after that, and call 8's wording changed with it; both voted on 22 and agreed to 8's new wording at `96364803`. The other votes did not change. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
-| 1 | What orders options | A separate comparison with a range / ruling C's verdict / the coach's review | Agree | Agree |
-| 2 | What is compared | Change, among episodes with similar sessions, days and starting level / change divided by sessions / minutes or load | Agree | Agree |
+| 1 | What orders options | A separate comparison with a range, on the athlete's own record. The gym's starting point is a separate line, never counts as that naming, and obeys the same limits / one blended order / ruling C's verdict / the coach's review | Agree | Agree |
+| 2 | What is compared | Change, among episodes with similar sessions, days and starting level. For a gym total, sessions only, because B allows no more / change divided by sessions / minutes or load | Agree | Agree |
 | 3 | How a tier is read | Only with a stored direction / assume a fault | Agree | Agree |
 | 4 | "Little change" | Evidence that change is small both ways, off until that size is set / same as "no improvement shown" | Agree | Agree |
 | 5 | Limits that are missing, or that code cannot check | For a minor, any of the four missing stops the list and asks; the coach confirms heat and supervision on accept; with no 7-day number, accepting a sparring-level option asks again and lets the coach go ahead. For anyone with a heat or supervision limit set, an option is not compared until the coach confirms it fits, and none in its band is named until then / only the limits an option touches | Agree | Agree |
 | 6 | Untried and unmeasured options | In the same list / below it / hidden | Agree | Agree |
 | 7 | Contact | The next-step prompt never raises it. From a gap, options up to the coach's own cap are listed with their level / never list a level above the athlete's current one, which would be a new app-made gate | Agree | Agree |
-| 8 | If the simulation fails | Raw facts only / loosen the rule | Agree | Agree |
-| 9 | Going past proposal 021's "simple arithmetic only" | Yes, for a tested comparison worded as a difference in readings / no: Option D only | Agree | **Disagree**: the owner or App Overwatch should settle it. Now Question 3 |
-| 10 | Thin evidence | A wider range, no pull toward zero / pull toward "no change" | Agree | Agree |
+| 8 | If the simulation fails | For naming, raw facts only; section 8.1 says when the starting point may still run / loosen the rule | Agree | Agree |
+| 9 | Going past proposal 021's "simple arithmetic only" | Yes, for a tested comparison worded as a difference in readings / no: Option D only | Agree | Disagree. **Settled by the owner's answer to Question 3: yes** |
+| 10 | Thin evidence | For naming: a wider range and no pull. For the starting point: a pull toward the gym total that fades as own episodes grow / pull toward "no change" / no starting point | Agree | Agree |
 | 11 | An option past a limit | Out of the ordering, named with its limit, open to the coach / left out with a count / ordered with a warning | Agree | Agree |
 | 12 | An active hold | Warn beside the list and the prompt, and drop nothing / drop the prompt / draft nothing | Agree | Agree |
 | 13 | "After" starts | At the last delivered session / at the first, as the gap verdict does | Agree | Agree |
 | 14 | The nutrition pointer | Only below a coach's target, at every age, shown with the plan's status during a weight-cut plan / silent during a plan / also above a target / adults only | Agree | Agree |
 | 15 | Which "before" readings count (rule 2) | Start strict: leave out everything up to the accept day. The exploration split may choose the lighter rule in section 4.4 / lighter from the start / no rule | Agree | Agree |
-| 16 | How the range is worked out | One pooled spread for the target, an allowance for neighbouring readings, a t multiple, and silence when the spread is zero. The exploration split may add pooled scatter between episodes (section 4.3) / always add the scatter / a spread per option / resampling | Agree | Agree |
+| 16 | How the range is worked out | One pooled spread for the target, an allowance for neighbouring readings, a t multiple, and silence when the spread is zero. The exploration split may add pooled scatter between episodes (section 4.3). For the starting point, the exploration split chooses between two forms, with no starting pick (section 4.6) / always add the scatter / a spread per option / resampling | Agree | Agree |
 | 17 | A drill picked from the full list on the options screen | Stored as an acceptance, with the same limits, match rule and accept day / hand-picked work, which makes energy episodes almost impossible | Agree | Agree |
+| 18 | How fast the athlete's own record takes over | The total counts as K episodes, one K for all, from a pre-registered list / a weight worked out from the spread, which can leave the own record no say / a fixed switch after some episodes | Agree | Agree |
+| 19 | Where the starting point is simulated | On its own, after the first simulation passed or was only too quiet, and before any build that uses it / inside the first simulation | Agree | Agree |
+| 20 | When a total may change | A new total only when at least 11 of its contributions were never in one shown before; taken down on a deletion, on invalid evidence and at a maximum age / after a set time / never | Agree | Agree |
+| 21 | "Improved after" for one piece of work | Only with answer 4 and both of ruling C's tests met / with answer 4 alone | Agree | Agree |
+| 22 | Ruling C and the starting point | Not used, because the line is not an answer about one piece of work; rising baselines are tested instead / no line where ruling C abstains on an own episode | Agree | Agree |
 
-### 11.3 Outside sources to check: all UNVERIFIED
+### 11.3 Outside sources
 
-No page below was opened. The identifiers come from search-result text gathered by the relay session on 2026-12-26, and by this lane on 2026-12-27 for the addresses in U4, U12 and U15. That text may be cut or paraphrased. The last column says what to look for, and what the search text did **not** show.
+**Opened by App Overwatch, not by this lane** (#3005 comment 8146695945, 2026-12-28). App Overwatch will record them as the approved sources in the records PR; until then, nothing that reads real records may be built on them.
+
+| Mark | Source | Used here for | Limits |
+|---|---|---|---|
+| O1 | Seastrom, NCES 2011-603, SLDS Technical Brief 3, https://nces.ed.gov/pubs2011/2011603.pdf | At least 10 athletes per total (11 here, section 4.6), and nothing smaller recoverable by subtraction | Written for public reports of student results. No opened source sets a number for staff-only totals inside one organization |
+| O2 | Health Canada, 2023 DRI equations to estimate energy requirement, https://www.canada.ca/en/health-canada/services/food-nutrition/healthy-eating/dietary-reference-intakes/tables/equations-estimate-energy-requirement.html | A drafted daily energy number at every age (order 8147981404). The coefficients are in that comment for ages 3 to under 19, and in #3129 comment 8148089457 for 19 and over. They are not copied here | General population. The page says nothing about athletes. Pregnancy and breastfeeding have equations of their own. The error for one person can be large (from the research comment, about youth) |
+
+**Still UNVERIFIED: U1 to U16.** No page below was opened. The identifiers come from search-result text gathered by the relay session on 2026-12-26, and by this lane on 2026-12-27 for the addresses in U4, U12 and U15. That text may be cut or paraphrased. The last column says what to look for, and what the search text did **not** show.
 
 | Mark | Source and page to open | Claim here | Check |
 |---|---|---|---|
 | U1 | Foster et al. 2001, J Strength Cond Res 15(1):109-115. https://pubmed.ncbi.nlm.nih.gov/11708692/ | Session effort x minutes is a measure of load | The scale used was not shown. Any youth or boxing limits |
 | U2 | Soligard et al. 2016, IOC statement on load, https://doi.org/10.1136/bjsports-2016-096581; Impellizzeri et al. 2020, https://doi.org/10.1123/ijspp.2019-0864; Lolli et al., https://doi.org/10.1136/bjsports-2017-098110 | The load ratio is contested, so none is used here | No number was confirmed, and none is used |
 | U3 | Goldstein and Spiegelhalter 1996, J R Stat Soc A 159(3), from p. 385. https://doi.org/10.2307/2983325 | Rankings need their uncertainty shown, which supports section 4.3 | That small samples are the cause was not shown |
-| U4 | Stan case study on partial pooling, https://mc-stan.org/learn-stan/case-studies/pool-binary-trials.html | Pulling thin records toward a common value is a known method. Here it is only a comparison arm in the simulation | The search text says it compares complete, no and partial pooling. When to prefer one was not shown |
+| U4 | Stan case study on partial pooling, https://mc-stan.org/learn-stan/case-studies/pool-binary-trials.html | Pulling thin records toward a common value is a known method. Here it is a comparison arm in the first simulation, and the idea behind section 4.6 | The search text says it compares complete, no and partial pooling. When to prefer one was not shown |
 | U5 | Barnett, van der Pols and Dobson 2005, https://doi.org/10.1093/ije/dyh299 (a 2015 correction fixes one formula) | A group picked for low scores tends to improve untreated | The wording about a selected group was not shown |
 | U6 | Curran-Everett 2013, https://doi.org/10.1152/advan.00053.2013 | A ratio is fair only for a straight line through zero | Close match in the search text |
 | U7 | Weir 2005, https://doi.org/10.1519/15184.1 | One retest change must exceed test error | The formula was not seen |
