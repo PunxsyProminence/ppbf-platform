@@ -104,13 +104,19 @@ function lookOutOfDate(lesson: LessonForLabel): boolean {
     || before.some((reading) => Date.parse(reading.observedAt) >= started) || after.some((reading) => Date.parse(reading.observedAt) < started);
 }
 
+/** The lesson's recorded end; NaN when it has none, or one before its start, which is no end. */
+function endOf(lesson: LessonForLabel): number {
+  const ended = timeOf(lesson.endedAt);
+  return ended < timeOf(lesson.startedAt) ? Number.NaN : ended;
+}
+
 /**
  * Call B: a lesson closes at its look or its recorded end, whichever is later. It never closes without both: closing the
  * record writes an end (interventionExecutions.ts closeExecution), so one with none is taken as still being delivered. A
  * record corrected to closed without one stays open here until its end is added.
  */
 function closesAt(lesson: LessonForLabel): number {
-  const closes = Math.max(lookOf(lesson), timeOf(lesson.endedAt));
+  const closes = Math.max(lookOf(lesson), endOf(lesson));
   return Number.isNaN(closes) || lookOutOfDate(lesson) ? Number.POSITIVE_INFINITY : closes;
 }
 
@@ -130,8 +136,8 @@ const bestBaselineRate = (lesson: LessonForLabel): number => (
 
 /** Calls E and F: the first coded session in the probe window, better than every baseline session. Null when it held. */
 function probeFailure(lesson: LessonForLabel, window: LessonLabelRules['delayedProbe']): LessonLabelReason | null {
-  const ended = timeOf(lesson.endedAt);
-  if (Number.isNaN(ended) || ended < timeOf(lesson.startedAt)) return 'LESSON_NOT_ENDED';
+  const ended = endOf(lesson);
+  if (Number.isNaN(ended)) return 'LESSON_NOT_ENDED';
   const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
   const probe = buildSessionRateSeries(after).find((session) => {
     const waited = Date.parse(session.observedAt) - ended;
@@ -322,7 +328,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
 
   const watch = (lesson: LessonForLabel) => {
-    const [begun, look, ended] = [timeOf(lesson.startedAt), lookOf(lesson), timeOf(lesson.endedAt)];
+    const [begun, look, ended] = [timeOf(lesson.startedAt), lookOf(lesson), endOf(lesson)];
     const counted = admitted.filter((reading) => input.counting.get(lesson.executionId)?.has(reading.observationId));
     // Call L: from when another lesson could be behind what is seen. An earlier one already closed at the look ends nothing.
     const takeOvers = lessons.filter((other) => other !== lesson && other.adherence !== 'not_delivered').map((other) => {
@@ -376,7 +382,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
 
     const followUps = labelRules.followUpWeeks.map((week, index): LessonFollowUp => {
       const none = { week, dueAt: null, answeredBy: null, effectRuleFails: null, reasons: [] };
-      if (Number.isNaN(ended) || ended < begun) return Object.freeze({ ...none, state: 'not_checked' as const, reasons: Object.freeze(['LESSON_NOT_ENDED' as const]) });
+      if (Number.isNaN(ended)) return Object.freeze({ ...none, state: 'not_checked' as const, reasons: Object.freeze(['LESSON_NOT_ENDED' as const]) });
       const dueOf = (weeks: number | undefined): number => (weeks === undefined ? Number.POSITIVE_INFINITY : ended + weeks * DAYS_PER_WEEK * MS_PER_DAY);
       const [due, next] = [dueOf(week), dueOf(labelRules.followUpWeeks[index + 1])];
       const known = { ...none, dueAt: new Date(due).toISOString() };

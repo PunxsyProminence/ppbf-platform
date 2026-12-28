@@ -212,6 +212,7 @@ describe('call B: staggered means no other lesson open from its start to its loo
     ['looked at, but its recorded end is later', other(20, { endedAt: at(61) })],
     ['with an end nobody can read', other(20, { endedAt: 'not a time' })],
     ['looked at, with no end recorded: it is still being delivered', other(20, { endedAt: null }, { after: [4, 4, 4, 4, 4] })],
+    ['looked at, with an end recorded before its start, which is no end', other(20, { endedAt: at(19) }, { after: [4, 4, 4, 4, 4] })],
     // Started day 50, ended the same day. Its only look belongs to a start that has since been corrected, so it was never judged.
     ['whose look was made for an earlier start', other(50, { look: other(30).look })],
     ['whose look was made before its start, with nothing compared', withLook(other(50), { evaluation: { ...other(50).look!.evaluation, evaluatedAt: at(45), compared: null } })],
