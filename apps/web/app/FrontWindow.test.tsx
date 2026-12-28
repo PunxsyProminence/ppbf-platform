@@ -140,6 +140,15 @@ describe('where it leads', () => {
     for (const named of page.querySelectorAll('[aria-labelledby]')) expect(flat(page.querySelector(`#${named.getAttribute('aria-labelledby')}`)?.textContent)).not.toBe('');
   });
 
+  it('hangs six cards, and the two ways to help under them', async () => {
+    const cards = [...(await open('try')).querySelectorAll('#programs article')];
+    const boards = [...new Set(cards.map((one) => one.parentElement))];
+    expect(boards.map((board) => cards.filter((one) => one.parentElement === board).map((one) => one.querySelector('h3')?.textContent))).toEqual([
+      ['Fitness Only -- Nobody Hits You', 'Adult Recreational Boxing', 'Youth Boxing and Mentorship', 'Competitive Boxing', 'Adaptive Training', 'For Parents and Guardians'],
+      ['Volunteering', 'Sponsors and Partners'],
+    ]);
+  });
+
   it('has one form, and it is below everything that says "the form below"', async () => {
     const page = await open('try');
     expect(page.querySelectorAll('form')).toHaveLength(1);

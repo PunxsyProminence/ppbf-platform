@@ -29,8 +29,8 @@ export interface FrontWindowProps {
   readonly smallPrint: ReactNode;
 }
 
-/** The programs that are ways to train come first on the page's list; the rest are ways to help. */
-const WAYS_TO_TRAIN = 6;
+/** The page's list runs from who trains here, and their parents, to who helps out: six cards, and then the rest. */
+const CARDS = 6;
 
 function Cards({ of, className }: { readonly of: readonly Worded[]; readonly className: string }) {
   return (
@@ -81,8 +81,8 @@ export default function FrontWindow(page: FrontWindowProps) {
         <section id="programs" className={s.shelf} data-own aria-labelledby="programs-heading">
           <h2 id="programs-heading">Programs</h2>
           <p>{page.programsIntro}</p>
-          <Cards of={page.programs.slice(0, WAYS_TO_TRAIN)} className={s.cards} />
-          <Cards of={page.programs.slice(WAYS_TO_TRAIN)} className={s.help} />
+          <Cards of={page.programs.slice(0, CARDS)} className={s.cards} />
+          <Cards of={page.programs.slice(CARDS)} className={s.help} />
         </section>
 
         <div className={s.pair}>

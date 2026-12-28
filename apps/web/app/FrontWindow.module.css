@@ -16,6 +16,7 @@
 }
 /* A link to a section lands below the app's own bar, which stays at the top. */
 .street :is(section, footer) { min-width: 0; scroll-margin-top: 62px; }
+.street :is(a, button, input, select, textarea, summary) { scroll-margin-block: 80px 24px; }
 .street :is(h1, h2, h3) { margin: 0; font-family: var(--letters); font-weight: 400; line-height: 1.1; letter-spacing: .01em; text-transform: uppercase; }
 .street h2 { font-size: clamp(32px, 4vw, 44px); }
 .street h3 { font-size: 25px; }
