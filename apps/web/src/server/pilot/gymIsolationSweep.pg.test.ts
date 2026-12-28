@@ -6,10 +6,11 @@
 // and called them "one more step" if a second ever joined. This is that step.
 //
 // HOW. Embedded Postgres with the full production schema. Every pilot table
-// that has an organization_id gets one row in gym A and up to six in gym B.
-// Wherever the keys allow, the first row of each carries the SAME ids, so a query that forgets the gym matches both.
-// Free text in gym B's rows is marked. Each GET handler is then called, as
-// written, with real session rows: no gate, query or session is mocked. The
+// that has an organization_id gets one row in gym A and up to twelve in gym B.
+// Wherever the keys allow, the first row of each carries the SAME ids, so a
+// query that forgets the gym matches both. Free text in gym B's rows is marked.
+// Each GET handler is then called, as written, with real session rows: no gate,
+// query or session is mocked. The
 // coach and the parent belong to BOTH gyms, which is the case a second gym
 // brings: signed in to A, they must not be shown their own B records either.
 //
@@ -22,10 +23,17 @@
 // proven only when B's answer changed with those records and A's did not, and
 // the proven count has a floor. The rest are not proven either way.
 //
+// WATCHED TO FAIL, 2026-12-28, the organization filter taken out of one query at
+// a time: listFamilyInjuries, listInjuriesForAthlete, listPainReportsForAthletes,
+// listParentMessages, listFamilyThreadsForStaff, listRecentCheckIns,
+// listLeagueSeasons and the board's planned-season count. The first two passed
+// unnoticed until rows were seeded with their columns' own defaults.
+//
 // BLIND SPOTS. Reads only, not writes. Proof is per route, not per query: a
-// figure withheld under five people can hide one leaking count behind another. A route that needs storage, an outside
-// service or an id this file cannot guess is not proven. platform_owner is
-// cross-gym by design and is not swept.
+// figure withheld under five people can hide one leaking count behind another.
+// A route that needs storage, an outside service or an id this file cannot
+// guess is not proven. platform_owner is cross-gym by design and is not swept.
+// docs/current/GYM2_PLAN.md lists the routes and tables still open.
 // Constraints a generic row cannot satisfy are dropped in this throwaway
 // database, so this says nothing about whether the rows would be valid.
 //
@@ -56,14 +64,52 @@ const GYM_B = 'gym-b';
 const ATHLETE = 'ath-shared';
 const MARK = 'GYMB-MARK';
 /**
- * Gym B's further rows. Five, because board figures are withheld under five
- * people (BOARD_MINIMUM_COHORT_SIZE), and each takes the next allowed status,
- * so a query for "planned" or "archived" rows meets some too.
+ * Gym B's further rows. Each takes the next allowed status and turns over one
+ * more flag, so a query for "archived" or "published" rows meets some too.
+ * Rows 1 to 5 are five further athletes, because board figures are withheld
+ * under five people (BOARD_MINIMUM_COHORT_SIZE). Rows 6 to 11 are the SHARED
+ * athlete's, because most lists are read one athlete at a time.
  */
-const EXTRA_B_ROWS = [1, 2, 3, 4, 5];
+const EXTRA_B_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const SHARED_ATHLETE_FROM = 6;
 
 type Gym = typeof GYM_A | typeof GYM_B;
-type Column = { name: string; type: string; nullable: boolean; generated: boolean };
+type Column = { name: string; type: string; nullable: boolean; generated: boolean; fallback: string | null };
+
+/**
+ * Words and shapes the schema does not state but the readers require. Without
+ * them a filler row is skipped by its own reader and the route proves nothing.
+ * A list is rotated through gym B's rows.
+ */
+const REAL_VALUES: Record<string, (words: string, extra: number, gym: Gym) => unknown> = {
+  // Further guardians share the first one's email address and hold no login: a duplicate, as staff meet them.
+  'parents.parent_id': (_, extra) => (extra === 0 ? 'parent-both' : `parent-duplicate-${extra}`),
+  'parents.account_id': (_, extra) => (extra === 0 ? 'parent-both' : null),
+  'family_thread_posts.author_account_id': () => 'parent-both',
+  'family_thread_posts.author_role': () => 'parent',
+  'family_message_replies.author_account_id': () => 'parent-both',
+  'family_message_reads.reader_account_id': () => 'parent-both',
+  'coach_observations.note_type': (_, extra) => ['parent_message', 'home_barrier', 'transportation_barrier', 'coach_note'][extra % 4],
+  'shadow_near_misses.metadata': (words) => JSON.stringify({ trigger: 'athlete_pain_report', note: words }),
+  'shadow_user_profiles.remembered_facts': (words) => JSON.stringify([{ key: words, value: words, observationCount: 1 }]),
+  'account_profiles.account_id': (_, extra, gym) => [accountFor('athlete', gym), 'parent-both', 'coach-both', 'volunteer-both'][extra % 4],
+  'account_profiles.photo_review_state': (_, extra) => (extra % 2 === 0 ? 'pending_review' : 'released'),
+  'safety_escalations.metadata': (words, _, gym) => JSON.stringify({
+    channel: 'pain_report_note', near_miss_id: keyValue('near_miss_id', 'uuid', gym), note: words,
+  }),
+  // The first clip is one a coach can open; the rest are teaching footage in every state.
+  'video_sessions.status': (_, extra) => (extra === 0 ? 'ready' : ['quarantined', 'infected', 'processing', 'ready'][extra % 4]),
+  'video_sessions.capture_take_id': (_, extra, gym) => (extra === 0 ? null : keyValue('capture_take_id', 'uuid', gym, extra)),
+};
+
+/** Request parameters named differently from the column they are matched against. */
+const PARAMETER_COLUMNS: Record<string, string> = { video_id: 'video_session_id', session_run_id: 'run_id' };
+
+/** Ids that are numbers. Gym B's first row holds 2. */
+const NUMBERED_IDS = new Set(['research_requirement_id', 'feedback_id', 'shadow_event_id', 'event_id']);
+
+/** The part of an answer that is the time of asking, from the database's own clock. */
+const TIME_OF_ASKING: Record<string, RegExp> = { '/api/pilot/shadow/medical-status': /"evaluatedAt":"[^"]*"/ };
 
 /** Who is signed in. `accounts` differ per gym only where one login cannot belong to both. */
 const PEOPLE = [
@@ -80,20 +126,38 @@ const PUBLIC_BY_DESIGN: Record<string, string> = {
   '/api/public/store': 'addressed per gym, signed out; the same exception organizationScope.convention.test.ts records',
 };
 
-/** Read routes this suite proved when it was written. Raise it when coverage grows; never lower it to go green. */
-const PROVEN_FLOOR = 240;
+/** Read routes this suite proves. Raise it when coverage grows; lower it only in the change that removes a route. */
+const PROVEN_FLOOR = 267;
+
+/** Athlete tables whose answers hold no text, only numbers and dates: shown to be read by emptying them alone. */
+const NUMBERS_ONLY = ['sparring_symptom_reports', 'family_message_reads'];
+
+/**
+ * Young people's records that must really reach gym B's answers. Each was read
+ * on 2026-12-28. If one stops, its routes can look proven on something else,
+ * which is how a leak in athlete_injuries once passed.
+ */
+const MUST_SURFACE = [
+  'athletes', 'guardian_links', 'athlete_check_ins', 'athlete_injuries', 'coach_observations', 'family_message_replies',
+  'family_thread_posts', 'safety_escalations', 'shadow_chat_messages', 'shadow_near_misses', ...NUMBERS_ONLY,
+];
 
 let db: Client;
 let server: ChildProcessByStdio<null, Readable, Readable>;
 /** Key columns whose value is unique across the platform, so the gyms cannot share one. */
 const perGymKeys = new Set<string>();
 const seededTables: string[] = [];
+const athleteTables: string[] = [];
+/** `table.column` to the column it references, so rows join as real ones do. A row's optional link to its own table is null. */
+const references = new Map<string, { table: string; column: string }>();
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
 ) => Promise<Record<string, unknown>>;
 const sessionToken = (role: string, gym: Gym) => `sweep-${role}-${gym}`;
 const isKey = (name: string) => /(^|_)(id|key|code|slug|slot)$/.test(name);
+/** The gym's calendar day, not UTC's: after 7 pm in Pennsylvania they differ, and "today" would find nothing. */
+const gymDay = (ahead = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.now() + ahead));
 const uuidOf = (text: string) => createHash('md5').update(text).digest('hex')
   .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 
@@ -109,14 +173,21 @@ function keyValue(name: string, type: string, gym: Gym, extra = 0): string {
   if (name === 'organization_id') return gym;
   if (/account_id$|^coach_id$|^parent_id$/.test(name)) return accountFor(name, gym);
   const suffix = extra === 0 ? '' : `-${extra}`;
-  if (/athlete_id$/.test(name)) return `${ATHLETE}${suffix}`;
+  if (/athlete_id$/.test(name)) return extra >= SHARED_ATHLETE_FROM ? ATHLETE : `${ATHLETE}${suffix}`;
   const text = `${perGymKeys.has(name) ? gym : 'shared'}-${name}${suffix}`;
   return type === 'uuid' ? uuidOf(text) : text;
 }
 
-function valueFor(table: string, column: Column, choices: Map<string, string[]>, gym: Gym, extra: number): unknown {
+function valueFor(table: string, column: Column, choices: Map<string, string[]>, gym: Gym, extra: number, flags: readonly string[]): unknown {
   const { name, type } = column;
-  if (table === 'parents' && name === 'account_id') return 'parent-both';
+  const words = gym === GYM_B ? `${MARK}:${table}.${name}` : `gym a ${table}.${name}`;
+  const real = REAL_VALUES[`${table}.${name}`];
+  if (real) return real(words, extra, gym);
+  const target = references.get(`${table}.${name}`);
+  if (target?.table === table && column.nullable) return null;
+  if (target && name !== 'organization_id' && (type === 'uuid' || type === 'text')) {
+    return target.table === 'accounts' ? accountFor(name, gym) : keyValue(target.column, type, gym, extra);
+  }
   const allowed = choices.get(name);
   if (allowed && !type.startsWith('json')) {
     const live = ['active', 'approved', 'published', 'current', 'open', 'granted'].find((value) => allowed.includes(value));
@@ -124,19 +195,26 @@ function valueFor(table: string, column: Column, choices: Map<string, string[]>,
     return type.endsWith('[]') ? [value] : value;
   }
   if (type === 'uuid' || (isKey(name) && type === 'text')) return keyValue(name, type, gym, extra);
-  const words = gym === GYM_B ? `${MARK}:${table}.${name}` : `gym a ${table}.${name}`;
   if (type === 'text' || type.startsWith('character')) return words;
   if (type === 'text[]') return [words];
   if (type === 'uuid[]') return [keyValue(name, 'uuid', gym, extra)];
   if (type.startsWith('json')) return JSON.stringify({ note: words });
-  if (type === 'boolean') return !/delet|archiv|retired|revoked|withdrawn|hidden|dismiss/.test(name);
+  if (type === 'boolean') {
+    // The column's own default is what an ordinary row holds. Guessing `true` from the name once set
+    // athlete_injuries.entered_in_error, hid every injury from every reader, and passed as proof.
+    const usual = column.fallback === 'true' || (column.fallback === null && !column.nullable);
+    return flags.length > 0 && extra > 0 && flags[(extra - 1) % flags.length] === name ? !usual : usual;
+  }
   if (type === 'date' || type.startsWith('timestamp')) {
     // A nullable end-of-life stamp stays empty: a deleted or revoked row is one routes rightly never show.
     if (column.nullable && !/start|creat|updat|record|occur|observ|publish|approv|schedul/.test(name)) return null;
-    return new Date(Date.now() + (/end|expire|until|due/.test(name) ? 86_400_000 : 0)).toISOString();
+    const later = /end|expire|until|due/.test(name) ? 86_400_000 : 0;
+    return type === 'date' ? gymDay(later) : new Date(Date.now() + later).toISOString();
   }
   if (type.startsWith('time')) return '10:00';
   if (type.endsWith('[]')) return [];
+  // A numbered id follows the order the rows go in: gym A's first, then gym B's.
+  if (/int/.test(type) && /_id$/.test(name)) return gym === GYM_A ? 1 : 2 + extra;
   if (/int|numeric|double|real/.test(type)) return 1;
   if (type === 'bytea') return Buffer.from(words);
   return null;
@@ -145,10 +223,12 @@ function valueFor(table: string, column: Column, choices: Map<string, string[]>,
 async function seedTable(table: string): Promise<void> {
   const columns = (await db.query<Column>(
     `select a.attname as name, format_type(a.atttypid, null) as type, not a.attnotnull as nullable,
-            (a.attgenerated <> '' or a.attidentity <> '') as generated
-       from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped order by a.attnum`,
+            (a.attgenerated <> '' or a.attidentity <> '') as generated,
+            pg_get_expr(d.adbin, d.adrelid) as fallback
+       from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+      where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped order by a.attnum`,
     [`pilot.${table}`],
-  )).rows.filter((column) => !column.generated);
+  )).rows.filter((column) => !column.generated && !column.fallback?.startsWith('nextval('));
   const checks = (await db.query<{ definition: string }>(
     `select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = $1::regclass and contype = 'c'`,
     [`pilot.${table}`],
@@ -161,8 +241,9 @@ async function seedTable(table: string): Promise<void> {
     }
   }
   const rows = [[GYM_A, 0], [GYM_B, 0], ...EXTRA_B_ROWS.map((extra) => [GYM_B, extra])] as Array<[Gym, number]>;
+  const flags = columns.filter((column) => column.type === 'boolean').map((column) => column.name);
   for (const [gym, extra] of rows) {
-    const row = new Map(columns.map((column) => [column.name, valueFor(table, column, choices, gym, extra)]));
+    const row = new Map(columns.map((column) => [column.name, valueFor(table, column, choices, gym, extra, flags)]));
     for (let attempt = 0; ; attempt += 1) {
       const names = [...row.keys()];
       try {
@@ -190,6 +271,7 @@ async function seedTable(table: string): Promise<void> {
     }
   }
   seededTables.push(table);
+  if (columns.some(({ name }) => name === 'athlete_id' || references.get(`${table}.${name}`)?.column === 'athlete_id')) athleteTables.push(table);
 }
 
 async function seedTwoGyms(): Promise<void> {
@@ -217,7 +299,7 @@ async function seedTwoGyms(): Promise<void> {
       );
     }
   }
-  for (const [gym, extra] of [[GYM_A, 0], [GYM_B, 0], ...EXTRA_B_ROWS.map((n) => [GYM_B, n])] as Array<[Gym, number]>) {
+  for (const [gym, extra] of [[GYM_A, 0], [GYM_B, 0], ...EXTRA_B_ROWS.filter((n) => n < SHARED_ATHLETE_FROM).map((n) => [GYM_B, n])] as Array<[Gym, number]>) {
     await db.query(
       `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
          emergency_contact, active_flag, coach_id, created_at, updated_at)
@@ -232,6 +314,21 @@ async function seedTwoGyms(): Promise<void> {
       where n.nspname = 'pilot' and i.indisunique`,
   )).rows;
   for (const { columns } of unique) if (columns.length === 1) perGymKeys.add(columns[0]);
+
+  const links = (await db.query<{ from_table: string; from_column: string; to_table: string; to_column: string }>(
+    `select f.relname as from_table, fa.attname as from_column, t.relname as to_table, ta.attname as to_column
+       from pg_constraint c
+       cross join lateral unnest(c.conkey, c.confkey) as pair(from_number, to_number)
+       join pg_class f on f.oid = c.conrelid join pg_namespace n on n.oid = f.relnamespace
+       join pg_class t on t.oid = c.confrelid
+       join pg_attribute fa on fa.attrelid = c.conrelid and fa.attnum = pair.from_number
+       join pg_attribute ta on ta.attrelid = c.confrelid and ta.attnum = pair.to_number
+      where c.contype = 'f' and n.nspname = 'pilot' order by c.oid, pair.from_number`,
+  )).rows;
+  for (const link of links) {
+    const from = `${link.from_table}.${link.from_column}`;
+    if (!references.has(from)) references.set(from, { table: link.to_table, column: link.to_column });
+  }
 
   const already = ['organizations', 'accounts', 'organization_memberships', 'session_tokens', 'athletes'];
   const tables = (await db.query<{ table: string }>(
@@ -258,9 +355,9 @@ function requestsFor(route: Route): string[] {
   const names = [...new Set([...source.matchAll(/\.get\(\s*['"](\w+)['"]\s*\)/g)].map((match) => match[1]))]
     .filter((name) => isKey(snake(name)));
   const values = names.flatMap((name) => {
-    const text = keyValue(snake(name), 'text', GYM_B);
-    const uuid = keyValue(snake(name), 'uuid', GYM_B);
-    return [...new Set([text, uuid])].map((value) => [name, value] as const);
+    const columns = [snake(name), PARAMETER_COLUMNS[snake(name)]].filter((column) => column !== undefined);
+    const asked = columns.flatMap((column) => [keyValue(column, 'text', GYM_B), keyValue(column, 'uuid', GYM_B), ...(NUMBERED_IDS.has(column) ? ['2'] : [])]);
+    return [...new Set(asked)].map((value) => [name, value] as const);
   });
   const athlete = names.filter((name) => /athlete/i.test(name)).map((name) => [name, ATHLETE] as const);
   const all = (pick: 0 | 1) => names.map((name) => {
@@ -275,7 +372,7 @@ async function read(handler: Handler, route: Route, search: string, uuidPath: bo
   asked += 1;
   const params: Record<string, string> = {};
   const url = route.path.replace(/\[(\w+)\]/g, (_, name: string) => {
-    params[name] = keyValue(snake(name), uuidPath ? 'uuid' : 'text', GYM_B);
+    params[name] = keyValue(PARAMETER_COLUMNS[snake(name)] ?? snake(name), uuidPath ? 'uuid' : 'text', GYM_B);
     return params[name];
   });
   const request = new NextRequest(`http://localhost${url}${search ? `?${search}` : ''}`, {
@@ -361,7 +458,8 @@ async function askAll(routes: readonly Route[], gym: Gym): Promise<Map<string, A
     for (const search of requestsFor(route)) {
       for (const uuidPath of route.path.includes('[') ? [false, true] : [false]) {
         for (const { role } of PEOPLE) {
-          answers.set(`${role} ?${search}${uuidPath ? ' (uuid path)' : ''}`, await read(handler, route, search, uuidPath, role, gym));
+          const answer = await read(handler, route, search, uuidPath, role, gym);
+          answers.set(`${role} ?${search}${uuidPath ? ' (uuid path)' : ''}`, answer.replace(TIME_OF_ASKING[route.path] ?? '', ''));
         }
       }
     }
@@ -373,9 +471,9 @@ async function askAll(routes: readonly Route[], gym: Gym): Promise<Map<string, A
 const differences = (one: Answers, two: Answers) => [...one.keys()].filter((key) => one.get(key) !== two.get(key));
 
 /** Removes everything gym B recorded. Its organization, logins and sessions stay, so B can still ask. */
-async function emptyGymB(): Promise<void> {
+async function emptyGymB(tables: readonly string[] = [...seededTables, 'athletes']): Promise<void> {
   await db.query('set session_replication_role = replica');
-  for (const table of [...seededTables, 'athletes']) await db.query(`delete from pilot.${table} where organization_id = $1`, [GYM_B]);
+  for (const table of tables) await db.query(`delete from pilot.${table} where organization_id = $1`, [GYM_B]);
   await db.query('set session_replication_role = origin');
 }
 
@@ -393,6 +491,24 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     const before = await askAll(routes, GYM_A);
     const again = await askAll(routes, GYM_A);
     const bFull = await askAll(routes, GYM_B);
+    // Which athlete tables any answer to gym B is made of: by its marked text, or,
+    // for a table of numbers and dates, by an answer that moves when it is emptied.
+    const surfaced = new Set<string>();
+    for (const answers of bFull.values()) {
+      for (const answer of answers.values()) {
+        for (const [, table] of answer.matchAll(new RegExp(`${MARK}:(\\w+)`, 'g'))) surfaced.add(table);
+      }
+    }
+    const unread: string[] = [];
+    let last = bFull;
+    for (const table of athleteTables.filter((name) => !surfaced.has(name))) {
+      if (!process.env.PPBF_ISOLATION_EVERY_TABLE && !NUMBERS_ONLY.includes(table)) continue;
+      await emptyGymB([table]);
+      const now = await askAll(routes, GYM_B);
+      if (routes.some(({ path: route }) => differences(last.get(route)!, now.get(route)!).length > 0)) surfaced.add(table);
+      else unread.push(table);
+      last = now;
+    }
     await emptyGymB();
     const after = await askAll(routes, GYM_A);
     const bEmpty = await askAll(routes, GYM_B);
@@ -414,9 +530,10 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     }
 
     if (process.env.PPBF_ISOLATION_REPORT) {
-      fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, noisy }, null, 1));
+      fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, noisy, surfaced: [...surfaced].sort(), athleteTables, unread }, null, 1));
     }
     expect(leaks).toEqual([]);
+    expect(MUST_SURFACE.filter((table) => !surfaced.has(table))).toEqual([]);
     expect(proven.length).toBeGreaterThanOrEqual(PROVEN_FLOOR);
   });
 });
