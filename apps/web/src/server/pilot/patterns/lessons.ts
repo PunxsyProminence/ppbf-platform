@@ -530,11 +530,11 @@ export interface EvaluateAthleteLessonInput {
    * applied here and never by shortening the lists: only a `counting` reading
    * adds to transfer, retention or either series, and every reading can still
    * block. A held attempt blocks the lesson, and so does a reading in the list
-   * for the other side of the start or an id on both sides. Transfer also counts
-   * only once the athlete improved where the lesson was given. Without it every
-   * admitted reading counts and none of these rules is asked. The result does
-   * not list the readings that did not count, nor say whether this was given:
-   * the caller holds the verdicts.
+   * for the other side of the start, an id on both sides, or a time nobody can
+   * read. Transfer also counts only once the athlete improved where the lesson
+   * was given. Without it every admitted reading counts and none of these rules
+   * is asked. The result does not list the readings that did not count, nor say
+   * whether this was given: the caller holds the verdicts.
    */
   readonly calibration?: Pick<LessonCalibration, 'verdicts' | 'held'>;
   /**
@@ -651,7 +651,7 @@ export function evaluateValidatedAthleteLesson(
   const splitSessions = bothSides((reading) => reading.sessionId);
 
   const phaseExcluded: LessonExclusion[] = [];
-  const droppedFor = new Set<'DUPLICATE_OBSERVATION_ID' | 'OBSERVATION_OUTSIDE_PHASE'>();
+  const droppedFor = new Set<'DUPLICATE_OBSERVATION_ID' | 'INVALID_TIMESTAMP' | 'OBSERVATION_OUTSIDE_PHASE'>();
   const inPhase = (
     readings: readonly BehaviourObservation[],
     belongs: (observedMs: number) => boolean,
@@ -661,6 +661,7 @@ export function evaluateValidatedAthleteLesson(
       const observedMs = Date.parse(reading.observedAt);
       // Left to admission: an unreadable time (INVALID_TIMESTAMP) and a
       // reading made after asOf (not reported at all).
+      if (!Number.isFinite(observedMs)) droppedFor.add('INVALID_TIMESTAMP');
       if (!Number.isFinite(observedMs) || observedMs > asOfMs) return true;
       if (splitIds.has(reading.observationId)) {
         phaseExcluded.push(Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'DUPLICATE_OBSERVATION_ID' as const }));
@@ -779,8 +780,8 @@ export function evaluateValidatedAthleteLesson(
   if (!improved) blockers.push('NO_IMPROVEMENT_IN_TRAINED_SETTING');
   if (calibration?.held.some((attempt) => !straddling.has(attempt.attemptKey))) blockers.push('LESSON_ATTEMPT_HELD');
   // The verdicts were worked out from both lists, split by time. A reading in the
-  // wrong list, or an id on both sides of the start, was seen there and is dropped
-  // here, so a verdict may be about another copy, or a reading it revised may have
+  // wrong list, an id on both sides of the start, or a time nobody can read was
+  // seen there and is dropped here, so a verdict may be about another copy, or a reading it revised may have
   // none: nobody can say what counts.
   if (calibration) blockers.push(...droppedFor);
 

@@ -170,6 +170,14 @@ describe('a reading the engine drops at the start blocks, because the verdicts w
     expect(evaluate({ ...over, calibration: undefined }).blockers).toEqual([]);
   });
 
+  test('a copy of a revision with a time nobody can read, which would push the real one out as its duplicate', () => {
+    const revisions = faults.map((each) => ({ ...each, observationId: `${each.observationId}-again`, supersedesObservationId: each.observationId }));
+    const over = { postObservations: [...postObservations, { ...revisions[0], observedAt: '' }, ...revisions] };
+    const calibration = verdictsOf([...BEFORE, ...over.postObservations], ['f1', 'f2'], null);
+    expect(evaluate({ ...over, calibration }).blockers).toEqual(['INVALID_TIMESTAMP']);
+    expect(evaluate({ ...over, calibration: undefined }).blockers).toEqual([]);
+  });
+
   // Another athlete's too: a copy of an id can stand in for this athlete's own when the verdicts are worked out.
   test('either list, and whoever\'s record it is', () => {
     const stray = reading('stray', 6, C, { ...sparring, athleteId: 'athlete-2' }, 9);
