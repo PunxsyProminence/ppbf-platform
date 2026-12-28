@@ -1835,6 +1835,25 @@ export async function upsertOrganizationMembership(accountId: string, organizati
     if (targetRow?.platform_owner === true) {
       throw new Error('Forbidden: the platform owner account is not managed through organization memberships');
     }
+    // Joining this gym moves the login here, so a guardian in another gym could
+    // no longer open their children's pages there; joining as switched off would
+    // shut them out of both. Refused until one login can
+    // switch between gyms (GYM2_PLAN.md, 1c, says what that waits for). Someone
+    // already in both can still have their role changed or be switched off.
+    const joining = await client.query<{ guardian_elsewhere: boolean }>(
+      `select not exists (select 1 from pilot.organization_memberships
+                           where account_id = $1 and organization_id = $2 and active_flag)
+              and (exists (select 1 from pilot.organization_memberships
+                            where account_id = $1 and organization_id <> $2 and role = 'parent' and active_flag)
+                   or exists (select 1 from pilot.parents where account_id = $1 and organization_id <> $2)) as guardian_elsewhere`,
+      [accountId, organizationId],
+    );
+    if (joining.rows[0]?.guardian_elsewhere) {
+      throw new ConflictError(
+        'Conflict: this person is a guardian in another gym, and one login cannot be used in two gyms yet. Nothing was changed.',
+        'GUARDIAN_IN_ANOTHER_GYM',
+      );
+    }
 
     await client.query(
       `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)

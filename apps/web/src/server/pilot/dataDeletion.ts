@@ -203,7 +203,7 @@ export async function deleteGuardianAccount(
       `select a.account_id, a.organization_id, a.deleted_at::text as deleted_at from pilot.accounts a
        where a.account_id = $1
          and ((a.organization_id = $2 and a.role = 'parent')
-              or (not a.is_platform_owner
+              or (a.organization_id <> $2 and not a.is_platform_owner
                   and exists (select 1 from pilot.organization_memberships m
                                where m.account_id = a.account_id and m.organization_id = $2
                                  and m.role = 'parent')))`,

@@ -988,10 +988,9 @@ export async function createReadiness(params: {
  * call site has a principal in scope, so no caller legitimately cannot
  * answer.
  *
- * Readers still report the joined account role for now. Switching them to
- * prefer this column is deliberately a separate change -- with no rows yet
- * carrying a recorded role, flipping the readers today would turn every
- * existing message and barrier report into "unknown" at once.
+ * The two readers that report an author's role (listParentMessages,
+ * listBarrierReports) report this one. For a row written before the column,
+ * which holds none, they still report the account's role today.
  */
 export async function createCoachObservation(params: {
   organizationId: string;

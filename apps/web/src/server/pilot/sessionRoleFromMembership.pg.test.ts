@@ -65,7 +65,6 @@ import {
   loginWithAccountIdAndPin,
   loginWithMicrosoftEmail,
   resolvePrincipal,
-  upsertOrganizationMembership,
 } from './auth';
 import type { PilotRole } from './contracts';
 import { issueMagicLink } from './magicLink';
@@ -607,9 +606,14 @@ describe('magic link after a move to another gym', () => {
     expect(sent).toHaveLength(1);
     const linkToken = linkTokenFrom(sent[0].body);
 
-    // The platform owner makes them a coach at the other gym. This leaves the
-    // old gym's parent membership active and the emailed link unspent.
-    await upsertOrganizationMembership('srm-parent-moved', OTHER_ORG, 'coach', true);
+    // They are made a coach at the other gym. This leaves the old gym's parent
+    // membership active and the emailed link unspent. By hand: the platform
+    // owner's route refuses to move a guardian since #3162.
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ('srm-parent-moved', $1, 'coach', true)`,
+      [OTHER_ORG],
+    );
+    await client.query(`update pilot.accounts set organization_id = $1, role = 'coach' where account_id = 'srm-parent-moved'`, [OTHER_ORG]);
 
     const redeemed = await redeemMagicLink(linkToken);
 

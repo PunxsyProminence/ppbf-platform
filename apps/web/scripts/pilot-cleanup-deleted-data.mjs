@@ -2441,7 +2441,10 @@ async function main() {
       `select a.account_id from pilot.accounts a
         where a.deleted_at is not null and a.deleted_at < (now() - ${ACCOUNT_RETENTION})
           and a.role = 'parent'
-          and (a.deleted_at < (now() - ${SAFEGUARDING_CHAT_RETENTION}) or not ${flaggedGuardianSql})`,
+          and (a.deleted_at < (now() - ${SAFEGUARDING_CHAT_RETENTION}) or not ${flaggedGuardianSql})
+        -- One gym's closed side first: its name scrub reads the email of the
+        -- login it came from, which can be due in the same run.
+        order by a.account_id ~ '^closed-[0-9a-f]{32}-' desc, a.account_id`,
     );
     // Reported in every mode so a held guardian is never invisible: due by the
     // one-year window, not removed, and why.

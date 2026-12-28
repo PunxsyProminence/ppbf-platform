@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 
 import type { PilotRole } from './contracts';
 import { requiredCredentialFor } from './credentialPolicy';
+import { readOnClient } from './db';
 import { linkedAthleteIdsIncludingAdults } from './guardianAccess';
 
 // ONE LOGIN, TWO GYMS (GYM-2 step 1c). Jason, 2026-12-28 (OD-2026-12-28-002): a
@@ -30,8 +31,9 @@ export const recordOfWriterSql = (recordLogin: string, writer: string): string =
   `(${recordLogin} = ${writer} or ${closedSideOfSql(recordLogin, writer)})`;
 
 /**
- * Another gym that still uses the login, or null: an active membership, or a
- * guardian record that names it. The longest-standing membership first; it is
+ * Another gym that still uses the login, or null: an active membership, one of
+ * its staff it switched off and can switch on again, or a guardian record that
+ * names it. The longest-standing membership first; it is
  * the one the login's home moves to (leaveHomeGym).
  */
 export async function otherGymUsingLogin(
@@ -41,15 +43,15 @@ export async function otherGymUsingLogin(
 ): Promise<GymUsingLogin | null> {
   const found = await client.query<GymUsingLogin>(
     `select organization_id, role from (
-       select m.organization_id, m.role, 0 as after, m.created_at
+       select m.organization_id, m.role, 0 as after, m.active_flag, m.created_at
          from pilot.organization_memberships m
-        where m.account_id = $1 and m.organization_id <> $2 and m.active_flag
+        where m.account_id = $1 and m.organization_id <> $2 and (m.active_flag or m.role <> 'parent')
        union all
-       select p.organization_id, 'parent', 1, p.created_at
+       select p.organization_id, 'parent', 1, true, p.created_at
          from pilot.parents p
         where p.account_id = $1 and p.organization_id <> $2
      ) as other
-     order by after, created_at, organization_id
+     order by after, active_flag desc, created_at, organization_id
      limit 1`,
     [accountId, organizationId],
   );
@@ -60,9 +62,10 @@ export async function otherGymUsingLogin(
  * Moves the login's home to the gym that still uses it, when this gym is its
  * home. A sign-in opens the home gym, and the home role is that gym's.
  *
- * A session is refused while its role needs a stronger credential than the home
- * role's (auth.ts sessionCredentialFits). Raising the home role would let one
- * signed in by email link through, so those end when the new role needs Microsoft.
+ * A session is refused while its role needs another credential than the home
+ * role's (auth.ts sessionCredentialFits). Changing the home role would let one
+ * signed in by email link through, so when the new role needs Microsoft or a
+ * PIN, sessions signed in any other way end.
  */
 export async function leaveHomeGym(
   client: PoolClient,
@@ -75,11 +78,12 @@ export async function leaveHomeGym(
       where account_id = $1 and organization_id = $2`,
     [accountId, organizationId, next.organization_id, next.role],
   );
-  if (moved.rowCount && requiredCredentialFor({ role: next.role }) === 'microsoft') {
+  const needed = requiredCredentialFor({ role: next.role });
+  if (moved.rowCount && needed !== 'magic_link') {
     await client.query(
       `update pilot.session_tokens set revoked_at = now()
-        where account_id = $1 and revoked_at is null and sign_in_method is distinct from 'microsoft'`,
-      [accountId],
+        where account_id = $1 and revoked_at is null and sign_in_method is distinct from $2`,
+      [accountId, needed],
     );
   }
 }
@@ -161,7 +165,7 @@ export async function giveGymItsOwnLogin(
       where organization_id = $1 and athlete_id = any($2::text[])
       order by athlete_id
         for no key update`,
-    [organizationId, await linkedAthleteIdsIncludingAdults(organizationId, accountId)],
+    [organizationId, await readOnClient(client, () => linkedAthleteIdsIncludingAdults(organizationId, accountId))],
   );
   const closed = await client.query<{ account_id: string }>(
     `insert into pilot.accounts (account_id, auth_provider, role, organization_id, is_platform_owner, active_flag)
