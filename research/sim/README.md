@@ -375,4 +375,5 @@ It needs Python with `pytest`. It refuses if code here has uncommitted changes, 
   allowed an answer that day, except where there is nothing to judge (the lesson step, no gap to follow, or a load card kept quiet by an open recovery gap).
   For the gap outcome it counts readings and does not check the verdict. An answer it does not support, or a silence it cannot explain, is an alarm.
 - Scripts, expectations, seeds and design calls: `results/replay/PREREGISTRATION.md`, committed before the run.
+- The registered run was made on 2026-12-27: `results/replay/FINDINGS.md` says which stories happened, and why one did not.
 - From day 15 the replay **assumes** three approved bars are ratified: fault pattern, coach check and gap outcome. The lesson bar stays held. Every page says so.
