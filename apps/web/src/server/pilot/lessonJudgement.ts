@@ -160,17 +160,20 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     // which keeps it out of both series and still lets a fault or a held attempt after the lesson block. One reading with a
     // wrong date must not hide a session. The verdicts are worked out from the very readings the engine gets.
     const sessionsOf = (readings: readonly BehaviourObservation[]) => new Set(readings.map((reading) => reading.sessionId));
-    const reachesLesson = sessionsOf(own.filter((reading) => !beforeStart(reading)));
     const begunBefore = sessionsOf(own.filter((reading) => at(reading) < Date.parse(baselineFrom)));
-    const observations = own.filter((reading) => reachesLesson.has(reading.sessionId) || !begunBefore.has(reading.sessionId));
+    const observationsAt = (asOf: string): readonly BehaviourObservation[] => {
+      // By what was made by then: a later reading is not there for the engine, so it cannot keep the session out of a series.
+      const reachesLesson = sessionsOf(own.filter((reading) => !beforeStart(reading) && !(at(reading) > Date.parse(asOf))));
+      return own.filter((reading) => reachesLesson.has(reading.sessionId) || !begunBefore.has(reading.sessionId));
+    };
     const calibrationAt = (asOf: string) => assessLessonCalibration({
-      ...scope, observations, calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
+      ...scope, observations: observationsAt(asOf), calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
     });
     const evaluate = (asOf: string) => evaluateValidatedAthleteLesson({
       ...scope, intervention, outcome, asOf, reviewedBy: reviewPoint, improvementDirection, dualCriterionRule,
       policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, calibration: calibrationAt(asOf),
       patternState: patternEstablishedWhenBegun ? 'ESTABLISHED_IN_CONTEXT' : 'INSUFFICIENT_EVIDENCE',
-      preObservations: observations.filter(beforeStart), postObservations: observations.filter((reading) => !beforeStart(reading)),
+      preObservations: observationsAt(asOf).filter(beforeStart), postObservations: observationsAt(asOf).filter((reading) => !beforeStart(reading)),
     });
     const found = lessonLook({
       readings: coded, startedAt, until: reviewPoint,

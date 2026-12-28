@@ -216,6 +216,18 @@ describe('the baseline window', () => {
     expect(relapse.look.evaluation.compared!.after.some((each) => each.sessionId === 'athlete-1/42')).toBe(false);
   });
 
+  test('a baseline session begun before the window stays out when only a reading after the look, or after tonight, reaches the lesson', () => {
+    const moved = (chance: number, days: number) => (row: StoredBehaviourReading) => (
+      row.episode_id === `athlete-1/10/${chance}` ? { ...row, observed_at: plus(String(row.observed_at), days * 24 * 60) } : row
+    );
+    for (const day of [50, 55]) {
+      const gymReadings = [...PAIR, ...FAULTS.map(moved(1, -365)).map(moved(2, day - 10)), ...CLEAR];
+      const { look, watch } = looked({ gymReadings, reviewPoint: dayEnd(51) });
+      expect(look.evaluation.compared!.before.some((each) => each.sessionId === 'athlete-1/10')).toBe(false);
+      expect(watch).toMatchObject({ standing: 'standing' });
+    }
+  });
+
   test('a lesson with no session before it has no window, so no look', () => {
     expect(judged({ executions: [lesson({ startedAt: at(-10), endedAt: at(-10) })] })).toEqual([{ state: 'no_look', executionId: 'lesson-1', reasons: ['NO_SESSION_BEFORE_LESSON'] }]);
   });
