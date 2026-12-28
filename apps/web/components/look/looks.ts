@@ -43,7 +43,7 @@ export const LOOK_FOR_EVERYBODY = {
   familyHome: 'new',
   frontWindow: 'new',
   signIn: 'new',
-  frontDesk: 'old',
+  frontDesk: 'new',
   safetyDesk: 'old',
   schedule: 'old',
 } as const satisfies Record<string, RoomLook>;
