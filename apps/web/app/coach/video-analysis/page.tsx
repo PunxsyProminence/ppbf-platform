@@ -263,7 +263,8 @@ const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
 const SENDING_KEY = 'sending-';
 const MADE_KEY = 'made-';
 const MAYBE_KEY = 'maybe-';
-const MAYBE_LINE = 'It is not known whether a pose draft was made on a video here, so its Film Study notes are not listed until a draft on it is.';
+const SENDING_LINE = 'A pose draft is being made on a video here, so its Film Study notes are not listed until the make is answered.';
+const MAYBE_LINE = 'It is not known whether a pose draft was made on a video here, so its Film Study notes are not listed until this page is opened again.';
 
 const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>
   Object.fromEntries(Object.entries(from).filter(([id]) => ids.has(id)));
@@ -368,7 +369,8 @@ export default function CoachVideoAnalysisPage() {
     : notesHeldBack === 'failed' ? 'Which Film Study notes are held for an open pose draft could not be checked, so none are shown here.'
     : proposalsUnread ? ''
     : poseDraftUnchecked ? 'Whether any Film Study notes are held for an open pose draft could not be checked.'
-    : poseDrafts?.kind === 'list' && poseDrafts.drafts.some((d) => d.state === 'open' && d.athleteId !== null)
+    : (poseDrafts?.kind === 'list' && poseDrafts.drafts.some((d) => d.state === 'open' && d.athleteId !== null))
+      || Object.keys(heldByDraft).some((key) => key.startsWith(MADE_KEY))
       ? 'While a pose draft is open, Film Study notes on its video are not listed here. They come back when it is closed or withdrawn.'
       : '';
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null);
@@ -504,9 +506,7 @@ export default function CoachVideoAnalysisPage() {
       const drafts = keepDrafts(heldRef.current, openIds);
       const held = { ...drafts };
       for (const [key, video] of Object.entries(heldRef.current)) {
-        if (key.startsWith(SENDING_KEY)) held[key] = video;
-        // A make not known lets go only for a draft on its video that this page did not know when the make was answered.
-        if (key.startsWith(MAYBE_KEY) && !Object.entries(drafts).some(([id, each]) => each === video && !maybeBefore.current[key]?.has(id))) held[key] = video;
+        if (key.startsWith(SENDING_KEY) || key.startsWith(MAYBE_KEY)) held[key] = video;
       }
       const released = Object.keys(heldRef.current).some((key) => !(key in held))
         || Object.keys(unresolvedRef.current).some((draftId) => !openIds.has(draftId));
@@ -517,12 +517,10 @@ export default function CoachVideoAnalysisPage() {
   };
 
   // 5-C: a make holds its video from the moment it is sent, and a refusal lets go. A made key goes once its own draft read
-  // holds the video by the draft's id. A make whose answer was not known may commit after any read, so its key goes only
-  // once a settled read shows on that video a draft this page did not know when the make was answered: the server keeps
-  // one draft to a clip (behaviourDrafts.ts), so a draft still open then and known here is not the make's own.
+  // holds the video by the draft's id. A make whose answer was not known may commit at any time after: the server reads
+  // the video before its transaction, and a withdraw of any other draft frees the clip (behaviourDrafts.ts). No list read
+  // can show that it never will, so its key stays for the life of the page.
   const madeHolds = useRef(0);
-  const maybeBefore = useRef<Record<string, Set<string>>>({});
-  const knownDrafts = () => [...Object.keys(heldRef.current), ...Object.keys(unresolvedRef.current)];
   const holdMake = (videoSessionId: string) => {
     madeHolds.current += 1;
     const sending = `${SENDING_KEY}${madeHolds.current}`;
@@ -536,7 +534,6 @@ export default function CoachVideoAnalysisPage() {
       }
       madeHolds.current += 1;
       const key = `${outcome === 'made' ? MADE_KEY : MAYBE_KEY}${madeHolds.current}`;
-      if (outcome === 'not_known') maybeBefore.current[key] = new Set(knownDrafts());
       setHeld({ ...next, [key]: videoSessionId });
       loadPoseDrafts();
     };
@@ -1142,12 +1139,13 @@ export default function CoachVideoAnalysisPage() {
     }
   };
 
-  // R3128-03: both notes sections say when notes may be held for a pose draft, a make not known among them (5-C).
-  const maybeHeld = !notesHeldBack && Object.keys(heldByDraft).some((key) => key.startsWith(MAYBE_KEY));
-  const poseDraftNote = poseDraftLine || maybeHeld ? (
+  // R3128-03: both notes sections say when notes may be held for a pose draft, this page's own makes among them (5-C).
+  const ownHeld = (prefix: string) => !notesHeldBack && !proposalsUnread && Object.keys(heldByDraft).some((key) => key.startsWith(prefix));
+  const ownLines = [...(ownHeld(SENDING_KEY) ? [SENDING_LINE] : []), ...(ownHeld(MAYBE_KEY) ? [MAYBE_LINE] : [])];
+  const poseDraftNote = poseDraftLine || ownLines.length > 0 ? (
     <div data-surface="kiosk" className="mt-[var(--s3)]">
       {poseDraftLine ? <p className="t-body text-[color:var(--bone-300)]">{poseDraftLine}</p> : null}
-      {maybeHeld ? <p className="t-body text-[color:var(--bone-300)]">{MAYBE_LINE}</p> : null}
+      {ownLines.map((line) => <p key={line} className="t-body text-[color:var(--bone-300)]">{line}</p>)}
       {/* An unreadable list's retry is the reader's own; this one is for the notes held back. */}
       {notesHeldBack === 'failed' ? (
         <button type="button" onClick={() => loadPoseDrafts()} className="btn btn--tap mt-[var(--s2)]">

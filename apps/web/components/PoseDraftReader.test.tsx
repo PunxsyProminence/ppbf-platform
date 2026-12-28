@@ -710,6 +710,18 @@ describe('5-C: withdraw and the make form', () => {
     expect(patches()).toEqual([{ action: 'tap', chance: 1, polarity: 'occurrence' }]);
   });
 
+  test.each([
+    ['a refusal of the session', 401, 'Sign in again.'],
+    ['a draft not found', 404, 'That draft is not here.'],
+  ])('a close answered with %s shows the server\'s words', async (_name, status, words) => {
+    patchAnswer = () => reply({ ok: false, error: words }, status);
+    mount();
+    await openAndLoad();
+    fireEvent.click(button('Close this draft'));
+    fireEvent.click(button('Close it'));
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
+
   test('a close answered with a fault says it is not known whether the draft was closed', async () => {
     patchAnswer = () => reply({ error: 'Service unavailable' }, 503);
     mount();

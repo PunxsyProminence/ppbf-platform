@@ -126,6 +126,9 @@ describe('the form', () => {
     fireEvent.click(makeButton());
     await screen.findByText('The draft was made, with 12 chances.');
     expect(document.body.innerHTML).not.toContain('RUN-FILE-CONTENT');
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      for (let i = 0; i < store.length; i += 1) expect(String(store.getItem(store.key(i)!))).not.toContain('RUN-FILE-CONTENT');
+    }
     for (const log of logs) {
       expect(JSON.stringify(log.mock.calls)).not.toContain('RUN-FILE-CONTENT');
       log.mockRestore();
@@ -272,7 +275,7 @@ describe('answers', () => {
     const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
-    expect(await screen.findByText('It is not known whether the draft was made. Until a draft on that video is listed, its Film Study notes are not shown on this page.')).toBeTruthy();
+    expect(await screen.findByText("It is not known whether the draft was made, so that video's Film Study notes are not shown on this page until it is opened again.")).toBeTruthy();
     expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'not_known']]);
     expect(makeButton().disabled).toBe(false);
   });
