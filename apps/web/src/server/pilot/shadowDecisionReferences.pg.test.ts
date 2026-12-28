@@ -313,6 +313,60 @@ describe('flagNearMiss: the referenced decision must be about the same athlete',
   });
 });
 
+describe('createProvisionalRecommendation: a cited formula result must be this gym\'s, about the same athlete', () => {
+  let service: typeof import('./shadowRecommendations');
+  const recommend = (sourceFormulaResultId?: string) => service.createProvisionalRecommendation({
+    organizationId: ORG_ID,
+    athleteId: ATHLETE_ID,
+    sourceFormulaResultId,
+    recommendationText: 'Ease the next session.',
+    expectedOutcome: 'Load settles within a week.',
+    createdByAccountId: COACH_ID,
+    createdByRole: 'coach',
+  });
+  const stored = async () => (await db.queryOne<{ n: number }>('select count(*)::int as n from pilot.shadow_recommendations'))?.n;
+
+  beforeAll(async () => {
+    service = await import('./shadowRecommendations');
+    for (const [resultId, organizationId, athleteId] of [
+      ['result-own', ORG_ID, ATHLETE_ID],
+      ['result-no-one', ORG_ID, null],
+      ['result-other-athlete', ORG_ID, OTHER_ATHLETE_ID],
+      // The same athlete id string, in the other gym.
+      ['result-other-gym', OTHER_ORG_ID, ATHLETE_ID],
+    ]) {
+      await db.query(
+        `insert into pilot.shadow_formula_results
+           (result_id, calculation_key, formula_id, formula_version, output_key, policy_version,
+            parameters, organization_id, athlete_id, context_id, numeric_value, unit, computed_at,
+            input_observation_ids, provenance, validation_state, hard_blocks, warnings,
+            confidence, completeness, worst_source_quality, unavailable_reason, human_review_required)
+         values ($1, $1, 'MVP-03', '1.0.0', 'accuracy', 'policy-1', '{}'::jsonb, $2, $3, 'ctx-1', 45, 'percent', now(),
+                 array['obs-1'], '[]'::jsonb, 'valid', '{}', '{}', 'MODERATE', 1, 'moderate', null, false)`,
+        [resultId, organizationId, athleteId],
+      );
+    }
+  });
+
+  test.each([
+    ["another gym's result for a same-named athlete", 'result-other-gym'],
+    ["another athlete's result in this gym", 'result-other-athlete'],
+    ['a result that does not exist', 'result-missing'],
+  ])('refuses %s and writes nothing', async (_label, resultId) => {
+    const before = await stored();
+    await expect(recommend(resultId)).rejects.toMatchObject({ status: 404, code: 'SHADOW_RECOMMENDATION_SOURCE_NOT_FOUND' });
+    expect(await stored()).toBe(before);
+  });
+
+  test.each([
+    ["the athlete's own result", 'result-own'],
+    ['a result about no one athlete', 'result-no-one'],
+    ['no result at all', undefined],
+  ])('positive control: %s is accepted', async (_label, resultId) => {
+    expect((await recommend(resultId)).source_formula_result_id).toBe(resultId ?? null);
+  });
+});
+
 // Issue #1474 (Jason, OD-2026-10-10-004 to -007: "let the coach make those
 // assements"). A decision, and creating or deciding a recommendation, is never
 // refused for the athlete's medical administrative status. The status on file

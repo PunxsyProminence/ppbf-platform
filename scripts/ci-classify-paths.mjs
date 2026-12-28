@@ -162,6 +162,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/wellnessScales.ts',
   'apps/web/src/testing/captureFixture.ts',
   'apps/web/src/testing/organizationProfileFixtures.ts',
+  // The two gyms both gym isolation suites run over (GYM-2 steps 1a and 1b).
+  'apps/web/src/testing/twoGyms.ts',
 ];
 
 const isMigrationPath = (file) =>

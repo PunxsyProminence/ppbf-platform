@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-28-001 | 2026-12-28 | The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -832,6 +833,27 @@ and should not try to.
 
 ---
 
+## OD-2026-12-28-001 -- The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF
+
+**Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3006, read directly in that session. The UTC time was not captured.
+
+Asked: "1. Are separate logins still what you want for people in both gyms? If you'd rather have one login with a switch, tell me before I build that part. 2. Is this gym Mat Hogs, or a new program under PPBF?" The message before the questions told him that OD-2026-10-01-007 had already ruled two emails, one account each, for a person on both sides.
+
+Jason, whole message: *"1 login 2 new under ppbf"*
+
+**Rulings:**
+
+1. A person in both gyms has one login, with a gym switch. INFERRED reading of "1 login"; it was put back to him in the same session.
+2. The wrestling gym is a new program under PPBF. It is not another club's.
+
+**What this changes:** for two gyms, it replaces the separate-login reading App Overwatch applied in PR #3006 (comment 8036853595). OD-2026-10-01-007 item 2 itself is unchanged: inside one gym, one login still holds one role.
+
+**Not ruled here:** the program's name; when real members' records go in; whether an athlete may be in both gyms on one login; who may add a person to the second gym.
+
+**Status:** recorded 2026-12-28 by PR.
+
+---
+
 ## OD-2026-12-27-006 -- An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`
 
 **Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC.
@@ -1123,7 +1145,7 @@ Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, 
 
 **Not ruled here:** which club or organization the gym belongs to (asked, not answered); its name; when real members' records go in; who may belong to both gyms; whether girls and boys share a roster, practices or partners; which governing bodies' rules apply; anything in steps 2 and 3 beyond their order.
 
-**How a person in both gyms signs in** was asked in PR #3006 and is not ruled in this entry. App Overwatch applied OD-2026-10-01-007 item 2 (PR #3006, comment 8036853595): a separate login per gym, and no gym switch is built, unless Jason overrides it.
+**How a person in both gyms signs in** was asked in PR #3006 and is not ruled in this entry. App Overwatch applied OD-2026-10-01-007 item 2 (PR #3006, comment 8036853595): a separate login per gym, and no gym switch is built, unless Jason overrides it. He did, for two gyms, on 2026-12-28: OD-2026-12-28-001.
 
 **Status:** recorded 2026-12-24 by PR #3006.
 
