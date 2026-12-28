@@ -43,7 +43,7 @@
 .strip { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 14px; background: #f0d48a; border-left: 10px solid #8a4a00; color: #1e1408; font-weight: 700; box-shadow: 0 4px 8px rgb(0 0 0 / .5); }
 .strip > span { flex: 1 1 220px; }
 .strip button { min-height: 55px; padding: 6px 18px; border: 3px solid #17100b; background: #fff8e6; color: #17120e; font: 400 20px/1.15 var(--head); text-transform: uppercase; cursor: pointer; }
-.strip a { display: inline-block; margin-block: -7px; padding-block: 14px; text-decoration: underline 2px; text-underline-offset: 3px; }
+.strip a { padding-block: 18px; text-decoration: underline 2px; text-underline-offset: 3px; }
 .strip.strip a, .strip.strip a:hover { color: #6b1a12; }
 
 .side { display: grid; gap: 20px; min-width: 0; }
@@ -103,7 +103,7 @@
 .more { display: grid; gap: 18px; }
 .ways { display: flex; flex-wrap: wrap; gap: 14px; }
 
-@media (max-width: 1100px) { .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .room { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) {
   .room { grid-template-columns: minmax(0, 1fr); }
   .room > .side { grid-column: 1; grid-row: auto; }
