@@ -145,7 +145,7 @@ describe('any reading can still block', () => {
   });
 });
 
-describe('a reading in the list for the other side of the start blocks, because the verdicts saw it and the engine drops it', () => {
+describe('a reading the engine drops at the start blocks, because the verdicts were worked out with it', () => {
   const sparring = { taskContextKey: 'context:sparring' };
   const faults = [reading('f1', 6, F, sparring, 9), reading('f2', 8, F, sparring, 9)];
   const postObservations = [...AFTER, ...faults];
@@ -162,6 +162,15 @@ describe('a reading in the list for the other side of the start blocks, because 
     expect(evaluate({ preObservations, postObservations, calibration: undefined }).blockers).toEqual([]);
   });
 
+  test('the same revisions in their own list, but with ids a baseline reading has too', () => {
+    const revisions = faults.map((each, index) => ({ ...each, observationId: BEFORE[index].observationId, supersedesObservationId: each.observationId }));
+    const over = { postObservations: [...postObservations, ...revisions] };
+    const calibration = verdictsOf([...BEFORE, ...over.postObservations], ['f1', 'f2'], null);
+    expect(evaluate({ ...over, calibration }).blockers).toEqual(['DUPLICATE_OBSERVATION_ID']);
+    expect(evaluate({ ...over, calibration: undefined }).blockers).toEqual([]);
+  });
+
+  // Another athlete's too: a copy of an id can stand in for this athlete's own when the verdicts are worked out.
   test('either list, and whoever\'s record it is', () => {
     const stray = reading('stray', 6, C, { ...sparring, athleteId: 'athlete-2' }, 9);
     expect(evaluate({ preObservations: [...BEFORE, stray] }).blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);

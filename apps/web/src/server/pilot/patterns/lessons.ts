@@ -528,10 +528,11 @@ export interface EvaluateAthleteLessonInput {
    * Whose readings count (assessLessonCalibration, for this lesson at this
    * asOf). Supply it for any lesson a label may rest on. A VERDICT PER READING,
    * applied here and never by shortening the lists: only a `counting` reading
-   * adds to transfer, retention or either series, every reading can still
-   * block, a held attempt blocks the lesson, and so does a reading in the list
-   * for the other side of the start. With it, transfer also counts only once the athlete improved where the lesson was given. Without it
-   * every admitted reading counts and neither rule is asked. The result does
+   * adds to transfer, retention or either series, and every reading can still
+   * block. A held attempt blocks the lesson, and so does a reading in the list
+   * for the other side of the start or an id on both sides. Transfer also counts
+   * only once the athlete improved where the lesson was given. Without it every
+   * admitted reading counts and none of these rules is asked. The result does
    * not list the readings that did not count, nor say whether this was given:
    * the caller holds the verdicts.
    */
@@ -650,7 +651,7 @@ export function evaluateValidatedAthleteLesson(
   const splitSessions = bothSides((reading) => reading.sessionId);
 
   const phaseExcluded: LessonExclusion[] = [];
-  let misfiled = false;
+  const droppedFor = new Set<'DUPLICATE_OBSERVATION_ID' | 'OBSERVATION_OUTSIDE_PHASE'>();
   const inPhase = (
     readings: readonly BehaviourObservation[],
     belongs: (observedMs: number) => boolean,
@@ -663,11 +664,12 @@ export function evaluateValidatedAthleteLesson(
       if (!Number.isFinite(observedMs) || observedMs > asOfMs) return true;
       if (splitIds.has(reading.observationId)) {
         phaseExcluded.push(Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'DUPLICATE_OBSERVATION_ID' as const }));
+        droppedFor.add('DUPLICATE_OBSERVATION_ID');
         return false;
       }
       if (belongs(observedMs)) return true;
       phaseExcluded.push(outsidePhase(reading));
-      misfiled = true;
+      droppedFor.add('OBSERVATION_OUTSIDE_PHASE');
       return false;
     });
   };
@@ -776,10 +778,11 @@ export function evaluateValidatedAthleteLesson(
   );
   if (!improved) blockers.push('NO_IMPROVEMENT_IN_TRAINED_SETTING');
   if (calibration?.held.some((attempt) => !straddling.has(attempt.attemptKey))) blockers.push('LESSON_ATTEMPT_HELD');
-  // The verdicts were worked out from both lists, split by time. One reading in
-  // the wrong list was seen there and is dropped here, so a verdict may be about
-  // another copy, or a reading it revised may have none: nobody can say what counts.
-  if (calibration && misfiled) blockers.push('OBSERVATION_OUTSIDE_PHASE');
+  // The verdicts were worked out from both lists, split by time. A reading in the
+  // wrong list, or an id on both sides of the start, was seen there and is dropped
+  // here, so a verdict may be about another copy, or a reading it revised may have
+  // none: nobody can say what counts.
+  if (calibration) blockers.push(...droppedFor);
 
   const transfer = intervention && improved
     ? summarizeTransferEvidence(intervention, postObservations)
