@@ -2,13 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import DonationQr from "@/components/DonationQr";
+import HomeShopSection from "@/components/HomeShopSection";
 import PhotoSlot from "@/components/PhotoSlot";
+import RoomSwitch from "@/components/look/RoomSwitch";
 import { DONATION_LINKS } from "@/src/shared/donationLinks";
 import PublicInterestForm from "@/components/PublicInterestForm";
 import { programInterestLabels } from "@/components/publicInterestOptions";
 import { gymPhotoSlotsFor } from "@/src/shared/gymPhotos";
-import { getOperatingOrganizationProfile } from "@/src/server/pilot/organizationProfileStore";
+import { getHomepageGear } from "@/src/server/pilot/homepageGear";
+import { OPERATING_ORGANIZATION_ID, getOperatingOrganizationProfile } from "@/src/server/pilot/organizationProfileStore";
 import { physicalAddressLine, type OrganizationProfile } from "@/src/shared/organizationProfile";
+
+import FrontWindow from "./FrontWindow";
 
 /* The registry facts, stated once -- in the gym's stored profile
    (pilot.organization_profiles, lane L31 #1469; seeded from the constant
@@ -223,11 +228,192 @@ const faqItemsFor = (org: OrganizationProfile) => [
 ];
 
 export default async function HomePage() {
-  const org = await getOperatingOrganizationProfile();
+  // Side by side, so the shop adds no wait of its own. It never throws (homepageGear.ts).
+  const [org, gear] = await Promise.all([getOperatingOrganizationProfile(), getHomepageGear()]);
   const physicalAddress = physicalAddressLine(org);
   const domainStatement = `${org.domain} is the official website and application of ${org.legalName}.`;
   const structuredData = structuredDataFor(org);
-  const faqItems = faqItemsFor(org);
+
+  /* Both drawings of this page show the same pieces: today's, below, and the
+     front window (FrontWindow.tsx, the new look). Each is made once, here, so a
+     price, a promise or a donation link cannot differ between the two. */
+  const motto = <>Boxing is the engagement platform.<br />Youth development is the objective.</>;
+  const statement = (
+    <>
+      {org.brand} is a veteran-led, IRS-recognized 501(c)(3) nonprofit serving youth in{' '}
+      {org.serviceArea}.
+    </>
+  );
+  const mission = (
+    <>
+      {org.commonName} uses structured boxing and athlete-development programming to help young people build
+      discipline, confidence, accountability, emotional control, physical fitness, academic responsibility,
+      leadership, decision-making, and practical life skills.
+    </>
+  );
+  const promise = 'Children participate at no charge. Financial circumstances do not determine whether a child can train.';
+  const theRoom = (
+    <>
+      One building in {org.town}, supported by donations. Come see it before you commit to anything —
+      that is the right way round.
+    </>
+  );
+  const photos = gymPhotoSlotsFor('public')
+    .filter((slot) => ['entrance', 'floor', 'ring'].includes(slot.key))
+    .map((slot) => <PhotoSlot key={slot.key} slot={slot} shape="wide" />);
+  const record = (
+    <>
+      {org.commonName} was established in {org.established} and serves the {org.town} community with
+      structured athletic and mentorship programming. Youth train free.
+    </>
+  );
+  // Every number here is one Jason gave on 2026-10-03. The 200+ is everyone who
+  // has come through the door, not a youth count.
+  const figures = [
+    { figure: '200+', words: <>People have come through our doors since {org.established}</> },
+    { figure: 'Free', words: 'For youth. Suggested adult donation: $20 a month.' },
+    { figure: '501(c)(3)', words: 'IRS-recognized nonprofit' },
+  ];
+  const programsIntro = (
+    <>
+      Not everybody in this building is training to fight. Most are not. Every athlete progresses at their own
+      pace, and sparring and competition are optional next steps for athletes who are ready and choose that path
+      &mdash; not a requirement of participation.
+    </>
+  );
+  const programs = programCards.map(({ title, whatItIs, whoFor, nextStep }) => ({
+    title,
+    words: (
+      <>
+        <p className="t-body mt-[var(--s3)]">{whatItIs}</p>
+        <p className="t-body mt-[var(--s2)]"><strong>Who it is for:</strong> {whoFor}</p>
+        <p className="t-body mt-[var(--s2)]"><strong>How to start:</strong> <NextStep text={nextStep} /></p>
+      </>
+    ),
+  }));
+  const principles = approach.map(({ title, description }) => ({ title, words: <p className="t-body mt-[var(--s3)]">{description}</p> }));
+  const intake = (
+    <>
+      This is not an application and it does not sign you or your kid up for anything. Tell us what you are
+      looking for and a person here will get back to you. Your name and an email are all we need. You can also
+      email <a href={`mailto:${org.email}`}>{org.email}</a> or come by {physicalAddress}.
+    </>
+  );
+  const form = <PublicInterestForm />;
+  const questions = faqItemsFor(org).map(({ question, answer }) => ({ title: question, words: <p className="t-body px-[var(--s4)] pb-[var(--s3)]">{answer}</p> }));
+  const technology = (
+    <>
+      {org.commonName} is developing the SHADOW application to support coaching, athlete development, program
+      access, progress tracking, evidence-informed learning, and continuous organizational improvement. SHADOW
+      is a decision-support and learning system in development; it does not replace coaches, medical
+      professionals, or responsible human decision-making.
+    </>
+  );
+  const registry = [
+    { term: 'Legal Name', fact: org.legalName },
+    { term: 'Organization Type', fact: 'IRS-recognized 501(c)(3) nonprofit' },
+    { term: 'EIN', fact: <>EIN {org.ein}</> },
+    { term: 'Established', fact: org.established },
+    { term: 'Physical Address', fact: physicalAddress },
+    { term: 'Mailing Address', fact: org.mailing },
+    { term: 'Primary Service Area', fact: org.serviceAreaShort },
+    { term: 'Head Coach / Governor', fact: org.headCoachName },
+    { term: 'Official Contact', fact: <a href={`mailto:${org.email}`}>{org.email}</a>, wide: true },
+    { term: 'Official Website', fact: domainStatement, wide: true },
+  ].map(({ term, fact, wide }) => (
+    <div key={term} className={wide ? 'md:col-span-2' : undefined}>
+      <dt className="t-label">{term}</dt>
+      <dd className="t-data mt-[var(--s2)]">{fact}</dd>
+    </div>
+  ));
+  const giving = (
+    <>
+      <div className="mt-[var(--s5)] flex flex-wrap items-start gap-[var(--s6)]">
+        <div className="flex flex-col items-start gap-[var(--s3)]">
+          <a
+            href={DONATION_LINKS.oneTime}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn text-sm sm:text-base"
+          >
+            Donate
+          </a>
+          <DonationQr link={DONATION_LINKS.oneTime} label="Donate" className="screen-only w-[8rem]" />
+        </div>
+        <div className="flex flex-col items-start gap-[var(--s3)]">
+          <a
+            href={DONATION_LINKS.monthly}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn--ghost text-sm sm:text-base"
+          >
+            Suggested monthly donation
+          </a>
+          <DonationQr link={DONATION_LINKS.monthly} label="Suggested monthly donation" className="screen-only w-[8rem]" />
+        </div>
+      </div>
+      <p className="t-body mt-[var(--s3)] max-w-[68ch]">
+        Cost is never a barrier to training here. Youth train free, and the adult $20 a month is a suggested donation, not a fee.
+      </p>
+      <p className="t-body mt-[var(--s2)]">
+        <Link href="/refund-policy">Donations, refunds and cancellations</Link>
+      </p>
+      <dl className="mt-[var(--s5)] grid gap-[var(--s5)] md:grid-cols-2">
+        <div>
+          <dt className="t-label">Donations</dt>
+          <dd className="t-data mt-[var(--s2)]">
+            <a href={`mailto:${org.donationsEmail}`}>{org.donationsEmail}</a>
+          </dd>
+        </div>
+        <div>
+          <dt className="t-label">Grants and Funders</dt>
+          <dd className="t-data mt-[var(--s2)]">
+            <a href={`mailto:${org.grantsEmail}`}>{org.grantsEmail}</a>
+          </dd>
+        </div>
+      </dl>
+    </>
+  );
+  const smallPrint = (
+    <>
+      <p className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+        {org.legalName}
+      </p>
+      <p className="t-body">501(c)(3) nonprofit &middot; EIN {org.ein}</p>
+      <p className="t-body">{physicalAddress}</p>
+      <p className="t-body">{domainStatement}</p>
+      <p className="t-data">
+        <a href={`mailto:${org.email}`}>{org.email}</a>
+      </p>
+      <p className="t-body">
+        {/* A visitor had no way to find the store (app scrub FAM-16; lane
+            AS4-4D4E). The words are the store page's title. */}
+        <Link href="/store">Gear Store</Link>
+      </p>
+      <p className="t-body">
+        {/* The privacy page covers the interest form only (FAM-26; AS-9
+            Q11 = A), so the link says so. */}
+        <Link href="/privacy">Privacy: interest form</Link>
+        {" "}&middot;{" "}
+        <Link href="/refund-policy">Donations, refunds and cancellations</Link>
+      </p>
+      <Link href="/login" className="btn btn--ghost mt-[var(--s2)]">
+        Log In
+      </Link>
+      <p className="t-muted mt-[var(--s3)]">
+        &copy; {new Date().getFullYear()} {org.legalName}. All rights reserved.
+      </p>
+    </>
+  );
+  const newLook = (
+    <FrontWindow
+      {...{ motto, statement, mission, promise, theRoom, photos, record, figures, programsIntro, programs, principles, intake, form, questions, technology, registry, giving, smallPrint }}
+      shop={gear.length > 0 ? { products: gear, href: `/store/${encodeURIComponent(OPERATING_ORGANIZATION_ID)}` } : null}
+      brand={org.brand}
+      shortName={org.shortName}
+    />
+  );
+
   return (
     <>
       <script
@@ -240,6 +426,7 @@ export default async function HomePage() {
           side of the two-ground split, not the ink leather the staff consoles
           use. Section separation is brass rope trim rather than the 3px black
           rules and alternating tans it replaces — a rule is hardware here. */}
+      <RoomSwitch room="frontWindow" rebuilt={newLook} old={
       <main className="on-canvas min-h-screen">
         {/* Hero */}
         <section className="px-[var(--s5)] py-[var(--s6)] sm:py-[var(--s7)] lg:py-[var(--s8)] lg:px-[var(--s6)]">
@@ -250,13 +437,10 @@ export default async function HomePage() {
                 .t-command: this is the hand-lettered board over the door of a
                 community gym. */}
             <h1 className="t-painted mt-[var(--s3)] sm:mt-[var(--s4)]" style={{ fontSize: 'clamp(1.5rem, 5vw, var(--t-2xl))' }}>
-              Boxing is the engagement platform.
-              <br />
-              Youth development is the objective.
+              {motto}
             </h1>
             <p className="t-body mt-[var(--s4)] sm:mt-[var(--s5)] max-w-[68ch]" style={{ fontSize: 'clamp(var(--t-sm), 4vw, var(--t-md))' }}>
-              {org.brand} is a veteran-led, IRS-recognized 501(c)(3) nonprofit serving youth in{' '}
-              {org.serviceArea}.
+              {statement}
             </p>
             {/* Programs first, sign-in second, and the order is the argument.
 
@@ -308,9 +492,7 @@ export default async function HomePage() {
           <div className="mt-[var(--s5)] grid gap-[var(--s6)] md:grid-cols-2">
             <div>
               <p className="t-body max-w-[72ch]" style={{ fontSize: 'var(--t-md)' }}>
-                {org.commonName} uses structured boxing and athlete-development programming to help young people build
-                discipline, confidence, accountability, emotional control, physical fitness, academic responsibility,
-                leadership, decision-making, and practical life skills.
+                {mission}
               </p>
             </div>
             <div>
@@ -329,7 +511,7 @@ export default async function HomePage() {
                 <span className="rivet rivet--br" />
                 <div className="frame-in mat-paper" style={{ padding: 'var(--s5) var(--s6)' }}>
                   <p className="t-command" style={{ fontSize: 'var(--t-md)', lineHeight: 1.45 }}>
-                    Children participate at no charge. Financial circumstances do not determine whether a child can train.
+                    {promise}
                   </p>
                 </div>
               </div>
@@ -355,15 +537,10 @@ export default async function HomePage() {
             The Room
           </h2>
           <p className="t-body mt-[var(--s3)] max-w-[68ch]">
-            One building in {org.town}, supported by donations. Come see it before you commit to anything —
-            that is the right way round.
+            {theRoom}
           </p>
           <div className="mt-[var(--s5)] grid gap-[var(--s5)] sm:grid-cols-2 lg:grid-cols-3">
-            {gymPhotoSlotsFor('public')
-              .filter((slot) => ['entrance', 'floor', 'ring'].includes(slot.key))
-              .map((slot) => (
-                <PhotoSlot key={slot.key} slot={slot} shape="wide" />
-              ))}
+            {photos}
           </div>
         </section>
 
@@ -380,24 +557,15 @@ export default async function HomePage() {
             Proven Track Record
           </h2>
           <p className="t-body mt-[var(--s5)] max-w-[72ch]" style={{ fontSize: 'var(--t-md)' }}>
-            {org.commonName} was established in {org.established} and serves the {org.town} community with
-            structured athletic and mentorship programming. Youth train free.
+            {record}
           </p>
-          {/* Every number here is one Jason gave on 2026-10-03. The 200+ is
-              everyone who has come through the door, not a youth count. */}
           <div className="mt-[var(--s6)] grid gap-[var(--s4)] md:grid-cols-3">
-            <div className="rounded-[var(--r-md)] border-2 border-[color:rgb(var(--brass-400-rgb)_/_0.5)] p-[var(--s5)] mat-paper bg-gradient-to-br from-[rgb(var(--brass-400-rgb)_/_0.06)] to-transparent">
-              <p className="t-command text-[color:var(--brass-400)]" style={{ fontSize: 'var(--t-2xl)' }}>200+</p>
-              <p className="t-body text-[color:var(--bone-600)] mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>People have come through our doors since {org.established}</p>
-            </div>
-            <div className="rounded-[var(--r-md)] border-2 border-[color:rgb(var(--brass-400-rgb)_/_0.5)] p-[var(--s5)] mat-paper bg-gradient-to-br from-[rgb(var(--brass-400-rgb)_/_0.06)] to-transparent">
-              <p className="t-command text-[color:var(--brass-400)]" style={{ fontSize: 'var(--t-2xl)' }}>Free</p>
-              <p className="t-body text-[color:var(--bone-600)] mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>For youth. Suggested adult donation: $20 a month.</p>
-            </div>
-            <div className="rounded-[var(--r-md)] border-2 border-[color:rgb(var(--brass-400-rgb)_/_0.5)] p-[var(--s5)] mat-paper bg-gradient-to-br from-[rgb(var(--brass-400-rgb)_/_0.06)] to-transparent">
-              <p className="t-command text-[color:var(--brass-400)]" style={{ fontSize: 'var(--t-2xl)' }}>501(c)(3)</p>
-              <p className="t-body text-[color:var(--bone-600)] mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>IRS-recognized nonprofit</p>
-            </div>
+            {figures.map(({ figure, words }) => (
+              <div key={figure} className="rounded-[var(--r-md)] border-2 border-[color:rgb(var(--brass-400-rgb)_/_0.5)] p-[var(--s5)] mat-paper bg-gradient-to-br from-[rgb(var(--brass-400-rgb)_/_0.06)] to-transparent">
+                <p className="t-command text-[color:var(--brass-400)]" style={{ fontSize: 'var(--t-2xl)' }}>{figure}</p>
+                <p className="t-body text-[color:var(--bone-600)] mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{words}</p>
+              </div>
+            ))}
           </div>
         </section>
 
@@ -415,14 +583,12 @@ export default async function HomePage() {
             Programs
           </h2>
           <p className="t-body mt-[var(--s5)] max-w-[72ch]" style={{ fontSize: 'var(--t-md)' }}>
-            Not everybody in this building is training to fight. Most are not. Every athlete progresses at their own
-            pace, and sparring and competition are optional next steps for athletes who are ready and choose that path
-            &mdash; not a requirement of participation.
+            {programsIntro}
           </p>
           {/* Paper cards on canvas: the programme list is the printed handout
               on the counter, so it is paper rather than another frame. */}
           <div className="mt-[var(--s6)] grid gap-[var(--s4)] md:grid-cols-2">
-            {programCards.map((program) => (
+            {programs.map((program) => (
               <article
                 key={program.title}
                 className="mat-paper rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_0.34)] p-[var(--s5)]"
@@ -430,9 +596,7 @@ export default async function HomePage() {
                 <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
                   {program.title}
                 </h3>
-                <p className="t-body mt-[var(--s3)]">{program.whatItIs}</p>
-                <p className="t-body mt-[var(--s2)]"><strong>Who it is for:</strong> {program.whoFor}</p>
-                <p className="t-body mt-[var(--s2)]"><strong>How to start:</strong> <NextStep text={program.nextStep} /></p>
+                {program.words}
               </article>
             ))}
           </div>
@@ -452,7 +616,7 @@ export default async function HomePage() {
             How We Train
           </h2>
           <div className="mt-[var(--s6)] grid gap-[var(--s4)] md:grid-cols-2">
-            {approach.map((item, index) => (
+            {principles.map((item, index) => (
               <article
                 key={item.title}
                 className="mat-paper rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_0.34)] p-[var(--s5)]"
@@ -467,13 +631,23 @@ export default async function HomePage() {
                     <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
                       {item.title}
                     </h3>
-                    <p className="t-body mt-[var(--s3)]">{item.description}</p>
+                    {item.words}
                   </div>
                 </div>
               </article>
             ))}
           </div>
         </section>
+
+        {/* The shop, only while something is for sale. */}
+        {gear.length > 0 ? (
+          <>
+            <div className="flex justify-center">
+              <div className="rope w-[var(--s8)]" />
+            </div>
+            <HomeShopSection products={gear} organizationId={OPERATING_ORGANIZATION_ID} />
+          </>
+        ) : null}
 
         {/* Get in touch: the interest form moved from /public. */}
         <div className="flex justify-center">
@@ -490,11 +664,9 @@ export default async function HomePage() {
               Get in Touch
             </h2>
             <p className="t-body mt-[var(--s4)] max-w-[68ch]" style={{ fontSize: 'var(--t-md)' }}>
-              This is not an application and it does not sign you or your kid up for anything. Tell us what you are
-              looking for and a person here will get back to you. Your name and an email are all we need. You can also
-              email <a href={`mailto:${org.email}`}>{org.email}</a> or come by {physicalAddress}.
+              {intake}
             </p>
-            <PublicInterestForm />
+            {form}
           </div>
         </section>
 
@@ -512,15 +684,15 @@ export default async function HomePage() {
             Questions People Ask
           </h2>
           <div className="mt-[var(--s5)] grid gap-[var(--s2)]">
-            {faqItems.map((item) => (
+            {questions.map((item) => (
               <details
-                key={item.question}
+                key={item.title}
                 className="mat-paper rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_0.34)]"
               >
                 <summary className="flex min-h-[44px] cursor-pointer items-center px-[var(--s4)] py-[var(--s2)] t-body font-semibold">
-                  {item.question}
+                  {item.title}
                 </summary>
-                <p className="t-body px-[var(--s4)] pb-[var(--s3)]">{item.answer}</p>
+                {item.words}
               </details>
             ))}
           </div>
@@ -540,10 +712,7 @@ export default async function HomePage() {
             Technology Supporting Development
           </h2>
           <p className="t-body mt-[var(--s5)] max-w-[72ch]" style={{ fontSize: 'var(--t-md)' }}>
-            {org.commonName} is developing the SHADOW application to support coaching, athlete development, program
-            access, progress tracking, evidence-informed learning, and continuous organizational improvement. SHADOW
-            is a decision-support and learning system in development; it does not replace coaches, medical
-            professionals, or responsible human decision-making.
+            {technology}
           </p>
         </section>
 
@@ -564,70 +733,7 @@ export default async function HomePage() {
               checks against a filing, not prose — the same voice the ledger
               and audit surfaces use for anything auditable. */}
           <dl className="mt-[var(--s6)] grid gap-[var(--s5)] md:grid-cols-2">
-              <div>
-                <dt className="t-label">
-                  Legal Name
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">{org.legalName}</dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  Organization Type
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">IRS-recognized 501(c)(3) nonprofit</dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  EIN
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">EIN {org.ein}</dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  Established
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">{org.established}</dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  Physical Address
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">{physicalAddress}</dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  Mailing Address
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">{org.mailing}</dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  Primary Service Area
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">
-                  {org.serviceAreaShort}
-                </dd>
-              </div>
-              <div>
-                <dt className="t-label">
-                  Head Coach / Governor
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">{org.headCoachName}</dd>
-              </div>
-              <div className="md:col-span-2">
-                <dt className="t-label">
-                  Official Contact
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">
-                  <a href={`mailto:${org.email}`}>{org.email}</a>
-                </dd>
-              </div>
-              <div className="md:col-span-2">
-                <dt className="t-label">
-                  Official Website
-                </dt>
-                <dd className="t-data mt-[var(--s2)]">{domainStatement}</dd>
-              </div>
+            {registry}
           </dl>
         </section>
 
@@ -647,50 +753,7 @@ export default async function HomePage() {
           <h2 id="support-heading" className="t-command" style={{ fontSize: 'var(--t-xl)' }}>
             Support {org.shortName}
           </h2>
-          <div className="mt-[var(--s5)] flex flex-wrap items-start gap-[var(--s6)]">
-            <div className="flex flex-col items-start gap-[var(--s3)]">
-              <a
-                href={DONATION_LINKS.oneTime}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn text-sm sm:text-base"
-              >
-                Donate
-              </a>
-              <DonationQr link={DONATION_LINKS.oneTime} label="Donate" className="screen-only w-[8rem]" />
-            </div>
-            <div className="flex flex-col items-start gap-[var(--s3)]">
-              <a
-                href={DONATION_LINKS.monthly}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn--ghost text-sm sm:text-base"
-              >
-                Suggested monthly donation
-              </a>
-              <DonationQr link={DONATION_LINKS.monthly} label="Suggested monthly donation" className="screen-only w-[8rem]" />
-            </div>
-          </div>
-          <p className="t-body mt-[var(--s3)] max-w-[68ch]">
-            Cost is never a barrier to training here. Youth train free, and the adult $20 a month is a suggested donation, not a fee.
-          </p>
-          <p className="t-body mt-[var(--s2)]">
-            <Link href="/refund-policy">Donations, refunds and cancellations</Link>
-          </p>
-          <dl className="mt-[var(--s5)] grid gap-[var(--s5)] md:grid-cols-2">
-            <div>
-              <dt className="t-label">Donations</dt>
-              <dd className="t-data mt-[var(--s2)]">
-                <a href={`mailto:${org.donationsEmail}`}>{org.donationsEmail}</a>
-              </dd>
-            </div>
-            <div>
-              <dt className="t-label">Grants and Funders</dt>
-              <dd className="t-data mt-[var(--s2)]">
-                <a href={`mailto:${org.grantsEmail}`}>{org.grantsEmail}</a>
-              </dd>
-            </div>
-          </dl>
+          {giving}
         </section>
 
         {/* Footer */}
@@ -700,36 +763,11 @@ export default async function HomePage() {
 
         <footer className="px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
           <div className="mx-auto flex w-full max-w-[1000px] flex-col items-center gap-[var(--s3)] text-center">
-            <p className="t-command" style={{ fontSize: 'var(--t-md)' }}>
-              {org.legalName}
-            </p>
-            <p className="t-body">501(c)(3) nonprofit &middot; EIN {org.ein}</p>
-            <p className="t-body">{physicalAddress}</p>
-            <p className="t-body">{domainStatement}</p>
-            <p className="t-data">
-              <a href={`mailto:${org.email}`}>{org.email}</a>
-            </p>
-            <p className="t-body">
-              {/* A visitor had no way to find the store (app scrub FAM-16; lane
-                  AS4-4D4E). The words are the store page's title. */}
-              <Link href="/store">Equipment Store</Link>
-            </p>
-            <p className="t-body">
-              {/* The privacy page covers the interest form only (FAM-26; AS-9
-                  Q11 = A), so the link says so. */}
-              <Link href="/privacy">Privacy: interest form</Link>
-              {" "}&middot;{" "}
-              <Link href="/refund-policy">Donations, refunds and cancellations</Link>
-            </p>
-            <Link href="/login" className="btn btn--ghost mt-[var(--s2)]">
-              Log In
-            </Link>
-            <p className="t-muted mt-[var(--s3)]">
-              &copy; {new Date().getFullYear()} {org.legalName}. All rights reserved.
-            </p>
+            {smallPrint}
           </div>
         </footer>
       </main>
+      } />
     </>
   );
 }

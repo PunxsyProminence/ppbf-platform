@@ -1,0 +1,201 @@
+/* THE FRONT WINDOW: the home page in the new look (FrontWindow.tsx). A gym's shop
+   window from the street: red paint worn through on the frame, a lit room behind
+   the glass, a sign on a chain, and paper pinned up inside. It stands on the house
+   look (app/house-look.css), which draws the wall, the form's fields and buttons
+   and the links on paper; what is here is the window's own.
+
+   The paint and the chain are drawn below. The papers, tape and picture frame are
+   ones the app already serves. A phone comes first: the wider layouts are at the end. */
+
+.street {
+  --paint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='620'%3E%3Cfilter id='b' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.008 .35' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .16 0 0 0 0 .02 0 0 0 0 .01 0 0 0 1.5 -.5'/%3E%3C/filter%3E%3Cfilter id='c' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.03 .05' numOctaves='5' seed='11' stitchTiles='stitch' result='n'/%3E%3CfeColorMatrix in='n' values='0 0 0 0 .2 0 0 0 0 .05 0 0 0 0 .03 0 0 0 26 -17.7' result='e'/%3E%3CfeColorMatrix in='n' values='0 0 0 0 .47 0 0 0 0 .37 0 0 0 0 .26 0 0 0 26 -18.5' result='w'/%3E%3CfeMerge%3E%3CfeMergeNode in='e'/%3E%3CfeMergeNode in='w'/%3E%3C/feMerge%3E%3C/filter%3E%3Cpath fill='%238e1c17' d='M0 0h900v620H0z'/%3E%3Cpath filter='url%28%23b%29' d='M0 0h900v620H0z'/%3E%3Cpath filter='url%28%23c%29' d='M0 0h900v620H0z'/%3E%3C/svg%3E") 0 0 / 900px 620px, #8e1c17;
+  --chain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='26'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%235d574c' stroke-width='4' d='M8 15v9'/%3E%3Cellipse cx='8' cy='8' rx='5' ry='7' stroke='%233a352d' stroke-width='4'/%3E%3Cellipse cx='8' cy='8' rx='5' ry='7' stroke='%23b5ad9c' stroke-width='2'/%3E%3C/g%3E%3C/svg%3E") 50% 100% / 16px 26px repeat-y;
+  --cream: #fff4d9; --night: #17100b; --letters: var(--head, Impact, 'Arial Narrow', sans-serif);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; max-width: 1240px; margin: 0 auto; padding: 14px 10px 30px;
+  color: var(--cream); font: 500 20px/1.45 var(--font-body, sans-serif);
+}
+/* A link to a section lands below the app's own bar, which stays at the top. */
+.street :is(section, footer) { min-width: 0; scroll-margin-top: 62px; }
+.street :is(a, button, input, select, textarea, summary) { scroll-margin-block: 80px 24px; }
+.street :is(h1, h2, h3) { margin: 0; font-family: var(--letters); font-weight: 400; line-height: 1.1; letter-spacing: .01em; text-transform: uppercase; }
+.street h2 { font-size: clamp(32px, 4vw, 44px); }
+.street h3 { font-size: 25px; }
+.street p, .street :is(dt, dd) { margin-bottom: 0; font-size: 20px; line-height: 1.45; overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------- the window */
+.window { padding: 12px; background: var(--paint); box-shadow: inset 0 0 0 3px #4c0d0a, inset 0 3px 0 5px rgb(255 190 160 / .22), 0 16px 24px rgb(0 0 0 / .65); }
+.window .name { padding: 11px 12px 10px; background: var(--night); box-shadow: inset 0 0 0 2px #6b4a30; color: #ffd98c; font: 400 clamp(21px, 3.2vw, 38px)/1.2 var(--slab, Rockwell, serif); text-align: center; }
+/* The gap between two panes is the frame's own paint. */
+.panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 12px; }
+.pane {
+  position: relative; display: grid; align-content: center; gap: 16px; overflow: hidden; padding: 20px 14px 24px;
+  background: linear-gradient(112deg, transparent 30%, rgb(255 255 255 / .05) 30% 38%, transparent 38% 43%, rgb(255 255 255 / .035) 43% 46%, transparent 46%), radial-gradient(ellipse at 50% 34%, rgb(255 186 84 / .4), transparent 72%), #1b1511;
+  box-shadow: inset 0 0 0 3px #0d0906, inset 0 12px 34px #000;
+}
+.pane h1 { color: var(--cream); font-size: clamp(27px, 3.1vw, 38px); line-height: 1.16; text-shadow: 0 2px 3px #000; }
+.pane > p { color: var(--cream); text-shadow: 0 1px 3px #000; }
+
+.pane .sign {
+  position: relative; display: grid; gap: 6px; justify-self: center; width: min(100%, 400px); margin-top: 52px; padding: 20px 18px 18px; rotate: -1deg; text-align: center;
+  background: repeating-linear-gradient(1.2deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 6px, rgb(255 190 120 / .07) 6px 8px, transparent 8px 13px), linear-gradient(#5b2e15, #3f1d0c);
+  box-shadow: inset 0 0 0 3px #241006, inset 0 0 0 9px #55290f, inset 0 0 0 12px #d9bd8c, 0 14px 16px rgb(0 0 0 / .6);
+}
+.sign::before, .sign::after { content: ''; position: absolute; bottom: calc(100% - 16px); left: 26px; width: 16px; height: 420px; background: var(--chain); rotate: 13deg; transform-origin: 50% 100%; }
+.sign::after { right: 26px; left: auto; rotate: -13deg; }
+.sign b { color: #f8e8c4; font: 400 clamp(44px, 13vw, 72px)/1 var(--letters); text-transform: uppercase; text-shadow: 0 3px 2px rgb(0 0 0 / .7); }
+.sign span { color: #f8e8c4; font-size: 24px; font-weight: 700; line-height: 1.2; }
+
+.plate {
+  display: grid; place-items: center; min-height: 82px; padding: 10px 34px; border: 0; border-radius: 5px; text-align: center; text-decoration: none; text-transform: uppercase;
+  background: radial-gradient(circle, #5d4213 4px, transparent 5px) 0 0 / 32px 32px no-repeat, radial-gradient(circle, #5d4213 4px, transparent 5px) 100% 0 / 32px 32px no-repeat, radial-gradient(circle, #5d4213 4px, transparent 5px) 0 100% / 32px 32px no-repeat, radial-gradient(circle, #5d4213 4px, transparent 5px) 100% 100% / 32px 32px no-repeat, linear-gradient(100deg, #d9a93f, #f7dd8e 42%, #cf9a35 60%, #e3bb56);
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / .55), 0 6px 0 #6e4d14, 0 12px 14px rgb(0 0 0 / .6); font: 400 clamp(30px, 8.4vw, 42px)/1.05 var(--letters);
+}
+.plate.plate, .plate.plate:hover { color: var(--night); }
+.plate:hover { filter: brightness(1.07); }
+.plate:active { translate: 0 4px; }
+/* Two to a row, or one when the reader's own letters are too big for two. */
+.doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7em, 40%)), 1fr)); gap: 10px; margin-top: 4px; font-size: 20px; }
+.doors a:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+.doors a { display: grid; place-items: center; min-height: 62px; padding: 8px 10px; background: #efe6d2; border: 4px solid #0d0906; font: 400 21px/1.12 var(--letters); text-align: center; text-decoration: none; text-transform: uppercase; }
+.doors.doors a, .doors.doors a:hover { color: var(--night); }
+.doors a:hover { background: #ffffff; }
+
+/* -------------------------------------------------------------- the cards */
+.shelf { padding: 20px 9px 22px; background: #1c1613; border: 9px solid #8e1c17; box-shadow: inset 0 0 0 2px #4c0d0a, inset 0 14px 34px #000, 0 14px 22px rgb(0 0 0 / .6); }
+.shelf > :is(h2, p) { color: var(--cream); }
+.shelf > p { max-width: 70ch; margin-top: 10px; }
+.cards, .help { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px 20px; align-items: start; margin-top: 30px; }
+.card { --sheet: #e9dfb8; position: relative; isolation: isolate; padding: 30px 17px 27px; color: var(--night); filter: drop-shadow(0 6px 5px rgb(0 0 0 / .6)); }
+/* The sheet is behind the words, so tearing it cuts no letter. */
+.card::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; background: url('/look/bone.webp') 0 0 / 512px, var(--sheet); background-blend-mode: multiply;
+  clip-path: polygon(0 24px, 8px 21px, 12px 13px, 21px 11px, 26px 3px, 36px 0, 76% 0, 77% 5px, 80% 9px, 83% 6px, 85% 0, 100% 0, 100% calc(100% - 12px), 96% calc(100% - 7px), 91% calc(100% - 9px), 84% calc(100% - 2px), 71% calc(100% - 6px), 60% 100%, 44% calc(100% - 5px), 33% calc(100% - 1px), 18% calc(100% - 7px), 9% calc(100% - 3px), 0 calc(100% - 9px));
+}
+.card:nth-child(even)::before { scale: -1 1; }
+.card::after { content: ''; position: absolute; top: -11px; left: calc(50% - 56px); width: 112px; height: 31px; background: url('/look/tape.webp') 0 0 / 100% 100%; rotate: -2deg; }
+.card:nth-child(2) { --sheet: #efc1b0; }
+.card:nth-child(3) { --sheet: #c3dacf; }
+.card:nth-child(4) { --sheet: #fbf5e6; }
+.card:nth-child(5) { --sheet: #f0cd68; }
+.help .card { --sheet: #ffffff; }
+.card.card a, .card.card a:hover { color: #7a1510; font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+/* ------------------------------------------------- the board and the rules */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-items: start; }
+.board { padding: 14px 12px 22px; background: #1a1715; border: 17px solid #6b3a12; border-image: url('/class-board/board-frame.webp') 34 / 17px stretch; box-shadow: 0 14px 22px rgb(0 0 0 / .6); }
+.board h2 { margin-bottom: 14px; color: #ffd98c; font: 700 clamp(42px, 5vw, 54px)/1 var(--marker, cursive); letter-spacing: 0; text-transform: none; }
+.board details { padding-block: 9px; border-bottom: 2px dashed rgb(255 244 217 / .4); }
+.board summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; padding: 9px 13px; border: 3px solid #efe6d2; color: var(--cream); font: 400 21px/1.2 var(--letters); letter-spacing: .02em; cursor: pointer; list-style: none; }
+.board summary::-webkit-details-marker { display: none; }
+.board summary::after { content: '+'; content: '+' / ''; flex: none; color: #ffd98c; font: 700 38px/.8 var(--font-body, sans-serif); }
+.board details[open] > summary { border-color: #ffd98c; border-style: double; border-width: 7px; padding: 5px 9px; }
+.board details[open] > summary::after { content: '\2212'; content: '\2212' / ''; }
+.board summary:hover { border-color: #ffd98c; }
+.board details > p { padding: 12px 4px 8px; color: var(--cream); }
+
+.rules, .intake, .giving, .registry { position: relative; padding: 34px 20px 32px; color: var(--night); box-shadow: inset 0 0 34px rgb(120 84 40 / .26), 0 12px 22px rgb(0 0 0 / .6); }
+.rules { background: url('/look/white.webp') 0 0 / 512px, #f3eee0; border-top: 12px solid #a3211a; }
+.rules ol { display: grid; gap: 18px; margin: 16px 0 0; padding: 0; list-style: none; counter-reset: rule; }
+.rules li { position: relative; padding-left: 58px; counter-increment: rule; }
+.rules li + li { padding-top: 18px; border-top: 2px solid rgb(23 16 11 / .4); }
+.rules li::before { content: counter(rule); position: absolute; left: 4px; color: #a3211a; font: 400 50px/.92 var(--letters); }
+
+/* -------------------------------------------------------------- the store */
+/* A plank wall with an iron rail for each kind of thing, and a manila price tag on a string for each thing. */
+.shop { padding: 26px 14px 28px; background: repeating-linear-gradient(1deg, rgb(0 0 0 / .22) 0 1px, transparent 1px 7px, rgb(255 190 120 / .05) 7px 9px, transparent 9px 15px), repeating-linear-gradient(90deg, #120904 0 3px, transparent 3px 172px), linear-gradient(#4a2814, #331a0b); box-shadow: inset 0 0 0 3px #1c0d05, inset 0 0 50px rgb(0 0 0 / .6), 0 14px 22px rgb(0 0 0 / .6); }
+.shop > p { max-width: 70ch; margin-top: 10px; }
+/* A rail is as wide as what hangs on it, so two short ones share a wall. */
+.rails { display: flex; flex-wrap: wrap; gap: 30px 26px; margin-top: 24px; }
+.rail { flex: var(--n) 1 calc(var(--n) * 250px); min-width: min(100%, 250px); }
+.rail > h3 { width: fit-content; max-width: 100%; padding: 8px 18px; background: var(--night); box-shadow: inset 0 0 0 2px #6b4a30, 0 4px 6px rgb(0 0 0 / .6); color: #ffd98c; }
+.rail > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 0 26px; margin: 12px 0 0; padding: 0; border-top: 9px solid #2b2722; box-shadow: inset 0 2px 0 rgb(255 255 255 / .16); list-style: none; }
+.rail li { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 4px; max-width: 420px; margin-top: 34px; padding: 46px 20px 22px; color: var(--night); text-align: center; rotate: -.7deg; transform-origin: 50% -34px; filter: drop-shadow(0 8px 6px rgb(0 0 0 / .6)); }
+.rail li:nth-child(even) { rotate: .8deg; }
+.rail li::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 50% 22px, #1c0d05 0 7px, #a3211a 8px 14px, transparent 15px), url('/look/manila.webp') 0 0 / 512px, #dec48e; clip-path: polygon(34px 0, calc(100% - 34px) 0, 100% 34px, 100% 100%, 0 100%, 0 34px); }
+.rail li::after { content: ''; position: absolute; left: calc(50% - 9px); top: -36px; width: 18px; height: 58px; border: 2px solid #e9dfc4; border-top: 0; border-radius: 0 0 9px 9px / 0 0 26px 26px; }
+.rail h4 { margin: 0; font: 400 25px/1.12 var(--letters); text-transform: uppercase; overflow-wrap: anywhere; }
+.rail .price { margin-bottom: 2px; font: 400 34px/1.1 var(--letters); color: #7a1510; }
+.rail .stock { margin-bottom: 12px; }
+.rail .buy { display: grid; place-items: center; min-height: 58px; margin-top: auto; padding: 8px 14px; background: #8e1c17; box-shadow: inset 0 2px 0 rgb(255 255 255 / .2), 0 4px 0 #4c0d0a; font: 400 21px/1.15 var(--letters); text-align: center; text-decoration: none; text-transform: uppercase; overflow-wrap: anywhere; }
+.rail .buy.buy, .rail .buy.buy:hover { color: #fff4d9; }
+.rail .buy:hover { filter: brightness(1.15); }
+.shopDoor { display: grid; place-items: center; width: fit-content; max-width: 100%; min-height: 62px; margin-top: 30px; padding: 8px 26px; background: #efe6d2; border: 4px solid #0d0906; font: 400 21px/1.12 var(--letters); text-align: center; text-decoration: none; text-transform: uppercase; }
+.shopDoor.shopDoor, .shopDoor.shopDoor:hover { color: var(--night); }
+
+/* --------------------------------------------------------------- the form */
+.intake { background: url('/look/bone.webp') 0 0 / 512px, #ece2c6; }
+.intake::before, .giving::before { content: ''; position: absolute; top: -15px; left: calc(50% - 76px); width: 152px; height: 33px; background: url('/look/duct.webp') 0 0 / 100% 100%; }
+.intake > div > p { margin-top: 12px; }
+.intake :is(label, form p) { font-size: 20px; line-height: 1.4; }
+.intake form { gap: 14px; }
+.intake :is(input:not([aria-hidden]), select, textarea) { width: 100%; min-height: 58px; font-size: 20px; }
+.intake.intake textarea { min-height: 150px; }
+.intake select { padding-inline: 10px 4px; letter-spacing: -.01em; }
+.intake button { min-height: 66px; }
+
+/* ------------------------------------------------- what hangs on the wall */
+.wall, .foot { padding: 24px 18px 26px; background: rgb(20 13 8 / .86); box-shadow: 0 10px 20px rgb(0 0 0 / .5); }
+.wall { border-left: 9px solid #8e1c17; }
+.wall > p { margin-top: 10px; }
+.photos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 20px; margin-top: 20px; }
+.photos figcaption > span { font-size: 20px; line-height: 1.4; }
+.wall .promise { margin-top: 22px; padding: 22px 18px; background: url('/look/bone.webp') 0 0 / 512px, #ece2c6; border: 16px solid #6b3a12; border-image: url('/class-board/board-frame.webp') 34 / 16px stretch; color: var(--night); font: 400 24px/1.3 var(--letters); text-transform: uppercase; }
+.tickets { display: grid; gap: 14px; margin: 20px 0 0; padding: 0; list-style: none; }
+/* Raffle tickets: a bite out of each end, and the stub's line of holes. */
+.tickets li {
+  display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 0 25px; align-items: center; min-height: 84px; padding: 12px 18px 12px 20px; color: var(--night);
+  background: linear-gradient(90deg, transparent 0 135px, rgb(23 16 11 / .55) 135px 138px, transparent 138px), url('/look/manila.webp') 0 0 / 512px, #dec48e;
+  -webkit-mask: radial-gradient(circle 11px at 0 50%, #0000 98%, #000) 0 0 / 51% 100% no-repeat, radial-gradient(circle 11px at 100% 50%, #0000 98%, #000) 100% 0 / 51% 100% no-repeat; mask: radial-gradient(circle 11px at 0 50%, #0000 98%, #000) 0 0 / 51% 100% no-repeat, radial-gradient(circle 11px at 100% 50%, #0000 98%, #000) 100% 0 / 51% 100% no-repeat;
+}
+.tickets b { color: #7a1510; font: 400 29px/1 var(--letters); text-align: center; }
+.tickets span { font-size: 20px; line-height: 1.3; }
+
+.giving { --paper-mark: #4f0c08; background: url('/look/kraft.webp') 0 0 / 512px, #c49e6a; }
+.giving > div a, .foot > a { min-height: 58px; }
+.stack { display: grid; gap: 26px; min-width: 0; }
+.registry { background: url('/look/ledger.webp') 0 0 / 512px, #cbdabe; }
+.registry dl { display: grid; gap: 14px; margin: 16px 0 0; }
+.registry dl > div { padding-bottom: 12px; border-bottom: 2px solid rgb(23 16 11 / .3); }
+
+.foot { display: grid; justify-items: center; gap: 10px; border-top: 9px solid #8e1c17; text-align: center; }
+
+/* The longest answer that is there before anybody chooses fits the narrowest phone. */
+@media (max-width: 400px) { .intake.intake select { padding-inline: 7px 0; font-size: 19.1px; letter-spacing: -.035em; } }
+
+/* ----------------------------------------------------------- wider screens */
+@media (min-width: 720px) {
+  .street { gap: 34px; padding: 20px 22px 40px; }
+  .window { padding: 20px; }
+  .panes { gap: 18px; padding-top: 18px; }
+  .pane { padding: 34px 34px 38px; }
+  .shelf { padding: 30px 30px 36px; }
+  .cards, .help { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 26px; }
+  .cards .card:nth-child(3n + 2) { rotate: .9deg; }
+  .cards .card:nth-child(3n) { rotate: -.7deg; }
+  .cards .card:nth-child(4) { rotate: -1.1deg; }
+  .board { padding: 20px 24px 28px; }
+  .rules, .intake, .giving, .registry { padding: 40px 36px 38px; }
+  .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stack { gap: 34px; }
+  .wall, .foot { padding: 30px 32px 34px; }
+  .shop { padding: 34px 32px 38px; }
+}
+@media (min-width: 1000px) {
+  .panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px; }
+  .intake { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 48px; }
+  .intake > div { position: sticky; top: 70px; align-self: start; }
+  .intake form { margin-top: 0; }
+}
+
+/* On paper out of a printer there is no wall, and pale letters would not show. */
+@media print {
+  .street.street.street :is(h1, h2, h3, p, a, b, span, summary, strong) { color: #000000; text-shadow: none; }
+}
+
+/* The sign has just been hung: it swings once and is still. */
+@media (prefers-reduced-motion: no-preference) {
+  .sign { animation: hung 2.6s ease-out 1; transform-origin: 50% -150px; }
+}
+@keyframes hung { 0% { rotate: -5deg; } 30% { rotate: 2.6deg; } 60% { rotate: -2.2deg; } 82% { rotate: -.2deg; } 100% { rotate: -1deg; } }

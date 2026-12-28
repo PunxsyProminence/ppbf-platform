@@ -74,7 +74,7 @@ Progress Visibility · Development Plan
 > ground or none. The map has been calling that an exception. It is a room.
 
 **THE WINDOW** — outward facing, open to anyone
-Public Page · Help · Equipment Store
+Public Page · Help · Gear Store
 
 ### The training side — where the work happens
 

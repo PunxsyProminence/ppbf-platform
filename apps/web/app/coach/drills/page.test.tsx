@@ -477,6 +477,8 @@ function holdAnimationFrames() {
 }
 
 beforeEach(() => {
+  // This file is the old look's, which a device can keep. The new one's is DrillCabinet.test.tsx.
+  window.localStorage.setItem('ppbf.look', 'old');
   jest.clearAllMocks();
 });
 
