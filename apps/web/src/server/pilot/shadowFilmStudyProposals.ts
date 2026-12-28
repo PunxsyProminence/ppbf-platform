@@ -19,6 +19,7 @@ import type { PilotRole } from './contracts';
 import { query, queryOne } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import type { QueryExecutor } from './guardianConsent';
+import { openDraftVideoIds } from './openDraftVideos';
 
 export type FilmStudyProposalReviewState =
   | 'pending_review'
@@ -222,6 +223,9 @@ export async function createCoachReportedObservation(input: {
  * SQL, before the limit. There is no "whole organization" value: without an
  * athlete the GET route used to list every proposal in the gym, so a coach saw
  * observations about other coaches' athletes. An empty list returns nothing.
+ *
+ * A video with an open pose draft is left out, before the limit, until the
+ * draft is closed: a coach reads it blind (openDraftVideos.ts).
  */
 export async function listFilmStudyProposals(input: {
   organizationId: string;
@@ -242,12 +246,13 @@ export async function listFilmStudyProposals(input: {
        -- Scope B: a deleted athlete's proposals leave the queue with them,
        -- whichever athletes the caller authorized.
        and ${athleteNotDeletedSql('pilot.shadow_film_study_proposals')}
+       and video_session_id <> all($4::text[])
      order by
        case when review_state in ('pending_review', 'corrected') then 0 else 1 end,
        case when review_state in ('pending_review', 'corrected') then created_at end asc,
        created_at desc
      limit ${limit}`,
-    [input.organizationId, input.state ?? 'pending', [...input.athleteIds]],
+    [input.organizationId, input.state ?? 'pending', [...input.athleteIds], await openDraftVideoIds(input.organizationId)],
   );
 }
 
@@ -515,6 +520,9 @@ const REVIEWED_COLUMNS = `
  * This is a filter on a READ. Nothing here deletes, hides or settles a row: a
  * pending proposal still reaches the coach's queue, and a rejected one stays as
  * the record that the model was wrong.
+ *
+ * A video with an open pose draft is left out until the draft is closed: a
+ * coach reads it blind (openDraftVideos.ts).
  */
 export async function listReviewedFilmStudyMaterial(input: {
   organizationId: string;
@@ -528,8 +536,9 @@ export async function listReviewedFilmStudyMaterial(input: {
      where organization_id = $1
        and athlete_id = $2
        and ${REVIEWED_FILM_STUDY_SCOPE_SQL}
+       and video_session_id <> all($3::text[])
      order by reviewed_at desc nulls last, created_at desc
      limit ${limit}`,
-    [input.organizationId, input.athleteId],
+    [input.organizationId, input.athleteId, await openDraftVideoIds(input.organizationId)],
   );
 }

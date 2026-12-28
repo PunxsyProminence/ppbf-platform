@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { query, queryOne, withTransaction } from './db';
 import { getExecution, recordChanged } from './interventionExecutions';
+import { openDraftVideoIds } from './openDraftVideos';
 import type { FilmStudyProposalReviewState } from './shadowFilmStudyProposals';
 import {
   isReadinessMethodValidated,
@@ -559,7 +560,7 @@ const RECORD_READS: Record<EvidenceSourceKind, {
   // The words of an observation leave this module only once a coach has accepted it.
   film_study: {
     select: `select r.proposal_id::text as source_id, r.athlete_id, ${instantText('r.created_at')} as recorded_on,
-        case when r.review_state in (${ADMISSIBLE_FILM_STUDY_REVIEW_STATES_SQL})
+        r.video_session_id, case when r.review_state in (${ADMISSIBLE_FILM_STUDY_REVIEW_STATES_SQL})
           then coalesce(r.corrected_observation_text, r.observation_text) end as observation
       from pilot.shadow_film_study_proposals r`,
     id: 'r.proposal_id::text',
@@ -615,20 +616,24 @@ function describeAssessment(name: string, stored: unknown): string {
  * must already have authorized the actor for this athlete.
  *
  * No note, reviewer or recorder travels with a record: only what it is and when.
+ * A Film Study observation on a video with an open pose draft is not offered
+ * until the draft is closed (openDraftVideos.ts).
  */
 export async function listEligibleEvidence(
   organizationId: string,
   athleteId: string,
 ): Promise<{ records: EligibleEvidenceRecord[]; more: EvidenceSourceKind[] }> {
   const more: EvidenceSourceKind[] = [];
+  const heldVideos = await openDraftVideoIds(organizationId);
   const perKind = await Promise.all(EVIDENCE_SOURCE_KINDS.map(async (kind) => {
     const read = RECORD_READS[kind];
+    const film = kind === 'film_study';
     const rows = await query<SummaryRow>(
       `${read.select}
-       where r.organization_id = $1 and r.athlete_id = $2 ${read.eligible}
+       where r.organization_id = $1 and r.athlete_id = $2 ${read.eligible} ${film ? 'and r.video_session_id <> all($3::text[])' : ''}
        order by ${read.newest} desc, ${read.id} desc
        limit ${ELIGIBLE_RECORDS_PER_KIND + 1}`,
-      [organizationId, athleteId],
+      film ? [organizationId, athleteId, heldVideos] : [organizationId, athleteId],
     );
     if (rows.length > ELIGIBLE_RECORDS_PER_KIND) more.push(kind);
     return rows.slice(0, ELIGIBLE_RECORDS_PER_KIND).map((row): EligibleEvidenceRecord => {
@@ -664,9 +669,13 @@ export interface LinkedSource {
 
 const linkedSourceKey = (source: LinkedSource) => JSON.stringify([source.source_kind, source.athlete_id, source.source_id]);
 
+const HELD_FILM_STUDY = 'Film Study note, held while a draft on this video is open';
+
 /** What each already-linked record is. One read per kind for the whole page.
  * A record is matched on its organization AND its execution's athlete, so a
- * link can never describe another athlete's record; one not found is null. */
+ * link can never describe another athlete's record; one not found is null. The
+ * words of a Film Study observation are held while a pose draft on its video is
+ * open (openDraftVideos.ts). */
 export async function describeLinkedSources(
   organizationId: string,
   sources: readonly LinkedSource[],
@@ -676,6 +685,7 @@ export async function describeLinkedSources(
     const wanted = sources.filter((source) => source.source_kind === kind);
     if (wanted.length === 0) return;
     const read = RECORD_READS[kind];
+    const heldVideos: unknown[] = kind === 'film_study' ? await openDraftVideoIds(organizationId) : [];
     const rows = await query<SummaryRow>(
       `${read.select}
        where r.organization_id = $1
@@ -685,7 +695,7 @@ export async function describeLinkedSources(
     for (const row of rows) {
       found.set(
         linkedSourceKey({ source_kind: kind, athlete_id: row.athlete_id, source_id: row.source_id }),
-        { recorded_on: row.recorded_on, description: read.describe(row) },
+        { recorded_on: row.recorded_on, description: heldVideos.includes(row.video_session_id) ? HELD_FILM_STUDY : read.describe(row) },
       );
     }
   }));

@@ -1587,7 +1587,8 @@ describe('the athlete\'s own accepted Film Study observations in the observation
     expect(text).toContain("review_state = 'accepted'");
     expect(text).toContain('organization_id = $1');
     expect(text).toContain('athlete_id = $2');
-    expect(params).toEqual(['org-1', 'ath-1']);
+    // The last is the videos with an open pose draft, whose notes are held (openDraftVideos.ts): none here.
+    expect(params).toEqual(['org-1', 'ath-1', []]);
   });
 
   test('a corrected-then-accepted observation shows the coach\'s wording, not the model\'s', async () => {

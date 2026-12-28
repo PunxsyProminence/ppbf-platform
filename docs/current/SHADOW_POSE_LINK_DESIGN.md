@@ -228,7 +228,7 @@ No single setting or claim opens it. Slice 10's PR opens them for daily use. Pha
 |---|---|
 | AI drafts, coaches decide | Only a tap makes a report. There is no "accept all" |
 | Never counted as a coach's reading unless a coach confirms it | Drafts are in a table no tier reads. A test pins that a draft with no taps changes no tier |
-| Blind until closed | No route sends a model reading, or another coach's tap, while the draft is open. A test pins both. Film Study's own AI notes on that video are left out by the server too, until the draft is closed (`web/app/coach/video-analysis/page.tsx:382` reads them from `api/shadow/film-study/proposals/route.ts` today) |
+| Blind until closed | No route sends a model reading, or another coach's tap, while the draft is open. A test pins both. Film Study's own notes on that video are held by the server too, until the draft is closed or withdrawn (`pilot/openDraftVideos.ts`): the proposals list and a verdict's answer, a Film Study job's output, athlete intelligence, the athlete's own feed, and intervention review. Not covered: a note read before the draft was made, and a second upload of the same clip (section 9, condition 6) |
 | The record says where it came from | `draft_id` and `draft_chance` on the report; model hash, run file hash and rule version on the draft |
 | Never diagnostic | One rule about two points in a picture. No injury, health, clearance or quality words |
 | No score of an athlete | No number about the athlete is made or shown from the model's readings |
@@ -280,7 +280,7 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 | 3b-1 | Make and withdraw a draft, with the refusals, the four locks and the video hash of section 5.4; retiring a name is refused while a draft on it is open | `pilot/behaviourDrafts.ts` (new); `pilot/poseDrafts/registered.ts` (new, empty) | 260 | NONE | 1, 3a |
 | 3b-2 | Read, tap, close and stop a draft, with the check at every tap | `pilot/behaviourDrafts.ts` | 190 | NONE | 3b-1 |
 | 3c | Register M2's clip hashes and its model: name, file hash and runtime together (comment 8134910539) | `pilot/poseDrafts/registered.ts` | 20 | NONE | 3b-2, M2 |
-| 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw. The Film Study proposals read leaves out a video with an open draft | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b-2 |
+| 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw. The Film Study proposals read leaves out a video with an open draft | `api/pilot/coach/behaviour-drafts/` (new); `pilot/openDraftVideos.ts` (new); `apiRouteInventory.json` | 250 | NONE | 3b-2 |
 | 5 | Coach screen: the clip at each chance, Shown, Not shown, skip, close, then the comparison. While a draft is open, every AI note on that video is hidden. A box for when it was filmed, day and time, beside "Choose a file" | new component on `web/app/coach/video-analysis/page.tsx`; `.../capture/page.tsx` | 400 | NONE | 4 |
 | 6 | Chain proof on real Postgres: the positive control of section 7.2, from run file to `emerging`; and every refusal | new `.pg.test.ts` | 50, plus tests | NONE | 3b-2, 4 |
 | — | **The GPU test (section 7)**; queue item 18, ALGO-GPU-TEST-READY | none | | | M1, M2, 1 to 6 on staging |
@@ -437,13 +437,14 @@ OBSERVED here, 2026-12-26, in this session's container and not on the owner's PC
 
 ## 9. Before any real person's film
 
-Five conditions for daily use. Only the first is met, and slice 10 waits for all of them.
+Six conditions for daily use. Only the first is met, and slice 10 waits for all of them.
 
 1. **Met.** Q1, Q2, Q3 and Q5 below are answered (PR #3086, comment 8102180554; OD-2026-12-27-002).
 2. The model has passed an accuracy evaluation on real footage (phase E). The owner's Q1 choice covers running it (PR #3086, comment 8107043469, point 2). That test is not designed. It is kept apart from daily use, so real film can be measured without any of it reaching SHADOW.
 3. The model runs inside the app on the gym's own devices (slices 7a and 7b). No Film Study video leaves the app (Q4).
 4. A person finder exists (slice M3).
 5. A coach can mark the punch times (slice 8).
+6. The same clip uploaded twice no longer shows the second video's Film Study notes while a draft of the first is open: hold by the clip's hash, or refuse a second upload of a drafted clip (issue #3005, comment 8143179056, point 4).
 
 **The questions** were posted in full, with options, on issue #3005 (comment 8095808178). App Overwatch answered two from existing rulings (comment 8095823742) and sent four to the owner. **All four are answered** (PR #3086, comment 8102180554; OD-2026-12-27-002): the owner chose Q1 and Q2, and App Overwatch applied Q3 and Q5 from existing rulings. Slices M1, M2 and 1 to 6 and the test on synthetic clips go ahead.
 
