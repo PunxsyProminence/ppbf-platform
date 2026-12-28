@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 
 import type { PilotRole } from './contracts';
 import { requiredCredentialFor } from './credentialPolicy';
+import { linkedAthleteIdsIncludingAdults } from './guardianAccess';
 
 // ONE LOGIN, TWO GYMS (GYM-2 step 1c). Jason, 2026-12-28 (OD-2026-12-28-002): a
 // gym can only remove a person from itself, and the login goes away once no gym
@@ -156,14 +157,11 @@ export async function giveGymItsOwnLogin(
   // The children first, then the guardian record: the order an intake save takes
   // them in. The deletion's trigger reaches the children last.
   await client.query(
-    `select 1 from pilot.athletes a
-      where a.organization_id = $2 and exists (
-        select 1 from pilot.guardian_links gl
-          join pilot.parents p on p.organization_id = gl.organization_id and p.parent_id = gl.parent_id
-         where gl.organization_id = a.organization_id and gl.athlete_id = a.athlete_id and p.account_id = $1)
-      order by a.athlete_id
-        for no key update of a`,
-    [accountId, organizationId],
+    `select 1 from pilot.athletes
+      where organization_id = $1 and athlete_id = any($2::text[])
+      order by athlete_id
+        for no key update`,
+    [organizationId, await linkedAthleteIdsIncludingAdults(organizationId, accountId)],
   );
   const closed = await client.query<{ account_id: string }>(
     `insert into pilot.accounts (account_id, auth_provider, role, organization_id, is_platform_owner, active_flag)

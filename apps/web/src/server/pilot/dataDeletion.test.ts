@@ -338,9 +338,9 @@ describe('both deletions are bound to the actor organization', () => {
 
     const checkIndex = client.calls.findIndex((call) => call.sql.includes('select a.account_id'));
     const check = client.calls[checkIndex];
-    // Either way in is this gym's: homed here as a parent, or an active parent member here.
+    // Either way in is this gym's: homed here as a parent, or a parent member here, switched off or not.
     expect(check.sql).toMatch(/where a\.account_id = \$1\s+and \(\(a\.organization_id = \$2 and a\.role = 'parent'\)/);
-    expect(check.sql).toMatch(/m\.account_id = a\.account_id and m\.organization_id = \$2\s+and m\.role = 'parent' and m\.active_flag/);
+    expect(check.sql).toMatch(/m\.account_id = a\.account_id and m\.organization_id = \$2\s+and m\.role = 'parent'\)\)\)/);
     expect(check.params).toEqual(['parent-1', 'org-1']);
 
     const firstWrite = client.calls.findIndex((call) => /^\s*(update|insert|delete)\b/i.test(call.sql));
