@@ -3,6 +3,8 @@
 import { type FormEvent, useId, useRef, useState } from 'react';
 
 import BehaviourNameAdd, { type AddedBehaviourName } from '@/components/BehaviourNameAdd';
+import BehaviourNameDirection from '@/components/BehaviourNameDirection';
+import BehaviourNameRetire from '@/components/BehaviourNameRetire';
 import { apiBase } from '@/lib/apiBase';
 
 // A SAMPLED WINDOW on one athlete, from the live session screen (PATTERN-1f; PunxsyProminence/ppbf-platform#2082).
@@ -55,13 +57,15 @@ const REFUSAL_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
 /** One row of the gym list: an open window and the athlete's name. */
 type GymRow = WindowRow & { athlete_name: string };
 const BUTTON = 'btn btn--tap';
+// The open route's words for a name that is not active (behaviourSampleWindows.ts).
+const NOT_ACTIVE = 'That behaviour name is not on the active list.';
 // The two tap buttons: twice --tap tall and at least 160px wide (the plan's floor for a tablet).
 const BIG_SIZE = { minHeight: 'calc(var(--tap) * 2)', minWidth: '160px' };
 const WINDOWS = '/api/pilot/coach/behaviour-windows';
 const GYM_WINDOWS = `${WINDOWS}?open=gym`;
 
 type Polarity = 'occurrence' | 'counterexample';
-interface BehaviourName { behaviour_key: string; label: string; status: string; skill_id?: string }
+interface BehaviourName extends AddedBehaviourName { skill_id?: string }
 interface WindowRow {
   window_id: string; athlete_id: string; behaviour_key: string; context_kind: string; context_id: string;
   task_constraint: string; chances: number; closed_at: string | null;
@@ -109,6 +113,15 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
   const [busy, setBusy] = useState(false);
   // A Join read is out: the window it brings replaces the add-a-name form, so no name is saved meanwhile.
   const [joining, setJoining] = useState(false);
+  // The one rule for a direction shown as stored: it came from a good read, or from a save the server answered
+  // with its row. Any other outcome of a save may have changed what is stored, so from that moment the list is
+  // unconfirmed, until a read asked for since then succeeds. `asked` numbers those moments.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const asked = useRef(0);
+  const doubtNames = () => {
+    asked.current += 1;
+    setUnconfirmed(true);
+  };
   // The last tap this coach made on this screen: what "Change last tap" flips. Forgotten whenever it
   // is not known which tap is the coach's last (a lost answer, another window, a reload).
   const [lastTap, setLastTap] = useState<Tap | null>(null);
@@ -133,6 +146,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
 
   const readList = async (seen: number) => {
     setJoining(false);
+    const mine = asked.current;
     show(seen, { state: 'loading' });
     const failed: View = { state: 'unavailable', what: 'The behaviour names or the open windows' };
     // A refusal is acted on as soon as its own answer arrives, whatever the other request does.
@@ -162,30 +176,67 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
       }
       const skillCodes = Array.isArray(keysBody.skillCodes) ? (keysBody.skillCodes as string[]) : [];
       const open = (windowsBody.windows as WindowRow[]).filter((row) => row.athlete_id === athleteId);
+      if (seen === generation.current) setUnconfirmed(mine !== asked.current);
       show(seen, { state: 'choose', names, open, skillCodes });
     } catch {
       show(seen, failed);
     }
   };
 
-  // A name just added: the list is read again and the new name is the one picked for the next window.
-  // The list changes in place, so nothing else on the screen moves; if that read fails, the row the
-  // server answered the save with is put on the list held here.
-  const nameAdded = async (added: AddedBehaviourName) => {
+  // The names are read again and the list changes in place, so nothing else on the screen moves. A save the
+  // server answered puts its row on the list first, picked for the next window; with no such row the list is
+  // unconfirmed until this read lands. Answers whether it did.
+  const readNames = async (saved?: AddedBehaviourName): Promise<boolean> => {
     const seen = generation.current;
+    if (saved) {
+      const held = (names: BehaviourName[]) => (names.some((name) => name.behaviour_key === saved.behaviour_key)
+        ? names.map((name) => (name.behaviour_key === saved.behaviour_key ? { ...name, ...saved } : name)) : [...names, saved]);
+      setView((now) => (now.state !== 'choose' ? now : { ...now, names: held(now.names) }));
+      setForm((now) => ({ ...now, behaviourKey: saved.behaviour_key }));
+      asked.current += 1;
+    } else {
+      doubtNames();
+    }
+    const mine = asked.current;
     let read: BehaviourName[] | null = null;
     try {
       const response = await call('/api/pilot/coach/behaviour-keys');
       const body = response.ok ? ((await response.json()) as { keys?: unknown }) : null;
       if (Array.isArray(body?.keys)) read = body.keys as BehaviourName[];
     } catch {
-      // Unread: the saved row below stands in.
+      // Unread: the list stays as it is, and unconfirmed if it was.
     }
-    if (seen !== generation.current) return;
+    // Hidden since, or something was saved after this read was asked for: it says nothing about now.
+    if (read === null || seen !== generation.current || mine !== asked.current) return false;
+    const names = read;
+    setView((now) => (now.state !== 'choose' ? now : { ...now, names }));
+    // The pick is kept while it is still an active name; otherwise it is the one the picker falls back to showing.
+    setForm((now) => (names.some((name) => name.behaviour_key === now.behaviourKey && name.status === 'active') ? now
+      : { ...now, behaviourKey: names.find((name) => name.status === 'active')?.behaviour_key ?? '' }));
+    setUnconfirmed(false);
+    return true;
+  };
+
+  // A name just retired leaves the picker at once, whether or not the read that follows lands.
+  const nameRetired = async (retired: AddedBehaviourName) => {
     setView((now) => (now.state !== 'choose' ? now : {
-      ...now, names: read ?? [...now.names.filter((name) => name.behaviour_key !== added.behaviour_key), added],
+      ...now, names: now.names.map((name) => (name.behaviour_key === retired.behaviour_key ? { ...name, ...retired } : name)),
     }));
-    setForm((now) => ({ ...now, behaviourKey: added.behaviour_key }));
+    setForm((now) => (now.behaviourKey !== retired.behaviour_key ? now : {
+      ...now,
+      behaviourKey: view.state === 'choose'
+        ? view.names.find((name) => name.status === 'active' && name.behaviour_key !== retired.behaviour_key)?.behaviour_key ?? '' : '',
+    }));
+    await readNames();
+  };
+
+  const readNamesAgain = async (): Promise<boolean> => {
+    setBusy(true);
+    try {
+      return await readNames();
+    } finally {
+      setBusy(false);
+    }
   };
 
   // keepNext: the coach is mid-window, so they keep their place (moved on past any tap of theirs the
@@ -257,7 +308,10 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
         return;
       }
       if (REFUSAL_STATUSES.has(response.status)) {
-        if (live()) setMessage(`Not opened: ${await reasonOf(response)}`);
+        const reason = await reasonOf(response);
+        if (live()) setMessage(`Not opened: ${reason}`);
+        // The name picked was retired since the list was read: read the names, so it leaves the picker.
+        if (live() && reason === NOT_ACTIVE) await readNames();
         setBusy(false);
         return;
       }
@@ -351,6 +405,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
   };
   const panelId = `${id}-panel`;
   const working = view.state === 'window' ? view : null;
+  const asksDirection = runId !== undefined && view.state === 'choose'
+    ? view.names.find((name) => name.behaviour_key === form.behaviourKey && name.improvement_direction !== undefined) : undefined;
   const shown = working ? working.taps.filter((tap) => tap.polarity === 'occurrence').length : 0;
 
   return (
@@ -434,10 +490,26 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
                   </div>
                   <button type="submit" className={BUTTON} disabled={busy} aria-busy={busy}>Open the window</button>
                 </form>
-              ) : (
+              ) : unconfirmed ? null : (
                 <p>This gym has no active behaviour name yet, so a window cannot be opened.</p>
               )}
-              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={nameAdded} /> : null}
+              {/* Only for a name the read gave a direction, or a null, for: an answer without the field says nothing. */}
+              {asksDirection ? (
+                <BehaviourNameDirection key={asksDirection.behaviour_key} name={asksDirection} shownAs={shownName(asksDirection)} unconfirmed={unconfirmed}
+                  busy={busy || joining} onBusy={setBusy} onSaved={readNames} onListMoved={readNames} onUncertain={doubtNames} onReadAgain={readNamesAgain} onRetiredElsewhere={setMessage} />
+              ) : runId !== undefined && unconfirmed ? (
+                <div className="space-y-[var(--s2)]">
+                  <p>The list of behaviour names may be out of date.</p>
+                  <button type="button" className={`${BUTTON} btn--ghost`} disabled={busy} aria-busy={busy} onClick={() => void readNamesAgain()}>Read it again</button>
+                </div>
+              ) : null}
+              {/* Offered to whoever is offered the add; it stays mounted so its answer outlives the name's place on the picker. */}
+              {runId !== undefined && view.skillCodes.length > 0 ? (
+                <BehaviourNameRetire name={view.names.find((name) => name.behaviour_key === form.behaviourKey && name.status === 'active')}
+                  shownAs={shownName} busy={busy || joining} onBusy={setBusy} onRetired={nameRetired} onListMoved={readNames}
+                  onUncertain={doubtNames} unconfirmed={unconfirmed} />
+              ) : null}
+              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={readNames} onListMoved={readNames} onUncertain={doubtNames} unconfirmed={unconfirmed} /> : null}
             </>
           ) : null}
 

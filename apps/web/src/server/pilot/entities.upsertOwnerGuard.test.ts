@@ -19,10 +19,24 @@ jest.mock('@/src/server/pilot/medicalRestrictions', () => ({
   assertCompetitionClearOfMedicalRestriction: async () => undefined,
 }));
 
-jest.mock('./db', () => ({
-  query: jest.fn(),
-  queryOne: jest.fn(),
-}));
+/** The first statement of each transaction. */
+const mockOpenedWith: string[] = [];
+
+// A transaction's statements go through the same query mock, but for the
+// isolation level it opens with.
+jest.mock('./db', () => {
+  const query = jest.fn();
+  return { query, queryOne: jest.fn(), withTransaction: jest.fn((fn: (c: unknown) => unknown) => {
+    let first = true;
+    return fn({
+      query: async (sql: string, params: unknown[]) => {
+        if (first) mockOpenedWith.push(sql);
+        first = false;
+        return { rows: sql.startsWith('set transaction ') ? [] : await query(sql, params) };
+      },
+    });
+  }) };
+});
 
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
@@ -205,6 +219,35 @@ describe('upsertGoal — write owner guard', () => {
 
     await expect(upsertGoal('org-1', goal(), { mode: 'create' })).rejects.toBeInstanceOf(ConflictError);
     expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  // A-013c. goalRequestKey.pg.test.ts proves the keyed create on a real database.
+  test('a create without a key never names request_key; one with a key writes before it looks', async () => {
+    mockQuery.mockResolvedValueOnce([{ goal_id: 'goal-1' }]);
+    await upsertGoal('org-1', goal(), { mode: 'create' });
+    expect(mockQuery.mock.calls[0][0]).not.toContain('request_key');
+
+    mockQuery.mockReset().mockResolvedValueOnce([]).mockResolvedValueOnce([{ goal_id: 'goal-stored', same_entry: true }]);
+    const afterWrite = jest.fn();
+    await expect(upsertGoal('org-1', goal(), { mode: 'create' }, { requestKey: 'key-1', afterWrite }))
+      .resolves.toEqual({ goalId: 'goal-stored', replayed: true });
+    expect(mockQuery.mock.calls[0][0]).toMatch(/insert into pilot\.goals[\s\S]*request_key[\s\S]*on conflict do nothing/);
+    expect(mockQuery.mock.calls[1][0]).toMatch(/where organization_id = \$1 and athlete_id = \$2 and request_key = \$3/);
+    expect(afterWrite).not.toHaveBeenCalled();
+  });
+
+  test('every create sets its isolation level first, with a key or without', async () => {
+    mockOpenedWith.length = 0;
+    mockQuery.mockResolvedValue([{ goal_id: 'goal-1' }]);
+    await upsertGoal('org-1', goal(), { mode: 'create' });
+    await upsertGoal('org-1', goal(), { mode: 'create' }, { requestKey: 'key-1' });
+    mockQuery.mockReset();
+    expect(mockOpenedWith).toEqual(Array(2).fill('set transaction isolation level read committed'));
+  });
+
+  test('a keyed create that met another goal under its id, and none under its key, is still a conflict', async () => {
+    mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(upsertGoal('org-1', goal(), { mode: 'create' }, { requestKey: 'key-1' })).rejects.toBeInstanceOf(ConflictError);
   });
 
   test("update mode carries the expected owner in the WHERE clause", async () => {

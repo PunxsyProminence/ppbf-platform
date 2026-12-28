@@ -102,7 +102,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and name and the coach's note are null (audit F-11).",
+    "notes": "requireRole mentorships/route.ts:43, assertActorCanAccessAthlete :50 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null, and their name is only the one staff confirmed for other families, or null (audit F-11).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -132,7 +132,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :69 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :82-83; createMentorship + audit event.",
+    "notes": "requireRole :70 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :83-84; createMentorship + audit event.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -162,7 +162,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "requireRole :119; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
+    "notes": "requireRole :120; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -3315,6 +3315,36 @@
     }
   },
   {
+    "id": "app/api/pilot/athletes/name-for-families/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athletes/name-for-families",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin",
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff confirm, change or remove the name other families see for an athlete (FAMILY-NAME-1). assertActorCanAccessAthlete runs on the body's athlete_id; refused 409 when the recorded name has changed since the screen read it, 400 for the whole recorded name. Writes + audit in one transaction; the audit row carries no name.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/athletes/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/athletes",
@@ -5608,7 +5638,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads the aggregated athlete intelligence profile (athlete-intelligence/route.ts GET).",
+    "notes": "Reads the aggregated athlete intelligence profile (athlete-intelligence/route.ts GET). Film Study notes on a video with an open pose draft are left out (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -8250,7 +8280,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists executions with decision texts and active reviews; named athlete gated, otherwise filtered through accessibleAthleteIds.",
+    "notes": "Lists executions with decision texts and active reviews; named athlete gated, otherwise filtered through accessibleAthleteIds. A Film Study note on a video with an open pose draft is not offered, and its words are held where already linked (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -10224,7 +10254,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. goals/route.ts role gate; access on the payload athlete; audit write.",
+    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. An optional request_key makes a repeated send return the goal it already made (A-013c), looked up under the gym and the athlete already authorized. goals/route.ts role gate; access on the payload athlete; audit write in the same transaction.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -13533,36 +13563,6 @@
     }
   },
   {
-    "id": "app/api/pilot/progression/gaps/start-day/route.ts#GET",
-    "method": "GET",
-    "path": "/api/pilot/progression/gaps/start-day",
-    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
-    "rolesAdmitted": [
-      "coach",
-      "organization_admin",
-      "admin"
-    ],
-    "athleteData": true,
-    "writes": true,
-    "coachReachRule": "applied",
-    "missingGate": false,
-    "looksWrong": "",
-    "confidence": "high",
-    "notes": "The coach-recorded start day of an athlete's gaps, for the staff control (SHADOW U5 design 7.3). Role gate, then reach check on athlete_id; a refused reach returns 404. Org taken from session. Its only write closes that athlete's overdue save attempts.",
-    "mechanical": {
-      "sessionGates": [
-        "requirePrincipal"
-      ],
-      "authorizationGates": [
-        "requireRole",
-        "assertActorCanAccessAthlete"
-      ],
-      "roleLiterals": [
-        "admin,coach,organization_admin"
-      ]
-    }
-  },
-  {
     "id": "app/api/pilot/progression/gaps/start-day/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/gaps/start-day",
@@ -15154,7 +15154,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "film-study/proposals/route.ts:42 requireRole; :59 assertActorCanAccessAthlete when athlete_id given, else :72 accessibleAthleteIds over the queue before listFilmStudyProposals. Reads AI observations about identifiable athletes.",
+    "notes": "film-study/proposals/route.ts:42 requireRole; :59 assertActorCanAccessAthlete when athlete_id given, else :72 accessibleAthleteIds over the queue before listFilmStudyProposals. Reads AI observations about identifiable athletes. A video with an open pose draft is left out until the draft closes (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -15185,7 +15185,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "film-study/proposals/route.ts:90 requireRole; :115-119 loads the proposal then assertActorCanAccessAthlete on its real athlete_id before resolveFilmStudyProposal; writes verdict and an audit event.",
+    "notes": "film-study/proposals/route.ts:90 requireRole; :115-119 loads the proposal then assertActorCanAccessAthlete on its real athlete_id before resolveFilmStudyProposal; writes verdict and an audit event. While a pose draft on the video is open the verdict is recorded and the answer's wording is null (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -15407,7 +15407,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "jobs/[jobId]/route.ts:15-27. getJobStatusForActor (shadowJobQueue.ts:426) -> actorCanAccessJob (:323): must own the job or be org admin (and job not owner-only type), then assertActorCanAccessAthlete on subject_id when present. A coach therefore reads only own jobs, and subject jobs only for reachable athletes.",
+    "notes": "jobs/[jobId]/route.ts:15-27. getJobStatusForActor (shadowJobQueue.ts:426) -> actorCanAccessJob (:323): must own the job or be org admin (and job not owner-only type), then assertActorCanAccessAthlete on subject_id when present. A coach therefore reads only own jobs, and subject jobs only for reachable athletes. A Film Study job's output is null while a pose draft on its video is open (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -15465,7 +15465,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "jobs/route.ts requireRole admin/org_admin/coach; platform_owner refused (OD-2026-10-10-004 ruling 3; it still polls its own queued answer through jobs/[jobId]). getJobsForActor (shadowJobQueue.ts) returns own jobs, or all non-owner-only org jobs for org admins only (actorCanReadAllOrgJobs), then filters subject jobs through accessibleAthleteIds. Coach sees own jobs limited to reachable athletes.",
+    "notes": "jobs/route.ts requireRole admin/org_admin/coach; platform_owner refused (OD-2026-10-10-004 ruling 3; it still polls its own queued answer through jobs/[jobId]). getJobsForActor (shadowJobQueue.ts) returns own jobs, or all non-owner-only org jobs for org admins only (actorCanReadAllOrgJobs), then filters subject jobs through accessibleAthleteIds. Coach sees own jobs limited to reachable athletes. A Film Study job's output is null while a pose draft on its video is open (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -16218,7 +16218,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "observation-projection/route.ts:13-14 gate; shadowReadModels.ts:178-218 resolveAthleteScope: athlete self, parent guardian children, coach athleteIdsForCoach, org admin all, everyone else (volunteer/staff/platform_owner) athlete-free rows only, applied in listShadowEvents (:422+). POST used as read; no write. entity_id follows listShadowEvents: null for a non-staff reader unless the entity type is named there (#1558). Item two (#1558): built on listShadowEvents and listShadowTelemetry, so the family audit list, the hidden intake lines and metric, and the id-filter rule apply. SHADOW-1 17F-F6: an athlete (only) also gets their own coach-accepted Film Study observations (listReviewedFilmStudyMaterial, review_state accepted, own id through resolveAthleteScope), source film_study, the settled wording only, no account, model, origin or video id; first page only, none for a request narrowed to an entity, event or correlation id, created_after by acceptance time.",
+    "notes": "observation-projection/route.ts:13-14 gate; shadowReadModels.ts:178-218 resolveAthleteScope: athlete self, parent guardian children, coach athleteIdsForCoach, org admin all, everyone else (volunteer/staff/platform_owner) athlete-free rows only, applied in listShadowEvents (:422+). POST used as read; no write. entity_id follows listShadowEvents: null for a non-staff reader unless the entity type is named there (#1558). Item two (#1558): built on listShadowEvents and listShadowTelemetry, so the family audit list, the hidden intake lines and metric, and the id-filter rule apply. SHADOW-1 17F-F6: an athlete (only) also gets their own coach-accepted Film Study observations (listReviewedFilmStudyMaterial, review_state accepted, own id through resolveAthleteScope), source film_study, the settled wording only, no account, model, origin or video id; first page only, none for a request narrowed to an entity, event or correlation id, created_after by acceptance time. Notes on a video with an open pose draft are left out until it closes (openDraftVideos.ts).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -18671,6 +18671,122 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/behaviour-drafts/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/behaviour-drafts",
+    "gate": "requirePrincipal + requireRole(DRAFT_ROLES) + listBehaviourDrafts (assertDraftStaff, accessibleAthleteIds)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ALGO-POSE-SLICE-4 (#3005). The gym's pose drafts of athletes the caller may reach (listBehaviourDrafts: active staff membership, staging runtime, accessibleAthleteIds); an open one of an athlete off the roster is listed without the athlete, only to be closed. No reading and no tap. It writes: a draft whose consent or video is lost is closed when found.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/behaviour-drafts/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/behaviour-drafts",
+    "gate": "requirePrincipal + requireRole(DRAFT_ROLES) + makeBehaviourDraft (assertDraftAdmin)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ALGO-POSE-SLICE-4 (#3005). Makes a draft from a run file of at most 1 MiB with the rest of the body. Organization admin only, in the server function (assertDraftAdmin): a coach or the legacy admin name gets its 403. Behind the four locks of SHADOW_POSE_LINK_DESIGN.md 5.4: synthetic clips of named test athletes, on staging.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/behaviour-drafts/[draftId]/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/behaviour-drafts/[draftId]",
+    "gate": "requirePrincipal + requireRole(DRAFT_ROLES) + readBehaviourDraft (assertDraftStaff, assertActorCanAccessAthlete)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ALGO-POSE-SLICE-4 (#3005). One draft. While it is open, the caller's own taps only: no model reading and no count of others' taps. Another gym's draft is the function's 400, an athlete out of reach its 403. It writes: a draft whose consent or video is lost is closed when found.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/behaviour-drafts/[draftId]/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/coach/behaviour-drafts/[draftId]",
+    "gate": "requirePrincipal + requireRole(DRAFT_ROLES) + tapBehaviourDraft / closeBehaviourDraft (assertDraftStaff) / withdrawBehaviourDraft (assertDraftAdmin)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ALGO-POSE-SLICE-4 (#3005). tap (answers with the chance and polarity only; never by whoever made a draft of the clip), close (evenIfOneReader must be true or false; any staff of the gym, so an athlete off the roster does not hold a draft open), or withdraw (organization admin only, and only on the staging runtime, both in the server function).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/behaviour-keys/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/behaviour-keys",
@@ -18700,6 +18816,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/behaviour-keys/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/coach/behaviour-keys",
+    "gate": "requirePrincipal + requireRole(BEHAVIOUR_KEY_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "SIA-22 (issue #3005 comment 8094867581). Says or corrects which way is better for a name already on this gym's list, never clears it; the caller sends what it was shown (`from`) and a stored value that has moved since is refused (409). Writes an audit row of the old and new value on the same transaction. The label is not in the audit row. With status 'retired' instead (SIA-01) it retires the name, active to retired only: refused (409) while a window on a running session is open on it, and a name already retired is answered unchanged. Idle sessions of the gym are settled first. A retired name takes no direction (409).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/behaviour-keys/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/behaviour-keys",
@@ -18715,7 +18860,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lane L49. Adds a name under one skill from the skill graph, created by the caller, with a server-minted key; the same name under the same skill returns the existing key. The table's guard requires a live staff creator and keeps a name's meaning fixed.",
+    "notes": "Lane L49. Adds a name under one skill from the skill graph, created by the caller, with a server-minted key; the same name under the same skill returns the existing key. The table's guard requires a live staff creator and keeps a name's meaning fixed. The adder must say which way is better (SIA-22); an existing name with none stored gets it, and one stored the other way is refused (409).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

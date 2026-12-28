@@ -9,7 +9,7 @@
  *   check-ins and session load -> a suggested gap -> a confirmed gap -> the gap outcome under the v2 bar   (track B)
  *
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
- * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
+ * through the route and read back by the app's own reader), SIA-07 by #3009 (the v1 lesson bar is refused), and SIA-08 and
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
  * #2994 gave the start day its column and #3063 its write route and control (SIA-09). Their cases are ordinary assertions.
  * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
@@ -44,7 +44,7 @@
  * the screen offers the control under a live session. Six kinds of request here are sent by no screen, each marked
  * where it is made: saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to
  * see its default), the probes of what another coach's session answers (SIA-18), the bars route's refusals (a coach, an
- * emailed-link session, changed numbers, the held lesson bar), and the gap filed by hand for the SIA-13 fixture. Not
+ * emailed-link session, changed numbers, the v1 lesson bar), and the gap filed by hand for the SIA-13 fixture. Not
  * real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
@@ -59,7 +59,7 @@
  *     decision routes would write; and two drill assignments (SIA-13), written past the app's assign route because that
  *     route needs a library drill this fixture does not have;
  *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
- *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
+ *   - one made-up lesson policy, marked where it is built: no lesson policy is in force (SIA-04), and the lesson engine
  *     cannot be called without one;
  *   - the three cases marked "no database" (SIA-22, SIA-23, SIA-27): they run the engines on readings made up in this
  *     file, and SIA-22 on a made-up intervention and outcome as well.
@@ -133,13 +133,14 @@ import {
 import { convertGapOutcomeVerdictBar, judgeGapOutcome, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 import { KNOWLEDGE_LADDER_READER_SWITCH, type KnowledgeLadderRead, type KnowledgeLadderState } from './knowledgeLadderReader';
 import { KNOWLEDGE_LADDER_WRITER_ENV, lastClosedReviewPoint } from './knowledgeLadderWriter';
-import { gapOutcomeVerdictInForce, listActiveLearningPolicies } from './learningPolicies';
+import { gapOutcomeVerdictInForce, lessonBarInForce, listActiveLearningPolicies } from './learningPolicies';
 import {
   APPROVED_ATHLETE_LESSON_V1,
   APPROVED_CITATIONS_V1,
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from './lessonPolicyApprovedV2';
 import { readLessonLedgerInputs } from './lessonLedgerInputs';
 import { APPROVED_LESSON_POLICY_SETS, convertLessonBar, establishedInContextFor } from './lessonPolicyConverter';
 import { evaluatePatternStanding } from './patternStanding';
@@ -408,7 +409,7 @@ async function pairOf(behaviourKey: string) {
   return { pairedJudgments: pair.pairedJudgments, calibrated: pair.calibrated, recent: { pairedJudgments: pair.recent.pairedJudgments, observedAgreement: pair.recent.observedAgreement, kappa: pair.recent.kappa } };
 }
 
-// No screen, script or job sends this request (SIA-02): the test is the ladder writer's only caller.
+// No screen sends this request. The nightly job calls the same writer directly (SIA-02, knowledgeLadderSweep.pg.test.ts).
 const saveLadder = () => call('coach-a', postKnowledgeLadder, '/api/pilot/coach/knowledge-ladder', { athleteId: ATHLETE, behaviourKey: behaviour.main });
 const readProjection = (who: Who = 'coach-a') => call(who, postKnowledgeProjection, '/api/pilot/shadow/knowledge-projection', { limit: 10 });
 const snapshots = () => count('select count(*)::int as n from pilot.knowledge_ladder_snapshots where organization_id = $1', [ORG]);
@@ -563,7 +564,7 @@ afterAll(async () => {
 describe('track A: classes and taps to a ladder snapshot', () => {
   test('a coach adds behaviour names through the route, with the body the add-a-name control sends (SIA-01)', async () => {
     for (const name of ['main', 'held', 'freeForm'] as const) {
-      const added = await call('coach-a', postBehaviourKey, '/api/pilot/coach/behaviour-keys', { label: `Fixture behaviour ${name} (synthetic)`, skillId: 'SK-JAB-01' });
+      const added = await call('coach-a', postBehaviourKey, '/api/pilot/coach/behaviour-keys', { label: `Fixture behaviour ${name} (synthetic)`, skillId: 'SK-JAB-01', improvementDirection: 'decrease' });
       expectStatus(added, 201);
       behaviour[name] = (added.json.key as { behaviour_key: string }).behaviour_key;
       expect(behaviour[name]).toMatch(/^bk_[0-9a-f]{16}$/);
@@ -855,7 +856,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
   let setting: string;
   const startedAt = middayAtGym(dayFromToday(-8));
   const EXECUTIONS = '/api/pilot/coach/intervention-executions';
-  // No lesson policy is approved (SIA-04), and the engine cannot be called without one. These numbers are made up for
+  // No lesson policy is in force (SIA-04), and the engine cannot be called without one. These numbers are made up for
   // this file, to reach the engine's own checks; nothing here says what an approved policy should hold.
   const MADE_UP_POLICY: AthleteLessonPolicy = {
     policyVersion: 'made-up-for-this-test', ratifiedByAccountId: OFFICE, ratifiedAt: middayAtGym(dayFromToday(-40)),
@@ -923,7 +924,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
     });
     expect(lessonFrom(intervention).blockers).not.toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
     expect(lessonFrom({ ...intervention, decisionId: null }).blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
-    // Still no lesson: nobody has reviewed an outcome in the engine's words here (SIA-06), and the stage is held (SIA-04).
+    // Still no lesson: this call passes no reviewed outcome, and the stage is held (SIA-04).
     expect(lessonFrom(intervention).eligible).toBe(false);
   });
 
@@ -1025,28 +1026,29 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(standing()).toMatchObject({ tier: null, calibrated: false, kappa: 1, ongoing: 'share_missed' });
   });
 
-  // The approved v1 lesson bar as a ratification would hand it to the converter. Built here, not read from the table:
-  // the app no longer stores a lesson bar (SIA-07, below).
-  test('SIA-04 today: no lesson policy set is approved, so the approved lesson bar converts to nothing', () => {
-    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(0);
-    // Handed to the converter, the approved bar is refused: the engine's fields are missing.
-    expect(convertLessonBar({
-      policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString(), bar: APPROVED_ATHLETE_LESSON_V1,
-    })).toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
+  // Lesson bars as a ratification would hand them to the converter. Built here, not read from the table;
+  // the case after them (SIA-07) puts one in force through the route and reads it back.
+  const asRatified = () => ({ policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString() });
+
+  test('SIA-04: one lesson policy set is approved (OD-2026-12-27-006), and it converts', () => {
+    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(1);
+    expect(convertLessonBar({ ...asRatified(), ...APPROVED_LESSON_POLICY_SETS[0] }).state).toBe('converted');
   });
 
-  test.failing('SIA-04: at least one lesson policy set is approved', () => {
-    expect(APPROVED_LESSON_POLICY_SETS.length).toBeGreaterThan(0);
+  test('SIA-04: the approved v1 lesson bar alone still converts to nothing, because the engine\'s fields are missing', () => {
+    expect(convertLessonBar({ ...asRatified(), bar: APPROVED_ATHLETE_LESSON_V1 }))
+      .toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
   });
 
-  // SIA-07, closed on main by #3009. D5: "the lesson bar waits for D2 and the converter". App Overwatch ruled on PR #3002
-  // (comment 8036829339, 2026-12-24) that the app refuses it, and #3009 made the save answer 409 with code
-  // LESSON_BAR_HELD before any write. The bars page no longer offers the bar, so this request is a probe of that refusal.
-  test('the route refuses to put the lesson bar in force until D2 and the converter exist (D5), and stores nothing', async () => {
-    const refused = await ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson);
-    expectStatus(refused, 409);
-    expect(refused.json.code).toBe('LESSON_BAR_HELD');
-    expect((await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson')).toEqual([]);
+  // SIA-07. D5: "the lesson bar waits for D2 and the converter". #3009 made the save refuse the bar until both existed;
+  // it now takes the approved v2 set (OD-2026-12-27-006) and nothing else. The first request is a probe of that refusal.
+  test('SIA-07: the route refuses the v1 lesson bar and stores nothing; it stores the approved v2 set, which converts', async () => {
+    const lessonRows = async () => (await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson');
+    expectStatus(await ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson), 400);
+    expect(await lessonRows()).toEqual([]);
+    expectStatus(await ratify('athlete_lesson', APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS), 201);
+    expect(await lessonRows()).toHaveLength(1);
+    expect(convertLessonBar(lessonBarInForce(await lessonRows())).state).toBe('converted');
   });
 });
 

@@ -573,6 +573,19 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // knowledge-ladder-lesson-start replaces the snapshot guard knowledge-ladder
     // creates, so knowledge-ladder run after it would put the old rule back.
     expect(at('knowledge-ladder-lesson-start')).toBeGreaterThan(at('knowledge-ladder'));
+    // behaviour-key-direction adds a column to pilot.behaviour_keys and replaces its
+    // guard function, both from learning-loop; its SQL refuses to run without the table.
+    expect(at('behaviour-key-direction')).toBeGreaterThan(at('learning-loop'));
+    // behaviour-drafts adds two columns to pilot.behaviour_observations (learning-loop), and its
+    // SQL refuses to run without it; its guard reads tables and columns these others add.
+    for (const prerequisite of ['learning-loop', 'video-sessions', 'capture-sessions', 'drill-library-v3', 'session-scripts', 'data-retention-deletion']) {
+      expect(at(prerequisite)).toBeGreaterThan(-1);
+      expect(at('behaviour-drafts')).toBeGreaterThan(at(prerequisite));
+    }
+    // goal-request-key adds a column and a unique index to pilot.goals; it runs
+    // after the two migrations that add the columns a keyed create compares or reads.
+    expect(at('goal-request-key')).toBeGreaterThan(at('goal-category-progress'));
+    expect(at('goal-request-key')).toBeGreaterThan(at('achievements'));
     // training-attempt-drill adds a column to the attempts and keys it onto the
     // drill library; its SQL refuses to run without either table.
     expect(at('training-attempt-drill')).toBeGreaterThan(at('training-attempts'));

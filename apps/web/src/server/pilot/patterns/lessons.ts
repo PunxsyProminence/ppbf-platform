@@ -15,12 +15,14 @@
  * which is exactly what makes them worth requiring.
  */
 
+import { formatGymClock24 } from '../../../lib/gymTime';
 import { deterministicKey } from '../formulas/identity';
 import { collapseToEpisodes, episodeKeyOf } from './episodes';
 import { admitObservations, scopeFailure } from './evidence';
 import type {
   BehaviourObservation,
   InterventionAdherence,
+  InterventionMatchState,
   InterventionOutcomeReview,
   LessonExclusion,
   PatternEpistemicState,
@@ -41,6 +43,55 @@ import {
 
 
 const MILLISECONDS_PER_DAY = 86_400_000;
+
+/**
+ * Why a lesson is blocked: the ladder's shared codes, and four that only the
+ * lesson's two series raise (the approved bar's `requireSameObserversAndTiming`,
+ * W6; docs/current/SHADOW_LESSON_BAR_V2.md section 6). They are named here, not
+ * in types.ts, because the ladder writer hashes all of types.ts into the pattern
+ * engine's saved version (knowledgeLadderWriter.ts PATTERN_ENGINE_FINGERPRINTS),
+ * and a lesson's blocker does not change how a pattern is judged.
+ */
+export type LessonReasonCode =
+  | PatternReasonCode
+  /** The coaches who recorded before the lesson are not exactly those who recorded after it. */
+  | 'SERIES_OBSERVERS_DIFFER'
+  /** A reading in either series names no coach, so nobody can say it was the same one. */
+  | 'SERIES_OBSERVER_UNRECORDED'
+  /** The readings before and after the lesson were not made at the same time of day (seriesTimingBlockers). */
+  | 'SERIES_TIMING_DIFFERS'
+  /** A side has no reading, or a reading has no readable time, so the time of day cannot be compared. */
+  | 'SERIES_TIMING_UNDEFINED';
+
+/** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
+export interface AthleteLessonEvaluation extends Omit<ValidatedAthleteLessonEvaluation, 'blockers'> {
+  readonly blockers: readonly LessonReasonCode[];
+  /**
+   * What the comparison counted, before and after the start; null when nothing was compared. For lessonLabelStep.ts, so
+   * it does not repeat the rules above for what counts. Not for the ladder row's `evaluation`, which holds ids and
+   * reason codes only (infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql).
+   */
+  readonly compared: { readonly before: readonly ComparedReading[]; readonly after: readonly ComparedReading[] } | null;
+}
+
+/** One counted attempt (episodes.ts), under the id of the reading that stands for it. No coach, no note, no name. */
+export type ComparedReading = Pick<BehaviourObservation, 'observationId' | 'sessionId' | 'observedAt' | 'polarity'>;
+
+/** The attempts the comparison counts: the disputed ones are gone. Each is copied field by field, so nothing else goes along. */
+function comparedReadings(readings: readonly BehaviourObservation[]): readonly ComparedReading[] {
+  return Object.freeze(collapseToEpisodes(readings).episodes.map(({ observationId, sessionId, observedAt, polarity }) => (
+    Object.freeze({ observationId, sessionId, observedAt, polarity })
+  )));
+}
+
+/**
+ * A reviewed outcome as the lesson reads it. The match state is null when the
+ * coach's review supports none yet (SHADOW_LESSON_BAR_V2.md section 7). Widened
+ * here, not in types.ts, for the same reason as LessonReasonCode.
+ */
+export interface LessonOutcomeReview extends Omit<InterventionOutcomeReview, 'matchState'> {
+  readonly matchState: InterventionMatchState | null;
+}
 
 /**
  * The intervention ledger's words for a delivery that happened
@@ -207,12 +258,12 @@ function admitIntervention(
  * and says so below.
  */
 function admitOutcome(
-  outcome: InterventionOutcomeReview | null,
+  outcome: LessonOutcomeReview | null,
   supplied: PatternIntervention | null,
   intervention: PatternIntervention | null,
   asOfMs: number,
   excluded: LessonExclusion[],
-): InterventionOutcomeReview | null {
+): LessonOutcomeReview | null {
   if (!outcome) return null;
   // First, as for the intervention itself: an outcome of an intervention that
   // had not started by asOf did not exist yet, so nothing else about it --
@@ -241,6 +292,82 @@ function admitOutcome(
     return null;
   }
   return outcome;
+}
+
+/**
+ * The same coaches before and after, or the lesson abstains. Read from the
+ * readings that make up the two series, BEFORE one attempt's readings are
+ * merged, so both coaches of a double-coded attempt count, even where they
+ * disagreed. A film or model reading names no coach, whatever id it carries,
+ * as in lessonCalibration.ts. A side with no readings has no coaches, so it
+ * differs from one that has some.
+ *
+ * FOR THE ITEM THAT APPLIES lessonCalibration.ts's VERDICTS: pass the readings
+ * left in the two series after the verdicts, so a coach whose readings do not
+ * count is not in the set.
+ */
+export function seriesObserverBlockers(
+  before: readonly BehaviourObservation[],
+  after: readonly BehaviourObservation[],
+): LessonReasonCode[] {
+  const blockers: LessonReasonCode[] = [];
+  const named = (reading: BehaviourObservation): boolean => (
+    reading.interpretation === 'human_observed'
+    && typeof reading.observerAccountId === 'string' && reading.observerAccountId.trim().length > 0
+  );
+  if (![...before, ...after].every(named)) blockers.push('SERIES_OBSERVER_UNRECORDED');
+  const coachesOf = (readings: readonly BehaviourObservation[]) => (
+    new Set(readings.filter(named).map((reading) => reading.observerAccountId))
+  );
+  const coachesBefore = coachesOf(before);
+  const coachesAfter = coachesOf(after);
+  if (
+    [...coachesBefore].some((coach) => !coachesAfter.has(coach))
+    || [...coachesAfter].some((coach) => !coachesBefore.has(coach))
+  ) {
+    blockers.push('SERIES_OBSERVERS_DIFFER');
+  }
+  return blockers;
+}
+
+/** A gym clock time ("HH:MM:SS") as seconds since midnight. */
+const clockSeconds = (clock: string): number => clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+
+/** Noon at the gym. */
+const GYM_NOON = clockSeconds('12:00:00');
+
+/** TIMING-4 rule (b2): each side's median clock time is within the other side's, from the earliest to the latest, both included. */
+function mediansWithinEachOther(before: readonly number[], after: readonly number[]): boolean {
+  const medianWithin = (of: readonly number[], other: readonly number[]): boolean => {
+    const inOrder = [...of].sort((left, right) => left - right);
+    // For an even count, the mean of the two middle values, not rounded.
+    const median = (inOrder[Math.floor((inOrder.length - 1) / 2)] + inOrder[Math.floor(inOrder.length / 2)]) / 2;
+    return median >= Math.min(...other) && median <= Math.max(...other);
+  };
+  return medianWithin(after, before) && medianWithin(before, after);
+}
+
+/**
+ * The same time of day before and after, or the lesson abstains (TIMING-4, App
+ * Overwatch, #3013 comment 8122053666; docs/current/SHADOW_LESSON_BAR_V2.md
+ * section 6). By the gym's clock, to the second, on every reading in the two
+ * series: all of them are before noon, or none is; and mediansWithinEachOther.
+ */
+export function seriesTimingBlockers(
+  before: readonly BehaviourObservation[],
+  after: readonly BehaviourObservation[],
+): LessonReasonCode[] {
+  /** Null when there is no reading, or when any one's time cannot be read. */
+  const clocksOf = (readings: readonly BehaviourObservation[]): number[] | null => {
+    const clocks = readings.flatMap((reading) => formatGymClock24(reading.observedAt, { seconds: true }) ?? []);
+    return clocks.length > 0 && clocks.length === readings.length ? clocks.map(clockSeconds) : null;
+  };
+  const clocksBefore = clocksOf(before);
+  const clocksAfter = clocksOf(after);
+  if (!clocksBefore || !clocksAfter) return ['SERIES_TIMING_UNDEFINED'];
+
+  const sameHalfOfDay = new Set([...clocksBefore, ...clocksAfter].map((clock) => clock < GYM_NOON)).size === 1;
+  return sameHalfOfDay && mediansWithinEachOther(clocksBefore, clocksAfter) ? [] : ['SERIES_TIMING_DIFFERS'];
 }
 
 function isImprovement(observation: BehaviourObservation): boolean {
@@ -333,7 +460,7 @@ export interface EvaluateAthleteLessonInput {
   /** The standing of the pattern this intervention was aimed at. */
   readonly patternState: PatternEpistemicState;
   readonly intervention: PatternIntervention | null;
-  readonly outcome: InterventionOutcomeReview | null;
+  readonly outcome: LessonOutcomeReview | null;
   /** Every observation of this behaviour recorded at or after the intervention. */
   readonly postObservations: readonly BehaviourObservation[];
   readonly policy: AthleteLessonPolicy;
@@ -368,7 +495,7 @@ export interface EvaluateAthleteLessonInput {
 
 export function evaluateValidatedAthleteLesson(
   input: EvaluateAthleteLessonInput,
-): ValidatedAthleteLessonEvaluation {
+): AthleteLessonEvaluation {
   assertAthleteLessonPolicy(input.policy);
 
   const { policy } = input;
@@ -376,7 +503,7 @@ export function evaluateValidatedAthleteLesson(
   if (typeof asOf !== 'string' || !Number.isFinite(Date.parse(asOf))) {
     throw new TypeError('evaluateValidatedAthleteLesson requires a valid asOf timestamp.');
   }
-  const blockers: PatternReasonCode[] = [];
+  const blockers: LessonReasonCode[] = [];
   const warnings: PatternReasonCode[] = [];
 
   const emptyTransfer: TransferEvidenceSummary = Object.freeze({
@@ -536,7 +663,11 @@ export function evaluateValidatedAthleteLesson(
     if (!outcome.reviewedByAccountId || !outcome.reviewedAt) {
       blockers.push('OUTCOME_NOT_HUMAN_REVIEWED');
     }
-    if (outcome.matchState === 'confounded') {
+    if (outcome.matchState == null) {
+      // No state is not a pass. It blocks by itself, because the coach's own
+      // answers, read below, are optional and may not be there to block it.
+      blockers.push('OUTCOME_UNRESOLVED');
+    } else if (outcome.matchState === 'confounded') {
       blockers.push('OUTCOME_CONFOUNDED');
     } else if (outcome.matchState === 'miss') {
       blockers.push('OUTCOME_MISS');
@@ -647,6 +778,7 @@ export function evaluateValidatedAthleteLesson(
   // readings, improvement direction) abstains and blocks. This can only ever
   // add a blocker, and no p-value clears a human-review or authorization gate.
   let singleCase: RulingCAssessment | null = null;
+  let compared: AthleteLessonEvaluation['compared'] = null;
   if (
     !input.singleCaseDesignPolicy
     || !input.dualCriterionRule
@@ -676,8 +808,12 @@ export function evaluateValidatedAthleteLesson(
         });
         const before = oneSide(preAdmission.admitted);
         const after = oneSide(postAdmission.admitted);
-        const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
-        const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
+        // Checked on every comparison (without one the lesson is already
+        // blocked); the converter refuses a bar that waives it.
+        blockers.push(...seriesObserverBlockers(before, after), ...seriesTimingBlockers(before, after));
+        compared = Object.freeze({ before: comparedReadings(before), after: comparedReadings(after) });
+        const baseline = buildSessionRateSeries(compared.before).map((point) => point.rate);
+        const treatment = buildSessionRateSeries(compared.after).map((point) => point.rate);
         // Ruling C (OD-2026-12-20-001): the lesson's single-case result is
         // both tests together, each one's result and reasons kept inside it.
         // An abstention by either carries through to the verdict, and a
@@ -720,6 +856,7 @@ export function evaluateValidatedAthleteLesson(
     policyRatifiedByAccountId: policy.ratifiedByAccountId,
     evaluatedAt: asOf,
     singleCase,
+    compared,
   });
 }
 
@@ -739,7 +876,7 @@ export function evaluateValidatedAthleteLesson(
  * the two stages together.
  */
 export function assertLessonIsNotMethodology(
-  lesson: ValidatedAthleteLessonEvaluation,
+  lesson: AthleteLessonEvaluation,
 ): never {
   throw new Error(
     `Validated athlete lesson ${lesson.lessonKey} is scoped to athlete ${lesson.athleteId} and cannot be `

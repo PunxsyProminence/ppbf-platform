@@ -310,7 +310,7 @@ def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
     assert json.loads((tmp_path / "confirmation.json").read_text()) == verdict
 
 
-def test_select_refuses_other_code_or_another_run(monkeypatch, tmp_path):
+def test_select_and_report_refuse_other_code_or_another_run(monkeypatch, tmp_path):
     monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
     tiny = ["--tiny", "--out", str(tmp_path)]
     with pytest.raises(SystemExit, match="make it first"):
@@ -320,8 +320,10 @@ def test_select_refuses_other_code_or_another_run(monkeypatch, tmp_path):
     for change, message in (({"master_seed": 1}, "master_seed"), ({"split": "holdout"}, "split"),
                             ({"pins": {"head": "abc", "code": ["other"]}}, "use the code of abc")):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, **change}))
-        with pytest.raises(SystemExit, match=message):
-            item8c.main([*tiny, "select"])
+        for command in ("select", "report"):
+            with pytest.raises(SystemExit, match=message):
+                item8c.main([*tiny, command])
+    assert not (tmp_path / "tables.md").exists()
 
 
 def test_a_result_file_must_hold_every_cell_once_with_all_its_athletes(monkeypatch, tmp_path):
@@ -438,11 +440,12 @@ def test_confirm_refuses_an_exploration_file_changed_after_the_selection(monkeyp
 
 
 def _tally(watched: int, *athletes) -> dict:
-    """What ``add_athlete`` writes. An athlete is {day: (energy, soreness) worsening}; None is a day without a reading."""
+    """What ``add_athlete`` writes. An athlete is {day: (energy, soreness) worsening, or a reading for
+    each of the nine settings}; None is a day without a reading."""
     tally = run_c.new_tally(watched)
     for flags in athletes:
         days = [flags.get(d, (0.0, 0.0)) for d in range(watched)]
-        run_c.add_athlete(tally, [[None] * 9 if d is None else [x for x in (max(d), *d) for _ in range(3)] for d in days])
+        run_c.add_athlete(tally, [[None] * 9 if d is None else [*d] if len(d) == 9 else [x for x in (max(d), *d) for _ in range(3)] for d in days])
     return tally
 
 
@@ -481,8 +484,17 @@ IMPOSSIBLE = {
     "either finds more than its two items, in 14 days": (
         _tally(84, {9: (3.0, 3.0)}), ("late", ONE_ITEM, -1), ("late_lost", ONE_ITEM, 1)),
     "either finds more than its two items, at all": (
-        _tally(84, {40: (3.0, 3.0)}, {d: (3.0, 3.0) for d in range(40, 50)}), ("ever", range(15, 30), -1),
-        ("ever", range(30, 45), -2), ("flag_days", range(30, 45), -11)),
+        _tally(84, {40: (3.0, 0.0)}, {d: (3.0, 0.0) for d in range(40, 50)}, {60: (0.0, 3.0), 61: (0.0, 3.0)}),
+        ("ever", range(15, 30), -1)),
+    # One athlete found by energy, one by soreness, none by both: these two are LOW 1 of review 8109449310 and its like.
+    "both items find more in 7 days than in 14": (
+        _tally(14, {0: (3.0, 0.0)}, {1: (0.0, 3.0)}), ("soon", range(15), -1)),
+    "both items find more in 14 days than at all": (
+        _tally(84, {0: (3.0, 0.0)}, {1: (0.0, 3.0)}), ("soon", range(15), -1), ("late", range(15), -1), ("late_lost", range(15), 1),
+        ("late_lost", ALL, -1)),
+    "both items share more when stricter: late": (  # one athlete has only 2 check-ins at first, and more from day 20
+        _tally(84, {8: (3.0, 3.0)}, {8: (3.0, 0.0, 0.0) * 3, 20: (3.0, 3.0)}),
+        ("late", range(5, 10), 1), ("late_lost", range(5, 10), -1)),
     "either gains more than its two items": (
         _tally(84, ENERGY, SORENESS, {0: (0.8, 0.0)}),
         *((field, [_at("energy", m, 0.75) for m in (2, 3, 4)], -1) for field in ("late_gained", "late_lost"))),

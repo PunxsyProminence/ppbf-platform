@@ -3,8 +3,8 @@
 Twins (the TypeScript is the source of truth; golden/lesson_series.json holds the vectors):
 ``session_rates`` is ``buildSessionRateSeries`` (patterns/inference/drift.ts) and
 ``established_counts`` is the counting half of ``evaluatePatternTiers`` (patterns/tiers.ts: share,
-sessions, chances, span, lapse, over the bar's currency window). Contexts, observers and disputes
-are not modelled: a synthetic pattern is taken to meet them.
+sessions, chances, span, lapse, over the bar's currency window), by the code of pattern_tiers.py.
+Contexts, observers and disputes are not modelled: a synthetic pattern is taken to meet them.
 
 The generator: one session's log-odds of showing the fault are a start level, AR(1) noise, a trend
 toward better (down) and, once the lesson begins, a step down. Its chances are Bernoulli draws. A
@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 
 from . import synth
+from .pattern_tiers import chance_counts, chance_shortfalls
 
 # learningPolicyApprovedV1.ts, tiers.established and currentWithinDays; the golden test compares them.
 ESTABLISHED = {"minimumSessions": 7, "minimumCodedChances": 12, "minimumShare": 0.9, "minimumSpanDays": 28,
@@ -47,26 +48,8 @@ def current(sessions, as_of_day: int) -> list:
 def established_counts(sessions, as_of_day: int, bar=ESTABLISHED) -> dict:
     """``sessions`` is [(day, [True where the fault showed, ...])], oldest first, chances in time order."""
     kept = current(sessions, as_of_day)
-    chances = [shown for _, session in kept for shown in session]
-    occurrences = chances.count(True)
-    trailing = 0
-    while trailing < len(chances) and not chances[-1 - trailing]:
-        trailing += 1
-    share = occurrences / len(chances) if chances else None
-    span = kept[-1][0] - kept[0][0] if kept else None
-    shortfalls = []
-    if len(kept) < bar["minimumSessions"]:
-        shortfalls.append("sessions")
-    if len(chances) < bar["minimumCodedChances"]:
-        shortfalls.append("coded_chances")
-    if share is None or share < bar["minimumShare"]:
-        shortfalls.append("share")
-    if span is None or span < bar["minimumSpanDays"]:
-        shortfalls.append("span")
-    if trailing >= bar["lapseAfterMisses"]:
-        shortfalls.append("lapsed")
-    return {"sessions": len(kept), "codedChances": len(chances), "occurrences": occurrences, "share": share,
-            "spanDays": span, "trailingMisses": trailing, "shortfalls": shortfalls}
+    counts = chance_counts([shown for _, session in kept for shown in session], len(kept), [day for day, _ in kept])
+    return {**counts, "shortfalls": chance_shortfalls(counts, bar)}
 
 
 def logit(share: float) -> float:
