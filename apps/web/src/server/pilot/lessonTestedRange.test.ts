@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
-  busiestWeek, LESSON_TESTED_RANGE, lessonBaselineWindow, lessonLook, lessonRangeBlockers, sessionsSinceTier, type CodedReading,
+  busiestWeek, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type CodedReading,
 } from './lessonTestedRange';
 import { patternWindowPhase } from './patterns/tiers';
 
@@ -19,6 +19,12 @@ const dayEnd = (day: number): string => new Date(Date.parse(at(day + 1, '00:00:0
 const session = (sessionId: string, ...times: string[]): CodedReading[] => times.map((observedAt) => ({ sessionId, observedAt }));
 /** One session on each day, named for it. */
 const on = (...days: number[]): CodedReading[] => days.flatMap((day) => session(`day-${day}`, at(day), at(day, '18:30:00')));
+/** The one window of a record whose dates leave no doubt. */
+const lessonBaselineWindow = (readings: readonly CodedReading[], startedAt: string) => {
+  const windows = lessonBaselineWindows(readings, startedAt);
+  expect(windows.length).toBeLessThanOrEqual(1);
+  return windows[0] ?? null;
+};
 const inWindow = (readings: readonly CodedReading[], startedAt: string) => [...lessonBaselineWindow(readings, startedAt)!.sessionIds].sort();
 
 describe('the numbers are the ones that were tested', () => {
@@ -85,17 +91,28 @@ describe('the baseline window', () => {
     expect(inWindow([...on(98), ...session('at-start', start)], start)).toEqual(['day-98']);
   });
 
-  test('no late date on the last session moves it (R3155-C06), and an early one moves it back to the session before', () => {
-    const readings = [...on(12, 13, 16, 60, 97), ...session('two', at(100), at(100, '18:10:00'))];
-    expect(lessonBaselineWindow(readings, at(103))!.baselineFrom).toBe(at(16, '00:00:00'));
-    const dated = (day: number) => lessonBaselineWindow([...on(12, 13, 16, 60, 97), ...session('two', at(100), at(day))], at(103))!.baselineFrom;
-    for (const late of [101, 102]) expect(dated(late)).toBe(at(16, '00:00:00'));
-    expect(dated(50)).toBe(at(13, '00:00:00'));
+  test('one wrong date does not move it while more of the last session\'s readings are rightly dated', () => {
+    const readings = [...on(12, 13, 16, 60, 97, 100), ...session('day-100', at(100, '18:10:00'))];
+    for (const stray of [-200, 14, 90, 98, 101, 102]) {
+      expect(lessonBaselineWindow([...readings, ...session('day-100', at(stray))], at(103))!.baselineFrom).toBe(at(16, '00:00:00'));
+    }
+  });
+
+  test('when as many are on each of two days there is a window for each day the last session may have been held on (R3155-C06)', () => {
+    const from = (...times: string[]) => lessonBaselineWindows([...on(12, 13, 16, 60, 97), ...session('two', ...times)], at(103)).map((window) => window.baselineFrom);
+    expect(from(at(100), at(102))).toEqual([at(18, '00:00:00'), at(16, '00:00:00')]);
+    // Dated early, it may have been held on day 98, or on day 50: then the last session is the one on day 97.
+    expect(from(at(98), at(50))).toEqual([at(14, '00:00:00'), at(13, '00:00:00')]);
+    // Another session's doubt is nothing when it was over before the last one either way.
+    expect(from(at(90), at(50))).toEqual([at(13, '00:00:00')]);
+    expect(from(at(98), at(100), at(102))).toHaveLength(3);
   });
 
   test('a session past midnight is of the day it began', () => {
     const readings = [...on(16), ...session('last', at(100, '23:50:00'), at(101, '00:20:00'))];
     expect(inWindow(readings, at(101))).toEqual(['day-16', 'last']);
+    // Whichever side of it most of the readings are on.
+    for (const more of [at(100, '23:55:00'), at(101, '00:10:00')]) expect(inWindow([...readings, ...session('last', more)], at(101))).toEqual(['day-16', 'last']);
   });
 
   test('no session wholly before the lesson, no window', () => {

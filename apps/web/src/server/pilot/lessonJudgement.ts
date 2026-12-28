@@ -1,10 +1,10 @@
 import { gymDayIso } from '../../lib/gymTime';
-import { barFor, lessonBarInForce, type LearningPolicyRow, type ObserverCalibrationBar } from './learningPolicies';
+import { barFor, LESSON_LABELS, lessonBarInForce, type LearningPolicyRow, type ObserverCalibrationBar } from './learningPolicies';
 import { watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
 import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
-  busiestWeek, lessonBaselineWindow, lessonLook, lessonRangeBlockers, sessionsSinceTier,
+  busiestWeek, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type LessonBaselineWindow,
 } from './lessonTestedRange';
 import { admitObservations } from './patterns/evidence';
 import type { LedgerGap } from './patterns/fromLedger';
@@ -14,7 +14,7 @@ import type { ImprovementDirection } from './patterns/inference/singleCase';
 import { assessLessonCalibration, type LessonCalibration } from './patterns/lessonCalibration';
 import { evaluateValidatedAthleteLesson } from './patterns/lessons';
 import { evaluatePatternTiers, patternWindowPhase } from './patterns/tiers';
-import type { BehaviourObservation, InterventionAdherence } from './patterns/types';
+import type { BehaviourObservation, InterventionAdherence, PatternIntervention } from './patterns/types';
 
 // The lesson evaluator's judging: every lesson of one athlete on one behaviour, from the record as it stands at one review
 // point (docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8d). Pure: no database and no clock. It reads the bars, finds
@@ -101,6 +101,16 @@ function oncePerState<T>(stateAt: (asOf: string) => string, ask: (asOf: string) 
   };
 }
 
+/** How much an answer lets the lesson have: its label if it stands, then the label earned, then how few reasons speak against it. */
+function leniencyOf(lesson: JudgedLesson): number {
+  if (lesson.state === 'no_look') return -2;
+  if (lesson.watch.state === 'refused') return -1;
+  const { standing, decision } = lesson.watch;
+  const rank = decision.label === null ? 0 : LESSON_LABELS.indexOf(decision.label) + 1;
+  const against = decision.standings.reduce((count, { reasons }) => count + reasons.length, 0);
+  return (standing === 'standing' ? rank * 10 : 0) + rank + 1 / (1 + against);
+}
+
 export function judgeLessons(record: LessonRecord): LessonJudgement {
   const { organizationId, athleteId, behaviourKey, reviewPoint, activePolicies, improvementDirection } = record;
   const scope = { organizationId, athleteId, behaviourKey };
@@ -124,6 +134,9 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   const replaced = new Set(record.gymReadings.filter((row) => row.source_quality !== 'failed').map((row) => replaces(row.supersedes_observation_id, row)));
   const liveRows = record.gymReadings.filter((row) => !replaced.has(replaces(row.observation_id, row)));
   const live = liveRows.map(observationFromStored);
+  // A coach's failed second report of a moment replaces nothing, but it says that coach went back on the first: that one may block, and counts for no lesson.
+  const failedAgain = new Set(record.gymReadings.filter((row) => row.source_quality === 'failed').map((row) => replaces(row.supersedes_observation_id, row)));
+  const doubted = new Set(liveRows.filter((row) => failedAgain.has(replaces(row.observation_id, row))).map((row) => row.observation_id));
   const own = live.filter((reading) => reading.athleteId === athleteId);
   /** Any coded reading, counting or not (lessonTestedRange.ts). */
   const coded = admitObservations(scope, own, reviewPoint).admitted;
@@ -158,13 +171,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
   const points = (readings: Parameters<typeof buildSessionRateSeries>[0] = []): number => buildSessionRateSeries(readings).length;
 
-  const lookAt = ({ inputs: { intervention, gaps, outcome }, patternSnapshotId, patternEstablishedWhenBegun }: LessonExecution) => {
-    const none = (...reasons: Extract<JudgedLesson, { state: 'no_look' }>['reasons']) => ({ state: 'no_look' as const, reasons: Object.freeze(reasons) });
-    if (!intervention) return none(...gaps);
+  const none = (...reasons: Extract<JudgedLesson, { state: 'no_look' }>['reasons']) => ({ state: 'no_look' as const, reasons: Object.freeze(reasons) });
+
+  const lookUnder = (
+    { baselineFrom }: LessonBaselineWindow, intervention: PatternIntervention,
+    { inputs: { outcome }, patternSnapshotId, patternEstablishedWhenBegun }: LessonExecution,
+  ) => {
     const { startedAt } = intervention;
-    const window = lessonBaselineWindow(coded, startedAt);
-    if (!window) return none('NO_SESSION_BEFORE_LESSON');
-    const { baselineFrom } = window;
     const beforeStart = (reading: BehaviourObservation): boolean => at(reading) < Date.parse(startedAt);
     // A session across the window's start is left out whole, unless it reaches the lesson: then the engine is given all of it, so
     // that a fault or a held attempt after the lesson can still block. One reading with a wrong date must not hide a session. It
@@ -177,7 +190,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       const reachesLesson = sessionsOf(coded.filter((reading) => !beforeStart(reading) && at(reading) <= Date.parse(asOf)));
       return own.filter((reading) => reachesLesson.has(reading.sessionId) || !begunBefore.has(reading.sessionId));
     };
-    const cannotCount = new Set(own.filter((reading) => begunBefore.has(reading.sessionId)).map((reading) => reading.observationId));
+    const cannotCount = new Set(own.filter((reading) => begunBefore.has(reading.sessionId) || doubted.has(reading.observationId)).map((reading) => reading.observationId));
     // Worked out from the very readings the engine gets.
     const calibrationAt = (asOf: string): Pick<LessonCalibration, 'verdicts' | 'held'> => {
       const { verdicts, held } = assessLessonCalibration({
@@ -221,31 +234,51 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     };
   };
 
-  const looks = new Map(record.executions.map((execution) => [execution, lookAt(execution)]));
-  const forLabel = (execution: LessonExecution): LessonForLabel => {
-    const { executionId, protocolId, startedAt, endedAt, adherence } = execution;
-    const found = looks.get(execution)!;
-    return {
-      organizationId, athleteId, behaviourKey: execution.behaviourKey ?? behaviourKey, executionId, protocolId, endedAt, adherence,
-      startedAt, behaviourUnknown: execution.behaviourKey === null,
-      look: found.state === 'no_look' ? null : found.look,
-    };
+  type Look = ReturnType<typeof lookUnder>;
+  /** One look for each day the last session before the lesson may have been held on: one, unless a wrong date leaves that open. */
+  const looksAt = (execution: LessonExecution): readonly [Look, ...Look[]] => {
+    const { intervention, gaps } = execution.inputs;
+    if (!intervention) return [none(...gaps)];
+    const [first, ...others] = lessonBaselineWindows(coded, intervention.startedAt).map((window) => lookUnder(window, intervention, execution));
+    return first ? [first, ...others] : [none('NO_SESSION_BEFORE_LESSON')];
   };
-  const counting = new Map([...looks].flatMap(([{ executionId }, found]) => (found.state === 'no_look' ? [] : [[executionId, found.counting] as const])));
+  const looks = new Map(record.executions.map((execution) => [execution, looksAt(execution)]));
   // The replaced ones too: a saved take-back can name one, and its revision keeps that verdict.
   const readings = record.gymReadings.filter((row) => row.athlete_id === athleteId).map(observationFromStored);
 
-  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution): JudgedLesson => {
+  /** One lesson's answer with its own look and the others' given. */
+  const answer = (execution: LessonExecution, own: Look, chosen: ReadonlyMap<LessonExecution, Look>): JudgedLesson => {
     const { executionId } = execution;
-    const found = looks.get(execution)!;
-    if (found.state === 'no_look') return Object.freeze({ ...found, executionId });
+    if (own.state === 'no_look') return Object.freeze({ ...own, executionId });
+    const lookOf = (each: LessonExecution): Look => (each === execution ? own : chosen.get(each)!);
+    const lessons = record.executions.map((each): LessonForLabel => {
+      const found = lookOf(each);
+      return {
+        organizationId, athleteId, behaviourKey: each.behaviourKey ?? behaviourKey, executionId: each.executionId, protocolId: each.protocolId,
+        startedAt: each.startedAt, endedAt: each.endedAt, adherence: each.adherence, behaviourUnknown: each.behaviourKey === null,
+        look: found.state === 'no_look' ? null : found.look,
+      };
+    });
+    const counting = new Map(record.executions.flatMap((each) => {
+      const found = lookOf(each);
+      return found.state === 'no_look' ? [] : [[each.executionId, found.counting] as const];
+    }));
     return Object.freeze({
-      state: found.state, executionId, look: found.look,
+      state: own.state, executionId, look: own.look,
       watch: watchLessonLabel({
-        ...scope, improvementDirection, policies, executionId, lessons: record.executions.map(forLabel), asOf: reviewPoint,
+        ...scope, improvementDirection, policies, executionId, lessons, asOf: reviewPoint,
         readings, counting, savedTakeBacks: record.savedTakeBacks, visitDays: record.visitDays,
       }),
     });
-  });
+  };
+  /** The strictest of a lesson's looks: a label stands only when every one of them gives it (R3155-C06). */
+  const strictest = (execution: LessonExecution, chosen: ReadonlyMap<LessonExecution, Look>) => looks.get(execution)!
+    .map((look) => ({ look, lesson: answer(execution, look, chosen) }))
+    .reduce((left, right) => (leniencyOf(right.lesson) < leniencyOf(left.lesson) ? right : left));
+
+  // Each lesson's own strictest look first, because it is also what an earlier lesson is worth to a later one.
+  const provisional = new Map([...looks].map(([execution, [first]]) => [execution, first]));
+  const chosen = new Map([...looks].map(([execution, all]) => [execution, all.length > 1 ? strictest(execution, provisional).look : all[0]]));
+  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => strictest(execution, chosen).lesson);
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
 }

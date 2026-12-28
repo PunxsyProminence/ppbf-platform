@@ -40,8 +40,8 @@ interface CodedSession {
   readonly first: number;
   readonly last: number;
   readonly day: number;
-  /** Every gym day it has a reading on: two when it runs past midnight. */
-  readonly days: ReadonlySet<number>;
+  /** Every gym day it has a reading on, two when it runs past midnight, with how many. */
+  readonly days: ReadonlyMap<number, number>;
 }
 
 /** The gym's calendar date of an instant as a whole day number, as patterns/tiers.ts has it. */
@@ -71,7 +71,9 @@ function sessionsOf(readings: readonly CodedReading[]): readonly CodedSession[] 
   for (const { sessionId, observedAt } of readings) times.set(sessionId, [...(times.get(sessionId) ?? []), instant(observedAt)]);
   return [...times].map(([sessionId, at]) => {
     const first = at.reduce((left, right) => Math.min(left, right));
-    return { sessionId, first, last: at.reduce((left, right) => Math.max(left, right)), day: gymDayOf(first), days: new Set(at.map(gymDayOf)) };
+    const days = new Map<number, number>();
+    for (const day of at.map(gymDayOf)) days.set(day, (days.get(day) ?? 0) + 1);
+    return { sessionId, first, last: at.reduce((left, right) => Math.max(left, right)), day: gymDayOf(first), days };
   }).sort((left, right) => left.first - right.first || left.sessionId.localeCompare(right.sessionId));
 }
 
@@ -83,18 +85,32 @@ export interface LessonBaselineWindow {
 }
 
 /**
- * Every session in the 84 gym days counted back from the last session wholly before the lesson, and no older one. Null when
- * no session is. It is counted from that session, never from the lesson's start, which can be days later.
+ * The days a session may have been held on: the one most of its readings are on, or each of them when several have as many. A
+ * session that also has a reading the day before ran past midnight, and is of that day.
  */
-export function lessonBaselineWindow(readings: readonly CodedReading[], startedAt: string): LessonBaselineWindow | null {
+function possibleDaysOf({ days }: CodedSession): readonly number[] {
+  const most = Math.max(...days.values());
+  return [...days].flatMap(([day, readings]) => (readings === most ? [days.has(day - 1) ? day - 1 : day] : []));
+}
+
+/**
+ * Every session in the 84 gym days counted back from the last session wholly before the lesson, and no older one. None when
+ * no session is. It is counted from that session, never from the lesson's start, which can be days later. When a wrong date
+ * leaves the day of the last session uncertain there is a window for each day it may be, the latest first: whoever judges the
+ * lesson must take the strictest answer (R3155-C06).
+ */
+export function lessonBaselineWindows(readings: readonly CodedReading[], startedAt: string): readonly LessonBaselineWindow[] {
   const start = instant(startedAt);
   const before = sessionsOf(readings).filter((session) => session.last < start);
-  const last = before.at(-1);
-  if (!last) return null;
-  const from = beginningOf(last.day - LESSON_TESTED_RANGE.baselineDays);
-  return Object.freeze({
-    baselineFrom: iso(from),
-    sessionIds: new Set(before.filter((session) => session.first >= from).map((session) => session.sessionId)),
+  const possible = before.map(possibleDaysOf);
+  // Whichever days are right, the last session was held no earlier than this.
+  const earliest = Math.max(...possible.map((days) => Math.min(...days)));
+  return [...new Set(possible.flat())].filter((day) => day >= earliest).sort((left, right) => right - left).map((day) => {
+    const from = beginningOf(day - LESSON_TESTED_RANGE.baselineDays);
+    return Object.freeze({
+      baselineFrom: iso(from),
+      sessionIds: new Set(before.filter((session) => session.first >= from).map((session) => session.sessionId)),
+    });
   });
 }
 
@@ -195,8 +211,8 @@ export function sessionsSinceTier(input: {
 export function busiestWeek(readings: readonly CodedReading[], baselineFrom: string, lookAt: string): number {
   const [from, to] = [instant(baselineFrom), instant(lookAt)];
   const sessions = sessionsOf(readings.filter((reading) => instant(reading.observedAt) >= from && instant(reading.observedAt) <= to));
-  const inWeek = (day: number): number => sessions.filter(({ days }) => [...days].some((other) => other >= day && other < day + DAYS_PER_WEEK)).length;
-  return Math.max(0, ...sessions.flatMap(({ days }) => [...days].map(inWeek)));
+  const inWeek = (day: number): number => sessions.filter(({ days }) => [...days.keys()].some((other) => other >= day && other < day + DAYS_PER_WEEK)).length;
+  return Math.max(0, ...sessions.flatMap(({ days }) => [...days.keys()].map(inWeek)));
 }
 
 export type LessonRangeBlocker =
