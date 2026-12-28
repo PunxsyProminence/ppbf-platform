@@ -272,6 +272,9 @@ describe('the baseline window', () => {
       const { look, watch } = looked({ gymReadings, reviewPoint: dayEnd(51) });
       expect(look.evaluation.compared!.before.some((each) => each.sessionId === 'athlete-1/10')).toBe(false);
       expect(watch).toMatchObject({ standing: 'standing' });
+      // Nor can an attempt held in it block the look later on. It withholds the tier today, so a saved snapshot shows the reach.
+      const held = { ...FAULTS.find((row) => row.episode_id === 'athlete-1/10/4')!, observation_id: 'model', observer_account_id: null, interpretation: 'ai_proposed' as const, polarity: 'counterexample' as const };
+      expect(blockersOf({ gymReadings: [...gymReadings, held], reviewPoint: dayEnd(51), firstEstablishedCutoff: dayEnd(28) })).toEqual([]);
     }
   });
 
