@@ -151,13 +151,17 @@ describe('every press is armed first, then asks the server the same thing', () =
     ['Dana Example', 'Remove', 'Confirm Remove', 'DELETE /api/pilot/admin/staff', ok],
   ])('%s: %s', async (who, first, second, route, answer) => {
     for (const reply of [answer, { error: 'The server said no.' }]) {
+      const armed: Array<string | null> = [];
       const seen = await bothWays({ ...FULL, [route]: reply }, undefined, async () => {
         const before = asked.length;
         await press(first, card(who));
         expect(asked).toHaveLength(before);
+        // What it says before the second press is the same in both looks.
+        armed.push(card(who).textContent);
         await press(second, card(who));
         expect(asked[before]).toMatch(route);
       });
+      expect(armed[1]).toBe(armed[0]);
       if (reply !== answer) expect(seen.words).toContain('The server said no.');
     }
   });

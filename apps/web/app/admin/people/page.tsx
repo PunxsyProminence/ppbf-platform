@@ -2078,7 +2078,7 @@ function PeopleConsoleContent({
                   </thead>
                   <tbody role="rowgroup">
                   {matchingIds.size === 0 && (
-                    <tr role="row">
+                    <tr role="row" data-paper={desk ? true : undefined}>
                       <td role="cell" colSpan={5}>
                         {rosterRole === 'all'
                           ? 'No one on the roster matches. Clear the box to see everyone.'
