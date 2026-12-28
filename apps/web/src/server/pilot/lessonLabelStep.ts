@@ -1,5 +1,5 @@
 import { LESSON_LABELS, type LessonLabel } from './learningPolicies';
-import type { ConvertedLessonPolicies, LessonLabelRules } from './lessonPolicyConverter';
+import { lessonLabelText, type ConvertedLessonPolicies, type LessonLabelRules } from './lessonPolicyConverter';
 import { buildSessionRateSeries } from './patterns/inference/drift';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
 import type { AthleteLessonEvaluation, LessonReasonCode } from './patterns/lessons';
@@ -8,11 +8,14 @@ import type { InterventionAdherence } from './patterns/types';
 // SHADOW lesson labels (build item 12's label step; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8, calls A to F).
 // Pure: no database, no clock, no number of its own. From the engine's results and the converted bar's label rules it
 // says which label one lesson may carry, or none and why. Nothing in production calls it yet
-// (shadowChainWiring.test.ts), no row carries a label, and taking a label back is not here yet.
+// (shadowChainWiring.test.ts), no row carries a label. Taking a label back, and saying that an earlier lesson
+// relapsed, are not here yet.
 //
 // THE CALLER (the evaluator) hands in every current execution of this behaviour for this athlete, undelivered ones
-// included and replaced ones not, each with the engine's result at that lesson's one look. A lesson left out can hide an
-// overlap, and a result given to the wrong execution is not caught here.
+// included and replaced ones not, each with the engine's result at that lesson's one look, made from the record as it now
+// stands. A lesson left out can hide an overlap. A result made for another execution, or before a correction, is caught
+// here only when its readings fall on the wrong side of the start, or it was made before the start. The caller also keeps
+// the limits in SHADOW_LESSON_BAR_V2.md section 9 (8 sessions from the tier, 5 to 10 after points): they are not checked here.
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 24 * MS_PER_HOUR;
@@ -43,6 +46,8 @@ export type LessonLabelReason =
   | 'LESSON_NOT_ELIGIBLE' // the engine's own blockers follow it
   | 'OTHER_BAR_VERSION'
   | 'PATTERN_NOT_STANDING'
+  | 'LESSON_START_UNKNOWN'
+  | 'LOOK_OUT_OF_DATE' // made for another start than the record now holds
   | 'OTHER_LESSON_OPEN'
   | 'OTHER_LESSON_START_UNKNOWN'
   | 'NO_DELAYED_PROBE_IN_WINDOW'
@@ -76,24 +81,36 @@ export type LessonLabelDecision =
     readonly behind: readonly { readonly executionId: string; readonly patternSnapshotId: string | null; readonly adherence: InterventionAdherence }[];
     /** The other lessons that count toward no label past one lesson, and why. They block nothing by being here. */
     readonly notCounted: readonly { readonly executionId: string; readonly reasons: readonly LessonLabelReason[] }[];
-    /** The lessons open while this one was: they are why OTHER_LESSON_OPEN is raised. */
+    /** The lessons open while this one was, up to its look if it has had one: they are why OTHER_LESSON_OPEN is raised. */
     readonly openAlongside: readonly string[];
   };
 
 const timeOf = (time: string | null): number => (time === null ? Number.NaN : Date.parse(time));
 const lookOf = (lesson: LessonForLabel): number => timeOf(lesson.look?.evaluation.evaluatedAt ?? null);
 
-/** Call B: a lesson closes at its look or its recorded end, whichever is later; with no look, or an end nobody can read, never. */
+/** Whether the look was made on another start than the record now holds: before it, or with a reading on its wrong side. */
+function lookOutOfDate(lesson: LessonForLabel): boolean {
+  const started = timeOf(lesson.startedAt);
+  const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
+  return lookOf(lesson) < started
+    || before.some((reading) => Date.parse(reading.observedAt) >= started) || after.some((reading) => Date.parse(reading.observedAt) < started);
+}
+
+/**
+ * Call B: a lesson closes at its look or its recorded end, whichever is later. It never closes without both: closing the
+ * record always writes an end (interventionExecutions.ts closeExecution), so one with none is still being delivered.
+ */
 function closesAt(lesson: LessonForLabel): number {
-  const closes = lesson.endedAt === null ? lookOf(lesson) : Math.max(lookOf(lesson), timeOf(lesson.endedAt));
-  return Number.isNaN(closes) ? Number.POSITIVE_INFINITY : closes;
+  const closes = Math.max(lookOf(lesson), timeOf(lesson.endedAt));
+  return Number.isNaN(closes) || lookOutOfDate(lesson) ? Number.POSITIVE_INFINITY : closes;
 }
 
 /** Call B: the other lessons open at any time from this one's start to its look. One recorded as not delivered is no lesson. */
 function openAlongside(lesson: LessonForLabel, lessons: readonly LessonForLabel[]): readonly LessonForLabel[] {
+  const until = lesson.look ? lookOf(lesson) : Number.POSITIVE_INFINITY;
   return lessons.filter((other) => (
     other !== lesson && other.adherence !== 'not_delivered'
-    && timeOf(other.startedAt) <= lookOf(lesson) && closesAt(other) > timeOf(lesson.startedAt)
+    && timeOf(other.startedAt) <= until && closesAt(other) > timeOf(lesson.startedAt)
   ));
 }
 
@@ -148,6 +165,12 @@ export function decideLessonLabel(input: {
     if (!of.look) return ['NOT_LOOKED_AT'];
     const { evaluation } = of.look;
     const reasons: LessonLabelReason[] = [];
+    if (Number.isNaN(timeOf(of.startedAt))) reasons.push('LESSON_START_UNKNOWN');
+    if (lookOutOfDate(of)) reasons.push('LOOK_OUT_OF_DATE');
+    // The record's own delivery, by the one list of delivery words: a label nobody could word is not given.
+    if (lessonLabelText('improved_after', [of.adherence]) === null) {
+      reasons.push(of.adherence === 'not_delivered' ? 'INTERVENTION_NOT_DELIVERED' : 'INTERVENTION_DELIVERY_UNRECORDED');
+    }
     // Call D: what the engine passed, transfer and retention included.
     if (evaluation.eligible !== true) reasons.push('LESSON_NOT_ELIGIBLE', ...evaluation.blockers);
     if (evaluation.policyVersion !== policies.behaviourLesson.lessonPolicy.policyVersion) reasons.push('OTHER_BAR_VERSION');
@@ -160,13 +183,14 @@ export function decideLessonLabel(input: {
     }
     const probe = needs.delayedProbe ? probeFailure(of, policies.labelRules.delayedProbe) : null;
     if (probe) reasons.push(probe);
-    return reasons;
+    return [...new Set(reasons)];
   };
   /** Call A: why another lesson is not an earlier demonstration of this same one. */
   const unrelated = (other: LessonForLabel): LessonLabelReason[] => {
     if (!other.protocolId?.trim() || !lesson.protocolId?.trim()) return ['LESSON_IDENTITY_UNKNOWN'];
     if (other.protocolId !== lesson.protocolId) return ['ANOTHER_LESSON'];
-    return timeOf(other.startedAt) < timeOf(lesson.startedAt) && lookOf(other) <= lookOf(lesson) ? [] : ['NOT_EARLIER'];
+    // A missing time is not a claim about order: `failures` stops a lesson without a look or a start.
+    return timeOf(other.startedAt) >= timeOf(lesson.startedAt) || lookOf(other) > lookOf(lesson) ? ['NOT_EARLIER'] : [];
   };
   const others = lessons.filter((other) => other !== lesson)
     .sort((left, right) => (timeOf(left.startedAt) || 0) - (timeOf(right.startedAt) || 0));

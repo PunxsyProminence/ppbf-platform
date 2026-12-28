@@ -52,9 +52,6 @@ export interface DriftAssessment {
   readonly unavailableReason: 'INSUFFICIENT_HISTORY' | null;
 }
 
-/** All a session's rate is read from. */
-type RateReading = Pick<BehaviourObservation, 'sessionId' | 'observedAt' | 'polarity'>;
-
 /**
  * Collapses observations into one point per session, ordered by time.
  *
@@ -98,6 +95,9 @@ export function buildSessionRateSeries(
     ),
   );
 }
+
+/** All a session's rate is read from. */
+type RateReading = Pick<BehaviourObservation, 'sessionId' | 'observedAt' | 'polarity'>;
 
 export function assessDrift(
   observations: readonly BehaviourObservation[],

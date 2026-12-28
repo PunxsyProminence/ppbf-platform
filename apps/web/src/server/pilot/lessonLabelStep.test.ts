@@ -84,7 +84,7 @@ describe('giving a label', () => {
 
   test('two staggered with a held probe are "likely worked", three are "worked, replicated", on the lesson asked about', () => {
     expect(decide(THREE.slice(0, 2)).label).toBe('likely_worked');
-    const third = decide([THREE[2], THREE[0], THREE[1]], 'three');
+    const third = decide([THREE[2], THREE[1], THREE[0]], 'three');
     expect(third.label).toBe('worked_replicated');
     expect(third.behind.map((each) => each.executionId)).toEqual(['one', 'two', 'three']);
     expect(third.notCounted).toEqual([]);
@@ -117,6 +117,41 @@ describe('giving a label', () => {
     expect(result).toMatchObject({ label: null, lookedAt: null });
     for (const each of result.standings) expect(each.state).toBe('not_enough_yet');
     expect(standing(result, 'improved_after').reasons).toEqual(['NOT_LOOKED_AT', 'TOO_FEW_DEMONSTRATIONS']);
+    // The earlier lesson counts already, and is not called "not earlier".
+    expect(standing(result, 'likely_worked').demonstrations).toEqual(['one']);
+    expect(result.notCounted).toEqual([]);
+    expect(decide([{ ...THREE[0], look: null }, THREE[1]]).notCounted).toEqual([{ executionId: 'one', reasons: ['NOT_LOOKED_AT'] }]);
+    expect(decide([lesson('one', { start: 55 }), { ...THREE[1], look: null }]).openAlongside).toEqual(['one']);
+  });
+
+  test('a lesson the record says was not delivered, or not said to be, is no demonstration, whatever its look says', () => {
+    for (const [adherence, reason] of [['not_delivered', 'INTERVENTION_NOT_DELIVERED'], ['unknown', 'INTERVENTION_DELIVERY_UNRECORDED']] as const) {
+      expect(decide([{ ...THREE[0], adherence }])).toMatchObject({ label: null });
+      const result = decide([{ ...THREE[0], adherence }, THREE[1]]);
+      expect(result.label).toBe('improved_after');
+      expect(result.notCounted).toEqual([{ executionId: 'one', reasons: [reason] }]);
+    }
+  });
+
+  test('a look made on another start than the record now holds counts for nothing, and neither does an unknown start', () => {
+    // Moved to between two sessions, later or earlier; and to after the look.
+    for (const start of [63, 57, 80]) {
+      const result = decide([THREE[0], { ...THREE[1], startedAt: at(start), endedAt: at(start, 1) }]);
+      expect(result.label).toBeNull();
+      expect(standing(result, 'improved_after').reasons).toContain('LOOK_OUT_OF_DATE');
+    }
+    const unknown = decide([THREE[0], { ...THREE[1], startedAt: null }]);
+    expect(unknown.label).toBeNull();
+    expect(standing(unknown, 'improved_after').reasons).toContain('LESSON_START_UNKNOWN');
+  });
+
+  test('under a bar that asks for no staggering, order still has to hold: earlier start, and a look no later', () => {
+    const rule = { demonstrations: 2, staggered: false, delayedProbe: false };
+    const loose = { policies: { ...policies, labelRules: { ...policies.labelRules, labels: { ...policies.labelRules.labels, likely_worked: rule } } } };
+    const two = lesson('two', { start: 60 });
+    expect(decide([lesson('one', { start: 55, look: 70 }), two], 'two', loose).label).toBe('likely_worked');
+    expect(decide([lesson('one', { start: 55, look: 80 }), two], 'two', loose).label).toBe('improved_after');
+    expect(decide([lesson('one', { start: 60 }), two], 'two', loose).label).toBe('improved_after');
   });
 
   test('a pattern that no longer stands, or no snapshot, stops every label', () => {
@@ -163,6 +198,10 @@ describe('call B: staggered means no other lesson open from its start to its loo
     ['begun long before and never looked at', other(20, { look: null })],
     ['looked at, but its recorded end is later', other(20, { endedAt: at(61) })],
     ['with an end nobody can read', other(20, { endedAt: 'not a time' })],
+    ['looked at, with no end recorded: it is still being delivered', other(20, { endedAt: null }, { after: [4, 4, 4, 4, 4] })],
+    // Started day 50, ended the same day. Its only look belongs to a start that has since been corrected, so it was never judged.
+    ['whose look was made for an earlier start', other(50, { look: other(30).look })],
+    ['whose look was made before its start, with nothing compared', withLook(other(50), { evaluation: { ...other(50).look!.evaluation, evaluatedAt: at(45), compared: null } })],
   ])('another lesson %s: "improved after" at most, and it is named', (_name, added) => {
     const result = withOther(added);
     expect(result.label).toBe('improved_after');
@@ -173,7 +212,6 @@ describe('call B: staggered means no other lesson open from its start to its loo
   test.each([
     ['closed by its look before this one starts, though it failed', other(20, {}, { after: [4, 4, 4, 4, 4] })],
     ['closed at the very moment this one starts', other(53, { endedAt: at(60) }, { look: 59 })],
-    ['closed by its look, with no end recorded', other(20, { endedAt: null })],
     ['starting after the look', other(73)],
     ['never delivered', other(65, { adherence: 'not_delivered' })],
     ['never delivered, start unknown', other(65, { adherence: 'not_delivered', startedAt: null, look: null })],
@@ -220,7 +258,7 @@ describe('calls E and F: the delayed probe', () => {
   test('it counts from the end as the engine does, and from the start when there is no usable end', () => {
     for (const [endedAt, from] of [[at(63), at(63)], [null, at(60)], [at(59), at(60)]] as const) {
       const two = { ...lesson('two', { start: 60 }), endedAt };
-      const { evaluation } = two.look!;
+      const { evaluation } = { evaluation: { ...two.look!.evaluation, evaluatedAt: at(72) } };
       const reading = (ms: number) => [{ ...session('p', 0, 0, 'x')[0], observedAt: new Date(ms).toISOString() }];
       for (const [wait, inWindow] of [[DAY - 1, false], [DAY, true]] as const) {
         const after = reading(Date.parse(from) + wait);
