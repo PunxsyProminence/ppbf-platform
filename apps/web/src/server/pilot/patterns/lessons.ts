@@ -66,7 +66,7 @@ export type LessonReasonCode =
   | 'SERIES_TIMING_UNDEFINED'
   /** Calibrated coaches' readings of one attempt would count, and one that counts for nothing would change that (lessonCalibration.ts `held`). */
   | 'LESSON_ATTEMPT_HELD'
-  /** The fault did not show less often after the lesson in the setting it was trained in, or nobody can say. */
+  /** The behaviour did not get better after the lesson in the setting it was trained in, or nobody can say (improvedWhereTrained). */
   | 'NO_IMPROVEMENT_IN_TRAINED_SETTING';
 
 /** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
@@ -277,16 +277,16 @@ function admitIntervention(
 }
 
 /**
- * The outcome review as it stood at asOf, or null. Same rule as the
- * intervention: not yet reviewed at asOf is absent silently; a review time
+ * The outcome review as it stood at `reviewedByMs`, or null. Same rule as the
+ * intervention: not yet reviewed by then is absent silently; a review time
  * nobody can place, or an outcome of some other intervention than the one
  * being evaluated, is absent and reported. An outcome of the supplied
  * intervention that had not started by asOf goes with it, silently. An
  * outcome with no review time at all is kept -- it is an unreviewed outcome,
  * and says so below.
  *
- * The review has a cutoff of its own, `reviewedByMs`: a coach may write it after
- * the look, and no reading made since comes in with it.
+ * That cutoff is the review's own: a coach may write it after the look (asOf),
+ * and no reading made since comes in with it.
  */
 function admitOutcome(
   outcome: LessonOutcomeReview | null,
@@ -531,7 +531,9 @@ export interface EvaluateAthleteLessonInput {
    * adds to transfer, retention or either series, every reading can still
    * block, and a held attempt blocks the lesson. With it, transfer also counts
    * only once the athlete improved where the lesson was given. Without it
-   * every admitted reading counts and neither rule is asked.
+   * every admitted reading counts and neither rule is asked. The result does
+   * not list the readings that did not count, nor say whether this was given:
+   * the caller holds the verdicts.
    */
   readonly calibration?: Pick<LessonCalibration, 'verdicts' | 'held'>;
   /**
@@ -874,7 +876,9 @@ export function evaluateValidatedAthleteLesson(
         // with readings on both sides would be a point in each phase. Which
         // sessions are left out is decided by time alone, never by what
         // leaving them out does to the result -- which can go either way.
-        // Transfer, retention and regression are unchanged by this rule.
+        // Retention and regression are unchanged by this rule. Transfer is too,
+        // except that with `calibration` the check for improvement in the
+        // trained setting reads the same two series.
         const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
           if (inOneSeries(reading)) return true;
           excluded.push(outsidePhase(reading));

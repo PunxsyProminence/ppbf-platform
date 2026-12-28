@@ -127,6 +127,9 @@ describe('any reading can still block', () => {
     const result = evaluate({ preObservations, calibration: verdictsOf([...preObservations, ...AFTER], ['early']) });
     expect(result.compared!.after.some((each) => each.sessionId === 'session-1')).toBe(false);
     expect(result.blockers).toEqual(['SCD_PHASE_TOO_SHORT']);
+    // Left out by time, counting or not, so each is still reported.
+    const uncounted = evaluate({ preObservations, calibration: verdictsOf([...preObservations, ...AFTER], ['early', 'd1-0']) });
+    for (const id of ['early', 'd1-0']) expect(uncounted.excluded).toContainEqual({ kind: 'observation', id, reason: 'OBSERVATION_OUTSIDE_PHASE' });
   });
 
   test('a held attempt blocks, on either side; one that straddles the start is already out', () => {
@@ -137,6 +140,8 @@ describe('any reading can still block', () => {
     const [preObservations, postObservations] = [[...BEFORE, both[0]], [...AFTER, both[1]]];
     const calibration = { ...verdictsOf([...preObservations, ...postObservations]), held: hold(both[0]).held };
     expect(evaluate({ preObservations, postObservations, calibration }).blockers).toEqual([]);
+    const two = { ...calibration, held: [...calibration.held, ...hold(AFTER[0]).held] };
+    expect(evaluate({ preObservations, postObservations, calibration: two }).blockers).toEqual(['LESSON_ATTEMPT_HELD']);
   });
 });
 
@@ -194,6 +199,10 @@ describe('improvement in the trained setting, before transfer', () => {
     const only = AFTER.filter((each) => !mitts(each));
     const [early, late] = [reading('early', 0, F, { sessionId: 'session-0', taskContextKey: 'context:bag' }, -1), reading('late', 0, C, { sessionId: 'session-0' }, 5)];
     expect(evaluate({ preObservations: [...BEFORE, early], postObservations: [...only, late] }).blockers).toEqual(blocked);
+    // On the baseline side too: the only fault there before the lesson is in such a session.
+    const clear = withMitts(BEFORE, () => 'counterexample');
+    const [fault, after] = [reading('fault', 0, F, { sessionId: 'session-0' }, -1), reading('after', 0, C, { sessionId: 'session-0', taskContextKey: 'context:bag' }, 5)];
+    expect(evaluate({ preObservations: [...clear, fault], postObservations: [...AFTER, after] }).blockers).toEqual(expect.arrayContaining(blocked));
   });
 
   test('for a behaviour that is better when it shows more, more is the improvement', () => {
@@ -201,6 +210,8 @@ describe('improvement in the trained setting, before transfer', () => {
     const over = { preObservations: flip(BEFORE), postObservations: flip(AFTER), improvementDirection: 'increase' as const };
     expect(evaluate(over).blockers).not.toEqual(expect.arrayContaining([blocked[0]]));
     expect(evaluate({ ...over, improvementDirection: 'decrease' }).blockers).toEqual(expect.arrayContaining(blocked));
+    // An equal share is none this way either.
+    expect(evaluate({ ...over, postObservations: flip(AFTER.map((each) => ({ ...each, polarity: 'occurrence' as const }))), preObservations: flip(BEFORE) }).blockers).toEqual(expect.arrayContaining(blocked));
   });
 
   test('with no comparison asked for, nobody can say', () => {
@@ -232,6 +243,16 @@ describe('the look and the review have their own cutoffs', () => {
     expect(result.compared).toEqual(evaluate().compared);
     // At a later look the same readings do block.
     expect(evaluate({ postObservations, outcome: late, asOf: at(20) }).blockers).toEqual(expect.arrayContaining(['POST_INTERVENTION_REGRESSION']));
+  });
+
+  test('nor into the baseline, and nothing else about the look moves with it', () => {
+    const preObservations = [...BEFORE, reading('misfiled', 15, F)];
+    expect(evaluate({ preObservations, outcome: late, reviewedBy: at(20) }).compared).toEqual(evaluate().compared);
+    // Asked ten hours after the start: too soon for retention, however late the review.
+    expect(evaluate({ asOf: at(0, 600), outcome: late, reviewedBy: at(20) }).blockers).toEqual(expect.arrayContaining(['RETENTION_WINDOW_NOT_ELAPSED']));
+    // A lesson given after the look was not there to look at.
+    const next = { ...intervention, startedAt: at(12), endedAt: at(12, 30) };
+    expect(evaluate({ intervention: next, outcome: late, reviewedBy: at(20) }).blockers).toEqual(expect.arrayContaining(['NO_INTERVENTION']));
   });
 
   test('a corrected review is read on the same look, both ways', () => {
