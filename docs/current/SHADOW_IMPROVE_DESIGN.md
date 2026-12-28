@@ -686,6 +686,14 @@ The raw facts and the plain list do not wait on this. An answer before slices 2 
 
 Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "worked", "efficient"), the 021 proposal's own open questions, comment 8107008694.
 
+**Open for a later owner question** (App Overwatch, #3129 comment 8147235616: the strict reading stands for the first version). To be raised only if the starting point's simulation shows it matters. Nothing waits on it.
+
+| May gym totals also use | Cost of leaving it out |
+|---|---|
+| Check-in answers, so that energy gets a starting point | Energy has none, however many athletes a gym has |
+| Days from first to last session, and starting level | Growth, and room to improve, are less controlled. Days sit close to "attendance", which B bars; starting level is on neither of B's lists |
+| The setting of a reading, read in the same strict way by this design | A total cannot tell a gain seen only in practice |
+
 ### 11.2 Algorithm-design calls
 
 Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e` and on call 16 at `89819e79`. Call 17 was added after the reviews at `47ba5679` (comments 8110733556 and 8110821638), and both voted on it at `ef87c256`. After the owner's answers of 2026-12-28, calls 1, 2, 10 and 16 were voted on again and calls 18 to 21 were added; both voted on those eight at `9f111b0a`. Call 22 came after that, and its votes are pending. The other votes did not change. The fixes they asked for with their votes are in this text.
