@@ -69,16 +69,54 @@ def plan(split: str, args, option=0, delay=8, part=None, name="") -> dict:
 
 def make(file: str, args, *which) -> None:
     """Runs one file, once."""
+    args.out.mkdir(parents=True, exist_ok=True)
+    unfinished = args.out / f"{file}.unfinished"
     if (args.out / file).exists():
         raise SystemExit(f"{file} exists: each run is made once.")
+    try:
+        unfinished.open("x").close()  # taken before the run, so two copies of one command cannot both make the file
+    except FileExistsError:
+        raise SystemExit(f"{unfinished.name} exists: see README.md, on an .unfinished file.") from None
+    try:
+        if (args.out / file).exists():  # made by another copy since the check above
+            raise SystemExit(f"{file} exists: each run is made once.")
+        meta, records = run_one(args, *which)
+    except BaseException:
+        unfinished.unlink()
+        raise
+    item8a._write(args.out, unfinished.name, meta, records)
+    unfinished.rename(args.out / file)  # last, so a run cut off never leaves a file that looks finished
+    print(f"{file}: {len(records)} cells, {meta['wall_seconds']} s")
+
+
+def run_one(args, *which) -> tuple:
     meta = {**plan(which[0], args, *which[1:]), "pins": args.pins, "processes": args.processes}
     started = time.perf_counter()
     records = run.run_tasks(jobs(which[0], meta["option"], meta["delay"], meta["part"], args.tiny, meta["change"]),
                             (meta["master_seed"], which[0]), CHUNK, args.processes)
     meta["wall_seconds"] = round(time.perf_counter() - started, 1)
-    item8a._write(args.out, f"{file}.unfinished", meta, records)
-    (args.out / f"{file}.unfinished").replace(args.out / file)  # so a run cut off never leaves a file that looks finished
-    print(f"{file}: {len(records)} cells, {meta['wall_seconds']} s")
+    return meta, records
+
+
+def once(args, name: str, content: dict) -> None:
+    """item8c.write, but never over a file that is there."""
+    with (args.out / name).open("x", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(content, indent=1) + "\n")
+
+
+def whole(tally: dict, size: int, base: str) -> bool:
+    """Whether one tally is a full cell. Only a cell that draws until enough were ``taught`` may stop at the cap; and the
+    counts must agree with each other."""
+    chunk = min(CHUNK, size)
+    capped, short = tally["capped"], size - tally["taught"]
+    full = tally[base] == size and not capped if base == "athletes" or not capped else (
+        capped <= short <= capped * chunk and capped * run.MOST_DRAWS * chunk <= tally["athletes"] <= run.MOST_DRAWS * size)
+    labels = [tally[name] for name in run.rules.NEEDED]
+    return full and tally["taught"] <= tally["athletes"] and tally["taught"] <= tally["lessons"] and all(
+        max(each["true"], each["false"]) <= each["athletes"] <= min(tally["taught"], each["true"] + each["false"])
+        and each["false"] <= each["given_false"] <= each["given"] and each["athletes"] <= each["given"] <= tally["lessons"]
+        and sum(each["weeks"].values()) == each["true"] for each in labels) and all(
+        weaker["athletes"] >= stronger["athletes"] for weaker, stronger in zip(labels, labels[1:]))
 
 
 def load(file: str, args, *which) -> list:
@@ -93,7 +131,7 @@ def load(file: str, args, *which) -> list:
         raise SystemExit(f"{file} is not the pre-registered run of this code.")
     expected = jobs(which[0], want["option"], want["delay"], want["part"], args.tiny, want["change"])
     if [(r["cell"], r["off"]) for r in doc["results"]] != [(job[0], list(job[3])) for job in expected] or any(
-            tally[base] != n and not (tally["capped"] and tally["taught"] < n) for record, (*_, n, base) in zip(doc["results"], expected) for tally in record["tally"].values()):
+            not whole(tally, n, base) for record, (*_, n, base) in zip(doc["results"], expected) for tally in record["tally"].values()):
         raise SystemExit(f"{file} does not hold its pre-registered cells, each once and in full.")
     return doc["results"]
 
@@ -164,7 +202,7 @@ def main(argv=None) -> None:
         if (args.out / "selection.json").exists():
             raise SystemExit("selection.json exists: the selection is made once.")
         selection = selected(args)
-        item8c.write(args, "selection.json", selection)
+        once(args, "selection.json", selection)
         return print("picks, option to delay:", selection["picks"])
     if not args.tiny:
         item8c.require_committed(f"{WHERE}/selection.json")
@@ -188,7 +226,7 @@ def main(argv=None) -> None:
         raise SystemExit(f"confirmation_option{args.option}.json exists: each option is judged once.")
     result = judged("holdout", args, args.option, int(pick))
     word = {"holds": "confirmed", "fails": "failed"}.get(result["as_built"]["result"], "cannot tell")
-    item8c.write(args, f"confirmation_option{args.option}.json", {"code": args.pins["code"], "delay": int(pick), "result": word, **result})
+    once(args, f"confirmation_option{args.option}.json", {"code": args.pins["code"], "delay": int(pick), "result": word, **result})
     return print(f"option {args.option} at {pick} sessions: {word}")
 
 

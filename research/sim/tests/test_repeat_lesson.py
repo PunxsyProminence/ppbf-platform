@@ -374,6 +374,16 @@ def test_an_option_holds_only_when_every_cell_and_label_does():
     assert run.judge([*records, _record("none", 0, taught=4_900, capped=1)])["as_built"]["capped"][0]["athletes"] == 10_000
 
 
+@pytest.mark.parametrize("rule", run.FAULT_RULES)
+@pytest.mark.parametrize("label", run.DECIDING)
+def test_each_label_decides_by_itself(label, rule):
+    def result(false):
+        record = _record("none", 0, taught=5_000)
+        record["tally"][rule][label]["false"] = false
+        return run.judge([record, _record("all", 0, 5_000)])[rule]["result"]
+    assert [result(false) for false in (224, 225, 250, 251)] == ["holds", "cannot tell", "cannot tell", "fails"]
+
+
 def test_the_bound_allows_what_the_exact_one_does_at_the_registered_size():
     def result(false):
         return run.judge([_record("none", false, taught=5_000), _record("all", 0, 5_000)])["as_built"]["result"]
@@ -463,6 +473,69 @@ def test_the_values_are_the_registered_ones():
         0.1, {"goes_fast": (12, 6), "goes_slow": (30, 10)}, {"coach_80": 0.8, "coach_60": 0.6}, (0.2, 0.8))
     assert {job[3] for job in repeat_lesson.jobs("sensitivity", 1, 8, None, False, "snapshot_kept")} == {("snapshot",)}
     assert {job[3] for job in repeat_lesson.jobs("sensitivity", 1, 8, None, False, "trend_10")} == {()}
+
+
+def test_each_split_has_its_registered_seed(tmp_path, monkeypatch):
+    assert repeat_lesson.SEEDS == {"benchmark": 2026122810, "exploration": 2026122811, "holdout": 2026122812,
+                                   "sensitivity": 2026122813, "tiny": 2026122814}
+    args = SimpleNamespace(tiny=False, processes=1, pins={"code": None}, out=tmp_path)
+    used = []
+    monkeypatch.setattr(run, "run_tasks", lambda jobs, seed_parts, *_: used.append(seed_parts) or [])  # no athlete is made
+    for split in ("switches", "exploration", "holdout", "sensitivity"):
+        name = {"sensitivity": "trend_10"}.get(split, "")
+        meta, _ = repeat_lesson.run_one(args, split, 0, 8, None if split in ("switches", "sensitivity") else 1, name)
+        assert meta["master_seed"] == used[-1][0]
+    assert used == [(2026122811, "switches"), (2026122811, "exploration"), (2026122812, "holdout"), (2026122813, "sensitivity")]
+
+
+def _tally(athletes, taught, capped=0):
+    return {**run.new_tally(), "athletes": athletes, "taught": taught, "lessons": taught, "capped": capped}
+
+
+def test_only_a_whole_cell_is_read():
+    whole = repeat_lesson.whole
+    assert whole(_tally(2_000, 900), 2_000, "athletes")
+    assert not whole(_tally(1_999, 900), 2_000, "athletes")
+    assert not whole(_tally(2_000, 900, capped=1), 2_000, "athletes")  # a cell where every athlete counts has no cap
+    assert not whole(_tally(1_500, 900, capped=1), 2_000, "athletes")
+    assert whole(_tally(9_000, 5_000), 5_000, "taught")
+    assert not whole(_tally(9_000, 4_999), 5_000, "taught")
+    assert whole(_tally(60_000, 4_950, capped=1), 5_000, "taught")
+    assert not whole(_tally(29_999, 4_950, capped=1), 5_000, "taught")  # one chunk at the cap alone drew 30,000
+    assert not whole(_tally(60_000, 4_800, capped=1), 5_000, "taught")  # one chunk cannot lack 200
+    assert not whole(_tally(60_000, 5_000, capped=1), 5_000, "taught")
+    assert not whole(_tally(4_000, 5_000), 5_000, "taught")
+    good = _tally(9_000, 5_000)
+    good["improved_after"] = {"athletes": 3, "true": 2, "false": 2, "given": 4, "given_false": 2, "weeks": {"6": 2}}
+    assert whole(good, 5_000, "taught")
+    for key, value in (("athletes", 5), ("athletes", 1), ("true", 4), ("false", 3), ("given", 2), ("given_false", 1), ("weeks", {"6": 1})):
+        bad = {**good, "improved_after": {**good["improved_after"], key: value}}
+        assert not whole(bad, 5_000, "taught"), key
+    assert not whole({**good, "improved_after": {**good["improved_after"], "false": 4, "given_false": 4}}, 5_000, "taught")
+    assert not whole({**good, "likely_worked": {**good["improved_after"], "athletes": 4, "true": 2}}, 5_000, "taught")
+
+
+def test_two_copies_of_a_command_cannot_make_one_file(tmp_path, monkeypatch):
+    args = SimpleNamespace(tiny=True, processes=1, pins={"code": None}, out=tmp_path)
+    meta = {"wall_seconds": 0}
+
+    def second(*_):
+        with pytest.raises(SystemExit, match="unfinished"):
+            repeat_lesson.make("a.json", args, "switches")
+        return meta, []
+    monkeypatch.setattr(repeat_lesson, "run_one", second)
+    repeat_lesson.make("a.json", args, "switches")
+    assert [each.name for each in tmp_path.iterdir()] == ["a.json"]
+
+    def stopped(*_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(repeat_lesson, "run_one", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        repeat_lesson.make("b.json", args, "switches")
+    assert [each.name for each in tmp_path.iterdir()] == ["a.json"]
+    repeat_lesson.once(args, "c.json", {})
+    with pytest.raises(FileExistsError):
+        repeat_lesson.once(args, "c.json", {"other": 1})
 
 
 def test_chunks_differ_and_options_share_their_athletes(monkeypatch):
@@ -578,6 +651,12 @@ def test_the_commands_from_end_to_end(tmp_path, monkeypatch):
     (tmp_path / "confirmation_option1.json").unlink()
     file = tmp_path / f"holdout_option1_delay{picks['1']}_part3.json"
     doc = json.loads(file.read_text(encoding="utf-8"))
+    real = next(each for each in doc["results"] if each["cell"]["works"] == "all")["tally"]["as_built"]
+    real.update(athletes=real["athletes"] + 1, capped=1)  # a cell of its own size only, never "capped"
+    file.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="in full"):
+        do("judge", "--option", "1")
+    real.update(athletes=real["athletes"] - 1, capped=0)
     doc["results"].pop()
     file.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="in full"):
