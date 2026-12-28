@@ -1025,7 +1025,8 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + '(ALGO-POSE-SLICE-2, SHADOW_POSE_LINK_DESIGN.md 5.3). Staff only: no athlete or parent sees a draft '
       + '(its section 9, Q6). It is read by behaviourObservations.ts recordDraftTap '
       + 'and openDraftEpisodes and by the evidence mark in knowledgeLadderWriter.ts; behaviourDrafts.ts '
-      + 'makeBehaviourDraft and withdrawBehaviourDraft write it, and retireBehaviourKey reads whether one is open. '
+      + 'makeBehaviourDraft, withdrawBehaviourDraft, tapBehaviourDraft, closeBehaviourDraft, listBehaviourDrafts and '
+      + 'readBehaviourDraft write or read it (the last four close one that must stop), and retireBehaviourKey reads whether one is open. '
       + 'The slices that add a reader or a writer name it here. The denylist entry '
       + 'pilot.behaviour_observations covers it by name, as a substring. The '
       + 'purge gives it the token of the person\'s reports and clears the video id and the clip and run file hashes.',
@@ -1036,7 +1037,8 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     note:
       'The pose model\'s reading of one chance in a draft: shown, not shown or cannot tell. Staff only, as the '
       + 'draft it belongs to, and never counted as a coach\'s report. No coach may be shown it while the draft is '
-      + 'open (design 5.5); the routes that will hold to that are not built. It names no athlete.',
+      + 'open, nor ever on one that stopped (design 5.4, 5.5): readBehaviourDraft, its one reader, asks for it only once the draft is closed. '
+      + 'It names no athlete.',
   },
   'session_run_athletes.athlete_id': {
     tier: 'organization',
