@@ -42,7 +42,7 @@ export const LOOK_FOR_EVERYBODY = {
   checkIn: 'old',
   familyHome: 'old',
   frontWindow: 'new',
-  signIn: 'old',
+  signIn: 'new',
   frontDesk: 'old',
   safetyDesk: 'old',
   schedule: 'old',
