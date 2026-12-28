@@ -74,7 +74,7 @@ function every(state: boolean | null): DrillFieldDrafts {
 
 function renderCoach(fieldDrafts: DrillFieldDrafts | undefined, overrides: Record<string, unknown> = {}) {
   const drill = { ...DRILL, ...overrides, field_drafts: fieldDrafts } as unknown as DrillWithDetail;
-  return render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" />);
+  return render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" review={{ open: true, onChange: () => {} }} />);
 }
 
 const marks = () => screen.queryAllByText(AI_DRAFT_MARK);
@@ -276,7 +276,7 @@ describe('"Looks right" beside a drafted field', () => {
     const looksRight = (target: string, label: string, describedBy?: string) => (
       <button type="button" aria-label={`Looks right: ${label}`} aria-describedby={describedBy} onClick={() => onPress(target)} disabled={disabled}>Looks right</button>
     );
-    render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" looksRight={looksRight} />);
+    render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" review={{ open: true, onChange: () => {} }} looksRight={looksRight} />);
     return onPress;
   }
 
@@ -332,7 +332,7 @@ describe('"Looks right" beside a drafted field', () => {
     renderWith({ ...every(true), stop_rules: false });
     expect(screen.queryByText(COVERS)).toBeNull();
     cleanup();
-    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(screen.queryByText(COVERS)).toBeNull();
   });
 
@@ -346,7 +346,7 @@ describe('"Looks right" beside a drafted field', () => {
   });
 
   test('a page that does not offer it (the live console) shows the marks and no press; nor does an athlete view', () => {
-    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(marks().length).toBeGreaterThan(0);
     expect(presses()).toHaveLength(0);
     cleanup();

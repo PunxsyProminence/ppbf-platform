@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-28-001 | 2026-12-28 | "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -828,6 +829,28 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-28-001 -- "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line
+
+**Provenance: PRIMARY.** Typed by Jason in his Claude chat session on the drill-text fix, 2026-12-28 (branch `claude/short-drill-card`). The message time in UTC was not visible to the session that recorded this.
+
+**Jason**, on seeing a preview of 30 drill cards (typos kept): *"that one looks right, that saftey check is on all cards im assuming based on what ive seen so far, can we put that in only one spot so it doesnt show up in so many different places? less noise on the card"*
+
+He was then shown a Short card in the preview and asked: "Should I build the Short card into the app as a draft PR, with one safety box per screen and one draft line per card?" He asked what that meant, was told "one spot" means once per screen, and answered: *"build it"*
+
+**Ruling:**
+
+1. The gym's stop rules and the re-warm line stand once per screen, always open, not on each card.
+2. A drill opens as a short card. The rest is folded under "More".
+3. For coaches and admins, one draft line on the short card stands for the mark on each field. This changes OD-2026-11-19-012 ruling 1 for the short card only. Athletes and parents still see no AI-draft line.
+
+**How it was built (the session's choices, open to his correction):** the mark beside each field, "Looks right" and the edit and adopt controls are behind "Full details and review". A drill's own stop rules, its contact level and a required coach authorization stay on the card, never folded (OD-2026-09-19-001).
+
+**Not ruled here:** the marks on workout step cards; the wording of any rule; whether the contact line counts as a contact drill's own stop rule.
+
+**Status:** recorded 2026-12-28 by PR. Built in the same PR.
 
 ---
 

@@ -15,6 +15,7 @@ import type { DrillLineageResponse } from '@/app/api/pilot/drills/lineage/route'
 import type { DrillChangeProposalListResponse } from '@/app/api/pilot/drills/proposals/route';
 import type { DrillChangeProposalListing, PilotDrillVersionRow } from '@/src/server/pilot/drillVersioning';
 import type { GroundingEvidence } from '@/src/server/pilot/drillGroundingEvidence';
+import { fullForm } from '@/src/testing/fullDrillForm';
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -372,11 +373,11 @@ function readsOf(fetchMock: FetchMock, url: string) {
   ).length;
 }
 
-/** Opens a REFERENCE card's detail (the first "View drill" of that name in document order). */
+/** Opens a REFERENCE card's detail in its full form (the first "View drill" of that name in document order). */
 async function openReference(name = 'Seeded jab return') {
   const [referenceCardButton] = await screen.findAllByRole('button', { name: `View drill: ${name}` });
   fireEvent.click(referenceCardButton);
-  return screen.findByRole('article', { name });
+  return fullForm(await screen.findByRole('article', { name }));
 }
 
 /** A reference card: the article holding that drill's "View drill" control. */
@@ -3116,7 +3117,9 @@ describe('arriving with a drill named in the address (lane AS-11)', () => {
     render(<CoachDrillLibraryPage />);
 
     const detail = await screen.findByRole('article', { name: 'Seeded jab return' });
-    expect(within(detail).getByRole('region', { name: 'Safety' })).toBeInTheDocument();
+    // The short card: the drill's own stop rules are on it, and nothing but the switch is offered.
+    expect(within(detail).getByRole('region', { name: 'Stop rules' })).toBeInTheDocument();
+    expect(within(detail).getAllByRole('button').map((button) => button.textContent)).toEqual(['Full details and review']);
     expect(readsOf(fetchMock, DETAIL_URL)).toBe(1);
   });
 

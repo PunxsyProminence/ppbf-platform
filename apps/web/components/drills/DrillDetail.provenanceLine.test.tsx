@@ -26,7 +26,7 @@ const base = {
 };
 
 function renderWith(fieldProvenance: string) {
-  return render(<DrillDetail view={fromCoachDrillDetail({ ...base, field_provenance: fieldProvenance } as unknown as DrillWithDetail)} audience="coach" />);
+  return render(<DrillDetail view={fromCoachDrillDetail({ ...base, field_provenance: fieldProvenance } as unknown as DrillWithDetail)} audience="coach" review={{ open: true, onChange: () => {} }} />);
 }
 
 it('a literature-grounded draft reads in plain words; the stored value stays in Source and version', () => {

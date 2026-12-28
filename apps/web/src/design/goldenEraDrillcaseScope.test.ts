@@ -397,9 +397,11 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
   });
 
   test('the shared drill detail adds reading controls only, never an action of its own', () => {
-    // Its only interactive elements are <details> expanders (Level 3). The
-    // Promote action is passed in by the page, where it is counted.
-    expect(DETAIL.match(/<button\b/g) ?? []).toHaveLength(0);
+    // Its only interactive elements are <details> expanders (Level 3) and the one
+    // short/full switch, which writes nothing. The Promote action is passed in by
+    // the page, where it is counted.
+    expect(DETAIL.match(/<button\b/g) ?? []).toHaveLength(1);
+    expect(DETAIL).toMatch(/<button[^\n]*onClick=\{change\}/);
     expect(DETAIL.match(/<input\b/g) ?? []).toHaveLength(0);
     expect(DETAIL.match(/<select\b/g) ?? []).toHaveLength(0);
     expect(DETAIL.match(/<Link\b/g) ?? []).toHaveLength(0);

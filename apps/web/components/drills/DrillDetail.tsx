@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 
 import {
   executionSteps,
@@ -14,6 +14,7 @@ import type { GroundingEvidence } from '@/src/server/pilot/drillGroundingEvidenc
 import type { DrillMarkedField } from '@/src/server/pilot/drillLibraryV3';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
 import { requiresFloorValidation } from '@/src/lib/drillFloorValidation';
+import { stripGroundingClaimTags } from '@/src/lib/groundingClaimTags';
 
 import type { DrillDetailView, DrillStopRuleView } from './drillDetailView';
 
@@ -21,13 +22,19 @@ import type { DrillDetailView, DrillStopRuleView } from './drillDetailView';
 // summary card a list renders; LEVEL 3 is the <details> expanders below, used
 // only where more depth is useful (each scale level, corrections, coach notes).
 //
-// SAFETY IS NEVER BEHIND AN EXPANDER. Contact level, the coach-authorization
-// requirement and the stop rules are the first section and always open, so
-// nobody has to go looking for when to stop.
+// SAFETY IS NEVER BEHIND AN EXPANDER. The gym's rules stand once, in one box
+// above the card (GymSafety); contact level, a required coach authorization and
+// the drill's OWN stop rules are at the top of the card, always open.
 //
-// Nothing here writes. There is no completion, logging or assignment control,
-// and the only interactive elements are the expanders and whatever `actions`
-// the caller passes in.
+// TWO FORMS (Jason, 2026-12-28: "can we put that in only one spot ... less noise
+// on the card"). Everyone opens the SHORT card: enough to run the drill, the rest
+// under "More", one draft line. A coach's "Full details and review" shows the
+// whole record: a mark beside each field, "Looks right", the page's review
+// controls, provenance and cited evidence.
+//
+// Nothing here writes. There is no completion, logging or assignment control;
+// the controls are the expanders, the short/full switch, and what the caller
+// passes in.
 
 const SECTION = 'space-y-[var(--s2)]';
 // On a gym-floor (kiosk) page -- /coach/drills (OD-2026-11-17-009 ruling 4) and
@@ -81,13 +88,23 @@ export const DRILL_WORDS = {
   watchFor: 'Watch for:',
   chosen: ' · chosen for this block',
   start: ' · where to start',
+  gymSafety: 'Gym safety',
+  more: 'More: good, avoid, fixes, when to move on',
+  full: 'Full details and review',
+  short: 'Back to the short card',
+  draft: 'AI draft. Coach review is not finished.',
+  levelsDraft: 'Some levels are drafts, not floor-validated.',
 } as const;
 
 export interface DrillDetailProps {
   view: DrillDetailView;
   audience: 'athlete' | 'coach';
-  /** Rendered in the header: e.g. the coach's lifecycle state and Promote action. */
+  /** Rendered in the header of both forms: what a reader must know now (e.g. the gym has retired this drill). */
   actions?: ReactNode;
+  /** Rendered in the full form's header only: the page's Edit, Promote and floor-tested controls. */
+  reviewActions?: ReactNode;
+  /** The page's own hold on which form shows, so a re-read after an action does not close the review. */
+  review?: { open: boolean; onChange: (open: boolean) => void };
   /** "Looks right" (OW25-55; lane ED-UI PR4): the page's press for a drafted field, placed here; `describedBy` names the line saying what it covers. */
   looksRight?: (target: string, label: string, describedBy?: string) => ReactNode;
   /**
@@ -104,12 +121,144 @@ export interface DrillDetailProps {
   chosenScale?: string | null;
 }
 
-export default function DrillDetail({ view, audience, actions, looksRight, focusOnMount = false, chosenScale = null }: DrillDetailProps) {
+export default function DrillDetail(props: DrillDetailProps) {
+  const { view, audience, focusOnMount = false, review } = props;
+  const [ownOpen, setOwnOpen] = useState(false);
+  // An athlete has no full form: the marks, provenance and review controls are staff's.
+  const full = audience === 'coach' && (review?.open ?? ownOpen);
+  const safetyRef = useRef<HTMLElement | null>(null);
   const headingId = `drill-detail-${view.id}`;
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const showHeading = () => {
+    document.getElementById(headingId)?.focus();
+    // The box stands above the heading focus lands on: bring it into view too.
+    safetyRef.current?.scrollIntoView?.({ block: 'nearest' });
+  };
   useEffect(() => {
-    if (focusOnMount) headingRef.current?.focus();
+    if (focusOnMount) showHeading();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the drill, not the function, is what changed
   }, [focusOnMount, view.id]);
+  // The switch is drawn in another place in each form, so focus goes to the heading they share.
+  const switched = useRef(false);
+  useEffect(() => {
+    if (switched.current) showHeading();
+    switched.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+  }, [full]);
+  const change = () => {
+    switched.current = true;
+    if (review) review.onChange(!full);
+    else setOwnOpen(!full);
+  };
+  const toggle = audience === 'coach' && (
+    <button type="button" className="btn btn--ghost" aria-label={`${full ? DRILL_WORDS.short : DRILL_WORDS.full}: ${view.name}`} onClick={change}>
+      {full ? DRILL_WORDS.short : DRILL_WORDS.full}
+    </button>
+  );
+  return (
+    <div className="space-y-[var(--s4)]">
+      {/* The full form lists every rule with its mark in its own Safety section, so the box would say them twice. */}
+      {!full && <GymSafety view={view} boxRef={safetyRef} />}
+      {full ? <FullDrill {...props} toggle={toggle} /> : <ShortDrill {...props} toggle={toggle} />}
+    </div>
+  );
+}
+
+const isReadiness = (rule: DrillStopRuleView) => rule.kind === 'warmup_decay';
+
+/** The gym's rules for this drill, and what to do before contact: once, above the card, never folded. */
+function GymSafety({ view, boxRef }: { view: DrillDetailView; boxRef: RefObject<HTMLElement | null> }) {
+  const everyDrill = view.stopRules.filter((rule) => rule.origin === 'universal' && !isReadiness(rule));
+  const readiness = view.stopRules.filter(isReadiness);
+  if (view.stopRules.length > 0 && everyDrill.length === 0 && readiness.length === 0) return null;
+  return (
+    <section ref={boxRef} id={`gym-safety-${view.id}`} aria-label={DRILL_WORDS.gymSafety} className={`mat-leather--raised scroll-mt-[12rem] ${SECTION} rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]`}>
+      <h3 className="t-label">{DRILL_WORDS.gymSafety}</h3>
+      {view.stopRules.length === 0 && <p className={BODY}>{DRILL_WORDS.noStopRules}</p>}
+      {everyDrill.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={everyDrill} />}
+      {readiness.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} />}
+    </section>
+  );
+}
+
+/** The one line that stands for every draft mark on the short card. Staff only (OD-2026-11-19-012). */
+function draftLine(view: DrillDetailView): string | null {
+  const drafts = view.coach?.fieldDrafts;
+  if (!drafts) return null;
+  const states = [...Object.values(drafts.fields), ...Object.values(drafts.scaleLevels)];
+  if (drafts.labelled === true && states.includes(true)) return DRILL_WORDS.draft;
+  if (view.scaleLevels.some((level) => level.authoringState && level.authoringState !== 'authored')) return DRILL_WORDS.levelsDraft;
+  return drafts.labelled !== true || states.includes(null) ? `(${DRAFT_NOT_CHECKED})` : null;
+}
+
+/** Enough to run the drill, in the order a coach needs it; the rest one fold down. */
+function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: DrillDetailProps & { toggle: ReactNode }) {
+  const headingId = `drill-detail-${view.id}`;
+  const lines = (text: string) => listItemsOrNotWritten(stripGroundingClaimTags(text));
+  const ownStops = view.stopRules.filter((rule) => rule.origin === 'drill' && !isReadiness(rule));
+  const { setup, equipment } = setupAndEquipment(view.setup, view.equipment, view.id, view.coach?.lineageId);
+  const steps = executionSteps(view.execution);
+  const openLevel = view.scaleLevels.some((level) => level.level === chosenScale) ? chosenScale : null;
+  const draft = audience === 'coach' ? draftLine(view) : null;
+  const outOfDate = view.coach && (view.coach.supersededAt || !view.coach.active);
+  return (
+    <article aria-labelledby={headingId} className="mat-leather--raised space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
+      <header className="space-y-[var(--s2)]">
+        <h2 id={headingId} tabIndex={-1} aria-describedby={`gym-safety-${view.id}`} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
+        <p className="flex flex-wrap gap-[var(--s2)]">
+          <span className="plaque"><span className={KIOSK_TEXT}>{humanizeContactLevel(view.contactLevel)}</span></span>
+          {view.coach && <span className="plaque"><span className={KIOSK_TEXT}>{view.coach.difficulty}</span></span>}
+        </p>
+        {view.requiresCoachAuthorization && (
+          <p className={`${BODY} font-semibold`}>Coach authorization required. Only run this drill with a coach who has approved it.</p>
+        )}
+        {outOfDate && view.coach && <p className={BODY}>{referenceStatus(view.coach)}</p>}
+        {actions && <div className="flex flex-wrap items-center gap-[var(--s3)]">{actions}</div>}
+        {view.purpose && <p className={BODY}>{view.purpose}</p>}
+      </header>
+      {ownStops.length > 0 && (
+        <section aria-label={DRILL_WORDS.stopRules}><StopRuleList heading={DRILL_WORDS.stopRules} rules={ownStops} /></section>
+      )}
+      {setup && <DrillTextSection heading={DRILL_WORDS.setup} text={setup} />}
+      {equipment && <DrillTextSection heading={DRILL_WORDS.equipment} text={equipment} />}
+      {steps.length > 0 && <DrillHowItRuns id={view.id} steps={steps} />}
+      {view.scaleLevels.length > 0 && (
+        <section className={SECTION}>
+          <h3 className="t-label">{DRILL_WORDS.scaling}</h3>
+          <div className="space-y-[var(--s2)]">
+            {view.scaleLevels.map((level) => (
+              <DrillScaleLevel
+                key={`${view.id}-scale-${level.level}`}
+                level={{ ...level, authoringState: '' }}
+                open={openLevel ? level.level === openLevel : level.isStartingPoint}
+                chosen={level.level === openLevel}
+                drillContactLevel={view.contactLevel}
+                audience={audience}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+      {view.cues.length > 0 && <DrillCues id={view.id} cues={view.cues} />}
+      <details className={EXPANDER}>
+        <summary className={EXPANDER_SUMMARY}>{DRILL_WORDS.more}</summary>
+        <div className="mt-[var(--s2)] space-y-[var(--s4)]">
+          <DrillListSection id={`${view.id}-good`} heading={DRILL_WORDS.good} items={lines(view.good)} />
+          <DrillListSection id={`${view.id}-bad`} heading={DRILL_WORDS.bad} items={lines(view.bad)} />
+          <DrillListSection id={`${view.id}-error`} heading={DRILL_WORDS.commonErrors} items={lines(view.commonErrors)} />
+          <DrillListSection id={`${view.id}-correction`} heading={DRILL_WORDS.corrections} items={lines(view.corrections)} />
+          <DrillListSection id={`${view.id}-correction-path`} heading={DRILL_WORDS.ifItBreaks} items={lines(view.correctionPath)} />
+          <DrillListSection id={`${view.id}-exit`} heading={DRILL_WORDS.exit} items={lines(view.exitCondition)} />
+        </div>
+      </details>
+      {draft && <p className={BODY}>{draft}</p>}
+      {toggle}
+    </article>
+  );
+}
+
+/** Everything the drill holds, field by field, for a coach reviewing, editing or adopting it. */
+function FullDrill({ view, audience, actions, reviewActions, looksRight, chosenScale = null, toggle }: DrillDetailProps & { toggle: ReactNode }) {
+  const headingId = `drill-detail-${view.id}`;
 
   // A chosen level the drill has no row for opens nothing of its own: the starting level opens as usual.
   const openLevel = chosenScale !== null && view.scaleLevels.some((level) => level.level === chosenScale) ? chosenScale : null;
@@ -169,7 +318,7 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
       <header className="space-y-[var(--s2)]">
         <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
           <div className="flex flex-wrap items-baseline gap-[var(--s2)]">
-            <h2 id={headingId} ref={headingRef} tabIndex={-1} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
+            <h2 id={headingId} tabIndex={-1} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
             {headerField('name')}
           </div>
           {view.coach && (
@@ -189,7 +338,7 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
         {/* Where the content came from, and whether it is current, sits beside
             the action it informs -- not behind an expander below it. */}
         {coachStatus && <p className={BODY}>{coachStatus}</p>}
-        {actions && <div className="flex flex-wrap items-center gap-[var(--s3)]">{actions}</div>}
+        <div className="flex flex-wrap items-center gap-[var(--s3)]">{actions}{reviewActions}{toggle}</div>
       </header>
       {/* Under the header (Q4 = A), on the card's own ground. */}
       {drafts && !labelled && <p className={BODY}>({DRAFT_NOT_CHECKED})</p>}

@@ -81,8 +81,8 @@ function prefixedPattern(kind: PrefixedKind): RegExp {
  */
 export const REGISTRY_CLAIM_ID_PATTERN = /^[A-Z][A-Z0-9]-\d{3}$/;
 
-/** The same shape written inline in drill prose: "... [A2-070]". */
-export const INLINE_CLAIM_TAG_PATTERN = /\[([A-Z][A-Z0-9]-\d{3})\]/g;
+/** The same shape written inline in drill prose; kept where the browser can read it too (this file needs node:crypto). */
+export { INLINE_CLAIM_TAG_PATTERN } from '../../../lib/groundingClaimTags';
 
 /**
  * Operational skill code, e.g. SK-STANCE-01. The family ids SKILL-01..12 are a

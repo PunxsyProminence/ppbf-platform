@@ -701,6 +701,9 @@ function CoachDrillLibrary() {
   // so it happens where the coach can see what they are adopting.
   const [openReferenceId, setOpenReferenceId] = useState('');
   const [openReference, setOpenReference] = useState<DrillDetailView | null>(null);
+  // The open drill's form. The page holds it, so a re-read after Adopt, Edit or "Looks right" stays in review,
+  // and a coach working through several drills reviews each without pressing again.
+  const [reviewing, setReviewing] = useState(false);
   // The raw detail as well as the view: adoption readiness is judged on the
   // server's own fields, by the same function the promote route enforces.
   const [openReferenceDetail, setOpenReferenceDetail] = useState<DrillWithDetail | null>(null);
@@ -1565,6 +1568,7 @@ function CoachDrillLibrary() {
                   view={openReference}
                   audience="coach"
                   focusOnMount
+                  review={{ open: reviewing, onChange: setReviewing }}
                   looksRight={canEdit && openReferenceDetail && openReferenceDetail.superseded_at === null
                     ? (target, label, describedBy) => (
                       // "Looks right" (OW25-55; Q7 = A), named for its field; the page owns the action, the detail places it.
@@ -1574,7 +1578,7 @@ function CoachDrillLibrary() {
                       </button>
                     )
                     : undefined}
-                  actions={(
+                  reviewActions={(
                     <>
                       {/* Only the current version: the route refuses any other
                           (DRILL_VERSION_STALE), and an older one already says it

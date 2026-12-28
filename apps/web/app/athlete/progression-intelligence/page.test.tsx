@@ -1343,8 +1343,12 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
     // Keyed by the assignment: the client never had a drill id to key it by.
     expect(article.getAttribute('aria-labelledby')).toBe(`drill-detail-assignment-${ASSIGNMENT_ID}`);
 
-    // Safety, always open, with each kind of stop rule under its own heading.
-    const safety = within(article).getByRole('region', { name: 'Safety' });
+    // Safety, always open: the gym's rules once above the card, the drill's own on it.
+    const safety = article.parentElement as HTMLElement;
+    const gymSafety = within(openedView).getAllByRole('region', { name: 'Gym safety' });
+    expect(gymSafety).toHaveLength(1);
+    expect(gymSafety[0].closest('details')).toBeNull();
+    expect(article.contains(gymSafety[0])).toBe(false);
     expect(within(safety).getByText(/Light technical contact/)).toBeTruthy();
     expect(within(safety).getByText(/Only run this drill with a coach who has approved it/)).toBeTruthy();
     const stopGroup = (heading: string) =>

@@ -3794,8 +3794,9 @@ describe('a Floor card starts closed and opens in place, level by level (RH-1)',
     expect(within(card).queryByText('Library purpose.')).toBeNull();
     expect(within(card).getByText('Library cue')).toBeTruthy();
     expect(within(card).getByText('Hand home before the next beat')).toBeTruthy();
-    // The re-warm line stays in level 2 of its own drill.
-    expect(within(card).getByText(REWARM)).toBeTruthy();
+    // The re-warm line is said once, above the cards, and not again on one.
+    expect(within(card).queryByText(REWARM)).toBeNull();
+    expect(screen.getAllByText(REWARM)).toHaveLength(1);
     // Level 3 is not drawn until it is asked for.
     expect(within(card).queryByText('Pawing the jab')).toBeNull();
 
@@ -4704,7 +4705,8 @@ describe('tabs with nothing behind them are not offered', () => {
 
       expect(fetchCalls.some((call) => call.url.includes('/api/pilot/drill-library?drill_id=drl-ref-1'))).toBe(true);
 
-      const safety = within(detail).getByRole('region', { name: 'Safety' });
+      const safety = detail.parentElement as HTMLElement;
+      expect(within(safety).getAllByRole('region', { name: 'Gym safety' })).toHaveLength(1);
       expect(within(safety).getByText(/Light technical contact/)).toBeTruthy();
       const stopGroup = (heading: string) =>
         [...(within(safety).getByText(heading).nextElementSibling?.querySelectorAll('li') ?? [])].map((li) => li.textContent);
@@ -4802,7 +4804,7 @@ describe('tabs with nothing behind them are not offered', () => {
       await renderWorkspace();
       openTab('Drills');
       fireEvent.click(await screen.findByRole('button', { name: 'Open drill: Catch and Return' }));
-      const safety = within(await screen.findByRole('article', { name: 'Catch and Return' })).getByRole('region', { name: 'Safety' });
+      const safety = (await screen.findByRole('article', { name: 'Catch and Return' })).parentElement as HTMLElement;
 
       expect(within(safety).getByText('Stop rules')).toBeTruthy();
       expect(within(safety).getByText('Stop when chasing replaces positioning.')).toBeTruthy();

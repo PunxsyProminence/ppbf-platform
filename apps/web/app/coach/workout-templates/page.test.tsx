@@ -3064,10 +3064,11 @@ describe('RH-1 PR b: the steps open level by level', () => {
       + 'Issuing gives the newest version when the gym runs it or can adopt it, and the workout is not issued, with this step named, when the gym retired it. '
       + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
       + 'and the workout is not issued, with this step named, when there is none.');
-    // The coach's draft marks ride along in level 2: the drill's own readiness line has one, the gym's none (as DrillDetail).
+    // The coach's draft marks ride along in level 2: the readiness lines do not: they are said once, above the
+    // steps or on the closed card (WorkoutTopRules, ClosedSafety).
     expect(within(jab).getAllByText(AI_DRAFT_MARK).length).toBeGreaterThan(1);
-    expect(within(jab).getByText('Stop the set when the jab stops sharpening.').closest('li')).toHaveTextContent(AI_DRAFT_MARK);
-    expect(within(jab).getByText('Gym re-warm before sparring.').closest('li')).not.toHaveTextContent(AI_DRAFT_MARK);
+    expect(within(jab).queryByText('Before contact or maximal effort')).toBeNull();
+    expect(within(jab).queryByText('Gym re-warm before sparring.')).toBeNull();
 
     fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
     fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));

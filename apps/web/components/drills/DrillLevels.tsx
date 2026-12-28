@@ -232,8 +232,8 @@ export interface RowFacts {
 
 /**
  * Levels 2 and 3 of a drill. Level 2: what it is for, set-up, how it runs, how
- * much, cues, what good looks like, "If it breaks", "Move on when", the readiness
- * lines of this drill, the chosen (or starting) scale level, and the log action.
+ * much, cues, what good looks like, "If it breaks", "Move on when",
+ * the chosen (or starting) scale level, and the log action.
  * Level 3: common errors, corrections, what to avoid, every other scale level.
  */
 export function drillLevels(
@@ -302,7 +302,8 @@ export function drillLevels(
       {written(view?.good) && <DrillListSection id={`${view?.id}-good`} heading={DRILL_WORDS.good} items={written(view?.good) ?? []} mark={mark('what_good_looks_like')} />}
       {written(view?.correctionPath) && <DrillListSection id={`${view?.id}-path`} heading={DRILL_WORDS.ifItBreaks} items={written(view?.correctionPath) ?? []} mark={mark('correction_path')} />}
       {written(view?.exitCondition) && <DrillListSection id={`${view?.id}-exit`} heading={DRILL_WORDS.exit} items={written(view?.exitCondition) ?? []} mark={mark('exit_condition')} />}
-      {readiness.length > 0 && (
+      {/* Said once at the top of the list (WorkoutTopRules); here only when that could not be read. */}
+      {!closedLinesRead && readiness.length > 0 && (
         // As DrillDetail: the drill's own lines carry the mark, the gym's stored-once lines none.
         <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} itemMark={(rule) => (rule.origin === 'drill' ? mark('stop_rules') : null)} />
       )}
