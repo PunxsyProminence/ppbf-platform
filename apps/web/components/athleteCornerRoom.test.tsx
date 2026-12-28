@@ -84,8 +84,14 @@ describe.each(STATES)('the corner, both looks: %s', (_state, over) => {
       expect(now.controls[i].getAttribute('href')).toBe(one.getAttribute('href'));
       expect((now.controls[i] as HTMLButtonElement).disabled).toBe((one as HTMLButtonElement).disabled);
     });
-    [...old.controls, ...now.controls].filter((one) => one.tagName === 'BUTTON').forEach((one) => fireEvent.click(one));
-    for (const handler of HANDLERS) expect((is[handler] as jest.Mock).mock.calls.length).toBe((was[handler] as jest.Mock).mock.calls.length);
+    // After each press, not at the end: two doors swapped would add up the same.
+    const pressed = (from: AthleteCornerProps) => HANDLERS.map((handler) => (from[handler] as jest.Mock).mock.calls.length);
+    old.controls.forEach((one, i) => {
+      if (one.tagName !== 'BUTTON') return;
+      fireEvent.click(one);
+      fireEvent.click(now.controls[i]);
+      expect(pressed(is)).toEqual(pressed(was));
+    });
   });
 });
 
@@ -187,6 +193,39 @@ describe('the page chooses', () => {
       'athlete/check-in': { today: { check_in_id: 'k1', checked_in_on: '2027-01-04', energy: 3, soreness: null, focus: null, sleep_hours: null, hydration: null, motivation: null, mental_clarity: null, stress: null, nutrition_compliance: null, mood: null, note: '' }, recent: [] },
     });
     expect(steps()).toEqual(['done', 'done', 'open', 'open']);
+  });
+
+  it.each([
+    ['no class today', { ...ANSWERS.scheduler, classes: [], registrations: [] }],
+    ['a cancelled class', { ...ANSWERS.scheduler, classes: [{ ...CLASS, status: 'cancelled' }] }],
+    ['marked excused', { ...ANSWERS.scheduler, attendance: [{ class_id: 'c1', athlete_id: 'ath_test', status: 'excused' }] }],
+  ])('%s: "Here" is plain, not "Not yet"', async (_what, scheduler) => {
+    await open('try', { scheduler });
+    expect(steps()[0]).toBe('none');
+    expect(screen.getByRole('list', { name: 'Arrival steps' }).firstElementChild).not.toHaveTextContent(/yet|known|yes/i);
+  });
+
+  const SESSION = { session_id: 's1', athlete_id: 'ath_test', date: '2027-01-04', created_at: '2027-01-04T21:00:00Z', updated_at: '2027-01-04T21:00:00Z', completed_flag: false, notes: '' };
+  it.each([
+    ['open', {}, ['done', 'open']],
+    ['ended', { completed_flag: true, checked_out_at: '2027-01-04T22:00:00Z' }, ['done', 'done']],
+  ])('training %s today', async (_what, over, marks) => {
+    await open('try', { 'sessions/list': { items: [{ ...SESSION, ...over }] } });
+    expect(steps().slice(2)).toEqual(marks);
+  });
+
+  it('a change of tab asks what it asks in the old look', async () => {
+    const asked: string[][] = [];
+    // The first page of a run also fills caches that outlive it, so it is drawn once and not counted.
+    for (const look of ['old', 'old', 'try'] as const) {
+      await open(look);
+      calls = [];
+      for (const name of ['Dashboard', 'How I feel today', 'Dashboard']) {
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name })); await jest.advanceTimersByTimeAsync(50); });
+      }
+      asked.push([...calls].sort());
+    }
+    expect(asked[2]).toEqual(asked[1]);
   });
 
   it('a hold stands straight after Report pain, once, and Report pain still lands on the picker', async () => {

@@ -22,8 +22,8 @@ import s from './AthleteCornerRoom.module.css';
  * after-sparring check) stands on the house look's own paper, so only the room's own pieces say data-own.
  */
 
-/** 'unknown' is a read that has not answered or failed. It is never drawn as "not yet". */
-export type StepMark = 'done' | 'open' | 'unknown';
+/** 'unknown' is a read that has not answered or failed, 'none' a step with nothing to mark (no class today, or the coach has already said absent or excused). Neither is drawn as "not yet". */
+export type StepMark = 'done' | 'open' | 'unknown' | 'none';
 export interface CornerSteps {
   readonly here: StepMark;
   readonly feel: StepMark;
@@ -46,7 +46,7 @@ export interface AthleteCornerRoomProps extends AthleteCornerProps {
 }
 
 const STEPS = [['here', 'Here'], ['feel', 'Feel'], ['train', 'Train'], ['done', 'Done']] as const;
-const MARK_WORDS: Record<StepMark, string> = { done: 'Yes', open: 'Not yet', unknown: 'Not known' };
+const MARK_WORDS: Record<StepMark, string> = { done: 'Yes', open: 'Not yet', unknown: 'Not known', none: '' };
 
 function countLine(read: CornerCountRead, none: string, some: (count: number) => string): string {
   if (read.status === 'unavailable') return 'Not available right now.';
@@ -99,7 +99,7 @@ export default function AthleteCornerRoom(props: AthleteCornerRoomProps) {
           {STEPS.map(([key, label]) => (
             <li key={key} data-mark={steps[key]}>
               <i aria-hidden="true">{steps[key] === 'done' ? '✓' : steps[key] === 'unknown' ? '?' : ''}</i>
-              {label}<small>{MARK_WORDS[steps[key]]}</small>
+              {label}{MARK_WORDS[steps[key]] ? <small>{MARK_WORDS[steps[key]]}</small> : null}
             </li>
           ))}
         </ol>

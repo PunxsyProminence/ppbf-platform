@@ -4314,17 +4314,19 @@ export default function AthleteWorkspace() {
     feel: todayCheckIn !== null && todayCheckIn.checked_in_on === stripDay,
     training: athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && (Boolean(checkInTime) || checkedOutToday),
   };
-  /* THE NEW LOOK'S FOUR STEPS (issue #3131). The marks above, and "Done" for training ended today with none open. A read
-     that is still loading, failed or is from an earlier gym day is 'unknown', so it never reads as "not yet". */
+  /* THE NEW LOOK'S FOUR STEPS (issue #3131). The marks above, and "Done" for training ended today, by the athlete or by the
+     app. A read still loading or failed is 'unknown', so it never reads as "not yet"; so are a class read and a check-in from
+     an earlier gym day. "Not yet" for I'm here needs a class today that nobody has marked. */
   const mark = (known: boolean, done: boolean): StepMark => (!known ? 'unknown' : done ? 'done' : 'open');
   const hereKnown = hereRead.state === 'read' && scheduleRead.state === 'read' && gymDayIso(scheduleRead.readAt) === stripDay;
+  const hereOpen = hereRead.state === 'read' && hereRead.classes.some((klass) => klass.status !== 'cancelled' && !hereRead.marks.has(klass.class_id));
   const feelKnown = !checkInLoading && checkInLoadError === null && (todayCheckIn === null || todayCheckIn.checked_in_on === stripDay);
   const trainingKnown = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded';
   const cornerSteps: CornerSteps = {
-    here: mark(hereKnown, arrivalDone.here),
+    here: hereKnown && !arrivalDone.here && !hereOpen ? 'none' : mark(hereKnown, arrivalDone.here),
     feel: mark(feelKnown, arrivalDone.feel),
     train: mark(trainingKnown, arrivalDone.training),
-    done: mark(trainingKnown, !checkInTime && checkedOutToday),
+    done: mark(trainingKnown, heldClosedByApp || (!checkInTime && checkedOutToday)),
   };
   /* CHECK IN -- the athlete's own arrival record.
 
