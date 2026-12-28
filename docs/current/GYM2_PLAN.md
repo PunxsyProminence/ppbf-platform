@@ -11,7 +11,8 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | PR | What | State |
 |---|---|---|
 | 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
-| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | This PR. 208 of 383 proven, 175 open (below) |
+| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 208 of 383 proven, 175 open (below) |
+| 1c-1 | A gym removes a guardian only from itself (`loginLeavesGym.ts`) | This PR. OD-2026-12-28-002 |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
 | 1d | Each gym's own name on its own screens | Next |
 
@@ -28,7 +29,7 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
 | **Total** | **49** | **175** |
 
-`writeActions` holds 118 more: a thing a route can be asked to do that was not seen to work in both gyms, 53 of them on proven routes. Some are only a status the code compares.
+`writeActions` holds 117 more: a thing a route can be asked to do that was not seen to work in both gyms, 52 of them on proven routes. Some are only a status the code compares.
 
 Not proven is not leaking: every route was asked from gym A, and no answer showed gym B's text and no request changed a gym B row. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
 
@@ -74,8 +75,7 @@ What is there: `pilot.organization_memberships` holds one role per person per gy
 
 What is missing:
 
-- **OWNER DECISION: deleting a guardian who is in both gyms.** No guardian can be in two gyms today: the route that adds a membership refuses the parent role. Once one can, one gym's admin deleting that guardian marks the shared login deleted, so they lose the other gym too (`dataDeletion.ts`; the sweep holds it as a known gap, by its full text). Recommended: the gym that deletes removes its own membership and links, and the login goes only when no gym holds it.
-- The same question when a guardian's login is moved to a new email (`guardianLoginMove.ts`): the old login is switched off once it backs no guardian record in any gym, even if that person coaches in the other gym.
+- **Before a guardian can join a second gym: the purge must learn one gym's side.** A gym that deletes a guardian whose login another gym still uses puts its guardian record, membership and profile on a closed login of its own, and that is what is marked deleted and purged a year later (`guardianLeavesOneGym.pg.test.ts`). What the person WROTE OR READ in that gym still names the login that lives on: messages, replies, goals, read marks and SHADOW chats. After an ordinary deletion the purge clears those too. More than 30 tables refuse a change of author, so this needs its own design. The purge already works one gym at a time for an athlete's login (`deidentifyLoginShadowRows`), which is the pattern to extend.
 - A switch. Every sign-in mints the session in the account's home gym, and no route changes it.
 - A safe way to add a second membership. `/api/pilot/platform/organizations/memberships` moves the login's home gym instead, `/api/pilot/platform/staff` refuses a login that exists in another gym, and an athlete's login is refused a second gym.
 - Code that treats the home gym as the only one. By a text count, 43 statements in 28 files match on `accounts.organization_id`. Seen in the sweep: a coach whose home is gym A is not an active coach in gym B for `admin/coach-coverage`. Each needs reading before the switch ships.

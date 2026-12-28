@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
       to_account_id: moved.toAccountId,
       login_created: moved.loginCreated,
       athlete_ids: moved.athleteIds,
-      old_login_switched_off: moved.oldLoginSwitchedOff,
+      old_login_left_gym: moved.oldLoginLeftGym,
     });
   } catch (error) {
     // A login of another gym and the platform owner's get one answer (F-13).

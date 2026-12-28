@@ -193,17 +193,21 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
 const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status)$/;
 
 /**
- * The two places one login shared by two gyms reaches across, in full: anything
- * more is a new finding. The suite fails if one stops happening, so its entry
- * leaves with the change. No guardian can be in two gyms until step 1c ships.
- * See GYM2_PLAN.md, 1c.
+ * The two actions that let go of a login another gym still uses, in full:
+ * anything more is a new finding. As ruled (OD-2026-12-28-002), the login goes on
+ * in the other gym, so its home moves there, and what this gym closes is its own
+ * side of it. Nothing of the other gym's changes
+ * (guardianLeavesOneGym.pg.test.ts). The suite fails if one stops happening.
  */
+const LOGIN_HOME_MOVES = "UPDATE accounts, gym A's accounts.organization_id now names a gym B row";
 const KNOWN_ACROSS = [
-  // A GAP, waiting on an owner decision: deleting a guardian who is in both gyms ends the login in both.
-  'DELETE /api/pilot/admin/data-deletion as organization_admin: UPDATE session_tokens',
-  // As ruled: the old login stays on while it backs a guardian record in any gym (guardianLoginMove.ts), so the answer depends on gym B's.
-  'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows: '
-    + 'INSERT audit_events, INSERT shadow_events, UPDATE accounts, UPDATE organization_memberships, UPDATE parents, UPDATE session_tokens, answer',
+  `DELETE /api/pilot/admin/data-deletion as organization_admin: ${LOGIN_HOME_MOVES}`,
+  'DELETE /api/pilot/admin/data-deletion as organization_admin: differs without gym B\'s rows: DELETE organization_memberships, INSERT accounts, '
+    + 'INSERT audit_events, INSERT organization_memberships, UPDATE account_profiles, UPDATE accounts, UPDATE athletes, UPDATE organization_memberships, UPDATE parents, '
+    + 'UPDATE session_tokens, UPDATE shadow_chat_sessions',
+  `POST /api/pilot/admin/guardian-login as organization_admin: ${LOGIN_HOME_MOVES}`,
+  'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships, '
+    + 'UPDATE parents, UPDATE session_tokens',
 ];
 const known = (leak: string) => KNOWN_ACROSS.includes(leak);
 

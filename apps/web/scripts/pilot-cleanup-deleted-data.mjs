@@ -2147,6 +2147,11 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
           `select full_name as name from pilot.parents where account_id = $1
            union all
            select login_email from pilot.accounts where account_id = $1 and login_email is not null
+           union all
+           -- The record's own, for a login that holds none: one gym's side of a
+           -- login another gym still uses (loginLeavesGym.ts).
+           select p.email from pilot.parents p join pilot.accounts a on a.account_id = p.account_id
+            where p.account_id = $1 and a.login_email is null and p.email is not null
            ${tables.profiles ? `union all
            select display_nickname from pilot.account_profiles
             where account_id = $1 and display_nickname is not null` : ''}`,

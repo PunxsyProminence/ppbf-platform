@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-28-002 | 2026-12-28 | A gym removes a guardian only from itself; the login goes away once no gym uses it | PRIMARY |  | yes |
 | OD-2026-12-28-001 | 2026-12-28 | The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
@@ -833,6 +834,27 @@ and should not try to.
 
 ---
 
+## OD-2026-12-28-002 -- A gym removes a guardian only from itself; the login goes away once no gym uses it
+
+**Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3142, read directly in that session.
+
+Asked: "if a parent has kids in both gyms and one gym deletes them, should they keep their login for the other gym? Right now they'd lose both. I recommend that a gym can only remove the parent from itself, and the login goes away once no gym uses it."
+
+Jason, whole message: *"go with your recomendation"*
+
+**Rulings:**
+
+1. A gym that deletes a guardian removes them from that gym only. Another gym that uses the same login keeps it, and nothing of that gym's changes.
+2. The login itself is deleted when no gym uses it.
+
+**Applied as:** what a deletion does inside the gym is unchanged: a child there with no other guardian is withdrawn, and the guardian record waits a year for the purge. The same rule is applied to the old login when a guardian is moved to a new email: it stops opening this gym, and is switched off when no gym uses it. INFERRED from ruling 1, not asked separately.
+
+**Not ruled here:** who may add a person to the second gym; whether an athlete may be in both gyms on one login.
+
+**Status:** recorded 2026-12-28 by PR.
+
+---
+
 ## OD-2026-12-28-001 -- The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF
 
 **Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3006, read directly in that session. The UTC time was not captured.
@@ -848,7 +870,7 @@ Jason, whole message: *"1 login 2 new under ppbf"*
 
 **What this changes:** for two gyms, it replaces the separate-login reading App Overwatch applied in PR #3006 (comment 8036853595). OD-2026-10-01-007 item 2 itself is unchanged: inside one gym, one login still holds one role.
 
-**Not ruled here:** the program's name; whether "under ppbf" means its own organization in the app, as `GYM2_PLAN.md` assumes; when real members' records go in; whether an athlete may be in both gyms on one login; who may add a person to the second gym; what deleting a guardian who is in both gyms does to the other gym.
+**Not ruled here:** the program's name; whether "under ppbf" means its own organization in the app, as `GYM2_PLAN.md` assumes; when real members' records go in; whether an athlete may be in both gyms on one login; who may add a person to the second gym; what deleting a guardian who is in both gyms does to the other gym (ruled since: OD-2026-12-28-002).
 
 **Status:** recorded 2026-12-28 by PR.
 

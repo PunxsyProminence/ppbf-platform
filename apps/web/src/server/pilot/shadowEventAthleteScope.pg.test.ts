@@ -457,7 +457,7 @@ async function seedGuardianIdRows(client: Client): Promise<void> {
       to_account_id: GUARDIAN_TWO,
       to_login_created: false,
       athlete_ids: [ATHLETE_G],
-      old_login_switched_off: true,
+      old_login_left_gym: true,
     },
   });
   // intake/domain-upsert/route.ts, entity_type 'guardian'.

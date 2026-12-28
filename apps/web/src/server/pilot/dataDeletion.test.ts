@@ -108,8 +108,8 @@ describe('guardian deletion closes the door it opens', () => {
       statements,
       query: jest.fn(async (sql: string) => {
         statements.push(sql);
-        if (sql.includes('select account_id, role')) {
-          return { rows: [{ account_id: 'parent-1', role: 'parent' }] };
+        if (sql.includes('select a.account_id')) {
+          return { rows: [{ account_id: 'parent-1', organization_id: 'org-1' }] };
         }
         if (sql.includes('update pilot.accounts')) {
           return { rows: [{ deleted_at: '2026-08-26 20:00:00+00' }] };
@@ -197,8 +197,8 @@ function capturingClient(
     query: jest.fn(async (sql: string, params: unknown[] = []) => {
       statements.push(sql);
       calls.push({ sql, params });
-      if (sql.includes('select account_id, role')) {
-        return { rows: [withDeletedAt(sql, { account_id: 'parent-1', role: 'parent' })] };
+      if (sql.includes('select a.account_id')) {
+        return { rows: [withDeletedAt(sql, { account_id: 'parent-1', organization_id: 'org-1' })] };
       }
       if (sql.includes('select athlete_id')) {
         return { rows: [withDeletedAt(sql, { athlete_id: 'ath-1' })] };
@@ -299,8 +299,8 @@ describe('a person already deleted is refused and nothing is written', () => {
     const guardianClient = capturingClient(null);
     useClient(guardianClient);
     await deleteGuardianAccount(actor, 'parent-1');
-    const guardianSelect = guardianClient.statements.find((sql) => sql.includes('select account_id, role'));
-    expect(guardianSelect).toMatch(/for update\s*$/);
+    const guardianSelect = guardianClient.statements.find((sql) => sql.includes('select a.account_id'));
+    expect(guardianSelect).toMatch(/for update of a\s*$/);
   });
 });
 
@@ -336,9 +336,11 @@ describe('both deletions are bound to the actor organization', () => {
     useClient(client);
     await deleteGuardianAccount(actor, 'parent-1');
 
-    const checkIndex = client.calls.findIndex((call) => call.sql.includes('select account_id, role'));
+    const checkIndex = client.calls.findIndex((call) => call.sql.includes('select a.account_id'));
     const check = client.calls[checkIndex];
-    expect(check.sql).toMatch(/where account_id = \$1 and organization_id = \$2 and role = 'parent'/);
+    // Either way in is this gym's: homed here as a parent, or an active parent member here.
+    expect(check.sql).toMatch(/where a\.account_id = \$1\s+and \(\(a\.organization_id = \$2 and a\.role = 'parent'\)/);
+    expect(check.sql).toMatch(/m\.account_id = a\.account_id and m\.organization_id = \$2\s+and m\.role = 'parent' and m\.active_flag/);
     expect(check.params).toEqual(['parent-1', 'org-1']);
 
     const firstWrite = client.calls.findIndex((call) => /^\s*(update|insert|delete)\b/i.test(call.sql));

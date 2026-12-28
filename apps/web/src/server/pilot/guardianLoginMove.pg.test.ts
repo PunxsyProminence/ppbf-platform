@@ -242,7 +242,7 @@ describe('moveGuardianToLogin', () => {
       toAccountId: NEW_LOGIN,
       loginCreated: false,
       athleteIds: [KID_A, KID_B],
-      oldLoginSwitchedOff: true,
+      oldLoginLeftGym: true,
     });
     expect(await parentLogin()).toBe(NEW_LOGIN);
     expect((await access.guardianAthleteIds(ORG, NEW_LOGIN)).sort()).toEqual([KID_A, KID_B]);
@@ -267,7 +267,7 @@ describe('moveGuardianToLogin', () => {
         to_account_id: NEW_LOGIN,
         to_login_created: false,
         athlete_ids: [KID_A, KID_B],
-        old_login_switched_off: true,
+        old_login_left_gym: true,
       },
     }]);
   });
@@ -340,7 +340,7 @@ describe('moveGuardianToLogin', () => {
 
     const result = await move.moveGuardianToLogin(request());
 
-    expect(result.oldLoginSwitchedOff).toBe(false);
+    expect(result.oldLoginLeftGym).toBe(false);
     const account = await client.query('select active_flag from pilot.accounts where account_id = $1', [OLD_LOGIN]);
     expect(account.rows[0].active_flag).toBe(true);
   });
@@ -350,7 +350,7 @@ describe('moveGuardianToLogin', () => {
 
     const result = await move.moveGuardianToLogin(request({ fromAccountId: COACH }));
 
-    expect(result.oldLoginSwitchedOff).toBe(false);
+    expect(result.oldLoginLeftGym).toBe(false);
     const account = await client.query('select active_flag from pilot.accounts where account_id = $1', [COACH]);
     expect(account.rows[0].active_flag).toBe(true);
   });

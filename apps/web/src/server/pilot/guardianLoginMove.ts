@@ -31,6 +31,7 @@ import {
   loginHeldElsewhereReason,
 } from './errors';
 import { linkedAthleteIdsIncludingAdults } from './guardianAccess';
+import { endUseOfGym, leaveHomeGym, otherGymUsingLogin } from './loginLeavesGym';
 
 export interface GuardianLoginMove {
   organizationId: string;
@@ -49,8 +50,12 @@ export interface GuardianLoginMoveResult {
   /** True when no login had this email and the move made one. */
   loginCreated: boolean;
   athleteIds: string[];
-  /** True when the old login backed no other guardian record and was switched off. */
-  oldLoginSwitchedOff: boolean;
+  /**
+   * True when the old login backed no guardian record left in this gym, and no
+   * longer opens it. Whether another gym still uses that login is not said: the
+   * admin asking is this gym's.
+   */
+  oldLoginLeftGym: boolean;
 }
 
 interface LoginRow {
@@ -352,19 +357,25 @@ async function moveInTransaction(
     );
     const athleteIds = links.rows.map((row) => row.athlete_id);
 
-    // The old login is switched off when it backs no guardian record left,
-    // anywhere (Q3, A): otherwise it signs in to an empty family page, the
-    // state removeGuardianLink refuses to leave. Same steps as switching a
+    // The old login leaves this gym when it backs no guardian record left here:
+    // otherwise it signs in to an empty family page, the state
+    // removeGuardianLink refuses to leave. It is switched off when no other gym
+    // uses it either (Q3, A; OD-2026-12-28-002). Same steps as switching a
     // login off from the people screen (auth.ts setAccountActiveStatus),
     // sessions included.
-    const stillGuardian = await client.query(
-      'select 1 from pilot.parents where account_id = $1 limit 1',
-      [fromAccountId],
+    const stillGuardianHere = await client.query(
+      'select 1 from pilot.parents where account_id = $1 and organization_id = $2 limit 1',
+      [fromAccountId, organizationId],
     );
     // Only a parent login: a record somehow held by a staff login never turns
     // that person's own login off.
-    const oldLoginSwitchedOff = stillGuardian.rowCount === 0 && from.active_flag && from.role === 'parent';
-    if (oldLoginSwitchedOff) {
+    const oldLoginLeftGym = stillGuardianHere.rowCount === 0 && from.active_flag && from.role === 'parent';
+    const otherGym = oldLoginLeftGym ? await otherGymUsingLogin(client, fromAccountId, organizationId) : null;
+    if (otherGym) {
+      await leaveHomeGym(client, fromAccountId, organizationId, otherGym);
+      await endUseOfGym(client, fromAccountId, organizationId);
+    }
+    if (oldLoginLeftGym && !otherGym) {
       await client.query(
         'update pilot.accounts set active_flag = false, updated_at = now() where account_id = $1',
         [fromAccountId],
@@ -394,10 +405,10 @@ async function moveInTransaction(
         to_account_id: toAccountId,
         to_login_created: target.created,
         athlete_ids: athleteIds,
-        old_login_switched_off: oldLoginSwitchedOff,
+        old_login_left_gym: oldLoginLeftGym,
       },
     }, client);
 
-    return { parentId, fromAccountId, toAccountId, loginCreated: target.created, athleteIds, oldLoginSwitchedOff };
+    return { parentId, fromAccountId, toAccountId, loginCreated: target.created, athleteIds, oldLoginLeftGym };
   }
 }

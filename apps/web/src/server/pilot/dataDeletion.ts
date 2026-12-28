@@ -6,6 +6,7 @@ import { deleteCycleTrackingForDeletedAthletes } from './athleteCycle';
 import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
 import { ConflictError } from './errors';
+import { giveGymItsOwnLogin, makeHomeGym, otherGymUsingLogin } from './loginLeavesGym';
 
 export interface ActorIdentity {
   accountId: string;
@@ -172,7 +173,9 @@ async function supersedeOutstandingActivationCodes(
 }
 
 /**
- * Soft-deletes a guardian/parent account; the database trigger then marks deleted each linked
+ * Soft-deletes a guardian/parent account, in the actor's gym only: a login another gym still uses
+ * goes on working there (loginLeavesGym.ts, OD-2026-12-28-002), and only this gym's side of it is
+ * deleted, by the same steps. The database trigger then marks deleted each linked
  * athlete this guardian was the last guardian of, and everything tied to those athletes is marked
  * with them (scope B, markAthleteTiedRecords). Refuses (409) a guardian already deleted.
  * Organization-admin only. Writes the audit event in the same transaction, after the soft delete.
@@ -187,22 +190,49 @@ export async function deleteGuardianAccount(
   }
 
   return withTransaction(async (client) => {
-    // Verify the parent account exists and belongs to this organization.
+    // Verify the parent account exists and belongs to this organization: homed
+    // here as a parent, or an active parent here with its home in another gym.
     // `for update` holds the row until this transaction ends, so a second
     // deletion racing this one waits, then reads the deleted_at this one wrote
     // and is refused below instead of writing a second one.
-    const parentRow = await client.query<{ account_id: string; role: string; deleted_at: string | null }>(
-      `select account_id, role, deleted_at::text as deleted_at from pilot.accounts
-       where account_id = $1 and organization_id = $2 and role = 'parent'
-       for update`,
+    const parentRow = await client.query<{ account_id: string; organization_id: string; deleted_at: string | null }>(
+      `select a.account_id, a.organization_id, a.deleted_at::text as deleted_at from pilot.accounts a
+       where a.account_id = $1
+         and ((a.organization_id = $2 and a.role = 'parent')
+              or (not a.is_platform_owner
+                  and exists (select 1 from pilot.organization_memberships m
+                               where m.account_id = a.account_id and m.organization_id = $2
+                                 and m.role = 'parent' and m.active_flag)))
+       for update of a`,
       [parentAccountId, actor.organizationId],
     );
 
     if (parentRow.rows.length === 0) {
+      // Already deleted here while another gym kept the login: this gym's side of
+      // it is closed under another id, and its audit row says when. The same
+      // answer as for any guardian deleted twice.
+      const earlier = await client.query<{ deleted_at: string | null }>(
+        `select details->>'deleted_at' as deleted_at from pilot.audit_events
+          where organization_id = $2 and entity_id = $1
+            and event_type = 'data_deletion_initiated' and entity_type = 'parent_account'
+          order by audit_id desc limit 1`,
+        [parentAccountId, actor.organizationId],
+      );
+      refuseAlreadyDeleted('guardian', earlier.rows[0]?.deleted_at);
       throw new Error('Not found: parent account does not exist or is not a parent role');
     }
 
     refuseAlreadyDeleted('guardian', parentRow.rows[0].deleted_at);
+
+    // The login to mark deleted: the person's own, or, while another gym uses
+    // that one, this gym's side of it. Everything below is the same for both.
+    const otherGym = await otherGymUsingLogin(client, parentAccountId, actor.organizationId);
+    const deletedLoginId = otherGym
+      ? await giveGymItsOwnLogin(client, parentAccountId, actor.organizationId, otherGym)
+      : parentAccountId;
+    if (!otherGym && parentRow.rows[0].organization_id !== actor.organizationId) {
+      await makeHomeGym(client, parentAccountId, actor.organizationId);
+    }
 
     // Take the timestamp the DATABASE stamped, not one minted in JavaScript.
     // The cascade trigger copies new.deleted_at onto the linked athletes, so
@@ -245,7 +275,7 @@ export async function deleteGuardianAccount(
        set deleted_at = now(), active_flag = false, updated_at = now()
        where account_id = $1
        returning deleted_at::text as deleted_at`,
-      [parentAccountId],
+      [deletedLoginId],
     );
     const deletionTime = deleted.rows[0].deleted_at;
 
@@ -257,7 +287,7 @@ export async function deleteGuardianAccount(
       `update pilot.organization_memberships
        set active_flag = false, updated_at = now()
        where account_id = $1 and organization_id = $2`,
-      [parentAccountId, actor.organizationId],
+      [deletedLoginId, actor.organizationId],
     );
 
     /* In the SAME transaction as the deletion, so there is no window in which
@@ -271,7 +301,7 @@ export async function deleteGuardianAccount(
       `update pilot.session_tokens
        set revoked_at = now()
        where account_id = $1 and revoked_at is null`,
-      [parentAccountId],
+      [deletedLoginId],
     );
 
     const withdrawnAthletes = await client.query<{ athlete_id: string }>(

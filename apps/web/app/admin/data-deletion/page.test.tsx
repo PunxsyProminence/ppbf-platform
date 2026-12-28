@@ -326,7 +326,7 @@ describe('the request and the answer', () => {
     await press('Delete Ada Boxer (ath-1)');
 
     await screen.findByText(/Done: Ada Boxer \(ath-1\) is now marked deleted\./);
-    expect(valueFor('Login')).toBe('closed and signed out everywhere');
+    expect(valueFor('Login')).toBe('closed for this gym, and signed out of it');
     // Scope B: each tied count sits beside its own label, as the API sent it.
     expect(valueFor('Videos marked deleted')).toBe('3');
     expect(valueFor('Photos marked deleted')).toBe('1');
