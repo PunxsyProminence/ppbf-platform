@@ -2,14 +2,15 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-import { isLook, LOOK_FOR_EVERYBODY, LOOK_KEY, type LookRoom, type RoomLook } from './looks';
+import { isLookAsked, LOOK_FOR_EVERYBODY, LOOK_KEY, type LookAsked, lookOf, type LookRoom, type RoomLook } from './looks';
 
 /**
  * Which look a room wears: the new one, or the old one beside it.
  *
  * WHAT EVERYBODY SEES IS LOOK_FOR_EVERYBODY. A device where someone chose the
- * other one, with "Use the old look" at the foot of a page or `?look=old` in the
- * address, keeps that until someone opens a page with `?look=new`. Nothing else
+ * old one, with "Use the old look" at the foot of a page or `?look=old` in the
+ * address, keeps that until someone opens a page with `?look=new`. `?look=try`
+ * shows that device the rooms that are not on yet, until `?look=new`. Nothing else
  * about the room changes: the same page, the same reads, the same role gate, the
  * same actions.
  *
@@ -19,18 +20,18 @@ import { isLook, LOOK_FOR_EVERYBODY, LOOK_KEY, type LookRoom, type RoomLook } fr
  */
 export { LOOK_FOR_EVERYBODY, type LookRoom, type RoomLook } from './looks';
 
-function askedInAddress(): RoomLook | null {
+function askedInAddress(): LookAsked | null {
   const asked = new URLSearchParams(window.location.search).get('look');
-  return isLook(asked) ? asked : null;
+  return isLookAsked(asked) ? asked : null;
 }
 
 function lookHere(room: LookRoom): RoomLook {
   if (typeof window === 'undefined') return LOOK_FOR_EVERYBODY[room];
   const asked = askedInAddress();
-  if (asked) return asked;
+  if (asked) return lookOf(room, asked);
   try {
     const kept = window.localStorage.getItem(LOOK_KEY);
-    if (isLook(kept)) return kept;
+    if (isLookAsked(kept)) return lookOf(room, kept);
   } catch {
     // Blocked in private mode and in some embedded webviews. A look is never worth breaking a page over.
   }

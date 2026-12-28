@@ -7,13 +7,41 @@
 export type RoomLook = 'old' | 'new';
 
 /**
- * What has a new look, and the look each wears for somebody who never chose:
- * `house` is every page's walls, paper and lettering, the rest are rooms rebuilt
- * on top of that. A device chooses once, for all of them, so these move together.
- * New for everybody since 2026-12-27 (Jason: "turn the new look on when done").
+ * What has a new look, and what everybody sees of it: `house` is every page's
+ * walls, paper and lettering, the rest are rooms rebuilt on top of that. 'new'
+ * is Jason's to say, room by room: he said it for the first two on 2026-12-27
+ * ("turn the new look on when done").
+ *
+ * A room at 'old' is built or being built, and nobody meets it by accident. Until
+ * it is 'new' here, only a device that asked to try what is coming sees it.
  */
-export const LOOK_FOR_EVERYBODY = { house: 'new', drills: 'new' } as const satisfies Record<string, RoomLook>;
+export const LOOK_FOR_EVERYBODY = {
+  house: 'new',
+  drills: 'new',
+  coachHome: 'old',
+  classTimer: 'old',
+  athleteCorner: 'old',
+  checkIn: 'old',
+  familyHome: 'old',
+  frontWindow: 'old',
+  signIn: 'old',
+  frontDesk: 'old',
+  safetyDesk: 'old',
+  schedule: 'old',
+} as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
+/**
+ * What a device can ask for, once, for the whole building, with `?look=` on any
+ * address: 'old' everywhere; 'new', which is what everybody sees; or 'try',
+ * which is that and every room still at 'old' above.
+ */
+export type LookAsked = RoomLook | 'try';
 export const LOOK_KEY = 'ppbf.look';
-export const isLook = (value: unknown): value is RoomLook => value === 'old' || value === 'new';
+export const isLookAsked = (value: unknown): value is LookAsked => value === 'old' || value === 'new' || value === 'try';
+
+/** The look a room wears on a device that asked for `asked`, or never asked. */
+export function lookOf(room: LookRoom, asked: LookAsked | null): RoomLook {
+  if (asked === 'old') return 'old';
+  return asked === 'try' ? 'new' : LOOK_FOR_EVERYBODY[room];
+}

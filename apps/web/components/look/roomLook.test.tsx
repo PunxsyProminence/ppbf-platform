@@ -7,10 +7,12 @@ import { act, render, screen } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 
-import { LOOK_FOR_EVERYBODY, useRoomLook } from './roomLook';
+import { LOOK_FOR_EVERYBODY, type LookRoom, useRoomLook } from './roomLook';
+import RoomSwitch from './RoomSwitch';
 
+let room: LookRoom = 'drills';
 function Room() {
-  return <p>{useRoomLook('drills')}</p>;
+  return <p>{useRoomLook(room)}</p>;
 }
 /** The page as it loads at an address, or as it is reloaded where the last one left off. */
 function load(address = window.location.pathname + window.location.search) {
@@ -23,6 +25,7 @@ function load(address = window.location.pathname + window.location.search) {
 const address = () => window.location.pathname + window.location.search;
 
 beforeEach(() => {
+  room = 'drills';
   jest.useFakeTimers();
   window.localStorage.clear();
 });
@@ -32,10 +35,49 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('shows everybody the new look', () => {
-  // What everybody sees is Jason's to say, and he said it on 2026-12-27.
-  expect(LOOK_FOR_EVERYBODY).toEqual({ house: 'new', drills: 'new' });
+it('shows everybody the new look where Jason turned it on, and the old one everywhere else', () => {
+  // What everybody sees is Jason's to say, room by room. He said it for these two on 2026-12-27.
+  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills']);
   expect(load('/coach/drills')).toBe('new');
+  room = 'coachHome';
+  expect(load('/coach/dashboard')).toBe('old');
+});
+
+describe('a room that is not on yet', () => {
+  beforeEach(() => { room = 'coachHome'; });
+
+  it('is not shown to a device that only chose the new look', () => {
+    expect(load('/coach/dashboard?look=new')).toBe('old');
+    expect(load()).toBe('old');
+  });
+
+  it('is shown to a device that asked to try it, and stays, until it goes back to what everybody sees', () => {
+    expect(load('/coach/dashboard?look=try')).toBe('new');
+    expect(address()).toBe('/coach/dashboard');
+    expect(load()).toBe('new');
+    room = 'drills';
+    expect(load('/coach/drills')).toBe('new');
+    room = 'coachHome';
+    expect(load('/coach/dashboard?look=new')).toBe('old');
+    expect(load('/coach/dashboard')).toBe('old');
+  });
+
+  it('is the old page from the server, and in the old look', () => {
+    window.localStorage.setItem('ppbf.look', 'try');
+    expect(renderToString(<Room />)).toBe('<p>old</p>');
+    expect(load('/coach/dashboard?look=old')).toBe('old');
+  });
+
+  it('is picked for a page the server renders, too', () => {
+    const page = () => <RoomSwitch room="coachHome" old={<p>the old page</p>} rebuilt={<p>the rebuilt one</p>} />;
+    expect(renderToString(page())).toBe('<p>the old page</p>');
+    const { unmount } = render(page());
+    expect(screen.getByRole('paragraph')).toHaveTextContent('the old page');
+    unmount();
+    window.localStorage.setItem('ppbf.look', 'try');
+    render(page());
+    expect(screen.getByRole('paragraph')).toHaveTextContent('the rebuilt one');
+  });
 });
 
 it('goes back when asked, and stays back through a reload', () => {

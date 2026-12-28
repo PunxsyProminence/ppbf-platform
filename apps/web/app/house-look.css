@@ -116,8 +116,8 @@
   .catalog-act-glyph { background: none; border-color: #17100b; }
   .catalog kbd { background: #17100b; color: #fff4d9; }
 
-  /* The way back, at the foot of every page. */
-  .house-look-back { position: relative; display: flex; justify-content: center; padding: 34px 16px 40px; }
+  /* The way back, at the foot of a page. THE PAGES, below, shows it: a rebuilt room has its own. */
+  .house-look-back { position: relative; justify-content: center; padding: 34px 16px 40px; }
   .house-look-back a { display: inline-grid; align-content: center; min-height: var(--tap); padding: 8px 22px; background: #fff8e6; border: 3px solid #17100b; color: #17120e; font: 400 20px/1.15 var(--head); text-decoration: none; text-transform: uppercase; }
   .house-look-back a:hover { background: #ffffff; }
   /* Clear of the phone's fixed bar. */
@@ -128,8 +128,9 @@
 }
 
 /* THE PAGES. A page rebuilt in the new look says so on its own <main data-look="new">
-   and is left alone here: it has its own sheet (the drill cabinet). */
+   and is left alone here: it has its own sheet (components/look/Room.tsx). */
 :root[data-look='new'][data-look='new'][data-look='new']:not(:has([data-room='plain'], main[data-look='new'])) {
+  .house-look-back { display: flex; }
   /* A page's own ground gives way to the wall. */
   :is(main, .room, .on-canvas, .on-plaster, .ppbf, [class^='room--'], [class*=' room--'], [class^='ge-'], [class*=' ge-']):not(.cb, .mat-leather, .mat-leather--raised, .mat-paper, .ge-enamel, .ge-pictogram) {
     background: none; color: #fff4d9; box-shadow: none; border-color: transparent;

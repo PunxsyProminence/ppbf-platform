@@ -42,6 +42,12 @@ it('keeps every rule behind the switch, off the gym TV and the print sheets', ()
   expect(switches.every((one) => blocks(one.inside.replace(/^[^{}]*;(?=[^;{}]*\{)/, '')).length > 20)).toBe(true);
 });
 
+it('shows its way back on a page it draws, and not in a rebuilt room, which has its own', () => {
+  const [walls, pages] = switches.map((one) => one.inside);
+  expect(pages).toMatch(/\.house-look-back \{ display: flex; \}/);
+  expect(walls.match(/\.house-look-back \{[^}]*display:/)).toBeNull();
+});
+
 /** Every rule of the sheet: its selector, and what it says. */
 const rules = [...sheet.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.trim(), says }));
 /** A selector without what it leaves out. */

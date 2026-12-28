@@ -13,7 +13,8 @@ import path from 'node:path';
 
 import PlateVariantGround from '../PlateVariantGround';
 import { HOUSE_LOOK_SCRIPT } from './houseLookScript';
-import { LOOK_FOR_EVERYBODY, LOOK_KEY } from './looks';
+import { isLookAsked, LOOK_FOR_EVERYBODY, LOOK_KEY, lookOf } from './looks';
+import Room, { WayBack } from './Room';
 import { roomOf, ROOMS } from './roomOf';
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
@@ -46,6 +47,25 @@ describe('who gets it', () => {
     window.localStorage.setItem(LOOK_KEY, 'old');
     expect(firstPaint('/admin/people')).toBeNull();
     expect(firstPaint('/admin/people?look=new')).toBe('new');
+  });
+
+  it('is a device that asked to try the rooms that are not on yet', () => {
+    expect(firstPaint('/coach?look=try')).toBe('new');
+    window.localStorage.setItem(LOOK_KEY, 'try');
+    expect(firstPaint('/coach')).toBe('new');
+    expect(firstPaint('/coach?look=old')).toBeNull();
+  });
+
+  it('gets the same answer from the script and from the page, whatever is asked and kept', () => {
+    for (const kept of [null, 'old', 'new', 'try', 'shiny']) {
+      for (const asked of [null, 'old', 'new', 'try', 'shiny']) {
+        window.localStorage.clear();
+        if (kept) window.localStorage.setItem(LOOK_KEY, kept);
+        const painted = firstPaint(asked ? `/coach?look=${asked}` : '/coach') ?? 'old';
+        const wanted = [asked, kept].find(isLookAsked) ?? null;
+        expect([kept, asked, painted]).toEqual([kept, asked, lookOf('house', wanted)]);
+      }
+    }
   });
 
   it('is not changed by an address or a storage that holds something else', () => {
@@ -92,7 +112,15 @@ describe('the way back', () => {
     expect(link()).toBeNull();
   });
 
-  it.each(['/wall', '/print', '/coach/drills'])('is not added to %s, which draws itself', (page) => {
+  it('is the room\'s own in a rebuilt room, which tells the sheet to leave the page alone', () => {
+    render(<Room className="mine"><h1>A room</h1><WayBack /></Room>);
+    expect(screen.getByRole('main')).toHaveAttribute('data-look', 'new');
+    expect(screen.getByRole('main')).toHaveClass('mine');
+    expect(screen.getByRole('main')).toContainElement(screen.getByRole('heading', { name: 'A room' }));
+    expect(link()).toHaveAttribute('href', '?look=old');
+  });
+
+  it.each(['/wall', '/print'])('is not added to %s, which draws itself', (page) => {
     open(page);
     expect(link()).toBeNull();
   });
