@@ -145,6 +145,30 @@ describe('any reading can still block', () => {
   });
 });
 
+describe('a reading in the list for the other side of the start blocks, because the verdicts saw it and the engine drops it', () => {
+  const sparring = { taskContextKey: 'context:sparring' };
+  const faults = [reading('f1', 6, F, sparring, 9), reading('f2', 8, F, sparring, 9)];
+  const postObservations = [...AFTER, ...faults];
+
+  test('a coach\'s revisions of two faults: the faults get no verdict, and the revisions are not there', () => {
+    const revisions = faults.map((each) => ({ ...each, observationId: `${each.observationId}-again`, supersedesObservationId: each.observationId }));
+    const preObservations = [...BEFORE, ...revisions];
+    const calibration = verdictsOf([...preObservations, ...postObservations], ['f1', 'f2'], null);
+    const result = evaluate({ preObservations, postObservations, calibration });
+    expect(result.blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);
+    expect(result.excluded).toContainEqual({ kind: 'observation', id: 'f1-again', reason: 'OBSERVATION_OUTSIDE_PHASE' });
+    // In their own list they are what counts, and without verdicts nothing here changed.
+    expect(evaluate({ postObservations: [...postObservations, ...revisions], calibration }).blockers).toEqual([]);
+    expect(evaluate({ preObservations, postObservations, calibration: undefined }).blockers).toEqual([]);
+  });
+
+  test('either list, and whoever\'s record it is', () => {
+    const stray = reading('stray', 6, C, { ...sparring, athleteId: 'athlete-2' }, 9);
+    expect(evaluate({ preObservations: [...BEFORE, stray] }).blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);
+    expect(evaluate({ postObservations: [...AFTER, reading('stray', -8, F)] }).blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);
+  });
+});
+
 describe('improvement in the trained setting, before transfer', () => {
   const mitts = (each: BehaviourObservation) => each.taskContextKey === 'context:mitts';
   const withMitts = (rows: readonly BehaviourObservation[], polarity: (index: number) => BehaviourObservation['polarity'] | null) => {
