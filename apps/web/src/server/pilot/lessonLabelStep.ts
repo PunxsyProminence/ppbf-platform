@@ -305,8 +305,9 @@ export function watchLessonLabel(input: LessonLabelInput & {
    */
   readonly counting: ReadonlyMap<string, ReadonlySet<string>>;
   /**
-   * What earlier answers of this function took back, by execution id. Kept whatever the readings say now (call J): the
-   * readings behind one can stop counting later, when a pair of coaches is no longer calibrated.
+   * What earlier answers of this function took back, by the lesson's current execution id (a corrected record has a new
+   * one). Kept whatever the readings say now (call J): the readings behind one can stop counting later, when a pair of
+   * coaches is no longer calibrated. Leave one out only when a record it rested on was corrected: that is no relapse.
    */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
   /** The gym days with a recorded visit (pilot.attendance_reconciled, status 'present') from the lesson's start on. Null when not read. */
@@ -356,7 +357,8 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const early = new Set(admitted.filter((reading) => at(reading) <= look).map((reading) => reading.sessionId));
     const sinceLook = sessions.filter((session) => !early.has(session.sessionId));
     const best = bestBaselineRate(lesson);
-    const saved = (input.savedTakeBacks.get(lesson.executionId) ?? []).filter((each) => !(Date.parse(each.at) > now));
+    const saved = (input.savedTakeBacks.get(lesson.executionId) ?? []).filter((each) => !(Date.parse(each.at) > now))
+      .map(({ rule, at: when, sessionId }) => Object.freeze({ rule, at: when, sessionId }));
     const found: LessonTakeBack[] = [];
 
     // Rule 1 (calls G and K): faults in a row, in any setting, each in a session back inside the baseline range or worse.

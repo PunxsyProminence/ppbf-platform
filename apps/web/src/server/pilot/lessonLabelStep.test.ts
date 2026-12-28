@@ -134,6 +134,12 @@ describe('giving a label', () => {
     expect(decide([lesson('one', { start: 55 }), { ...THREE[1], look: null }]).openAlongside).toEqual(['one']);
   });
 
+  test('a lesson with no look carries no label, however many earlier demonstrations stand behind it', () => {
+    const result = decide([THREE[0], THREE[1], { ...THREE[2], look: null }]);
+    expect(result.label).toBeNull();
+    expect(standing(result, 'likely_worked')).toMatchObject({ state: 'not_enough_yet', demonstrations: ['one', 'two'], reasons: ['NOT_LOOKED_AT'] });
+  });
+
   test('a lesson the record says was not delivered, or not said to be, is no demonstration, whatever its look says', () => {
     for (const [adherence, reason] of [['not_delivered', 'INTERVENTION_NOT_DELIVERED'], ['unknown', 'INTERVENTION_DELIVERY_UNRECORDED']] as const) {
       expect(decide([{ ...THREE[0], adherence }])).toMatchObject({ label: null });
@@ -165,6 +171,13 @@ describe('giving a label', () => {
     expect(decide([lesson('one', { start: 55, look: 70 }), two], 'two', loose).label).toBe('likely_worked');
     expect(decide([lesson('one', { start: 55, look: 80 }), two], 'two', loose).label).toBe('improved_after');
     expect(decide([lesson('one', { start: 60 }), two], 'two', loose).label).toBe('improved_after');
+    // An earlier lesson with an unknown start, or a look made on another start, is no demonstration here either.
+    const one = lesson('one', { start: 40 });
+    for (const [over, reason] of [[{ startedAt: null }, 'LESSON_START_UNKNOWN'], [{ startedAt: at(43) }, 'LOOK_OUT_OF_DATE']] as const) {
+      const result = decide([{ ...one, ...over }, two], 'two', loose);
+      expect(result.label).toBe('improved_after');
+      expect(result.notCounted[0].reasons).toContain(reason);
+    }
   });
 
   test('a pattern that no longer stands, or no snapshot, stops every label', () => {
@@ -302,6 +315,23 @@ describe('calls E and F: the delayed probe', () => {
     const result = decide([THREE[0], withLook(held, { evaluation: { ...held.look!.evaluation, compared: { ...compared!, after } } })]);
     expect(result.label).toBe('improved_after');
     expect(standing(result, 'likely_worked').reasons).toEqual(['DELAYED_PROBE_NOT_HELD', 'TOO_FEW_DEMONSTRATIONS']);
+  });
+
+  test('an earlier lesson needs a delayed check that held too', () => {
+    // Its first session in the window has 3 faults of 4, no better than the best baseline session.
+    const held = lesson('one', { start: 40, before: [4, 3, 4, 4, 3, 4, 4, 4] });
+    expect(decide([held, THREE[1]]).label).toBe('likely_worked');
+    const { evaluation } = held.look!;
+    const after = [...session('one-post-0', 42, 3, 'sparring'), ...evaluation.compared!.after.filter((reading) => reading.sessionId !== 'one-post-0')];
+    const earlier = withLook(held, { evaluation: { ...evaluation, compared: { ...evaluation.compared!, after } } });
+    const result = decide([earlier, THREE[1]]);
+    expect(result.label).toBe('improved_after');
+    expect(result.notCounted).toEqual([{ executionId: 'one', reasons: ['DELAYED_PROBE_NOT_HELD'] }]);
+    // Nor does one with no session in the window at all.
+    const missing = withLook(held, { evaluation: { ...evaluation, compared: { ...evaluation.compared!, after: [] } } });
+    const without = decide([missing, THREE[1]]);
+    expect(without.label).toBe('improved_after');
+    expect(without.notCounted).toEqual([{ executionId: 'one', reasons: ['NO_DELAYED_PROBE_IN_WINDOW'] }]);
   });
 
   test('a baseline session with no fault leaves nothing better, so the stronger labels abstain', () => {
@@ -476,7 +506,8 @@ describe('watching a label', () => {
       expect(watch(bad, { counting: look, savedTakeBacks })).toMatchObject({ standing: 'taken_back', takenBack: [before], stuck: false, recheck: null });
       // Found again, it is listed once, as it was saved; one from after asOf has not happened yet.
       const saved = { ...before, at: at(54, 0.5) };
-      expect(watch(bad, { savedTakeBacks: new Map([['one', [saved]]]) }).takenBack).toEqual([saved]);
+      const row = { ...saved, savedBy: 'coach-a' };
+      expect(watch(bad, { savedTakeBacks: new Map([['one', [row]]]) }).takenBack).toEqual([saved]);
       expect(watch(bad, { savedTakeBacks, asOf: at(53) }).standing).toBe('standing');
     });
 
