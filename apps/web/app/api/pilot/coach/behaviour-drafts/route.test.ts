@@ -33,16 +33,18 @@ beforeEach(() => {
   make.mockResolvedValue({ draftId: 'draft-1', chances: 3 });
 });
 
+const calls = () => [list, make].flatMap((each) => each.mock.calls as unknown[]);
+
 test('nobody without a session lists or makes a draft', async () => {
   signedIn.mockRejectedValue(new Error('Unauthorized'));
   expect([(await get()).status, (await post()).status]).toEqual([401, 401]);
-  expect([list, make].flatMap((each) => each.mock.calls)).toEqual([]);
+  expect(calls()).toEqual([]);
 });
 
 test.each(['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff'])('a %s neither lists nor makes a draft', async (role) => {
   signedIn.mockResolvedValue(principal(role));
   expect([(await get()).status, (await post()).status]).toEqual([403, 403]);
-  expect([list, make].flatMap((each) => each.mock.calls)).toEqual([]);
+  expect(calls()).toEqual([]);
 });
 
 test.each(['coach', 'organization_admin', 'admin'])('a %s reaches the server functions as the session\'s own actor', async (role) => {
