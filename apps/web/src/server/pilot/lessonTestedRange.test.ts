@@ -110,6 +110,9 @@ describe('the one look', () => {
     const more = [...five, ...on(19, 23, 26)];
     expect(look(more, pointsOf(more))).toEqual({ asOf: dayEnd(16), afterPoints: 5 });
     expect(look(on(2, 5, 9, 12), pointsOf(on(2, 5, 9, 12)))).toBeNull();
+    // Five coded, of which four count, are not enough: the sixth is the one.
+    const six = on(2, 5, 9, 12, 16, 19);
+    expect(look(six, pointsOf(six, (id) => id !== 'day-5'))).toEqual({ asOf: dayEnd(19), afterPoints: 5 });
   });
 
   test('two sessions on that day are both in it', () => {
@@ -185,6 +188,12 @@ describe('sessions since the tier was first reached', () => {
     expect(since(readings, lapsed)).toBe(3);
     // Reached in the evening one, with the morning asked first.
     expect(since(readings, between([at(60, '18:30:00'), dayEnd(200)]))).toBe(2);
+  });
+
+  test('on a day with one session only its end is asked, as the nightly save asks', () => {
+    const asked = jest.fn((_asOf: string) => false);
+    since([...on(50), ...session('one', at(52, '10:00:00')), ...session('two', at(52, '19:00:00'))], asked, null, at(53));
+    expect(asked.mock.calls.map(([asOf]) => asOf)).toEqual([dayEnd(50), dayEnd(51), at(52, '10:00:00'), at(52, '19:00:00'), dayEnd(52)]);
   });
 
   test('a later re-establishment does not reset the count', () => {
