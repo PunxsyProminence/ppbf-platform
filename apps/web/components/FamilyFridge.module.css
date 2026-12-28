@@ -26,24 +26,28 @@
 .jobs, .card { grid-column: span 3; }
 .kraft { grid-column: 1 / -1; }
 
-/* What the hub hands over is written for a desk; on the door it is read from across the kitchen. */
-.safe.safe p, .jobs.jobs :is(p, label span, label + span) { font-size: var(--t-md); }
-.safe.safe h3 { font-size: 27px; }
+/* What the hub hands over is written for a desk, and a tag or a loading line is smaller still; on the door it is
+   read from across the kitchen. */
+.note.note > p, .note.note > p > span, .safe.safe p, .jobs.jobs :is(p, p span, label span, label + span) { font-size: var(--t-md); line-height: 1.4; }
+.safe.safe h2 { margin-bottom: 10px; }
+.safe.safe a { text-align: center; }
 
-.hand.hand { font: 700 clamp(30px, 3vw, 38px)/1.1 var(--font-hand); }
-.failed.failed { color: #6b1a12; font-weight: 700; }
+.note > .hand.hand { font: 700 clamp(30px, 3vw, 38px)/1.1 var(--font-hand); }
+.failed.failed { --ink: #6b1a12; font-weight: 700; }
 .ways { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px; }
 .ways > * { flex: 1 1 220px; text-align: center; }
 
 @media (max-width: 1100px) {
   .note { grid-column: span 3; }
-  .kraft { grid-column: 1 / -1; }
+  .note:is(.jobs, .card, .lined, .kraft) { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) {
   .door { gap: 34px; }
   .note.note { grid-column: 1 / -1; rotate: none; padding-inline: 16px; }
   .lined.lined { padding-left: 28px; }
 }
+/* The child's card does not fold under 330px, so the note's edge gives way to it. */
+@media (max-width: 360px) { .card.card { padding-inline: 0; } .card.card > :is(h2, p, .ways) { margin-inline: 14px; } }
 
 /* Colours the reader's own: every sheet keeps an edge. */
 @media (forced-colors: active) { .note { border: 2px solid; } }

@@ -34,6 +34,8 @@ const ANSWERS: Record<string, unknown> = {
   ] },
   'parent/message-reads': { items: [{ note_id: 'n1' }] },
   'parent/message-replies': { items: [] },
+  'parent/family-threads': { items: [] },
+  'profile/card': { card: { athleteId: 'a1', accountId: null, displayName: 'Ivy Doe', ringName: 'Poison', portraitPath: null, initials: 'ID', photoAvailable: false, corner: null, timeAtGym: null } },
   'parent/safety': { items: [{ athlete_name: 'Ivy Doe', hold: { reason: 'x' }, gates: [], waivers: { photo: 'missing' } }] },
   scheduler: {
     classes: [{ class_id: 'c1', title: 'Week 4 Tuesday', start_at: '2027-01-05T22:30:00Z', location: 'Main floor', status: 'open' }, { class_id: 'c2', title: 'Later class', start_at: '2027-01-07T22:30:00Z', location: 'Main floor', status: 'open' }],
@@ -177,9 +179,53 @@ describe('the notes', () => {
     expect(late).toHaveTextContent('Past due');
   });
 
+  it.each([
+    ['the children read failed', undefined, ['Ivy', 'Ivy']],
+    ['it is still out', 'never', ['Ivy', 'Ivy']],
+    ['two have no name on file', { items: [{ athlete_id: 'aaa1', full_name: null }, { athlete_id: 'bbb2', full_name: null }] }, ['Your child (aaa1)', 'Your child (bbb2)']],
+    ['there is one child, whom nobody needs to name', { items: [{ athlete_id: 'a1', full_name: 'Ivy Doe' }] }, ['Wash the wraps.', 'Skip for ten minutes.']],
+  ])('and still says whose when %s', async (_when, roster, firsts) => {
+    const list = ANSWERS['parent/messages'] as { items: Array<ReturnType<typeof message>> };
+    const noNames = firsts[0].startsWith('Your');
+    const items = noNames
+      ? [{ ...list.items[0], athlete_id: 'aaa1', athlete_name: null }, { ...list.items[1], athlete_id: 'bbb2', athlete_name: null }]
+      : list.items.filter((one) => one.athlete_id === 'a1');
+    await open('new', { over: { 'athletes/list': roster, 'parent/messages': { items } } });
+    expect(within(note('Your jobs this week')).getAllByRole('listitem').map((one) => one.firstElementChild?.textContent)).toEqual(firsts);
+  });
+
+  it('a reply from the gym counts as the newest, and "none" is said only when both reads say it', async () => {
+    const thread = { thread_id: 't1', athlete_id: 'a1', created_at: '2027-01-04T16:00:00Z', posts: [
+      { post_id: 'p1', from: 'you', staff_name: null, text: 'Is she on Tuesday?', created_at: '2027-01-04T16:00:00Z', new_to_me: false },
+      { post_id: 'p2', from: 'staff', staff_name: 'Coach Stone', text: 'Yes, she is.', created_at: '2027-01-04T17:00:00Z', new_to_me: true },
+    ] };
+    const box = await open('new', { over: { 'parent/family-threads': { items: [thread] } } });
+    expect(note(/From the coach/)).toHaveTextContent('From Coach Stone');
+    expect(within(note(/From the coach/)).getByText('New')).toBeInTheDocument();
+    expect(box).not.toHaveTextContent('Yes, she is.');
+
+    await open('new', { over: { 'parent/family-threads': undefined, 'parent/messages': { items: [] } } });
+    expect(note(/From the coach/)).toHaveTextContent('Unavailable - your messages have not loaded.');
+    expect(note('Your jobs this week')).toHaveTextContent('Nothing from the gym is due this week');
+  });
+
+  it('the child\'s own card hangs on it, and a card that could not be read says so', async () => {
+    await open('new');
+    expect(within(note(/Their card/)).getByRole('heading', { name: 'Ivy Doe' })).toBeInTheDocument();
+    await open('new', { over: { 'profile/card': undefined } });
+    expect(note(/Their card/)).toHaveTextContent('Unavailable - their card could not be read.');
+  });
+
+  it('a class that has started is not the next one', async () => {
+    await open('new');
+    jest.setSystemTime(Date.parse('2027-01-06T15:00:00Z'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(note(/Next at the gym/)).toHaveTextContent('Later class');
+  });
+
   it('a tick is sent for that job, and shows what the server answered', async () => {
     await open('new', { over: { 'POST parent/messages': { ok: true, task: { due_date: '2027-01-05', completed_at: '2027-01-04T23:00:00Z' } } } });
-    const box = within(note('Your jobs this week')).getByRole('checkbox', { description: 'Wash the wraps.' });
+    const box = within(note('Your jobs this week')).getByRole('checkbox', { description: 'Ivy Wash the wraps.' });
     await act(async () => { fireEvent.click(box); });
     await settle();
     expect(asked).toContain('POST parent/messages {"note_id":"n1","completed":true}');
@@ -190,7 +236,7 @@ describe('the notes', () => {
   it('a refused tick says so on the note, whichever child is chosen, and leaves the box as it was', async () => {
     await open('new');
     await press(LONG);
-    const box = within(note('Your jobs this week')).getByRole('checkbox', { description: 'Wash the wraps.' });
+    const box = within(note('Your jobs this week')).getByRole('checkbox', { description: 'Ivy Wash the wraps.' });
     await act(async () => { fireEvent.click(box); });
     await settle();
     expect(within(note('Your jobs this week')).getByRole('alert')).toHaveTextContent('That tick did not save — It is down.');

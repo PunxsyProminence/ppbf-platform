@@ -21,11 +21,13 @@ export interface FamilyFridgeProps {
   readonly schedule: Read;
   readonly next: { readonly date: string; readonly title: string; readonly location: string; readonly standing: string } | null;
   readonly messages: Read;
+  readonly tasks: Read;
   /** Who wrote last and when. Not what they wrote: that is opened, and counted as opened, on the Messages tab. */
   readonly newest: { readonly from: string; readonly at: string; readonly isNew: boolean } | null;
   /** null while the week cannot be shown. */
   readonly jobs: { readonly line: string; readonly notice: string | null; readonly thisWeek: readonly ReactNode[]; readonly earlier: readonly ReactNode[] } | null;
-  readonly card: ReactNode;
+  /** The child's card; or that its read is out, or did not bring one. */
+  readonly card: ReactNode | 'reading' | 'unread';
   /** null until this child's own answer is in. */
   readonly progress: string | null;
   readonly onPrint: () => void;
@@ -37,7 +39,7 @@ export function GymSays({ children }: { readonly children: ReactNode }) {
   return <div className={s.says}>{children}</div>;
 }
 
-export default function FamilyFridge({ safety, chosen, childLabel, schedule, next, messages, newest, jobs, card, progress, onPrint, onOpen }: FamilyFridgeProps) {
+export default function FamilyFridge({ safety, chosen, childLabel, schedule, next, messages, tasks, newest, jobs, card, progress, onPrint, onOpen }: FamilyFridgeProps) {
   /** A note about one child has nothing to say until there is one. */
   const noChild = chosen === 'reading' ? <p className="working">Reading...</p> : <p>Unavailable - no child selected.</p>;
   const door = (tab: Parameters<typeof onOpen>[0], words: string) => (
@@ -96,14 +98,20 @@ export default function FamilyFridge({ safety, chosen, childLabel, schedule, nex
               </>
             ) : null}
           </>
-        ) : messages === 'loading' ? <p className="working">Reading your messages</p>
+        ) : tasks === 'loading' ? <p className="working">Reading your messages</p>
           : <p>Unavailable - your tasks could not be shown. This is not an empty list.</p>}
         <div className={s.ways}>{door('parent-floor', 'Open Parent Floor')}</div>
       </section>
 
       <section className={`${s.note} ${s.card}`} data-paper aria-labelledby="fridge-card">
         <h2 id="fridge-card">Their card {about}</h2>
-        {chosen !== 'yes' ? noChild : <>{card}{progress === null ? <p className="working">Reading...</p> : <p>{progress}</p>}</>}
+        {chosen !== 'yes' ? noChild : (
+          <>
+            {card === 'reading' ? <p className="working">Reading their card</p>
+              : card === 'unread' ? <p>Unavailable - their card could not be read.</p> : card}
+            {progress === null ? <p className="working">Reading...</p> : <p>{progress}</p>}
+          </>
+        )}
         <div className={s.ways}>{door('progress', 'See what they earned')}</div>
       </section>
 

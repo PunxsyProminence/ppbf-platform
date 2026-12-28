@@ -19,7 +19,7 @@ import ParentDigest from './ParentDigest';
 import ProfilePortrait from './ProfilePortrait';
 import { ParentSummaryPanel, HelpPanel, type ChildCount } from './RoleSummaryPanels';
 import FamilyFridge, { GymSays } from './FamilyFridge';
-import FamilyChildPicker from './FamilyChildPicker';
+import FamilyChildPicker, { familyChildLabel } from './FamilyChildPicker';
 import SentToYourAthlete from './SentToYourAthlete';
 import { cardPhotoUrl, type FightCardPayload } from './profileClient';
 import { cx } from './uiStyles';
@@ -269,6 +269,7 @@ interface AttendanceEntry {
    kid actually has a place or is on the waitlist. */
 interface UpcomingSession {
   id: string;
+  startMs: number;
   date: string;
   title: string;
   location: string;
@@ -1378,6 +1379,7 @@ export default function ParentHub() {
     .sort((a, b) => startMs(a.klass as SchedulerFeedClass) - startMs(b.klass as SchedulerFeedClass))
     .map(({ registration, klass }) => ({
       id: registration.registration_id,
+      startMs: startMs(klass as SchedulerFeedClass),
       date: formatGymDateTimeShort((klass as SchedulerFeedClass).start_at) ?? (klass as SchedulerFeedClass).start_at,
       title: (klass as SchedulerFeedClass).title,
       location: (klass as SchedulerFeedClass).location,
@@ -1451,7 +1453,7 @@ export default function ParentHub() {
     const done = task.completed_at !== null;
     return (
       <li key={message.note_id} className="rounded-[var(--r-md)] border border-[color:rgba(0,0,0,.14)] bg-[var(--paper-2)] p-[var(--s4)]">
-        {whose ? <p className="t-label">{whose}</p> : null}
+        {whose ? <p className="t-label" id={`floor-whose-${message.note_id}`}>{whose}</p> : null}
         <p className="t-body" id={`floor-task-${message.note_id}`}>{message.note_text}</p>
         <p className="t-muted mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s2)]">
           <span>{`From ${senderLabel(message)} · ${task.due_date ? `Due ${isCalendarDay(task.due_date) ? formatDueDate(task.due_date) : task.due_date}` : 'No due date'}`}</span>
@@ -1463,7 +1465,7 @@ export default function ParentHub() {
               type="checkbox"
               className="h-[var(--s5)] w-[var(--s5)] accent-[var(--brass-600)]"
               checked={done}
-              aria-describedby={`floor-task-${message.note_id}`}
+              aria-describedby={`${whose ? `floor-whose-${message.note_id} ` : ''}floor-task-${message.note_id}`}
               disabled={taskBusy.has(message.note_id)}
               onChange={(event) => void handleTaskToggle(message.note_id, event.target.checked)}
             />
@@ -1519,7 +1521,7 @@ export default function ParentHub() {
      (FAM-07). */
   const safetyCard = (
     <section className={fridge ? undefined : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'} data-testid="parent-safety-card">
-      <h3 className="t-label">Safety &amp; Consent</h3>
+      {fridge ? <h2>Safety &amp; Consent</h2> : <h3 className="t-label">Safety &amp; Consent</h3>}
       {safetySummary && safetySentences.length > 0 ? (
         <p className="t-body mt-[var(--s2)]" data-testid="parent-safety-line">
           {safetySentences.join(' ')} This is not a punishment — see the Safety page for details.
@@ -1564,29 +1566,44 @@ export default function ParentHub() {
   );
 
   /* What the fridge's notes say. The jobs are every child's, as the Parent Floor tasks tile counts them, so each
-     names its child when there is more than one. The newest message is named and dated, never printed: a message
+     names its child unless the family is known to have one. The newest message is named and dated, never printed: a message
      counts as opened on the Messages tab alone (FC-05). */
   function renderFridge() {
     const labels = new Map(childLabels(children, messages).map(({ id, label }) => [id, label]));
     const familyWeek = messagesLoaded ? gymWeekBounds(floorClockMs) : null;
     const jobs = tasksInWeek(familyWeek, () => true);
-    const jobRow = (message: ParentMessage) => renderParentTask(message, labels.size > 1 ? labels.get(message.athlete_id) : undefined);
-    const newest = messages
-      .filter((message) => message.athlete_id === activeChildId)
-      .reduce<ParentMessage | null>((held, message) => (held && orderingMs(Date.parse(held.created_at)) >= orderingMs(Date.parse(message.created_at)) ? held : message), null);
+    const linked = children.map((child) => ({ athlete_id: child.id, full_name: child.name }));
+    const whose = (athleteId: string) => {
+      const label = labels.get(athleteId);
+      // Two who would read the same are told apart as the picker tells them.
+      const child = [...labels.values()].filter((one) => one === label).length > 1
+        ? linked.find((one) => one.athlete_id === athleteId) : undefined;
+      return child ? familyChildLabel(child, linked) : label;
+    };
+    const oneChild = rosterAnswered && labels.size === 1;
+    const jobRow = (message: ParentMessage) => renderParentTask(message, oneChild ? undefined : whose(message.athlete_id));
+    // The gym writes in two places: notes to the family, and replies under what the family wrote. "None" needs both reads.
+    const threads = familyThreads.read;
+    const written = [
+      ...messages
+        .filter((message) => message.athlete_id === activeChildId)
+        .map((message) => ({ from: senderLabel(message), at: message.created_at, isNew: isNewToMe(message) })),
+      ...(threads.state === 'loaded' ? threads.items : [])
+        .filter((thread) => thread.athlete_id === activeChildId)
+        .flatMap((thread) => thread.posts.filter((post) => post.from === 'staff'))
+        .map((post) => ({ from: post.staff_name ?? 'the gym', at: post.created_at, isNew: post.new_to_me && !familyThreads.seen.has(post.post_id) })),
+    ].sort((a, b) => orderingMs(Date.parse(b.at)) - orderingMs(Date.parse(a.at)) || 0);
+    const newest = written[0] ?? null;
     return (
       <FamilyFridge
         safety={safetyCard}
         chosen={activeChildId ? 'yes' : childrenLoading ? 'reading' : 'no'}
         childLabel={activeChildId ? labels.get(activeChildId) ?? null : null}
         schedule={schedulerFeedState}
-        next={activeUpcomingSessions[0] ?? null}
-        messages={messagesLoaded ? 'loaded' : messagesFailed ? 'failed' : 'loading'}
-        newest={newest && {
-          from: senderLabel(newest),
-          at: formatGymDateTimeShort(newest.created_at) ?? newest.created_at,
-          isNew: wasNewThisVisit(newest),
-        }}
+        next={activeUpcomingSessions.find((session) => session.startMs > floorClockMs) ?? null}
+        messages={messagesFailed || threads.state === 'failed' ? 'failed' : messagesLoaded && threads.state === 'loaded' ? 'loaded' : 'loading'}
+        tasks={messagesLoaded ? 'loaded' : messagesFailed ? 'failed' : 'loading'}
+        newest={newest && { ...newest, at: formatGymDateTimeShort(newest.at) ?? newest.at }}
         jobs={familyWeek && {
           line: jobs.thisWeek.length === 0
             ? `Nothing from the gym is due this week (${formatDueDate(familyWeek.start)} to ${formatDueDate(familyWeek.end)}).`
@@ -1595,7 +1612,7 @@ export default function ParentHub() {
           thisWeek: jobs.thisWeek.map(jobRow),
           earlier: jobs.earlier.map(jobRow),
         }}
-        card={shownCard && <FightCard card={shownCard} />}
+        card={shownCard ? <FightCard card={shownCard} /> : childCard.athleteId === activeChildId ? 'unread' : 'reading'}
         progress={shownProgress ? progressText : null}
         onPrint={() => rememberChosenChild(activeChildId)}
         onOpen={setActiveTab}
