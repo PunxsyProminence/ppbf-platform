@@ -271,10 +271,10 @@ The owner's purpose: when an athlete's own record is thin, others give "a starti
 
 **Keeping one child from being worked out.** A total is a fixed snapshot.
 
-- A new one is shown only if the contributions of at least 10 athletes differ from **every** total for that option, band and age group ever shown. That includes one taken down, and it is checked with random ids, one for each contribution, that hold no result and no athlete. They stay when an athlete is deleted. INFERRED from [O1]: whatever subtraction can find must itself cover 10 athletes.
+- A new one is shown only if the contributions of at least 10 athletes differ from **every** total for that option, band and age group ever shown. That includes one taken down, and it is checked with random ids, one for each contribution, that hold no result and no athlete. They stay when an athlete is deleted. An athlete whose contribution changed leaves one old id and one new one, so the count is the new ids or the ids gone, whichever is larger, and never their sum. INFERRED from [O1]: whatever subtraction can find must itself cover 10 athletes.
 - When a contributing athlete is deleted, the whole snapshot is taken down, not recalculated. A coach may guess from this that the athlete was in it. That is accepted: it shows membership, never a result. An episode later corrected or marked `confounded` stays until the next snapshot and counts as a change.
 - A snapshot also has a maximum age, set with the other approved values, after which it is taken down.
-- Totals are shown **only together with a starting-point line**, for the options that line compares. Two bare numbers side by side would read as an order that nothing has tested. With no line, the screen says "No starting point from this gym".
+- Totals are shown **only together with a starting-point line**, for the options that line compares. Two bare numbers side by side would read as an order that nothing has tested. With no line, the screen says "No starting point from this gym", unless the athlete's own record names an option.
 - What is shown is the full snapshot total, "10 or more athletes" and the date. It never shows a figure with this athlete taken out, the adjusted figure, the exact count, who is in it, or how this athlete compares with it.
 - **The cost:** in a small gym a total can hardly ever be replaced. With 12 contributors, 10 contributions must change: a new usable episode of the same option in the same band, or an athlete joining. That may take years, and once the maximum age has passed a small gym may have no total at all.
 
@@ -300,7 +300,7 @@ Each part is multiplied by its share squared and the parts are added. The error 
 3. the practice-only guard of section 5 does not stop it. That guard reads this athlete's **own** episodes, so it does not apply to an option they have not tried;
 4. the option's own average, if there is one, did not go the wrong way.
 
-**Ruling C is not used here** (call 22). The line is never an answer about one piece of work, so it may appear where section 3.3's answer is "not known". Baselines that were already rising are therefore a required case in 8.1.
+**Ruling C is not used here** (call 22). The line is never an answer about one piece of work, so it may appear where section 3.3's answer is "not known". Baselines that were already rising are therefore a required case in 8.1. Where a card also says "the checks did not support an improvement", the line adds: "This answers a different question: where to start, not whether that work helped."
 
 If two bands point to different options, nothing is shown. If the athlete's own record names an option, that line stands alone.
 
@@ -371,7 +371,7 @@ Limits are read before any ordering, for every option. **An option past a limit 
 | Supervision | The coach's own words (`pilot/athleteMinorLimits.ts:52`) | Code cannot compare text. It is shown word for word, and confirmed in the same way |
 | Weight-cut percent of body weight | `pilot/athleteMinorLimits.ts:51` | No option here is a weight cut, so there is nothing to compare. For a minor it is still asked for, and NUTRI-2's plans apply it |
 
-**An option is not compared or named until its uncheckable limits are confirmed.** Where the athlete has a heat or supervision limit set, each option that could be compared carries a "fits this limit" confirmation in the list, for a minor or an adult. It appears only once naming is switched on (slice 16) and at least two options in a band could be compared, or once the starting point is (slice 23), for every option with a gym total. Option D never asks for it. Confirming is not an ask under rule 2.
+**An option is not compared or named until its uncheckable limits are confirmed.** Where the athlete has a heat or supervision limit set, each option that could be compared carries a "fits this limit" confirmation in the list, for a minor or an adult. It appears only once naming is switched on (slice 16) and at least two options in a band could be compared, or once the starting point is (slice 23), for every option with a gym total in a band where at least two have one. Option D never asks for it. Confirming is not an ask under rule 2.
 
 **Skipping one must not change the winner.** While any option with a usable episode in the band is unconfirmed, none in that band is named, and the screen says which to confirm. If the coach answers that an option does not fit, it is treated like one past a limit: out of the comparison, and the line about any named option says so by name. So every limit is dealt with before any ordering, as the work item asks. The coach can still accept an unconfirmed option.
 
@@ -544,7 +544,7 @@ The hold-out then tests that one choice. If (d) or (e) wins the exploration, sec
 
 It stays out of the first simulation. It is built on values that simulation settles, it covers behaviours only, and adding it would multiply the arms of a hold-out that runs once. It gets its own pre-registration, fresh seeds and its own single hold-out, **before any build that reads across athletes**.
 
-**When it may run.** If the behaviour scope of the first simulation passed. Or if that scope failed only because the draft was too quiet: row 5 for silence, row 3 for too little gain, rows 2 and 8 "not evaluated" for the same reason, or row 7 for the next-step prompt; and no other row failed. Then naming stays off, and two reviewers may approve, **for the starting point only**, every value from the committed choice that a usable episode and its range need: the version of rule 2 with its N, how old an input may be, how long after the work a reading may fall, the range, the allowance for neighbouring readings, and the bands. The starting point's own pre-registration sets its confidence level and its least number of own episodes. In any other case it does not run.
+**When it may run.** If the behaviour scope of the first simulation passed. Or if that scope failed only because the draft was too quiet: row 5 for silence, row 3 for too little gain, rows 2 and 8 "not evaluated" for the same reason, or row 7 for the next-step prompt or "Improved after", which the starting point does not use; and no other row failed. Then naming stays off, and two reviewers may approve, **for the starting point only**, every value from the committed choice that a usable episode and its range need: the version of rule 2 with its N, how old an input may be, how long after the work a reading may fall, the range, the allowance for neighbouring readings, and the bands. The starting point's own pre-registration sets its confidence level and its least number of own episodes. In any other case it does not run.
 
 **Compared:** own record only; own record plus the starting point, for each K and each range; the coach's usual pick, at the coach levels of section 8. An arm is eligible only if it passes rows S1, S2 and S5. Then the most true gain wins.
 
@@ -559,7 +559,7 @@ It stays out of the first simulation. It is built on values that simulation sett
 
 | # | Must hold in the hold-out |
 |---|---|
-| S1 | False starting points stay under the fixed rate where no option differs, coach selection and mixed growth included |
+| S1 | False starting points stay under the fixed rate in **every** case where no option differs, coach selection, mixed growth and rising baselines included |
 | S2 | Starting points that are wrong **for this athlete** stay under a fixed rate, counted separately for athletes who differ from their gym and for those who respond less or more to everything |
 | S3 | More true gain than own record only, over a fixed number of sessions, by a fixed margin, at a named coach level that picks better than chance |
 | S4 | No worse than the coach's usual pick, and no worse than own record only, beyond a fixed margin, at **every** coach level and for each group in S2 |
@@ -686,21 +686,21 @@ The raw facts and the plain list do not wait on this. An answer before slices 2 
 
 Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "worked", "efficient"), the 021 proposal's own open questions, comment 8107008694.
 
-**Open for a later owner question** (App Overwatch, #3129 comment 8147235616: the strict reading stands for the first version). To be raised only if the starting point's simulation shows it matters. Nothing waits on it.
+**Open for a later owner question** (App Overwatch, #3129 comment 8147235616: the strict reading stands for the first version; that comment covers the first two rows only). To be raised only if the starting point's simulation shows it matters. Nothing waits on it.
 
 | May gym totals also use | Cost of leaving it out |
 |---|---|
 | Check-in answers, so that energy gets a starting point | Energy has none, however many athletes a gym has |
 | Days from first to last session, and starting level | Growth, and room to improve, are less controlled. Days sit close to "attendance", which B bars; starting level is on neither of B's lists |
-| The setting of a reading, read in the same strict way by this design | A total cannot tell a gain seen only in practice |
+| The setting of a reading. **App Overwatch was not asked about this one:** it is this design's own strict reading | A total cannot tell a gain seen only in practice |
 
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e` and on call 16 at `89819e79`. Call 17 was added after the reviews at `47ba5679` (comments 8110733556 and 8110821638), and both voted on it at `ef87c256`. After the owner's answers of 2026-12-28, calls 1, 2, 10 and 16 were voted on again and calls 18 to 21 were added; both voted on those eight at `9f111b0a`. Call 22 came after that, and its votes are pending. The other votes did not change. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e` and on call 16 at `89819e79`. Call 17 was added after the reviews at `47ba5679` (comments 8110733556 and 8110821638), and both voted on it at `ef87c256`. After the owner's answers of 2026-12-28, calls 1, 2, 10 and 16 were voted on again and calls 18 to 21 were added; both voted on those eight at `9f111b0a`. Call 22 came after that, and call 8's wording changed with it; both voted on 22 and agreed to 8's new wording at `96364803`. The other votes did not change. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
-| 1 | What orders options | A separate comparison with a range, on the athlete's own record. The gym's starting point is a separate line, never counts as that naming, and obeys the same guards / one blended order / ruling C's verdict / the coach's review | Agree | Agree |
+| 1 | What orders options | A separate comparison with a range, on the athlete's own record. The gym's starting point is a separate line, never counts as that naming, and obeys the same limits / one blended order / ruling C's verdict / the coach's review | Agree | Agree |
 | 2 | What is compared | Change, among episodes with similar sessions, days and starting level. For a gym total, sessions only, because B allows no more / change divided by sessions / minutes or load | Agree | Agree |
 | 3 | How a tier is read | Only with a stored direction / assume a fault | Agree | Agree |
 | 4 | "Little change" | Evidence that change is small both ways, off until that size is set / same as "no improvement shown" | Agree | Agree |
@@ -721,7 +721,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 19 | Where the starting point is simulated | On its own, after the first simulation passed or was only too quiet, and before any build that uses it / inside the first simulation | Agree | Agree |
 | 20 | When a total may change | A new snapshot only when at least 10 athletes' contributions differ from every one ever shown; taken down on a deletion and at a maximum age / after a set time / never | Agree | Agree |
 | 21 | "Improved after" for one piece of work | Only with answer 4 and both of ruling C's tests met / with answer 4 alone | Agree | Agree |
-| 22 | Ruling C and the starting point | Not used, because the line is not an answer about one piece of work; rising baselines are tested instead / no line where ruling C abstains on an own episode | Pending | Pending |
+| 22 | Ruling C and the starting point | Not used, because the line is not an answer about one piece of work; rising baselines are tested instead / no line where ruling C abstains on an own episode | Agree | Agree |
 
 ### 11.3 Outside sources
 
