@@ -78,7 +78,8 @@ function sessionsOf(readings: readonly CodedReading[]): readonly CodedSession[] 
 
 /**
  * The day a session was held: the day most of its readings are on, the later of two with as many, or the day before that one
- * when the session has a reading there too, because it ran past midnight. One reading dated wrongly, early or late, does not move it.
+ * when the session has a reading there too, because it ran past midnight. A wrong date does not move it while more of the readings
+ * are rightly dated.
  */
 function mainDayOf(session: CodedSession): number {
   const most = Math.max(...session.days.values());
