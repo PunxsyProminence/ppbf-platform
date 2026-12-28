@@ -1,0 +1,240 @@
+import { gymDayIso } from '../../lib/gymTime';
+import { barFor, lessonBarInForce, type LearningPolicyRow, type ObserverCalibrationBar } from './learningPolicies';
+import { watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
+import type { LessonLedgerInputs } from './lessonLedgerInputs';
+import { convertLessonBar } from './lessonPolicyConverter';
+import {
+  busiestWeek, lessonBaselineWindow, lessonLook, lessonRangeBlockers, sessionsSinceTier,
+} from './lessonTestedRange';
+import { admitObservations } from './patterns/evidence';
+import type { LedgerGap } from './patterns/fromLedger';
+import { barInForce, evaluateStoredPatternStanding, observationFromStored, standingBars, type StoredBehaviourReading } from './patterns/fromStore';
+import { buildSessionRateSeries } from './patterns/inference/drift';
+import type { ImprovementDirection } from './patterns/inference/singleCase';
+import { assessLessonCalibration } from './patterns/lessonCalibration';
+import { evaluateValidatedAthleteLesson } from './patterns/lessons';
+import { patternWindowPhase } from './patterns/tiers';
+import type { BehaviourObservation, InterventionAdherence } from './patterns/types';
+
+// The lesson evaluator's judging: every lesson of one athlete on one behaviour, from the record as it stands at one review
+// point (docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8d). Pure: no database and no clock. It reads the bars, finds
+// each lesson's window and its one look, works out whose readings count, asks the engine, names every tested limit the lesson
+// is outside, and asks the label step. It saves nothing, and nothing calls it yet.
+
+/** One current execution of this athlete's, as the ledger holds it, begun by the review point or with no start recorded. */
+export interface LessonExecution {
+  readonly executionId: string;
+  readonly protocolId: string | null;
+  /** The behaviour its protocol names. Null when it names none: then nobody can say it was not a lesson on this one. */
+  readonly behaviourKey: string | null;
+  readonly startedAt: string | null;
+  readonly endedAt: string | null;
+  readonly adherence: InterventionAdherence;
+  /** lessonLedgerInputs.ts, for the same execution. */
+  readonly inputs: Pick<LessonLedgerInputs, 'intervention' | 'gaps' | 'outcome'>;
+  /** pilot.knowledge_ladder_snapshot_when_begun and pilot.knowledge_ladder_established_when_begun (SIA-23). */
+  readonly patternSnapshotId: string | null;
+  readonly patternEstablishedWhenBegun: boolean;
+}
+
+export interface LessonRecord {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly behaviourKey: string;
+  /** behaviour_keys.improvement_direction. */
+  readonly improvementDirection: ImprovementDirection | null;
+  /** The end of the last closed gym day. Nothing made later is read, a review included. */
+  readonly reviewPoint: string;
+  /** The gym's bars in force (listActiveLearningPolicies). */
+  readonly activePolicies: readonly LearningPolicyRow[];
+  /**
+   * The gym's reports of this behaviour, every athlete's: they judge the coach pairs. Those a revision replaced are included,
+   * because the label step follows a revision back to them; everything else here is given the live ones only.
+   */
+  readonly gymReadings: readonly StoredBehaviourReading[];
+  /** Every current execution on this behaviour, undelivered ones too, and every one whose protocol names no behaviour. */
+  readonly executions: readonly LessonExecution[];
+  /** evidence_cutoff of the first `established` snapshot ever saved for this athlete and behaviour, replaced ones included. */
+  readonly firstEstablishedCutoff: string | null;
+  /** What the label step last asked to be kept, by current execution id. */
+  readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
+  /** The gym days with a recorded visit. Null when not read. */
+  readonly visitDays: readonly string[] | null;
+}
+
+export type JudgedLesson =
+  /** Not looked at. It stays open, so it stops the stronger labels of the lessons after it (design section 8c). */
+  | { readonly state: 'no_look'; readonly executionId: string; readonly reasons: readonly (LedgerGap | 'NO_SESSION_BEFORE_LESSON' | 'NO_LOOK_YET')[] }
+  | {
+    /** `review_missing`: the look is made, and no coach had reviewed the lesson by the review point. */
+    readonly state: 'looked' | 'review_missing';
+    readonly executionId: string;
+    readonly look: NonNullable<LessonForLabel['look']>;
+    readonly watch: LessonLabelWatch;
+  };
+
+export type LessonJudgement =
+  | { readonly state: 'not_judged'; readonly reason: 'NO_LESSON_BAR_IN_FORCE' | 'LESSON_BAR_REFUSED' | 'BETTER_IS_NOT_LESS_OFTEN'; readonly details: readonly string[] }
+  | { readonly state: 'judged'; readonly lessons: readonly JudgedLesson[] };
+
+/** The gym's calibration bar in force; null when there is none, or none that can be read: then no coach counts. */
+function calibrationBar(policies: readonly LearningPolicyRow[]): ObserverCalibrationBar | null {
+  const row = barInForce(policies, 'observer_calibration');
+  try {
+    return row && barFor('observer_calibration', row.parameters) as ObserverCalibrationBar;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asks once for each state of the record. The look and the first reach are asked for day by day, and each asking is a run of
+ * an engine; between two days with nothing new to read there is nothing new to answer. So the runs are bounded by the days
+ * the record changes on, never by the days that pass.
+ */
+function oncePerState<T>(stateAt: (asOf: string) => string, ask: (asOf: string) => T): (asOf: string) => T {
+  const answers = new Map<string, T>();
+  return (asOf) => {
+    const state = stateAt(asOf);
+    if (!answers.has(state)) answers.set(state, ask(asOf));
+    return answers.get(state)!;
+  };
+}
+
+export function judgeLessons(record: LessonRecord): LessonJudgement {
+  const { organizationId, athleteId, behaviourKey, reviewPoint, activePolicies, improvementDirection } = record;
+  const scope = { organizationId, athleteId, behaviourKey };
+  const notJudged = (reason: Extract<LessonJudgement, { state: 'not_judged' }>['reason'], details: readonly string[] = []): LessonJudgement => (
+    Object.freeze({ state: 'not_judged' as const, reason, details: Object.freeze([...details]) })
+  );
+  const bar = lessonBarInForce(activePolicies);
+  if (!bar) return notJudged('NO_LESSON_BAR_IN_FORCE');
+  const converted = convertLessonBar(bar);
+  if (converted.state !== 'converted') return notJudged('LESSON_BAR_REFUSED', [...converted.reasons, ...converted.missingFields]);
+  // OD-2026-12-27-006: the values were tested on faults only.
+  if (improvementDirection !== 'decrease') return notJudged('BETTER_IS_NOT_LESS_OFTEN');
+  const { policies } = converted;
+  const { verdictPolicy, dualCriterionRule, lessonPolicy } = policies.behaviourLesson;
+
+  const replaced = new Set(record.gymReadings.map((row) => row.supersedes_observation_id));
+  const liveRows = record.gymReadings.filter((row) => !replaced.has(row.observation_id));
+  const live = liveRows.map(observationFromStored);
+  const own = live.filter((reading) => reading.athleteId === athleteId);
+  /** Any coded reading, counting or not (lessonTestedRange.ts). */
+  const coded = admitObservations(scope, own, reviewPoint).admitted;
+  const times = live.map((reading) => Date.parse(reading.observedAt)).sort((left, right) => left - right);
+  const madeBy = (asOf: string): number => times.filter((time) => time <= Date.parse(asOf)).length;
+
+  const { bar: patternBar } = standingBars(activePolicies);
+  // Each reading's gym day, worked out once: it is the slow part.
+  const [gymDays, codedDays] = [live, coded].map((readings) => readings.map((reading) => gymDayIso(reading.observedAt) ?? ''));
+  const windowFrom = (asOf: string): string => (patternBar && patternWindowPhase(patternBar, asOf)?.[0].from) ?? '';
+  /** Whether everything coded of the athlete in the window, counting or not, could make the tier. Less is counted, never more. */
+  const couldBeEstablished = (asOf: string): boolean => {
+    const needs = patternBar?.tiers.established;
+    const from = windowFrom(asOf);
+    const current = coded.filter((reading, index) => Date.parse(reading.observedAt) <= Date.parse(asOf) && codedDays[index] >= from);
+    return needs !== undefined && new Set(current.map((reading) => reading.sessionId)).size >= needs.minimumSessions
+      && new Set(current.map((reading) => reading.taskContextKey)).size >= needs.minimumContexts;
+  };
+  // The tier engine reads what was made by then and drops what has left its window, so its answer moves only with those two.
+  const establishedAt = oncePerState(
+    (asOf) => { const from = windowFrom(asOf); return `${madeBy(asOf)}/${gymDays.filter((day) => day < from).length}`; },
+    (asOf) => couldBeEstablished(asOf)
+      && evaluateStoredPatternStanding({ ...scope, asOf, activePolicies, gymReadings: liveRows }).evaluation?.tier === 'established',
+  );
+  /** From the first saved snapshot's own day on, an earlier first reach is all today's record could add, so it is not asked. */
+  const sinceTier = (startedAt: string): number | null => {
+    const saved = Date.parse(record.firstEstablishedCutoff ?? '');
+    const until = saved < Date.parse(startedAt) ? saved : Number.POSITIVE_INFINITY;
+    return sessionsSinceTier({
+      readings: coded, startedAt, firstSavedCutoff: record.firstEstablishedCutoff,
+      establishedAt: (asOf) => Date.parse(asOf) < until && establishedAt(asOf),
+    });
+  };
+
+  const calibration = calibrationBar(activePolicies);
+  const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
+  const points = (readings: Parameters<typeof buildSessionRateSeries>[0] = []): number => buildSessionRateSeries(readings).length;
+
+  const lookAt = ({ inputs: { intervention, gaps, outcome }, patternSnapshotId, patternEstablishedWhenBegun }: LessonExecution) => {
+    const none = (...reasons: Extract<JudgedLesson, { state: 'no_look' }>['reasons']) => ({ state: 'no_look' as const, reasons: Object.freeze(reasons) });
+    if (!intervention) return none(...gaps);
+    const { startedAt } = intervention;
+    const window = lessonBaselineWindow(coded, startedAt);
+    if (!window) return none('NO_SESSION_BEFORE_LESSON');
+    const { baselineFrom } = window;
+    // A session across the window's start is left out whole, and the verdicts are worked out from the very readings the engine gets.
+    const begunBefore = new Set(own.filter((reading) => at(reading) < Date.parse(baselineFrom)).map((reading) => reading.sessionId));
+    const observations = own.filter((reading) => !begunBefore.has(reading.sessionId));
+    const beforeStart = (reading: BehaviourObservation): boolean => at(reading) < Date.parse(startedAt);
+    const calibrationAt = (asOf: string) => assessLessonCalibration({
+      ...scope, observations, calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
+    });
+    const evaluate = (asOf: string) => evaluateValidatedAthleteLesson({
+      ...scope, intervention, outcome, asOf, reviewedBy: reviewPoint, improvementDirection, dualCriterionRule,
+      policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, calibration: calibrationAt(asOf),
+      patternState: patternEstablishedWhenBegun ? 'ESTABLISHED_IN_CONTEXT' : 'INSUFFICIENT_EVIDENCE',
+      preObservations: observations.filter(beforeStart), postObservations: observations.filter((reading) => !beforeStart(reading)),
+    });
+    const found = lessonLook({
+      readings: coded, startedAt, until: reviewPoint,
+      pointsBy: oncePerState((asOf) => String(madeBy(asOf)), (asOf) => points(evaluate(asOf).compared?.after)),
+    });
+    if (!found) return none('NO_LOOK_YET');
+
+    const engine = evaluate(found.asOf);
+    const outside = lessonRangeBlockers({
+      baselinePoints: points(engine.compared?.before),
+      afterPoints: found.afterPoints,
+      busiestWeek: busiestWeek(coded, baselineFrom, found.asOf),
+      // With no `established` snapshot when it began the engine already blocks it by that name, and there is no tier to count from.
+      sessionsSinceTier: patternEstablishedWhenBegun ? sinceTier(startedAt) : 0,
+    });
+    const evaluation = Object.freeze({
+      ...engine, eligible: engine.eligible && outside.length === 0, blockers: Object.freeze([...outside, ...engine.blockers]),
+    });
+    // Whose readings count is asked again tonight (Q8, #3005 comment 8149460254): a pair that lapsed suspends the label.
+    const { verdicts, held } = calibrationAt(reviewPoint);
+    const inHeld = new Set(held.flatMap(({ observationIds }) => observationIds));
+    const reviewed = outcome !== null && Date.parse(outcome.reviewedAt ?? '') <= Date.parse(reviewPoint);
+    return {
+      state: reviewed ? 'looked' as const : 'review_missing' as const,
+      look: Object.freeze({ evaluation, baselineFrom, patternSnapshotId, patternEstablishedWhenBegun }),
+      counting: new Set([...verdicts].flatMap(([id, verdict]) => (verdict === 'counting' && !inHeld.has(id) ? [id] : []))),
+    };
+  };
+
+  const looks = new Map(record.executions.map((execution) => [execution, lookAt(execution)]));
+  const forLabel = (execution: LessonExecution): LessonForLabel => {
+    const { executionId, protocolId, startedAt, endedAt, adherence } = execution;
+    const found = looks.get(execution)!;
+    return {
+      organizationId, athleteId, behaviourKey: execution.behaviourKey ?? behaviourKey, executionId, protocolId, endedAt, adherence,
+      // One that may have been a lesson on this behaviour: the label step reads it as a lesson with no known start (F11).
+      startedAt: execution.behaviourKey === null ? null : startedAt,
+      look: found.state === 'no_look' ? null : found.look,
+    };
+  };
+  const counting = new Map([...looks].flatMap(([{ executionId }, found]) => (found.state === 'no_look' ? [] : [[executionId, found.counting] as const])));
+  // The replaced ones too: a saved take-back can name one, and its revision keeps that verdict.
+  const readings = record.gymReadings.filter((row) => row.athlete_id === athleteId).map(observationFromStored);
+
+  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution): JudgedLesson => {
+    const { executionId } = execution;
+    const found = looks.get(execution)!;
+    if (found.state === 'no_look') return Object.freeze({ ...found, executionId });
+    // An execution naming no behaviour matters while it was open at any time from this lesson's start on; with no end it still is.
+    const alongside = record.executions.filter((other) => (
+      other.behaviourKey !== null || !(Date.parse(other.endedAt ?? '') < Date.parse(execution.startedAt ?? ''))
+    ));
+    return Object.freeze({
+      state: found.state, executionId, look: found.look,
+      watch: watchLessonLabel({
+        ...scope, improvementDirection, policies, executionId, lessons: alongside.map(forLabel), asOf: reviewPoint,
+        readings, counting, savedTakeBacks: record.savedTakeBacks, visitDays: record.visitDays,
+      }),
+    });
+  });
+  return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
+}

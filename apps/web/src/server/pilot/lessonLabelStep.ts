@@ -1,6 +1,7 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { LESSON_LABELS, type LessonLabel } from './learningPolicies';
 import { isEffectRuleRegression, lessonLabelText, type ConvertedLessonPolicies, type LessonLabelRules } from './lessonPolicyConverter';
+import type { LessonRangeBlocker } from './lessonTestedRange';
 import { collapseToEpisodes } from './patterns/episodes';
 import { admitObservations } from './patterns/evidence';
 import { buildSessionRateSeries } from './patterns/inference/drift';
@@ -11,7 +12,7 @@ import type { BehaviourObservation, InterventionAdherence } from './patterns/typ
 // SHADOW lesson labels (build item 12's label step; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8).
 // Pure: no database, no clock, no number of its own. From the engine's results and the converted bar's label rules,
 // decideLessonLabel says which label one lesson may carry, or none and why, and watchLessonLabel whether it still stands,
-// which follow-ups held, and whether a re-check is due. Nothing in production calls either yet
+// which follow-ups held, and whether a re-check is due. lessonJudgement.ts asks, nothing in production calls that yet
 // (shadowChainWiring.test.ts), and no row carries a label.
 //
 // THE CALLER (the evaluator) hands in every current execution of this behaviour for this athlete, undelivered ones
@@ -38,7 +39,8 @@ export interface LessonForLabel {
   readonly adherence: InterventionAdherence;
   /** Null until the engine has judged it, whatever the engine said. */
   readonly look: {
-    readonly evaluation: AthleteLessonEvaluation;
+    /** The engine's result, with every tested limit the lesson is outside among its blockers (lessonTestedRange.ts). */
+    readonly evaluation: Omit<AthleteLessonEvaluation, 'blockers'> & { readonly blockers: readonly (LessonReasonCode | LessonRangeBlocker)[] };
     /**
      * The start of the baseline window the look was given (SHADOW_LESSON_BAR_V2.md section 9: 84 gym days back from the last
      * session before the lesson, whether or not that one counts, so a change in who counts never moves it). It is the
@@ -71,6 +73,7 @@ export type LessonLabelReason =
   | 'ANOTHER_LESSON'
   | 'NOT_EARLIER'
   | 'TOO_FEW_DEMONSTRATIONS'
+  | LessonRangeBlocker
   | LessonReasonCode;
 
 export interface LessonLabelStanding {

@@ -124,27 +124,9 @@ interface Probe {
 const UNCALLED: readonly Probe[] = [
   {
     id: 'SIA-04',
-    fixed: 'something outside its own module calls the lesson engine',
-    needle: 'evaluateValidatedAthleteLesson',
-    today: ['src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts'],
-  },
-  {
-    id: 'SIA-04',
-    fixed: 'something calls the lesson-bar converter',
-    needle: 'convertLessonBar',
-    today: ['src/server/pilot/lessonPolicyConverter.ts'],
-  },
-  {
-    id: 'SIA-04',
-    fixed: 'something calls the step that gives a lesson its label',
-    needle: 'decideLessonLabel',
-    today: ['src/server/pilot/lessonLabelStep.ts'],
-  },
-  {
-    id: 'SIA-04',
-    fixed: 'something calls the step that watches a lesson\'s label',
-    needle: 'watchLessonLabel',
-    today: ['src/server/pilot/lessonLabelStep.ts'],
+    fixed: 'something calls the lesson evaluator\'s judging',
+    needle: 'judgeLessons',
+    today: ['src/server/pilot/lessonJudgement.ts'],
   },
   {
     id: 'SIA-04',
@@ -162,6 +144,19 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   test.failing(`${id}: ${fixed}`, () => {
     expect(calling(SERVER, needle).filter((file) => !today.includes(file)).length).toBeGreaterThan(0);
   });
+});
+
+// Four of SIA-04's pairs, each looking for a caller of one lesson step. The judging (PR 5a of #3005's lesson-evaluator item)
+// is that caller, so this case replaced them. Nothing calls the judging yet: its own pair is above.
+test('SIA-04: the lesson evaluator\'s judging is the one caller of the bar converter, the engine and the label step', () => {
+  const judging = 'src/server/pilot/lessonJudgement.ts';
+  expect(naming(SERVER, 'convertLessonBar')).toEqual([judging, 'src/server/pilot/lessonPolicyConverter.ts']);
+  expect(naming(SERVER, 'evaluateValidatedAthleteLesson')).toEqual([judging, 'src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts']);
+  expect(naming(SERVER, 'watchLessonLabel')).toEqual([judging, 'src/server/pilot/lessonLabelStep.ts']);
+  for (const step of ['convertLessonBar', 'evaluateValidatedAthleteLesson', 'watchLessonLabel']) expect(calling(SERVER, step)).toContain(judging);
+  // The step that gives the label is called by the one that watches it, in the same file.
+  expect(naming(SERVER, 'decideLessonLabel')).toEqual(['src/server/pilot/lessonLabelStep.ts']);
+  expect(code('src/server/pilot/lessonLabelStep.ts')).toContain('const decision = decideLessonLabel(input);');
 });
 
 test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {
@@ -315,7 +310,7 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
     'athleteCheckIns.ts', 'wellnessTrend.ts', 'weeklySessionLoad.ts'].map((name) => `${PILOT}/${name}`);
   const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyApprovedV2.ts', 'lessonPolicyConverter.ts',
-    'lessonLabelStep.ts', 'lessonLedgerInputs.ts', 'lessonTestedRange.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
+    'lessonJudgement.ts', 'lessonLabelStep.ts', 'lessonLedgerInputs.ts', 'lessonTestedRange.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
 
   test('SIA-14 today: no pattern, ladder or lesson file reads check-ins or gaps, and no check-in or gap file reads the ladder or a behaviour', () => {
     expect(PATTERN_TRACK.length).toBeGreaterThan(15);

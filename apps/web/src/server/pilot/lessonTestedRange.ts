@@ -3,7 +3,7 @@ import type { BehaviourObservation } from './patterns/types';
 
 // The range the v2 lesson values were tested in (docs/current/SHADOW_LESSON_BAR_V2.md section 9, points 1 to 3), for the
 // lesson evaluator. Pure: no database, no clock. It says which sessions are a lesson's baseline, when its one look is, how
-// long after the tier it began, and which of the tested limits it is outside. It judges no lesson, and nothing calls it yet.
+// long after the tier it began, and which of the tested limits it is outside. It judges no lesson: lessonJudgement.ts does.
 //
 // The answers it is built to are App Overwatch's (#3005 comments 8149460254 and 8150185239): AI calls under
 // OD-2026-12-11-005, to be listed for the owner's end-of-build review.
