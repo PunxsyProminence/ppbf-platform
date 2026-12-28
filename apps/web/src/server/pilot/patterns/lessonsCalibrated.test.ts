@@ -68,7 +68,7 @@ function evaluate(over: Partial<EvaluateAthleteLessonInput> = {}) {
     preObservations, postObservations, ...over,
   });
 }
-const NEW_CODES = ['LESSON_ATTEMPT_HELD', 'NO_IMPROVEMENT_IN_TRAINED_SETTING'];
+const NEW_CODES = ['LESSON_ATTEMPT_HELD', 'LESSON_READING_WITHOUT_VERDICT', 'NO_IMPROVEMENT_IN_TRAINED_SETTING'];
 
 test('the control: a lesson that meets everything is eligible, with verdicts and without', () => {
   expect(evaluate().blockers).toEqual([]);
@@ -114,6 +114,45 @@ describe('only a counting reading adds', () => {
   });
 });
 
+test('nor is the time of day asked of one that does not count', () => {
+  const morning = [1, 3, 6, 8].map((day) => reading(`morning-${day}`, day, C, { observerAccountId: 'coach-b' }, -600));
+  const postObservations = [...AFTER, ...morning];
+  expect(evaluate({ postObservations }).blockers).toEqual(expect.arrayContaining(['SERIES_TIMING_DIFFERS']));
+  expect(evaluate({ postObservations, calibration: verdictsOf([...BEFORE, ...postObservations], morning.map((each) => each.observationId)) }).blockers).toEqual([]);
+});
+
+describe('the verdicts cover the readings they are handed in with', () => {
+  const missing = ['LESSON_READING_WITHOUT_VERDICT'];
+
+  test('one after the start that the verdicts never saw blocks, alone or in an attempt that has some', () => {
+    const same = reading('unseen', 6, F, { taskContextKey: 'context:sparring', opportunityKey: 'attempt-d6-1', observerAccountId: 'coach-c' }, 1);
+    for (const unseen of [same, { ...same, opportunityKey: 'its-own' }]) {
+      expect(evaluate({ postObservations: [...AFTER, unseen], calibration: verdictsOf([...BEFORE, ...AFTER]) }).blockers).toEqual(missing);
+    }
+  });
+
+  test('before the start: an attempt with some blocks, and one with none is older than the window', () => {
+    const other = reading('unseen', -10, C, { taskContextKey: 'context:sparring', opportunityKey: 'attempt-d-10-1', observerAccountId: 'coach-c' }, 1);
+    const calibration = verdictsOf([...BEFORE, ...AFTER]);
+    expect(evaluate({ preObservations: [...BEFORE, other], calibration }).blockers).toEqual(missing);
+    expect(evaluate({ preObservations: [...BEFORE, ...session(-90, [C, C, C, C])], calibration }).blockers).toEqual([]);
+    // An attempt across the start, seen only after it.
+    const [left, right] = [reading('left', 0, F, { opportunityKey: 'across' }, -1), reading('right', 0, F, { opportunityKey: 'across' }, 1)];
+    const across = { preObservations: [...BEFORE, left], postObservations: [...AFTER, right] };
+    expect(evaluate({ ...across, calibration: verdictsOf([...BEFORE, ...across.postObservations]) }).blockers).toEqual(missing);
+  });
+
+  test('two records with one id on the same side block, in either order and on either side', () => {
+    const copy = (of: BehaviourObservation) => ({ ...of, observerAccountId: 'coach-c' });
+    const [first, last] = [BEFORE[0], AFTER[0]];
+    for (const over of [
+      { postObservations: [...AFTER, copy(last)] }, { postObservations: [copy(last), ...AFTER] },
+      { preObservations: [...BEFORE, copy(first)] }, { preObservations: [copy(first), ...BEFORE] },
+    ]) expect(evaluate(over).blockers).toEqual(expect.arrayContaining(['DUPLICATE_OBSERVATION_ID']));
+    expect(evaluate({ postObservations: [...AFTER, copy(last)], calibration: undefined }).blockers).toEqual([]);
+  });
+});
+
 describe('any reading can still block', () => {
   test('a fault back in the trained setting, seen by a coach who does not count', () => {
     const postObservations = [...AFTER, reading('seen', 6, F, { observerAccountId: 'coach-b' }, 9)];
@@ -155,7 +194,7 @@ describe('a reading the engine drops at the start blocks, because the verdicts w
     const preObservations = [...BEFORE, ...revisions];
     const calibration = verdictsOf([...preObservations, ...postObservations], ['f1', 'f2'], null);
     const result = evaluate({ preObservations, postObservations, calibration });
-    expect(result.blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);
+    expect(result.blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE', 'LESSON_READING_WITHOUT_VERDICT']);
     expect(result.excluded).toContainEqual({ kind: 'observation', id: 'f1-again', reason: 'OBSERVATION_OUTSIDE_PHASE' });
     // In their own list they are what counts, and without verdicts nothing here changed.
     expect(evaluate({ postObservations: [...postObservations, ...revisions], calibration }).blockers).toEqual([]);
@@ -166,7 +205,7 @@ describe('a reading the engine drops at the start blocks, because the verdicts w
     const revisions = faults.map((each, index) => ({ ...each, observationId: BEFORE[index].observationId, supersedesObservationId: each.observationId }));
     const over = { postObservations: [...postObservations, ...revisions] };
     const calibration = verdictsOf([...BEFORE, ...over.postObservations], ['f1', 'f2'], null);
-    expect(evaluate({ ...over, calibration }).blockers).toEqual(['DUPLICATE_OBSERVATION_ID']);
+    expect(evaluate({ ...over, calibration }).blockers).toEqual(['DUPLICATE_OBSERVATION_ID', 'LESSON_READING_WITHOUT_VERDICT']);
     expect(evaluate({ ...over, calibration: undefined }).blockers).toEqual([]);
   });
 
@@ -174,7 +213,7 @@ describe('a reading the engine drops at the start blocks, because the verdicts w
     const revisions = faults.map((each) => ({ ...each, observationId: `${each.observationId}-again`, supersedesObservationId: each.observationId }));
     const over = { postObservations: [...postObservations, { ...revisions[0], observedAt: '' }, ...revisions] };
     const calibration = verdictsOf([...BEFORE, ...over.postObservations], ['f1', 'f2'], null);
-    expect(evaluate({ ...over, calibration }).blockers).toEqual(['INVALID_TIMESTAMP']);
+    expect(evaluate({ ...over, calibration }).blockers).toEqual(['INVALID_TIMESTAMP', 'DUPLICATE_OBSERVATION_ID', 'LESSON_READING_WITHOUT_VERDICT']);
     expect(evaluate({ ...over, calibration: undefined }).blockers).toEqual([]);
   });
 
@@ -183,7 +222,17 @@ describe('a reading the engine drops at the start blocks, because the verdicts w
     const stray = reading('stray', 6, C, { ...sparring, athleteId: 'athlete-2' }, 9);
     expect(evaluate({ preObservations: [...BEFORE, stray] }).blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);
     expect(evaluate({ postObservations: [...AFTER, reading('stray', -8, F)] }).blockers).toEqual(['OBSERVATION_OUTSIDE_PHASE']);
+    for (const over of [{ preObservations: [...BEFORE, { ...stray, observedAt: '' }] }, { postObservations: [...AFTER, { ...stray, observedAt: '' }] }]) {
+      expect(evaluate(over).blockers).toEqual(['INVALID_TIMESTAMP']);
+    }
   });
+});
+
+test('a held attempt in a session under way at the start blocks, as it still counts for transfer and retention', () => {
+  const [early, late] = [reading('early', 0, F, { sessionId: 'session-0', taskContextKey: 'context:bag' }, -1), reading('late', 0, C, { sessionId: 'session-0' }, 5)];
+  const [preObservations, postObservations] = [[...BEFORE, early], [...AFTER, late]];
+  const calibration = { ...verdictsOf([...preObservations, ...postObservations]), held: [{ attemptKey: episodeKeyOf(late), observationIds: ['late'] }] };
+  expect(evaluate({ preObservations, postObservations, calibration }).blockers).toEqual(['LESSON_ATTEMPT_HELD']);
 });
 
 describe('improvement in the trained setting, before transfer', () => {
@@ -281,18 +330,20 @@ describe('the look and the review have their own cutoffs', () => {
     const postObservations = [...AFTER, ...relapse];
     const result = evaluate({ postObservations, outcome: late, reviewedBy: at(20) });
     expect(result.blockers).toEqual([]);
-    expect(result.compared).toEqual(evaluate().compared);
+    expect(result).toEqual(evaluate());
     // At a later look the same readings do block.
     expect(evaluate({ postObservations, outcome: late, asOf: at(20) }).blockers).toEqual(expect.arrayContaining(['POST_INTERVENTION_REGRESSION']));
   });
 
   test('nor into the baseline, and nothing else about the look moves with it', () => {
     const preObservations = [...BEFORE, reading('misfiled', 15, F)];
-    expect(evaluate({ preObservations, outcome: late, reviewedBy: at(20) }).compared).toEqual(evaluate().compared);
+    expect(evaluate({ preObservations, outcome: late, reviewedBy: at(20) })).toEqual(evaluate());
     // Asked ten hours after the start: too soon for retention, however late the review.
+    expect(evaluate({ asOf: at(0, 600), outcome: late, reviewedBy: at(20) })).toEqual(evaluate({ asOf: at(0, 600), outcome: review({ reviewedAt: at(0, 60) }) }));
     expect(evaluate({ asOf: at(0, 600), outcome: late, reviewedBy: at(20) }).blockers).toEqual(expect.arrayContaining(['RETENTION_WINDOW_NOT_ELAPSED']));
     // A lesson given after the look was not there to look at.
     const next = { ...intervention, startedAt: at(12), endedAt: at(12, 30) };
+    expect(evaluate({ intervention: next, outcome: late, reviewedBy: at(20) })).toEqual(evaluate({ intervention: next, outcome: review() }));
     expect(evaluate({ intervention: next, outcome: late, reviewedBy: at(20) }).blockers).toEqual(expect.arrayContaining(['NO_INTERVENTION']));
   });
 
@@ -337,6 +388,15 @@ test('with the real verdicts, under the approved calibration bar', () => {
   expect(real.verdicts.get('d6-0')).toBe('counting');
   // The stranger's fault is in another setting: it neither counts nor blocks.
   expect(evaluate({ preObservations, postObservations: post, calibration: real }).blockers).toEqual([]);
+  // The stranger reads one of the attempts the two coaches agree on the other way: it is held. Left out of the verdicts, it still blocks.
+  const against = reading('against', 6, F, { taskContextKey: 'context:sparring', opportunityKey: 'attempt-d6-1', observerAccountId: 'coach-c' }, 1);
+  const judge = (observations: readonly BehaviourObservation[]) => assessLessonCalibration({
+    ...SCOPE, observations, calibrationReadings: [...observations, ...pair], calibration: APPROVED_OBSERVER_CALIBRATION_V1,
+    baselineFrom: at(-84), interventionStart: at(0), asOf: LOOK,
+  });
+  const withIt = { preObservations, postObservations: [...post, against] };
+  expect(evaluate({ ...withIt, calibration: judge([...preObservations, ...post, against]) }).blockers).toEqual(['LESSON_ATTEMPT_HELD']);
+  expect(evaluate({ ...withIt, calibration: judge([...preObservations, ...post]) }).blockers).toEqual(['LESSON_READING_WITHOUT_VERDICT']);
   // With no pair calibrated, nothing counts.
   const none = assessLessonCalibration({
     ...SCOPE, observations: [...BEFORE, ...AFTER], calibrationReadings: [...BEFORE, ...AFTER], calibration: APPROVED_OBSERVER_CALIBRATION_V1,

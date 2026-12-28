@@ -49,7 +49,7 @@ const MILLISECONDS_PER_DAY = 86_400_000;
  * Why a lesson is blocked: the ladder's shared codes, and those only a lesson
  * raises: four by its two series (the approved bar's
  * `requireSameObserversAndTiming`, W6; docs/current/SHADOW_LESSON_BAR_V2.md
- * section 6), and two once calibration is applied. They are named here, not in
+ * section 6), and three once calibration is applied. They are named here, not in
  * types.ts, because the ladder writer hashes all of types.ts into the pattern
  * engine's saved version (knowledgeLadderWriter.ts PATTERN_ENGINE_FINGERPRINTS),
  * and a lesson's blocker does not change how a pattern is judged.
@@ -66,6 +66,8 @@ export type LessonReasonCode =
   | 'SERIES_TIMING_UNDEFINED'
   /** Calibrated coaches' readings of one attempt would count, and one that counts for nothing would change that (lessonCalibration.ts `held`). */
   | 'LESSON_ATTEMPT_HELD'
+  /** Verdicts were given, but not for every reading they had to cover: they were worked out from other readings than these. */
+  | 'LESSON_READING_WITHOUT_VERDICT'
   /** The behaviour did not get better after the lesson in the setting it was trained in, or nobody can say (improvedWhereTrained). */
   | 'NO_IMPROVEMENT_IN_TRAINED_SETTING';
 
@@ -530,8 +532,8 @@ export interface EvaluateAthleteLessonInput {
    * applied here and never by shortening the lists: only a `counting` reading
    * adds to transfer, retention or either series, and every reading can still
    * block. A held attempt blocks the lesson, and so does a reading in the list
-   * for the other side of the start, an id on both sides, or a time nobody can
-   * read. Transfer also counts only once the athlete improved where the lesson
+   * for the other side of the start, an id used twice, a time nobody can read,
+   * or a reading the verdicts should cover and do not. Transfer also counts only once the athlete improved where the lesson
    * was given. Without it every admitted reading counts and none of these rules
    * is asked. The result does not list the readings that did not count, nor say
    * whether this was given: the caller holds the verdicts.
@@ -779,11 +781,29 @@ export function evaluateValidatedAthleteLesson(
   );
   if (!improved) blockers.push('NO_IMPROVEMENT_IN_TRAINED_SETTING');
   if (calibration?.held.some((attempt) => !straddling.has(attempt.attemptKey))) blockers.push('LESSON_ATTEMPT_HELD');
-  // The verdicts were worked out from both lists, split by time. A reading in the
-  // wrong list, an id on both sides of the start, or a time nobody can read was
-  // seen there and is dropped here, so a verdict may be about another copy, or a reading it revised may have
-  // none: nobody can say what counts.
-  if (calibration) blockers.push(...droppedFor);
+  if (calibration) {
+    // The verdicts were worked out from both lists, split by time. A reading in
+    // the wrong list, an id used twice, or a time nobody can read was seen there
+    // and is dropped here, so a verdict may be about another copy, or a reading
+    // it revised may have none: nobody can say what counts.
+    const before = preAdmission?.admitted ?? [];
+    if ([...postAdmission.excluded, ...(preAdmission?.excluded ?? [])].some(({ reason }) => reason === 'DUPLICATE_OBSERVATION_ID')) {
+      droppedFor.add('DUPLICATE_OBSERVATION_ID');
+    }
+    blockers.push(...droppedFor);
+    // Every admitted reading from the window's start on has a verdict, so one
+    // after the lesson's start without it was not seen when they were worked out,
+    // and neither was what it does to its attempt. Before the start only an older
+    // attempt has none, and it has none for any of its readings.
+    const judged = (reading: BehaviourObservation): boolean => calibration.verdicts.has(reading.observationId);
+    const judgedAttempts = new Set([...before, ...postAdmission.admitted].filter(judged).map(episodeKeyOf));
+    if (
+      postAdmission.admitted.some((reading) => !judged(reading))
+      || before.some((reading) => !judged(reading) && judgedAttempts.has(episodeKeyOf(reading)))
+    ) {
+      blockers.push('LESSON_READING_WITHOUT_VERDICT');
+    }
+  }
 
   const transfer = intervention && improved
     ? summarizeTransferEvidence(intervention, postObservations)
