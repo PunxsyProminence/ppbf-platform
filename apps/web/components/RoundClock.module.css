@@ -1,0 +1,30 @@
+/* THE ROUND CLOCK (RoundClock.tsx): a steel box, three lamps, lit figures behind glass. Buttons, fields and lettering
+   are the house look's. A lamp is never the only sign: the words on the glass say the same. */
+
+.clock { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.clock > h3 { margin: 0; font-size: 28px; }
+.box { container-type: inline-size; padding: 14px; border: 4px solid #14150f; border-radius: 6px; color: #fff4d9; background: radial-gradient(circle at 14px 14px, #b6b4a4 0 4px, #14150f 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 14px) 14px, #b6b4a4 0 4px, #14150f 5px 6px, transparent 7px), linear-gradient(160deg, #4a4b40, #2c2d25 45%, #1e1f18); box-shadow: 0 10px 16px rgb(0 0 0 / .6), inset 0 2px 0 rgb(255 255 255 / .18); }
+.lamps { display: flex; justify-content: space-evenly; padding-bottom: 12px; }
+.lamps > i { width: 34px; height: 34px; border: 4px solid #8d8b7c; border-radius: 50%; background: #3a120c; box-shadow: 0 2px 3px #000, inset 0 -5px 8px rgb(0 0 0 / .6); }
+.lamps > i:nth-child(2) { background: #4a3608; }
+.lamps > i:nth-child(3) { background: #10301a; }
+.lamps > i[data-lit] { background: radial-gradient(circle at 45% 40%, #ffd9ce, #ef2c1a 55%, #8e1409); box-shadow: 0 0 18px #ef2c1a; }
+.lamps > i:nth-child(2)[data-lit] { background: radial-gradient(circle at 45% 40%, #fff3c4, #ffb300 55%, #a86400); box-shadow: 0 0 18px #ffb300; }
+.lamps > i:nth-child(3)[data-lit] { background: radial-gradient(circle at 45% 40%, #dcffd2, #35c94c 55%, #14702a); box-shadow: 0 0 18px #35c94c; }
+/* One height, whatever it says, so the buttons under it stay where the thumb is going. */
+.glass { display: grid; align-content: center; justify-items: center; gap: 4px; min-height: 230px; margin: 0; padding: 14px 10px; border: 6px solid #837d6f; background: #0d0906 repeating-linear-gradient(0deg, rgb(255 255 255 / .03) 0 1px, transparent 1px 4px); box-shadow: inset 0 0 18px #000; text-align: center; }
+.glass.glass { color: #ffd58a; }
+.glass > span { font: 700 22px/1.2 var(--font-body); }
+/* A dot at the end of a line is read, not drawn. */
+.dot { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.glass > b { font: 400 clamp(84px, 34cqw, 150px)/1 var(--head); font-variant-numeric: tabular-nums; color: #ffb52e; text-shadow: 0 0 5px #ff8a00, 0 0 22px rgb(255 120 0 / .6); }
+.glass > .words { font-size: clamp(38px, 13cqw, 60px); line-height: 1.1; }
+.under { display: grid; gap: 4px; padding: 10px 6px 0; text-align: center; }
+.acts > div { margin: 0; }
+.acts button { flex: 1 1 150px; min-height: 68px; }
+.card { padding: 14px 18px 18px; }
+.card input { min-height: 58px; }
+.card > div { margin: 0; }
+.card button { flex: 1 1 150px; min-height: 58px; }
+
+@media (forced-colors: active) { .glass > b { forced-color-adjust: none; color: CanvasText; text-shadow: none; } }

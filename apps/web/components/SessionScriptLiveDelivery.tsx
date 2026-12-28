@@ -12,6 +12,8 @@ import {
   holdsUnsetMinutes,
   stepMinutesWords,
 } from '@/src/lib/sessionScriptWords';
+import { useRoomLook } from '@/components/look/roomLook';
+import ClassFloor, { ClassSlate } from '@/components/ClassFloor';
 import CoachLiveTiles, { type PainTileRead } from '@/components/CoachLiveTiles';
 import RoundTimerControls from '@/components/RoundTimerControls';
 import CoachInstructionPanel from '@/components/drills/CoachInstructionPanel';
@@ -446,6 +448,7 @@ export default function SessionScriptLiveDelivery({
   onRunChange,
   painFeed,
 }: SessionScriptLiveDeliveryProps) {
+  const newLook = useRoomLook('classTimer') === 'new';
   const [run, setRun] = useState<LiveSessionScriptRun>(initialRun);
   // A plain session (issue #1523) has no plan: no blocks to show or move between. Everything
   // else -- the clock, pause, the TV switch, logging an intervention, finishing -- is the same.
@@ -2020,62 +2023,16 @@ export default function SessionScriptLiveDelivery({
     await mutateRun(body, `finish-${runState}`);
   }
 
-  return (
-    // Look B (OD-2026-10-17-011, carried to the coach's screen by lane L39 PR 3): the console is a
-    // board in the wall-board kit's frame, its top row the coach's tiles, its controls brass plates.
-    // The kit's rules are `.ge-wallboard .ge-frame`, so the scope is the wrapper, not the board.
-    <div className="ge-wallboard">
-    <section aria-label="Live session delivery" className="ge-scripts-live ge-frame coach-live rounded-[var(--r-lg)] p-[var(--s5)]">
-      <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
-        <div>
-          <p className="t-eyebrow">Delivering now</p>
-          <h2 className="t-command mt-[var(--s2)] text-[length:var(--t-xl)]">
-            {isPlain ? 'Plain session' : detail ? detail.name : 'Session in progress'}
-          </h2>
-          {!isPlain && (
-            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-400)]">
-              This session follows the plan as it was when the session started (version {run.script_version}).
-            </p>
-          )}
-          {!isPlain && detail && detail.version !== run.script_version && (
-            <p className="mt-[var(--s2)] text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
-              The plan below is version {detail.version}; this session pinned version {run.script_version} at start.
-            </p>
-          )}
-        </div>
-        <div className="text-right">
-          <p aria-label="Elapsed delivery time" className="font-mono text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]">
-            {formatElapsed(displaySeconds)}
-          </p>
-          {notLiveHere ? (
-            // Not RUNNING: the server says it is not live. Only "Close this screen" acts.
-            <div data-testid="run-not-live-here" className="space-y-[var(--s2)]">
-              <p id={notLiveLineId} role="status" className="t-body text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
-                {notLiveWords}
-              </p>
-              <button type="button" className="btn" aria-disabled={closeState === 'reading' || undefined} onClick={() => void closeScreen()}>
-                Close this screen
-              </button>
-              {closeState === 'unread' && <p role="alert" className="t-body text-[length:var(--t-md)]">{RUN_NOT_LIVE_CLOSE_UNREAD}</p>}
-            </div>
-          ) : run.is_paused ? (
-            <span className="badge badge--restricted"><i>▲</i>PAUSED</span>
-          ) : (
-            <span className="badge badge--cleared"><i>✓</i>RUNNING</span>
-          )}
-        </div>
-      </div>
-
-      <div
-        role={notLiveHere ? 'group' : undefined}
-        aria-disabled={notLiveHere || undefined}
-        aria-describedby={notLiveHere ? notLiveLineId : undefined}
-        onClickCapture={stopWhenNotLive}
-        onChangeCapture={stopWhenNotLive}
-      >
+  /* THE PARTS OF THE CONSOLE. Each is drawn once, here; the two looks at the foot of this function only put them in
+     different places (issue #3131, lane C). */
+  const tiles = (
+    <>
       {/* The top row: attendance, need attention, athlete pain reports and the SHADOW queue, counts only. */}
       <CoachLiveTiles painFeed={painFeed} />
-
+    </>
+  );
+  const controls = (
+    <>
       {/* The floor controls: big, few, and above the fold. */}
       <div className="coach-live-controls mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
         <button
@@ -2110,7 +2067,10 @@ export default function SessionScriptLiveDelivery({
         </>
         )}
       </div>
-
+    </>
+  );
+  const askedLine = (
+    <>
       {/* Mounted always, so a screen reader announces the line when it fills. */}
       <p
         id={askedLineId}
@@ -2121,7 +2081,10 @@ export default function SessionScriptLiveDelivery({
           ? `Not saved yet: ${askedNotSaved.join('; ')}. The buttons follow what you asked; the session shown is what the server last showed.`
           : ''}
       </p>
-
+    </>
+  );
+  const tvSwitch = (
+    <>
       {/* The coach's "Allow on a TV" switch (Overwatch's 6a ruling; Q2 = A). Off by default on
           every run: a private lesson stays off the gym wall unless the coach allows it. The button
           sends the value it wants, not "toggle", so a retried tap cannot flip it back; its state is
@@ -2156,7 +2119,10 @@ export default function SessionScriptLiveDelivery({
           With this on, send the session to a gym TV from Gym TVs below.
         </p>
       </div>
-
+    </>
+  );
+  const runClass = (
+    <>
       {/* The class this session runs (D4), near the top: tied, a "here" tap also goes on its register. */}
       <SessionRunClass
         key={`class-${run.run_id}`}
@@ -2167,20 +2133,29 @@ export default function SessionScriptLiveDelivery({
         onClassCancelled={setClassCancelled}
         isFinishWaiting={isFinishWaiting}
       />
-
+    </>
+  );
+  const timer = (
+    <>
       {/* The round clock (WO-N1-03): its own row and its own route, so a refused timer action never
           reads as a refused session action. Keyed by run: a run taken over in place reads its own timer
           and revision, never the earlier run's (CLASSRUN-1). */}
       <div className="coach-live-timer">
         <RoundTimerControls key={run.run_id} runId={run.run_id} onRunNotLive={() => void resyncAfterNotLive()} />
       </div>
-
+    </>
+  );
+  const refused = (
+    <>
       {actionError && (
         <p role="alert" className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
           {actionError}
         </p>
       )}
-
+    </>
+  );
+  const planTrouble = (
+    <>
       {/* The plan, current block first-class. A plain session has none. */}
       {!isPlain && detailState === 'loading' && (
         <p className="t-body mt-[var(--s4)] text-[color:var(--bone-300)]">Loading the plan...</p>
@@ -2204,20 +2179,10 @@ export default function SessionScriptLiveDelivery({
           </button>
         </div>
       )}
-
-      {!isPlain && detailState === 'loaded' && (
-        <>
-          {currentBlock ? (
-            <div className="mt-[var(--s4)] rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
-              <p className="t-label">Current block</p>
-              <div className="mt-[var(--s2)] flex flex-wrap items-baseline gap-[var(--s3)]">
-                <span className="plaque">{stepMinutesWords(currentBlock, unsetPlan)}</span>
-                <h3 className="t-command text-[length:var(--t-lg)]">{currentBlock.block_label}</h3>
-                {NOTABLE_KINDS[currentBlock.block_kind] && (
-                  <span className="t-label">{NOTABLE_KINDS[currentBlock.block_kind]}</span>
-                )}
-                {currentBlock.scale_level && <span className="t-label">Scale {currentBlock.scale_level}</span>}
-              </div>
+    </>
+  );
+  const coaching = currentBlock && (
+    <>
               {blockCoachingLines(
                 currentBlock,
                 currentNeedsDrill ? drillTexts.get(currentBlock.drill_id as string) ?? { state: 'loading' } : null,
@@ -2262,12 +2227,34 @@ export default function SessionScriptLiveDelivery({
                   )}
                 </div>
               )}
-            </div>
-          ) : (
+    </>
+  );
+  const offPlan = (
             <p className="mt-[var(--s4)] text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
               The session&apos;s current block is not in the plan shown below. Pick a block to move
               the session onto it.
             </p>
+  );
+  const goTo = (block: Block) => void mutateRun(advanceBody(block.block_id, asked.current_block_id ?? null), 'advance');
+  const plan = (
+    <>
+      {!isPlain && detailState === 'loaded' && (
+        <>
+          {currentBlock ? (
+            <div className="mt-[var(--s4)] rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
+              <p className="t-label">Current block</p>
+              <div className="mt-[var(--s2)] flex flex-wrap items-baseline gap-[var(--s3)]">
+                <span className="plaque">{stepMinutesWords(currentBlock, unsetPlan)}</span>
+                <h3 className="t-command text-[length:var(--t-lg)]">{currentBlock.block_label}</h3>
+                {NOTABLE_KINDS[currentBlock.block_kind] && (
+                  <span className="t-label">{NOTABLE_KINDS[currentBlock.block_kind]}</span>
+                )}
+                {currentBlock.scale_level && <span className="t-label">Scale {currentBlock.scale_level}</span>}
+              </div>
+              {coaching}
+            </div>
+          ) : (
+            offPlan
           )}
 
           <h3 className="t-label mt-[var(--s5)]">All blocks, in running order</h3>
@@ -2305,7 +2292,7 @@ export default function SessionScriptLiveDelivery({
                   {!isCurrent && (
                     <button
                       type="button"
-                      onClick={() => void mutateRun(advanceBody(block.block_id, asked.current_block_id ?? null), 'advance')}
+                      onClick={() => goTo(block)}
                       disabled={controlsLocked}
                       className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                     >
@@ -2318,7 +2305,10 @@ export default function SessionScriptLiveDelivery({
           </ol>
         </>
       )}
-
+    </>
+  );
+  const presence = (
+    <>
       {/* Keyed by run: a run swapped in by a resync starts its own list, never the old run's. */}
       <SessionRunPresence
         key={run.run_id}
@@ -2332,7 +2322,10 @@ export default function SessionScriptLiveDelivery({
         isFinishWaiting={isFinishWaiting}
         rereadKey={presenceReread}
       />
-
+    </>
+  );
+  const logPanel = (
+    <>
       {/* Logging an intervention against THIS run. A protocol run once here is
           tied to the run in progress via session_run_id -- the same link
           startExecution has always accepted, just never had a caller for
@@ -2470,7 +2463,10 @@ export default function SessionScriptLiveDelivery({
           </div>
         )}
       </div>
-
+    </>
+  );
+  const endPanel = (
+    <>
       {/* Ending the session. */}
       <div className="mt-[var(--s6)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s4)]">
         {!settleOpen ? (
@@ -2677,6 +2673,117 @@ export default function SessionScriptLiveDelivery({
           </div>
         )}
       </div>
+    </>
+  );
+  const title = (
+    <>
+          <p className="t-eyebrow">Delivering now</p>
+          <h2 className="t-command mt-[var(--s2)] text-[length:var(--t-xl)]">
+            {isPlain ? 'Plain session' : detail ? detail.name : 'Session in progress'}
+          </h2>
+          {!isPlain && (
+            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-400)]">
+              This session follows the plan as it was when the session started (version {run.script_version}).
+            </p>
+          )}
+          {!isPlain && detail && detail.version !== run.script_version && (
+            <p className="mt-[var(--s2)] text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
+              The plan below is version {detail.version}; this session pinned version {run.script_version} at start.
+            </p>
+          )}
+    </>
+  );
+  const runState = (
+    <>
+          {notLiveHere ? (
+            // Not RUNNING: the server says it is not live. Only "Close this screen" acts.
+            <div data-testid="run-not-live-here" className="space-y-[var(--s2)]">
+              <p id={notLiveLineId} role="status" className="t-body text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
+                {notLiveWords}
+              </p>
+              <button type="button" className="btn" aria-disabled={closeState === 'reading' || undefined} onClick={() => void closeScreen()}>
+                Close this screen
+              </button>
+              {closeState === 'unread' && <p role="alert" className="t-body text-[length:var(--t-md)]">{RUN_NOT_LIVE_CLOSE_UNREAD}</p>}
+            </div>
+          ) : run.is_paused ? (
+            <span className="badge badge--restricted"><i>▲</i>PAUSED</span>
+          ) : (
+            <span className="badge badge--cleared"><i>✓</i>RUNNING</span>
+          )}
+    </>
+  );
+  /* Around everything that acts on the run: once it is not live, only "Close this screen" acts. */
+  const guard = {
+    role: notLiveHere ? 'group' : undefined,
+    'aria-disabled': notLiveHere || undefined,
+    'aria-describedby': notLiveHere ? notLiveLineId : undefined,
+    onClickCapture: stopWhenNotLive,
+    onChangeCapture: stopWhenNotLive,
+  } as const;
+
+  if (newLook) {
+    return (
+      <ClassFloor
+        title={title}
+        elapsed={formatElapsed(displaySeconds)}
+        lamp={notLiveHere ? 'none' : run.is_paused ? 'paused' : 'running'}
+        runState={runState}
+        guard={guard}
+        controls={controls}
+        said={<>{askedLine}{refused}</>}
+        slate={isPlain ? null : (
+          <ClassSlate
+            trouble={planTrouble}
+            blocks={detailState === 'loaded' ? blocks : null}
+            currentId={run.current_block_id}
+            minutes={(block) => stepMinutesWords(block, unsetPlan)}
+            notableKind={currentBlock ? NOTABLE_KINDS[currentBlock.block_kind] : undefined}
+            coaching={coaching}
+            offPlan={offPlan}
+            locked={controlsLocked}
+            onGoTo={goTo}
+          />
+        )}
+        timer={timer}
+        presence={presence}
+        tiles={tiles}
+        sheets={[<>{tvSwitch}{runClass}</>, logPanel, endPanel]}
+      />
+    );
+  }
+
+  return (
+    // Look B (OD-2026-10-17-011, carried to the coach's screen by lane L39 PR 3): the console is a
+    // board in the wall-board kit's frame, its top row the coach's tiles, its controls brass plates.
+    // The kit's rules are `.ge-wallboard .ge-frame`, so the scope is the wrapper, not the board.
+    <div className="ge-wallboard">
+    <section aria-label="Live session delivery" className="ge-scripts-live ge-frame coach-live rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
+        <div>
+          {title}
+        </div>
+        <div className="text-right">
+          <p aria-label="Elapsed delivery time" className="font-mono text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]">
+            {formatElapsed(displaySeconds)}
+          </p>
+          {runState}
+        </div>
+      </div>
+
+      <div {...guard}>
+      {tiles}
+      {controls}
+      {askedLine}
+      {tvSwitch}
+      {runClass}
+      {timer}
+      {refused}
+      {planTrouble}
+      {plan}
+      {presence}
+      {logPanel}
+      {endPanel}
       </div>
     </section>
     </div>
