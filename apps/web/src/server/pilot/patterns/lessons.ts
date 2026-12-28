@@ -306,7 +306,7 @@ function admitOutcome(
  * left in the two series after the verdicts, so a coach whose readings do not
  * count is not in the set.
  */
-function seriesObserverBlockers(
+export function seriesObserverBlockers(
   before: readonly BehaviourObservation[],
   after: readonly BehaviourObservation[],
 ): LessonReasonCode[] {
@@ -353,7 +353,7 @@ function mediansWithinEachOther(before: readonly number[], after: readonly numbe
  * section 6). By the gym's clock, to the second, on every reading in the two
  * series: all of them are before noon, or none is; and mediansWithinEachOther.
  */
-function seriesTimingBlockers(
+export function seriesTimingBlockers(
   before: readonly BehaviourObservation[],
   after: readonly BehaviourObservation[],
 ): LessonReasonCode[] {
