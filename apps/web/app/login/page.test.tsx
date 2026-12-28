@@ -8,11 +8,14 @@
 
 import type { ReactNode } from 'react';
 import { act, render, screen } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 
 import LoginPage from './page';
 
+// One router, as in the app: a new one at each render would start the panel's effect again.
+const mockRouter = { replace: jest.fn(), push: jest.fn() };
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
+  useRouter: () => mockRouter,
   useSearchParams: () => new URLSearchParams(''),
 }));
 
@@ -105,4 +108,39 @@ test('meets nobody with a door that cannot open for them', async () => {
   expect(screen.getByText('Continue With Microsoft')).toBeTruthy();
   expect(screen.getByPlaceholderText('account-001')).toBeTruthy();
   expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
+});
+
+/* What stands round the panel goes with the look the panel wears, and what
+   everybody sees is the switch in components/look/looks.ts. */
+test.each([
+  ['old', 'old'],
+  ['try', 'new'],
+  [null, 'new'],
+])('a device that asked for %s gets the %s drawing', async (asked, drawn) => {
+  if (asked) window.localStorage.setItem('ppbf.look', asked);
+  await renderPage(async () => jsonResponse({ ok: true, announcements: [] }));
+  window.localStorage.clear();
+
+  expect(document.querySelectorAll('main')).toHaveLength(1);
+  expect(Boolean(document.querySelector('main.ge-bell'))).toBe(drawn === 'old');
+  expect(Boolean(document.querySelector('main .lockers'))).toBe(drawn === 'new');
+});
+
+/* The server draws everybody's look and the browser may then choose the other.
+   The panel must not start twice for it: on /login?logout=true that signs out twice. */
+test('a device that chose the old look starts the panel once', async () => {
+  const fetchMock = jest.fn(async () => jsonResponse({ ok: true, announcements: [] }));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  const container = document.body.appendChild(document.createElement('div'));
+  container.innerHTML = renderToString(<LoginPage />);
+  expect(container.querySelector('.lockers')).toBeTruthy();
+  window.localStorage.setItem('ppbf.look', 'old');
+  await act(async () => {
+    render(<LoginPage />, { container, hydrate: true });
+  });
+  window.localStorage.clear();
+
+  expect(container.querySelector('main.ge-bell')).toBeTruthy();
+  const asked = (fetchMock.mock.calls as unknown as [unknown][]).map(([url]) => String(url)).filter((url) => url.includes('/auth/session'));
+  expect(asked).toHaveLength(1);
 });
