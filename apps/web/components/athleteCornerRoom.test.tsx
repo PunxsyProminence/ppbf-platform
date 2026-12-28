@@ -9,6 +9,7 @@ import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
+import { computeAccessibleName } from 'dom-accessibility-api';
 import AthleteCorner, { type AthleteCornerProps } from './AthleteCorner';
 import AthleteCornerRoom, { type CornerSteps } from './AthleteCornerRoom';
 import AthleteWorkspace from './AthleteWorkspace';
@@ -80,6 +81,7 @@ describe.each(STATES)('the corner, both looks: %s', (_state, over) => {
     expect(now.controls).toHaveLength(old.controls.length);
     old.controls.forEach((one, i) => {
       expect(now.controls[i].textContent).toContain(one.textContent);
+      expect(computeAccessibleName(now.controls[i])).toBe(computeAccessibleName(one));
       expect(now.controls[i].getAttribute('href')).toBe(one.getAttribute('href'));
       expect((now.controls[i] as HTMLButtonElement).disabled).toBe((one as HTMLButtonElement).disabled);
     });
@@ -98,6 +100,12 @@ describe('what the new corner adds', () => {
     expect(step('Feel')).toHaveTextContent('Not yet');
     expect(step('Train')).toHaveTextContent('Not known');
     expect(step('Train')).not.toHaveTextContent('Not yet');
+  });
+
+  it('hands back the line about training, which the page brings into view when training ends', () => {
+    const line = { current: null as HTMLParagraphElement | null };
+    render(<AthleteCornerRoom {...props({ checkedOutToday: true, checkInLineRef: line })} {...PAGE} />);
+    expect(line.current).toHaveTextContent('Training ended today.');
   });
 
   it('draws no empty tape or slate line for what it was not given', () => {
@@ -194,7 +202,7 @@ describe('the page chooses', () => {
 
   it('a tab without the corner keeps the page heading', async () => {
     const box = await open('try');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Open goals/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open goals' })); });
     expect(isNew(box)).toBe(false);
     expect(screen.getByRole('heading', { level: 1, name: 'Progress' })).toBeInTheDocument();
   });

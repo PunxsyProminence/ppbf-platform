@@ -68,6 +68,7 @@ export default function AthleteCornerRoom(props: AthleteCornerRoomProps) {
     onOpenGoals, onReportPain, onAskShadow, checkInFailed = false, afterPain, beforeTraining, endTraining, afterEnd,
     checkInLineRef, tabletArrival = false, group, tab, lead, name, clock, next, steps,
   } = props;
+  const ids = React.useId();
   const corner = useRoomNames().name('card:my-corner');
   const sessionKnown = identityState === 'resolved' && sessionState === 'loaded';
   const couldNotTell = identityState === 'resolved' && sessionState === 'unavailable';
@@ -79,7 +80,7 @@ export default function AthleteCornerRoom(props: AthleteCornerRoomProps) {
         <h1 className={s.pad}>{corner}</h1>
         {name ? <p className={s.who}>{name}</p> : null}
         {clock ? <p className={s.when}><span className="sr-only">Gym time </span>{clock}</p> : null}
-        <p className={s.where}><b>{group}</b> · {tab}</p>
+        <p className={s.where}><b>{group}</b> <span>Athlete workspace · {tab}</span></p>
         {lead ? <p className={s.lead}>{lead}</p> : null}
       </header>
 
@@ -127,13 +128,13 @@ export default function AthleteCornerRoom(props: AthleteCornerRoomProps) {
 
       {tabletArrival ? null : (
         <div className={s.patches} data-own="">
-          <button type="button" className={s.patch} onClick={onOpenFloor} data-section="coach-work">
-            <b>Open the floor</b><span>Your coach&apos;s work</span>
-            <small>{countLine(coachWork, 'No assigned work recorded.', (count) => `${count} still to do.`)}</small>
+          <button type="button" className={s.patch} onClick={onOpenFloor} data-section="coach-work" aria-labelledby={`${ids}-coach-work`} aria-describedby={`${ids}-coach-work-says`}>
+            <b id={`${ids}-coach-work`}>Open the floor</b><span>Your coach&apos;s work</span>
+            <small id={`${ids}-coach-work-says`}>{countLine(coachWork, 'No assigned work recorded.', (count) => `${count} still to do.`)}</small>
           </button>
-          <button type="button" className={s.patch} onClick={onOpenGoals} data-section="goals">
-            <b>Open goals</b><span>Your goals</span>
-            <small>{countLine(goals, 'No active goals recorded.', (count) => `${count} active.`)}</small>
+          <button type="button" className={s.patch} onClick={onOpenGoals} data-section="goals" aria-labelledby={`${ids}-goals`} aria-describedby={`${ids}-goals-says`}>
+            <b id={`${ids}-goals`}>Open goals</b><span>Your goals</span>
+            <small id={`${ids}-goals-says`}>{countLine(goals, 'No active goals recorded.', (count) => `${count} active.`)}</small>
           </button>
           <Link href="/schedule" className={s.patch}><b>Open Schedule</b></Link>
           <button type="button" className={s.patch} onClick={onAskShadow}><b>Ask SHADOW</b></button>
