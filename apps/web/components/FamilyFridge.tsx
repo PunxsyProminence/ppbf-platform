@@ -32,14 +32,14 @@ export interface FamilyFridgeProps {
   readonly onOpen: (tab: 'messages' | 'parent-floor' | 'attendance' | 'progress' | 'resources') => void;
 }
 
-/** The top of the door, on every tab: who is on the floor, and what the gym says to everybody. */
-export function FridgeTop({ floor, says }: { readonly floor: ReactNode; readonly says: ReactNode }) {
-  return <div className={s.top}>{floor}<div className={s.says}>{says}</div></div>;
+/** What the gym says to everybody, at the top of the door on every tab. */
+export function GymSays({ children }: { readonly children: ReactNode }) {
+  return <div className={s.says}>{children}</div>;
 }
 
 export default function FamilyFridge({ safety, chosen, childLabel, schedule, next, messages, newest, jobs, card, progress, onPrint, onOpen }: FamilyFridgeProps) {
   /** A note about one child has nothing to say until there is one. */
-  const noChild = chosen === 'reading' ? <p className="working">Loading your children...</p> : <p>Unavailable - no child selected.</p>;
+  const noChild = chosen === 'reading' ? <p className="working">Reading...</p> : <p>Unavailable - no child selected.</p>;
   const door = (tab: Parameters<typeof onOpen>[0], words: string) => (
     <button type="button" className="btn btn--ghost" onClick={() => onOpen(tab)}>{words}</button>
   );

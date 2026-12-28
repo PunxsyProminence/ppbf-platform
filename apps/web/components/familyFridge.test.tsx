@@ -97,14 +97,17 @@ function wordsOf(box: HTMLElement) {
 }
 const waysOf = (box: HTMLElement) => [...box.querySelectorAll('a')].map((one) => `${one.textContent} -> ${one.getAttribute('href')}`);
 const missing = (old: Iterable<string>, now: Iterable<string>) => { const have = new Set(now); return [...old].filter((one) => !have.has(one)); };
-/** Said another way on the fridge: the title, and three headings over parts that hang on a note of their own. */
+/** Said another way on the fridge: the line over the title, and three headings over parts that hang on a note of their own. */
 const RENAMED = ['Parent Support Hub', 'Quick Actions', 'For the fridge'];
 
 it('is worn by a device that asks to try it, and never by one that keeps the old look', async () => {
   await open('new');
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('The fridge');
-  await open('old');
+  expect(note('Your jobs this week')).toBeInTheDocument();
+  // The page keeps its door's name (parentHubSummary.test.tsx); the fridge is said above it.
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Parent Hub');
+  expect(screen.getByText('The fridge')).toBeInTheDocument();
+  await open('old');
+  expect(screen.queryByText('The fridge')).toBeNull();
   expect(screen.queryByText('Your jobs this week')).toBeNull();
 });
 
@@ -231,7 +234,7 @@ describe('a note that does not know says so', () => {
   it('while the children are being read, when that failed, and when there are none', async () => {
     const said = () => ['Next at the gym', 'From the coach', 'Their card'].map((name) => note(new RegExp(name)).textContent);
     await open('new', { over: { 'athletes/list': 'never' } });
-    said().forEach((one) => expect(one).toContain('Loading your children...'));
+    said().forEach((one) => expect(one).toContain('Reading...'));
     await open('new', { over: { 'athletes/list': undefined } });
     said().forEach((one) => expect(one).toContain('Unavailable - no child selected.'));
     expect(screen.getByRole('button', { name: 'Retry loading children' })).toBeInTheDocument();

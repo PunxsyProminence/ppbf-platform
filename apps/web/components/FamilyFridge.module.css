@@ -1,7 +1,6 @@
 /* THE FAMILY HOME (FamilyFridge.tsx): paper under magnets on the fridge's own steel wall. Drawn here and in
    public/look; no photograph, no logo. Buttons, tags and fields are the house look's. */
 
-.top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .says { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 22px 28px; align-items: start; }
 
 /* Six columns, so three notes stand in the first row and the list of jobs gets half of the next. */

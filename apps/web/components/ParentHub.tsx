@@ -18,7 +18,7 @@ import GymWallModule from './GymWallModule';
 import ParentDigest from './ParentDigest';
 import ProfilePortrait from './ProfilePortrait';
 import { ParentSummaryPanel, HelpPanel, type ChildCount } from './RoleSummaryPanels';
-import FamilyFridge, { FridgeTop } from './FamilyFridge';
+import FamilyFridge, { GymSays } from './FamilyFridge';
 import FamilyChildPicker from './FamilyChildPicker';
 import SentToYourAthlete from './SentToYourAthlete';
 import { cardPhotoUrl, type FightCardPayload } from './profileClient';
@@ -1611,8 +1611,8 @@ export default function ParentHub() {
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
           <div>
-            <p className="t-eyebrow">{fridge ? 'Parent Hub' : 'Parent Support Hub'}</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'clamp(var(--t-lg), 8vw, var(--t-2xl))' }}>{fridge ? 'The fridge' : 'Parent Hub'}</h1>
+            <p className="t-eyebrow">{fridge ? 'The fridge' : 'Parent Support Hub'}</p>
+            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'clamp(var(--t-lg), 8vw, var(--t-2xl))' }}>Parent Hub</h1>
             <p className="t-body mt-[var(--s3)]">Support your child&apos;s boxing journey with at-home assignments, family goals, and coach communication.</p>
           </div>
           {/* Both SHADOW buttons removed, and both destinations kept: the chat
@@ -1625,7 +1625,8 @@ export default function ParentHub() {
               restated in --t-xs chrome at the top of every role's dashboard. */}
         </div>
 
-        {fridge ? <FridgeTop floor={floorLine} says={<>{gymAnnouncements}{chalkboard}</>} /> : <>{floorLine}{gymAnnouncements}{chalkboard}</>}
+        {floorLine}
+        {fridge ? <GymSays>{gymAnnouncements}{chalkboard}</GymSays> : <>{gymAnnouncements}{chalkboard}</>}
 
         {/* The gym wall moved to the foot of this page for the same reason it
             moved on the athlete workspace: 421px of empty frames sat third from
