@@ -143,12 +143,6 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     (asOf) => couldBeEstablished(asOf)
       && evaluateStoredPatternStanding({ ...scope, asOf, activePolicies, gymReadings: liveRows }).evaluation?.tier === 'established',
   );
-  /** From the first saved snapshot's own day on, an earlier first reach is all today's record could add, so it is not asked. */
-  const firstSaved = Date.parse(record.firstEstablishedCutoff ?? '');
-  const sinceTier = (startedAt: string): number | null => sessionsSinceTier({
-    readings: coded, startedAt, firstSavedCutoff: record.firstEstablishedCutoff,
-    establishedAt: (asOf) => !(Date.parse(asOf) >= firstSaved) && establishedAt(asOf),
-  });
 
   const calibration = calibrationBar(activePolicies);
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
@@ -161,10 +155,14 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     const window = lessonBaselineWindow(coded, startedAt);
     if (!window) return none('NO_SESSION_BEFORE_LESSON');
     const { baselineFrom } = window;
-    // A session across the window's start is left out whole, and the verdicts are worked out from the very readings the engine gets.
-    const begunBefore = new Set(own.filter((reading) => at(reading) < Date.parse(baselineFrom)).map((reading) => reading.sessionId));
-    const observations = own.filter((reading) => !begunBefore.has(reading.sessionId));
     const beforeStart = (reading: BehaviourObservation): boolean => at(reading) < Date.parse(startedAt);
+    // A session across the window's start is left out whole, unless it reaches the lesson: then the engine is given all of it,
+    // which keeps it out of both series and still lets a fault or a held attempt after the lesson block. One reading with a
+    // wrong date must not hide a session. The verdicts are worked out from the very readings the engine gets.
+    const sessionsOf = (readings: readonly BehaviourObservation[]) => new Set(readings.map((reading) => reading.sessionId));
+    const reachesLesson = sessionsOf(own.filter((reading) => !beforeStart(reading)));
+    const begunBefore = sessionsOf(own.filter((reading) => at(reading) < Date.parse(baselineFrom)));
+    const observations = own.filter((reading) => reachesLesson.has(reading.sessionId) || !begunBefore.has(reading.sessionId));
     const calibrationAt = (asOf: string) => assessLessonCalibration({
       ...scope, observations, calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
     });
@@ -186,7 +184,8 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       afterPoints: found.afterPoints,
       busiestWeek: busiestWeek(coded, baselineFrom, found.asOf),
       // With no `established` snapshot when it began the engine already blocks it by that name, and there is no tier to count from.
-      sessionsSinceTier: patternEstablishedWhenBegun ? sinceTier(startedAt) : 0,
+      sessionsSinceTier: patternEstablishedWhenBegun
+        ? sessionsSinceTier({ readings: coded, startedAt, establishedAt, firstSavedCutoff: record.firstEstablishedCutoff }) : 0,
     });
     const evaluation = Object.freeze({
       ...engine, eligible: engine.eligible && outside.length === 0, blockers: Object.freeze([...outside, ...engine.blockers]),

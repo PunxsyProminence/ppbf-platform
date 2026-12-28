@@ -197,6 +197,25 @@ describe('the baseline window', () => {
     expect(given.some((each) => each.sessionId === 'across')).toBe(false);
   });
 
+  test('a session after the lesson with one chance dated before the window can still block: it is not left out', () => {
+    // Day 42 shows the fault again, and a sixth session makes up for the point it loses.
+    const more = session(52, 0);
+    const [others, faults] = [[...PAIR, ...FAULTS, ...CLEAR.filter((row) => row.session_key !== 'athlete-1/42'), ...more], session(42, 6)];
+    const misdated = (rows: StoredBehaviourReading[], chance: number) => rows.map((row) => (
+      row.episode_id === `athlete-1/42/${chance}` ? { ...row, observed_at: plus(String(row.observed_at), -365 * 24 * 60) } : row
+    ));
+    const over = { executions: [lesson({ review: at(52, '20:00:00') })], reviewPoint: dayEnd(53) };
+    const relapse = looked({ ...over, gymReadings: [...others, ...misdated(faults, 1)] });
+    expect(relapse.look.evaluation.blockers).toContain('POST_INTERVENTION_REGRESSION');
+    expect(relapse.watch).toMatchObject({ standing: 'no_label' });
+    // So does an attempt held there: all of it clear, and one more reading, by a model, the other way.
+    const clear = session(42, 0);
+    const held = { ...clear[4], observation_id: 'model', observer_account_id: null, interpretation: 'ai_proposed' as const, polarity: 'occurrence' as const };
+    expect(blockersOf({ ...over, gymReadings: [...others, ...misdated(clear, 1), held] })).toContain('LESSON_ATTEMPT_HELD');
+    // In neither series, whichever way it reads.
+    expect(relapse.look.evaluation.compared!.after.some((each) => each.sessionId === 'athlete-1/42')).toBe(false);
+  });
+
   test('a lesson with no session before it has no window, so no look', () => {
     expect(judged({ executions: [lesson({ startedAt: at(-10), endedAt: at(-10) })] })).toEqual([{ state: 'no_look', executionId: 'lesson-1', reasons: ['NO_SESSION_BEFORE_LESSON'] }]);
   });
@@ -339,14 +358,7 @@ describe('the engines run once for each state of the record, not once a day (R31
     expect(tierRuns).toHaveBeenCalledTimes(4);
   });
 
-  test('it is not asked for from the first saved snapshot on, nor for a lesson that began with no established pattern', () => {
-    looked({ firstEstablishedCutoff: dayEnd(24) });
-    expect(tierRuns).toHaveBeenCalledTimes(2);
-    tierRuns.mockClear();
-    // A snapshot evidence for a day after the lesson began says nothing of a reach before it.
-    expect(blockersOf({ firstEstablishedCutoff: dayEnd(40) })).toEqual([]);
-    expect(tierRuns).toHaveBeenCalledTimes(4);
-    tierRuns.mockClear();
+  test('it is not asked for when the lesson began with no established pattern', () => {
     looked({ executions: [lesson({ patternEstablishedWhenBegun: false })] });
     expect(tierRuns).not.toHaveBeenCalled();
   });

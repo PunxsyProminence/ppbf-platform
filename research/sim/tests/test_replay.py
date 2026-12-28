@@ -210,8 +210,10 @@ def test_every_code_path_and_audit_code_is_real():
             assert not re.search(rf"Closes {sia}\..*Since decided and built", audit)  # the audit's own word that it is settled
     closed = (app / "shadowChainWiring.test.ts").read_text(encoding="utf-8")  # main's own list of what has been joined since the audit
     assert not [sia for _, joined, _ in replay_run.STAGES.values() for sia in re.findall(r"SIA-\d+", joined) if f"describe('{sia}: " in closed or f"test('{sia}: " in closed]
-    # "nothing in the app judges a lesson yet": only the engine's own two files name it
-    assert re.search(r"needle: 'evaluateValidatedAthleteLesson',\s*today: \['src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts'\],", closed)
+    # "nothing in the app judges a lesson yet": only the evaluator's judging calls the engine, and nothing calls the judging
+    assert re.search(r"needle: 'judgeLessons',\s*today: \['src/server/pilot/lessonJudgement.ts'\],", closed)
+    assert "const judging = 'src/server/pilot/lessonJudgement.ts';" in closed
+    assert "naming(SERVER, 'evaluateValidatedAthleteLesson')).toEqual([judging, 'src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts']);" in closed
 
 
 def test_the_page_uses_no_raw_code_and_claims_no_cause():
