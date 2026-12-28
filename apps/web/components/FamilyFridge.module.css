@@ -1,0 +1,46 @@
+/* THE FAMILY HOME (FamilyFridge.tsx): paper under magnets on the fridge's own steel wall. Drawn here and in
+   public/look; no photograph, no logo. Buttons, tags and fields are the house look's. */
+
+.top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.says { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 22px 28px; align-items: start; }
+
+/* Six columns, so three notes stand in the first row and the list of jobs gets half of the next. */
+.door { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 40px 28px; align-items: start; padding-top: 16px; }
+.note { --magnet: #a3211a; position: relative; grid-column: span 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 38px 22px 24px; background: linear-gradient(105deg, rgb(120 85 40 / .12), transparent 30% 70%, rgb(120 85 40 / .15)), url('/look/white.webp') 0 0 / 512px, #f3eee0; color: #17120e; font: 500 var(--t-md)/1.4 var(--font-body); overflow-wrap: anywhere; box-shadow: 0 2px 3px rgb(0 0 0 / .5), 0 12px 18px rgb(0 0 0 / .45); rotate: -.5deg; }
+.note:nth-child(even) { rotate: .4deg; }
+.note:nth-child(3n + 2) { --magnet: #1f4d74; }
+.note:nth-child(3n) { --magnet: #2c2a26; }
+/* The magnet: a round of painted iron with the light on it. */
+.note::before { content: ''; position: absolute; z-index: 1; top: -17px; left: calc(50% - 21px); width: 42px; height: 42px; border-radius: 50%; background: radial-gradient(circle at 36% 28%, rgb(255 255 255 / .65), transparent 26%), radial-gradient(circle, transparent 56%, rgb(0 0 0 / .45) 60% 64%, transparent 67%), var(--magnet); box-shadow: 0 5px 6px rgb(0 0 0 / .6), inset 0 -4px 5px rgb(0 0 0 / .5); }
+.note:nth-child(3n + 2)::before { left: 24%; }
+.note:nth-child(3n)::before { left: 66%; }
+.note :is(h2, h3, p, ul) { margin: 0; }
+.note h2 { font: 400 27px/1.12 var(--head); text-transform: uppercase; }
+.note h2 > small { display: block; font: 700 var(--t-md)/1.3 var(--font-body); text-transform: none; }
+.note h3 { font: 400 22px/1.15 var(--head); text-transform: uppercase; }
+.note ul { list-style: none; display: grid; gap: 12px; padding: 0; }
+
+.manila { background: url('/look/manila.webp') 0 0 / 512px, #dec48e; }
+.kraft { background: url('/look/kraft.webp') 0 0 / 512px, #c9a572; }
+.yellow { background: linear-gradient(105deg, rgb(120 85 10 / .16), transparent 35% 70%, rgb(120 85 10 / .16)), #f3dc84; }
+.lined { background: linear-gradient(90deg, transparent 0 15px, rgb(163 33 26 / .55) 15px 17px, transparent 17px), repeating-linear-gradient(transparent 0 33px, rgb(60 90 150 / .28) 33px 35px), #f3ebd6; padding-left: 32px; }
+.jobs, .card { grid-column: span 3; }
+.kraft { grid-column: 1 / -1; }
+
+.hand.hand { font: 700 clamp(30px, 3vw, 38px)/1.1 var(--font-hand); }
+.failed.failed { color: #6b1a12; font-weight: 700; }
+.ways { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px; }
+.ways > * { flex: 1 1 220px; text-align: center; }
+
+@media (max-width: 1100px) {
+  .note { grid-column: span 3; }
+  .kraft { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .door { gap: 34px; }
+  .note.note { grid-column: 1 / -1; rotate: none; padding-inline: 16px; }
+  .lined.lined { padding-left: 28px; }
+}
+
+/* Colours the reader's own: every sheet keeps an edge. */
+@media (forced-colors: active) { .note { border: 2px solid; } }
