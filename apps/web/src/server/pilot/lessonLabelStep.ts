@@ -304,6 +304,11 @@ export function watchLessonLabel(input: LessonLabelInput & {
    * and not in a held attempt). The others still show where a session lies in time.
    */
   readonly counting: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * What earlier answers of this function took back, by execution id. Kept whatever the readings say now (call J): the
+   * readings behind one can stop counting later, when a pair of coaches is no longer calibrated.
+   */
+  readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
   /** The gym days with a recorded visit (pilot.attendance_reconciled, status 'present') from the lesson's start on. Null when not read. */
   readonly visitDays: readonly string[] | null;
 }): LessonLabelWatch {
@@ -351,7 +356,8 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const early = new Set(admitted.filter((reading) => at(reading) <= look).map((reading) => reading.sessionId));
     const sinceLook = sessions.filter((session) => !early.has(session.sessionId));
     const best = bestBaselineRate(lesson);
-    const takenBack: LessonTakeBack[] = [];
+    const saved = (input.savedTakeBacks.get(lesson.executionId) ?? []).filter((each) => !(Date.parse(each.at) > now));
+    const found: LessonTakeBack[] = [];
 
     // Rule 1 (calls G and K): faults in a row, in any setting, each in a session back inside the baseline range or worse.
     const backInside = new Set(sinceLook.filter((session) => session.rate >= best).map((session) => session.sessionId));
@@ -359,7 +365,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
     for (const chance of chances.filter(({ sessionId }) => !early.has(sessionId)).sort((left, right) => at(left) - at(right))) {
       run = chance.polarity === 'occurrence' && backInside.has(chance.sessionId) ? run + 1 : 0;
       if (run === labelRules.regressionAfterConsecutive) {
-        takenBack.push(Object.freeze({ rule: 'FAULTS_IN_A_ROW' as const, at: chance.observedAt, sessionId: chance.sessionId }));
+        found.push(Object.freeze({ rule: 'FAULTS_IN_A_ROW' as const, at: chance.observedAt, sessionId: chance.sessionId }));
         break;
       }
     }
@@ -395,14 +401,15 @@ export function watchLessonLabel(input: LessonLabelInput & {
         return Object.freeze({ ...known, state });
       }
       const { effectRuleFails, reasons } = effectRule(Date.parse(answer.observedAt));
-      if (effectRuleFails) takenBack.push(Object.freeze({ rule: 'EFFECT_RULE_FAILS' as const, at: answer.observedAt, sessionId: answer.sessionId }));
+      if (effectRuleFails) found.push(Object.freeze({ rule: 'EFFECT_RULE_FAILS' as const, at: answer.observedAt, sessionId: answer.sessionId }));
       return Object.freeze({
         ...known, effectRuleFails, answeredBy: Object.freeze({ sessionId: answer.sessionId, at: answer.observedAt }),
         state: best === 0 ? 'cannot_tell' as const : answer.rate < best ? 'held' as const : 'not_held' as const,
         reasons: Object.freeze([...(best === 0 ? ['BASELINE_RANGE_REACHES_ZERO' as const] : []), ...reasons]),
       });
     });
-    takenBack.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+    const takenBack = [...saved, ...found.filter(({ rule }) => !saved.some((each) => each.rule === rule))]
+      .sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
     return { until, sinceLook, followUps, takenBack };
   };
 

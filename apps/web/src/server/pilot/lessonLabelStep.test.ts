@@ -374,7 +374,7 @@ describe('watching a label', () => {
     const given = over.readings ?? [...pre, ...post, ...readings];
     const result = watchLessonLabel({
       ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60, 2),
-      readings: given, counting: countAll(given), visitDays: [], ...over,
+      readings: given, counting: countAll(given), savedTakeBacks: new Map(), visitDays: [], ...over,
     });
     if (result.state !== 'watched') throw new Error(JSON.stringify(result));
     return result;
@@ -465,6 +465,19 @@ describe('watching a label', () => {
     test('call J: good readings afterwards do not bring it back', () => {
       const good = [56, 57, 58, 59].flatMap((day) => later(day, 0));
       expect(watch([...later(54, 4), ...good]).standing).toBe('taken_back');
+    });
+
+    test('call J: a take-back once saved stays, though the readings behind it no longer count', () => {
+      const look = countAll([...pre, ...post]);
+      const bad = later(54, 4);
+      const [before] = watch(bad).takenBack;
+      expect(watch(bad, { counting: look }).standing).toBe('standing');
+      const savedTakeBacks = new Map([['one', [before]]]);
+      expect(watch(bad, { counting: look, savedTakeBacks })).toMatchObject({ standing: 'taken_back', takenBack: [before], stuck: false, recheck: null });
+      // Found again, it is listed once, as it was saved; one from after asOf has not happened yet.
+      const saved = { ...before, at: at(54, 0.5) };
+      expect(watch(bad, { savedTakeBacks: new Map([['one', [saved]]]) }).takenBack).toEqual([saved]);
+      expect(watch(bad, { savedTakeBacks, asOf: at(53) }).standing).toBe('standing');
     });
 
     test('a reading made after asOf has not happened yet', () => {
@@ -582,8 +595,21 @@ describe('watching a label', () => {
       expect(result.followUps.map((each) => each.state)).toEqual(['not_checked', 'not_checked', 'not_checked']);
     });
 
+    test('one that started at the same moment ends it from the start', () => {
+      const other = lesson('next', { start: 40, protocolId: 'protocol-2' }, { endedAt: at(40, 1) });
+      expect(watch([], { lessons: [ONE, other] })).toMatchObject({ standing: 'watch_ended', watchEnded: { at: at(40) } });
+    });
+
+    test('a reading that does not count still shows that a session ran past the next lesson\'s start', () => {
+      const bad = inOrder(54, [1, 1, 1]);
+      const last = { ...bad[0], observationId: 'uncounted', observedAt: at(55, 1) };
+      const over = { lessons: [ONE, next(55)], counting: countAll([...pre, ...post, ...bad]) };
+      expect(watch(bad, over).standing).toBe('taken_back');
+      expect(watch([...bad, last], over).standing).toBe('watch_ended');
+    });
+
     test('the moment it starts is already the next lesson\'s', () => {
-      expect(watch([], { lessons: [ONE, next(55)], asOf: at(55) }).standing).toBe('watch_ended');
+      expect(watch([], { lessons: [ONE, next(55)], asOf: at(55) })).toMatchObject({ standing: 'watch_ended', watchEnded: { at: at(55) } });
       expect(watch(inOrder(54, [1, 1, 1]), { lessons: [ONE, next(54, { startedAt: at(54, 2 / 60) })] }).takenBack).toEqual([]);
     });
 
@@ -693,6 +719,9 @@ describe('watching a label', () => {
       expect(evening[0].observedAt.slice(0, 10)).toBe(day(59));
       expect(recheck([], 72, evening)).toEqual({ state: 'due', lastSeenOn: day(58) });
       expect(watch([], { visitDays: [], asOf: at(63, 10) }).recheck).toMatchObject({ state: 'not_due' });
+      // Back on day 72 and coded that evening: the day of the return, though the UTC day is the next.
+      const back = later(72, 0).map((reading) => ({ ...reading, observedAt: new Date(Date.parse(reading.observedAt) + 10 * 3_600_000).toISOString() }));
+      expect(watch(back, { visitDays: [day(72)], asOf: at(73) }).recheck).toMatchObject({ state: 'not_due', lastSeenOn: day(72) });
     });
 
     test('attendance nobody read, or cannot be read, says so', () => {
@@ -710,11 +739,17 @@ describe('watching a label', () => {
     expect(result).toMatchObject({ standing: 'standing', relapsed: ['one'], decision: { label: 'likely_worked' } });
     const without = countAll(input.readings).set('one', new Set([...first.pre, ...first.post].map((reading) => reading.observationId)));
     expect(watch([], { ...input, counting: without }).relapsed).toEqual([]);
+    const savedTakeBacks = new Map([['one', [{ rule: 'FAULTS_IN_A_ROW' as const, at: at(54), sessionId: 'two-pre-2' }]]]);
+    expect(watch([], { ...input, counting: without, savedTakeBacks })).toMatchObject({ standing: 'standing', relapsed: ['one'] });
+    // What an earlier lesson's look compared must count too.
+    expect(watchLessonLabel({
+      ...SCOPE, improvementDirection: 'decrease', policies, visitDays: [], savedTakeBacks: new Map(), ...input, counting: countAll(input.readings).set('one', new Set()),
+    })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
   });
 
   test('it refuses what the label refuses, another athlete\'s reading, and a time before the look or that cannot be read', () => {
     const ask = (over: Partial<Parameters<typeof watchLessonLabel>[0]>) => watchLessonLabel({
-      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings: [...pre, ...post], counting: countAll([...pre, ...post]), visitDays: [], ...over,
+      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings: [...pre, ...post], counting: countAll([...pre, ...post]), savedTakeBacks: new Map(), visitDays: [], ...over,
     });
     expect(ask({ asOf: at(52, 1) }).state).toBe('watched');
     expect(ask({ improvementDirection: 'increase' })).toEqual({ state: 'refused', reasons: ['BETTER_IS_NOT_LESS_OFTEN'] });
@@ -726,7 +761,7 @@ describe('watching a label', () => {
     const all = [...pre, ...post, ...later(54, 4)];
     const ids = all.map((reading) => reading.observationId);
     const ask = (readings: readonly BehaviourObservation[], counting: ReadonlyMap<string, ReadonlySet<string>>) => watchLessonLabel({
-      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings, counting, visitDays: [],
+      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings, counting, savedTakeBacks: new Map(), visitDays: [],
     });
     expect(ask(all, countAll(all))).toMatchObject({ standing: 'taken_back' });
     const revised = { ...post[0], observationId: 'revised', supersedesObservationId: post[0].observationId };
