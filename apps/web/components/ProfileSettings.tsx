@@ -362,7 +362,7 @@ export default function ProfileSettings() {
             /api/pilot/profile/nickname/clear. Staff and parents have no coach
             or guardian relationship, so only a gym administrator can for them.
             When it is not known which the caller is, neither is said. No lock
-            length is promised: removing your own name lifts it (clearNickname). */}
+            length is promised here. */}
         <p className={HELP}>
           What the gym calls you.{' '}
           {settings.has_athlete_record === true

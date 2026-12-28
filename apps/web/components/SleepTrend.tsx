@@ -28,13 +28,14 @@ export default function SleepTrend({ items, heading }: { items: readonly SleepTr
       {items.length === 0 ? (
         <p className="t-muted">No check-ins recorded yet.</p>
       ) : (
-        <ul className="space-y-[var(--s1)]">
+        <ul className="space-y-[var(--s3)]">
           {items.map((item) => (
             /* The words on one line, wrapping whole when the panel is narrow, and
                the bar on its own full-width line. Fixed side columns could not
                hold the kiosk's .t-data size: the date broke and "not answered"
                ran to the panel edge (UI walk 2026-12-23, U-12). Every bar keeps
-               the same track, so the lengths still compare. */
+               the same track, so the lengths still compare. The gap between rows is
+               wider than the gap inside one, so a bar reads with its own date. */
             <li
               key={item.checked_in_on}
               className="flex flex-wrap items-baseline justify-between gap-x-[var(--s3)] gap-y-[var(--s1)]"

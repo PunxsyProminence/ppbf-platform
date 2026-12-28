@@ -24,4 +24,7 @@ test('a row wraps whole: neither the date nor the answer breaks, and the bar has
   expect(answer).toHaveClass('whitespace-nowrap');
   expect(answer).toHaveTextContent('not answered');
   expect(bar).toHaveClass('basis-full', 'order-last');
+  // Wider between rows than inside one, or a bar reads with the next date.
+  expect(container.querySelector('ul')).toHaveClass('space-y-[var(--s3)]');
+  expect(container.querySelector('li')).toHaveClass('gap-y-[var(--s1)]');
 });
