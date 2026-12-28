@@ -307,7 +307,8 @@ export function watchLessonLabel(input: LessonLabelInput & {
   /**
    * What earlier answers of this function took back, by the lesson's current execution id (a corrected record has a new
    * one). Kept whatever the readings say now (call J): the readings behind one can stop counting later, when a pair of
-   * coaches is no longer calibrated. Leave one out only when a record it rested on was corrected: that is no relapse.
+   * coaches is no longer calibrated. Leave one out only when a reading, start, end, review or
+   * delivery it rested on was corrected, as design section 8a says: that is no relapse.
    */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
   /** The gym days with a recorded visit (pilot.attendance_reconciled, status 'present') from the lesson's start on. Null when not read. */

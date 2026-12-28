@@ -116,7 +116,7 @@ One pure module, no database and no clock. `decideLessonLabel` says which label 
 - **Every take-back saved before**, for this lesson and each earlier one behind the label. It is kept whatever the readings say now (call J). Without it, a fault that stops counting later, because its pair of coaches is no longer calibrated, would let the label read as standing again.
   - Saved take-backs are only added to. An answer that lists none, such as `no_label` or a refusal, removes none.
   - A corrected lesson record gets a new execution id (`correctExecution`, `interventionExecutions.ts`) but is the same lesson, so its take-back is handed in under the new id.
-  - **A correction is not a relapse.** When a reading, start, end, review or delivery that a take-back rested on is corrected, the evaluator leaves that take-back out and the step works it out again from the corrected record.
+  - **A correction is not a relapse.** When a reading, start, end, review or delivery that a take-back rested on is corrected, the evaluator leaves that take-back out and the step works it out again from the corrected record, with the readings that counted when it was saved. Otherwise a pair of coaches no longer calibrated could clear a real relapse.
   - `relapsed` gives only ids. To have an earlier lesson's take-backs to save, the evaluator watches every labelled lesson under its own id, even after its watch has ended.
 - **The bar the look was judged under**, not the newest one. Under another, the label reads `OTHER_BAR_VERSION` and goes.
 - **The look as it was timed.** The engine is re-run at the look's own time, never a later one: its own blocker for a fault that came back needs only one fault (`patterns/lessons.ts`).
