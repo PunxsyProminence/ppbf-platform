@@ -18,12 +18,12 @@
 /* Two columns: the slate, today's other classes and the doors; the clock, its plate and the tags. */
 .room > .first { grid-column: 1 / -1; }
 .room > .go { grid-column: 2; grid-row: 2; }
-.room > .slate { grid-column: 1; grid-row: 2 / span 2; }
+.room > .slate { grid-column: 1; grid-row: 2 / span 2; align-self: stretch; align-content: start; }
 .room > .rack { grid-column: 2; grid-row: 3 / span 3; }
 .room > .more { grid-column: 1; grid-row: 4; }
 .room > .doors { grid-column: 1; grid-row: 5; }
 /* The app's bar stays at the top of the window, and on a phone there is one at its foot: a control reached by keyboard stops between them. */
-.room :is(a, button) { scroll-margin-block: calc(var(--bar, 150px) + 14px) 90px; }
+.room :is(a, button), .row button { scroll-margin-block: calc(var(--bar, 150px) + 14px) 90px; }
 
 /* The slate. */
 .slate { display: grid; gap: 12px; min-width: 0; padding: 16px 20px 20px; border: 14px solid #7b5a38; border-image: url('/class-board/board-frame.webp') 36 / 14px stretch; background: #1c1b1a url('/class-board/slate.webp') center / 760px auto padding-box; color: #f6f1e2; box-shadow: 0 8px 14px rgb(0 0 0 / .6), inset 0 0 26px rgb(0 0 0 / .7); overflow-wrap: anywhere; }
@@ -98,21 +98,23 @@
 .tag::before { content: ''; position: absolute; z-index: 1; left: calc(50% - 15px); top: -28px; width: 30px; height: 46px; background: var(--hook); }
 .out::before { background: var(--hook-iron); }
 .here, .out { --at: 0 0; box-shadow: inset 0 2px 1px rgb(255 240 190 / .75), inset 0 -3px 3px rgb(70 38 4 / .6), inset 0 0 0 1px #5e3c10; }
-.here { background: radial-gradient(circle at 50% 13px, #120a05 0 6px, #6b4413 7px 8px, transparent 9px), linear-gradient(150deg, rgb(255 236 180 / .3), transparent 38%, rgb(60 30 0 / .22)), var(--brass) var(--at), #cf963c; color: #140b02; }
+.here { background: radial-gradient(circle at 50% 13px, #120a05 0 6px, #6b4413 7px 8px, transparent 9px), radial-gradient(ellipse at 50% 55%, transparent 58%, rgb(74 38 4 / .5) 100%), linear-gradient(150deg, rgb(255 236 180 / .3), transparent 38%, rgb(60 30 0 / .22)), var(--brass) var(--at), #cf963c; color: #140b02; }
 .out { background: radial-gradient(circle at 50% 13px, #050302 0 6px, #57503f 7px 8px, transparent 9px), linear-gradient(150deg, rgb(255 255 255 / .06), transparent 40%, rgb(0 0 0 / .45)), var(--iron) var(--at), #2f281f; box-shadow: inset 0 2px 1px rgb(255 255 255 / .16), inset 0 -3px 3px rgb(0 0 0 / .6), inset 0 0 0 1px #0c0906; color: #fff4d9; }
 .tag:nth-child(5n + 2) { --at: 131px 97px; }
 .tag:nth-child(5n + 3) { --at: 262px 194px; }
 .tag:nth-child(5n + 4) { --at: 393px 291px; }
 .tag:nth-child(5n) { --at: 44px 230px; }
-.face { display: grid; align-content: center; justify-items: center; gap: 3px; min-height: 104px; padding: 24px 6px 8px; border: 2px solid rgb(40 22 4 / .55); border-radius: 15px; box-shadow: 0 1px 0 rgb(255 240 190 / .4); }
+.face { display: grid; align-content: center; justify-items: center; gap: 3px; min-height: 104px; padding: 24px 0 8px; border: 2px solid rgb(40 22 4 / .55); border-radius: 15px; box-shadow: 0 1px 0 rgb(255 240 190 / .4); }
 .out > .face { border-color: rgb(0 0 0 / .6); box-shadow: 0 1px 0 rgb(255 255 255 / .12); }
-.face > b { font: 400 21px/1.12 var(--head); letter-spacing: .02em; text-transform: uppercase; overflow-wrap: anywhere; }
+/* Small enough that a long surname stays whole on a phone's narrowest tag. */
+.face > b { font: 400 19.2px/1.14 var(--head); text-transform: uppercase; overflow-wrap: anywhere; }
 .face > small { font: 700 var(--t-md)/1.15 var(--font-body); }
 .here > .face { text-shadow: 0 1px 0 rgb(255 234 176 / .75); }
 .tag:hover { filter: brightness(1.1) drop-shadow(0 7px 5px rgb(0 0 0 / .65)); }
 
 /* The doors: leather, stitched along the edge, a brass stud in each corner. */
 .doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; min-width: 0; }
+.doors > :last-child { grid-column: 1 / -1; }
 .door { position: relative; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 112px; padding: 18px 26px; border: 0; border-radius: 7px; outline-offset: 2px; text-align: left; text-decoration: none; cursor: pointer;
   background: radial-gradient(circle at 13px 13px, var(--stud)), radial-gradient(circle at calc(100% - 13px) 13px, var(--stud)), radial-gradient(circle at 13px calc(100% - 13px), var(--stud)), radial-gradient(circle at calc(100% - 13px) calc(100% - 13px), var(--stud)), radial-gradient(ellipse at 45% 35%, rgb(255 190 130 / .12), rgb(0 0 0 / .5) 95%), var(--hide), #5a2f1b;
   box-shadow: 0 8px 12px rgb(0 0 0 / .6), inset 0 2px 1px rgb(255 200 150 / .3), inset 0 -3px 4px rgb(0 0 0 / .6), inset 0 0 0 2px #20100a; }
@@ -136,14 +138,15 @@
 /* Under the board (CoachHomeRoom.tsx): the lists that need the coach, the tab row, and walnut drawers. */
 .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; max-width: 1280px; margin: 0 auto; }
 .fold { min-width: 0; border: 4px solid #17100b; background: rgb(18 12 7 / .5); box-shadow: 0 8px 14px rgb(0 0 0 / .55); }
-.fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; min-height: 76px; padding: 12px 20px; list-style: none; background: linear-gradient(rgb(18 12 7 / .1), rgb(18 12 7 / .45)), #4a2c18 url('/look/wall-walnut.webp') center / 700px; box-shadow: inset 0 2px 0 rgb(255 255 255 / .14), inset 0 -4px 0 rgb(0 0 0 / .35); text-shadow: 0 2px 3px #000; cursor: pointer; }
+.front { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; min-height: 76px; padding: 12px 20px; list-style: none; background: linear-gradient(rgb(18 12 7 / .1), rgb(18 12 7 / .45)), #4a2c18 url('/look/wall-walnut.webp') center / 700px; box-shadow: inset 0 2px 0 rgb(255 255 255 / .14), inset 0 -4px 0 rgb(0 0 0 / .35); text-shadow: 0 2px 3px #000; }
+.fold > summary { cursor: pointer; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary:hover { filter: brightness(1.15); }
-.fold > summary > b { font: 400 26px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; color: #fff4d9; }
-.fold > summary > small { grid-column: 1; font: 600 var(--t-md)/1.3 var(--font-body); color: #f4dfb6; }
-.fold > summary > i { grid-column: 2; grid-row: 1 / span 2; font: 400 34px/1 var(--font-body); color: #e8bd72; rotate: -90deg; }
+.front > b { font: 400 26px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; color: #fff4d9; }
+.front > small { grid-column: 1; font: 600 var(--t-md)/1.3 var(--font-body); color: #f4dfb6; }
+.front > i { grid-column: 2; grid-row: 1 / span 2; font: 400 34px/1 var(--font-body); color: #e8bd72; rotate: -90deg; }
 .fold[open] > summary > i { rotate: 0deg; }
-.fold > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px; }
+.fold > div:not(.front) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px; }
 /* What is jumped to stops under the app's bar, whose height CoachHomeRoom.tsx reads. */
 .row, .fold > div :is(h2, section) { scroll-margin-top: calc(var(--bar, 150px) + 14px); }
 
@@ -154,7 +157,7 @@
   .room > :is(.first, .go, .slate, .rack, .more, .doors) { grid-column: 1; grid-row: auto; }
   .glass { min-height: 196px; }
   .home { gap: 20px; }
-  .fold > div { padding: 12px 8px; }
+  .fold > div:not(.front) { padding: 12px 8px; }
   .slate { padding: 10px 10px 16px; }
   .steps button { grid-template-columns: 46px minmax(0, 1fr); gap: 8px; }
   .steps dl, .steps .note { padding-left: 54px; }

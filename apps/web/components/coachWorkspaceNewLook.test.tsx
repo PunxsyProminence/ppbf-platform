@@ -192,47 +192,32 @@ describe('a tag', () => {
 });
 
 describe('the drawers', () => {
-  it('needs you stands open on the home and on every tab, with every list; the rest are closed', async () => {
+  it('needs you is no drawer: every list in it is on the home and on every tab; the rest are closed drawers', async () => {
     const box = await open('new');
     const lists = ['Athlete Pain Reports', 'Safety Escalations', 'Family Barrier Reports'];
     for (const tab of ['Dashboard', ...TABS]) {
       fireEvent.click(tabNamed(box, tab));
       await settle();
-      expect(drawer('Needs you').open).toBe(true);
-      // Right under the tab row, which a press brings to the top: never scrolled past.
-      expect(box.querySelector('.row')?.nextElementSibling).toBe(drawer('Needs you'));
-      for (const list of lists) expect(within(drawer('Needs you')).getByRole('heading', { name: list })).toBeVisible();
+      // Right under the tab row, which a press brings to the top.
+      const needs = screen.getByRole('region', { name: 'Needs you' });
+      expect(box.querySelector('.row')?.nextElementSibling).toBe(needs);
+      expect(needs.closest('details')).toBeNull();
+      for (const list of lists) expect(within(needs).getByRole('heading', { name: list })).toBeVisible();
     }
     fireEvent.click(tabNamed(box, 'Dashboard'));
     expect([...box.querySelectorAll('details.fold')].map((one) => [one.querySelector('b')?.textContent, (one as HTMLDetailsElement).open])).toEqual([
-      ['Needs you', true], ['Athletes', false], ["Today's session", false], ['Readiness, reviews and tasks', false], ['Every page, by job', false],
+      ['Athletes', false], ["Today's session", false], ['Readiness, reviews and tasks', false], ['Every page, by job', false],
     ]);
   });
 
-  it('closed, needs you still says what waits; its door and a link in the page open it again', async () => {
+  it('a link to a list opens the drawer it is in', async () => {
     const box = await open('new');
-    const needs = drawer('Needs you');
-    expect(needs.querySelector('summary')).toHaveTextContent('4 waiting on you. A safety report is among them.');
-    for (const href of ['#coach-needs-you-heading', '#coach-dashboard-details', '#coach-safety-escalations']) {
-      needs.open = false;
-      fireEvent.click(box.querySelector(`a[href="${href}"]`) as HTMLElement);
-      expect(needs.open).toBe(true);
+    expect(box.querySelector('.front')).toHaveTextContent('4 waiting on you. A safety report is among them.');
+    for (const link of box.querySelectorAll('a[href^="#"]')) {
+      const there = document.getElementById((link.getAttribute('href') ?? '').slice(1));
+      fireEvent.click(link);
+      expect(there?.closest('details:not([open])') ?? null).toBeNull();
     }
-  });
-
-  it('needs you, shut by hand, opens again when more comes in and on the next tab', async () => {
-    const box = await open('new');
-    drawer('Needs you').open = false;
-    const pain = answers['coach/pain-reports'] as { painReports: Record<string, unknown>[] };
-    const [first] = pain.painReports;
-    answers['coach/pain-reports'] = { ...pain, count: 2, painReports: [first, { ...first, nearMissId: 'n2', athleteId: 'a3', athleteName: 'Gia Grant' }] };
-    await act(async () => { await jest.advanceTimersByTimeAsync(5 * 60_000); });
-    expect(drawer('Needs you').querySelector('summary')).toHaveTextContent('5 waiting on you.');
-    expect(drawer('Needs you').open).toBe(true);
-    drawer('Needs you').open = false;
-    fireEvent.click(tabNamed(box, 'Goals'));
-    await settle();
-    expect(drawer('Needs you').open).toBe(true);
   });
 
   it('the athletes drawer stands open while the coach has somebody picked, back from another tab too', async () => {
@@ -250,9 +235,9 @@ describe('the drawers', () => {
     expect(drawer('Readiness, reviews and tasks').querySelector('summary')).toHaveTextContent('The review queue could not be read');
   });
 
-  it('a list that failed is named on the front of the drawer', async () => {
+  it('a list that failed is named over the lists', async () => {
     await open('new', { over: { 'coach/pain-reports': undefined } });
-    expect(drawer('Needs you').querySelector('summary')).toHaveTextContent('Not checked: Pain reports.');
+    expect(screen.getByRole('region', { name: 'Needs you' }).querySelector('.front')).toHaveTextContent('Not checked: Pain reports.');
   });
 });
 

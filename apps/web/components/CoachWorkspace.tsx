@@ -5883,7 +5883,6 @@ export default function CoachWorkspace() {
         tab={activeTab}
         top={boardShown ? <CoachHomeBoard floor={floorProps} counts={needsYouCounts} /> : masthead}
         needsYou={{ name: 'Needs you', holds: needsWords(needsYouCounts).words, body: <>{needsYouStrip}{safetyLists}</> }}
-        waiting={needsYouCounts.reduce((sum, one) => sum + one.count, 0)}
         notices={notices}
         tabRow={tabRow}
         folds={boardShown ? [
