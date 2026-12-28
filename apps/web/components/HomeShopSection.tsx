@@ -69,7 +69,7 @@ export default function HomeShopSection({
       </ul>
       <p className="mt-[var(--s5)]">
         <Link href={`/store/${encodeURIComponent(organizationId)}`} className="btn btn--ghost text-sm sm:text-base">
-          {products.length > SHOWN ? `See all ${products.length} items` : 'Open the store'}
+          {products.length > SHOWN ? 'See more in the store' : 'Open the store'}
         </Link>
       </p>
     </section>

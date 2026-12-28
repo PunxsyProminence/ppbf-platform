@@ -382,7 +382,7 @@ describe('the Equipment Store section', () => {
     mockGear = Array.from({ length: 7 }, (_, i) => item({ product_id: `p${i}`, name: `Item ${i}` }));
     const { container } = await renderPage();
     expect(container.querySelectorAll('#shop li')).toHaveLength(6);
-    const all = [...container.querySelectorAll('#shop a')].find((a) => a.textContent === 'See all 7 items');
+    const all = [...container.querySelectorAll('#shop a')].find((a) => a.textContent === 'See more in the store');
     expect(all?.getAttribute('href')).toBe('/store/punxsy_prominence');
   });
 });

@@ -58,6 +58,7 @@ test('a hung read holds one visitor for the timeout, and the list appears once i
   const first = getHomepageGear();
   await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
   expect(await first).toEqual([]);
+  expect(logged).toHaveBeenCalledWith('HOMEPAGE_GEAR_UNAVAILABLE', 'no answer after 2500 ms');
   // The next visitor does not wait, and does not start a second query.
   expect(await getHomepageGear()).toEqual([]);
   expect(list).toHaveBeenCalledTimes(1);
@@ -65,6 +66,30 @@ test('a hung read holds one visitor for the timeout, and the list appears once i
   await jest.advanceTimersByTimeAsync(0);
   expect(await getHomepageGear()).toHaveLength(1);
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+test('a read that never settles is given up for a new one, and cannot come back over it', async () => {
+  let landLate: (rows: PublicGearProduct[]) => void = () => undefined;
+  list.mockReturnValueOnce(new Promise((resolve) => { landLate = resolve; })).mockResolvedValueOnce([item({ product_id: 'fresh' })]);
+  const first = getHomepageGear();
+  await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+  await first;
+  await jest.advanceTimersByTimeAsync(5 * 60_000);
+  expect((await getHomepageGear()).map((p) => p.product_id)).toEqual(['fresh']);
+  landLate([item({ product_id: 'late' })]);
+  await jest.advanceTimersByTimeAsync(0);
+  expect((await getHomepageGear()).map((p) => p.product_id)).toEqual(['fresh']);
+});
+
+test('a slow read counts from when it began, so its price is never held past a minute', async () => {
+  list
+    .mockReturnValueOnce(new Promise((resolve) => { setTimeout(() => resolve([item({ retail_price_cents: 1200 })]), 2_000); }))
+    .mockResolvedValueOnce([item({ retail_price_cents: 1500 })]);
+  const first = getHomepageGear();
+  await jest.advanceTimersByTimeAsync(2_000);
+  expect((await first)[0].retail_price_cents).toBe(1200);
+  await jest.advanceTimersByTimeAsync(58_000);
+  expect((await getHomepageGear())[0].retail_price_cents).toBe(1500);
 });
 
 test('outside production with no database, nothing is asked for', async () => {
