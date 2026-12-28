@@ -497,13 +497,12 @@ describe('watching a label', () => {
       expect(tooFew.standing).toBe('standing');
       expect(week(tooFew, 4)).toMatchObject({ effectRuleFails: null, reasons: ['TOO_FEW_SESSIONS_SINCE_LOOK'] });
 
-      // Another coach, another time of day, or a baseline that was not handed in: no reading of the rule.
+      // Another coach or another time of day: no reading of the rule.
       const byAnother = apart.map((reading) => ({ ...reading, observerAccountId: 'coach-b' }));
       const evening = apart.map((reading) => ({ ...reading, observedAt: new Date(Date.parse(reading.observedAt) + 8 * 3_600_000).toISOString() }));
       for (const [readings, reason] of [
         [[...all.pre, ...all.post, ...byAnother], 'SERIES_OBSERVERS_DIFFER'],
         [[...all.pre, ...all.post, ...evening], 'SERIES_TIMING_DIFFERS'],
-        [[...all.post, ...apart], 'BASELINE_READINGS_MISSING'],
       ] as const) {
         const result = watch([], { lessons: [one], readings, asOf });
         expect(result.standing).toBe('standing');
@@ -709,19 +708,34 @@ describe('watching a label', () => {
     const input = { executionId: 'two', lessons: [one, two], readings: [...first.pre, ...first.post, ...second.pre, ...second.post], asOf: at(73) };
     const result = watch([], input);
     expect(result).toMatchObject({ standing: 'standing', relapsed: ['one'], decision: { label: 'likely_worked' } });
-    const without = input.readings.filter((reading) => !/^two-pre-[2-4]/.test(reading.sessionId));
-    expect(watch([], { ...input, readings: without }).relapsed).toEqual([]);
+    const without = countAll(input.readings).set('one', new Set([...first.pre, ...first.post].map((reading) => reading.observationId)));
+    expect(watch([], { ...input, counting: without }).relapsed).toEqual([]);
   });
 
   test('it refuses what the label refuses, another athlete\'s reading, and a time before the look or that cannot be read', () => {
     const ask = (over: Partial<Parameters<typeof watchLessonLabel>[0]>) => watchLessonLabel({
       ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings: [...pre, ...post], counting: countAll([...pre, ...post]), visitDays: [], ...over,
     });
-    expect(ask({ counting: new Map() })).toEqual({ state: 'refused', reasons: ['CALIBRATION_NOT_GIVEN'] });
     expect(ask({ asOf: at(52, 1) }).state).toBe('watched');
     expect(ask({ improvementDirection: 'increase' })).toEqual({ state: 'refused', reasons: ['BETTER_IS_NOT_LESS_OFTEN'] });
     expect(ask({ readings: [{ ...pre[0], athleteId: 'athlete-2' }] })).toEqual({ state: 'refused', reasons: ['RECORD_OUT_OF_SCOPE'] });
     for (const asOf of [at(51), 'not a time']) expect(ask({ asOf })).toEqual({ state: 'refused', reasons: ['TIME_NOT_AFTER_LOOK'] });
+  });
+
+  test('it refuses when what the look compared is missing, revised or no longer counts, so a label nobody can check never reads as standing', () => {
+    const all = [...pre, ...post, ...later(54, 4)];
+    const ids = all.map((reading) => reading.observationId);
+    const ask = (readings: readonly BehaviourObservation[], counting: ReadonlyMap<string, ReadonlySet<string>>) => watchLessonLabel({
+      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings, counting, visitDays: [],
+    });
+    expect(ask(all, countAll(all))).toMatchObject({ standing: 'taken_back' });
+    const revised = { ...post[0], observationId: 'revised', supersedesObservationId: post[0].observationId };
+    for (const result of [
+      ask(all, new Map()), ask(all, new Map([['one', new Set<string>()]])),
+      ask(all, new Map([['one', new Set(ids.filter((id) => id !== pre[0].observationId))]])),
+      ask(all, new Map([['one', new Set(ids.filter((id) => id !== post[0].observationId))]])),
+      ask(all.slice(1), countAll(all)), ask([...all, revised], countAll([...all, revised])),
+    ]) expect(result).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
   });
 
   test('its answer names no coach and carries no note', () => {
