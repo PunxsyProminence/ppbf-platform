@@ -4,6 +4,9 @@ import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 
 import { apiBase } from '@/lib/apiBase';
+import {
+  GEAR_AVAILABILITY_LABEL, canBuyOnline, formatGearPrice, noBuyLine, type GearAvailability,
+} from '@/src/shared/publicGear';
 
 /**
  * One gym's public store.
@@ -37,21 +40,8 @@ interface StoreProduct {
   description: string;
   category: string;
   retail_price_cents: number;
-  availability: 'in_stock' | 'order_only' | 'unavailable';
+  availability: GearAvailability;
   checkout_url: string;
-}
-
-const AVAILABILITY_LABEL: Record<StoreProduct['availability'], string> = {
-  in_stock: 'In stock',
-  order_only: 'To order',
-  unavailable: 'Not available just now',
-};
-
-/** Cents to a displayed price. Integer arithmetic throughout; no float ever. */
-function formatPrice(cents: number): string {
-  const dollars = Math.trunc(cents / 100);
-  const remainder = Math.abs(cents % 100).toString().padStart(2, '0');
-  return `$${dollars}.${remainder}`;
 }
 
 export default function GymStorePage({ params }: { params: Promise<{ organizationId: string }> }) {
@@ -148,7 +138,6 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
 
         <ul className="mt-6 grid gap-4 sm:grid-cols-2">
           {products.map((product) => {
-            const purchasable = product.checkout_url !== '' && product.availability !== 'unavailable';
             return (
               <li
                 key={product.product_id}
@@ -168,14 +157,14 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
                 ) : null}
 
                 <p className="mt-3 font-display text-2xl font-black">
-                  {formatPrice(product.retail_price_cents)}
+                  {formatGearPrice(product.retail_price_cents)}
                 </p>
                 <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
-                  {AVAILABILITY_LABEL[product.availability]}
+                  {GEAR_AVAILABILITY_LABEL[product.availability]}
                 </p>
 
                 <div className="mt-auto pt-4">
-                  {purchasable ? (
+                  {canBuyOnline(product) ? (
                     <a
                       href={product.checkout_url}
                       // Opens the processor's own hosted checkout. noopener is
@@ -190,13 +179,8 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
                   ) : (
                     /* FAM-21 (lane U1): a line of text, not a button. It was drawn
                        as a 44px bordered plate beside real Buy buttons, so it
-                       read as a control that did nothing when tapped. "Not sold
-                       online" only when there is no checkout at all: an item
-                       that has one but is unavailable just now is still sold
-                       online, and its availability line already says so. */
-                    <p className="text-center text-sm text-[var(--gray-dark)]">
-                      {product.checkout_url === '' ? 'Not sold online. Ask at the gym.' : 'Ask at the gym.'}
-                    </p>
+                       read as a control that did nothing when tapped. */
+                    <p className="text-center text-sm text-[var(--gray-dark)]">{noBuyLine(product)}</p>
                   )}
                 </div>
               </li>
