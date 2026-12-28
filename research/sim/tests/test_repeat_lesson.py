@@ -628,7 +628,7 @@ def _changed(tally, changes):
     ("mixed", {"taught": 4_800, "athletes": 60_000, "capped": 1}), ("mixed", {"taught": 4_950, "athletes": 1_500_001, "capped": 1}),
     ("mixed", {"taught": 4_940, "athletes": 1_500_000, "capped": 51}),
     ("mixed", {"athletes": 9_000.0}), ("mixed", {"capped": -1, "taught": 5_001, "lessons": 8_301}),
-    ("all", {"athletes": 1_999}), ("all", {"athletes": 2_001}), ("all", {"capped": 1}), ("all", {"athletes": 30_000, "taught": 1_950, "capped": 1}),
+    ("all", {"athletes": 1_999}), ("all", {"athletes": 2_001}), ("all", {"capped": 1}), ("all", {"athletes": 30_000, "taught": 1_950, "lessons": 3_950, "capped": 1}),
     ("all", {"taught": 2_001, "lessons": 4_001}),
     ("mixed", {"lessons": 8_299}),  # an athlete's second label takes a second lesson
     ("all", {REPLICATED: {"given": 1_500}}),  # nor is worked_replicated given on the second
@@ -636,7 +636,7 @@ def _changed(tally, changes):
     ("mixed", {LIKELY: {"given": 14_401, "given_false": 13_801}, IMPROVED: {"given": 19_401, "given_false": 14_401}, "lessons": 24_401}),
     # one label by itself
     ("nothing", {IMPROVED: {"false": 5_801}}), ("mixed", {IMPROVED: {"given_false": 2_401}}), ("all", {LIKELY: {"given_false": 1}}),
-    ("nothing", {LIKELY: {"given_false": 2_399}}), ("all", {REPLICATED: {"given": 300}}), ("mixed", {IMPROVED: {"true": 3_500}}),
+    ("all", {REPLICATED: {"given": 300}}), ("mixed", {IMPROVED: {"true": 3_500}}),
     # the weeks: within the season, and a stronger label a lesson later
     ("mixed", {IMPROVED: {"weeks": {"1": 100, "6": 2_900, "9": 300}}}),
     ("mixed", {IMPROVED: {"weeks": {"6": 3_000, "9": 200, "53": 100}}}),
@@ -653,6 +653,18 @@ def _changed(tally, changes):
     ("mixed", {LIKELY: {"athletes": 601}}),  # fewer athletes than the stronger label
     ("mixed", {LIKELY: {"true": 202, "weeks": {"9": 202}}, REPLICATED: {"false": 601}}),  # fewer false athletes
     ("mixed", {LIKELY: {"given": 2_000}, REPLICATED: {"true": 100, "weeks": {"12": 100}, "athletes": 700, "given": 1_301}}),  # true repeats
+    ("mixed", {"lessons": 11_200, IMPROVED: {"given": 11_000, "false": 4_700, "given_false": 6_000},
+               LIKELY: {"athletes": 4_801, "false": 4_601, "given": 6_101, "given_false": 5_501}}),  # more athletes than improved_after
+    ("mixed", {IMPROVED: {"false": 1_500}, LIKELY: {"athletes": 700}, REPLICATED: {"athletes": 700, "false": 500}}),  # both kinds
+    ("mixed", {"lessons": 91_401, IMPROVED: {"given": 91_201, "given_false": 86_201}}),  # one athlete's room, not the cell's
+    # worked_replicated by itself
+    ("all", {REPLICATED: {"athletes": 599, "false": -1, "given": 899, "given_false": -1}}), ("mixed", {REPLICATED: {"false": 400}}),
+    ("all", {REPLICATED: {"given_false": -600}}), ("mixed", {REPLICATED: {"athletes": 200, "false": 0}}),
+    ("mixed", {REPLICATED: {"athletes": 600, "true": 0, "weeks": {}, "given": 1_000}}),
+    ("mixed", {REPLICATED: {"weeks": {"12": 199}}}),
+    # the last week, and the lesson between improved_after and likely_worked
+    ("mixed", {LIKELY: {"athletes": 801, "true": 201, "weeks": {"9": 200, "53": 1}}}), ("mixed", {REPLICATED: {"weeks": {"12": 199, "53": 1}}}),
+    ("all", {LIKELY: {"weeks": {"9": 500, "6": 100}}}),
 ])
 def test_a_file_with_counts_that_cannot_be_is_refused(full, kind, changes):
     """Through ``load``, with both one-fault rules' counts changed alike."""
@@ -663,28 +675,31 @@ def test_a_file_with_counts_that_cannot_be_is_refused(full, kind, changes):
     _refused(full, args, records, meta)
 
 
-@pytest.mark.parametrize("kind,changes", [
-    ("all", {"lessons": 3_901}),  # not the same lessons
-    ("all", {LIKELY: {"given": 1_400}}),  # fewer labels with the rule off
-    ("mixed", {IMPROVED: {"true": 3_299, "weeks": {"6": 2_999, "9": 300}}}),  # fewer athletes with a true improved_after
-    ("mixed", {IMPROVED: {"given_false": 4_100}}),  # fewer true improved_after
-    ("mixed", {"athletes": 9_001}),  # not the same athletes
+# every lesson in the fixtures earned a label; this takes one athlete's away, which leaves room for the other count to lack one
+_SPARE = {IMPROVED: {"athletes": 4_799, "given": 8_099}}
+
+
+@pytest.mark.parametrize("kind,both,loose", [
+    ("all", {}, {"lessons": 3_901}),  # not the same lessons
+    # fewer with the rule off, in athletes or labels, of each kind
+    ("mixed", _SPARE, {IMPROVED: {"athletes": 4_798}}), ("nothing", {}, {IMPROVED: {"given": 8_398, "given_false": 8_398}}),
+    ("mixed", {REPLICATED: {"athletes": 799, "false": 599}}, {LIKELY: {"athletes": 799, "false": 599}}),
+    ("all", {}, {LIKELY: {"given": 1_499}}), ("mixed", {}, {REPLICATED: {"athletes": 601, "false": 401}}),
+    ("mixed", {}, {REPLICATED: {"given": 1_100}}),
+    ("mixed", {}, {IMPROVED: {"true": 3_299, "weeks": {"6": 2_999, "9": 300}}}),  # fewer athletes with a true improved_after
+    ("mixed", {}, {IMPROVED: {"given_false": 4_100}}),  # fewer true improved_after
+    ("mixed", {}, {"athletes": 9_001}),  # not the same athletes
 ])
-def test_the_one_fault_rule_off_cannot_give_less(full, kind, changes):
+def test_the_one_fault_rule_off_cannot_give_less(full, kind, both, loose):
     args, records, meta = _files(full)
     record = next(each for each in records if _kind(each["cell"]) == kind)
-    record["tally"] = {**record["tally"], "one_fault_off": _changed(record["tally"]["one_fault_off"], changes)}
+    built = _changed(record["tally"]["as_built"], both)
+    record["tally"] = {"as_built": built, "one_fault_off": built}
+    if both:  # the change to both alone is taken
+        repeat_lesson.item8a._write(full.out, "both.json", meta, records)
+        repeat_lesson.load("both.json", args, *WHICH)
+    record["tally"] = {"as_built": built, "one_fault_off": _changed(built, loose)}
     _refused(full, args, records, meta)
-
-
-def test_option_0_has_room_for_one_lesson_and_one_more_within_the_limit():
-    """The tier is reached once: at delay 8 an athlete gets at most 2 lessons, so ``lessons`` over twice ``taught`` cannot be."""
-    job = next(job for job in repeat_lesson.jobs("exploration", 0, 8, 1, False) if not job[0]["effect"])
-    two = _cell_of(4_000, (800, (F, F), 10), (4_200, (F,), 10))
-    more = _changed(two, {"lessons": 10_001})
-    for delay, off, tally, can in ((8, (), two, True), (8, (), more, False), (3, (), two, False),
-                                   (8, ("limit",), more, True), (8, ("overlap",), more, True)):
-        assert repeat_lesson.of_the_job(tally, (job[0], 0, delay, off, *job[4:])) == can, (delay, off)
 
 
 def test_how_far_the_two_one_fault_rules_must_agree():
@@ -695,6 +710,31 @@ def test_how_far_the_two_one_fault_rules_must_agree():
     assert repeat_lesson.one_fault_agrees(alike, 0, ("one_fault",)) and not repeat_lesson.one_fault_agrees(less, 0, ("one_fault",))
     for option in run.OPTIONS:
         assert repeat_lesson.one_fault_agrees(less, option, job[3]) == (option in (1, 2))
+
+
+def test_option_0_has_room_for_one_lesson_and_one_more_within_the_limit(full):
+    """The tier is reached once: at delay 8 an athlete gets at most 2 lessons, so ``lessons`` over twice ``taught`` cannot be."""
+    which = ("exploration", 0, 8, 1)
+    two = {"nothing": _cell_of(4_000, (800, (F, F), 10), (4_200, (F,), 10)), "mixed": _cell_of(4_000, (800, (T, F), 10), (4_200, (T,), 10)),
+           "all": _cell_of(100, (800, (T, T), 10), (1_100, (T,), 10))}
+    jobs = repeat_lesson.jobs(*which, False)
+    args = SimpleNamespace(tiny=False, processes=1, pins={"code": ["this"]}, out=full.out)
+    records = [{"cell": job[0], "off": [], "tally": {rule: two[_kind(job[0])] for rule in run.FAULT_RULES}} for job in jobs]
+    meta = {**repeat_lesson.plan(which[0], args, *which[1:]), "pins": args.pins}
+    repeat_lesson.item8a._write(full.out, "two.json", meta, records)
+    repeat_lesson.load("two.json", args, *which)
+    more = _changed(two["nothing"], {"lessons": 10_001})
+    index = next(i for i, job in enumerate(jobs) if _kind(job[0]) == "nothing")
+    records[index]["tally"] = {rule: more for rule in run.FAULT_RULES}
+    repeat_lesson.item8a._write(full.out, "more.json", meta, records)
+    with pytest.raises(SystemExit, match="in full"):
+        repeat_lesson.load("more.json", args, *which)
+    job = jobs[index]
+    for delay, off, tally, can in ((3, (), two["nothing"], False), (8, ("limit",), more, True), (8, ("overlap",), more, True)):
+        assert repeat_lesson.of_the_job(tally, (job[0], 0, delay, off, *job[4:])) == can, (delay, off)
+    # with the overlap rule off a lesson can follow every session that leaves time for it: 104 - 9 of them
+    for lessons, can in ((95 * 5_000, True), (95 * 5_000 + 1, False)):
+        assert repeat_lesson.of_the_job(_changed(two["nothing"], {"lessons": lessons}), (job[0], 0, 8, ("overlap",), *job[4:])) == can
 
 
 def _weeks(weeks):
@@ -715,30 +755,42 @@ def _weeks(weeks):
 ])
 def test_a_tally_that_is_not_the_shape_count_writes_is_refused(full, spoil):
     args, records, meta = _files(full)
-    records[0]["tally"] = json.loads(json.dumps(records[0]["tally"]))
-    assert repeat_lesson.shaped(records[0]["tally"])
-    spoil(records[0]["tally"])
-    assert not repeat_lesson.shaped(records[0]["tally"])
+    record = next(each for each in records if _kind(each["cell"]) == "mixed")  # one with true ones, so weeks
+    record["tally"] = json.loads(json.dumps(record["tally"]))
+    assert repeat_lesson.shaped(record["tally"])
+    spoil(record["tally"])
+    assert not repeat_lesson.shaped(record["tally"])
     _refused(full, args, records, meta)
 
 
 @pytest.mark.parametrize("changes", [
     {LIKELY: {"weeks": {"5": 1, "9": 199}}},  # a stronger label before the weaker one (``load`` also wants a lesson between)
+    {REPLICATED: {"weeks": {"6": 1, "12": 199}}},
 ])
 def test_the_week_rules_of_a_whole_tally(changes):
     assert not repeat_lesson.shaped([])
     assert repeat_lesson.whole(MIXED, 5_000, "taught") and not repeat_lesson.whole(_changed(MIXED, changes), 5_000, "taught")
 
 
-@pytest.mark.parametrize("cap,off", [(300, ()), (3, ()), (300, ("overlap",)), (8, ("overlap",)), (300, ("one_fault",))])
+@pytest.mark.parametrize("cap,off", [(300, ()), (1, ()), (300, ("overlap",)), (300, ("limit",)), (300, ("one_fault",))])
 def test_what_the_simulator_counts_is_never_refused(monkeypatch, cap, off):
-    """Real tallies through ``run_tasks``, so a later condition that refuses real output fails here. Not a registered seed."""
+    """Real tallies through ``run_tasks``, so a later condition that refuses real output fails here. Cells where
+    lessons work, so that the stronger labels are given, cells where none does, one session a week, and a cap that stops
+    chunks short. Not a registered seed."""
     monkeypatch.setattr(run, "MOST_DRAWS", cap)
-    every = [job for option in run.OPTIONS for delay in run.DELAYS
-             for job in repeat_lesson.jobs("exploration", option, delay, 1, False)[::157]]
-    jobs = [(*job[:3], off, 30, job[5]) for job in every]
-    records = run.run_tasks(jobs, (1, "whole"), repeat_lesson.CHUNK, 1)
-    assert [job[:3] for record, job in zip(records, jobs) if not repeat_lesson.possible(record["tally"], job)] == []
+    every = []
+    for option in run.OPTIONS:
+        real = [cell for cell in run.real_cells(option) if cell["effect"] == 0.1 and cell["chances"] == 10]
+        nothing = [cell for cell in run.false_cells(option)  # not all are taught in these, so a cap can bite
+                   if not cell["effect"] and cell["waits"] and cell["trend"] == 0.05 and cell["chances"] == 10]
+        slow = [cell for cell in run.sensitivity_cells(option, "per_week_1") if cell["effect"] == 0.1]
+        every += [(real[0], option, 8, off, 100, "athletes"), (slow[0], option, 8, off, 100, "athletes"),
+                  (nothing[0], option, 3, off, 100, "taught")]
+    records = run.run_tasks(every, (1, "whole"), repeat_lesson.CHUNK, 1)
+    assert [job[:3] for record, job in zip(records, every) if not repeat_lesson.possible(record["tally"], job)] == []
+    tallies = [record["tally"]["as_built"] for record in records]
+    assert sum(t["worked_replicated"]["athletes"] for t in tallies) > 0  # the rules on stronger labels were put to it
+    assert any(t["capped"] for t in tallies) == (cap == 1)
 
 
 @pytest.mark.parametrize("gap,overlap_counts,labels,false_repeats", [
