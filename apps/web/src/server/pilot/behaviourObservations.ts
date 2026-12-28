@@ -273,7 +273,7 @@ export async function setBehaviourKeyDirection(input: {
 /**
  * Takes a name off the list new reports are filed under: active to retired, and nothing else moves
  * (SIA-01). Reports already filed keep its key, and nothing brings it back. Refused while a window on
- * a running session is open on it, since every tap in that window would then be refused. A name
+ * a running session, or a pose draft, is open on it, since every tap in it would then be refused. A name
  * already retired is answered as it stands, so a retried save is safe. The label stays out of the
  * audit row, as with the direction above.
  */
@@ -309,6 +309,19 @@ export async function retireBehaviourKey(input: {
       if (open.rows.length > 0) {
         throw new ConflictError('A window is open on this behaviour. Close it, or wait for its session to end.');
       }
+    }
+    // A draft being made holds the name for share too (behaviourDrafts.ts). A purged athlete's takes no taps.
+    const drafts = await client.query<{ present: boolean }>(
+      `select to_regclass('pilot.behaviour_observations_drafts') is not null as present`,
+    );
+    if (drafts.rows[0]?.present) {
+      const open = await client.query(
+        `select 1 from pilot.behaviour_observations_drafts
+          where organization_id = $1 and behaviour_key = $2 and closed_at is null and withdrawn_at is null and deidentified_at is null
+          limit 1`,
+        [input.organizationId, input.behaviourKey],
+      );
+      if (open.rows.length > 0) throw new ConflictError('A draft is open on this behaviour. Close or withdraw it first.');
     }
     const updated = await client.query<BehaviourKeyRow>(
       `update pilot.behaviour_keys set status = 'retired'
