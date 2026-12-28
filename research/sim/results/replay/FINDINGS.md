@@ -8,10 +8,12 @@ App Overwatch ran it once, on 2026-12-27, at commit `83ba693d` (issue 3013, comm
 
 ## The two questions
 
-- **Did it ever answer on fewer records than the rules ask for? No.** 0 rows, in the gym shown and in the 200 others.
-- **Was it ever silent when the rules called for an answer? No.** 0 rows, in all 201 gyms.
+- **Did it ever answer on fewer records than the rules ask for?** No alarm, within what the counter judges: 0 rows, in the gym
+  shown and in the 200 others.
+- **Was it ever silent when the rules called for an answer?** No alarm, within what the counter judges: 0 rows, in all 201 gyms.
 
-The separate counter judged 811,214 of the 1,350,720 rows. `summary.md` lists what it did not judge, and what it cannot see.
+The separate counter judged 811,214 of the 1,350,720 rows. It does not judge the verdict on a gap, and a missing "waiting on
+data" card would not raise an alarm. `summary.md` lists the rest of what it did not judge or cannot see.
 
 ## Which stories happened
 
@@ -54,19 +56,21 @@ load-up, wellness-down card (Rule 7). Only the load card came, on days 37 to 50.
 
 So the rule did what it says, and the story missed by a small margin. **No sign of a fault** in the app's rule or in its copy.
 
-Our reading, from this one gym: when the average falls by a little less than 1.0 point while load is high, Rule 7 stays
-silent, and the coach sees the load card only. The trace does not show that the late drop was the cause: on day 47 the last 7
-days were all after the drop and the days before them all before it, and the fall was still about 0.9. Whether an earlier drop
-would have brought the card, these files cannot say.
+Our reading, from this one gym and the rule itself: when average energy or soreness gets worse by a little less than 1.0 point
+while load is high, and neither reaches 1.0, Rule 7 stays silent, and the coach sees the load card only. The trace does not show
+that the late drop was the cause: on day 47 the last 7 days were all after the drop and the days before them all before it, and
+the fall was still about 0.9. Whether an earlier drop would have brought the card, these files cannot say.
 
 ## The other misses
 
 In the 200 other gyms, 34 stories missed. The run keeps totals for them, not each gym's story, so it does not say in how many gyms
 at least one missed, or which athlete missed for which reason. The totals do say this much:
 
-- **In 21 of the 34, the Rule 7 card never came.** FAKE-B1 to B4 should each get one, so 800 in 200 gyms. 779 came: 55,884 rows
-  have an open gap, and 55,105 of those are the quiet days after the card. No other athlete can have had one: the stories of
-  FAKE-B5 and B6 held in all 200, and the rest have no sessions.
+- **In 21 of the 34, the Rule 7 card never came.** FAKE-B1 to B4 should each get one, so 800 in 200 gyms. 779 came. The gap
+  outcome step has 268,800 rows, and `summary.json` has 212,916 of them as "not judged": the days with no open gap. So 55,884
+  rows have one. The suggestion step has 55,105 rows as "not judged": the quiet days after the card, while the gap is open.
+  55,884 - 55,105 = 779, one day for each card. No other athlete can have had one: the stories of FAKE-B5 and B6 held in all
+  200, and the rest have no sessions.
 - **In the other 13** the card came, and another part of the story did not fit.
 
 On the 120 practice gyms the misses were in FAKE-B1, B2, B3, B4 and once A5, for the reasons listed in
