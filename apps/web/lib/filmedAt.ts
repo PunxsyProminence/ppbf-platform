@@ -64,6 +64,10 @@ export function filmedAtMemory() {
       if (outcome !== 'refused') entry.perhapsStored = true;
       else if (!entry.perhapsStored) kept.delete(uploadId);
     },
+    /** Whether a send under this id now carries its kept time, whatever the boxes hold. */
+    keeps(uploadId: string | null): boolean {
+      return Boolean(uploadId && kept.get(uploadId)?.perhapsStored);
+    },
   };
 }
 

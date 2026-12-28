@@ -100,6 +100,10 @@ describe('the zone guard (positive control)', () => {
     // An object Date turns into a zone-less string: a String object, and one with its own toString.
     ["new Date(new String('2026-12-01T18:00'))", () => new Date(new String('2026-12-01T18:00') as unknown as string)],
     ["new Date({ toString })", () => new Date({ toString: () => '2026-12-01T18:00' } as unknown as string)],
+    // Date asks Symbol.toPrimitive before valueOf, and valueOf before toString: each object below hides its zone-less
+    // string behind the way Date asks first.
+    ['new Date({ [Symbol.toPrimitive], valueOf })', () => new Date({ [Symbol.toPrimitive]: () => '2026-12-01T18:00', valueOf: () => 0 } as unknown as string)],
+    ['new Date({ valueOf, toString })', () => new Date({ valueOf: () => '2026-12-01T18:00', toString: () => '2026-12-01T18:00Z' } as unknown as string)],
   ])('throws on %s', (_name, call) => {
     expect(() => underGuard(call)).toThrow(ZoneRead);
   });
@@ -211,6 +215,25 @@ describe('filmedAtMemory: a file keeps the time it was first sent with', () => {
     expect(memory.timeFor(null, T1)).toBe(T1);
     memory.answered(null, 'stored');
     expect(memory.timeFor(null, T2)).toBe(T2);
+    expect(memory.keeps(null)).toBe(false);
+  });
+
+  test('keeps says when a send under the id carries its kept time whatever is typed', () => {
+    const memory = filmedAtMemory();
+    expect(memory.keeps('a')).toBe(false);
+    memory.timeFor('a', T1);
+    expect(memory.keeps('a')).toBe(false);
+    memory.answered('a', 'refused');
+    expect(memory.keeps('a')).toBe(false);
+    memory.timeFor('a', T1);
+    memory.answered('a', 'not_known');
+    expect(memory.keeps('a')).toBe(true);
+    memory.answered('a', 'refused');
+    expect(memory.keeps('a')).toBe(true);
+    memory.timeFor('b', null);
+    memory.answered('b', 'stored');
+    expect(memory.keeps('b')).toBe(true);
+    expect(memory.timeFor('b', T2)).toBeNull();
   });
 });
 

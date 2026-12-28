@@ -178,6 +178,11 @@ export default function FilmStudyCapturePage() {
     // The same file for the same athlete keeps its id, so choosing it again is stored once.
     const uploadId = idForChosen(chosen, subject.athleteId);
     const sent = filmedTimes.timeFor(uploadId, subject.filmedAt);
+    // The boxes named this file, so, as with the title, the next starts without them unless they were changed since.
+    const emptyBoxes = () => {
+      setFilmedDay((current) => (current === subject.day ? '' : current));
+      setFilmedTime((current) => (current === subject.time ? '' : current));
+    };
     try {
       // capture_source says a file was chosen, not recorded. Calling a file
       // this app never recorded an in-app recording would be a false
@@ -185,13 +190,12 @@ export default function FilmStudyCapturePage() {
       const answer = await sendToFilmStudy(chosen, subject, sent, 'file_upload', uploadId);
       filmedTimes.answered(uploadId, 'stored');
       setFilmedLine(filmedAtLine(sent, subject.filmedAt, answer.already_saved === true));
-      // As with the title: the boxes named that file, so the next starts without them, unless changed since.
-      if (athleteIdRef.current === subject.athleteId) {
-        setFilmedDay((current) => (current === subject.day ? '' : current));
-        setFilmedTime((current) => (current === subject.time ? '' : current));
-      }
+      emptyBoxes();
     } catch (error) {
       filmedTimes.answered(uploadId, error instanceof UploadRefusedError ? 'refused' : 'not_known');
+      // Kept only for a retry that needs them: one with no upload id, or after a refusal the page has forgotten. A
+      // lost answer's file keeps its time without them, so they would only carry it into another file.
+      if (filmedTimes.keeps(uploadId)) emptyBoxes();
       setFilmedLine(filmedAtLine(sent, subject.filmedAt, false));
       // A chosen file has no held panel: its only next step is choosing it again.
       const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again for the same athlete: it is never stored twice.' : '';
