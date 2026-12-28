@@ -101,20 +101,17 @@ function oncePerState<T>(stateAt: (asOf: string) => string, ask: (asOf: string) 
   };
 }
 
-/** How much an answer lets the lesson have: its label if it stands, then the label earned, then how few reasons speak against it. */
+/**
+ * How much an answer lets the lesson have: its label if it stands, then the label earned, then how few reasons speak
+ * against it and against the lessons it could rest on.
+ */
 function leniencyOf(lesson: JudgedLesson): number {
   if (lesson.state === 'no_look') return -2;
   if (lesson.watch.state === 'refused') return -1;
   const { standing, decision } = lesson.watch;
   const rank = decision.label === null ? 0 : LESSON_LABELS.indexOf(decision.label) + 1;
-  const against = decision.standings.reduce((count, { reasons }) => count + reasons.length, 0);
+  const against = [...decision.standings, ...decision.notCounted].reduce((count, { reasons }) => count + reasons.length, 0);
   return (standing === 'standing' ? rank * 10 : 0) + rank + 1 / (1 + against);
-}
-
-/** How much an earlier lesson is worth to a later one: a demonstration only with no reason against it, whether or not its label still stands. */
-function worthOf(lesson: JudgedLesson): number {
-  if (lesson.state === 'no_look') return Number.NEGATIVE_INFINITY;
-  return lesson.watch.state === 'refused' ? -1_000 : -lesson.watch.decision.standings.reduce((count, { reasons }) => count + reasons.length, 0);
 }
 
 export function judgeLessons(record: LessonRecord): LessonJudgement {
@@ -249,13 +246,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   // The replaced ones too: a saved take-back can name one, and its revision keeps that verdict.
   const readings = record.gymReadings.filter((row) => row.athlete_id === athleteId).map(observationFromStored);
 
-  /** One lesson's answer with its own look and the others' given. */
-  const answer = (execution: LessonExecution, own: Look, chosen: ReadonlyMap<LessonExecution, Look>): JudgedLesson => {
+  /** One lesson's answer, with one look of its own and one of each lesson beside it. */
+  const answer = (execution: LessonExecution, lookOf: ReadonlyMap<LessonExecution, Look>): JudgedLesson => {
     const { executionId } = execution;
+    const own = lookOf.get(execution)!;
     if (own.state === 'no_look') return Object.freeze({ ...own, executionId });
-    const lookOf = (each: LessonExecution): Look => (each === execution ? own : chosen.get(each)!);
     const lessons = record.executions.map((each): LessonForLabel => {
-      const found = lookOf(each);
+      const found = lookOf.get(each)!;
       return {
         organizationId, athleteId, behaviourKey: each.behaviourKey ?? behaviourKey, executionId: each.executionId, protocolId: each.protocolId,
         startedAt: each.startedAt, endedAt: each.endedAt, adherence: each.adherence, behaviourUnknown: each.behaviourKey === null,
@@ -263,7 +260,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       };
     });
     const counting = new Map(record.executions.flatMap((each) => {
-      const found = lookOf(each);
+      const found = lookOf.get(each)!;
       return found.state === 'no_look' ? [] : [[each.executionId, found.counting] as const];
     }));
     return Object.freeze({
@@ -274,14 +271,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       }),
     });
   };
-  /** The strictest of a lesson's looks: a label stands only when every one of them gives it (R3155-C06). */
-  const strictest = (execution: LessonExecution, chosen: ReadonlyMap<LessonExecution, Look>, by: (lesson: JudgedLesson) => number) => looks.get(execution)!
-    .map((look) => ({ look, lesson: answer(execution, look, chosen) }))
-    .reduce((left, right) => (by(right.lesson) < by(left.lesson) ? right : left));
-
-  // First the look under which each lesson is worth least to another, then each lesson's own strictest answer beside those.
-  const provisional = new Map([...looks].map(([execution, [first]]) => [execution, first]));
-  const chosen = new Map([...looks].map(([execution, all]) => [execution, all.length > 1 ? strictest(execution, provisional, worthOf).look : all[0]]));
-  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => strictest(execution, chosen, leniencyOf).lesson);
+  // Every way to take one look of each lesson: one way, unless a wrong date leaves a lesson with more. An earlier lesson bears on a
+  // later one by what it showed and by when it closed, so a label stands only when every way gives it (R3155-C06).
+  const ways = record.executions.reduce<readonly ReadonlyMap<LessonExecution, Look>[]>((all, execution) => (
+    all.flatMap((way) => looks.get(execution)!.map((look) => new Map([...way, [execution, look]])))
+  ), [new Map()]);
+  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => (
+    ways.map((way) => answer(execution, way)).reduce((left, right) => (leniencyOf(right) < leniencyOf(left) ? right : left))
+  ));
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
 }

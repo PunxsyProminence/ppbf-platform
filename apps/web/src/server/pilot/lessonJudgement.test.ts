@@ -464,26 +464,28 @@ describe('the lessons beside it', () => {
     }
   });
 
-  test('of an uncertain earlier lesson, a later one is given the look that counts for least, not the one whose label fell', () => {
-    // The first lesson's last session may have been held on day 31 or day 28. No record was found in which the two looks differ this
-    // way, so the label step's answers are written here: from the one, taken back with nothing against it; from the other, standing
-    // with a delayed check that did not hold.
+  test('a lesson after an uncertain one is asked about beside each of its looks, and keeps the strictest answer', () => {
+    // The first lesson's last session may have been held on day 31 or on day 28. The two looks of it come out alike here, so the
+    // label step's answer for the second lesson is written: a label beside one of them only.
     const [late, early] = [31, 28].map((day) => at(day - 84, '00:00:00'));
     const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31' || ['athlete-1/31/0', 'athlete-1/31/1'].includes(row.episode_id))
       .map((row) => (row.episode_id === 'athlete-1/31/1' ? { ...row, observed_at: at(-20) } : row)), ...CLEAR, ...[52, 56, 59, 63, 66].flatMap((day) => session(day, 0))];
     const actual = jest.requireActual<typeof labelStep>('./lessonLabelStep').watchLessonLabel;
-    const seen: (string | undefined)[] = [];
-    watches.mockImplementation((input) => {
-      const answer = actual(input);
-      const from = input.lessons.find((each) => each.executionId === 'lesson-1')!.look?.baselineFrom;
-      if (input.executionId === 'lesson-2') seen.push(from);
-      if (input.executionId !== 'lesson-1' || answer.state !== 'watched') return answer;
-      const standings = answer.decision.standings.map((each) => ({ ...each, reasons: from === early ? ['DELAYED_PROBE_NOT_HELD' as const] : [] }));
-      return { ...answer, standing: from === late ? 'taken_back' : 'standing', decision: { ...answer.decision, label: 'improved_after', standings } };
-    });
     try {
-      judged({ gymReadings, executions: [lesson(), second({ review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
-      expect(seen).toEqual([early]);
+      for (const labelled of [late, early]) {
+        const seen: (string | undefined)[] = [];
+        watches.mockImplementation((input) => {
+          const answer = actual(input);
+          if (input.executionId !== 'lesson-2' || answer.state !== 'watched') return answer;
+          const from = input.lessons.find((each) => each.executionId === 'lesson-1')!.look?.baselineFrom;
+          seen.push(from);
+          const label = from === labelled ? 'improved_after' as const : null;
+          return { ...answer, standing: label ? 'standing' : 'no_label', decision: { ...answer.decision, label } };
+        });
+        const found = judged({ gymReadings, executions: [lesson(), second({ review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
+        expect(seen).toEqual([late, early]);
+        expect(found[1]).toMatchObject({ watch: { standing: 'no_label' } });
+      }
     } finally {
       watches.mockImplementation(actual);
     }
