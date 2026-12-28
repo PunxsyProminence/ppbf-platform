@@ -67,7 +67,7 @@ function faults(sheet: string, css: string): string[] {
   const [type, tap, tooSmall] = css.includes('A DESK ROOM') ? [16, 44, /var\(--t-xs\)/] : [19.1, 55, /var\(--t-(?:xs|sm)\)/];
   for (const rule of rules) {
     const past = (one: string) => !/^(?::(?:is|where)\((?=\s*\.)(?!.*,\s*[^.\s]))?\s*\.[a-zA-Z]/.test(one) 
-      || (sheet !== STANDS_ALONE && /[~+]\s*[*a-z[]/.test(one.replace(/\([^()]*\)/g, '')));
+      || (sheet !== STANDS_ALONE && /^[^\s>]+\s*[~+]\s*[*a-z[]/.test(one.replace(/\([^()]*\)/g, '')));
     if (split(rule.on).some(past)) say('reaches past its own room', rule);
     if (sheet !== STANDS_ALONE && /:global|\[class/.test(rule.on)) say('restyles a shared part', rule);
     if (/--locked|\.stamp|card-restricted/.test(rule.on + rule.says)) say('touches the medical-stop mark', rule);
@@ -103,6 +103,7 @@ describe('what it lets by, and what it stops', () => {
     ['a container and a feature query', '@container (min-width: 600px) { .face { width: 50%; } }\n@supports (display: grid) { .face { display: grid; } }'],
     ['sizes by name only', '.word { font-size: var(--t-md); }'],
     ['a rule inside a rule', '.face { color: red; &:hover { color: blue; } .hand { width: 4px; } }'],
+    ['space between the things in a list', '.list > li + li, .stack > * + *, .face label + input { margin-top: 8px; }'],
     ['one of two classes', ':is(.face, .back) { color: red; }'],
     ['a size next to its own words', '.face small { font-size: 1em; }'],
     ['a class with a capital', '.Face, .face > b { font: 400 22px/1 var(--head); }'],
@@ -118,6 +119,7 @@ describe('what it lets by, and what it stops', () => {
     ['reaches past its own room', '@media (max-width: 700px) { main { padding: 0; } }'],
     ['reaches past its own room', ':is(.face, button) { color: red; }'],
     ['reaches past its own room', '.face ~ * { color: red; }'],
+    ['reaches past its own room', '.face:hover ~ footer { color: red; }'],
     ['reaches past its own room', '@scope (.face) { a { color: red; } }'],
     ['restyles a shared part', '.room :global(.btn) { background: red; }'],
     ['restyles a shared part', ".room [class~='btn'] { background: red; }"],
