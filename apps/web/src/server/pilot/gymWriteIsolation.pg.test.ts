@@ -36,7 +36,7 @@ import type { Client } from 'pg';
 
 import {
   ATHLETE, EXTRA_ROWS, GYM_A, GYM_B, MARK, NUMBERED_IDS, PEOPLE, WEB_ROOT, call, gymDay, isKey, keyFor, keyValue, snake, startTwoGyms,
-  stopTwoGyms, type Gym, type Handler, type Route,
+  stopTwoGyms, type DropRule, type Gym, type Handler, type Route,
 } from '@/src/testing/twoGyms';
 
 import inventory from './apiRouteInventory.json';
@@ -130,8 +130,13 @@ const ownIds = new Set<string>();
 /** Every value a check constraint allows, by column name. */
 const allowedValues = new Map<string, string[]>();
 
+/** Drops a rule a generic row cannot satisfy. Here and not in twoGyms.ts: only test files may hold DDL. */
+const dropRule: DropRule = (client, table, rule) => client.query(
+  `alter table pilot.${table} drop constraint if exists "${rule}" cascade; drop index if exists pilot."${rule}"`,
+);
+
 beforeAll(async () => {
-  db = await startTwoGyms();
+  db = await startTwoGyms(dropRule);
   await db.query(`
     create schema sweep;
     create table sweep.journal (id bigserial primary key, tbl text not null, op text not null, old jsonb, new jsonb);

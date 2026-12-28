@@ -9,8 +9,10 @@
 // case a second gym brings.
 //
 // Constraints a generic row cannot satisfy are dropped in this throwaway
-// database, so nothing here says whether the rows would be valid. Test data
-// only. It NEVER connects to production or staging.
+// database, so nothing here says whether the rows would be valid. The suites
+// pass in the statement that drops one (DropRule): DDL belongs in test files
+// (noRuntimeDdl.test.ts), and this is not one. Test data only. It NEVER
+// connects to production or staging.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -45,6 +47,8 @@ export const EXTRA_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const SHARED_ATHLETE_FROM = 6;
 
 export type Gym = typeof GYM_A | typeof GYM_B;
+/** Drops one named rule of a pilot table, whether a constraint or a unique index, in the throwaway database. */
+export type DropRule = (client: Client, table: string, rule: string) => Promise<unknown>;
 type Column = { name: string; type: string; nullable: boolean; generated: boolean; fallback: string | null };
 
 /**
@@ -179,7 +183,7 @@ function valueFor(table: string, column: Column, choices: Map<string, string[]>,
   return null;
 }
 
-async function seedTable(table: string): Promise<void> {
+async function seedTable(table: string, dropRule: DropRule): Promise<void> {
   const columns = (await db.query<Column>(
     `select a.attname as name, format_type(a.atttypid, null) as type, not a.attnotnull as nullable,
             (a.attgenerated <> '' or a.attidentity <> '') as generated,
@@ -216,13 +220,12 @@ async function seedTable(table: string): Promise<void> {
         const { code, constraint, message } = error as { code?: string; constraint?: string; message: string };
         if (attempt > 25) throw new Error(`${table}: ${message}`);
         if (code === '23514' && constraint) {
-          await db.query(`alter table pilot.${table} drop constraint "${constraint}"`);
+          await dropRule(db, table, constraint);
         } else if (code === '23505' && extra > 0) {
           break; // One such row per gym is the rule here, and the gym has its one.
         } else if (code === '23505' && constraint) {
           // A platform-wide unique rule neither row can share: keep both rows, drop the rule.
-          await db.query(`alter table pilot.${table} drop constraint if exists "${constraint}" cascade`);
-          await db.query(`drop index if exists pilot."${constraint}"`);
+          await dropRule(db, table, constraint);
         } else {
           throw new Error(`${table}: ${code} ${message}`);
         }
@@ -233,7 +236,7 @@ async function seedTable(table: string): Promise<void> {
   if (columns.some(({ name }) => name === 'athlete_id' || references.get(`${table}.${name}`)?.column === 'athlete_id')) athleteTables.push(table);
 }
 
-async function seedTwoGyms(): Promise<void> {
+async function seedTwoGyms(dropRule: DropRule): Promise<void> {
   const { createOrganization } = await import('@/src/server/pilot/auth');
   await createOrganization(GYM_A, 'Gym A', 'owner');
   await createOrganization(GYM_B, `${MARK}:organization`, 'owner');
@@ -303,7 +306,7 @@ async function seedTwoGyms(): Promise<void> {
       order by 1`,
   )).rows.map((row) => row.table).filter((table) => !already.includes(table));
   const refused: string[] = [];
-  for (const table of tables) await seedTable(table).catch((error: Error) => { refused.push(error.message); });
+  for (const table of tables) await seedTable(table, dropRule).catch((error: Error) => { refused.push(error.message); });
   if (refused.length > 0) throw new Error(`tables with no gym B row:\n${refused.join('\n')}`);
   await db.query(`set session_replication_role = origin`);
 }
@@ -366,7 +369,7 @@ export async function call(
 }
 
 /** Starts the database, applies the schema, seeds both gyms, freezes the clock and cuts the network. */
-export async function startTwoGyms(): Promise<Client> {
+export async function startTwoGyms(dropRule: DropRule): Promise<Client> {
   const port = await new Promise<number>((resolve, reject) => {
     const probe = net.createServer();
     probe.on('error', reject);
@@ -392,7 +395,7 @@ export async function startTwoGyms(): Promise<Client> {
   await db.connect();
   const helper = await nativeDynamicImport(pathToFileURL(path.join(WEB_ROOT, 'scripts/lib/full-schema.mjs')).href);
   await (helper.applyFullSchema as (client: Client) => Promise<unknown>)(db);
-  await seedTwoGyms();
+  await seedTwoGyms(dropRule);
   // A frozen clock: an answer stamped with the time of asking is otherwise never the same twice.
   jest.useFakeTimers({
     now: Date.now(),

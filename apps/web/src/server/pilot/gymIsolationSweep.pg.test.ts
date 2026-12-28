@@ -41,7 +41,7 @@ import type { Client } from 'pg';
 
 import {
   ATHLETE, GYM_A, GYM_B, MARK, NUMBERED_IDS, PARAMETER_COLUMNS, PEOPLE, WEB_ROOT, athleteTables, call, isKey, keyValue,
-  seededTables, snake, startTwoGyms, stopTwoGyms, type Gym, type Handler, type Route,
+  seededTables, snake, startTwoGyms, stopTwoGyms, type DropRule, type Gym, type Handler, type Route,
 } from '@/src/testing/twoGyms';
 
 import inventory from './apiRouteInventory.json';
@@ -72,8 +72,13 @@ const MUST_SURFACE = [
   'family_thread_posts', 'safety_escalations', 'shadow_chat_messages', 'shadow_near_misses', ...NUMBERS_ONLY,
 ];
 
+/** Drops a rule a generic row cannot satisfy. Here and not in twoGyms.ts: only test files may hold DDL. */
+const dropRule: DropRule = (client, table, rule) => client.query(
+  `alter table pilot.${table} drop constraint if exists "${rule}" cascade; drop index if exists pilot."${rule}"`,
+);
+
 let db: Client;
-beforeAll(async () => { db = await startTwoGyms(); });
+beforeAll(async () => { db = await startTwoGyms(dropRule); });
 afterAll(stopTwoGyms);
 
 /** Every id a route reads, asked for as gym B holds it: none, the athlete alone, each alone, then all. */
