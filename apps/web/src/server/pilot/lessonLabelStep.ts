@@ -119,7 +119,7 @@ function openAlongside(lesson: LessonForLabel, lessons: readonly LessonForLabel[
 /** Calls E and F: the first coded session in the probe window, better than every baseline session. Null when it held. */
 function probeFailure(lesson: LessonForLabel, window: LessonLabelRules['delayedProbe']): LessonLabelReason | null {
   const ended = timeOf(lesson.endedAt);
-  if (!(ended >= timeOf(lesson.startedAt))) return 'LESSON_NOT_ENDED';
+  if (Number.isNaN(ended) || ended < timeOf(lesson.startedAt)) return 'LESSON_NOT_ENDED';
   const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
   const probe = buildSessionRateSeries(after).find((session) => {
     const waited = Date.parse(session.observedAt) - ended;

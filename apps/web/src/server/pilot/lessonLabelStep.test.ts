@@ -145,6 +145,7 @@ describe('giving a label', () => {
     const unknown = decide([THREE[0], { ...THREE[1], startedAt: null }]);
     expect(unknown.label).toBeNull();
     expect(standing(unknown, 'improved_after').reasons).toContain('LESSON_START_UNKNOWN');
+    expect(standing(unknown, 'likely_worked').reasons).not.toContain('LESSON_NOT_ENDED');
   });
 
   test('under a bar that asks for no staggering, order still has to hold: earlier start, and a look no later', () => {
