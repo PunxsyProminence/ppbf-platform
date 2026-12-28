@@ -194,8 +194,8 @@ describe('the baseline window', () => {
     const whole = session(-53, 6);
     const across = session(-53, 6, { session_key: 'across' }, plus(at(-53, '00:00:00'), -3)).map((row) => ({ ...row, observation_id: `across-${row.observation_id}`, episode_id: `across-${row.episode_id}` }));
     const older = session(-60, 6);
-    // An attempt held in the one left out blocks nothing.
-    across.push({ ...across[4], observation_id: 'across-model', observer_account_id: null, interpretation: 'ai_proposed' as const, polarity: 'counterexample' as const });
+    // An attempt held in the one left out, on a chance inside the window, blocks nothing.
+    across.push({ ...across[8], observation_id: 'across-model', observer_account_id: null, interpretation: 'ai_proposed' as const, polarity: 'counterexample' as const });
     const { look } = looked({ gymReadings: [...PAIR, ...older, ...across, ...whole, ...FAULTS, ...CLEAR] });
     const sessions = new Set(look.evaluation.compared!.before.map((each) => each.sessionId));
     expect(sessions.has('athlete-1/-53')).toBe(true);
