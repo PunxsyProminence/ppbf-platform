@@ -70,6 +70,8 @@ const patches = () => calls.filter((call) => call.init?.method === 'PATCH').map(
 const draftReads = (id: string) => calls.filter((call) => !call.init?.method && call.url.endsWith(`/behaviour-drafts/${id}`)).length;
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const noButton = (name: string | RegExp) => expect(screen.queryByRole('button', { name })).toBeNull();
+// A Close or Withdraw is answered once its confirm button goes: the code acts on the answer before it clears it.
+const answered = (confirm: 'Close it' | 'Withdraw it') => waitFor(() => noButton(confirm));
 const settle = () => act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
 async function openAndLoad(index = 0) {
   fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[index]!);
@@ -697,6 +699,7 @@ describe('the reviews\' cases', () => {
     if (drafts[0]!.draftId === 'd1') {
       fireEvent.click(button('Close this draft'));
       fireEvent.click(button('Close it'));
+      await answered('Close it');
       await settle();
       expect(patches()).toEqual([{ action: 'close', evenIfOneReader: false }]);
     }
@@ -794,6 +797,20 @@ describe('the reviews\' cases', () => {
     expect(draftReads('d1')).toBe(1);
   });
 
+  test('R3149 T-01 a row the list shows stopped, opened and read back open, draws no clip: the link is dropped, and the draft is read once more', async () => {
+    const stopped = { state: 'stopped', mayTap: false, canTapNow: false };
+    let reads = 0;
+    draftRead.d1 = () => { reads += 1; return reply({ ok: true, draft: reads === 1 ? view('d1') : view('d1', { ...stopped, chances: chances(1) }) }); };
+    mount({ kind: 'list', drafts: [row('d1', stopped)] });
+    fireEvent.click(button('Open'));
+    await screen.findByText(/This draft stopped/);
+    await settle();
+    expect(urls().filter((url) => url.includes('/api/pilot/video/'))).toHaveLength(1);
+    expect(document.querySelector('video')).toBeNull();
+    noButton('Load the clip again');
+    expect(draftReads('d1')).toBe(2);
+  });
+
   test.each([
     ['a Close on another row, out of reach, answered stopped', 'close', () => reply({ ok: true, closed: true, stopped: true })],
     ['a Withdraw on another row refused for access', 'withdraw', () => reply({ ok: false, error: 'Refused here.' }, 403)],
@@ -807,7 +824,7 @@ describe('the reviews\' cases', () => {
     const second = within(screen.getAllByRole('listitem')[1]!);
     fireEvent.click(second.getByRole('button', { name: kind === 'close' ? 'Close this draft' : 'Withdraw this draft' }));
     fireEvent.click(button(kind === 'close' ? 'Close it' : 'Withdraw it'));
-    await waitFor(() => expect(patches()).toHaveLength(1));
+    await answered(kind === 'close' ? 'Close it' : 'Withdraw it');
     await settle();
     expect(document.querySelector('video')).not.toBeNull();
   });
@@ -981,7 +998,7 @@ describe('5-C: withdraw and the make form', () => {
     draftRead.d1 = () => reread.promise;
     fireEvent.click(button('Close this draft'));
     fireEvent.click(button('Close it'));
-    await waitFor(() => expect(patches()).toHaveLength(1));
+    await answered('Close it');
     await settle();
     expect(document.querySelector('video')).toBeNull();
     await act(async () => { reread.answer(reply({ ok: true, draft: view('d1', { state: 'stopped', mayTap: false, canTapNow: false, chances: chances(1) }) })); });
@@ -1002,7 +1019,7 @@ describe('5-C: withdraw and the make form', () => {
     fireEvent.click(button('Open'));
     fireEvent.click(await screen.findByRole('button', { name: 'Close this draft' }));
     fireEvent.click(button('Close it'));
-    await waitFor(() => expect(patches()).toHaveLength(1));
+    await answered('Close it');
     await settle();
     await act(async () => { slow.answer(late()); });
     await settle();
