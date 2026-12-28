@@ -111,6 +111,12 @@ function leniencyOf(lesson: JudgedLesson): number {
   return (standing === 'standing' ? rank * 10 : 0) + rank + 1 / (1 + against);
 }
 
+/** How much an earlier lesson is worth to a later one: a demonstration only with no reason against it, whether or not its label still stands. */
+function worthOf(lesson: JudgedLesson): number {
+  if (lesson.state === 'no_look') return Number.NEGATIVE_INFINITY;
+  return lesson.watch.state === 'refused' ? -1_000 : -lesson.watch.decision.standings.reduce((count, { reasons }) => count + reasons.length, 0);
+}
+
 export function judgeLessons(record: LessonRecord): LessonJudgement {
   const { organizationId, athleteId, behaviourKey, reviewPoint, activePolicies, improvementDirection } = record;
   const scope = { organizationId, athleteId, behaviourKey };
@@ -134,9 +140,6 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   const replaced = new Set(record.gymReadings.filter((row) => row.source_quality !== 'failed').map((row) => replaces(row.supersedes_observation_id, row)));
   const liveRows = record.gymReadings.filter((row) => !replaced.has(replaces(row.observation_id, row)));
   const live = liveRows.map(observationFromStored);
-  // A coach's failed second report of a moment replaces nothing, but it says that coach went back on the first: that one may block, and counts for no lesson.
-  const failedAgain = new Set(record.gymReadings.filter((row) => row.source_quality === 'failed').map((row) => replaces(row.supersedes_observation_id, row)));
-  const doubted = new Set(liveRows.filter((row) => failedAgain.has(replaces(row.observation_id, row))).map((row) => row.observation_id));
   const own = live.filter((reading) => reading.athleteId === athleteId);
   /** Any coded reading, counting or not (lessonTestedRange.ts). */
   const coded = admitObservations(scope, own, reviewPoint).admitted;
@@ -190,7 +193,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       const reachesLesson = sessionsOf(coded.filter((reading) => !beforeStart(reading) && at(reading) <= Date.parse(asOf)));
       return own.filter((reading) => reachesLesson.has(reading.sessionId) || !begunBefore.has(reading.sessionId));
     };
-    const cannotCount = new Set(own.filter((reading) => begunBefore.has(reading.sessionId) || doubted.has(reading.observationId)).map((reading) => reading.observationId));
+    const cannotCount = new Set(own.filter((reading) => begunBefore.has(reading.sessionId)).map((reading) => reading.observationId));
     // Worked out from the very readings the engine gets.
     const calibrationAt = (asOf: string): Pick<LessonCalibration, 'verdicts' | 'held'> => {
       const { verdicts, held } = assessLessonCalibration({
@@ -272,13 +275,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     });
   };
   /** The strictest of a lesson's looks: a label stands only when every one of them gives it (R3155-C06). */
-  const strictest = (execution: LessonExecution, chosen: ReadonlyMap<LessonExecution, Look>) => looks.get(execution)!
+  const strictest = (execution: LessonExecution, chosen: ReadonlyMap<LessonExecution, Look>, by: (lesson: JudgedLesson) => number) => looks.get(execution)!
     .map((look) => ({ look, lesson: answer(execution, look, chosen) }))
-    .reduce((left, right) => (leniencyOf(right.lesson) < leniencyOf(left.lesson) ? right : left));
+    .reduce((left, right) => (by(right.lesson) < by(left.lesson) ? right : left));
 
-  // Each lesson's own strictest look first, because it is also what an earlier lesson is worth to a later one.
+  // First the look under which each lesson is worth least to another, then each lesson's own strictest answer beside those.
   const provisional = new Map([...looks].map(([execution, [first]]) => [execution, first]));
-  const chosen = new Map([...looks].map(([execution, all]) => [execution, all.length > 1 ? strictest(execution, provisional).look : all[0]]));
-  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => strictest(execution, chosen).lesson);
+  const chosen = new Map([...looks].map(([execution, all]) => [execution, all.length > 1 ? strictest(execution, provisional, worthOf).look : all[0]]));
+  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => strictest(execution, chosen, leniencyOf).lesson);
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
 }

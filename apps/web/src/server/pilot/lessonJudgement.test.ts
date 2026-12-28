@@ -322,13 +322,15 @@ describe('the baseline window', () => {
     expect(revised({})).toEqual([]);
   });
 
-  test('a first call its own coach went back on in a failed report may block, and counts for nothing (R3155-D-04)', () => {
-    // The only clear chances outside the trained setting, and the coach's failed second report of each.
-    const trained = CLEAR.filter((row) => row.task_context_key === 'context:mitts' || row.session_key === 'athlete-1/42');
-    const again = (rows: StoredBehaviourReading[]) => rows.map((row) => ({ ...row, observation_id: `again-${row.observation_id}`, supersedes_observation_id: row.observation_id, source_quality: 'failed' as const }));
-    const elsewhere = trained.filter((row) => row.task_context_key !== 'context:mitts');
-    expect(blockersOf({ gymReadings: [...PAIR, ...FAULTS, ...trained] })).toEqual([]);
-    expect(blockersOf({ gymReadings: [...PAIR, ...FAULTS, ...trained, ...again(elsewhere)] })).toEqual(['NO_TRANSFER_EVIDENCE']);
+  test('a failed second report by the same coach takes no evidence against the lesson away', () => {
+    // One coach's one clear chance on day 10 is the session that shows no effect, and that coach's second report of it failed.
+    const one = FAULTS.find((row) => row.episode_id === 'athlete-1/10/0' && row.observer_account_id === 'coach-a')!;
+    const clear = { ...one, polarity: 'counterexample' as const };
+    const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== one.session_key), clear, ...CLEAR];
+    const whole = blockersOf({ gymReadings });
+    expect(whole).toContain('SCD_NO_EFFECT_DETECTED');
+    const again = { ...clear, observation_id: 'again', supersedes_observation_id: clear.observation_id, source_quality: 'failed' as const };
+    expect(blockersOf({ gymReadings: [...gymReadings, again] })).toEqual(whole);
   });
 
   test('a baseline session begun before the window stays out when only a reading after the look, or after tonight, reaches the lesson', () => {
@@ -459,6 +461,31 @@ describe('the lessons beside it', () => {
       ]);
       const counts = (executionId: string) => input.counting.get(executionId)!.has('athlete-1/-45/0/coach-a');
       expect([counts('lesson-1'), counts('lesson-2')]).toEqual([true, false]);
+    }
+  });
+
+  test('of an uncertain earlier lesson, a later one is given the look that counts for least, not the one whose label fell', () => {
+    // The first lesson's last session may have been held on day 31 or day 28. No record was found in which the two looks differ this
+    // way, so the label step's answers are written here: from the one, taken back with nothing against it; from the other, standing
+    // with a delayed check that did not hold.
+    const [late, early] = [31, 28].map((day) => at(day - 84, '00:00:00'));
+    const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31' || ['athlete-1/31/0', 'athlete-1/31/1'].includes(row.episode_id))
+      .map((row) => (row.episode_id === 'athlete-1/31/1' ? { ...row, observed_at: at(-20) } : row)), ...CLEAR, ...[52, 56, 59, 63, 66].flatMap((day) => session(day, 0))];
+    const actual = jest.requireActual<typeof labelStep>('./lessonLabelStep').watchLessonLabel;
+    const seen: (string | undefined)[] = [];
+    watches.mockImplementation((input) => {
+      const answer = actual(input);
+      const from = input.lessons.find((each) => each.executionId === 'lesson-1')!.look?.baselineFrom;
+      if (input.executionId === 'lesson-2') seen.push(from);
+      if (input.executionId !== 'lesson-1' || answer.state !== 'watched') return answer;
+      const standings = answer.decision.standings.map((each) => ({ ...each, reasons: from === early ? ['DELAYED_PROBE_NOT_HELD' as const] : [] }));
+      return { ...answer, standing: from === late ? 'taken_back' : 'standing', decision: { ...answer.decision, label: 'improved_after', standings } };
+    });
+    try {
+      judged({ gymReadings, executions: [lesson(), second({ review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
+      expect(seen).toEqual([early]);
+    } finally {
+      watches.mockImplementation(actual);
     }
   });
 
