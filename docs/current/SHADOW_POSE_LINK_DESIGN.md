@@ -205,7 +205,7 @@ The behaviour name a coach reads should say the same thing in words, for example
 
 No single setting or claim opens it. Slice 10's PR opens them for daily use. Phase E gets a separate door in its own PR, which runs the model on the approved footage only and can make no draft, report or tier.
 
-**Closing.** A coach can always close an open draft. Closing checks consent and the video again, in its own transaction; if either fails, the draft is closed all the same and marked stopped too. If no chance has been read by two coaches, Close asks first: a clip closed early can never be read by a pair. It does not ask when the draft must stop, since nobody could read it.
+**Closing.** Where drafts are open for use (lock 1), a coach can always close an open one. Closing checks consent and the video again, in its own transaction; if either fails, the draft is closed all the same and marked stopped too. If no chance has been read by two coaches, Close asks first: a clip closed early can never be read by a pair. It does not ask when the draft must stop, since nobody could read it.
 
 **Stopping.** A draft stops when a check finds that this athlete's own consent (their guardian's, or theirs as an adult) has been withdrawn or no longer covers video, or that the video is gone or is no longer this athlete's Film Study media. **Stopping closes it, in the same transaction**, and `stopped_at` records why. It takes no more taps, and those already made count from then: reports coaches already made stay. The model's readings are never shown on it. (PR #3086, comments 8102187206 and 8107043469; issue #3005, comment 8134910539.)
 
