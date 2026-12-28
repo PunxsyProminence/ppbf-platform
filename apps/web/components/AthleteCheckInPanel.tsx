@@ -864,7 +864,7 @@ export default function AthleteCheckInPanel({
         </CheckInDoor>
         {step === summaryStep && (
           <>
-            {showExtended && <div className={`locker-controls ${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>{moreDetail}</div>}
+            {showExtended && <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>{moreDetail}</div>}
             <CheckInSave saving={saving} error={saveError} onSave={handleSubmit} />
           </>
         )}
