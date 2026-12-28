@@ -317,7 +317,7 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 
 The cost of the weekly rule: one extra session in one week turns a lesson away.
 
-**A limit of the first reach.** On a day with one session of the athlete's, only the day's end is asked. If a coach pair became calibrated earlier that day, through another athlete's session, the tier may have been reached before this athlete's session began. Then that session is not counted, so the count is one short; and if that same session lost the tier again, the reach is not seen at all.
+**A limit of the first reach.** The tier is asked for only at the end of a session or of a day. If a coach pair became calibrated through another athlete's session, the tier may have been reached before this athlete's next session that day began. That session is then taken as the one that reached it, so the count is one short; and if it lost the tier again, that reach is not seen at all.
 
 OD-2026-12-27-006 adds more for the evaluator to build: calibration in the lesson path, a check that the athlete improved in the trained setting before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
 
