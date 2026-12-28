@@ -11,6 +11,7 @@ import ClipTagsPanel from '@/components/ClipTagsPanel';
 import TaggedClipsList from '@/components/TaggedClipsList';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import PoseDraftReader, { type PoseDraftList, type PoseDraftRow } from '@/components/PoseDraftReader';
 import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
 interface VideoSession {
@@ -268,23 +269,6 @@ function formatBytes(bytes: number): string {
  * drafts are not open here at all; any other refusal says nothing about them.
  */
 const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
-
-interface PoseDraftRow {
-  draftId: string;
-  athleteId: string | null;
-  behaviourKey: string;
-  filmedOn: string;
-  state: 'open' | 'closed' | 'stopped' | 'withdrawn';
-  mayTap: boolean;
-  canTapNow: boolean;
-}
-
-/* 'not_here': lock 1, or a platform owner, whom every drafts route refuses. */
-type PoseDraftList =
-  | { kind: 'list'; drafts: PoseDraftRow[] }
-  | { kind: 'not_here' }
-  | { kind: 'refused'; words: string }
-  | { kind: 'unreadable' };
 
 const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>
   Object.fromEntries(Object.entries(from).filter(([id]) => ids.has(id)));
@@ -1114,7 +1098,8 @@ export default function CoachVideoAnalysisPage() {
   const poseDraftNote = poseDraftLine ? (
     <div data-surface="kiosk" className="mt-[var(--s3)]">
       <p className="t-body text-[color:var(--bone-300)]">{poseDraftLine}</p>
-      {notesHeldBack === 'failed' || (!notesHeldBack && poseDraftUnchecked) ? (
+      {/* An unreadable list's retry is the reader's own; this one is for the notes held back. */}
+      {notesHeldBack === 'failed' ? (
         <button type="button" onClick={() => loadPoseDrafts()} className="btn btn--tap mt-[var(--s2)]">
           Read pose drafts again
         </button>
@@ -1396,6 +1381,16 @@ export default function CoachVideoAnalysisPage() {
             </>
           )}
         </section>
+
+        {/* 5-A2: the gym's pose drafts, read blind; any change asks for the list again. */}
+        {poseDrafts && poseDrafts.kind !== 'not_here' ? (
+          <PoseDraftReader
+            list={poseDrafts}
+            athleteName={(athleteId) => athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name ?? null}
+            onChanged={loadPoseDrafts}
+            clipRefusal={openVideoRefusal}
+          />
+        ) : null}
 
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
           <h2 className="t-eyebrow">Film Study Review Queue</h2>

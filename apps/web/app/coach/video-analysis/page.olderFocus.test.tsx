@@ -67,7 +67,7 @@ async function open() {
 describe('Coach Video Analysis -- Show older keeps the reader\'s place', () => {
   it('the pose-draft retry is its own button, never taken for Show older (S5-06)', async () => {
     await open();
-    expect(await screen.findAllByRole('button', { name: 'Read pose drafts again' })).toHaveLength(2);
+    expect(await screen.findAllByRole('button', { name: 'Read pose drafts again' })).toHaveLength(1);
     expect(showOlder().textContent).toBe('Show older');
   });
 
