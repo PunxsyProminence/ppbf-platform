@@ -130,8 +130,8 @@ function openAlongside(lesson: LessonForLabel, lessons: readonly LessonForLabel[
 }
 
 /** The lowest fault rate of any baseline session: the near edge of the baseline range (calls F and G). */
-const bestBaselineRate = (lesson: LessonForLabel): number => (
-  Math.min(...buildSessionRateSeries(lesson.look?.evaluation.compared?.before ?? []).map((session) => session.rate))
+const bestBaselineRate = (before: Parameters<typeof buildSessionRateSeries>[0]): number => (
+  Math.min(...buildSessionRateSeries(before).map((session) => session.rate))
 );
 
 /** Calls E and F: the first coded session in the probe window, better than every baseline session. Null when it held. */
@@ -144,7 +144,7 @@ function probeFailure(lesson: LessonForLabel, window: LessonLabelRules['delayedP
     return waited >= window.minimumHours * MS_PER_HOUR && waited <= window.withinDays * MS_PER_DAY;
   });
   if (!probe || before.length === 0) return 'NO_DELAYED_PROBE_IN_WINDOW';
-  const best = bestBaselineRate(lesson);
+  const best = bestBaselineRate(before);
   if (best === 0) return 'BASELINE_RANGE_REACHES_ZERO';
   return probe.rate < best ? null : 'DELAYED_PROBE_NOT_HELD';
 }
@@ -271,10 +271,8 @@ export interface LessonTakeBack {
   readonly week: number | null;
   readonly at: string;
   readonly sessionId: string;
-  /** Every reading of the whole sessions from the baseline's first to its own, counting or not, and whether each counted then. Ids only. */
-  readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean }[];
-  /** The lesson's own times then, in milliseconds: the start, the end (null for none) and the look. */
-  readonly lessonTimes: readonly (number | null)[];
+  /** Every reading of the whole sessions from the baseline's first to its own: whether it counted then, and whether it was in the baseline. */
+  readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean; readonly baseline: boolean }[];
 }
 
 export type LessonLabelWatch =
@@ -312,8 +310,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
   readonly counting: ReadonlyMap<string, ReadonlySet<string>>;
   /**
    * Everything earlier answers of this function took back, by the lesson's current execution id (a corrected record has a
-   * new one). Leave none out: one stands though its readings have stopped counting since (call J), and is dropped here and
-   * worked out again when what it rested on was corrected (call O).
+   * new one). Leave none out: each is worked out again here, with the verdicts it was saved with (call O).
    */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
   /** The gym days with a recorded visit (pilot.attendance_reconciled, status 'present') from the lesson's start on. Null when not read. */
@@ -344,9 +341,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const { before = [], after = [] } = lessons.find((each) => each.executionId === executionId)?.look?.evaluation.compared ?? {};
     return [...before, ...after].every(({ observationId }) => present.has(observationId) && input.counting.get(executionId)?.has(observationId));
   })) return refuse('LOOK_READINGS_NOT_COUNTED');
-  const unreadable = ({ at: when, restedOn, lessonTimes: [start, end, look] }: LessonTakeBack): boolean => (
-    restedOn.length === 0 || ![Date.parse(when), start, end ?? 0, look].every(Number.isFinite)
-  );
+  const unreadable = (each: LessonTakeBack): boolean => each.restedOn.length === 0 || Number.isNaN(Date.parse(each.at));
   if (decision.behind.some(({ executionId }) => input.savedTakeBacks.get(executionId)?.some(unreadable))) {
     return refuse('SAVED_TAKE_BACK_UNREADABLE');
   }
@@ -364,51 +359,33 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const until = Math.min(Number.POSITIVE_INFINITY, ...takeOvers);
 
     // Whole sessions only: one that reaches past the start of another lesson, or (below) began before the look, is partly outside.
-    const outside = new Set(admitted.filter((reading) => at(reading) >= until).map((reading) => reading.sessionId));
+    const sessionsFrom = (time: number) => new Set(admitted.filter((reading) => at(reading) >= time).map((reading) => reading.sessionId));
     const early = new Set(admitted.filter((reading) => at(reading) <= look).map((reading) => reading.sessionId));
-    const baselineSessions = new Set((lesson.look?.evaluation.compared?.before ?? []).map(({ sessionId }) => sessionId));
-    const lessonTimes = Object.freeze([begun, ended, look].map((time) => (Number.isNaN(time) ? null : time)));
-
-    const firstBefore = Math.min(look, ...admitted.filter((reading) => baselineSessions.has(reading.sessionId)).map(at));
-    /** Every reading, counting or not, of each session with a reading between the two times. */
-    const wholeSessions = (from: number, to: number): BehaviourObservation[] => {
-      const ids = new Set(admitted.filter((reading) => at(reading) >= from && at(reading) <= to).map((reading) => reading.sessionId));
-      return admitted.filter((reading) => ids.has(reading.sessionId));
-    };
-
-    // Call O: a saved take-back stands while the readings of its sessions are the ones it names, none revised, removed or
-    // added since, all before the next lesson, and the lesson's own times are the same. Another lesson whose start is not
-    // known drops none: nothing says which came first. Nor does an end recorded for the first time.
-    const knownUntil = Math.min(Number.POSITIVE_INFINITY, ...takeOvers.filter((start) => start !== Number.NEGATIVE_INFINITY));
-    const past = new Set(admitted.filter((reading) => at(reading) >= knownUntil).map((reading) => reading.sessionId));
-    const stillRests = (each: LessonTakeBack): boolean => {
-      const named = new Set(each.restedOn.map(({ observationId }) => observationId));
-      const [start, end, looked] = each.lessonTimes;
-      return start === lessonTimes[0] && (end === null || end === lessonTimes[1]) && looked === lessonTimes[2]
-        && each.restedOn.every(({ observationId, sessionId }) => present.has(observationId) && !past.has(sessionId))
-        && wholeSessions(firstBefore, Date.parse(each.at)).every(({ observationId }) => named.has(observationId));
-    };
-    const given = input.savedTakeBacks.get(lesson.executionId) ?? [];
-    const saved = given.filter(stillRests).map(({ rule, week, at: when, sessionId, restedOn, lessonTimes: times }) => Object.freeze({
-      rule, week, at: when, sessionId, lessonTimes: Object.freeze([...times]),
-      restedOn: Object.freeze(restedOn.map((each) => Object.freeze({ observationId: each.observationId, sessionId: each.sessionId, counted: each.counted }))),
-    }));
-    const best = bestBaselineRate(lesson);
+    const comparedBefore = new Set((lesson.look?.evaluation.compared?.before ?? []).map(({ observationId }) => observationId));
     const countsNow = (id: string): boolean => input.counting.get(lesson.executionId)?.has(id) === true;
 
-    /** The watch, read with one verdict for each reading. */
-    const read = (counts: (id: string) => boolean) => {
+    /** The watch, read with one verdict for each reading, the baseline's readings, and the sessions that are another lesson's. */
+    const read = (counts: (id: string) => boolean, inBaseline: ReadonlySet<string>, outside: ReadonlySet<string>) => {
       const counted = admitted.filter((reading) => counts(reading.observationId));
+      const baseline = collapseToEpisodes(admitted.filter((reading) => inBaseline.has(reading.observationId))).episodes;
+      const best = bestBaselineRate(baseline);
 
       const chances = collapseToEpisodes(counted.filter((reading) => !outside.has(reading.sessionId))).episodes;
       const sessions = buildSessionRateSeries(chances);
       const sinceLook = sessions.filter((session) => !early.has(session.sessionId));
-      const takeBack = (rule: LessonTakeBack['rule'], week: number | null, when: string, sessionId: string): LessonTakeBack => Object.freeze({
-        rule, week, at: when, sessionId, lessonTimes,
-        restedOn: Object.freeze(wholeSessions(firstBefore, Date.parse(when)).map((reading) => Object.freeze({
-          observationId: reading.observationId, sessionId: reading.sessionId, counted: counts(reading.observationId),
-        }))),
-      });
+      /** Whole sessions, and what did not count too: more can be coded in them later, and a verdict can change. */
+      const takeBack = (rule: LessonTakeBack['rule'], week: number | null, when: string, sessionId: string): LessonTakeBack => {
+        const upTo = Date.parse(when);
+        const from = Math.min(upTo, ...baseline.map(at));
+        const ids = new Set(admitted.filter((reading) => at(reading) >= from && at(reading) <= upTo).map((reading) => reading.sessionId));
+        return Object.freeze({
+          rule, week, at: when, sessionId,
+          restedOn: Object.freeze(admitted.filter((reading) => ids.has(reading.sessionId)).map((reading) => Object.freeze({
+            observationId: reading.observationId, sessionId: reading.sessionId,
+            counted: counts(reading.observationId), baseline: inBaseline.has(reading.observationId),
+          }))),
+        });
+      };
       const found: LessonTakeBack[] = [];
 
       // By time, then by reading id.
@@ -430,7 +407,6 @@ export function watchLessonLabel(input: LessonLabelInput & {
       const effectRule = (answered: number): Pick<LessonFollowUp, 'effectRuleFails' | 'reasons'> => {
         const latest = sinceLook.filter((session) => Date.parse(session.observedAt) <= answered).slice(-behaviourLesson.dualCriterionRule.afterPoints);
         if (latest.length < behaviourLesson.dualCriterionRule.afterPoints) return { effectRuleFails: null, reasons: ['TOO_FEW_SESSIONS_SINCE_LOOK'] };
-        const baseline = lesson.look?.evaluation.compared?.before ?? [];
         const readingsOf = (of: readonly { readonly sessionId: string }[]) => {
           const ids = new Set(of.map(({ sessionId }) => sessionId));
           return counted.filter((reading) => ids.has(reading.sessionId));
@@ -466,23 +442,24 @@ export function watchLessonLabel(input: LessonLabelInput & {
       });
       return { sinceLook, followUps, found };
     };
-    const { sinceLook, followUps, found } = read(countsNow);
-    /** By the same rule, up to the same point: in a session it named, or before it in one coded late. */
-    const within = (each: LessonTakeBack, one: LessonTakeBack): boolean => one.rule === each.rule && (
-      Date.parse(one.at) <= Date.parse(each.at) || each.restedOn.some(({ sessionId }) => sessionId === one.sessionId)
-    );
-    // Each is worked out again at its own point: the sessions up to it, or its own follow-up. A reading it named keeps the
-    // verdict it had then, and any other, a revision included, has today's. So a pair of coaches no longer calibrated clears no
-    // real relapse, and a correction can. What today's verdicts say up to there by the same rule is left out.
-    const again = given.flatMap((each) => {
+    const { sinceLook, followUps, found } = read(countsNow, comparedBefore, sessionsFrom(until));
+
+    // Call O: each saved take-back is worked out again on today's record, at its own point: its own session, else the last one
+    // before it, or its own follow-up. A reading it named keeps the verdict it had then, and any other, a revision included,
+    // has today's. So a pair of coaches no longer calibrated clears no real relapse, and a correction can. Another lesson
+    // whose start is not known clears none either: nothing says which came first.
+    const others = sessionsFrom(Math.min(Number.POSITIVE_INFINITY, ...takeOvers.filter((start) => start !== Number.NEGATIVE_INFINITY)));
+    const again = (input.savedTakeBacks.get(lesson.executionId) ?? []).flatMap((each) => {
       const verdictThen = new Map(each.restedOn.map((one) => [one.observationId, one.counted]));
-      return read((id) => verdictThen.get(id) ?? countsNow(id)).found
-        .filter((one) => (each.week === null ? within(each, one) : one.week === each.week));
+      // The look, run again, leaves out what stopped counting: here it is still the baseline.
+      const lapsed = each.restedOn.filter((one) => one.baseline && !countsNow(one.observationId)).map(({ observationId }) => observationId);
+      const { found: then } = read((id) => verdictThen.get(id) ?? countsNow(id), new Set([...comparedBefore, ...lapsed]), others);
+      const same = then.filter((one) => one.week === each.week);
+      if (each.week !== null) return same;
+      return same.find((one) => one.sessionId === each.sessionId) ?? same.filter((one) => Date.parse(one.at) <= Date.parse(each.at)).slice(-1);
     });
-    const later = found.filter((one) => !given.some((each) => within(each, one)));
-    const takenBack = [...saved, ...again, ...later]
-      .filter((each, index, all) => all.findIndex((one) => one.rule === each.rule && one.sessionId === each.sessionId) === index)
-      .sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+    const takenBack = [...again, ...found].sort((left, right) => Date.parse(left.at) - Date.parse(right.at))
+      .filter((each, index, all) => all.findIndex((one) => one.rule === each.rule && one.week === each.week && one.sessionId === each.sessionId) === index);
     return { until, sinceLook, followUps, takenBack };
   };
 
