@@ -204,6 +204,10 @@ describe('the notes', () => {
     expect(within(note(/From the coach/)).getByText('New')).toBeInTheDocument();
     expect(box).not.toHaveTextContent('Yes, she is.');
 
+    // The server's word for a coach it cannot name never reads "From Your coach".
+    await open('new', { over: { 'parent/family-threads': { items: [{ ...thread, posts: [{ ...thread.posts[1], staff_name: 'Your coach' }] }] } } });
+    expect(note(/From the coach/)).toHaveTextContent(/From CoachJan 4/);
+
     await open('new', { over: { 'parent/family-threads': undefined, 'parent/messages': { items: [] } } });
     expect(note(/From the coach/)).toHaveTextContent('Unavailable - your messages have not loaded.');
     expect(note('Your jobs this week')).toHaveTextContent('Nothing from the gym is due this week');

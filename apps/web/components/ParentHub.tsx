@@ -81,7 +81,7 @@ interface ParentMessage {
 }
 
 /** "Coach Rivera" when the server names the sender; the role word otherwise (F-120). */
-function senderLabel(message: ParentMessage): string {
+function senderLabel(message: Pick<ParentMessage, 'sender_name' | 'sender_role'>): string {
   const name = message.sender_name?.trim();
   // "Your coach" is the server's floor for a coach it cannot name
   // (deriveCoachDisplayName); "From Your coach" misreads, so the role word stands.
@@ -1591,7 +1591,7 @@ export default function ParentHub() {
       ...(threads.state === 'loaded' ? threads.items : [])
         .filter((thread) => thread.athlete_id === activeChildId)
         .flatMap((thread) => thread.posts.filter((post) => post.from === 'staff'))
-        .map((post) => ({ from: post.staff_name ?? 'the gym', at: post.created_at, isNew: post.new_to_me && !familyThreads.seen.has(post.post_id) })),
+        .map((post) => ({ from: post.staff_name ? senderLabel({ sender_name: post.staff_name, sender_role: 'coach' }) : 'the gym', at: post.created_at, isNew: post.new_to_me && !familyThreads.seen.has(post.post_id) })),
     ].sort((a, b) => orderingMs(Date.parse(b.at)) - orderingMs(Date.parse(a.at)) || 0);
     const newest = written[0] ?? null;
     return (
