@@ -272,7 +272,7 @@ describe('the drawers', () => {
 
   it('readiness that was not read says so there too', async () => {
     await open('new', { over: { 'coach/readiness-board': undefined } });
-    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Readiness could not be read\. Open reviews: 1$/);
+    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Not read: readiness\. Open reviews: 1$/);
   });
 
   it('a list that failed is named over the lists', async () => {

@@ -5895,7 +5895,7 @@ export default function CoachWorkspace() {
     const alerts = readinessTrackingAvailable ? redReadinessCount + yellowReadinessCount : 0;
     const moreWaiting = shadowQueueTotal !== null && shadowQueueTotal > shadowQueue.length;
     const workOpen = [
-      readinessFeedState === 'error' ? 'Readiness could not be read' : alerts > 0 && `Readiness alerts: ${alerts}`,
+      readinessFeedState === 'error' ? 'Not read: readiness' : alerts > 0 && `Readiness alerts: ${alerts}`,
       shadowQueueUnavailable ? 'The review queue could not be read' : reviewsNeeded > 0 && `Open reviews: ${reviewsNeeded}${moreWaiting ? '+' : ''}`,
     ].filter(Boolean).join('. ') || 'The counts, and the work still open';
     return (
