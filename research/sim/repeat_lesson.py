@@ -131,7 +131,9 @@ def load(file: str, args, *which) -> list:
         raise SystemExit(f"{file} is not the pre-registered run of this code.")
     expected = jobs(which[0], want["option"], want["delay"], want["part"], args.tiny, want["change"])
     if [(r["cell"], r["off"]) for r in doc["results"]] != [(job[0], list(job[3])) for job in expected] or any(
-            not whole(tally, n, base) for record, (*_, n, base) in zip(doc["results"], expected) for tally in record["tally"].values()):
+            len({(t["athletes"], t["taught"], t["capped"]) for t in record["tally"].values()}) != 1
+            or not all(whole(tally, n, base) for tally in record["tally"].values())
+            for record, (*_, n, base) in zip(doc["results"], expected)):
         raise SystemExit(f"{file} does not hold its pre-registered cells, each once and in full.")
     return doc["results"]
 

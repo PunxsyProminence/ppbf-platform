@@ -447,6 +447,10 @@ def test_what_counts_as_having_done_something():
                                [(99, 0, 0, {"start": 1 * DAY})], cell, 2)
 
 
+def test_reach_is_over_all_athletes():
+    assert run.judge([_record("none", 0), _record("all", 0, 2_000, taught=4_000)])["as_built"]["mean_reach"]["likely_worked"] == pytest.approx(0.2)
+
+
 def test_reach_counts_true_labels_only():
     real = _record("all", 0, 4_000)
     real["tally"]["as_built"]["likely_worked"]["true"] = 1_000
@@ -488,17 +492,72 @@ def test_each_split_has_its_registered_seed(tmp_path, monkeypatch):
     assert used == [(2026122811, "switches"), (2026122811, "exploration"), (2026122812, "holdout"), (2026122813, "sensitivity")]
 
 
-def test_explore_and_confirm_take_different_registered_seeds(tmp_path, monkeypatch):
-    used = []
+@pytest.fixture
+def full(tmp_path, monkeypatch):
+    """The commands as in a full run, but no athlete is made: what each run was asked for, and what had to be committed."""
+    seen = SimpleNamespace(runs=[], committed=[], picks={"0": None, "1": "3", "2": "8"}, out=tmp_path)
     monkeypatch.setattr(repeat_lesson, "OUT", tmp_path)
-    monkeypatch.setattr(repeat_lesson, "pins", lambda: {"code": None})
-    monkeypatch.setattr(repeat_lesson.item8c, "require_committed", lambda path: None)
-    monkeypatch.setattr(repeat_lesson, "selected", lambda args: {"code": None, "picks": {"0": "8"}})
-    monkeypatch.setattr(run, "run_tasks", lambda jobs, seed_parts, *_: used.append(seed_parts) or [])  # no athlete is made
-    repeat_lesson.main(["explore", "--option", "0", "--delay", "8", "--part", "1"])
-    (tmp_path / "selection.json").write_text(json.dumps(repeat_lesson.selected(None)), encoding="utf-8")
-    repeat_lesson.main(["confirm", "--option", "0", "--part", "1"])
-    assert used == [(2026122811, "exploration"), (2026122812, "holdout")]
+    monkeypatch.setattr(repeat_lesson, "pins", lambda: {"code": ["this"]})
+    monkeypatch.setattr(repeat_lesson.item8c, "require_committed", seen.committed.append)
+    monkeypatch.setattr(repeat_lesson, "selected", lambda args: {"code": ["this"], "picks": seen.picks})
+    monkeypatch.setattr(run, "run_tasks", lambda jobs, seed_parts, *_: seen.runs.append((seed_parts, {job[2] for job in jobs})) or [])
+    return seen
+
+
+def test_explore_and_confirm_take_different_registered_seeds(full):
+    repeat_lesson.main(["explore", "--option", "1", "--delay", "8", "--part", "1"])
+    repeat_lesson.main(["select"])
+    repeat_lesson.main(["confirm", "--option", "1", "--part", "1"])
+    assert full.runs == [((2026122811, "exploration"), {8}), ((2026122812, "holdout"), {3})]
+    assert full.committed == ["research/sim/results/repeat_lesson/selection.json"]
+
+
+def test_sensitivity_runs_at_the_delay_picked_or_at_8(full):
+    repeat_lesson.main(["select"])
+    for option in ("0", "1", "2"):
+        full.runs.clear()
+        repeat_lesson.main(["sensitivity", "--option", option])
+        assert len(full.runs) == 5 and all(run == ((2026122813, "sensitivity"), {3 if option == "1" else 8}) for run in full.runs)
+
+
+def test_what_a_selection_does_not_allow(full):
+    repeat_lesson.main(["select"])
+    with pytest.raises(SystemExit, match="made once"):
+        repeat_lesson.main(["select"])
+    with pytest.raises(SystemExit, match="did not hold"):
+        repeat_lesson.main(["confirm", "--option", "0", "--part", "1"])
+    file = full.out / "selection.json"
+    file.write_text(file.read_text(encoding="utf-8").replace("this", "other"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="changed after the selection"):
+        repeat_lesson.main(["confirm", "--option", "1", "--part", "1"])
+
+
+@pytest.mark.parametrize("result,word", [("holds", "confirmed"), ("fails", "failed"), ("cannot tell", "cannot tell"), ("never given", "cannot tell")])
+def test_the_word_for_a_hold_out(full, monkeypatch, result, word):
+    repeat_lesson.main(["select"])
+    monkeypatch.setattr(repeat_lesson, "judged", lambda *_: {"as_built": {"result": result}})
+    repeat_lesson.main(["judge", "--option", "1"])
+    assert json.loads((full.out / "confirmation_option1.json").read_text(encoding="utf-8"))["result"] == word
+
+
+def test_a_file_must_be_committed_and_be_the_run_asked_for(full):
+    args = SimpleNamespace(tiny=False, processes=1, pins={"code": ["this"]}, out=full.out)
+    repeat_lesson.make("a.json", args, "exploration", 0, 8, 1)
+    with pytest.raises(SystemExit, match="in full"):  # no cell in it
+        repeat_lesson.load("a.json", args, "exploration", 0, 8, 1)
+    assert full.committed == ["research/sim/results/repeat_lesson/a.json"]
+    for other in (("holdout", 0, 8, 1), ("exploration", 1, 8, 1), ("exploration", 0, 3, 1), ("exploration", 0, 8, 2)):
+        with pytest.raises(SystemExit, match="not the pre-registered run"):
+            repeat_lesson.load("a.json", args, *other)
+
+
+def test_a_full_run_has_the_registered_sizes():
+    for option in run.OPTIONS:
+        for split in ("exploration", "holdout"):
+            sizes = {(job[0]["works"] == "all", job[4:]) for job in repeat_lesson.jobs(split, option, 8, 1, False)}
+            assert sizes == {(False, (5_000, "taught")), (True, (2_000, "athletes"))}
+        assert {job[4:] for job in repeat_lesson.jobs("sensitivity", option, 8, None, False, "trend_10")} == {(2_000, "athletes")}
+    assert {job[4:] for job in repeat_lesson.jobs("switches", 0, 8, None, False)} == {(1_000, "athletes")}
 
 
 def _tally(athletes, taught, capped=0):
@@ -671,6 +730,12 @@ def test_the_commands_from_end_to_end(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="in full"):
         do("judge", "--option", "1")
     real.update(athletes=real["athletes"] - 1, capped=0)
+    drawn = next(each for each in doc["results"] if each["cell"]["works"] != "all")["tally"]["one_fault_off"]
+    drawn["athletes"] += 1  # whole by itself, but not the same athletes as under the rule as built
+    file.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="in full"):
+        do("judge", "--option", "1")
+    drawn["athletes"] -= 1
     doc["results"].pop()
     file.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="in full"):
