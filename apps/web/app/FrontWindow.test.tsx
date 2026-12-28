@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AnchorHTMLAttributes } from 'react';
 
-import { LOOK_FOR_EVERYBODY } from '@/components/look/looks';
+import { LOOK_FOR_EVERYBODY, type LookRoom } from '@/components/look/looks';
 import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
 import type { OrganizationProfile } from '@/src/shared/organizationProfile';
 import { decodeQr } from '@/src/testing/decodeQr';
@@ -67,6 +67,20 @@ describe('who sees it', () => {
     expect(page.querySelectorAll('main')).toHaveLength(1);
     expect(page.querySelector('main')).not.toHaveClass('on-canvas');
     expect(page).toHaveTextContent('Come on in');
+  });
+
+  it('is everybody once the front window is on, and nobody when only the other rooms are', async () => {
+    const asked: Record<LookRoom, 'old' | 'new'> = LOOK_FOR_EVERYBODY;
+    const before = { ...asked };
+    try {
+      for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'frontWindow' ? 'old' : 'new';
+      expect(await open(null)).not.toHaveTextContent('Come on in');
+      cleanup();
+      for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'frontWindow' ? 'new' : 'old';
+      expect(await open(null)).toHaveTextContent('Come on in');
+    } finally {
+      Object.assign(asked, before);
+    }
   });
 });
 
