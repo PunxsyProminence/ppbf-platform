@@ -98,8 +98,11 @@ const lost = (first: readonly (string | null)[], second: readonly (string | null
   return first.filter((one) => { const i = left.indexOf(one); if (i < 0) return true; left.splice(i, 1); return false; });
 };
 
-/* The first words of the old page: the name of the open tab and what the page is for. The new home opens on the slate instead. */
-const MASTHEAD: readonly string[] = [];
+/* The first words of the old home: the open tab's name and what the page is for. The new home opens on the slate instead. */
+const MASTHEAD = ['Coach home', 'Dashboard', 'Coach workspace · Live session management', 'Manage your program floor, develop yourself, and track athlete progress with SMART goals and assessments.'];
+const TABS = ['Your Growth', 'Goals', 'Tasks', 'Assessments', 'Film Study', 'Athlete Reviews', 'SHADOW Intel'];
+const tabNamed = (box: HTMLElement, name: string) => within(box.querySelector('.tab-rail') as HTMLElement).getByRole('button', { name: new RegExp(`^${name}`) });
+const drawer = (name: string) => screen.getByText(name, { selector: 'summary > b' }).closest('details') as HTMLDetailsElement;
 
 describe('which look the page wears', () => {
   it('everybody has the old one: this room is not switched on', async () => {
@@ -135,8 +138,8 @@ describe.each([['every read answered', false], ['every read failed', true]])('%s
         await settle();
         pages[look].push(below(box));
       }
-      for (const tab of ['Your Growth', 'Goals', 'Tasks', 'Assessments', 'Film Study', 'Athlete Reviews', 'SHADOW Intel']) {
-        fireEvent.click(within(box.querySelector('.tab-rail') as HTMLElement).getByRole('button', { name: new RegExp(`^${tab}`) }));
+      for (const tab of TABS) {
+        fireEvent.click(tabNamed(box, tab));
         await settle();
         pages[look].push(below(box));
       }
@@ -144,7 +147,8 @@ describe.each([['every read answered', false], ['every read failed', true]])('%s
     expect(pages.old.length).toBeGreaterThan(7);
     pages.old.forEach((before, i) => {
       const after = pages.new[i];
-      expect(lost(before.words, after.words).filter((one) => !MASTHEAD.includes(one ?? ''))).toEqual([]);
+      const home = i < pages.old.length - TABS.length;
+      expect(lost(before.words, after.words).sort()).toEqual(home ? [...MASTHEAD].sort() : []);
       expect(lost(before.controls, after.controls)).toEqual([]);
       expect(lost(before.alerts, after.alerts)).toEqual([]);
     });
@@ -152,8 +156,9 @@ describe.each([['every read answered', false], ['every read failed', true]])('%s
 });
 
 describe('a tag', () => {
-  it('goes to that athlete on the roster', async () => {
+  it('goes to that athlete on the roster, out of its closed drawer', async () => {
     await open('new');
+    expect(drawer('Athletes').open).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Finn Foster, No mark yet' }));
     expect(row('a2')).toHaveFocus();
     expect(row('a2')).toBeVisible();
@@ -175,5 +180,59 @@ describe('a tag', () => {
     fireEvent.click(row('a0'));
     await settle();
     expect(screen.getByRole('button', { name: 'Ace Adams, Here, Training hold: could not be read' })).toBeInTheDocument();
+  });
+});
+
+describe('the drawers', () => {
+  it('needs you stands open on the home and on every tab, with every list; the rest are closed', async () => {
+    const box = await open('new');
+    const lists = ['Athlete Pain Reports', 'Safety Escalations', 'Family Barrier Reports'];
+    for (const tab of ['Dashboard', ...TABS]) {
+      fireEvent.click(tabNamed(box, tab));
+      await settle();
+      expect(drawer('Needs you').open).toBe(true);
+      for (const list of lists) expect(within(drawer('Needs you')).getByRole('heading', { name: list })).toBeVisible();
+    }
+    fireEvent.click(tabNamed(box, 'Dashboard'));
+    expect([...box.querySelectorAll('details.fold')].map((one) => [one.querySelector('b')?.textContent, (one as HTMLDetailsElement).open])).toEqual([
+      ['Needs you', true], ['Athletes', false], ["Today's session", false], ['Readiness, reviews and tasks', false], ['Every page, by job', false],
+    ]);
+  });
+
+  it('closed, needs you still says what waits; its door and a link in the page open it again', async () => {
+    const box = await open('new');
+    const needs = drawer('Needs you');
+    expect(needs.querySelector('summary')).toHaveTextContent('4 waiting on you. A safety report is among them.');
+    for (const href of ['#coach-needs-you-heading', '#coach-dashboard-details', '#coach-safety-escalations']) {
+      needs.open = false;
+      fireEvent.click(box.querySelector(`a[href="${href}"]`) as HTMLElement);
+      expect(needs.open).toBe(true);
+    }
+  });
+
+  it('a list that failed is named on the front of the drawer', async () => {
+    await open('new', { over: { 'coach/pain-reports': undefined } });
+    expect(drawer('Needs you').querySelector('summary')).toHaveTextContent('Not checked: Pain reports.');
+  });
+});
+
+describe('the tab row', () => {
+  it('keeps the pressed tab in the page, under the hand, and reads what the old look reads', async () => {
+    const reads: Record<Look, string[]> = { old: [], new: [] };
+    for (const look of ['old', 'new'] as const) {
+      const box = await open(look);
+      const pressed = tabNamed(box, 'Goals');
+      pressed.focus();
+      fireEvent.click(pressed);
+      await settle();
+      expect(pressed).toHaveFocus();
+      expect(pressed).toHaveAttribute('aria-current', 'page');
+      if (look === 'new') expect((Element.prototype.scrollIntoView as jest.Mock).mock.contexts).toEqual([box.querySelector('.row')]);
+      fireEvent.click(tabNamed(box, 'Dashboard'));
+      await settle();
+      expect(isNew(box)).toBe(look === 'new');
+      reads[look] = [...asked].sort();
+    }
+    expect(reads.new).toEqual(reads.old);
   });
 });

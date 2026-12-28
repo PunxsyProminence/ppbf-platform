@@ -32,7 +32,7 @@ function readingOf(athlete: FocusAthlete): FocusBadge {
 }
 
 /** What waits, in one line. A list that was not read is named, and never counted as nothing. */
-function needsWords(counts: readonly NeedsYouCount[]): { readonly n: string; readonly words: string } {
+export function needsWords(counts: readonly NeedsYouCount[]): { readonly n: string; readonly words: string } {
   const held = counts.filter((count) => count.state === 'loaded' || count.kept);
   const waiting = held.reduce((sum, count) => sum + count.count, 0);
   const unread = counts.filter((count) => count.state === 'error').map((count) => count.label);
