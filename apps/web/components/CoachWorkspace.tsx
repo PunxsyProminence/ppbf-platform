@@ -137,6 +137,19 @@ function labelled(items: readonly JobItem[]): Array<{ href: string; label: strin
   });
 }
 
+/** The pages Safety keeps in view, on the new home. "Every page, by job" is a closed drawer there, and these stay one press away. */
+function SafetyPages() {
+  const job = HOME_JOBS.find((one) => one.section === 'Safety');
+  const pages = labelled(jobBarFor('coach')?.sections.find((one) => one.label === 'Safety')?.items ?? []);
+  const inView = pages.filter((page, i) => i === 0 || job?.shown?.includes(page.href));
+  if (inView.length === 0) return null;
+  return (
+    <nav aria-label="Safety pages" className="flex flex-wrap gap-[var(--s2)]">
+      {inView.map((page) => <Link key={page.href} href={page.href} className="btn btn--ghost">{page.label}</Link>)}
+    </nav>
+  );
+}
+
 /** The "Not known whether ..." lines setBarrierReportHandled shows after a lost reply or a server error. */
 function isBarrierNotKnownLine(line: string): boolean {
   return line.startsWith('Not known whether ');
@@ -3872,7 +3885,7 @@ export default function CoachWorkspace() {
 
                     {escalation.status === 'open' && boardShown ? (
                       <p className="t-data text-[color:var(--bone-300)]">
-                        Open. Acknowledge it from Needs You Now at the top of the page.
+                        Open. Acknowledge it from Needs You Now, above.
                       </p>
                     ) : escalation.status === 'open' ? (
                       // The armed second press, as on the board (#1678, F-129).
@@ -4174,7 +4187,7 @@ export default function CoachWorkspace() {
                     <>
                       <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-400)]">Not tracked</p>
                       <p className="t-muted">No backend injury feed yet -- do not read this as &quot;no injuries&quot;</p>
-                      <p className="t-muted mt-[var(--s2)]">Pain an athlete reported themselves is a separate feed, at the top of this page.</p>
+                      <p className="t-muted mt-[var(--s2)]">Pain an athlete reported themselves is a separate feed, higher up this page.</p>
                     </>
                   )}
                 </article>
@@ -5878,17 +5891,23 @@ export default function CoachWorkspace() {
   );
 
   if (newLook) {
+    // What the closed drawer holds that a coach would open it for, on its front.
+    const alerts = readinessTrackingAvailable ? redReadinessCount + yellowReadinessCount : 0;
+    const workOpen = [
+      alerts > 0 && `Readiness alerts: ${alerts}`,
+      shadowQueueUnavailable ? 'The review queue could not be read' : reviewsNeeded > 0 && `Open reviews: ${reviewsNeeded}`,
+    ].filter(Boolean).join('. ') || 'The counts, and the work still open';
     return (
       <CoachHomeRoom
         tab={activeTab}
         top={boardShown ? <CoachHomeBoard floor={floorProps} counts={needsYouCounts} /> : masthead}
-        needsYou={{ name: 'Needs you', holds: needsWords(needsYouCounts).words, body: <>{needsYouStrip}{safetyLists}</> }}
+        needsYou={{ name: 'Needs you', holds: needsWords(needsYouCounts).words, body: <>{needsYouStrip}{safetyLists}<SafetyPages /></> }}
         notices={notices}
         tabRow={tabRow}
         folds={boardShown ? [
           { name: 'Athletes', holds: 'The roster, and whoever you pick from it', body: <div className="space-y-6">{rosterAndPicked}</div>, open: athleteChosenByCoach },
           { name: "Today's session", holds: "What is running, today's classes and the gym TVs", body: <div className="grid grid-cols-1 md:grid-cols-2 gap-6">{todaysSession}</div> },
-          { name: 'Readiness, reviews and tasks', holds: shadowQueueUnavailable ? 'The review queue could not be read' : 'The counts, and the work still open', body: <>{readinessTiles}{openTasks}</> },
+          { name: 'Readiness, reviews and tasks', holds: workOpen, body: <>{readinessTiles}{openTasks}</> },
           { name: 'Every page, by job', holds: 'Class, athletes, plan, safety and more', body: jobs },
         ] : []}
         foot={<>{boardShown && dashboardHelp}{standing}<WorkAxis /></>}

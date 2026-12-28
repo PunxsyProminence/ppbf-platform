@@ -177,7 +177,7 @@ describe('the four jobs and More, from the coach job bar (stage 2 3.9; #2029)', 
     expect(screen.queryByRole('heading', { name: 'Clinic' })).toBeNull();
   });
 
-  test('every Quick Actions page is still one tap from home, inside Class or Plan (row 21)', async () => {
+  test('every Quick Actions page is still on the home, inside Class or Plan (row 21)', async () => {
     await renderWorkspace();
 
     const hrefs = (name: string) =>

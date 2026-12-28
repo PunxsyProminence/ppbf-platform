@@ -656,7 +656,7 @@ describe('the Needs You Now strip on the coach home (7b)', () => {
       athletesList: roster,
       escalationsGet: () => jsonResponse({ ok: true, escalations: [escalation()] }),
     });
-    expect(screen.getByText('Open. Acknowledge it from Needs You Now at the top of the page.')).toBeTruthy();
+    expect(screen.getByText('Open. Acknowledge it from Needs You Now, above.')).toBeTruthy();
     expect(screen.queryByText(/on the floor board above/)).toBeNull();
   });
 });
