@@ -61,7 +61,9 @@ async function open(look: 'old' | 'new', server: Server) {
     }
     if (server.panels === 'fail') return answer({}, 500);
     if (url.includes('behaviour-observations')) return answer({ ok: true, observations: [] });
-    if (/frustration|reset|confidence/.test(url)) return answer({ ok: true, words: [], text_max: 500, entries: [], more: false });
+    if (url.includes('behaviour-patterns')) return answer({ ok: true, reviewDate: /reviewDate=([0-9-]+)/.exec(url)?.[1], asOf: '', bars: null, notEvaluated: null, behaviours: [] });
+    const words = url.includes('reset') ? { setback: [], reset_how: [], back_on_task: [] } : url.includes('confidence') ? { moment: [], looked: [] } : [];
+    if (/frustration|reset|confidence/.test(url)) return answer({ ok: true, words, text_max: 500, entries: [], more: false });
     return answer({}, 404);
   }) as unknown as typeof fetch;
   const { container } = render(<CoachPassbookPage />);
@@ -75,8 +77,10 @@ const clean = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 /** Everything the page says and offers, in the order it is read, apart from the tabs. */
 function told(box: HTMLElement) {
   const copy = box.cloneNode(true) as HTMLElement;
-  copy.querySelector('[role="tablist"]')?.remove();
+  copy.querySelectorAll('[role="tablist"], [data-shut-notices], .hint').forEach((one) => one.remove());
   // The review of the behaviour patterns stands next to the reports in the new look, and after the Head panels in the old.
+  const parts = (from: HTMLElement) => [...from.querySelectorAll('h2')].map((one) => clean(one.textContent).replace(/^(Patterns at review).*/, '$1'));
+  const order = parts(copy);
   const review = [...copy.querySelectorAll('section')].find((one) => /^Patterns at review/i.test(clean(one.textContent)));
   const patterns = clean(review?.textContent ?? '');
   review?.remove();
@@ -91,7 +95,7 @@ function told(box: HTMLElement) {
   ].join('|'));
   const notices = [...copy.querySelectorAll('[role="alert"], [role="status"]')].map((one) => `${one.getAttribute('role')}: ${clean(one.textContent)}`);
   const headings = [...copy.querySelectorAll('h1, h2, h3')].map((one) => `${one.tagName} ${clean(one.textContent)}`);
-  return { words: say(copy), offers, notices, headings, patterns, asked: [...asked].sort() };
+  return { order, words: say(copy), offers, notices, headings, patterns, asked: [...asked].sort() };
 }
 async function bothWays(server: Server, then: () => Promise<void> = async () => {}) {
   const seen = [];
@@ -103,8 +107,15 @@ async function bothWays(server: Server, then: () => Promise<void> = async () => 
   }
   // The small line over the old title.
   expect(seen[0].words.shift()).toBe('Records');
-  expect(seen[1]).toEqual(seen[0]);
-  return seen[1];
+  const [{ order: before, ...was }, { order: after, ...is }] = seen;
+  expect(is).toEqual(was);
+  if (before.includes('Attendance')) {
+    const rest = ['Behaviour reports', 'Frustration responses', 'Reset entries', 'Confidence entries'];
+    const [last, own] = ['Patterns at review', 'Your double-marking'];
+    expect(before.slice(-6)).toEqual([...rest, last, own]);
+    expect(after.slice(-6)).toEqual([rest[0], last, ...rest.slice(1), own]);
+  }
+  return is;
 }
 
 beforeEach(() => { window.localStorage.clear(); window.sessionStorage.clear(); });
@@ -146,8 +157,10 @@ describe('the tabs', () => {
     await pick('a1');
     expect(tabs().map((tab) => tab.firstChild?.textContent)).toEqual(['Sessions', 'Readiness', 'Goals', 'Corner', 'Progression gaps', 'Behaviour', 'Head']);
     expect(at()).toEqual(['Sessions']);
-    for (const tab of tabs()) {
+    const holds = [['Sessions'], ['Readiness'], ['Goals'], ['Corner'], ['Progression gaps'], ['Behaviour reports', 'Patterns at review'], ['Frustration responses', 'Reset entries', 'Confidence entries']];
+    for (const [i, tab] of tabs().entries()) {
       fireEvent.click(tab);
+      expect(within(inSight()[0]).getAllByRole('heading', { level: 2 }).map((one) => clean(one.textContent).replace(/^(Patterns at review).*/, '$1'))).toEqual(holds[i]);
       expect(at()).toEqual([tab.firstChild?.textContent]);
       expect(inSight()).toHaveLength(1);
       expect(inSight()[0].getAttribute('aria-labelledby')).toBe(tab.id);
@@ -177,6 +190,29 @@ describe('the tabs', () => {
     await open('new', { pages: { ...FULL, corner: { ...EMPTY.corner, guardians: FULL.corner.guardians }, goals: [] } });
     await pick('a1');
     expect(bare()).toEqual(['Goals']);
+  });
+
+  it('say when there is an alert behind them, and out loud while they are shut', async () => {
+    const said = () => document.querySelector('[data-shut-notices]')?.textContent;
+    const marked = () => tabs().filter((tab) => tab.textContent?.includes('has a notice')).map((tab) => tab.firstChild?.textContent);
+    await open('new', { panels: 'fail' });
+    await pick('a1');
+    expect(marked()).toEqual(['Behaviour', 'Head']);
+    expect(said()).toBe('Behaviour has a notice. Head has a notice.');
+    fireEvent.click(tabs()[6]);
+    expect(marked()).toEqual(['Behaviour', 'Head']);
+    expect(said()).toBe('Behaviour has a notice.');
+    await open('new', {});
+    await pick('a1');
+    expect(marked()).toEqual([]);
+    expect(said()).toBe('');
+  });
+
+  it('leave the browser its own Back', async () => {
+    await open('new', {});
+    await pick('a1');
+    expect(fireEvent.keyDown(tabs()[1], { key: 'ArrowLeft', altKey: true })).toBe(true);
+    expect(at()).toEqual(['Sessions']);
   });
 
   it('keeps what was typed when the page is turned, and reads nothing again', async () => {
@@ -209,6 +245,9 @@ describe('the tabs', () => {
     const css = readFileSync(path.join(__dirname, 'OpenBook.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(css.match(/[^{}]*\.shut\b[^}]*\}/g)).toHaveLength(1);
     expect(css).toMatch(/@media screen \{ \.shut \{ display: none; \} \}/);
+    // A list that scrolls under the hand is cut short nowhere but on a screen.
+    expect(css.match(/max-height/g)).toHaveLength(1);
+    expect(css).toMatch(/@media screen \{ \.part > \.days \{ max-height:[^}]*\} \}/);
   });
 });
 

@@ -83,8 +83,7 @@ type BookState = 'idle' | 'loading' | 'loaded' | 'refused' | 'missing' | 'unavai
 const humanize = (value: string) => value.replace(/_/g, ' ');
 const day = (value: string) => formatGymDay(value) ?? value;
 
-function Page({ title, empty, children }: { title: string; empty: boolean; children: React.ReactNode }) {
-  const newLook = useRoomLook('athleteBook') === 'new';
+function Page({ title, empty, newLook, children }: { title: string; empty: boolean; newLook: boolean; children: React.ReactNode }) {
   return (
     <section className={newLook ? s.part : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]'}>
       <h2 className={newLook ? undefined : 't-eyebrow'}>{title}</h2>
@@ -210,7 +209,7 @@ export default function CoachPassbookPage() {
       <div className={newLook ? s.desk : 'space-y-[var(--s5)]'}>
         <header className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           {newLook ? null : <p className="t-eyebrow">Records</p>}
-          <h1 className={newLook ? undefined : 't-command mt-[var(--s3)] text-[length:var(--t-xl)]'}>Passbook</h1>
+          <h1 className={newLook ? s.title : 't-command mt-[var(--s3)] text-[length:var(--t-xl)]'}>Passbook</h1>
           <div className={newLook ? undefined : 'mt-[var(--s3)]'}><BackHome /></div>
           <p className={newLook ? 't-body' : 't-body mt-[var(--s3)] text-[color:var(--bone-300)]'}>
             One athlete&apos;s book: attendance, sessions, readiness, goals, their corner and progression gaps.
@@ -288,8 +287,9 @@ export default function CoachPassbookPage() {
               <AthleteRecordLinks athleteId={book.athlete.athlete_id} labelledBy="passbook-athlete-name" />
             </section>
 
-            <Page title="Attendance" empty={pages.attendance.length === 0}>
-              <ul className={newLook ? s.days : 'space-y-[var(--s1)]'} tabIndex={newLook ? 0 : undefined}>
+            <Page newLook={newLook} title="Attendance" empty={pages.attendance.length === 0}>
+              {newLook && pages.attendance.length > 8 ? <p className={s.hint}>{pages.attendance.length} on record. Scroll the list if some are out of sight.</p> : null}
+              <ul className={newLook ? s.days : 'space-y-[var(--s1)]'} {...(newLook ? { tabIndex: 0, 'aria-label': 'Attendance' } : {})}>
                 {pages.attendance.map((a) => (
                   <li key={a.attendance_id}>
                     {day(a.attendance_date)}: {newLook ? <b>{a.stamp_code ?? a.status}</b> : <span className="font-semibold">{a.stamp_code ?? a.status}</span>}
@@ -302,7 +302,7 @@ export default function CoachPassbookPage() {
               )}
             >
             <BookPage tab="sessions">
-            <Page title="Sessions" empty={pages.sessions.length === 0}>
+            <Page newLook={newLook} title="Sessions" empty={pages.sessions.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.sessions.map((s) => (
                   <li key={s.session_id} className="space-y-[var(--s2)]">
@@ -331,7 +331,7 @@ export default function CoachPassbookPage() {
             </BookPage>
 
             <BookPage tab="readiness">
-            <Page title="Readiness" empty={pages.readiness.length === 0}>
+            <Page newLook={newLook} title="Readiness" empty={pages.readiness.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.readiness.map((r) => (
                   <li key={r.readiness_id}>
@@ -343,7 +343,7 @@ export default function CoachPassbookPage() {
             </BookPage>
 
             <BookPage tab="goals">
-            <Page title="Goals" empty={pages.goals.length === 0}>
+            <Page newLook={newLook} title="Goals" empty={pages.goals.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.goals.map((g) => (
                   <li key={g.goal_id} className="space-y-[var(--s2)]">
@@ -373,6 +373,7 @@ export default function CoachPassbookPage() {
 
             <BookPage tab="corner">
             <Page
+              newLook={newLook}
               title="Corner"
               empty={pages.corner.guardians.length === 0 && pages.corner.observations.length === 0}
             >
@@ -397,7 +398,7 @@ export default function CoachPassbookPage() {
             </BookPage>
 
             <BookPage tab="gaps">
-            <Page title="Progression gaps" empty={pages.progression_gaps.length === 0}>
+            <Page newLook={newLook} title="Progression gaps" empty={pages.progression_gaps.length === 0}>
               <ul className="space-y-[var(--s2)]">
                 {pages.progression_gaps.map((g) => (
                   <li key={g.gap_id}>
