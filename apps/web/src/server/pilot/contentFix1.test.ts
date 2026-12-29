@@ -154,7 +154,7 @@ describe('lane CONTENT-FIX-1 drill cards', () => {
     expect(library.filter((row) => row.field_labels.includes(MARK)).map((row) => row.drill_id).sort()).toEqual(DRILLS);
   });
 
-  it('marks exactly the 30 drills of batch 2', () => {
+  it('marks exactly the drills of batches 2, 3 and 4', () => {
     expect(library.filter((row) => row.field_labels.includes(MARK_2)).map((row) => row.drill_id).sort()).toEqual(DRILLS_2);
     expect(library.filter((row) => row.field_labels.includes(MARK_3)).map((row) => row.drill_id).sort()).toEqual(DRILLS_3);
     expect(library.filter((row) => row.field_labels.includes(MARK_4)).map((row) => row.drill_id).sort()).toEqual(DRILLS_4);
@@ -185,5 +185,26 @@ describe('lane CONTENT-FIX-1 drill cards', () => {
     expect(harder('drl_93b8eac77911a2')).toContain('already briefed on intensity and the stop call');
     expect(harder('drl_93b8eac77911a2')).not.toContain('uninformed');
     expect(harder('drl_b101573cb451e4')).toContain('No partner force.');
+  });
+
+  // After the independent review of 2026-12-29: "If it breaks", "Move on when" and the gear line agree with the rewritten card.
+  it('keeps the follow-up fixes to single drills', () => {
+    const drill = (id: string) => library.find((row) => row.drill_id === id) as Row;
+    const level = (id: string, scale: string) => levels.find((row) => row.drill_id === id && row.scale_level === scale)?.demand_description ?? '';
+    expect(drill('drl_81b9474a9fc367').corrections).toContain('Drop the intensity a notch the moment gasping appears rather than letting them grind through it.');
+    expect(drill('drl_f54d4fe102fb09').execution).toContain('Face the other way and repeat.');
+    expect(level('drl_f472a511f53d54', 'B')).toContain('More band tension than level A');
+    expect(level('drl_087353a71f3b4e', 'A')).toContain('a quarter turn to the side');
+    expect(level('drl_e0428b3066b8c2', 'B')).toContain('the partner switches stance');
+    expect(drill('drl_0ffe13585e6bdc').exit_condition).toContain('against an opposite stance');
+    for (const id of ['drl_d418eb017730d7', 'drl_47e30881c7b416']) {
+      expect(drill(id).exit_condition).toContain('in the same round as last time or later');
+      expect(drill(id).exit_condition).not.toContain('8 of 10');
+    }
+    for (const row of library) {
+      if (/\b(in|and) gloves\b/.test(row.standard_setup) && row.field_labels.includes('lane CONTENT-FIX')) {
+        expect({ id: row.drill_id, gear: row.equipment_needed }).not.toEqual({ id: row.drill_id, gear: 'none' });
+      }
+    }
   });
 });
