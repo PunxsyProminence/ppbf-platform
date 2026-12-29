@@ -2675,18 +2675,23 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       }
     });
 
-    test('R3149-C02-T01 two videos let go at once: the first let-go\'s proposals answer lands late and the newest fails, so both stay off', async () => {
+    // After the first let-go two notes reads go out: the list read's own (some draft is still open), then the let-go's.
+    test.each([
+      ['the read the list sends before its let-go', 1],
+      ['the let-go\'s own read', 2],
+    ])('R3149-C02-T01 two videos let go at once: after the first, %s lands late and the newest read fails, so both stay off', async (_name, hold) => {
       const withdrawn = new Set<string>();
       const older = later();
       let notes = 0;
+      let afterFirst = 0;
       let held = false;
       global.fetch = mockFetch({
         videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
-        // Before any let-go the notes are read; the first read after the first let-go is held; every read after it fails.
+        // Before any let-go the notes are read; after it, one read is held and every other one fails.
         proposalsGet: () => {
           notes += 1;
           if (withdrawn.size === 0) return reply({ proposals: NOTES });
-          if (!held) { held = true; return older.promise; }
+          if (withdrawn.size === 1 && ++afterFirst === hold) { held = true; return older.promise; }
           return reply({ error: 'Internal server error' }, 500);
         },
         poseDrafts: (url, init) => {
@@ -2705,6 +2710,7 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
       await waitFor(() => expect(held).toBe(true));
       await drain();
+      expect(afterFirst).toBe(2);
       expect(withdrawn).toEqual(new Set(['d1']));
       expect(drawn('x')).toBe(false);
       const before = notes;
