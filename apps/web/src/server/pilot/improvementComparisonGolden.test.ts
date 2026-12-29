@@ -105,8 +105,12 @@ interface Want {
   readonly leftOutForLimit?: readonly string[];
   readonly confirm?: readonly string[];
   readonly unreadable?: readonly string[];
-  /** What each band names on its own, by band key, before the bands are put together. */
+  /** What each band names, by band key. */
   readonly bandNamed?: Readonly<Record<string, string | null>>;
+  /** The options the named option was compared with. */
+  readonly comparedWith?: readonly string[];
+  /** Each episode's own answer, by execution id. */
+  readonly episodeAnswers?: Readonly<Record<string, Answer>>;
   /** Lows of the difference test, [option, against, low], in the first band that has the pair, worked out apart from this code (scipy's t), to 9 places. */
   readonly lows?: readonly (readonly [string, string, number])[];
 }
@@ -211,17 +215,17 @@ const CASES: GoldenCase[] = [
     id: 'past-limit-left-out', why: 'C would tie A, but C is past a limit: it is left out and mentioned, and A is named',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
     standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
-    want: { named: KA, abstain: null, leftOutForLimit: [KC] },
+    want: { named: KA, abstain: null, leftOutForLimit: [KC], comparedWith: [KB] },
   },
   {
-    id: 'does-not-fit-left-out', why: 'the coach answered that C does not fit: treated like one past a limit',
+    id: 'limit-not-slice-1', why: 'does_not_fit is not one of slice 1\'s statuses (its "does not fit" is past_limit), so the standing cannot be read',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'does_not_fit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
-    want: { named: KA, abstain: null, leftOutForLimit: [KC] },
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'does_not_fit', setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KC], leftOutForLimit: [] },
   },
   {
     id: 'unconfirmed-blocks', why: 'B\'s heat or supervision limit is not confirmed: nothing is named until it is',
-    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'unconfirmed', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
   },
   {
@@ -232,20 +236,31 @@ const CASES: GoldenCase[] = [
   {
     id: 'unconfirmed-alone-in-band', why: 'an unconfirmed option with nothing to be compared with asks for no confirmation',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT, sessions: 10 }]),
-    standings: { [KA]: CLEAR, [KB]: { limit: 'unconfirmed', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'DIFFERENT_CONDITIONS', confirm: [] },
   },
   {
     id: 'unconfirmed-beside-past-limit', why: 'in the long band C is unconfirmed beside D, past a limit: nothing there could be compared, so nothing is asked, and A is named in the short band',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: option('drill-d'), ...FLAT, sessions: 10 }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'unconfirmed', setting: 'shown_elsewhere' }, [optionKey(option('drill-d'))]: { limit: 'past_limit', setting: 'shown_elsewhere' } },
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' }, [optionKey(option('drill-d'))]: { limit: 'past_limit', setting: 'shown_elsewhere' } },
     values: twoBands([5]), arms: ARMS, want: { named: KA, abstain: null, confirm: [] },
   },
   {
     id: 'limit-unreadable', why: 'a limit value this module cannot read is never read as none: nothing is named, and the coach is not asked to confirm it',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
     standings: { ...allClear(KA, KB), [KC]: { limit: 'unreadable', setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
-    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [KC] },
+    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [], bandNamed: { '0|0|0': null } },
+  },
+  {
+    id: 'unreadable-alone-in-band', why: 'C, with no standing, is alone in the long band: nothing is named in the short band either',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }]),
+    standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KC], bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'unreadable-before-fewer', why: 'one option only, with no standing: the missing input is the reason given first',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }]), standings: {}, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KA] },
   },
   {
     id: 'standing-empty', why: 'a standing with nothing in it cannot be read',
@@ -271,7 +286,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'confirm-blocks-other-band', why: 'in the long band C is unconfirmed beside D: the short band would name A, but nothing is named anywhere',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: DRILL_D, ...FLAT, sessions: 10 }]),
-    standings: { ...allClear(KA, KB, KD), [KC]: { limit: 'unconfirmed', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    standings: { ...allClear(KA, KB, KD), [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC] },
   },
   {
@@ -313,7 +328,7 @@ const CASES: GoldenCase[] = [
       { option: A, ...FLAT, sessions: 10 }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 },
     ]),
     standings: allClear(KA, KB, KC), values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
-    want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': KA, '1|0|0': null } },
+    want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': null, '1|0|0': null } },
   },
   {
     id: 'too-few-one-comparable', why: 'in the long band C, once, is short, but D is past a limit, so nothing there could be compared: A is named in the short band',
@@ -339,7 +354,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'unconfirmed-and-too-few', why: 'B is short and its limit is not confirmed: the limit is asked first',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]),
-    standings: { [KA]: CLEAR, [KB]: { limit: 'unconfirmed', setting: 'shown_elsewhere' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
   },
   {
@@ -461,6 +476,12 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'little_change', [KB]: 'little_change' } },
   },
   {
+    id: 'little-change-edge-out', why: 'smallest change 1.1: A\'s range, 0.076 to 1.124, reaches past 1.1, so it is not little change, and it is above zero',
+    episodes: episodes([{ option: A, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3] }, { option: B, ...FLAT }]), standings: allClear(KA, KB),
+    values: { ...VALUES, smallestChange: 1.1 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'little_change' } },
+  },
+  {
     id: 'wider-per-option-and-band', why: 'A rose 2.0 twice in the short band and 0 twice in the long one: the scatter is pooled per option and band, so it is zero, and A is named in the short band',
     episodes: episodes([
       { option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT },
@@ -473,7 +494,10 @@ const CASES: GoldenCase[] = [
     id: 'pulled-wider-in-use', why: '(e) with the wider range in use: A rose 2.0 and 0, so its scatter between episodes is larger than the simple figure',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...FLAT }, { option: B, ...FLAT }, { option: B, ...MODEST }]),
     standings: allClear(KA, KB), values: VALUES, arms: { order: 'pulled', pull: 2, range: 'wider' },
-    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', lows: [[KA, KB, -1.088906345363]] },
+    want: {
+      named: null, abstain: 'NO_CLEAR_DIFFERENCE', lows: [[KA, KB, -1.088906345363]],
+      episodeAnswers: { w1: 'either_way', w2: 'either_way', w3: 'either_way', w4: 'either_way' },
+    },
   },
   {
     id: 'pulled-wider', why: '(e) with the wider range: B\'s four changes are all 1.0, so the scatter is zero and the simple figure stands; still no difference',
@@ -552,6 +576,8 @@ describe('comparison golden vectors', () => {
     if (want.confirm) expect(got.confirm).toEqual(want.confirm);
     if (want.unreadable) expect(got.unreadable).toEqual(want.unreadable);
     for (const [band, name] of Object.entries(want.bandNamed ?? {})) expect(got.bands.find((b) => b.band === band)?.named).toBe(name);
+    if (want.comparedWith) expect(got.bands.find((b) => b.named !== null)?.comparedWith).toEqual(want.comparedWith);
+    if (want.episodeAnswers) expect(Object.fromEntries(got.episodes.map((e) => [e.executionId, e.answer]))).toEqual(want.episodeAnswers);
     for (const [x, y, low] of want.lows ?? []) {
       const found = got.bands.flatMap((b) => b.differences).find((d) => d.option === x && d.against === y);
       expect(found?.low).toBeCloseTo(low, 9);
