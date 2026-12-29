@@ -28,6 +28,7 @@
 
 /* An adding-machine tape: a label, a number, and a torn end. */
 .tape { padding: 18px 20px 26px; background: #fbf6e8; color: #17120e; text-shadow: none; box-shadow: 0 8px 14px rgb(0 0 0 / .55); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), 95% 100%, 90% calc(100% - 9px), 85% 100%, 80% calc(100% - 9px), 75% 100%, 70% calc(100% - 9px), 65% 100%, 60% calc(100% - 9px), 55% 100%, 50% calc(100% - 9px), 45% 100%, 40% calc(100% - 9px), 35% 100%, 30% calc(100% - 9px), 25% 100%, 20% calc(100% - 9px), 15% 100%, 10% calc(100% - 9px), 5% 100%, 0 calc(100% - 9px)); }
+.desk[data-wide] > .tape { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); column-gap: 32px; }
 .tape > article { display: flex; gap: 14px; align-items: baseline; justify-content: space-between; padding: 7px 0; border-bottom: 1px dashed rgb(23 16 11 / .5); }
 .tape.tape p { color: #17120e; font: 400 19.2px/1.3 var(--typed); }
 .tape.tape p:last-child { font-size: 24px; }
@@ -68,6 +69,31 @@
 .lever:hover:not(:disabled) { border-color: #ffd23f; }
 .lever:disabled { border-style: dashed; cursor: default; }
 
+/* The library: a steel drawer of index cards. A card's top line is its number, ruled off in red. */
+.sheet { padding: 24px; }
+.cabinet { border: 8px solid #14150f; border-radius: 8px; background: linear-gradient(165deg, #55564a, #33342b 40%, #23241d); box-shadow: 0 14px 22px rgb(0 0 0 / .65), inset 0 2px 0 rgb(255 255 255 / .2); }
+.rail { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; padding: 10px 18px; border-bottom: 6px solid #14150f; }
+.rail input, .card > label input { width: 26px; height: 26px; }
+.drawer { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 24px 18px; align-items: start; padding: 24px 18px 30px; }
+.card { min-width: 0; padding: 4px 18px 18px; border-top: 5px solid #14150f; background: repeating-linear-gradient(#0000 0 31px, rgb(35 74 104 / .17) 31px 32px), #fbf6e8; box-shadow: 0 7px 12px rgb(0 0 0 / .6), 0 13px 0 -5px #14150f; color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
+.card[data-picked] { border-top-color: #a3211a; outline: 5px solid #a3211a; background-color: #fff1c9; }
+.card > label { border-bottom: 3px solid #a3211a; }
+.card > div { margin-top: 14px; }
+.card h3 { font-size: 25px; }
+
+/* A chip or a square is pressed in, dark and marked when it is held; pale and dashed when it is not. */
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.chip, .square { min-height: 55px; padding: 6px 16px; border: 3px dashed #4a3e30; border-radius: 3px; background: #fffaf0; color: #17120e; font: 700 19.2px/1.15 var(--font-body); cursor: pointer; }
+.square { width: 100%; min-width: 96px; font-size: 24px; }
+.chip[data-on], .square[data-on=''] { border: 3px solid #17100b; background: #17100b; color: #fff4d9; box-shadow: inset 0 0 0 2px #ffd98c; }
+.square[data-on='draft'] { border: 3px solid #7a3208; background: #ffe0a8; color: #5c2403; }
+:is(.chip, .square):hover:not(:disabled) { outline: 3px solid #a3211a; }
+:is(.chip, .square):disabled { opacity: .6; cursor: default; }
+
+/* The board is wider than most screens: it slides under its first column, which stays put. */
+.board { padding: 20px; overflow-x: auto; }
+.board :is(th, td):first-child:not([colspan]) { position: sticky; left: -20px; z-index: 1; min-width: 250px; max-width: 320px; background: #ece2c6; overflow-wrap: anywhere; }
+
 @media (max-width: 1100px) {
   .desk { grid-template-columns: minmax(0, 1fr); }
   .desk.desk > * { grid-column: 1; grid-row: auto; }
@@ -80,5 +106,8 @@
   .piles { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px 18px 28px; }
   .pile.pile { min-height: 72px; }
   .fusebox { padding: 18px 12px; }
+  .sheet { padding: 18px 14px; }
+  .drawer { padding: 18px 8px 26px; }
+  .board :is(th, td):first-child:not([colspan]) { min-width: 170px; max-width: 170px; }
 }
 @media (prefers-reduced-motion: no-preference) { .pile { transition: translate .15s; } }

@@ -1166,6 +1166,16 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
             ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
             : 'border-[var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
         }`;
+  // A role somebody can be given: a chip, pressed in when it is theirs. The words and marks on it are the page's.
+  const chipClass = (on: boolean, size: string) =>
+    desk
+      ? s.chip
+      : `${size} ${
+          on
+            ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
+            : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
+        }`;
+  const chips = { className: desk ? s.chips : 'flex flex-wrap gap-2', 'data-own': desk ? '' : undefined };
   const circuit = desk ? s.circuit : 'flex items-center justify-between gap-3 border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3';
 
   return (
@@ -1550,7 +1560,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
 
           {activeTab === 'library' && (
             <section className="space-y-5">
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+              <article className={desk ? `mat-leather ${s.sheet}` : sheet}>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Capability Library</h2>
                 <div className="mt-4 grid gap-3 lg:grid-cols-3">
                   <input
@@ -1874,14 +1884,14 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   )}
                 </article>
               ) : (
-              <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-0">
+              <article className={desk ? s.cabinet : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-0'}>
                 {/* ONE select-all control, above both renderings rather than
                     one per breakpoint. Both containers are in the DOM at every
                     width (a media query hides one), so a control inside each
                     would put two checkboxes with the same accessible name in
                     the tree and announce the list twice -- the same reason the
                     empty panel above is shared. */}
-                <div className="flex flex-wrap items-center gap-[var(--s4)] border-b border-[color:var(--hide-700)] px-4 py-3">
+                <div className={desk ? s.rail : 'flex flex-wrap items-center gap-[var(--s4)] border-b border-[color:var(--hide-700)] px-4 py-3'}>
                   <label className="flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-200)]">
                     <input
                       type="checkbox"
@@ -1914,7 +1924,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   )}
                 </div>
 
-                <div className="divide-y divide-[var(--hide-700)] lg:hidden">
+                {/* In the new look these are the cards in the drawer, at every width, and there is no table: a card says
+                    and offers everything a row does (officeDeskNewLook.test.tsx holds them side by side). */}
+                <div className={desk ? s.drawer : 'divide-y divide-[var(--hide-700)] lg:hidden'}>
                   {filteredCapabilities.map((capability) => {
                     const expanded = expandedCapabilityId === capability.id;
                     const assignmentFocused = assignmentFocusId === capability.id;
@@ -1922,7 +1934,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                     return (
                       <div
                         key={capability.id}
-                        className={`pickrow space-y-3 px-4 py-4${picked ? ' pickrow--picked' : ''}`}
+                        className={desk ? s.card : `pickrow space-y-3 px-4 py-4${picked ? ' pickrow--picked' : ''}`}
+                        data-paper={desk ? '' : undefined}
+                        data-picked={desk && picked ? '' : undefined}
                       >
                         <label className="flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
                           <input
@@ -1996,7 +2010,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             {assignmentFocused && (
                               <div className="panel-settle mt-4 space-y-2">
                                 <p className="t-eyebrow">Hand This To A Role</p>
-                                <div className="flex flex-wrap gap-2">
+                                <div {...chips}>
                                   {ROLE_OPTIONS.map((role) => {
                                     const assigned = capability.assignedRoles.includes(role);
                                     return (
@@ -2005,11 +2019,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                                         type="button"
                                         disabled={registryUnread}
                                         onClick={() => toggleCapabilityRole(capability.id, role)}
-                                        className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${
-                                          assigned
-                                            ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                                            : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
-                                        }`}
+                                        className={chipClass(assigned, 'h-11 border px-3 text-[length:var(--t-xs)] font-bold disabled:opacity-50')}
+                            data-on={desk && assigned ? '' : undefined}
                                       >
                                         {assigned ? '✓ ' : '— '}
                                         {role}
@@ -2061,7 +2072,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   })}
                 </div>
 
-                <div className="hidden overflow-x-auto lg:block">
+                {desk ? null : <div className="hidden overflow-x-auto lg:block">
                   <div className="min-w-[1260px]">
                     <div className="grid grid-cols-[36px_100px_minmax(200px,1.3fr)_minmax(160px,1fr)_minmax(150px,1fr)_120px_130px_150px_170px] gap-2 border-b border-[color:var(--hide-700)] bg-[var(--hide-900)] px-4 py-3 text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-300)]">
                       {/* The select-all lives above the table, once. This
@@ -2161,7 +2172,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             {assignmentFocused && (
                               <div className="panel-settle mt-4 space-y-2">
                                 <p className="t-eyebrow">Hand This To A Role</p>
-                                <div className="flex flex-wrap gap-2">
+                                <div {...chips}>
                                   {ROLE_OPTIONS.map((role) => {
                                     const assigned = capability.assignedRoles.includes(role);
                                     return (
@@ -2170,11 +2181,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                                         type="button"
                                         disabled={registryUnread}
                                         onClick={() => toggleCapabilityRole(capability.id, role)}
-                                        className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${
-                                          assigned
-                                            ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                                            : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
-                                        }`}
+                                        className={chipClass(assigned, 'h-11 border px-3 text-[length:var(--t-xs)] font-bold disabled:opacity-50')}
+                            data-on={desk && assigned ? '' : undefined}
                                       >
                                         {assigned ? '✓ ' : '— '}
                                         {role}
@@ -2226,7 +2234,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   })}
                     </div>
                   </div>
-                </div>
+                </div>}
               </article>
               )}
             </section>
@@ -2234,12 +2242,12 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
 
           {activeTab === 'matrix' && (
             <section className="space-y-5">
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+              <article className={desk ? `mat-leather ${s.sheet}` : sheet}>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Assignment Board</h2>
                 <p className="t-body mt-[var(--s3)]">
                   Every capability against every role. Tap a square to hand it over or take it back.
                 </p>
-                <div className="mt-4 flex flex-wrap gap-2">
+                <div {...chips} className={desk ? s.chips : 'mt-4 flex flex-wrap gap-2'}>
                   {MATRIX_FILTER_OPTIONS.map((option) => (
                     <button
                       key={option.id}
@@ -2248,11 +2256,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                         setMatrixFilter(option.id);
                         logTrace('filter changed', `Matrix filter: ${option.label}`);
                       }}
-                      className={`h-11 border px-4 text-[length:var(--t-sm)] font-bold ${
-                        matrixFilter === option.id
-                          ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                          : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
-                      }`}
+                      className={chipClass(matrixFilter === option.id, 'h-11 border px-4 text-[length:var(--t-sm)] font-bold')}
+                      data-on={desk && matrixFilter === option.id ? '' : undefined}
                     >
                       {option.label}
                     </button>
@@ -2268,7 +2273,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   .mat-paper restates the t-* inks for a light ground and .pap
                   restates the .empty ones, and the filtered-to-nothing state
                   lives inside this table. */}
-              <article className="mat-paper pap overflow-x-auto rounded-[var(--r-md)] p-[var(--s4)]">
+              <article className={desk ? `mat-paper pap ${s.board}` : 'mat-paper pap overflow-x-auto rounded-[var(--r-md)] p-[var(--s4)]'}>
                 <table className="ledger min-w-[1300px]">
                   <caption className="text-left">Assignment board</caption>
                   <thead>
@@ -2358,12 +2363,13 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             marker = '✓';
                           }
                           return (
-                            <td key={role}>
+                            <td key={role} data-own={desk ? '' : undefined}>
                               <button
                                 type="button"
                                 disabled={registryUnread}
                                 onClick={() => toggleCapabilityRole(capability.id, role)}
-                                className={`h-11 min-w-[90px] border px-2 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${assignmentClass}`}
+                                className={desk ? s.square : `h-11 min-w-[90px] border px-2 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${assignmentClass}`}
+                                data-on={desk && assigned ? (needsReview ? 'draft' : '') : undefined}
                               >
                                 {marker}
                               </button>
@@ -2380,7 +2386,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
 
           {activeTab === 'builder' && (
             <section className="space-y-5">
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+              <article className={desk ? `mat-leather ${s.sheet}` : brightSheet}>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Capability Builder</h2>
                 <p className="t-body mt-[var(--s3)]">
                   Create and manage capability definitions without leaving the desk.
@@ -2434,7 +2440,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                       id="builder-description"
                       value={builderDescription}
                       onChange={(event) => setBuilderDescription(event.target.value)}
-                      className="min-h-[110px] w-full border border-[color:var(--hide-700)] bg-[var(--hide-950)] px-3 py-2 text-[length:var(--t-sm)] text-[color:var(--bone-100)]"
+                      className={desk ? 'input min-h-[110px] w-full' : 'min-h-[110px] w-full border border-[color:var(--hide-700)] bg-[var(--hide-950)] px-3 py-2 text-[length:var(--t-sm)] text-[color:var(--bone-100)]'}
                     />
                   </div>
 
@@ -2495,7 +2501,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
 
                   <div className="lg:col-span-2">
                     <p className="t-label mb-[var(--s3)] block">Secondary Roles</p>
-                    <div className="flex flex-wrap gap-2">
+                    <div {...chips}>
                       {ROLE_OPTIONS.filter((role) => role !== builderPrimaryRole).map((role) => {
                         const selected = builderSecondaryRoles.includes(role);
                         return (
@@ -2503,11 +2509,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             key={role}
                             type="button"
                             onClick={() => toggleSecondaryRole(role)}
-                            className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold ${
-                              selected
-                                ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                                : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
-                            }`}
+                            className={chipClass(selected, 'h-11 border px-3 text-[length:var(--t-xs)] font-bold')}
+                            data-on={desk && selected ? '' : undefined}
                           >
                             {selected ? '✓ ' : ''}
                             {role}
@@ -2523,7 +2526,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                       id="builder-notes"
                       value={builderNotes}
                       onChange={(event) => setBuilderNotes(event.target.value)}
-                      className="min-h-[90px] w-full border border-[color:var(--hide-700)] bg-[var(--hide-950)] px-3 py-2 text-[length:var(--t-sm)] text-[color:var(--bone-100)]"
+                      className={desk ? 'input min-h-[110px] w-full' : 'min-h-[90px] w-full border border-[color:var(--hide-700)] bg-[var(--hide-950)] px-3 py-2 text-[length:var(--t-sm)] text-[color:var(--bone-100)]'}
                     />
                   </div>
                 </div>

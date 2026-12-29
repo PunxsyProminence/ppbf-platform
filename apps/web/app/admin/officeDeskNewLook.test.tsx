@@ -160,6 +160,57 @@ describe('the desk', () => {
   });
 });
 
+describe('the drawer and the table it replaces', () => {
+  const ROWS = FULL.map((one) => one.capabilityId);
+  const names = (within_: Element, kind: string) => [...within_.querySelectorAll<HTMLButtonElement>(kind)].map((one) => `${one.getAttribute('aria-label') ?? one.textContent}|${one.disabled}`);
+
+  it.each(ROWS)('the card of %s carries every column, tick box and action of its row, in the same order', async (id) => {
+    await open('old');
+    await press('Capability Library');
+    // The old page draws a card and a row for each; the row is the second.
+    const boxes = screen.getAllByRole('checkbox', { name: new RegExp(`^Select ${id} `) });
+    expect(boxes).toHaveLength(2);
+    const line = boxes[1].closest('.grid') as HTMLElement;
+    const [, shownId, thing, category, roles, status, visibility, owner] = [...line.children].map((one) => one.textContent ?? '');
+    const name = line.querySelector('strong')?.textContent ?? '';
+    const row_ = { ticks: names(line, 'input'), presses: names(line, 'button') };
+    expect(row_.presses).toHaveLength(4);
+
+    await open('new');
+    await press('Capability Library');
+    expect(document.querySelector('table.ledger thead')).toBeNull();
+    const card = screen.getByRole('checkbox', { name: new RegExp(`^Select ${id} `) }).closest('[data-paper]') as HTMLElement;
+    expect([...card.querySelectorAll('p, h3')].map((one) => one.textContent)).toEqual([
+      shownId, name, thing.slice(name.length), `Category: ${category}`, `Roles: ${roles}`, `Status: ${status} | Visibility: ${visibility}`, `Owner: ${owner}`,
+    ]);
+    expect({ ticks: names(card, 'input'), presses: names(card, 'button') }).toEqual(row_);
+  });
+
+  it('marks a picked card in words and in the drawing, and keeps select-all, tray and drawer in order', async () => {
+    await open('new');
+    await press('Capability Library');
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Select CAP-102/ }));
+    expect([...document.querySelectorAll('[data-picked]')].map((one) => one.querySelector('label')?.textContent)).toEqual(['Selected']);
+    const order = [screen.getByPlaceholderText('SEARCH CAPABILITIES'), screen.getByRole('button', { name: 'SET ACTIVE' }), screen.getByRole('checkbox', { name: /^Select all/ }), screen.getByRole('checkbox', { name: /^Select CAP-101/ })];
+    order.slice(1).forEach((one, at) => expect(order[at].compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+  });
+});
+
+describe('what a role holds', () => {
+  it('is pressed in on the board only where the record gives it, and marked for review while in draft', async () => {
+    await open('new');
+    await press('Assignment Board');
+    const marks = [...document.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll<HTMLElement>('button')].map((one) => `${one.textContent}${one.dataset.on ?? ' not'}`));
+    const none = '— not';
+    expect(marks).toEqual([
+      [none, none, none, '✓', none, none, none, none],
+      [none, '⚠draft', '⚠draft', none, none, none, none, none],
+      Array(8).fill(none),
+      [none, none, none, none, none, '✓', none, none],
+    ]);
+  });
+});
+
 describe('the same presses', () => {
   it('flips both kinds of switch and saves the same record', async () => {
     await sameInBoth(GOOD, async () => { await press('Off'); await press('Not Marked'); await press('Show what still needs wiring'); });
@@ -169,6 +220,45 @@ describe('the same presses', () => {
   it.each(['refused', 'lost'] as const)('says the same when a save is %s', async (save) => {
     await sameInBoth({ ...GOOD, save }, () => press('Off'));
     expect(screen.getByRole('alert').textContent).toMatch(save === 'lost' ? /may or may not have been stored/ : /will be lost on reload/);
+  });
+
+  it('picks, asks before a delete, deletes, and takes it back, word for word and save for save', async () => {
+    const pick = (name: RegExp) => fireEvent.click(screen.getAllByRole('checkbox', { name })[0]);
+    const flow = async () => {
+      await press('Capability Library');
+      pick(/^Select CAP-101/);
+      pick(/^Select CAP-102/);
+      await press(/^DELETE 2/);
+    };
+    await sameInBoth(GOOD, flow);
+    expect(screen.getByRole('alertdialog').textContent).toContain(`CAP-102 — ${LONG}`);
+    await sameInBoth(GOOD, async () => { await flow(); await press(/^YES, DELETE 2/); });
+    expect(asked.at(-1)).not.toContain('CAP-101');
+    await sameInBoth(GOOD, async () => { await flow(); await press(/^YES, DELETE 2/); await press('UNDO'); });
+    expect(asked.at(-1)).toContain('CAP-101');
+    await sameInBoth(GOOD, async () => { await press('Capability Library'); pick(/^Select all/); await press('GIVE TO ADMIN'); });
+    await sameInBoth(GOOD, async () => { await press('Capability Library'); fireEvent.change(screen.getByPlaceholderText('SEARCH CAPABILITIES'), { target: { value: 'nothing like it' } }); });
+  });
+
+  it('opens a card, hands it to a role, and edits it in the builder', async () => {
+    const opened = async () => { await press('Capability Library'); await press('ASSIGN', 1); };
+    await sameInBoth(GOOD, opened);
+    await sameInBoth(GOOD, async () => { await opened(); await press('— Board'); });
+    expect(asked.at(-1)).toContain('"Parent / Guardian","Board"');
+    await sameInBoth(GOOD, async () => {
+      await press('Capability Library');
+      await press('EDIT', 1);
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Notes').value).toBe('Ask the board');
+      await press('Safety');
+      await press('SAVE CAPABILITY');
+    });
+    expect(asked.at(-1)).toContain('"Parent / Guardian","Safety"');
+  });
+
+  it('cuts the board and hands over a square', async () => {
+    await sameInBoth(GOOD, async () => { await press('Assignment Board'); await press('Show Only Multi-Role'); });
+    await sameInBoth(GOOD, async () => { await press('Assignment Board'); await press('—'); });
+    expect(asked.at(-1)).toMatch(/^POST/);
   });
 
   it('gives the platform owner the same notice, and asks for nothing', async () => {
