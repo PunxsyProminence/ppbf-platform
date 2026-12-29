@@ -34,6 +34,9 @@ import FamilyChildPicker, { familyChildHasName, familyChildLabel } from '@/compo
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { readChosenChild } from '@/src/lib/chosenChild';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
+import { useRoomLook } from '@/components/look/roomLook';
+import CalendarPages from './CalendarPages';
+import s from './ScheduleRoom.module.css';
 import { checkInRestrictionFrom, checkInRestrictionWords, type CheckInRestriction } from '@/src/lib/checkInRestriction';
 
 type SchedulerRole = 'athlete' | 'coach' | 'parent' | 'organization_admin' | 'admin';
@@ -597,6 +600,8 @@ const PREVIOUS_CHILD_SEND_FAILED =
   'Something you submitted for the child you were on before did not go through. Go back to them and check.';
 
 export default function SchedulerPage() {
+  // The new look (CalendarPages.tsx, ScheduleRoom.module.css) is the same page in other clothes.
+  const newLook = useRoomLook('schedule') === 'new';
   const [role, setRole] = useState<SchedulerRole | null>(null);
   const [athleteId, setAthleteId] = useState<string>('');
   // The signed-in account, so a coach's own classes carry no coach line (UI walk U-10).
@@ -1813,21 +1818,50 @@ export default function SchedulerPage() {
     );
   };
 
+  /* The stamps on a calendar page (new look): who of this viewer's own is on the class, and a full class. Read from
+     the registrations and the class's status already on the page; none while those are out, could not be read
+     again, or on a cancelled class, which has its own mark. */
+  const renderClassTags = (item: SchedulerClass) => {
+    if (refreshing || scheduleReadFailed || item.status === 'cancelled') return null;
+    const tags = isFamily
+      ? registrations.filter((row) => row.class_id === item.class_id && row.status !== 'cancelled').map((row) => {
+        const waiting = row.status === 'waitlisted';
+        const words = role === 'athlete'
+          ? (waiting ? 'On the waitlist' : "You're in")
+          : `${recordName(row.athlete_id)} is ${waiting ? 'on the waitlist' : 'in'}`;
+        return { key: row.registration_id, glyph: waiting ? '…' : '✓', words };
+      })
+      : [];
+    if (item.status === 'full') tags.push({ key: 'full', glyph: '●', words: 'Full' });
+    return tags.length === 0 ? null : (
+      <div className={s.tags}>
+        {tags.map((tag) => (
+          <span key={tag.key} className="badge badge--filed"><i aria-hidden="true">{tag.glyph}</i>{tag.words}</span>
+        ))}
+      </div>
+    );
+  };
+
   /* One class row, in the upcoming list or under Past and cancelled (#1536).
      A cancelled class offers only the office's Restore class; Cancel Class
      shows where the server would accept it (can_cancel). Both take a second
      press. */
   const renderClassRow = (item: SchedulerClass) => (
-    <div key={item.class_id} className="flex flex-wrap items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] mat-leather--raised p-[var(--s4)]">
+    <div
+      key={item.class_id}
+      data-class-row
+      className={newLook ? s.row : 'flex flex-wrap items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] mat-leather--raised p-[var(--s4)]'}
+    >
       <div>
-        <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>
+        <p className={newLook ? `t-command ${s.name}` : 't-command'} style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>
           {classTitle(item)}
           {item.status === 'cancelled' ? (
             <span className="badge badge--filed ml-[var(--s3)]"><i aria-hidden="true">✕</i>Cancelled</span>
           ) : null}
         </p>
         <p className="t-muted">
-          {formatGymStamp(item.start_at)} - {formatGymTimeOfDay(item.end_at)} | {item.location}
+          {/* The calendar page over the class prints its date (new look). */}
+          {newLook && gymDayIso(item.start_at) ? formatGymTimeOfDay(item.start_at) : formatGymStamp(item.start_at)} - {formatGymTimeOfDay(item.end_at)} | {item.location}
         </p>
         {item.plan_name ? <p className="t-muted">Plan: {item.plan_name}</p> : null}
         <p className="t-data">
@@ -1840,6 +1874,7 @@ export default function SchedulerPage() {
             : ''}
           {item.covering_coach_account_id ? ` | Cover: ${staffName(item.covering_coach_account_id)}` : ''}
         </p>
+        {newLook ? renderClassTags(item) : null}
       </div>
       <div className="flex flex-wrap gap-2">
         {opensClassScreen(item) ? (
@@ -1970,6 +2005,11 @@ export default function SchedulerPage() {
     ? checkInHold.hold
     : null;
 
+  /** A card beside the class list: a slip of paper in the new look, a leather panel in the old. */
+  const card = (spaced = true) => (newLook
+    ? { className: s.slip, 'data-paper': true }
+    : { className: `mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]${spaced ? ' space-y-[var(--s4)]' : ''}` });
+
   return (
     <RoleSessionGate allowedRoles={allowedRoles}>
       {/* data-surface="kiosk" -- Law 5, and the same one-attribute device
@@ -1999,17 +2039,22 @@ export default function SchedulerPage() {
           change in that pass: the material identity itself lives in
           design-system/current/ppbf-golden-era.css, scoped to this class.
           Nothing about the control set, the roles, or the actions moves. */}
-      <main data-surface="kiosk" className="ge-scheduler room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-7xl space-y-[var(--s5)]">
-          <header className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)]">
-            <p className="t-eyebrow">Schedule</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+      <main
+        data-surface="kiosk"
+        className={newLook
+          ? 'room room--floor min-h-screen px-[var(--s4)] py-[var(--s6)]'
+          : 'ge-scheduler room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)]'}
+      >
+        <div className={newLook ? s.board : 'mx-auto w-full max-w-7xl space-y-[var(--s5)]'}>
+          <header className={newLook ? s.top : 'border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)]'}>
+            {newLook ? null : <p className="t-eyebrow">Schedule</p>}
+            <h1 className={newLook ? undefined : 't-command mt-[var(--s3)]'} style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
               Schedule
             </h1>
-            <p className="t-body mt-[var(--s3)] max-w-[80ch]">
+            <p className={newLook ? 't-body' : 't-body mt-[var(--s3)] max-w-[80ch]'}>
               Members register for classes and ask for individual coaching; coaches schedule and cover classes and take the register; parents review.
             </p>
-            <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
+            <div className={newLook ? 'flex flex-wrap items-center gap-[var(--s3)]' : 'mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]'}>
               {/* Role is identity, not a safety claim, so it wears a patina brass
                   rim rather than any rung of the status ladder (Laws 1 and 2).
                   The words stand on solid dark leather: no ink reads at 4.5:1
@@ -2090,7 +2135,7 @@ export default function SchedulerPage() {
             </div>
           ) : (
             <>
-              <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+              <section className={newLook ? s.wall : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
                 <h2 ref={classHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Class Schedule</h2>
                 {schedulerFailed ? (
                   <div className="mt-[var(--s3)] space-y-[var(--s3)]">
@@ -2111,12 +2156,12 @@ export default function SchedulerPage() {
                         {refreshing ? 'Updating the list…' : 'No upcoming classes.'}
                       </p>
                     ) : (
-                      <div className="mt-3 space-y-2">{upcomingClasses.map(renderClassRow)}</div>
+                      newLook ? <CalendarPages items={upcomingClasses} draw={renderClassRow} /> : <div className="mt-3 space-y-2">{upcomingClasses.map(renderClassRow)}</div>
                     )}
                     {pastOrCancelledClasses.length > 0 ? (
                       <>
                         <h3 ref={pastHeadingRef} tabIndex={-1} className="t-label mt-[var(--s5)]">Past and cancelled</h3>
-                        <div className="mt-3 space-y-2">{pastOrCancelledClasses.map(renderClassRow)}</div>
+                        {newLook ? <CalendarPages past items={pastOrCancelledClasses} draw={renderClassRow} /> : <div className="mt-3 space-y-2">{pastOrCancelledClasses.map(renderClassRow)}</div>}
                       </>
                     ) : null}
                   </>
@@ -2124,9 +2169,9 @@ export default function SchedulerPage() {
                 {!schedulerFailed ? olderClassesOffer('Showing classes', true, 'classes') : null}
               </section>
 
-              <section className="grid gap-4 lg:grid-cols-2">
+              <section className={newLook ? s.slips : 'grid gap-4 lg:grid-cols-2'}>
                 {roleCanManageClasses(role) ? (
-                  <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]">
+                  <article {...card()}>
                     <h3 ref={newClassHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-md)' }}>Schedule New Class</h3>
                     {/* One status line whose words change, so the read's end is announced too
                         (reviewer L on #2240); the button sits outside it. */}
@@ -2351,7 +2396,7 @@ export default function SchedulerPage() {
                   </article>
                 ) : null}
 
-                <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]">
+                <article {...card()}>
                   <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Request Individual Coaching</h3>
 
                   {/* A parent's child is the one picked at the top (AS9-4). */}
@@ -2422,8 +2467,8 @@ export default function SchedulerPage() {
                 </article>
               </section>
 
-              <section className="grid gap-4 lg:grid-cols-2">
-                <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]">
+              <section className={newLook ? s.slips : 'grid gap-4 lg:grid-cols-2'}>
+                <article {...card()}>
                   {/* ONE REGISTER WORD FOR COACHES (CF-09; Overwatch Q1 = A on #2043):
                       "Who is here", the class screen's word for the same register.
                       A family's heading and "I'm here" are unchanged here. */}
@@ -2642,7 +2687,7 @@ export default function SchedulerPage() {
                 {/* Hidden for an adult with nothing on record, but not on a limited list: their records
                     may be with the older classes (SCHEDWIN-1, App Overwatch on #2770). */}
                 {viewerIsAdult && !schedulerFailed && !scheduleReadFailed && !readFromWords && registrations.length === 0 && attendance.length === 0 ? null : (
-                <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+                <article {...card(false)}>
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
                   <h3 ref={recordsHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-md)' }}>
@@ -2745,7 +2790,7 @@ export default function SchedulerPage() {
                 )}
               </section>
 
-              <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+              <section {...card(false)}>
                 <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Coaching Requests</h3>
                 <div className="mt-3 space-y-2">
                   {schedulerFailed ? (
