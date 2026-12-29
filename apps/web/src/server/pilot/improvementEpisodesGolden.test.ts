@@ -411,6 +411,14 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
+    id: 'lighter-earlier-no-day-at-all', why: 'other work with no day of any kind cannot be shown to be later, so this one is a second option',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', recordedDay: null, sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
     id: 'lighter-later-not-delivered-no-day', why: 'the same with the other option recorded after the first session: this one is the first option, and only the trigger day goes',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
@@ -438,7 +446,7 @@ const CASES: GoldenCase[] = [
     id: 'lighter-earlier-start-day-only', why: 'earlier work placed only by its start day makes this a second option, so the last N up to the ask go too',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
-      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', startDay: D(2), sessionDays: [] })],
+      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', recordedDay: D(30), startDay: D(2), sessionDays: [] })],
     }),
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
