@@ -119,7 +119,8 @@ describe('U-03: the athlete paper cards', () => {
 
 describe('U-04: the class question on /coach/class', () => {
   const PAGE = read('app/coach/class/page.tsx');
-  const section = PAGE.match(/<section aria-label="Start a session" className="([^"]*)"/)?.[1] ?? '';
+  // The new look stands it on the house look's opaque paper (.mat-paper, checked in houseLookSheet.test.ts); this reads the old one.
+  const section = PAGE.match(/<section aria-label="Start a session" className=\{newLook \? `mat-paper \$\{own\.start\}` : '([^']*)'\}/)?.[1] ?? '';
 
   it('stands on an opaque backing, not on the brick photo, and reads there', () => {
     const ground = section.match(/(?:^|\s)bg-\[var\((--[a-z0-9-]+)\)\]/)?.[1];

@@ -103,10 +103,12 @@ describe('the copied generic drill text is stripped (DRILLTEXT)', () => {
     expect(manifest).toHaveLength(56);
   });
 
-  it('the one universal rule is the approved injury stop, exactly', () => {
+  it('the universal rules are the approved injury stop and the approved contact line, exactly', () => {
     const universal = load('seed_universal_stop_rules.csv');
     expect(universal.map((row) => [row.ordinal, row.condition_text, row.rule_kind, row.applies_to_contact_levels])).toEqual([
       ['1', 'Stop the drill for any injury.', 'safety', ''],
+      // Jason, 2026-12-26: approved wording, shown once for contact work instead of on every card.
+      ['2', 'Contact: a registered coach supervises. Anyone can call stop, and everyone stops at once. Any sign of a head injury ends training for the day.', 'safety', 'light_technical|conditioned|controlled_sparring|open_sparring'],
     ]);
   });
 });

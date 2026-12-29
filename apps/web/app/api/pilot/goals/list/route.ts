@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
     }
 
     await assertActorCanAccessAthlete(principal, athleteId);
-    // select * carries own_words and why_it_matters. Anyone not named as a
+    // The full row carries own_words and why_it_matters. Anyone not named as a
     // full reader (a guardian or the gym admin today) is sent the family
     // projection instead: SMART goals only (filtered in SQL, so the limit
     // counts them), from named fields.

@@ -15,6 +15,9 @@ import { BOARD_WORDS, buildClassBoard, type BoardClassInput } from '@/src/lib/co
 import { STEP_WORDS, buildStepsBoard, type BoardPlan } from '@/src/lib/coachBoardSteps';
 import CoachFloorFocus, { type CoachFloorFocusProps, type FocusAthlete, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -330,6 +333,7 @@ describe('the dials', () => {
 describe('the workspace hands the board the schedule\'s registrations and seats (GO point 1: "check the coach path")', () => {
   afterEach(() => jest.useRealTimers());
   it('a registered athlete with no mark is "Not here yet"; one not registered is "No mark yet"; Seats reads the class', async () => {
+    wearTheOldLook();
     jest.useFakeTimers({ now: Date.parse('2026-12-14T15:00:00Z') });
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);

@@ -13,6 +13,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { STEP_WORDS, buildStepsBoard, type BoardPlan, type BoardPlanBlock } from '@/src/lib/coachBoardSteps';
 import { NO_SET_TIME, YOU_SET_THE_TIME } from '@/src/lib/sessionScriptWords';
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 const block = (id: string, extra: Partial<BoardPlanBlock> = {}): BoardPlanBlock => ({
   block_id: id,
@@ -248,6 +251,7 @@ describe('the steps on the board in the coach workspace', () => {
   });
 
   it('does not guess when the live-run read failed', async () => {
+    wearTheOldLook();
     classes = [cls('a', '15:00', '16:00')];
     liveRunFails = true;
     await mount();
@@ -329,6 +333,7 @@ describe('the steps on the board in the coach workspace', () => {
   });
 
   it('a first failed session read says so, shows no steps, and Try again reads the session', async () => {
+    wearTheOldLook();
     classes = [cls('a', '15:00', '20:00')];
     liveRunFails = true;
     scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
@@ -343,6 +348,7 @@ describe('the steps on the board in the coach workspace', () => {
   });
 
   it('a later failed session read with a session known keeps it, its button and its steps, marked possibly old', async () => {
+    wearTheOldLook();
     classes = [cls('a', '15:00', '20:00')];
     liveRun = running('S-live');
     scriptReads['S-live'] = [planFor('S-live', [block('l1')])];
@@ -361,6 +367,7 @@ describe('the steps on the board in the coach workspace', () => {
   });
 
   it('a later failed session read with none known shows a failed read today, and keeps the next class\'s steps, marked possibly old', async () => {
+    wearTheOldLook();
     classes = [cls('a', '15:00', '20:00')];
     scriptReads['S-a'] = [planFor('S-a', [block('a1')])];
     await mount();
@@ -390,6 +397,7 @@ describe('the steps on the board in the coach workspace', () => {
   });
 
   it('a session read overtaken by the TV switch answer does not leave Try again stuck', async () => {
+    wearTheOldLook();
     classes = [cls('a', '15:00', '20:00')];
     liveRun = running('S-live');
     scriptReads['S-live'] = [planFor('S-live', [block('l1')])];

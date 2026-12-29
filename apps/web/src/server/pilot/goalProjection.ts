@@ -83,7 +83,7 @@ export function toFamilySmartGoals(goals: PilotGoal[]): FamilySmartGoal[] {
 
 /** One goal read by id (goals/get), which may be either kind: an own-words
  *  row gets the same named fields /goals/personal sends a family, a SMART row
- *  the same fields /goals/list sends. reached_at is on the select * row
+ *  the same fields /goals/list sends. reached_at is on the full row
  *  though PilotGoal does not declare it. */
 export function toFamilyGoal(goal: PilotGoal & { reached_at?: string | null }): FamilySmartGoal | FamilyPersonalGoal {
   if (isOwnWordsRow(goal)) {
