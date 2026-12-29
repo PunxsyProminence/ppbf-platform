@@ -67,7 +67,6 @@ async function open(look: 'old' | 'new', server: Server) {
 
 const clean = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 function told(box: HTMLElement) {
-  box.querySelector('main > style')?.remove(); // The new look's scroll padding: not words.
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const words: string[] = [];
   while (walker.nextNode()) { const text = clean(walker.currentNode.textContent); if (text) words.push(text); }
@@ -80,6 +79,9 @@ function told(box: HTMLElement) {
       one.tagName, one.getAttribute('aria-label') ?? (one as HTMLInputElement).labels?.[0]?.textContent ?? clean(one.textContent), one.getAttribute('href'), one.id, one.getAttribute('type'),
       (one as HTMLInputElement).disabled, (one as HTMLInputElement).value, (one as HTMLInputElement).checked, one.getAttribute('accept'), one.getAttribute('aria-busy'), one.getAttribute('aria-describedby'),
     ].join('|')),
+    // A photograph's state is a tag in words: its colour says no more than they do, and nothing is hidden.
+    tags: [...box.querySelectorAll('.badge')].map((one) => `${one.className} ${clean(one.textContent)}`),
+    hidden: [...box.querySelectorAll('[hidden], .hidden, .sr-only, .invisible')].map((one) => clean(one.textContent)),
     notices: [...box.querySelectorAll('[role="alert"], [role="status"]')].map((one) => `${one.getAttribute('role')}: ${clean(one.textContent)}`),
     asked: [...asked],
   };
@@ -110,6 +112,8 @@ it('says, offers and asks for what the old look does', async () => {
   expect(seen.words).toEqual(expect.arrayContaining(['PLACEHOLDER ILLUSTRATION', 'PHOTOGRAPH UP', 'Not set yet: the default, 1 hour, applies.']));
   expect(seen.headings.filter((one) => one.startsWith('H2 customize-'))).toHaveLength(7);
   expect(seen.pictures).toHaveLength(6);
+  expect(seen.words.join(' ')).toContain('not of people — you are the release decision, so look at the photograph before you hang it.');
+  expect(readFileSync(path.join(__dirname, 'GymSetupRoom.module.css'), 'utf8')).not.toMatch(/display: none|visibility: hidden|opacity: 0[;.]/);
   expect(seen.offers.filter((one) => one.includes('|checkbox|'))).toHaveLength(8);
 });
 
@@ -154,6 +158,8 @@ describe('a photograph', () => {
     const down = await bothWays({}, () => press('Take it down'));
     expect(down.notices.join()).toContain('Taken down. The placeholder illustration is back in the frame.');
     expect(down.words).not.toContain('PHOTOGRAPH UP');
+    const coming = await bothWays({ 'DELETE /api/pilot/admin/gym-photos': 'waiting' }, () => press('Take it down'));
+    expect(coming.offers.find((one) => one.startsWith('BUTTON|Take it down|'))).toMatch(/\|button\|true\|.*\|true\|$/); // disabled, and busy
     const stuck = await bothWays({ 'DELETE /api/pilot/admin/gym-photos': 'lost' }, () => press('Take it down'));
     expect(stuck.notices.join()).toContain('Could not take it down. Try again.');
     expect(stuck.words).toContain('PHOTOGRAPH UP');
@@ -163,6 +169,8 @@ describe('a photograph', () => {
 it('saves the profile on a second press, and the tablet time on one', async () => {
   const armed = await bothWays({}, () => press(/save/i));
   expect(armed.asked.some((one) => one.startsWith('POST /api/pilot/admin/organization-profile'))).toBe(false);
+  const saved = await bothWays({}, async () => { await press(/save/i); await press(/save/i); });
+  expect(saved.asked.filter((one) => one.startsWith('POST /api/pilot/admin/organization-profile'))).toHaveLength(1);
   const tablet = await bothWays({}, async () => {
     fireEvent.change(screen.getByLabelText('Sign out after'), { target: { value: '30' } });
     const save = document.getElementById('gym-tablet-idle')!.parentElement!.querySelector('button')!;

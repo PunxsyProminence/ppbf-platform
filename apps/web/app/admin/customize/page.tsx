@@ -229,8 +229,6 @@ export default function AdminCustomizePage() {
 
   return (
     <main className={newLook ? `room room--office min-h-screen py-[var(--s6)] ${s.room}` : 'room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]'}>
-      {/* What a tag jumps to, and what the keyboard reaches, stops clear of the app's bars. */}
-      {newLook ? <style>{'html { scroll-padding-block: 280px 110px; }'}</style> : null}
       <header className={newLook ? s.top : 'mat-leather max-w-[1000px] p-[var(--s5)]'}>
         {newLook ? null : <p className="t-eyebrow">Customize the gym</p>}
         <h1 className={newLook ? undefined : 't-command mt-[var(--s2)]'} style={size('var(--t-xl)')}>
