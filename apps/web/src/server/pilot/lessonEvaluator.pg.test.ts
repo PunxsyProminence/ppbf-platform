@@ -319,13 +319,16 @@ test('which visits: the days marked present, not the excused, from the first les
   const mine = await protocol(of);
   await execution(of, `visits-${of.athleteId}`, { protocol_id: mine, actual_start: at(32) });
   await execution(of, `visits-first-${of.athleteId}`, { protocol_id: mine, actual_start: at(20, '23:30:00') });
-  for (const [day, status] of [[19, 'present'], [20, 'present'], [25, 'absent'], [26, 'excused'], [50, 'present'], [51, 'present']] as const) {
+  for (const [day, status] of [[18, 'present'], [19, 'present'], [20, 'present'], [25, 'absent'], [26, 'excused'], [50, 'present'], [51, 'present']] as const) {
     await insert('attendance', { organization_id: ORG, attendance_id: randomUUID(), athlete_id: of.athleteId, attendance_date: dayOf(day), status });
   }
   expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(20), dayOf(50)]);
+  // One whose protocol names no behaviour sets the first day too.
+  await execution(of, `visits-unnamed-${of.athleteId}`, { protocol_id: await protocol(of, null), actual_start: at(19) });
+  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(19), dayOf(20), dayOf(50)]);
   // A start in the first century, which only a direct write could store, reads as that year and takes no visit away.
   await execution(of, `visits-old-${of.athleteId}`, { protocol_id: mine, actual_start: '0012-12-30T22:00:00Z' });
-  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(19), dayOf(20), dayOf(50)]);
+  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(18), dayOf(19), dayOf(20), dayOf(50)]);
 });
 
 describe('the one transaction', () => {

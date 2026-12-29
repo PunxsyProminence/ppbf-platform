@@ -191,6 +191,7 @@ const WRITER_MODULES = [
   'src/server/pilot/behaviourSampleWindows.ts',
   'src/server/pilot/knowledgeLadderSweep.ts',
   'src/server/pilot/knowledgeLadderWriter.ts',
+  'src/server/pilot/lessonEvaluator.ts',
   'src/server/pilot/patternStanding.ts',
 ];
 
@@ -484,6 +485,13 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
       .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/knowledgeLadderSweep.ts']);
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderSweep(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
+  });
+
+  it('the lesson evaluator takes one read of the reports from the behaviour writer, and nothing imports the evaluator', () => {
+    const text = source(path.join(PILOT_DIR, 'lessonEvaluator.ts'));
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
+    // Whoever adds its caller decides here, on purpose, who may see a lesson's answer.
+    expect(ALL_SOURCE.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
   });
 
   it.each(WRITER_ROUTES)('%s admits only coach, organization admin and the legacy admin name, on every handler', (route) => {
