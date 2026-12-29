@@ -188,9 +188,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
     expect(members).not.toContain('SK-RET-02');
   });
 
-  // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded three head_movement drills into
-  // SKILL-01 (two SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
-  it('covers eighteen drills in the shipped library', () => {
+  // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded nine head_movement drills into
+  // SKILL-01 (eight SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
+  it('covers twenty-four drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -202,7 +202,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(18);
+    expect(drills).toHaveLength(24);
   });
 });
 
@@ -216,30 +216,42 @@ describe('SKILL-01 expands to exactly the approved six', () => {
 describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', () => {
   const S5_SKILL_MARK = 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)';
 
-  it('the 40 head_movement drills it coded each carry a family code, labelled as an AI draft that names it', () => {
+  it('each drill it coded carries a family code, labelled as an AI draft that names the code and drills that already use it', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const at = (name: string) => header.indexOf(name);
-    const drafted = rows
-      .slice(1)
-      .filter((r) => r.length >= header.length && r[at('drill_id')] !== '')
-      .filter((r) => {
-        const label = (JSON.parse(r[at('field_labels')] || '{}') as Record<string, { draft?: unknown }>).skill_id;
-        return label?.draft === S5_SKILL_MARK;
-      });
+    const library = rows.slice(1).filter((r) => r.length >= header.length && r[at('drill_id')] !== '');
+    const labelOf = (r: string[]) =>
+      (JSON.parse(r[at('field_labels')] || '{}') as Record<string, { draft?: unknown; status?: unknown; sources?: unknown }>).skill_id;
+    const byId = new Map(library.map((r) => [r[at('drill_id')], r]));
+    const drafted = library.filter((r) => labelOf(r)?.draft === S5_SKILL_MARK);
 
-    expect(drafted).toHaveLength(40);
-    expect(new Set(drafted.map((r) => r[at('category')]))).toEqual(new Set(['head_movement']));
+    // The first PR of slice 5 coded 34 of the 40 head_movement drills and left six uncoded.
+    // A later category's PR adds its own rows here without changing this count.
+    expect(drafted.filter((r) => r[at('category')] === 'head_movement')).toHaveLength(34);
 
     const problems: string[] = [];
     for (const r of drafted) {
+      const id = r[at('drill_id')];
       const code = r[at('skill_id')];
-      const label = JSON.parse(r[at('field_labels')]).skill_id as { status: unknown; sources: unknown };
-      if (!MAPPED_CODES.includes(code)) problems.push(`${r[at('drill_id')]}: ${code || '(blank)'} is in no family`);
-      if (label.status !== 'INFERRED') problems.push(`${r[at('drill_id')]}: status ${JSON.stringify(label.status)}`);
+      const label = labelOf(r)!;
+      if (!MAPPED_CODES.includes(code)) problems.push(`${id}: ${code || '(blank)'} is in no family`);
+      if (label.status !== 'INFERRED') problems.push(`${id}: status ${JSON.stringify(label.status)}`);
+      const prefix = `${code} as the library drills already under it use it: `;
       const sources = Array.isArray(label.sources) ? (label.sources as unknown[]) : [];
-      if (!sources.some((source) => typeof source === 'string' && source.startsWith(`${code} as the library drills already under it use it: `))) {
-        problems.push(`${r[at('drill_id')]}: the label does not name ${code}`);
+      const named = sources.find((source): source is string => typeof source === 'string' && source.startsWith(prefix));
+      if (!named) {
+        problems.push(`${id}: the label does not name ${code}`);
+        continue;
+      }
+      // The drills the label cites must still carry the code, and must not be drafts of this slice themselves.
+      const cited = [...named.slice(prefix.length).matchAll(/drl_[0-9a-f]+/g)].map((m) => m[0]);
+      if (cited.length === 0) problems.push(`${id}: the label cites no drill`);
+      for (const citedId of cited) {
+        const citedRow = byId.get(citedId);
+        if (!citedRow) problems.push(`${id}: cites ${citedId}, which is not in the library`);
+        else if (citedRow[at('skill_id')] !== code) problems.push(`${id}: cites ${citedId}, which carries ${citedRow[at('skill_id')] || '(blank)'}`);
+        else if (labelOf(citedRow)?.draft === S5_SKILL_MARK) problems.push(`${id}: cites ${citedId}, another slice-5 draft`);
       }
     }
     expect(problems).toEqual([]);
