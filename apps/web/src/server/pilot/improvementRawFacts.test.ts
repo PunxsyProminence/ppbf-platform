@@ -294,6 +294,8 @@ describe('costs: load, only over fully rated or marked-rest weeks', () => {
     expect(costsOf('2026-05-26', [{ ...cover(0, 0, 0, 7), attended: null as unknown as number }], [])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
     expect(costsOf('2026-05-26', [cover(0, 2, 3)], [load(0, 3, 900)])).toMatchObject({ known: false, reason: 'WEEK_NOT_FULLY_RATED' });
     expect(costsOf('2026-05-20', [cover(0, 2, 2), cover(1, 0, 0, 7)], [load(0, 2, 600), load(1, 1, 300)])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+    expect(costsOf('2026-05-20', [cover(0, 2, 2), cover(1, 0, 1, 7)], [load(0, 2, 600), load(1, 1, 300)])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+    expect(costsOf('2026-05-26', [cover(0, 0, 0), cover(0, 2, 2)], [load(0, 2, 600)])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
   });
 
   test('another athlete\'s rows are not this athlete\'s', () => {
@@ -410,12 +412,41 @@ describe('setting standing: 3.1\'s window, the 2nd to the 6th gym day after the 
     }
   });
 
-  test('a report with no readable gym day, or a session in the window on two gym days, is not known', () => {
+  test('a rep two coaches agree on in another setting is one sighting, with its day', () => {
+    expect(standing([
+      report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring', opportunityKey: 'rep' }),
+      report('s2', '2026-05-13T16:00:05.000Z', { taskContextKey: 'context:open_sparring', opportunityKey: 'rep', observerAccountId: 'coach-b' }),
+    ])).toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-13', setting: 'context:open_sparring' }] });
+  });
+
+  test('the window is by gym day: 23:30 at the gym on the 1st day is outside it, 23:30 on the 6th inside', () => {
+    const late = (at: string) => report('s2', at, { taskContextKey: 'context:open_sparring' });
+    expect(standing([late('2026-05-12T03:30:00.000Z')])).toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN'] });
+    expect(standing([late('2026-05-17T03:30:00.000Z')])).toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-16', setting: 'context:open_sparring' }] });
+  });
+
+  test('a report with no gym day keeps the work from practice_only only when it could fall in the window', () => {
+    const trainedOnly = inTrained('s1', '2026-05-12');
     const sighting = report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring' });
-    expect(standing([sighting, report('s3', '2026-04-01T16:00:00')])).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
-    expect(standing([sighting, report('s2', on('2026-05-11'), { taskContextKey: 'context:open_sparring' })]))
-      .toEqual({ standing: 'not_known', reasons: ['SESSION_ON_TWO_DAYS'] });
-    expect(standing([sighting, report('s8', on('2026-04-01')), report('s8', on('2026-04-02'))])).toMatchObject({ standing: 'shown_elsewhere' });
+    expect(standing([trainedOnly, report('s3', '2026-05-14T16:00:00')])).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
+    // Times are read in whatever zone the process has, so these stay well inside or outside the bound.
+    expect(standing([trainedOnly, report('s3', '2026-05-17T06:00:00')])).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
+    expect(standing([trainedOnly, report('s3', '2026-05-07T12:00:00')])).toEqual({ standing: 'practice_only' });
+    expect(standing([trainedOnly, report('s3', '2025-05-13T16:00:00')])).toEqual({ standing: 'practice_only' });
+    expect(standing([sighting, report('s3', '2026-05-14T16:00:00')])).toMatchObject({ standing: 'shown_elsewhere' });
+  });
+
+  test('a session in the window not on one gym day gives no sighting and keeps the work from practice_only', () => {
+    const split = [
+      report('s2', on('2026-05-12'), { taskContextKey: 'context:open_sparring' }),
+      report('s2', on('2026-05-11'), { taskContextKey: 'context:open_sparring' }),
+    ];
+    expect(standing([inTrained('s1', '2026-05-12'), ...split])).toEqual({ standing: 'not_known', reasons: ['SESSION_ON_TWO_DAYS'] });
+    expect(standing([inTrained('s1', '2026-05-12'), report('s1', '2026-05-12T16:00:00')]))
+      .toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN', 'SESSION_ON_TWO_DAYS', 'UNREADABLE_DAY'] });
+    expect(standing([...split, report('s3', on('2026-05-14'), { taskContextKey: 'context:technical_sparring' })]))
+      .toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-14', setting: 'context:technical_sparring' }] });
+    expect(standing([inTrained('s1', '2026-05-12'), report('s8', on('2026-04-01')), report('s8', on('2026-04-02'))])).toEqual({ standing: 'practice_only' });
   });
 });
 

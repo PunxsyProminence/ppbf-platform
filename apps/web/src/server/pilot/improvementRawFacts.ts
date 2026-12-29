@@ -211,7 +211,7 @@ export const COST_REASONS = [
   'WEEK_NOT_FULLY_RATED',
   /** A week of the span with nothing attended that is not a marked rest week. */
   'WEEK_NOT_LOGGED',
-  /** The load rows do not match the coverage rows' rated sessions, hold an unreadable number, or are dated outside their week. */
+  /** The rows do not match the coverage's rated sessions, hold an unreadable number, are dated outside their week, or give a week not one coverage row or more rated than attended. */
   'LOAD_ROWS_DISAGREE',
   'LOAD_ZERO',
 ] as const;
@@ -301,7 +301,7 @@ function loadCost(
     const counted = rows.reduce((sum, row) => sum + count(row.session_count), 0);
     const load = rows.reduce((sum, row) => sum + count(row.week_load), 0);
     const covered = read.coverage.filter((row) => row.athlete_id === athleteId && Number(row.week_index) === index);
-    if (counted !== week.rated || !Number.isFinite(load)
+    if (counted !== week.rated || !Number.isFinite(load) || covered.length !== 1 || week.rated > week.attended
       || rows.some((row) => outside(row.newest_day, week))
       || covered.some((row) => outside(row.newest_day, week) || [row.attended, row.rated, row.marked_days].some((value) => Number.isNaN(count(value))))) {
       return none('LOAD_ROWS_DISAGREE', weeks, fromDay, span.lastDay);
@@ -353,9 +353,9 @@ export const SETTING_REASONS = [
   /** The work's trained setting is not one of the nine setting keys. */
   'TRAINED_SETTING_NOT_KNOWN',
   'UNREADABLE_LAST_SESSION_DAY',
-  /** A report whose gym day cannot be read, so it cannot be placed in or out of the window. */
+  /** A report near the window whose gym day cannot be read, so it cannot be placed in or out of it. */
   'UNREADABLE_DAY',
-  /** A session with a report in the window has reports on two gym days. */
+  /** A session with a report in the window has reports on two gym days, or one with no gym day. */
   'SESSION_ON_TWO_DAYS',
   /** A report in the window has no known setting: filed under a drill or a block, or not filed. */
   'SETTING_NOT_KNOWN',
@@ -381,8 +381,13 @@ const knownSetting = (key: unknown): key is string => typeof key === 'string' &&
  * readings are. A chance is one attempt (collapseToEpisodes): a sighting or a
  * wanted side in the trained setting must be an attempt the coaches agree on,
  * and a disputed one in another setting keeps the work from `practice_only`.
- * `practice_only` also waits until the window's last gym day has ended.
- * Every doubt gives `not_known`.
+ * `practice_only` also waits until the window's last gym day has ended, and
+ * is kept back by a session in the window that is not on one gym day, which
+ * gives no sighting either, or by a report near the window with no gym day.
+ * Every doubt gives `not_known`. An `asOf` that is not an instant throws, as
+ * admitObservations does: it is the caller's clock, not a record. Every
+ * stored report is a coach's (behaviourObservations.ts writes only
+ * `human_observed`), so none is weighed by who made it here.
  */
 export function settingStanding(input: {
   readonly organizationId: string;
@@ -412,16 +417,21 @@ export function settingStanding(input: {
 
   const scope = { organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey: input.behaviourKey };
   const { admitted } = admitObservations(scope, input.reports, input.asOf);
-  const days = new Map(admitted.map((report) => [report, gymDayOf(report.observedAt)]));
-  if ([...days.values()].includes(null)) return notKnownFor(['UNREADABLE_DAY']);
-  const dayOf = (report: BehaviourObservation) => days.get(report) as string;
-  const inWindow = admitted.filter((report) => dayOf(report) >= first && dayOf(report) <= last);
-  for (const sessionId of new Set(inWindow.map((report) => report.sessionId))) {
-    const sessionDays = new Set(admitted.filter((report) => report.sessionId === sessionId).map(dayOf));
-    if (sessionDays.size !== 1) return notKnownFor(['SESSION_ON_TWO_DAYS']);
-  }
+  // By id: an attempt two coaches agree on comes back as a copy of its first report (patterns/episodes.ts).
+  const days = new Map(admitted.map((report) => [report.observationId, gymDayOf(report.observedAt)]));
+  const dayOf = (report: BehaviourObservation) => days.get(report.observationId) ?? null;
+  const inWindow = admitted.filter((report) => {
+    const day = dayOf(report);
+    return day !== null && day >= first && day <= last;
+  });
+  // A report with no gym day is in doubt only if its instant, read in any zone, could fall in the window.
+  const near = (at: number) => at >= Date.parse(`${first}T00:00:00Z`) - 2 * DAY_MS && at < Date.parse(`${last}T00:00:00Z`) + 3 * DAY_MS;
+  const unplaced = admitted.some((report) => dayOf(report) === null && near(Date.parse(report.observedAt)));
+  const split = new Set([...new Set(inWindow.map((report) => report.sessionId))].filter((sessionId) => (
+    new Set(admitted.filter((report) => report.sessionId === sessionId).map(dayOf)).size !== 1)));
+  const placed = inWindow.filter((report) => !split.has(report.sessionId));
 
-  const { episodes } = collapseToEpisodes(inWindow);
+  const { episodes } = collapseToEpisodes(placed);
   const elsewhere = (report: BehaviourObservation) => report.polarity === wanted
     && knownSetting(report.taskContextKey) && report.taskContextKey !== trained;
   const sightings = [...new Set(episodes.filter(elsewhere).map((episode) => JSON.stringify([dayOf(episode), episode.taskContextKey])))].sort();
@@ -436,8 +446,10 @@ export function settingStanding(input: {
   }
 
   const reasons: SettingReason[] = [];
+  if (unplaced) reasons.push('UNREADABLE_DAY');
+  if (split.size > 0) reasons.push('SESSION_ON_TWO_DAYS');
   if (inWindow.some((report) => !knownSetting(report.taskContextKey))) reasons.push('SETTING_NOT_KNOWN');
-  if (inWindow.some(elsewhere)) reasons.push('DISPUTED_ELSEWHERE');
+  if (placed.some(elsewhere)) reasons.push('DISPUTED_ELSEWHERE');
   if (!episodes.some((episode) => episode.polarity === wanted && episode.taskContextKey === trained)) reasons.push('NOT_SHOWN');
   if (!((gymDayIso(input.asOf) ?? '') > last)) reasons.push('WINDOW_OPEN');
   return reasons.length > 0 ? notKnownFor(reasons) : Object.freeze({ standing: 'practice_only' as const });

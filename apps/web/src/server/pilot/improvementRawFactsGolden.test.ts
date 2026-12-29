@@ -64,6 +64,8 @@ const input = (reports: BehaviourObservation[], extra: Partial<Input> = {}): Inp
 const CASES: readonly GoldenCase[] = [
   { id: 'shown-elsewhere', covers: 'shown_elsewhere: a wanted side in another known setting on the 3rd day',
     input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a2'])) },
+  { id: 'shown-elsewhere-agreed', covers: 'shown_elsewhere: two coaches agree on one rep in another setting, listed once with its day',
+    input: input(rows(['o1', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'ag'], ['o2', 's2', '2026-05-13T16:00:05.000Z', ELSEWHERE, true, 'ag', 'coach-b'])) },
   { id: 'shown-elsewhere-decrease', covers: 'shown_elsewhere for decrease: a chance without the behaviour, on the 6th day',
     input: input(rows(['o1', 's2', '2026-05-16T16:00:00.000Z', ELSEWHERE, false, 'a1']), { direction: 'decrease' }) },
   { id: 'practice-only', covers: 'practice_only: shown in the trained setting, not shown elsewhere, every setting known',
@@ -84,10 +86,12 @@ const CASES: readonly GoldenCase[] = [
     input: input(rows(['o1', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a1']), { trainedSettingKey: 'drill:d1' }) },
   { id: 'not-known-last-session', covers: 'not_known: no last delivered session day',
     input: input(rows(['o1', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a1']), { lastSessionDay: null }) },
-  { id: 'not-known-unreadable-day', covers: 'not_known: a report time with no zone',
-    input: input(rows(['o1', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a1'], ['o2', 's3', '2026-04-01T16:00:00', TRAINED, true, 'a2'])) },
-  { id: 'not-known-two-days', covers: 'not_known: a session in the window with a report on the 1st day',
-    input: input(rows(['o1', 's2', '2026-05-12T16:00:00.000Z', ELSEWHERE, true, 'a1'], ['o2', 's2', '2026-05-11T16:00:00.000Z', ELSEWHERE, true, 'a2'])) },
+  { id: 'not-known-unreadable-day', covers: 'not_known: a report time with no zone that could fall in the window',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's3', '2026-05-14T16:00:00', TRAINED, false, 'a2'])) },
+  { id: 'practice-only-far-unreadable', covers: 'practice_only: a report time with no zone a year before the window is not in doubt',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's3', '2025-05-13T16:00:00', ELSEWHERE, true, 'a2'])) },
+  { id: 'not-known-two-days', covers: 'not_known: a session in the window with a report on the 1st day gives no sighting',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-12T16:00:00.000Z', ELSEWHERE, true, 'a2'], ['o3', 's2', '2026-05-11T16:00:00.000Z', ELSEWHERE, true, 'a3'])) },
 ];
 
 const OUTCOMES = CASES.map((c) => ({ ...c, expected: settingStanding(c.input) }));
