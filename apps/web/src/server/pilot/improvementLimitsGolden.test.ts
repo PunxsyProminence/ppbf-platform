@@ -116,6 +116,7 @@ const CASES: readonly GoldenCase[] = [
   limits('adult-cut-not-number', 'an adult whose weight-cut number cannot be read: no option is a weight cut', adult(null, { weight_cut_max_percent_body_weight: { ...CUT, value_number: null } })),
   limits('adult-supervision-blank', 'an adult whose supervision words are blank', adult(null, { supervision: { ...SUPERVISION, value_text: '' } })),
   limits('adult-unknown-levels', 'levels not known, with nothing set', adult(), UNKNOWN),
+  limits('free-text-readable', 'a free-text step whose stored level reads none is still not trusted', adult(cap('open_sparring', null)), [workout('fake-workout-ft', [item(), item({ freeText: true })])]),
 
   // ── contact stage ──
   ...CONTACT_STAGES.map((stage) => limits(`stage-cap-${stage}`, 'each rung as the highest allowed stage', adult(cap(stage, null)))),
@@ -182,6 +183,7 @@ const CASES: readonly GoldenCase[] = [
   level('workout-stored-above', 'a stored level above its drill', workout('fake-workout-a', [item({ storedLevel: 'open_sparring' })])),
   level('workout-no-scale', 'a step with no demand level: its drill\'s highest', workout('fake-workout-a', [item({ scaleLevel: null, demandLevels: { A: 'none', B: 'controlled_sparring' } })])),
   level('workout-free-text', 'a free-text step is not trusted', workout('fake-workout-a', [item(), item({ freeText: true, storedLevel: 'none', drillLevel: null, demandLevels: {} })])),
+  level('workout-free-text-readable', 'a free-text step is not trusted even when every level on it reads', workout('fake-workout-a', [item(), item({ freeText: true })])),
   level('workout-empty', 'a workout with no steps', workout('fake-workout-a', [])),
   level('workout-step-no-row', 'a step whose demand level has no row', workout('fake-workout-a', [item({ scaleLevel: 'B', demandLevels: { A: 'none' } })])),
   level('workout-stored-null', 'a stored level that could not be read', workout('fake-workout-a', [item({ storedLevel: null })])),

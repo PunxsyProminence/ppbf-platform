@@ -123,7 +123,7 @@ describe('the level an option is compared at', () => {
   it('a drill at the higher of its own and its demand level\'s; a free-text step is not trusted', () => {
     expect(optionContactLevel({ key: 'x', kind: 'drill', drillLevel: 'none', scaleLevel: 'B', demandLevels: { A: 'none', B: 'conditioned' } })).toBe('conditioned');
     expect(optionContactLevel({ key: 'x', kind: 'workout', items: [
-      { storedLevel: 'none', freeText: true, drillLevel: null, scaleLevel: null, demandLevels: {} }] })).toBe('not_known');
+      { storedLevel: 'none', freeText: true, drillLevel: 'none', scaleLevel: 'A', demandLevels: { A: 'none' } }] })).toBe('not_known');
   });
 });
 
