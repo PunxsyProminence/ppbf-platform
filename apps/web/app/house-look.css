@@ -39,6 +39,8 @@
   --marker: 'Caveat', 'Segoe Print', cursive;
   --t-xs: 14.5px; --t-sm: 16.5px;
   background: #1a130d;
+  /* A box reached with Tab stops clear of the screen's foot, and on a phone clear of the bar fixed there. */
+  scroll-padding-bottom: clamp(24px, (768px - 100vw) * 1000, 88px);
 
   /* ---------------------------------------------------------------- walls */
   body { background: #1a130d; color: #fff4d9; }
