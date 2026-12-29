@@ -62,7 +62,7 @@ describe('the phases', () => {
 
   it('a later hand-picked option counts its last N from the day it was recorded, not from a later ask', () => {
     const days = [...range(11, 15), ...range(23, 27), ...range(34, 43), ...range(46, 50)];
-    const second = work({ id: 'e2', option: B, recordedDay: D(40), acceptance: null, sessionDays: [D(44)] });
+    const second = work({ id: 'e2', option: B, recordedDay: D(40), acceptance: null, startDay: D(44), sessionDays: [D(44)] });
     const { episodes } = buildEpisodes(input(days, [], [work(), second], [D(9), D(41)]), { rule2: { version: 'lighter', lastN: 2 }, afterWithinDays: null });
     // Days 39 and 40 are left out; 41, before the ask that came after recording, counts.
     expect(daysOf(episodes[1].before, days)).toEqual([37, 38, 41, 42, 43]);
@@ -79,7 +79,7 @@ describe('the phases', () => {
 describe('the order executions come in changes nothing', () => {
   const days = [...range(11, 15), ...range(17, 22), ...range(24, 28)];
   const first = work({ sessionDays: [D(16)] });
-  const second = work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, sessionDays: [D(23)] });
+  const second = work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, startDay: D(23), sessionDays: [D(23)] });
   const other = work({ id: 'e3', option: null, acceptance: null, adherence: 'unknown', startDay: D(12), sessionDays: [] });
   const byId = (executions: EpisodeExecution[]) => Object.fromEntries(
     buildEpisodes(input(days, [], executions, [D(9), D(17)]), STRICT).episodes.map((e) => [e.executionId, e]),
@@ -134,7 +134,7 @@ describe('the order of readings within one day', () => {
 describe('the number rule 4 removes', () => {
   it('counts episodes whose two phases were complete, where rule 4 was read, and not one too short to read', () => {
     const complete = work({ confounded: true });
-    const tooShort = work({ id: 'e2', option: B, confounded: true, sessionDays: [D(40)] });
+    const tooShort = work({ id: 'e2', option: B, confounded: true, startDay: D(40), sessionDays: [D(40)] });
     const built = buildEpisodes(input([...range(11, 15), ...range(23, 27)], [], [complete, tooShort]), STRICT);
     expect(built.episodes.map((e) => e.reasons)).toEqual([['CONFOUNDED'], ['TOO_FEW_AFTER', 'CONFOUNDED']]);
     expect(built.removedByRule4).toBe(1);
