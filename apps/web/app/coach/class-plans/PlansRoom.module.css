@@ -6,6 +6,8 @@
 .top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
 .top > p { flex: 1 1 100%; max-width: 76ch; }
 .links { display: flex; flex-wrap: wrap; gap: 12px; }
+/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot. */
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
 .room h2 { font-size: 34px; overflow-wrap: anywhere; }
 
 /* A failed read, said on the bare wall. */

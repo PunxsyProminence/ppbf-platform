@@ -9,6 +9,7 @@ import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import PlanProgress from './PlanProgress';
 import StartOnPlan from './StartOnPlan';
+import { clearOfTheBars } from './clearOfTheBars';
 import s from './PlansRoom.module.css';
 import {
   readinessLine,
@@ -162,10 +163,7 @@ function ClassPlans() {
         : 'room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]'}
       data-surface="kiosk"
     >
-      {/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot: said of the page, because a
-          browser scrolls to the inside of a box of several lines or a date by itself. */}
-      {newLook ? <style>{'html { scroll-padding-block: 280px 110px; }'}</style> : null}
-      <div className={newLook ? s.room : 'mx-auto max-w-5xl'}>
+      <div className={newLook ? s.room : 'mx-auto max-w-5xl'} onKeyUp={newLook ? clearOfTheBars : undefined}>
       <header className={newLook ? s.top : 'border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
         {newLook ? null : <p className="t-eyebrow">Coach Workspace</p>}
         <h1 className={newLook ? undefined : 't-command mt-[var(--s3)] text-[length:var(--t-2xl)]'}>Class plans</h1>
