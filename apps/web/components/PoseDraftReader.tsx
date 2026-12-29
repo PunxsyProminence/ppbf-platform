@@ -35,6 +35,8 @@ interface Panel {
   clip: string | null; clipError: string; clipLoaded: boolean; clipRetry: boolean;
   /** The server has said this clip may not be used: a link that lands after is dropped, and only Open asks again. */
   barred: boolean;
+  /** Whether the clip was asked for while the draft was blocked (mayTap, not canTapNow); null before it is asked for. */
+  asked: boolean | null;
   /** The chance shown, by index; chances.length is the end. */
   at: number;
 }
@@ -51,10 +53,14 @@ const SAME_AS: Record<string, string> = { shown: 'occurrence', not_shown: 'count
 
 // No clip: a stopped draft, or one the server refused, keeps no playback (R3149-C03). Barred: the draft stopped or its clip
 // was lost, or access or a consent was refused (http.ts jsonError sends the code; consent codes name CONSENT). Open asks
-// the server again.
+// the server again. So does the server's word that the draft is gone or de-identified, which has no code (R3149-C03a).
 const NO_CLIP = { clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: true };
-const clipBarred = (status: number, code: unknown) => status === 401 || status === 403 || status === 404
-  || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || (typeof code === 'string' && code.includes('CONSENT'));
+const GONE = 'That draft is not in this gym.';
+const clipBarred = (status: number, { code, error }: { code?: unknown; error?: unknown }) => status === 401 || status === 403
+  || status === 404 || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || error === GONE
+  || (typeof code === 'string' && code.includes('CONSENT'));
+// Blocked: a coach who may tap it, but its clip or a consent fails a check that can be put right; a maker never is.
+const blockedNow = (view?: { mayTap: boolean; canTapNow: boolean } | null) => Boolean(view?.mayTap && !view.canTapNow);
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
 const patch = (draftId: string, body: unknown) => call(`${DRAFTS}/${encodeURIComponent(draftId)}`, {
   method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -95,6 +101,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   const video = useRef<HTMLVideoElement>(null);
   const namesAsked = useRef(false);
   const reads = useRef(0);
+  const clipAsks = useRef(0);
 
   const readNames = async () => {
     setNames(null);
@@ -127,20 +134,23 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     if (mine === opening.current) setPanel((p) => (p ? change(p) : p));
   };
 
-  const loadClip = async (videoSessionId: string, mine: number) => {
-    update(mine, (p) => ({ ...p, clip: null, clipError: '', clipLoaded: false, clipRetry: false }));
+  // Only the newest ask is drawn, so a link asked for before a block cannot land over the fresh ask (R3149-C03b).
+  const loadClip = async (videoSessionId: string, mine: number, blocked: boolean) => {
+    const ask = ++clipAsks.current;
+    const drawn = (p: Panel) => p.barred || ask !== clipAsks.current;
+    update(mine, (p) => ({ ...p, clip: null, clipError: '', clipLoaded: false, clipRetry: false, asked: blocked }));
     try {
       const res = await call(`/api/pilot/video/${encodeURIComponent(videoSessionId)}`);
       if (!res.ok) {
         const words = await clipRefusal(res);
-        update(mine, (p) => (p.barred ? p : { ...p, clipError: words, clipRetry: res.status !== 409 }));
+        update(mine, (p) => (drawn(p) ? p : { ...p, clipError: words, clipRetry: res.status !== 409 }));
         return;
       }
       const data = (await res.json()) as { stream_url?: unknown };
       if (typeof data.stream_url !== 'string') throw new Error('no link');
-      update(mine, (p) => (p.barred ? p : { ...p, clip: data.stream_url as string }));
+      update(mine, (p) => (drawn(p) ? p : { ...p, clip: data.stream_url as string }));
     } catch {
-      update(mine, (p) => (p.barred ? p : { ...p, clipError: 'Could not load video', clipRetry: true }));
+      update(mine, (p) => (drawn(p) ? p : { ...p, clipError: 'Could not load video', clipRetry: true }));
     }
   };
 
@@ -175,10 +185,10 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     stopAt.current = null;
     setMessage('');
     setClosing(null);
-    setPanel({ draftId, draft: null, clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: false, at: 0 });
+    setPanel({ draftId, draft: null, clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: false, asked: null, at: 0 });
     onChanged();
     const draft = await readDraft(draftId, mine);
-    if (draft?.videoSessionId && draft.state !== 'stopped') await loadClip(draft.videoSessionId, mine);
+    if (draft?.videoSessionId && draft.state !== 'stopped') await loadClip(draft.videoSessionId, mine, blockedNow(draft));
   };
 
   const tap = async (polarity: 'occurrence' | 'counterexample') => {
@@ -202,7 +212,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         return;
       }
       if (!REFUSAL_STATUSES.has(res.status)) throw new Error('unknown');
-      if (clipBarred(res.status, body.code)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
+      if (clipBarred(res.status, body)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
       setMessage(wordsOf(body, res.status));
       onChanged();
       await readDraft(draftId, mine, at);
@@ -233,7 +243,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           setClosing({ draftId, ask: 'one_reader', words: wordsOf(body, res.status) });
           return;
         }
-        if (res.ok ? body.stopped === true : clipBarred(res.status, body.code)) update(mine, (p) => (p.draftId === draftId ? { ...p, ...NO_CLIP } : p));
+        if (res.ok ? body.stopped === true : clipBarred(res.status, body)) update(mine, (p) => (p.draftId === draftId ? { ...p, ...NO_CLIP } : p));
         setClosing(null);
         setMessage(res.ok ? '' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was closed.');
       } catch {
@@ -259,7 +269,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       try {
         const res = await patch(draftId, { action: 'withdraw' });
         const body = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
-        if (!res.ok && clipBarred(res.status, body.code)) update(mine, (p) => (p.draftId === draftId ? { ...p, ...NO_CLIP } : p));
+        if (!res.ok && clipBarred(res.status, body)) update(mine, (p) => (p.draftId === draftId ? { ...p, ...NO_CLIP } : p));
         setMessage(res.ok ? 'The draft was withdrawn.' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was withdrawn.');
       } catch {
         setMessage('It is not known whether the draft was withdrawn.');
@@ -300,6 +310,15 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   useEffect(() => {
     if (stoppedInList) void readDraft(stoppedInList, opening.current);
   }, [stoppedInList]);
+  // A draft that moves to blocked drops a clip asked for while it was not, and asks the server afresh (R3149-C03b).
+  const blocked = Boolean(panel && (blockedNow(panelRow) || blockedNow(panel.draft)));
+  if (panel?.asked && !blocked) setPanel({ ...panel, asked: false });
+  const staleClip = blocked && panel?.asked === false && !panel.barred ? panel.draft?.videoSessionId ?? null : null;
+  useEffect(() => {
+    if (staleClip) void loadClip(staleClip, opening.current, true);
+    // Asked once as the block is first seen; loadClip is new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleClip]);
   const closingRow = closing && list.kind === 'list' ? list.drafts.find((row) => row.draftId === closing.draftId) : undefined;
   const draft = panel?.draft ?? null;
   const name = draft ? nameOf(draft.behaviourKey) : null;
@@ -377,7 +396,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
             </video>
           ) : null}
           {panel.clipError && panel.clipRetry && draft?.videoSessionId
-            ? <Retry words={panel.clipError} label="Load the clip again" onClick={() => void loadClip(draft.videoSessionId as string, opening.current)} />
+            ? <Retry words={panel.clipError} label="Load the clip again" onClick={() => void loadClip(draft.videoSessionId as string, opening.current, blocked)} />
             : panel.clipError ? <p className={TEXT}>{panel.clipError}</p> : null}
           {draft?.state === 'open' && chance ? (
             <div className="mt-[var(--s3)]">

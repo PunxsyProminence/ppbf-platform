@@ -2675,6 +2675,45 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       }
     });
 
+    test('R3149-C02-T01 two videos let go one after the other: the older proposals answer lands late and the newest fails, so both stay off', async () => {
+      const withdrawn = new Set<string>();
+      const older = later();
+      let notes = 0;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        // The first read after a release is held; every read after it fails.
+        proposalsGet: () => { notes += 1; return notes === 1 ? reply({ proposals: NOTES }) : notes === 2 ? older.promise : reply({ error: 'Internal server error' }, 500); },
+        poseDrafts: (url, init) => {
+          const id = url.split('/').pop() ?? '';
+          if (init?.method === 'PATCH') { withdrawn.add(id); return reply({ ok: true }); }
+          if (id === 'd1') return readOf('vid-x')();
+          if (id === 'd2') return readOf('vid-y')();
+          return list(...['d1', 'd2'].filter((each) => !withdrawn.has(each)).map((each) => row(each)));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note z');
+      expect(drawn('x')).toBe(false);
+      expect(drawn('y')).toBe(false);
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Withdraw this draft' }))[0]!);
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await waitFor(() => expect(notes).toBeGreaterThanOrEqual(2));
+      await drain();
+      expect(withdrawn.has('d1')).toBe(true);
+      const before = notes;
+      fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await waitFor(() => expect(notes).toBeGreaterThan(before));
+      await drain();
+      expect(withdrawn.has('d2')).toBe(true);
+      expect(drawn('y')).toBe(false);
+      await act(async () => { older.answer(reply({ proposals: NOTES })); });
+      await drain();
+      expect(drawn('x')).toBe(false);
+      expect(drawn('y')).toBe(false);
+      expect(drawn('z')).toBe(true);
+    });
+
     test.each(['slow', 'failed'] as const)('R3149-C02 a draft whose video was never learned, once let go, draws no note at all while the fresh read is %s', async (mode) => {
       let lists = 0;
       let notes = 0;

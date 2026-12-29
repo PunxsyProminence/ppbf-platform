@@ -821,6 +821,112 @@ describe('the reviews\' cases', () => {
     expect(urls().filter((url) => url.includes('/api/pilot/video/'))).toHaveLength(1);
   });
 
+  // Fix round 2 (OVERWATCH 8168457682). The server says this once a draft is gone or de-identified, with no code.
+  const GONE = 'That draft is not in this gym.';
+  const clipCalls = () => urls().filter((url) => url.includes('/api/pilot/video/')).length;
+  const readerProps = { athleteName: (id: string) => roster[id] ?? null, onChanged: jest.fn(), clipRefusal: jest.fn(async () => 'This video is being checked.'), mayWithdraw: true };
+
+  test.each([
+    ['a tap', 'tap', 400],
+    ['a tap, under another status', 'tap', 409],
+    ['a Close', 'close', 400],
+    ['a Withdraw', 'withdraw', 400],
+  ])('R3149-C03a %s answered "That draft is not in this gym." (%s, %i) takes the clip at once, before the re-read lands', async (_name, kind, status) => {
+    patchAnswer = () => reply({ ok: false, error: GONE }, status);
+    render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...readerProps} />);
+    await openAndLoad();
+    const reread = later();
+    draftRead.d1 = () => reread.promise;
+    if (kind === 'tap') fireEvent.click(button('Shown'));
+    else {
+      fireEvent.click(button(kind === 'close' ? 'Close this draft' : 'Withdraw this draft'));
+      fireEvent.click(button(kind === 'close' ? 'Close it' : 'Withdraw it'));
+    }
+    await screen.findByText(GONE);
+    expect(document.querySelector('video')).toBeNull();
+    noButton(/Shown/);
+    await waitFor(() => expect(draftReads('d1')).toBe(2));
+    await act(async () => { reread.answer(reply({ ok: false, error: GONE }, 400)); });
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
+    expect(clipCalls()).toBe(1);
+  });
+
+  test.each([
+    ['allows it', () => reply({ stream_url: 'https://blob.example/again.mp4', title: 'Clip' }), true],
+    ['refuses it', () => reply({ error: 'Refused.' }, 403), false],
+  ])('R3149-C03b a list that moves the open draft to canTapNow false drops the clip at once and asks afresh; the server %s', async (_name, again, drawnAgain) => {
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...readerProps} />);
+    await openAndLoad();
+    const fresh = later();
+    videoAnswer = () => fresh.promise;
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', { canTapNow: false })] }} {...readerProps} />);
+    expect(document.querySelector('video')).toBeNull();
+    await waitFor(() => expect(clipCalls()).toBe(2));
+    await act(async () => { fresh.answer(again()); });
+    await settle();
+    expect(document.querySelector('video')?.getAttribute('src') ?? null).toBe(drawnAgain ? 'https://blob.example/again.mp4' : null);
+    // The same block, listed again, asks nothing more; a block that clears and comes back asks once more.
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', { canTapNow: false })] }} {...readerProps} />);
+    await settle();
+    expect(clipCalls()).toBe(2);
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...readerProps} />);
+    await settle();
+    expect(clipCalls()).toBe(2);
+    videoAnswer = () => reply({ error: 'Refused.' }, 403);
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', { canTapNow: false })] }} {...readerProps} />);
+    await waitFor(() => expect(clipCalls()).toBe(3));
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
+  });
+
+  test('R3149-C03b a draft read that moves to canTapNow false drops the clip and asks afresh, and an older clip answer is not drawn over it', async () => {
+    mount();
+    await openAndLoad();
+    // A refusal that can be put right, so the tap reads the draft again; that read shows the block.
+    patchAnswer = () => reply({ ok: false, error: 'Someone has just changed who is in that video. Try again.', code: 'POSE_DRAFT_CLIP_MOVED' }, 409);
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { canTapNow: false }) });
+    const fresh = later();
+    videoAnswer = () => fresh.promise;
+    fireEvent.click(button('Shown'));
+    await waitFor(() => expect(clipCalls()).toBe(2));
+    expect(document.querySelector('video')).toBeNull();
+    await act(async () => { fresh.answer(reply({ error: 'Refused.' }, 403)); });
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
+    expect(screen.getByText('This video is being checked.')).toBeTruthy();
+  });
+
+  test('R3149-C03b a clip asked before the block that answers after the fresh ask is not drawn', async () => {
+    const first = later();
+    const fresh = later();
+    let asks = 0;
+    videoAnswer = () => { asks += 1; return asks === 1 ? first.promise : fresh.promise; };
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...readerProps} />);
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(clipCalls()).toBe(1));
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', { canTapNow: false })] }} {...readerProps} />);
+    await waitFor(() => expect(clipCalls()).toBe(2));
+    await act(async () => { fresh.answer(reply({ error: 'Refused.' }, 403)); });
+    await act(async () => { first.answer(reply({ stream_url: 'https://blob.example/clip.mp4', title: 'Clip' })); });
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
+  });
+
+  test.each([
+    ['a maker, who may not tap', { mayTap: false, canTapNow: false }],
+    ['a draft opened under a block', { mayTap: true, canTapNow: false }],
+  ])('R3149-C03b control: %s keeps its clip through a later list and read, with one clip request', async (_name, flags) => {
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', flags) });
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', flags)] }} {...readerProps} />);
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', flags)] }} {...readerProps} />);
+    await settle();
+    expect(document.querySelector('video')?.getAttribute('src')).toBe('https://blob.example/clip.mp4');
+    expect(clipCalls()).toBe(1);
+  });
+
   test.each([
     ['a Close on another row, out of reach, answered stopped', 'close', () => reply({ ok: true, closed: true, stopped: true })],
     ['a Withdraw on another row refused for access', 'withdraw', () => reply({ ok: false, error: 'Refused here.' }, 403)],
