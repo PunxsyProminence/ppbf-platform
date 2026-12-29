@@ -22,6 +22,9 @@ import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { parseInstantAsGymTime } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './CorkBoard.module.css';
 
 /**
  * A seat reads as the seat, not as its slug.
@@ -43,6 +46,9 @@ const LIFECYCLE_TONE: Record<AnnouncementLifecycle, string> = {
   expired: 'border-[color:rgb(var(--brass-800-rgb)_/_.28)] mat-paper',
   retired: 'border-[color:var(--brass-600)] bg-[color-mix(in_srgb,var(--brass-600)_12%,transparent)]',
 };
+
+/** A notice is typed; a line to lift people is written by hand. What kind it is, is always said in words as well. */
+const LETTERING: Record<AnnouncementKind, string> = { notice: s.typed, motivation: s.written };
 
 const EMPTY_DRAFT = {
   message: '',
@@ -90,6 +96,11 @@ function describeWindow(startsAt: string | null, endsAt: string | null): string 
 const NOTICE_READ_LIMIT = 25;
 
 function NoticesAuthoringPage() {
+  // The page's own drawing in the new look: a cork board by the door. One page, two drawings: the reads, the actions and
+  // the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('noticeBoard') === 'new';
+  const hang = (old: string, cork: string, paper = false) =>
+    newLook ? { className: cork, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const session = usePilotSession();
   const [items, setItems] = useState<AnnouncementItem[]>([]);
   const [loadError, setLoadError] = useState('');
@@ -244,6 +255,13 @@ function NoticesAuthoringPage() {
     }
   }
 
+  const title = newLook ? { className: s.name } : { className: 't-command', style: { fontSize: 'var(--t-lg)' } };
+  // A row drawn as a sheet is still a row: some browsers drop a table's parts when they are laid out as anything else.
+  const part = (role: string) => (newLook ? role : undefined);
+  /** One fact on a sheet. Its column's name is written beside it, because the head of the register is not drawn. */
+  const cell = (label: string, old?: string, cork?: string) =>
+    newLook ? { role: 'cell', className: cork, 'data-label': label } : { className: old };
+
   // The board role never receives notice text or author names (announcements.ts
   // projectAnnouncementForBoard), so its register leaves those columns out.
   const boardReader = session.role === 'board';
@@ -271,14 +289,14 @@ function NoticesAuthoringPage() {
        element, but a child painting `min-h-screen bg-[...]` covers wall, light
        and plate together. The container below states width and padding only. */
     <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-        <header className="relative space-y-[var(--s3)] border-b-4 border-[color:var(--brass-700)] pb-[var(--s5)] pt-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+        <header {...hang('relative space-y-[var(--s3)] border-b-4 border-[color:var(--brass-700)] pb-[var(--s5)] pt-[var(--s5)]', s.top)}>
           {/* The desk lamp over the notice desk. .lamp draws the shade and the
               pool of light under it -- the office's own fixture, hung the way
               /admin and /admin/people hang theirs. */}
-          <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
+          {newLook ? null : <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />}
           <p className="t-eyebrow">Gym Communications</p>
-          <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>Notices</h1>
+          <h1 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Notices</h1>
           <p className="t-body max-w-[68ch]">
             Coaches and admins write what the app says. Pick the surface it belongs on, give it a window if it should
             only run for a while, and retire it when it is done.
@@ -287,7 +305,7 @@ function NoticesAuthoringPage() {
             /* Law 3: the failed load carries a glyph and an uppercase label,
                not colour alone, on the restricted rung: a failed read is not a
                medical stop (OW25-48 A; lane U1, SC2-2). */
-            <div role="alert" className="flex flex-wrap items-center gap-[var(--s3)]">
+            <div role="alert" {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.failed, true)}>
               <span className="badge badge--restricted">
                 <i aria-hidden="true">▲</i>Load failed
               </span>
@@ -299,23 +317,23 @@ function NoticesAuthoringPage() {
         {/* Paper, on the plank wall. "Paper forms" is this room's Feel line and
             .mat-paper restates .t-eyebrow, .t-command, .t-body and .t-label for
             a light ground, which is why not one ink below is stated inline. */}
-        <section className="mat-paper pap mt-[var(--s5)] space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Live Right Now</h2>
-          <div className="grid gap-[var(--s3)] md:grid-cols-3">
+        <section {...hang('mat-paper pap mt-[var(--s5)] space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]', s.board)}>
+          <h2 {...title}>Live Right Now</h2>
+          <div {...hang('grid gap-[var(--s3)] md:grid-cols-3', s.surfaces)}>
             {liveByPlacement.map((group) => (
-              <article key={group.placement} className="mat-paper rounded-[var(--r-md)] border border-[color:rgba(51,41,27,.26)] p-[var(--s4)]">
-                <p className="t-eyebrow">{PLACEMENT_LABELS[group.placement]}</p>
+              <article key={group.placement} {...hang('mat-paper rounded-[var(--r-md)] border border-[color:rgba(51,41,27,.26)] p-[var(--s4)]', s.surface)}>
+                <p {...hang('t-eyebrow', s.strip)}>{PLACEMENT_LABELS[group.placement]}</p>
                 {group.items.length === 0 && loadError ? (
-                  <p className="t-body mt-[var(--s2)]">Could not be read. Whether this surface shows a banner is unknown.</p>
+                  <p {...hang('t-body mt-[var(--s2)]', `${s.scrap} ${s.unread}`, true)}>Could not be read. Whether this surface shows a banner is unknown.</p>
                 ) : group.items.length === 0 && !listRead ? (
-                  <p className="t-body mt-[var(--s2)]">Reading notices...</p>
+                  <p {...hang('t-body mt-[var(--s2)]', s.scrap, true)}>Reading notices...</p>
                 ) : group.items.length === 0 ? (
-                  <p className="t-body mt-[var(--s2)]">Nothing live. This surface shows no banner.</p>
+                  <p {...hang('t-body mt-[var(--s2)]', s.scrap, true)}>Nothing live. This surface shows no banner.</p>
                 ) : (
-                  <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
+                  <ul {...hang('mt-[var(--s2)] space-y-[var(--s2)]', s.pinned)}>
                     {group.items.map((item) => (
-                      <li key={item.announcement_id} className="t-body">
-                        <span className="t-label">
+                      <li key={item.announcement_id} {...hang('t-body', `${s.sheet} ${LETTERING[item.kind]}`, true)}>
+                        <span {...hang('t-label', s.kind)}>
                           {KIND_LABELS[item.kind]}
                         </span>{' '}
                         {boardReader ? (
@@ -332,15 +350,15 @@ function NoticesAuthoringPage() {
           </div>
         </section>
 
-        <section className="mt-[var(--s5)] grid gap-[var(--s5)] xl:grid-cols-[1.1fr_0.9fr]">
-          <div className="mat-paper pap space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Write</h2>
+        <section {...hang('mt-[var(--s5)] grid gap-[var(--s5)] xl:grid-cols-[1.1fr_0.9fr]', s.desk)}>
+          <div {...hang('mat-paper pap space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]', s.write, true)}>
+            <h2 {...title}>Write</h2>
             <textarea
               ref={messageRef}
               value={draft.message}
               onChange={(event) => setDraft((current) => ({ ...current, message: event.target.value }))}
               placeholder="What should this surface say?"
-              className="textarea min-h-[89px]"
+              className={newLook ? `textarea ${s.typing} ${LETTERING[draft.kind]}` : 'textarea min-h-[89px]'}
             />
             <div className="grid gap-[var(--s3)] md:grid-cols-2">
               <div className="field">
@@ -460,23 +478,23 @@ function NoticesAuthoringPage() {
             ) : null}
           </div>
 
-          <div className="mat-paper pap space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Preview</h2>
-            <p className="t-body">
+          <div {...hang('mat-paper pap space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]', `${s.board} ${s.preview}`)}>
+            <h2 {...title}>Preview</h2>
+            <p {...hang('t-body', s.scrap, true)}>
               How it will read on {PLACEMENT_LABELS[draft.placement]}, and when it will be there.
             </p>
-            <p className={`inline-block border-2 px-2 py-1 text-[length:var(--t-xs)] font-mono font-bold uppercase ${LIFECYCLE_TONE[draftLifecycle]}`}>
+            <p {...hang(`inline-block border-2 px-2 py-1 text-[length:var(--t-xs)] font-mono font-bold uppercase ${LIFECYCLE_TONE[draftLifecycle]}`, `${s.mark} ${s[draftLifecycle]}`)}>
               {LIFECYCLE_LABELS[draftLifecycle]} - {describeWindow(draftStartsAt, draftEndsAt)}
             </p>
             {/* The preview renders on paper, one of Golden Era's materials — the
                 bg-white card it used to be is not (Law 6) — and its radius
                 comes off the Fibonacci scale. */}
-            <article className="mat-paper rounded-[var(--r-md)] border border-[color:rgba(51,41,27,.26)] px-[var(--s4)] py-[var(--s3)]">
+            <article {...hang('mat-paper rounded-[var(--r-md)] border border-[color:rgba(51,41,27,.26)] px-[var(--s4)] py-[var(--s3)]', `${s.sheet} ${LETTERING[draft.kind]}`, true)}>
               <p className="t-body">
                 {draft.message.trim() || 'Nothing written yet, so this surface would render no banner at all.'}
               </p>
               {draft.kind === 'notice' && draft.message.trim() ? (
-                <p className="t-label mt-[var(--s2)]">
+                <p {...hang('t-label mt-[var(--s2)]', s.byline)}>
                   By {authorName.trim() || 'your name'} - just now
                 </p>
               ) : null}
@@ -484,7 +502,7 @@ function NoticesAuthoringPage() {
           </div>
         </section>
 
-        <section className="mat-paper pap mt-[var(--s5)] space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...hang('mat-paper pap mt-[var(--s5)] space-y-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]', s.board)}>
           {/* NOT "Everything Posted", which is what this heading and the
               caption below used to say. The read is capped -- see
               NOTICE_READ_LIMIT above -- so on a board with a longer history
@@ -492,7 +510,7 @@ function NoticesAuthoringPage() {
               reachable from this page. A heading is a claim about the rows
               under it, and "everything" is the one claim these rows cannot
               support. */}
-          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Recently Posted</h2>
+          <h2 {...title}>Recently Posted</h2>
           {items.length === 0 && !loadError ? (
             /* The room's own named empty state, with the invite the DNA names
                beside it. .pap on the panel so .empty takes its paper inks --
@@ -517,14 +535,16 @@ function NoticesAuthoringPage() {
                author's stored role is a slug (`coach`, `board-secretary`), so
                it reads as its label and the slug goes to the mono "Filed under"
                column rather than being dropped. */
-            <div className="overflow-x-auto">
+            <div {...hang('overflow-x-auto', s.posted)}>
               {boardReader ? (
-                <p className="t-muted">Notice text and author names are not shown to the board role.</p>
+                <p {...hang('t-muted', s.scrap, true)}>Notice text and author names are not shown to the board role.</p>
               ) : null}
-              <table className="ledger">
-                <caption className="text-left">The most recent notices posted for this gym</caption>
-                <thead>
-                  <tr>
+              {/* In the new look every row is its own sheet, pinned beside the last, so no notice and no Retire is
+                  pushed off the side of a phone. It is the same table to a screen reader, and on paper. */}
+              <table {...hang('ledger', s.register)} role={newLook ? 'table' : undefined}>
+                <caption {...hang('text-left', s.caption)}>The most recent notices posted for this gym</caption>
+                <thead role={part('rowgroup')}>
+                  <tr role={part('row')}>
                     <th scope="col">Standing</th>
                     <th scope="col">Shows on</th>
                     <th scope="col">Kind</th>
@@ -535,32 +555,32 @@ function NoticesAuthoringPage() {
                     <th scope="col">Action</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role={part('rowgroup')}>
                   {items.map((item) => {
                     const lifecycle = announcementLifecycle(item);
                     return (
-                      <tr key={item.announcement_id}>
-                        <td>
-                          <span className={`inline-block border-2 px-2 py-0.5 text-[length:var(--t-xs)] font-mono font-bold uppercase ${LIFECYCLE_TONE[lifecycle]}`}>
+                      <tr key={item.announcement_id} {...(newLook ? { role: 'row', className: `${s.sheet} ${s[lifecycle]} ${LETTERING[item.kind]}`, 'data-paper': true } : {})}>
+                        <td {...cell('Standing')}>
+                          <span {...hang(`inline-block border-2 px-2 py-0.5 text-[length:var(--t-xs)] font-mono font-bold uppercase ${LIFECYCLE_TONE[lifecycle]}`, `${s.mark} ${s[lifecycle]}`)}>
                             {LIFECYCLE_LABELS[lifecycle]}
                           </span>
                         </td>
-                        <td>{PLACEMENT_LABELS[item.placement]}</td>
-                        <td>{KIND_LABELS[item.kind]}</td>
-                        {boardReader ? null : <td className="font-bold">{item.message}</td>}
+                        <td {...cell('Shows on')}>{PLACEMENT_LABELS[item.placement]}</td>
+                        <td {...cell('Kind')}>{KIND_LABELS[item.kind]}</td>
+                        {boardReader ? null : <td {...cell('What it says', 'font-bold', s.says)}>{item.message}</td>}
                         {boardReader ? null : (
-                          <td className="whitespace-nowrap">
+                          <td {...cell('Written by', 'whitespace-nowrap')}>
                             {item.author_name}
                             {item.author_role ? (
                               <span className="ledger-id"> · {boardSeatLabel(item.author_role)}</span>
                             ) : null}
                           </td>
                         )}
-                        <td>{describeWindow(item.starts_at, item.ends_at)}</td>
-                        <td className="ledger-id whitespace-nowrap">
+                        <td {...cell('Runs')}>{describeWindow(item.starts_at, item.ends_at)}</td>
+                        <td {...cell('Filed under', 'ledger-id whitespace-nowrap', s.filed)}>
                           {[item.author_role, formatAnnouncementTime(item.created_at)].filter(Boolean).join(' · ')}
                         </td>
-                        <td>
+                        <td {...cell('Action', undefined, s.act)}>
                           {/* .btn--ghost is bone on a translucent black wash,
                               tuned for leather; ppbf.css documents it as
                               grey-on-grey once it lands on a light ground. A
@@ -586,14 +606,14 @@ function NoticesAuthoringPage() {
             /* Said in the same words BoardSeatEvidence.tsx already uses for the
                same capped read of the same table, so a reader who meets both
                meets one sentence. */
-            <p className="t-muted">
+            <p {...hang('t-muted', s.scrap, true)}>
               This register reads the {NOTICE_READ_LIMIT} most recent notices, so a longer publication history may
               sit behind it.
             </p>
           ) : null}
         </section>
 
-        <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+        <div {...hang('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
           {/* The two-second version of this page: the boards as they hang on
               the dashboards, one line each, writable in place. Same table, same
               endpoints, same rows -- see app/chalkboard/page.tsx. The link is
