@@ -194,6 +194,12 @@ describe('the wider range', () => {
       { option: W, before: LOW, after: LOW }, { option: W, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },
     ]), STANDINGS, VALUES, { ...ARMS, range: 'wider' });
     expect(option0(c, KA).order).toEqual({ value: expect.closeTo(1.3, 12), variance: expect.closeTo(0.845, 12), df: 2 });
+    // Under (d), one session each: the per-session scatter is the same figure, pooled over the workout too.
+    const d = compareOptions(episodes([
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5] }, { option: A, before: LOW, after: LOW },
+      { option: W, before: LOW, after: LOW }, { option: W, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },
+    ]), STANDINGS, VALUES, { ...ARMS, range: 'wider', order: 'per_session' });
+    expect(option0(d, KA).order).toEqual({ value: expect.closeTo(1.3, 12), variance: expect.closeTo(0.845, 12), df: 2 });
   });
 
   it('does not scale the scatter by the allowance, and sets it against the simple figure with the allowance in it', () => {
@@ -209,16 +215,31 @@ describe('the wider range', () => {
       .toEqual({ value: expect.closeTo(1.6, 12), variance: expect.closeTo(0.12, 12), df: 32 });
   });
 
-  it('at a tie with the simple figure keeps the simple one, whatever order the episodes come in', () => {
-    // Spread 10.8 / 24 = 0.45. B's scatter 0.18 / 2 = 0.09 equals 0.45 x 0.4 / 2; A's 0.18 equals 0.45 x 0.4.
+  it('at a tie with the simple figure uses the scatter, the wider range, whatever order the episodes come in', () => {
+    // Spread 10.8 / 24 = 0.45. B's scatter 0.18 / 2 = 0.09 equals 0.45 x 0.4 / 2; A's 0.18 equals 0.45 x 0.4. Both take
+    // the scatter's one degree: A's 2.2 less B's 0.3, plus or minus 6.31 x 0.52, does not clear zero.
     const a = { option: A, before: [2, 3, 2, 3, 3], after: [5, 5, 4, 5, 5], sessions: 2 };
     const b1 = { option: B, before: [2, 3, 1, 3, 2], after: [3, 1, 2, 3, 2], sessions: 2 };
     const b2 = { option: B, before: [2, 4, 3, 3, 3], after: [4, 3, 4, 3, 4], sessions: 2 };
     const wider = { ...ARMS, range: 'wider' } as const;
     for (const works of [[b1, a, b2], [a, b2, b1], [b2, b1, a]]) {
       const c = compareOptions(episodes(works), STANDINGS, VALUES, wider);
-      expect([c.named, option0(c, KA).order!.df, option0(c, KB).order!.df]).toEqual([KA, 24, 24]);
+      expect([c.named, c.abstain, option0(c, KA).order!.df, option0(c, KB).order!.df]).toEqual([null, 'NO_CLEAR_DIFFERENCE', 1, 1]);
     }
+  });
+
+  it('uses the scatter only within a hair of the simple figure, and sets it aside just below', () => {
+    // Spread 8 / 32 = 0.25. A at 1.6 and 0.4, B at 0 twice: scatter 0.72 / 2 = 0.36 on two degrees, 0.18 over m = 2.
+    // The simple figure is 0.25 x allowance x 0.4 / 2, which is 0.18 at an allowance of 3.6.
+    const near = episodes([
+      { option: A, before: LOW, after: [4, 4, 4, 4, 4] }, { option: A, before: LOW, after: [3, 2, 3, 3, 3] },
+      { option: B, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },
+    ]);
+    const at = (allowance: number) => compareOptions(near, STANDINGS, { ...VALUES, allowance }, { ...ARMS, range: 'wider' });
+    // At 3, the scatter is 1.2 times the simple 0.15: A's 1.0 less B's 0, plus or minus 2.92 x 0.6, does not clear zero.
+    expect([at(3).named, at(3).abstain, option0(at(3), KA).order]).toEqual([null, 'NO_CLEAR_DIFFERENCE', { value: expect.closeTo(1, 12), variance: expect.closeTo(0.18, 12), df: 2 }]);
+    expect(option0(at(3.6 / (1 + 1e-9)), KA).order!.df).toBe(2);
+    expect(option0(at(3.6 * (1 + 1e-9)), KA).order).toEqual({ value: expect.closeTo(1, 12), variance: expect.closeTo(0.18 * (1 + 1e-9), 12), df: 32 });
   });
 
   it('keeps the simple figure when the scatter is the smaller', () => {
@@ -252,6 +273,7 @@ describe('a bad value or arm is a caller\'s bug and throws', () => {
   it('refuses a kind that is not given', () => {
     const two = episodes([{ option: A, before: LOW, after: HIGH }, { option: B, before: LOW, after: LOW }]);
     expect(() => compareKind(two, STANDINGS, VALUES, ARMS, '')).toThrow(/^COMPARISON_SETUP_INVALID: /);
+    expect(() => compareKind(two, STANDINGS, VALUES, ARMS, '  ')).toThrow(/^COMPARISON_SETUP_INVALID: /);
     expect(() => compareKind(two, STANDINGS, VALUES, ARMS, undefined as unknown as string)).toThrow(/^COMPARISON_SETUP_INVALID: /);
   });
 

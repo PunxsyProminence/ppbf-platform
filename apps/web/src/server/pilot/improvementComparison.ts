@@ -55,8 +55,9 @@
 //     inside one target and one kind"). A call orders the one kind it is given: only that kind's options and episodes
 //     are rated and listed, and the spread and the wider range's scatter stay pooled over every usable episode on the
 //     target (4.3, "all the athlete's usable episodes");
-//   * at a tie between the wider range's scatter and the simple figure, the simple figure is used: the scatter is used
-//     only when larger by more than TIE of it, so the order a sum ran in cannot decide which;
+//   * at a tie between the wider range's scatter and the simple figure, the scatter is used, with its fewer degrees of
+//     freedom, so the range is the wider of the two: the scatter is set aside only when smaller by more than TIE of the
+//     simple figure, so the order a sum ran in cannot decide which;
 //   * energy gets no setting standing (App Overwatch, #3005 comment 8191315834), so the caller passes not_known for it
 //     and the practice-only guard does nothing; a standing with no setting cannot be read.
 
@@ -192,7 +193,7 @@ export interface Comparison {
 }
 
 const PHASE_TERM = (1 / APPROVED_ATHLETE_LESSON_V1.baselinePoints) + (1 / APPROVED_ATHLETE_LESSON_V1.afterPoints);
-/** The share by which the wider range's scatter must pass the simple figure to be used (the golden file's tolerance). */
+/** The share of the simple figure within which the wider range's scatter counts as a tie (the golden file's tolerance). */
 const TIE = 1e-12;
 const ABSTAINS: readonly SingleCaseVerdict[] = ['insufficient_evidence', 'baseline_unstable'];
 
@@ -320,7 +321,7 @@ export function compareOptions(
   const estimate = (value: number, readingTerm: number, between: { variance: number; df: number } | null, m: number): Estimate | null => {
     if (spread === null) return null;
     const simple = { value, variance: spread.variance * values.allowance * PHASE_TERM * readingTerm, df: spread.df };
-    if (arms.range === 'wider' && between !== null && between.variance / m > simple.variance * (1 + TIE)) {
+    if (arms.range === 'wider' && between !== null && between.variance / m >= simple.variance * (1 - TIE)) {
       return { value, variance: between.variance / m, df: between.df };
     }
     return simple;

@@ -419,6 +419,12 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null, unreadable: [], comparedWith: [KB] },
   },
   {
+    id: 'kinds-bands-of-kind-only', why: 'a workout alone in the long band: ordering drills, the bands are the drills\' own, so there is no long band',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: W, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB, KW),
+    values: twoBands([5]), arms: ARMS,
+    want: { named: KA, abstain: null, bandOrder: ['0|0|0'] },
+  },
+  {
     id: 'spread-includes-left-out', why: 'C is past a limit, but its scatter is in the spread (4.3, "all the athlete\'s usable episodes"): spread 1.8, so A does not clear B',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, before: [1, 5, 1, 5, 1], after: [5, 1, 5, 1, 5] }]),
     standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
