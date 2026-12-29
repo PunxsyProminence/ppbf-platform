@@ -393,6 +393,14 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
   },
   {
+    id: 'mixed-figures-smaller-df', why: '(d) with the wider range: A, over 2 sessions, uses the scatter between episodes (2 df) and B the simple figure (32 df), so the smaller df applies and B is not named',
+    episodes: episodes([
+      { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 }, { option: A, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3], sessions: 2 },
+      { option: B, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3], sessions: 1 }, { option: B, before: [2, 3, 2, 3, 2], after: [3, 4, 3, 4, 3], sessions: 1 },
+    ]), standings: allClear(KA, KB), values: VALUES, arms: { order: 'per_session', pull: null, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'after_better' }, lows: [[KB, KA, -0.1563073725]] },
+  },
+  {
     id: 'pulled-wider', why: '(e) with the wider range: B\'s four changes are all 1.0, so the scatter is zero and the simple figure stands; still no difference',
     episodes: PULL, standings: allClear(KA, KB), values: VALUES, arms: { order: 'pulled', pull: 2, range: 'wider' },
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
