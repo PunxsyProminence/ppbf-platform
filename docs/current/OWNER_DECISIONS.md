@@ -847,7 +847,7 @@ Jason, whole message: *"go with your recomendation"*
 1. A gym that deletes a guardian removes them from that gym only. Another gym that uses the same login keeps it, and nothing of that gym's changes.
 2. The login itself is deleted when no gym uses it.
 
-**Applied as:** what a deletion does inside the gym is unchanged: a child there with no other guardian is withdrawn, and the guardian record waits a year for the purge. The same rule is applied to the old login when a guardian is moved to a new email: it stops opening this gym, and is switched off when no gym uses it. INFERRED from ruling 1, not asked separately.
+**Applied as:** for a guardian only this gym uses, a deletion is unchanged. For one another gym uses, a child here with no other guardian is withdrawn, the guardian record waits a year for the purge, and the purge then clears what they wrote or read here too, in this gym only. Where the database does not allow that yet, the deletion is refused and nothing changes (GYM2_PLAN.md, 1c). The same rule is applied to the old login when a guardian is moved to a new email: it stops opening this gym, and is switched off when no gym uses it. INFERRED from ruling 1, not asked separately.
 
 **Not ruled here:** who may add a person to the second gym; whether an athlete may be in both gyms on one login.
 

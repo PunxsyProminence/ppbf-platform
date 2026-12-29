@@ -23,6 +23,7 @@ import {
 } from '@/src/testing/twoGyms';
 
 import inventory from './apiRouteInventory.json';
+import { NOT_CLEARABLE } from './loginLeavesGym';
 
 jest.setTimeout(600_000);
 
@@ -63,7 +64,7 @@ beforeAll(async () => {
 });
 afterAll(stopTwoGyms);
 
-async function reset(): Promise<void> {
+async function reset(keepRefused = false): Promise<void> {
   await db.query('set session_replication_role = replica');
   for (const table of tables) {
     const cols = (await db.query<{ cols: string }>(
@@ -73,9 +74,14 @@ async function reset(): Promise<void> {
     await db.query(`delete from pilot."${table}"`);
     await db.query(`insert into pilot."${table}" (${cols}) overriding system value select ${cols} from kept."${table}"`);
   }
+  // What the database would not let the purge clear, the deletion refuses (tested
+  // on its own below). Everything else is about a guardian who has none of it.
+  if (!keepRefused) for (const { table, column } of refused()) await db.query(`delete from pilot."${table}" where "${column}" = $1`, [PARENT]);
   await db.query('set session_replication_role = origin');
 }
-beforeEach(reset);
+beforeEach(() => reset());
+
+const refused = (): LoginColumn[] => Object.entries(NOT_CLEARABLE).flatMap(([table, writers]) => writers.map((column) => ({ table, column })));
 
 /** A browser's push address: deleted with the membership, not moved. */
 const PUSH = 'push_subscriptions.account_id';
@@ -244,10 +250,74 @@ describe.each([['their home gym', GYM_A], ['the gym they joined second', GYM_B]]
     expect(await login(closed.account_id)).toBeUndefined();
     expect(await named(gym, closed.account_id)).toEqual([]);
     expect((await db.query(`select 1 from pilot.parents where organization_id = $1 and parent_id = $2`, [gym, PARENT])).rowCount).toBe(0);
-    // NOT cleared: what the person wrote here, which still names the login that lives on. GYM2_PLAN.md, 1c.
-    expect(await named(gym, PARENT)).toContain('family_thread_posts.author_account_id');
     expect(await prints(other(gym))).toEqual(before);
     expect(await opens(other(gym))).toBe('200');
+  });
+
+  test('and leaves in that gym exactly what the purge of an ordinary deletion leaves', async () => {
+    // Every row of the gym, with the ids and times that differ from run to run made the same.
+    const rowsOf = async () => {
+      const found: Record<string, string[]> = {};
+      for (const table of tables.filter((name) => !['accounts', 'audit_events'].includes(name))) {
+        found[table] = (await db.query<{ row: string }>(`select to_jsonb(t)::text as row from pilot."${table}" t where organization_id = $1`, [gym])).rows
+          .map(({ row }) => row.replace(/closed-[0-9a-f]{32}-[0-9a-f]{8}/g, PARENT).replace(/anon_[0-9a-f-]{36}/g, 'anon').replace(/"chat_audit_id": (?:\d+|"[^"]+")/g, '').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*')).sort();
+      }
+      return found;
+    };
+    const purged = async () => {
+      await deleteFrom(gym);
+      await db.query(`update pilot.accounts set deleted_at = now() - interval '3 years' where deleted_at is not null`);
+      await db.query(`update pilot.athletes set deleted_at = null where organization_id = $1`, [gym]);
+      expect(await purge()).toMatchObject({ event: 'retention.cleanup.completed', accounts: 1 });
+      return { rows: await rowsOf(), named: await named(gym, PARENT) };
+    };
+    // Something in the chats and the SHADOW tables that is keyed by login alone.
+    const wrote = () => db.query(
+      `insert into pilot.shadow_chat_audit (organization_id, user_id, user_role, athlete_id, user_message, shadow_response)
+       select gym, $1, 'parent', null, 'mine', 'yours' from unnest($2::text[]) gym`, [PARENT, [GYM_A, GYM_B]],
+    );
+    await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [PARENT, gym]);
+    await db.query('delete from pilot.organization_memberships where organization_id = $1 and account_id = $2', [other(gym), PARENT]);
+    await db.query('update pilot.parents set account_id = null where organization_id = $1 and account_id = $2', [other(gym), PARENT]);
+    await wrote();
+    const ordinary = await purged();
+    expect(await login(PARENT)).toBeUndefined();
+
+    await reset();
+    await wrote();
+    const theirs = await prints(other(gym));
+    const oneGym = await purged();
+    expect(await login(PARENT)).toMatchObject({ deleted: false });
+    expect(oneGym.named).toEqual(ordinary.named);
+    expect(oneGym.rows).toEqual(ordinary.rows);
+    // The person's own words are gone, not merely unsigned.
+    expect(JSON.stringify(oneGym.rows.shadow_chat_audit)).not.toContain('"mine"');
+    expect(await prints(other(gym))).toEqual(theirs);
+  });
+
+  test('a guardian with a message, goal or mark the purge could not clear is not deleted, and nothing changes', async () => {
+    await reset(true);
+    const before = [await prints(gym), await prints(other(gym)), await login(PARENT)];
+    await expect(deleteFrom(gym)).rejects.toMatchObject({ status: 409, code: 'GUARDIAN_RECORDS_NOT_CLEARABLE' });
+    expect([await prints(gym), await prints(other(gym)), await login(PARENT)]).toEqual(before);
+    // The same rows do not stop an ordinary deletion.
+    await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [PARENT, gym]);
+    await db.query('delete from pilot.organization_memberships where organization_id = $1 and account_id = $2', [other(gym), PARENT]);
+    await db.query('update pilot.parents set account_id = null where organization_id = $1 and account_id = $2', [other(gym), PARENT]);
+    await deleteFrom(gym);
+    expect(await login(PARENT)).toMatchObject({ deleted: true });
+  });
+
+  test('a person back in that gym is not purged from it', async () => {
+    await deleteFrom(gym);
+    const [closed] = await closedLogins(gym);
+    await db.query(`update pilot.accounts set deleted_at = now() - interval '3 years' where account_id = $1`, [closed.account_id]);
+    await db.query(`update pilot.athletes set deleted_at = null where organization_id = $1`, [gym]);
+    await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [PARENT, gym]);
+    const before = await prints(gym);
+    await purge();
+    expect(await prints(gym)).toEqual(before);
+    expect(await login(closed.account_id)).toMatchObject({ deleted: true });
   });
 
   test('the same gym deleting them again is told when they were deleted', async () => {
@@ -354,16 +424,18 @@ test('a guardian here who coaches in the other gym goes on coaching there', asyn
 test('what a guardian reported here still reads as a guardian\'s after they are only a coach elsewhere', async () => {
   const { listBarrierReports, listParentMessages } = await import('./intake');
   await db.query('delete from pilot.coach_observations');
-  for (const type of ['transportation_barrier', 'parent_message']) {
+  // The older of each was written before the role was recorded.
+  for (const [type, role] of [['transportation_barrier', null], ['parent_message', null], ['transportation_barrier', 'parent'], ['parent_message', 'parent']]) {
     await db.query(
-      `insert into pilot.coach_observations (organization_id, note_id, athlete_id, coach_account_id, author_role, note_type, note_text)
-       values ($1, gen_random_uuid(), $2, $3, 'parent', $4, 'no lift')`, [GYM_A, ONLY_CHILD, PARENT, type],
+      `insert into pilot.coach_observations (organization_id, note_id, athlete_id, coach_account_id, author_role, note_type, note_text, created_at)
+       values ($1, gen_random_uuid(), $2, $3, $4, $5, 'no lift', now() - case when $4::text is null then interval '1 day' else interval '0' end)`,
+      [GYM_A, ONLY_CHILD, PARENT, role, type],
     );
   }
   await db.query(`update pilot.organization_memberships set role = 'coach' where organization_id = $1 and account_id = $2`, [GYM_B, PARENT]);
   await deleteFrom(GYM_A);
-  expect((await listBarrierReports(GYM_A, [ONLY_CHILD], 10)).reports.map(({ reporter_role }) => reporter_role)).toEqual(['parent']);
-  expect((await listParentMessages(GYM_A, [ONLY_CHILD])).map(({ sender_role }) => sender_role)).toEqual(['parent']);
+  expect((await listBarrierReports(GYM_A, [ONLY_CHILD], 10)).reports.map(({ reporter_role }) => reporter_role).sort()).toEqual(['parent', 'unknown']);
+  expect((await listParentMessages(GYM_A, [ONLY_CHILD])).map(({ sender_role }) => sender_role).sort()).toEqual(['parent', 'unknown']);
 });
 
 test('a session signed in by email link does not open the other gym as its administrator', async () => {
@@ -425,8 +497,11 @@ test('someone who is staff in another gym is not made a guardian in this one', a
   });
   await expect(invite()).rejects.toMatchObject({ name: 'LoginHeldElsewhereError', reason: 'other_organization' });
   expect(await login(PARENT)).toMatchObject({ organization_id: GYM_A, role: 'coach' });
-  // Once the other gym has let them go, as before.
+  // Switched off there, they are still that gym's to switch on again.
   await db.query('update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2', [PARENT, GYM_B]);
+  await expect(invite()).rejects.toMatchObject({ name: 'LoginHeldElsewhereError', reason: 'other_organization' });
+  // In no other gym, as before.
+  await db.query('delete from pilot.organization_memberships where account_id = $1 and organization_id = $2', [PARENT, GYM_B]);
   await invite();
   expect(await login(PARENT)).toMatchObject({ organization_id: GYM_A, role: 'parent' });
 });
@@ -541,3 +616,30 @@ async function purge(): Promise<Record<string, unknown>> {
     });
   });
 }
+
+test('the list of what cannot be cleared for one gym is what the database says', async () => {
+  const links = (await db.query<{ table: string; column: string; rule: string }>(
+    `select r.relname as table, a.attname as column, c.confdeltype as rule from pg_constraint c
+       join pg_class r on r.oid = c.conrelid
+       join lateral unnest(c.conkey, c.confkey) k(here, there) on true
+       join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.here
+       join pg_attribute f on f.attrelid = c.confrelid and f.attnum = k.there and f.attname = 'account_id'
+      where c.contype = 'f' and c.confrelid = 'pilot.accounts'::regclass and c.confdeltype in ('n', 'c')`,
+  )).rows;
+  const untried: string[] = [];
+  const refusals: string[] = [];
+  for (const { table, column, rule } of links) {
+    const row = (await db.query(`select "${column}" as who, organization_id as gym from kept."${table}" where "${column}" is not null limit 1`)).rows[0];
+    if (!row) { untried.push(`${table}.${column}`); continue; }
+    await reset(true);
+    await db.query('begin');
+    try {
+      await db.query(rule === 'n' ? `update pilot."${table}" set "${column}" = null where organization_id = $1 and "${column}" = $2` : `delete from pilot."${table}" where organization_id = $1 and "${column}" = $2`, [row.gym, row.who]);
+    } catch {
+      refusals.push(`${table}.${column}`);
+    }
+    await db.query('rollback');
+  }
+  expect(untried).toEqual([]);
+  expect(refusals.sort()).toEqual(refused().map(({ table, column }) => `${table}.${column}`).sort());
+});
