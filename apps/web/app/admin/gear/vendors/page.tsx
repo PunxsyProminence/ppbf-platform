@@ -1,11 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../GearDesk.module.css';
+import Needed from '../Needed';
 
 /**
  * The gym's supplier accounts: who it buys from, on what account, on what
@@ -67,6 +71,9 @@ function sameAsStored(vendor: Vendor, sent: Record<string, unknown>): boolean {
 }
 
 function VendorConsole() {
+  const newLook = useRoomLook('gearDesk') === 'new';
+  // Only the new look has it: Edit is far below the form, so the form is brought to the person.
+  const formTop = useRef<HTMLHeadingElement>(null);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -135,6 +142,7 @@ function VendorConsole() {
     setConflictId(null);
     setSaved('');
     setSaveError('');
+    formTop.current?.focus();
   }
 
   function resetForm() {
@@ -251,6 +259,175 @@ function VendorConsole() {
 
   const canSave = vendorId.trim() !== '' && vendorName.trim() !== '' && !isSaving;
   const activeCount = vendors.filter((vendor) => vendor.active).length;
+
+  if (newLook) {
+    return (
+      <main className="min-h-screen px-4 py-8">
+        <div className={s.room}>
+          <header>
+            <h1>Suppliers and accounts</h1>
+            <p>
+              Who the gym buys from, on what account and on what terms. Everything on this page is
+              confidential and stays inside the gym &mdash; the public shop shows the brand on a
+              product, never the account behind it.
+            </p>
+            <div className={s.ways}>
+              <Link href="/admin/gear" className="btn btn--ghost">Back to equipment</Link>
+              <BackHome />
+            </div>
+          </header>
+
+          <div className={s.floor}>
+            <section className={s.pad}>
+              <div className={s.form} data-paper>
+                <h2 ref={formTop} tabIndex={-1}>{editingVersion === null ? 'Add a supplier' : 'Edit supplier'}</h2>
+                {editingVersion !== null ? (
+                  <button type="button" className="btn btn--ghost" disabled={isSaving} onClick={() => { resetForm(); formTop.current?.focus(); }}>
+                    Start a new supplier
+                  </button>
+                ) : null}
+                {/* Closed while a save runs, so nothing typed after pressing Save is lost when the form clears. */}
+                <fieldset disabled={isSaving} className={s.fields}>
+                  <label>
+                    Supplier id
+                    <input
+                      type="text" className="input" aria-label="Supplier id" value={vendorId}
+                      autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                      readOnly={editingVersion !== null}
+                      onChange={(e) => setVendorId(e.target.value)}
+                      placeholder="everlast"
+                    />
+                  </label>
+                  <label>
+                    Supplier name
+                    <input
+                      type="text" className="input" aria-label="Supplier name" value={vendorName}
+                      onChange={(e) => setVendorName(e.target.value)}
+                      placeholder="Everlast"
+                    />
+                  </label>
+                  <label>
+                    Our account number
+                    <input type="text" className="input" aria-label="Our account number" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} />
+                  </label>
+                  <label>
+                    Discount tier
+                    <input
+                      type="text" className="input" aria-label="Discount tier" value={discountTier}
+                      onChange={(e) => setDiscountTier(e.target.value)}
+                      placeholder="Tier 2 - 35% off list"
+                    />
+                  </label>
+                  <label>
+                    Net terms (days)
+                    <input
+                      type="number" min="0" max="365" step="1" inputMode="numeric" className="input" aria-label="Net terms in days" value={netTerms}
+                      onChange={(e) => setNetTerms(e.target.value)}
+                    />
+                    <small>Leave blank if the terms are not recorded. Zero means due on receipt.</small>
+                  </label>
+                  <label>
+                    Ordering portal
+                    <input
+                      type="url" className="input" aria-label="Ordering portal" value={portalUrl}
+                      autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                      onChange={(e) => setPortalUrl(e.target.value)}
+                      placeholder="https://..."
+                    />
+                  </label>
+                  <label>
+                    Rep name
+                    <input type="text" className="input" aria-label="Rep name" value={repName} onChange={(e) => setRepName(e.target.value)} />
+                  </label>
+                  <label>
+                    Rep email
+                    <input type="email" className="input" aria-label="Rep email" value={repEmail} onChange={(e) => setRepEmail(e.target.value)} />
+                  </label>
+                  <label>
+                    Rep phone
+                    <input type="tel" className="input" aria-label="Rep phone" value={repPhone} onChange={(e) => setRepPhone(e.target.value)} />
+                  </label>
+                  <label className={s.wide}>
+                    Notes
+                    <textarea className="textarea" aria-label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+                  </label>
+                  <label className={s.tick}>
+                    <input type="checkbox" aria-label="We still buy from this supplier" checked={active} onChange={(e) => setActive(e.target.checked)} />
+                    <span>
+                      We still buy from this supplier
+                      <small>Untick rather than delete. The products bought on this account still reference it.</small>
+                    </span>
+                  </label>
+                  {/* Stated on the screen, so an admin looking for the password field learns why there is not one. */}
+                  <p className={s.note}>
+                    <strong>No portal password.</strong> This platform never stores a supplier login. A
+                    password saved here would be readable by everyone with an admin account and would sit
+                    in the same database as our athletes&rsquo; records. Keep it wherever the gym already
+                    keeps its passwords, and sign in at the portal link above.
+                  </p>
+                </fieldset>
+
+                <div className={s.needs}>
+                  <Needed what="To save it. The rest can wait." list={[['Supplier id', vendorId.trim() !== ''], ['Supplier name', vendorName.trim() !== '']]} />
+                </div>
+                <button type="button" className={`btn ${s.save}`} disabled={!canSave} onClick={() => { void save(); }}>
+                  {isSaving ? 'Saving…' : 'Save supplier'}
+                </button>
+
+                {saveError ? <div className="alert alert--warning" role="alert"><p className="alert-msg">{saveError}</p></div> : null}
+                {conflictId ? (
+                  <button type="button" className="btn btn--ghost" onClick={() => { void openStored(conflictId); }}>
+                    {editingVersion === null ? 'Open that supplier' : 'Open it again'}
+                  </button>
+                ) : null}
+                {saved ? <div className="alert alert--success" role="status"><p className="alert-msg">{saved}</p></div> : null}
+              </div>
+            </section>
+
+            <section className={s.stock}>
+              <h2>Suppliers{isLoaded && !loadError ? ` (${vendors.length}, ${activeCount} current)` : ''}</h2>
+              {loadError ? <div className="alert alert--warning" role="alert"><p className="alert-msg">{loadError}</p></div> : null}
+              {isLoaded && !loadError && vendors.length === 0 ? <p className={s.card} data-paper>No suppliers recorded yet.</p> : null}
+
+              <ul className={s.orders}>
+                {vendors.map((vendor) => (
+                  <li key={vendor.vendor_id} className={vendor.active ? s.order : `${s.order} ${s.past}`} data-paper>
+                    <div className={s.stub}>
+                      <span className={`badge ${vendor.active ? 'badge--cleared' : 'badge--filed'}`}>{vendor.active ? 'Current' : 'Past supplier'}</span>
+                      <span className="badge badge--filed">{vendor.product_count} {vendor.product_count === 1 ? 'product' : 'products'}</span>
+                    </div>
+                    <div className={s.lines}>
+                      <p><strong className={s.name}>{vendor.vendor_name}</strong> &middot; {vendor.vendor_id}</p>
+                      <p>
+                        {vendor.account_number ? `Account ${vendor.account_number}` : 'No account number recorded'}
+                        {vendor.discount_tier ? ` - ${vendor.discount_tier}` : ''}
+                        {vendor.net_terms_days === null
+                          ? ' - terms not recorded'
+                          : ` - net ${vendor.net_terms_days} days`}
+                      </p>
+                      {vendor.rep_name || vendor.rep_email || vendor.rep_phone ? (
+                        <p>{[vendor.rep_name, vendor.rep_email, vendor.rep_phone].filter(Boolean).join(' - ')}</p>
+                      ) : null}
+                      {vendor.notes ? <p>{vendor.notes}</p> : null}
+                      <div className={s.ways}>
+                        {vendor.portal_url ? (
+                          // noopener is not optional on target=_blank: without it the opened page can reach back through window.opener.
+                          <a href={vendor.portal_url} target="_blank" rel="noopener noreferrer" className="btn btn--ghost">Open portal</a>
+                        ) : null}
+                        <button type="button" className="btn btn--ghost" aria-label={`Edit ${vendor.vendor_name}`} disabled={isSaving} onClick={() => edit(vendor)}>
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-[var(--canvas-tan)] px-4 py-8 text-[var(--black)]">
