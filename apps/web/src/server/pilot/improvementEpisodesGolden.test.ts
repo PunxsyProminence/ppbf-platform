@@ -319,6 +319,12 @@ const CASES: GoldenCase[] = [
     want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
   },
   {
+    id: 'other-work-start-after-its-sessions', why: 'other work held on days 3 and 4, recorded on day 12 with the "now" tap, which stores day 12 as its start: it began by day 3, so day 12 dates nothing, and the work covers days 3 and 4, before the span',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: null, startDay: D(12), recordedDay: D(12), sessionDays: [D(3), D(4)] })] }), rules: STRICT,
+    want: { e1: [], other: ['TOO_FEW_BEFORE'] }, removed: 0,
+    phases: { e1: { before: range(11, 15), after: range(23, 27), sessions: 2, change: 1.6 } },
+  },
+  {
     id: 'other-work-session-days-out-of-order', why: 'other work storing its session days out of order, day 30 then day 5: it covers the span',
     input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(29) }, recordedDay: D(29), sessionDays: [D(30), D(5)] })] }), rules: STRICT,
     want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
@@ -697,6 +703,15 @@ const CASES: GoldenCase[] = [
       ],
     }),
     rules: lighter(2), want: { e1: [], before: ['TOO_FEW_BEFORE'], after: ['TOO_FEW_AFTER'] },
+    phases: { e1: { before: range(15, 19), after: range(23, 27), sessions: 2, change: 1.8 } },
+  },
+  {
+    id: 'lighter-earlier-unknown-delivery-with-session', why: 'other work of unknown delivery, started on day 5, with a session stored on day 6: a stored session was held ("a planned session that did not happen has no day"), so it surely began before this one\'s start on day 10, and this is a second option, keeping days 15 to 19',
+    input: base({
+      target: target({ chosenDay: D(9), askDays: [D(9), D(16)] }), readings: energy([...range(11, 19), ...range(23, 27)], [3, 3, 3, 3, 1, 1, 3, 3, 3, 4, 4, 4, 4, 4]),
+      executions: [work({ acceptance: null, startDay: D(10) }), work({ id: 'other', option: B, acceptance: null, adherence: 'unknown', startDay: D(5), recordedDay: D(5), sessionDays: [D(6)] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['NOT_DELIVERED', 'TOO_FEW_BEFORE'] },
     phases: { e1: { before: range(15, 19), after: range(23, 27), sessions: 2, change: 1.8 } },
   },
   {
