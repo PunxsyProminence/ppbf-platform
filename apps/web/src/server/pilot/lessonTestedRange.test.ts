@@ -81,11 +81,13 @@ describe('the baseline window', () => {
     }
   });
 
-  test('whole sessions only: one across the window\'s start, or across the lesson\'s, is left out and does not set the window', () => {
+  test('whole sessions only: one across the window\'s start, or across the lesson\'s, is left out', () => {
     const start = at(100, '18:15:00');
     const readings = [...session('edge', at(15, '23:50:00'), at(16, '00:10:00')), ...on(16, 60, 98, 100)];
-    // Day 100 is under way at the start, so day 98 is the last one, and the window begins on day 14.
-    expect(inWindow(readings, start)).toEqual(['day-16', 'day-60', 'day-98', 'edge']);
+    // Day 100 reads as under way at the start. It is in neither window: the one counted from its day, or the one from day 98.
+    expect(lessonBaselineWindows(readings, start).map(({ baselineFrom, sessionIds }) => [baselineFrom, [...sessionIds].sort()])).toEqual([
+      [at(16, '00:00:00'), ['day-16', 'day-60', 'day-98']], [at(14, '00:00:00'), ['day-16', 'day-60', 'day-98', 'edge']],
+    ]);
     expect(inWindow(readings, at(100, '20:00:00'))).toEqual(['day-100', 'day-16', 'day-60', 'day-98']);
     // A reading at the very start is after it.
     expect(inWindow([...on(98), ...session('at-start', start)], start)).toEqual(['day-98']);
@@ -130,12 +132,11 @@ describe('the baseline window', () => {
     expect(from(stray(104, 104))).toEqual([at(16, '00:00:00'), at(13, '00:00:00')]);
     // A session after the lesson, with one reading dated before it, was not the last one before.
     expect(from(stray(104, 105, 105, 105))).toEqual([at(13, '00:00:00')]);
-    // One under way when the lesson was given is of the lesson's own day.
-    expect(from([...on(16, 97), ...session('under-way', at(103), at(103, '18:20:00'))], at(103, '18:10:00'))).toEqual([at(13, '00:00:00')]);
-    // One of that day that was over before the start is not: its reading after the start is on another day.
+    // The lesson's own day is one of them, for a session that reads as under way when the lesson was given too.
+    expect(from([...on(16, 97), ...session('under-way', at(103), at(103, '18:20:00'))], at(103, '18:10:00'))).toEqual([at(19, '00:00:00'), at(13, '00:00:00')]);
+    // Whether the reading after the start is on another day or later on that one (8173066193).
     expect(from([...on(16, 97), ...session('morning', at(103, '10:00:00'), at(103, '10:10:00'), at(104))])).toEqual([at(19, '00:00:00'), at(13, '00:00:00')]);
-    // With one later the same day it reads like one under way.
-    expect(from([...on(16, 97), ...session('morning', at(103, '10:00:00'), at(103, '10:10:00'), at(103, '23:59:00'))])).toEqual([at(13, '00:00:00')]);
+    expect(from([...on(16, 97), ...session('morning', at(103, '10:00:00'), at(103, '10:10:00'), at(103, '23:59:00'))])).toEqual([at(19, '00:00:00'), at(13, '00:00:00')]);
     // Older than the last one either way, it changes nothing; and alone it makes no window where there was none.
     expect(from([...on(16, 101), ...session('older', at(100), at(100, '18:10:00'), at(104))])).toEqual([at(17, '00:00:00')]);
     expect(from(session('alone', at(100), at(100, '18:10:00'), at(104)))).toEqual([]);

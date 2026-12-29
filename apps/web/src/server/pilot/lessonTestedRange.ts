@@ -37,7 +37,6 @@ export type CodedReading = Pick<BehaviourObservation, 'sessionId' | 'observedAt'
 
 interface CodedSession {
   readonly sessionId: string;
-  readonly times: readonly number[];
   readonly first: number;
   readonly last: number;
   readonly day: number;
@@ -74,7 +73,7 @@ function sessionsOf(readings: readonly CodedReading[]): readonly CodedSession[] 
     const first = at.reduce((left, right) => Math.min(left, right));
     const days = new Map<number, number>();
     for (const day of at.map(gymDayOf)) days.set(day, (days.get(day) ?? 0) + 1);
-    return { sessionId, times: at, first, last: at.reduce((left, right) => Math.max(left, right)), day: gymDayOf(first), days };
+    return { sessionId, first, last: at.reduce((left, right) => Math.max(left, right)), day: gymDayOf(first), days };
   }).sort((left, right) => left.first - right.first || left.sessionId.localeCompare(right.sessionId));
 }
 
@@ -98,15 +97,14 @@ function possibleDaysOf({ days }: CodedSession): readonly number[] {
 }
 
 /**
- * The days on which a session with readings on both sides of the lesson's start may have been the last one before it: any before
- * the lesson's own, and that day too unless a reading from the start on is on it: then the session may have been under way when
- * the lesson was given.
+ * The days on which a session with readings on both sides of the lesson's start may have been the last one before it: any up to
+ * the lesson's own. One that was under way when the lesson was given is among them, because a wrong time on one that was over by
+ * then reads the same (8173066193).
  */
 function daysIfBefore(session: CodedSession, start: number): readonly number[] {
   if (!(session.first < start && session.last >= start)) return [];
   const startDay = gymDayOf(start);
-  const underWay = session.times.some((time) => time >= start && time <= endOf(startDay));
-  return possibleDaysOf(session).filter((day) => day < startDay || (day === startDay && !underWay));
+  return possibleDaysOf(session).filter((day) => day <= startDay);
 }
 
 const whollyBefore = (sessions: readonly CodedSession[], start: number): readonly CodedSession[] => sessions.filter((session) => session.last < start);
