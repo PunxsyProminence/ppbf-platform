@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
+import { useOrganizationProfile } from '@/components/OrganizationProfileProvider';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import RevenueFundingCenter from '@/components/RevenueFundingCenter';
 import { isOrganizationAdminSessionRole, usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
@@ -511,6 +512,7 @@ function formatDateLabel(value: string): string {
 }
 
 function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: PilotSessionState }) {
+  const gym = useOrganizationProfile();
   // The People console is organization-scoped; every route behind it rejects a
   // platform owner. Showing the entry point to someone who can only receive a
   // 403 from it is worse than not showing it at all -- they get Organization
@@ -1141,7 +1143,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   in a hand-rolled mono class rather than the shared eyebrow.
                   This is a desk, and .t-eyebrow is the label voice every other
                   office surface uses -- /admin/customize included. */}
-              <p className="t-eyebrow">PPBF ADMIN DESK</p>
+              <p className="t-eyebrow">{gym ? `${gym.shortName} ADMIN DESK` : 'ADMIN DESK'}</p>
               <h1 className="mt-2 font-display text-[length:var(--t-xl)] font-black tracking-tight text-[color:var(--bone-100)]">Capabilities</h1>
               <p className="mt-2 max-w-4xl text-[length:var(--t-sm)] leading-7 text-[color:var(--bone-300)]">
                 A record of what this gym can do, who gets to do it, and what is still on the bench.

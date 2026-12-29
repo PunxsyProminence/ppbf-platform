@@ -3,7 +3,7 @@ import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import HomePage, { generateMetadata } from './page';
 import RootLayout, { generateMetadata as generateRootMetadata } from './layout';
-import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
+import ScreenGymProvider from '@/components/ScreenGymProvider';
 import { decodeQr } from '@/src/testing/decodeQr';
 import { PPBF_PROFILE } from '@/src/testing/organizationProfileFixtures';
 
@@ -17,9 +17,21 @@ jest.mock('@/components/ThemeProvider', () => ({ ThemeProvider: ({ children }: {
 jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfile: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
   getOperatingOrganizationProfileOrNull: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
-  // The real module loads pg, which jsdom cannot; the layout only needs the class to compare with.
   OrganizationProfileUnavailableError: class OrganizationProfileUnavailableError extends Error {},
 }));
+// The layout's read with nobody signed in, over the store above; the real one loads pg through the session check.
+jest.mock('@/src/server/pilot/screenGym', () => ({
+  getScreenGym: async () => {
+    const store = jest.requireMock('@/src/server/pilot/organizationProfileStore');
+    try {
+      return { signedIn: false, profile: await store.getOperatingOrganizationProfile() };
+    } catch (error) {
+      if (error instanceof store.OrganizationProfileUnavailableError) return { signedIn: false, profile: null };
+      throw error;
+    }
+  },
+}));
+jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: jest.fn() }), usePathname: () => '/' }));
 
 async function renderPage() {
   const { container } = render(await HomePage());
@@ -197,7 +209,7 @@ test('the root layout hands the stored profile to every browser component', asyn
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) { node.forEach(walk); return; }
     const element = node as { type?: unknown; props?: { children?: unknown; profile?: unknown } };
-    if (element.type === OrganizationProfileProvider) found.push(element.props?.profile);
+    if (element.type === ScreenGymProvider) found.push(element.props?.profile);
     walk(element.props?.children);
   };
   walk(tree);

@@ -17,6 +17,13 @@ import { PPBF_TRACES, SECOND_GYM_PROFILE } from '@/src/testing/organizationProfi
 jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfileOrNull: jest.fn(async () => jest.requireActual('@/src/testing/organizationProfileFixtures').SECOND_GYM_PROFILE),
 }));
+// The names page's read, which loads pg through the session check; with nobody signed in it is the store's.
+jest.mock('@/src/server/pilot/screenGym', () => ({
+  getScreenGym: async () => ({
+    signedIn: false,
+    profile: await jest.requireMock('@/src/server/pilot/organizationProfileStore').getOperatingOrganizationProfileOrNull(),
+  }),
+}));
 
 
 function expectNoPpbfTrace(text: string) {

@@ -26,6 +26,10 @@ jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfile: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
   getOperatingOrganizationProfileOrNull: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
 }));
+// The names page's read, which loads pg through the session check.
+jest.mock('@/src/server/pilot/screenGym', () => ({
+  getScreenGym: async () => ({ signedIn: false, profile: jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE }),
+}));
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a> }));
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 

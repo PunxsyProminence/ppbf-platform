@@ -15,6 +15,7 @@ import { roleWords } from '@/src/shared/roleWords';
 import { isRefusalSurface } from "./buildingMap";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
+import { useOrganizationProfile } from "./OrganizationProfileProvider";
 import { canUseOperationsHub } from "./operationsAccess";
 import FeedbackBox from "./FeedbackBox";
 import Corridor from "./Corridor";
@@ -84,6 +85,7 @@ export default function GlobalRoleHeader() {
   const router = useRouter();
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  const gym = useOrganizationProfile();
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
   /* Held against the signed-in stretch it was pressed in. The stretch ends
      whenever the cache goes empty (a sign-out, the idle sign-out), so a later
@@ -262,7 +264,8 @@ export default function GlobalRoleHeader() {
     return (
       <header data-session-bar="" className={SHELL}>
         <div className={BAR}>
-          <span className={EYEBROW}>PPBF</span>
+          {/* A refused screen is a signed-in one: the mark is that person's own gym. */}
+          <span className={EYEBROW}>{refusedHere ? gym?.shortName : "PPBF"}</span>
           {/* A refusal screen is still a signed-in screen: a marked gym tablet
               left on one must still sign itself out (lane U1, AS2-b). No plate
               here, so the refusal keeps its minimal chrome. */}

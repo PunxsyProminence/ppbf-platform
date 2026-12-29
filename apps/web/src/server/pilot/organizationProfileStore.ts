@@ -40,7 +40,7 @@ import type { OrganizationProfile } from '@/src/shared/organizationProfile';
 export const OPERATING_ORGANIZATION_ID = 'punxsy_prominence';
 
 const CACHE_MS = 60_000;
-const READ_TIMEOUT_MS = 2_500;
+export const READ_TIMEOUT_MS = 2_500;
 const FAILURE_HOLD_MS = 20_000;
 
 export class OrganizationProfileUnavailableError extends Error {
@@ -143,7 +143,7 @@ export function forgetOrganizationProfile(organizationId: string): void {
   failedAt.delete(organizationId);
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`ORGANIZATION_PROFILE_READ_TIMEOUT after ${ms} ms`)), ms);

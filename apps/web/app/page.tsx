@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import DonationQr from "@/components/DonationQr";
+import { OrganizationProfileProvider } from "@/components/OrganizationProfileProvider";
 import PhotoSlot from "@/components/PhotoSlot";
 import { DONATION_LINKS } from "@/src/shared/donationLinks";
 import PublicInterestForm from "@/components/PublicInterestForm";
@@ -229,7 +230,8 @@ export default async function HomePage() {
   const structuredData = structuredDataFor(org);
   const faqItems = faqItemsFor(org);
   return (
-    <>
+    // The page is the operating gym's whoever reads it, so its photo captions and form are too.
+    <OrganizationProfileProvider profile={org}>
       <script
         type="application/ld+json"
         // "<" is escaped so no stored value (the gym admin edits them, lane L31 P3) can close
@@ -730,6 +732,6 @@ export default async function HomePage() {
           </div>
         </footer>
       </main>
-    </>
+    </OrganizationProfileProvider>
   );
 }
