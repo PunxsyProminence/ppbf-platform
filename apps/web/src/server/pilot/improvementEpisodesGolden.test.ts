@@ -325,9 +325,10 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: range(11, 15), after: range(23, 27), sessions: 2, change: 1.6 } },
   },
   {
-    id: 'other-work-accepted-on-its-first-session-day', why: 'other work with no start day, accepted on day 30, the day of its only session: the session may have come before the acceptance, so the acceptance bounds nothing, and the work may have begun in the span',
+    id: 'other-work-accepted-on-its-first-session-day', why: 'other work with no start day, accepted on day 30, the day of its only session: it began after its acceptance (7.2), so on day 30 whichever came first that day, after the span',
     input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(30) }, startDay: null, recordedDay: D(30), sessionDays: [D(30)] })] }), rules: STRICT,
-    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+    want: { e1: [], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 0,
+    phases: { e1: { before: range(11, 15), after: range(23, 27), sessions: 2, change: 1.6 } },
   },
   {
     id: 'other-work-session-days-out-of-order', why: 'other work storing its session days out of order, day 30 then day 5: it covers the span',
@@ -733,6 +734,33 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: [12, 13, 14, 15, 24], after: range(31, 35), sessions: 1, change: 0.8 } },
   },
   {
+    id: 'lighter-other-work-held-on-its-acceptance-day', why: 'the same, with the other work also held on day 5, its acceptance day: it began after its acceptance (7.2) whichever came first that day, so still after this one\'s known start on day 3',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(2), D(26)] }), readings: energy([...range(12, 15), ...range(24, 26), ...range(31, 35)], [3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(3), recordedDay: D(15), sessionDays: [D(30)] }), work({ id: 'other', option: B, acceptance: { option: B, day: D(5) }, startDay: null, recordedDay: D(5), sessionDays: [D(5), D(7)] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [12, 13, 14, 15, 24], after: range(31, 35), sessions: 1, change: 0.8 } },
+  },
+  {
+    id: 'lighter-other-work-started-on-known-start-day', why: 'other work started on day 3, this one\'s known start day: which came first is not known, so the readings either set would leave out all go, the low point of days 14 and 15 with them, and too few are left',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(2), D(26)] }), readings: energy([...range(12, 15), ...range(24, 26), ...range(31, 35)], [3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(3), recordedDay: D(15), sessionDays: [D(30)] }), work({ id: 'other', option: B, acceptance: null, startDay: D(3), recordedDay: D(3), sessionDays: [D(6), D(7)] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [12, 13, 24], after: range(31, 35), sessions: 1 } },
+  },
+  {
+    id: 'lighter-other-work-accepted-on-known-start-day', why: 'other work with no start day, accepted on day 3, this one\'s known start day: it may have begun that day, so which came first is not known, and too few are left',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(2), D(26)] }), readings: energy([...range(12, 15), ...range(24, 26), ...range(31, 35)], [3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(3), recordedDay: D(15), sessionDays: [D(30)] }), work({ id: 'other', option: B, acceptance: { option: B, day: D(3) }, startDay: null, recordedDay: D(3), sessionDays: [D(6), D(7)] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [12, 13, 24], after: range(31, 35), sessions: 1 } },
+  },
+  {
     id: 'lighter-unknown-work-recorded-earlier', why: 'work of unknown delivery with no days at all, recorded on day 5, before this one\'s start on day 10: a record dates nothing, so it is not surely first; both sets go, and it cannot be placed',
     input: base({
       target: target({ chosenDay: D(9), askDays: [D(9), D(16)] }), readings: energy([...range(11, 19), ...range(23, 27)], [3, 3, 3, 3, 1, 1, 3, 3, 3, 4, 4, 4, 4, 4]),
@@ -1041,13 +1069,13 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
   },
   {
-    id: 'lighter-other-starts-on-first-session-day', why: 'other work starting on the first session day is not earlier, so on a gap only the trigger day goes; it is in the span',
+    id: 'lighter-other-starts-on-first-session-day', why: 'other work starting on day 20, the first session day of this work, which has no start day and so began on a day not known up to then: which came first is not known, so both sets go, the trigger day and the last two up to the ask on day 9, and too few are left',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', startDay: D(20), sessionDays: [] })],
     }),
-    rules: lighter(2), want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
-    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [6, 7, 11, 12], after: range(23, 27), sessions: 2 } },
   },
   {
     id: 'lighter-earliest-placed-day', why: 'other work with sessions on days 3 and 25 began on day 3, before this one\'s first session, and this one has no known start: the order is not known, so on a gap the second option\'s last N go too',
