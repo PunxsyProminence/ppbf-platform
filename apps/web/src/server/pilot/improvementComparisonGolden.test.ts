@@ -33,7 +33,7 @@ import {
   type ComparisonValues,
   type OptionStanding,
 } from './improvementComparison';
-import { buildEpisodes, type EpisodeExecution, type EpisodesResult, type RecordedOption } from './improvementEpisodes';
+import { buildEpisodes, type EpisodeExecution, type EpisodeReading, type EpisodesResult, type RecordedOption } from './improvementEpisodes';
 import type { DualCriterionRule, SingleCaseDesignPolicy } from './patterns/inference/singleCase';
 
 const GOLDEN_FILE = path.resolve(__dirname, '../../../../..', 'research/sim/golden/improvement_comparison.json');
@@ -67,8 +67,11 @@ const RISING = { before: [1, 2, 3, 4, 5], after: [5, 5, 5, 5, 5] }; // baseline 
 const D = (n: number): string => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
 
 /** Lays each piece of work in its own 40-day block, so every episode is usable and none touches another. */
-function episodes(works: readonly Work[]): EpisodesResult {
-  const readings: { day: string; value: number; observers: null }[] = [];
+function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'behaviour'; readonly better?: 'increase' | 'decrease' } = {}): EpisodesResult {
+  const kind = on.kind ?? 'energy';
+  // Coach-observed readings carry one coach and one time, so rule 5 holds.
+  const seen = kind === 'behaviour' ? { observers: ['c1'], time: '17:30:00' } : { observers: null };
+  const readings: EpisodeReading[] = [];
   const executions: EpisodeExecution[] = [];
   const askDays: string[] = [];
   works.forEach((work, i) => {
@@ -78,14 +81,14 @@ function episodes(works: readonly Work[]): EpisodesResult {
     const first = start + 6;
     const sessionDays = Array.from({ length: sessions }, (_, s) => D(s === sessions - 1 ? first + days : first + Math.min(s, days)));
     askDays.push(D(start));
-    work.before.forEach((value, k) => readings.push({ day: D(start + 1 + k), value, observers: null }));
-    work.after.forEach((value, k) => readings.push({ day: D(first + days + 1 + k), value, observers: null }));
+    work.before.forEach((value, k) => readings.push({ day: D(start + 1 + k), value, ...seen }));
+    work.after.forEach((value, k) => readings.push({ day: D(first + days + 1 + k), value, ...seen }));
     executions.push({
       id: `w${i + 1}`, adherence: 'delivered_as_planned', startDay: null, option: work.option, recordedDay: D(start),
       acceptance: { option: work.option, day: D(start) }, sessionDays, confounded: false,
     });
   });
-  const result = buildEpisodes({ target: { kind: 'energy', better: 'increase', chosenDay: D(0), askDays, trigger: null }, readings, executions },
+  const result = buildEpisodes({ target: { kind, better: on.better ?? 'increase', chosenDay: D(0), askDays, trigger: null }, readings, executions },
     { rule2: { version: 'strict' }, afterWithinDays: null });
   if (!result.episodes.every((e) => e.usable)) throw new Error('fixture: every episode must be usable');
   return result;
@@ -99,6 +102,8 @@ interface Want {
   readonly improvedAfter?: Readonly<Record<string, boolean>>;
   readonly leftOutForLimit?: readonly string[];
   readonly confirm?: readonly string[];
+  /** Lows of the difference test, [option, against, low], worked out apart from this code (scipy's t), to 9 places. */
+  readonly lows?: readonly (readonly [string, string, number])[];
 }
 
 interface GoldenCase {
@@ -119,6 +124,8 @@ const SCATTER = episodes([
   { option: B, ...FLAT }, { option: B, ...FLAT },
 ]);
 const twoBands = (edges: number[]): ComparisonValues => ({ ...VALUES, bandEdges: { ...VALUES.bandEdges, sessions: edges } });
+/** A against B, once each: A from [2, 3, 2, 3, 2] to `after`, B with no change. Spread (3.6 + A's after scatter) / 16. */
+const nearZero = (after: number[]) => episodes([{ option: A, before: [2, 3, 2, 3, 2], after }, { option: B, ...FLAT }]);
 
 const CASES: GoldenCase[] = [
   {
@@ -224,6 +231,27 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'DIFFERENT_CONDITIONS', confirm: [] },
   },
   {
+    id: 'unconfirmed-beside-past-limit', why: 'in the long band C is unconfirmed beside D, past a limit: nothing there could be compared, so nothing is asked, and A is named in the short band',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: option('drill-d'), ...FLAT, sessions: 10 }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'unconfirmed', setting: 'shown_elsewhere' }, [optionKey(option('drill-d'))]: { limit: 'past_limit', setting: 'shown_elsewhere' } },
+    values: twoBands([5]), arms: ARMS, want: { named: KA, abstain: null, confirm: [] },
+  },
+  {
+    id: 'limit-unreadable', why: 'a limit that cannot be read is never read as none',
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'unreadable', setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
+  },
+  {
+    id: 'standing-empty', why: 'a standing with nothing in it is an unconfirmed limit',
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: {} as OptionStanding }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
+  },
+  {
+    id: 'setting-unreadable', why: 'a setting that cannot be read is not known, so A is not named against B, shown elsewhere',
+    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'shown elsewhere' } as unknown as OptionStanding, [KB]: CLEAR }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
     id: 'practice-only-not-named', why: 'A\'s change was seen only where it was trained, and B\'s elsewhere',
     episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'practice_only' }, [KB]: CLEAR }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
@@ -239,10 +267,26 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null },
   },
   {
-    id: 'too-few-episodes', why: 'at least two episodes each: B has one, so A has nothing to be compared with',
+    id: 'too-few-episodes', why: 'at least two episodes each: B has one, so the band names nothing',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB),
     values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
-    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+    want: { named: null, abstain: 'TOO_FEW_EPISODES' },
+  },
+  {
+    id: 'least-one-names-the-larger', why: 'A twice at +2.0, B once at +3.4, C twice at 0: with a least of one, B is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, before: [1, 2, 1, 2, 1], after: [5, 5, 5, 4, 5] }, { option: C, ...FLAT }, { option: C, ...FLAT }]),
+    standings: allClear(KA, KB, KC), values: VALUES, arms: ARMS, want: { named: KB, abstain: null },
+  },
+  {
+    id: 'least-two-names-none', why: 'the same with a least of two: B is short, so A, the option tried more often, does not win by habit',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, before: [1, 2, 1, 2, 1], after: [5, 5, 5, 4, 5] }, { option: C, ...FLAT }, { option: C, ...FLAT }]),
+    standings: allClear(KA, KB, KC), values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS, want: { named: null, abstain: 'TOO_FEW_EPISODES' },
+  },
+  {
+    id: 'unconfirmed-and-too-few', why: 'B is short and its limit is not confirmed: the limit is asked first',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]),
+    standings: { [KA]: CLEAR, [KB]: { limit: 'unconfirmed', setting: 'shown_elsewhere' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
   },
   {
     id: 'enough-episodes', why: 'two episodes each',
@@ -289,6 +333,71 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'after_better' } },
   },
   {
+    id: 'near-zero-above', why: 'A from 2.4 to 3.6 against no change: the low of the difference is 0.0419, just above zero',
+    episodes: nearZero([2, 3, 4, 4, 5]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, lows: [[KA, KB, 0.041911783637]] },
+  },
+  {
+    id: 'near-zero-below', why: 'A from 2.4 to 3.4: answer 4, but the low of the difference is -0.0180, just below zero',
+    episodes: nearZero([2, 3, 4, 4, 4]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' }, lows: [[KA, KB, -0.018016373036]] },
+  },
+  {
+    id: 'allowance-one', why: 'A from 2.4 to 3.8 is named with an allowance of 1',
+    episodes: nearZero([2, 4, 4, 4, 5]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, lows: [[KA, KB, 0.268538060447]] },
+  },
+  {
+    id: 'allowance-two', why: 'the same with an allowance of 2: the variance doubles and the low falls below zero',
+    episodes: nearZero([2, 4, 4, 4, 5]), standings: allClear(KA, KB), values: { ...VALUES, allowance: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', lows: [[KA, KB, -0.200128820225]] },
+  },
+  {
+    id: 'confidence-90', why: 'A from 2.4 to 3.4 by another path is named at 90%',
+    episodes: nearZero([3, 3, 3, 4, 4]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, lows: [[KA, KB, 0.144695168574]] },
+  },
+  {
+    id: 'confidence-95', why: 'the same at 95%: the t multiple grows and the low falls below zero',
+    episodes: nearZero([3, 3, 3, 4, 4]), standings: allClear(KA, KB), values: { ...VALUES, confidence: 0.95 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', lows: [[KA, KB, -0.038537257223]] },
+  },
+  {
+    id: 'decrease-named', why: 'a target better when it falls: A falls by 2.0 and is named',
+    episodes: episodes([{ option: A, ...HARMFUL }, { option: B, ...FLAT }], { better: 'decrease' }), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'either_way' } },
+  },
+  {
+    id: 'decrease-baseline-improving', why: 'better when it falls, and A\'s baseline was already falling: ruling C abstains, so A is not known',
+    episodes: episodes([{ option: A, before: [3, 4, 1, 3, 1], after: [1, 2, 1, 2, 1] }, { option: B, ...FLAT }], { better: 'decrease' }), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'either_way' } },
+  },
+  {
+    id: 'policy-six-points', why: 'ruling C values that need six readings a side: every episode is insufficient evidence, so nothing is known',
+    episodes: TWO, standings: allClear(KA, KB),
+    values: { ...VALUES, episodeBar: { singleCasePolicy: { ...POLICY, minimumBaselineObservations: 6, minimumTreatmentObservations: 6 }, dualCriterionRule: RULE } }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'not_known' }, improvedAfter: { w1: false, w2: false } },
+  },
+  {
+    id: 'shares-ninths', why: 'coach-observed shares of 1/9, 4/9 and 2/9, each the same within its five: the spread is zero, not a rounding crumb',
+    episodes: episodes([{ option: A, before: Array(5).fill(1 / 9), after: Array(5).fill(4 / 9) }, { option: B, before: Array(5).fill(2 / 9), after: Array(5).fill(2 / 9) }], { kind: 'behaviour' }),
+    standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'not_known' }, improvedAfter: { w1: false, w2: false } },
+  },
+  {
+    id: 'per-session-wider', why: '(d) with the wider range: per-session 1.3 and 0 for A, 0 and 0 for B, so the scatter between episodes rules and nothing is named',
+    episodes: episodes([
+      { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5] }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] },
+      { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] }, { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] },
+    ]), standings: allClear(KA, KB), values: VALUES, arms: { order: 'per_session', pull: null, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
+  },
+  {
+    id: 'pulled-wider', why: '(e) with the wider range: B\'s four changes are all 1.0, so the scatter is zero and the simple figure stands; still no difference',
+    episodes: PULL, standings: allClear(KA, KB), values: VALUES, arms: { order: 'pulled', pull: 2, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
     id: 'unreadable', why: 'an unreadable target is not known',
     episodes: buildEpisodes({ target: { kind: 'energy', better: null, chosenDay: null, askDays: [], trigger: null }, readings: [], executions: [] },
       { rule2: { version: 'strict' }, afterWithinDays: null }),
@@ -315,10 +424,11 @@ function run(c: GoldenCase): unknown {
 
 function buildGolden(): string {
   const head = JSON.stringify({
-    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them; t_multiples come from the beta quantile.',
+    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of options, the figures the naming test reads.',
     answers: ANSWERS,
     not_known_reasons: NOT_KNOWN_REASONS,
     abstain_reasons: ABSTAIN_REASONS,
+    tolerance: { relative: 1e-12, absolute: 1e-12 },
     t_multiples: T_TABLE.map(([df, confidence]) => ({ df, confidence, t: tMultiple(df, confidence) })),
   }).slice(0, -1);
   const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, values: c.values, arms: c.arms }, expected: run(c) }));
@@ -357,6 +467,10 @@ describe('comparison golden vectors', () => {
     if (want.improvedAfter) expect(Object.fromEntries(got.episodes.map((e) => [e.executionId, e.improvedAfter]))).toEqual(want.improvedAfter);
     if (want.leftOutForLimit) expect(got.bands.flatMap((b) => b.leftOutForLimit)).toEqual(want.leftOutForLimit);
     if (want.confirm) expect(got.confirm).toEqual(want.confirm);
+    for (const [x, y, low] of want.lows ?? []) {
+      const found = got.bands.flatMap((b) => b.differences).find((d) => d.option === x && d.against === y);
+      expect(found?.low).toBeCloseTo(low, 9);
+    }
   });
 
   it('case ids are unique, and the cases reach every answer and every reason no option is named', () => {

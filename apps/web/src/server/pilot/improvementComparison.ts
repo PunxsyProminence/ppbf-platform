@@ -27,9 +27,20 @@
 // difference above zero, the limits, the practice-only guard and the least number of episodes are (c)'s under every arm,
 // and the answer shown for an option (3.2) is the same under every order arm.
 //
-// Readings of the design kept here: a band is blocked when two or more options have usable episodes in it and one has
-// an unconfirmed limit, and then no option is named anywhere (4.5: "No option is named"); an option whose answer is not
-// known still counts as one the named option must beat; a missing standing is an unconfirmed limit and an unknown setting.
+// Readings of the design kept here:
+//   * a band is blocked when two or more of its options are not out for a limit (section 6, "at least two options in a
+//     band could be compared") and one has an unconfirmed limit, and then no option is named anywhere (4.5: "No option
+//     is named");
+//   * a band where any option not out for a limit has fewer episodes than the least (4.3, "of each option in the band")
+//     names nothing, so the option tried more often cannot win by habit (section 8: "Familiar options must not win by
+//     habit"); when nothing is named for that reason the coach sees 4.5's "Not enough evidence to order these";
+//   * an option whose answer is not known still counts as one the named option must beat;
+//   * a standing that is missing or cannot be read is an unconfirmed limit and an unknown setting, never "clear"
+//     (section 6: "A limit that cannot be read is never read as 'none'");
+//   * readings all the same add exactly no scatter, so a spread of zero is found as zero (4.3, "Abstains: when the
+//     spread is zero"), whatever the rounding of their average;
+//   * the wider range's scatter is pooled over every (option, band), since an option's average is taken within a band;
+//     one episode's own answer under the wider range uses that scatter with m = 1.
 
 import type { Episode, EpisodesResult, RecordedOption } from './improvementEpisodes';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
@@ -53,15 +64,19 @@ export type NotKnownReason = (typeof NOT_KNOWN_REASONS)[number];
 
 /** Section 4.5: why no option is named, first that fits. */
 export const ABSTAIN_REASONS = [
-  'INPUT_UNREADABLE', 'FEWER_THAN_TWO_OPTIONS', 'DIFFERENT_CONDITIONS', 'CONFIRM_LIMITS', 'BANDS_DISAGREE', 'NO_CLEAR_DIFFERENCE',
+  'INPUT_UNREADABLE', 'FEWER_THAN_TWO_OPTIONS', 'DIFFERENT_CONDITIONS', 'CONFIRM_LIMITS', 'BANDS_DISAGREE', 'TOO_FEW_EPISODES',
+  'NO_CLEAR_DIFFERENCE',
 ] as const;
 export type AbstainReason = (typeof ABSTAIN_REASONS)[number];
 
+const LIMITS = ['clear', 'past_limit', 'does_not_fit', 'unconfirmed'] as const;
+const SETTINGS = ['shown_elsewhere', 'practice_only', 'not_known'] as const;
+
 export interface OptionStanding {
   /** From the limits (slice 1): past a limit and "does not fit" are out of the comparison and mentioned. */
-  readonly limit: 'clear' | 'past_limit' | 'does_not_fit' | 'unconfirmed';
+  readonly limit: (typeof LIMITS)[number];
   /** From the settings (slice 6). */
-  readonly setting: 'shown_elsewhere' | 'practice_only' | 'not_known';
+  readonly setting: (typeof SETTINGS)[number];
 }
 
 /** The values the simulation chooses. None is approved here. */
@@ -107,10 +122,23 @@ export interface BandOption extends Answered {
   readonly order: Estimate | null;
 }
 
+/** One option's order value less another's in a band, with the range the naming test reads. */
+export interface Difference {
+  readonly option: string;
+  readonly against: string;
+  readonly value: number;
+  readonly low: number;
+  readonly high: number;
+  readonly df: number;
+}
+
 export interface Band {
   readonly band: string;
   readonly options: readonly BandOption[];
+  /** Every option not out for a limit. */
   readonly comparable: readonly string[];
+  /** Each ordered pair of comparable options with a spread. An option is named only if every one of its lows is above 0. */
+  readonly differences: readonly Difference[];
   readonly tooFewEpisodes: readonly string[];
   readonly leftOutForLimit: readonly string[];
   readonly unconfirmed: readonly string[];
@@ -156,10 +184,13 @@ function pooled(groups: readonly (readonly number[])[]): { variance: number; df:
   let df = 0;
   for (const group of groups) {
     if (group.length < 2) continue;
-    const centre = mean(group);
-    for (const value of group) {
-      const d = value - centre;
-      squares += d * d;
+    // Readings all the same add nothing: the average of five 1/9s is not exactly 1/9.
+    if (!group.every((value) => value === group[0])) {
+      const centre = mean(group);
+      for (const value of group) {
+        const d = value - centre;
+        squares += d * d;
+      }
     }
     df += group.length - 1;
   }
@@ -222,7 +253,11 @@ export function compareOptions(
     return { state: 'unreadable', named: null, abstain: 'INPUT_UNREADABLE', confirm: [], spread: null, bands: [], episodes: [] };
   }
   const usable = result.episodes.filter((e): e is Episode & { option: RecordedOption; change: number; startingLevel: number } => e.usable);
-  const standing = (key: string): OptionStanding => (Object.hasOwn(standings, key) ? standings[key] : { limit: 'unconfirmed', setting: 'not_known' });
+  const standing = (key: string): OptionStanding => {
+    const given = (Object.hasOwn(standings, key) ? standings[key] : null) as Partial<Record<keyof OptionStanding, unknown>> | null;
+    const limit = LIMITS.find((known) => known === given?.limit) ?? 'unconfirmed';
+    return { limit, setting: SETTINGS.find((known) => known === given?.setting) ?? 'not_known' };
+  };
   const spreadFit = pooled(usable.flatMap((e) => [e.beforeValues, e.afterValues]));
   const spread = spreadFit !== null && spreadFit.variance > 0 ? spreadFit : null;
   const bar = values.episodeBar;
@@ -297,24 +332,27 @@ export function compareOptions(
       return { option: key, episodes: m, change, order, ...answerOf(shown, notKnown(group), values) };
     });
     const out = keys.filter((key) => ['past_limit', 'does_not_fit'].includes(standing(key).limit));
-    const unconfirmed = keys.length >= 2 ? keys.filter((key) => standing(key).limit === 'unconfirmed') : [];
-    const tooFewEpisodes = options.filter((o) => !out.includes(o.option) && o.episodes < values.minEpisodesPerOption).map((o) => o.option);
-    const compared = options.filter((o) => !out.includes(o.option) && !tooFewEpisodes.includes(o.option));
+    const compared = options.filter((o) => !out.includes(o.option));
+    const unconfirmed = compared.length >= 2 ? compared.filter((o) => standing(o.option).limit === 'unconfirmed').map((o) => o.option) : [];
+    const tooFewEpisodes = compared.filter((o) => o.episodes < values.minEpisodesPerOption).map((o) => o.option);
+    const differences: Difference[] = compared.flatMap((x) => compared.flatMap((y) => {
+      if (y === x || x.order === null || y.order === null) return [];
+      const value = x.order.value - y.order.value;
+      const df = Math.min(x.order.df, y.order.df);
+      const half = tMultiple(df, values.confidence) * Math.sqrt(x.order.variance + y.order.variance);
+      return [{ option: x.option, against: y.option, value, low: value - half, high: value + half, df }];
+    }));
     const settings = new Set(compared.map((o) => standing(o.option).setting));
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
       && (settings.size === 1 || standing(o.option).setting === 'shown_elsewhere');
-    const winner = unconfirmed.length > 0 || compared.length < 2 ? undefined : compared.find((x) => canBeNamed(x)
-      && compared.every((y) => {
-        if (y === x) return true;
-        if (y.order === null) return false;
-        const variance = x.order!.variance + y.order.variance;
-        const df = Math.min(x.order!.df, y.order.df);
-        return x.order!.value - y.order.value - tMultiple(df, values.confidence) * Math.sqrt(variance) > 0;
-      }));
+    const beats = (x: BandOption, y: BandOption) => differences.some((d) => d.option === x.option && d.against === y.option && d.low > 0);
+    const blocked = unconfirmed.length > 0 || tooFewEpisodes.length > 0 || compared.length < 2;
+    const winner = blocked ? undefined : compared.find((x) => canBeNamed(x) && compared.every((y) => y === x || beats(x, y)));
     return {
       band,
       options,
       comparable: compared.map((o) => o.option),
+      differences,
       tooFewEpisodes,
       leftOutForLimit: out,
       unconfirmed,
@@ -330,7 +368,9 @@ export function compareOptions(
   else if (!bands.some((b) => b.options.length >= 2)) abstain = 'DIFFERENT_CONDITIONS';
   else if (confirm.length > 0) abstain = 'CONFIRM_LIMITS';
   else if (named.length > 1) abstain = 'BANDS_DISAGREE';
-  else if (named.length === 0) abstain = 'NO_CLEAR_DIFFERENCE';
+  else if (named.length === 0) {
+    abstain = bands.some((b) => b.comparable.length >= 2 && b.tooFewEpisodes.length > 0) ? 'TOO_FEW_EPISODES' : 'NO_CLEAR_DIFFERENCE';
+  }
   return {
     state: 'read',
     named: abstain === null ? named[0] : null,
