@@ -16,6 +16,8 @@ import {
   APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
 } from '@/src/server/pilot/gapOutcomeVerdictApprovedV2';
 
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '@/src/server/pilot/lessonPolicyApprovedV2';
+
 import LearningBarsPage from './page';
 
 /**
@@ -48,7 +50,7 @@ jest.mock('@/components/BackHome', () => ({
   default: () => null,
 }));
 
-// The lesson bar is not offered (SIA-07; D5 of OD-2026-12-20-004): it waits for D2 and the converter.
+// The v1 kinds whose bar is v1. The lesson bar is the v2 set (OD-2026-12-27-006), below.
 const KINDS = ['pattern_formation', 'observer_calibration'] as const;
 const TITLES: Record<(typeof KINDS)[number], string> = {
   pattern_formation: 'Pattern labels',
@@ -280,25 +282,65 @@ describe('the gap-outcome verdict bar', () => {
   });
 });
 
-// SIA-07 (App Overwatch, #3002 comment 8036829339): D5 of OD-2026-12-20-004,
-// "the lesson bar waits for D2 and the converter". The page does not offer it,
-// and says so in one line; the save refuses it too (learningPolicies.pg.test.ts).
-describe('the lesson bar is not offered (SIA-07)', () => {
-  test('no lesson card and no button for it, even with a lesson row in force; one line says it waits', async () => {
-    withPolicies([{
-      policy_id: 'p-lesson', policy_kind: 'athlete_lesson', version: 1, status: 'active',
-      ratified_at: '2026-12-01T15:00:00.000Z', parameters: {}, citations: [],
-    }]);
+// The lesson bar is shown as the approved v2 set (OD-2026-12-27-006), with no button: that waits for the lesson evaluator
+// (App Overwatch, #3013 comment 8125884498).
+describe('the lesson bar', () => {
+  const lessonSection = () => screen.getByRole('region', { name: 'Lesson results' });
+  const stored = (parameters: unknown) => withPolicies([{
+    policy_id: 'p-lesson', policy_kind: 'athlete_lesson', version: 1, status: 'active',
+    ratified_at: '2026-12-28T15:00:00.000Z', parameters, citations: [],
+  }]);
+
+  test('it is shown with its numbers, who approved which, every cited source, and that it waits for the evaluator', async () => {
     render(<LearningBarsPage />);
-    await waitFor(() => expect(within(section('pattern_formation')).getByText('Not in force')).toBeInTheDocument());
-    expect(screen.getByText('The lesson results bar is not offered yet: it waits for its final numbers (D2) and the converter.'))
-      .toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Lesson results' })).toBeNull();
-    expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-labelledby'))).toEqual([
-      'bar-pattern_formation', 'bar-observer_calibration', 'bar-gap_outcome_verdict',
+    const region = await waitFor(() => lessonSection());
+    expect(await within(region).findByText('Not in force')).toBeInTheDocument();
+    expect(within(region).getByText(
+      'Nothing in the app reads this bar until the lesson evaluator is built. It waits for the evaluator before an admin can put it in force.',
+    )).toBeInTheDocument();
+    expect(within(region).getByText(/Compares 5\+ sessions before a lesson with 5\+ after/)).toBeInTheDocument();
+    expect(within(region).getByText(/Check 1: 96%\+ .*at 0\.05.*\(\|tau\| above 0\.2\)/)).toBeInTheDocument();
+    expect(within(region).getByText(/It misses most lessons that worked/)).toBeInTheDocument();
+    expect(within(region).getByText(/Two AI reviewers, not the owner, approved the six/)).toBeInTheDocument();
+    expect(within(region).getByText('engineFields.minimumNonoverlap: 0.96')).toBeInTheDocument();
+    expect(within(region).getByText('bar.effectRule.shiftSd: 0.25')).toBeInTheDocument();
+    for (const citation of APPROVED_LESSON_POLICY_V2_CITATIONS) {
+      expect(within(region).getByText(citation.source)).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/not offered yet/)).toBeNull();
+    expect(screen.getAllByRole('region').map((item) => item.getAttribute('aria-labelledby'))).toEqual([
+      'bar-pattern_formation', 'bar-observer_calibration', 'bar-athlete_lesson', 'bar-gap_outcome_verdict',
     ]);
-    expect(screen.getAllByRole('button', { name: 'Put in force' })).toHaveLength(3);
-    expect(screen.queryByText(/lesson that worked/)).toBeNull();
-    expect(screen.queryByText('effectRule.shiftSd: 0.25')).toBeNull();
   });
+
+  test('no button for it, for the admin who can put the other three in force', async () => {
+    render(<LearningBarsPage />);
+    const region = await waitFor(() => lessonSection());
+    expect(await within(region).findByText('Not in force')).toBeInTheDocument();
+    expect(await screen.findAllByRole('button', { name: 'Put in force' })).toHaveLength(3);
+    expect(within(region).queryByRole('button')).toBeNull();
+  });
+
+  test('a saved v2 set reads as saved, never as in force, and still says nothing reads it', async () => {
+    // Keys in another order, as the database returns them.
+    stored({ engineFields: Object.fromEntries(Object.entries(APPROVED_LESSON_POLICY_V2.engineFields).reverse()), bar: APPROVED_LESSON_POLICY_V2.bar });
+    render(<LearningBarsPage />);
+    const region = await waitFor(() => lessonSection());
+    expect(await within(region).findByText(/^Saved: version 1, since /)).toBeInTheDocument();
+    expect(within(region).queryByText(/in force/i)).toBeNull();
+    expect(within(region).getByText('Nothing in the app reads this bar until the lesson evaluator is built.')).toBeInTheDocument();
+    expect(within(region).queryByRole('button')).toBeNull();
+  });
+
+  test.each([['a v1 lesson bar', APPROVED_LESSON_POLICY_V2.bar], ['no parameters', null],
+    ['other engine numbers', { ...APPROVED_LESSON_POLICY_V2, engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, minimumNonoverlap: 0.9 } }]])(
+    'a stored row with %s does not read as this bar saved',
+    async (_label, parameters) => {
+      stored(parameters);
+      render(<LearningBarsPage />);
+      const region = await waitFor(() => lessonSection());
+      expect(await within(region).findByText('Not in force')).toBeInTheDocument();
+      expect(within(region).queryByText(/(In force|Saved): version/)).toBeNull();
+    },
+  );
 });

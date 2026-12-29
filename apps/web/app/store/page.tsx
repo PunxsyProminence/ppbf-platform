@@ -71,7 +71,7 @@ export default function StoreIndexPage() {
           </Link>
         )}
         <p className="mt-4 text-[11px] font-mono uppercase tracking-[0.3em] text-[color:var(--brass-800)]">Shop</p>
-        <h1 className="mt-2 font-display text-3xl font-black tracking-tight">Equipment Store</h1>
+        <h1 className="mt-2 font-display text-3xl font-black tracking-tight">Gear Store</h1>
         <p className="mt-2 text-sm leading-6 text-[var(--gray-dark)]">
           Buying gear here supports the gym directly.
         </p>

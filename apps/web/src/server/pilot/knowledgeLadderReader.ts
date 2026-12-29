@@ -8,8 +8,8 @@
 //   confirmation can never disagree. The reason codes beside it are worked out from the same rows; a snapshot counts
 //   only when the function says so AND no reason applies, and one the function refuses with no reason found is still
 //   not counted (NOT_IN_CONTEXT): fail closed.
-// - D5: the lesson bar waits. A lesson row never counts here (LESSON_BAR_HELD), whatever it carries; item 15 changes
-//   this when it lands the v2 bar.
+// - D5: the lesson bar waits. A lesson row never counts here (LESSON_BAR_HELD), whatever it carries. The v2 bar
+//   can now be ratified; this hold is lifted by its own later change (audit item 19), not by that.
 // - D1 and D3: states only, in the existing ids (policy_kind, tier, snapshot, intervention and outcome ids). Never
 //   returned: a lesson label word, ruling C's verdict or either test's own (no component "effect"), the evaluation
 //   JSON, the admitted report ids, the bar ids. The page's words are product UI (U3), not this module's.
@@ -60,7 +60,7 @@ export const KNOWLEDGE_LADDER_REASONS = [
   'PATTERN_BAR_NOT_IN_FORCE', // the pattern bar it was judged by is no longer in force
   'CALIBRATION_BAR_NOT_IN_FORCE', // no calibration bar, or the one it was judged by is no longer in force
   'NOT_IN_CONTEXT', // the database's D23 function refuses it and none of the above was found: fail closed
-  'LESSON_BAR_HELD', // D5: lessons never count until item 15 lands the v2 lesson bar
+  'LESSON_BAR_HELD', // D5: lessons never count until this hold is lifted, after the v2 bar is ratified (audit item 19)
 ] as const;
 export type KnowledgeLadderReason = (typeof KNOWLEDGE_LADDER_REASONS)[number];
 

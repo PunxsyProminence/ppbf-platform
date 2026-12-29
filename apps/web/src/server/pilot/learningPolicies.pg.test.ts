@@ -3,8 +3,8 @@
 // its own chain and one bar in force, and another gym's admin cannot sign this
 // gym's bar. It ratifies the approved v1 pattern and calibration bars
 // (learningPolicyApprovedV1.ts), the way a gym admin will; the lesson bar is
-// refused with no row written (SIA-07; D5 of OD-2026-12-20-004: "the lesson
-// bar waits for D2 and the converter"). The gap-outcome verdict bar (OD-2026-12-23-001)
+// taken only as the approved v2 set (OD-2026-12-27-006), and what is stored
+// converts; the v1 lesson bar alone is refused with no row written. The gap-outcome verdict bar (OD-2026-12-23-001)
 // is ratified through the real route: exact bar and sources only, the
 // organization admin of the session's gym only, and read back as its reader
 // (gapOutcome.ts) takes it.
@@ -38,6 +38,8 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from './lessonPolicyApprovedV2';
+import { convertLessonBar } from './lessonPolicyConverter';
 import { standingBars } from './patterns/fromStore';
 
 // The session is mocked, and only the session: the route, the save and the
@@ -194,7 +196,7 @@ describe('ratifying a bar', () => {
     ratifiedByAccountId: OFFICE, ratifiedByRole: 'organization_admin', ...overrides,
   });
 
-  test('the first is version 1; the next supersedes it; each kind keeps its own chain; the lesson bar is held', async () => {
+  test('the first is version 1; the next supersedes it; each kind keeps its own chain; the v1 lesson bar is refused', async () => {
     const v1 = await ratify();
     expect(v1).toEqual(expect.objectContaining({
       version: 1, status: 'active', supersedes_policy_id: null,
@@ -203,10 +205,10 @@ describe('ratifying a bar', () => {
     // Re-ratifying the approved bar is the only new version the save allows (OD-2026-10-18-003).
     const v2 = await ratify();
     expect(v2).toEqual(expect.objectContaining({ version: 2, status: 'active', supersedes_policy_id: v1.policy_id }));
-    // SIA-07: the approved v1 lesson bar, exactly as approved, is refused before any write.
+    // SIA-07: the v1 lesson bar alone converts to nothing, so it is refused before any write.
     await expect(ratify({
       kind: 'athlete_lesson', parameters: APPROVED_ATHLETE_LESSON_V1, citations: APPROVED_CITATIONS_V1.athlete_lesson,
-    })).rejects.toMatchObject({ status: 409, code: 'LESSON_BAR_HELD', message: expect.stringContaining('waits for D2 and the converter') });
+    })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Only the approved v2 lesson bar') });
     const calibration = await ratify({
       kind: 'observer_calibration', parameters: APPROVED_OBSERVER_CALIBRATION_V1,
       citations: APPROVED_CITATIONS_V1.observer_calibration,
@@ -394,23 +396,46 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     expect((await writer.listLearningPolicies(ORG)).filter((row) => row.policy_kind === 'pattern_formation').length).toBe(2);
   });
 
-  // SIA-07 (App Overwatch, #3002 comment 8036829339): "The app should refuse ratifying the lesson bar".
-  test('the approved v1 lesson bar, sent as the page used to send it, is refused through the route: 409, and no row is written', async () => {
-    const lessonRows = async () => (await db.query<{ n: number }>(
-      `select count(*)::int as n from pilot.learning_policies where policy_kind = 'athlete_lesson'`,
-    )).rows[0].n;
-    const total = async () => (await db.query<{ n: number }>(`select count(*)::int as n from pilot.learning_policies`)).rows[0].n;
-    const before = await total();
-    for (const [accountId, organizationId] of [[OFFICE, ORG], [OTHER_OFFICE, OTHER_ORG]]) {
-      as({ accountId, organizationId });
-      const { status, body } = await post(JSON.parse(JSON.stringify({
-        kind: 'athlete_lesson', parameters: APPROVED_ATHLETE_LESSON_V1, citations: APPROVED_CITATIONS_V1.athlete_lesson,
-      })));
-      expect(status).toBe(409);
-      expect(body.error).toBe('The lesson bar cannot be put in force yet: it waits for D2 and the converter (D5 of OD-2026-12-20-004).');
+  // SIA-07: only the approved v2 set (OD-2026-12-27-006); the v1 bar alone converts to nothing.
+  test('the lesson bar through the route: anything but the approved v2 set is a 400 with no row; the set is stored, and converts', async () => {
+    const lessonRows = async (organizationId: string) => (await writer.listLearningPolicies(organizationId))
+      .filter((row) => row.policy_kind === 'athlete_lesson');
+    const inForce = async () => convertLessonBar(writer.lessonBarInForce(await writer.listActiveLearningPolicies(ORG)));
+    const sent = () => JSON.parse(JSON.stringify({
+      kind: 'athlete_lesson', parameters: APPROVED_LESSON_POLICY_V2, citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
+    }));
+    const looser = sent();
+    looser.parameters.engineFields.minimumNonoverlap = 0.9;
+    as({ accountId: OFFICE, organizationId: ORG });
+    for (const body of [
+      { ...sent(), parameters: APPROVED_ATHLETE_LESSON_V1, citations: APPROVED_CITATIONS_V1.athlete_lesson },
+      { ...sent(), parameters: APPROVED_ATHLETE_LESSON_V1 },
+      { ...sent(), citations: APPROVED_CITATIONS_V1.athlete_lesson },
+      looser,
+    ]) {
+      const { status, body: answer } = await post(JSON.parse(JSON.stringify(body)));
+      expect(status).toBe(400);
+      expect(answer.error).toContain('Only the approved v2 lesson bar');
     }
-    expect(await lessonRows()).toBe(0);
-    expect(await total()).toBe(before);
+    expect(await lessonRows(ORG)).toEqual([]);
+    // Nothing ratified: the converter abstains.
+    expect((await inForce()).state).toBe('refused');
+
+    const { status, body } = await post(sent());
+    expect(status).toBe(201);
+    expect(await lessonRows(ORG)).toEqual([expect.objectContaining({
+      policy_id: body.policy?.policy_id, version: 1, status: 'active',
+      parameters: APPROVED_LESSON_POLICY_V2, citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
+      ratified_by_account_id: OFFICE, ratified_by_role: 'organization_admin',
+    })]);
+    expect(await lessonRows(OTHER_ORG)).toEqual([]);
+    expect(await inForce()).toMatchObject({
+      state: 'converted',
+      policies: { behaviourLesson: {
+        lessonPolicy: { policyVersion: '1', ratifiedByAccountId: OFFICE, minimumTransferContexts: 1 },
+        verdictPolicy: { minimumNonoverlap: 0.96, maximumBaselineTrend: 0.2 },
+      } },
+    });
   });
 
   // #3003 review note N1 (comment 8037029096), on the real route and database.

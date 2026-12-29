@@ -81,7 +81,7 @@ export interface AssessLessonCalibrationInput {
   /** The gym's ratified calibration bar, or null when none is in force. */
   readonly calibration: Pick<ObserverCalibrationBar,
   'minimumAgreement' | 'minimumKappa' | 'minimumPairedJudgments' | 'ongoingDoubleCodedShare' | 'ongoingDoubleCodedScope'> | null;
-  /** Where the baseline phase begins, an ISO instant. The caller's, as no source sets one. */
+  /** Where the baseline phase begins, an ISO instant: the look's own `baselineFrom` (SHADOW_LESSON_CONVERTER_DESIGN.md, 8a). */
   readonly baselineFrom: string;
   /** The intervention's actual start, an ISO instant. */
   readonly interventionStart: string;
