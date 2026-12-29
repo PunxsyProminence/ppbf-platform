@@ -591,7 +591,7 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'] },
   },
   {
-    id: 'lighter-earlier-not-delivered', why: 'an earlier option that was never delivered is still an earlier option, so this one is a second option and loses the last N',
+    id: 'lighter-earlier-not-delivered', why: 'other work never delivered, started on day 2, while this one has no known start: the order is not known, and on a gap the first option leaves out only the trigger days, so the second option\'s last N go too',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', startDay: D(2), sessionDays: [] })],
@@ -789,6 +789,15 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
   },
   {
+    id: 'lighter-start-day-earlier-hand-picked-planned-option', why: 'the same with the never-delivered work issued from "Show options": option B, accepted on day 2 and started on day 3. An option and its acceptance do not make it delivered, so the order is still not known and both sets go',
+    input: base({
+      target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(20) }), work({ id: 'other', option: B, acceptance: { option: B, day: D(2) }, adherence: 'not_delivered', startDay: D(3), recordedDay: D(3), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
+  },
+  {
     id: 'lighter-start-day-earlier-hand-picked-delivered', why: 'the same with the other work delivered, a session on day 4: it surely came first, so this hand-picked work is a second option: the last two up to its recorded day 10 go, and the readings at the ask on day 14 stay (4.4)',
     input: base({
       target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
@@ -926,7 +935,7 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
   },
   {
-    id: 'lighter-earliest-placed-day', why: 'other work with sessions on days 3 and 25 began on day 3, so on a gap this one is a second option',
+    id: 'lighter-earliest-placed-day', why: 'other work with sessions on days 3 and 25 began on day 3, before this one\'s first session, and this one has no known start: the order is not known, so on a gap the second option\'s last N go too',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(3), D(25)] })],
@@ -955,7 +964,7 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: [] }, phases: { e1: { before: [10, 11, 12, 13, 14], after: range(23, 27), sessions: 2 } },
   },
   {
-    id: 'lighter-earlier-start-day-only', why: 'earlier work placed only by its start day makes this a second option, so the last N up to the ask go too',
+    id: 'lighter-earlier-start-day-only', why: 'other work placed only by its start day on day 2 may have begun first, so the order is not known, and on a gap the second option\'s last N up to the ask go too',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', recordedDay: D(30), startDay: D(2), sessionDays: [] })],
