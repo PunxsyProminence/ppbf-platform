@@ -58,4 +58,8 @@ it('wears its clothes on screen only, and puts nothing on a code', () => {
   const outside = sheet.replace(/@media screen \{[\s\S]*?\n\}/, '').replace(/@media screen and \(forced-colors: active\) \{.*\}/, '').trim();
   expect(outside).toBe('');
   expect(sheet).not.toMatch(/svg|donate-qr|filter|opacity|rotate/);
+  // The lid ends above where the label starts, and the tin is behind it.
+  const px = (part: string, what: string) => Number(new RegExp(`\\.${part} \\{[^}]*?[ ;]${what}: (\\d+)(?:px)?`).exec(sheet)?.[1]);
+  expect(px('can::after', 'top') + px('can::after', 'height')).toBeLessThan(px('can', 'padding'));
+  expect(sheet).toMatch(/\.can::before \{[^}]*z-index: -1;/);
 });

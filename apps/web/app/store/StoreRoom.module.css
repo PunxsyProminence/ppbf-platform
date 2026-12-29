@@ -26,7 +26,7 @@
 .case { flex: var(--n) 1 calc(var(--n) * 300px); min-width: min(100%, 300px); padding: 0 14px 30px; background: repeating-linear-gradient(90deg, rgb(0 0 0 / .2) 0 2px, transparent 2px 11px, rgb(255 190 120 / .06) 11px 13px, transparent 13px 23px), linear-gradient(#6b3b1c, #3f200e); box-shadow: inset 0 0 0 3px #221006, inset 0 3px 0 4px rgb(255 205 150 / .22), 0 18px 22px rgb(0 0 0 / .65); }
 .case > h2 { margin: 0; padding: 16px 8px 12px; color: #ffe3a6; font: 400 30px/1.1 var(--letters); letter-spacing: .02em; text-transform: uppercase; text-shadow: 0 2px 2px #000; overflow-wrap: anywhere; }
 /* Behind the glass: a warm tube along the top, and the light it throws down the back wall. */
-.case > ul { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); margin: 0; padding: 14px 0 0; list-style: none; background: linear-gradient(#fff2c4, #ffc766) 0 0 / 100% 8px no-repeat, radial-gradient(ellipse 80% 340px at 50% 0, rgb(255 190 92 / .42), transparent), #1d140d; box-shadow: inset 0 0 0 3px #120a05, inset 0 0 40px #000; }
+.case > ul { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); margin: 0; padding: 14px 0 0; list-style: none; background: linear-gradient(#fff2c4, #ffc766) 0 0 / 100% 8px no-repeat, radial-gradient(ellipse 80% 340px at 50% 0, rgb(255 190 92 / .36), transparent), #1d140d; box-shadow: inset 0 0 0 3px #120a05, inset 0 0 40px #000; }
 /* The glass itself: two streaks, over the goods and never in the way of a finger. */
 .case > ul::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 24%, rgb(255 255 255 / .055) 24.5% 31%, transparent 31.5% 60%, rgb(255 255 255 / .04) 60.5% 63%, transparent 63.5%); }
 /* Each thing stands on the shelf, whose front edge runs the length of the case. */
@@ -36,16 +36,16 @@
 /* The price: a ticket with its corners cut and a hole for the string. */
 .case .ticket { margin: 6px 0 2px; padding: 9px 22px 9px 44px; rotate: -2deg; background: radial-gradient(circle at 22px 50%, #1d140d 0 6px, #a3211a 7px 10px, transparent 11px), url('/look/manila.webp') 0 0 / 512px, #f3e6c4; clip-path: polygon(18px 0, 100% 0, 100% 100%, 18px 100%, 0 calc(100% - 16px), 0 16px); color: #7a1510; font: 400 40px/1.1 var(--letters); text-shadow: none; }
 .case .elsewhere { font-weight: 700; }
-/* Buy is a brass tag; what cannot be bought here is a line of words, and looks like nothing to press. */
-.buy { overflow-wrap: anywhere; display: flex; align-items: center; min-height: 66px; min-width: min(100%, 190px); max-width: 100%; margin-top: auto; padding: 8px 24px 8px 58px; background: radial-gradient(circle at 28px 50%, #2a1a10 0 6px, #7d5a17 7px 10px, transparent 11px), linear-gradient(100deg, #d9a93f, #f7dd8e 42%, #cf9a35 60%, #e3bb56); clip-path: polygon(22px 0, 100% 0, 100% 100%, 22px 100%, 0 68%, 0 32%); font: 400 23px/1.12 var(--letters); text-decoration: none; text-shadow: none; text-transform: uppercase; }
+/* Buy is a brass tag; what cannot be bought here is a line of words, and looks like nothing to press. The tag is cut out
+   behind the link, never the link itself: cutting that would cut off the ring that shows where the keyboard is. */
+.buy { position: relative; isolation: isolate; display: flex; align-items: center; min-height: 66px; min-width: min(100%, 190px); max-width: 100%; margin-top: auto; padding: 8px 24px 8px 58px; font: 400 23px/1.12 var(--letters); text-decoration: none; text-shadow: none; text-transform: uppercase; overflow-wrap: anywhere; }
+.buy::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 28px 50%, #2a1a10 0 6px, #7d5a17 7px 10px, transparent 11px), linear-gradient(100deg, #d9a93f, #f7dd8e 42%, #cf9a35 60%, #e3bb56); clip-path: polygon(22px 0, 100% 0, 100% 100%, 22px 100%, 0 68%, 0 32%); }
 .buy.buy, .buy.buy:hover { color: var(--night); }
 .buy:hover { filter: brightness(1.09); }
 .buy:active { translate: 0 3px; }
-/* The tag's cut corners would cut the usual ring off, so its own is drawn inside. */
-.buy.buy.buy.buy:focus-visible { outline: 5px solid var(--night); outline-offset: -9px; box-shadow: none; }
 .case .ask { margin-top: auto; padding-top: 10px; }
 
 @media (min-width: 720px) { .shop { padding: 18px 26px 60px; } .case { padding: 0 20px 36px; } .board { padding: 14px 32px; } }
 /* On paper out of a printer there is no case and no light, and pale letters would not show. */
 @media print { .shop.shop.shop.shop :is(h1, h2, h3, p, a, span) { color: #000000; text-shadow: none; } }
-@media (forced-colors: active) { .case, .board, .buy, .ticket, .notice { border: 2px solid; clip-path: none; } }
+@media (forced-colors: active) { .case, .board, .buy, .case .ticket, .notice { border: 2px solid; clip-path: none; } }

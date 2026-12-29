@@ -120,3 +120,10 @@ it('folds a long name or address instead of pushing the page sideways', () => {
     expect(sheet.slice(sheet.indexOf(`\n${part} {`)).split('}')[0]).toContain('overflow-wrap: anywhere');
   }
 });
+
+it('cuts no corner off a link, so the ring round the one the keyboard is on shows whole', () => {
+  const sheet = readFileSync(path.join(__dirname, 'StoreRoom.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const onLinks = [...sheet.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter(([, on]) => /(?:\.buy|\.gym|\ba)(?:\.\w+|:[\w-]+)*\s*(?:,|$)/.test(on.trim()));
+  expect(onLinks.length).toBeGreaterThan(3);
+  for (const [, , says] of onLinks) expect(says).not.toMatch(/clip-path:(?! none)|overflow:|outline|mask/);
+});
