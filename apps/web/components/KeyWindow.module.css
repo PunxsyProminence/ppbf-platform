@@ -1,0 +1,97 @@
+/* THE KEY WINDOW (KeyWindow.tsx): a green booth on the brick by the door, where a new key is cut and hung on a tag. Its
+   sign is over it, the bars and the key board are on the left, and what there is to fill in is a slip on the right.
+   /activate, /change-pin and /auth/link stand in it; /login is the lockers past it (SignInRoom.module.css).
+   Drawn here and in public/look; no photograph, no logo. Buttons, fields, tags and notices are the house look's. A phone
+   comes first: there the window is a strip with the key lying down. */
+
+.page { min-height: 100vh; padding: 22px 10px 40px; }
+.booth {
+  --t-xs: 19.1px; --t-sm: 19.1px; --night: #17100b; --iron: #101a14;
+  --worn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='560' height='560'%3E%3Cfilter id='a' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.018 .04' numOctaves='6' seed='33' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .1 0 0 0 0 .06 0 0 0 0 .03 0 0 0 7 -4.4'/%3E%3C/filter%3E%3Crect width='560' height='560' filter='url%28%23a%29' opacity='.75'/%3E%3C/svg%3E");
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 28px; max-width: 1080px; margin: 0 auto; padding: 0 12px 30px; color: #fff4d9; text-shadow: none;
+  background: repeating-linear-gradient(90deg, rgb(0 0 0 / .5) 0 3px, rgb(255 255 255 / .06) 3px 5px, transparent 5px 86px), var(--worn) 0 0 / 560px, linear-gradient(#2c4a38, #1d3326);
+  border: 5px solid var(--iron); box-shadow: inset 0 0 0 3px rgb(196 220 190 / .2), 0 18px 26px rgb(0 0 0 / .7);
+}
+.booth > * { min-width: 0; margin: 22px 0 0; }
+.booth p:not([aria-hidden]), .booth label { font-size: 20px; line-height: 1.45; overflow-wrap: anywhere; }
+.booth :is(h1, h2, input, button, a, section) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+
+/* The sign over the window: painted board, a gilt line round it. */
+.booth > .sign { display: grid; gap: 10px; margin: 0 -12px; padding: 24px 20px 26px; text-align: center; background: #101c15; border-bottom: 5px solid var(--iron); box-shadow: inset 0 0 0 6px #101c15, inset 0 0 0 9px #b98d3c; }
+.sign p { max-width: 62ch; margin: 0 auto; }
+
+/* ------------------------------------------------------------- the window */
+.window {
+  position: relative; height: 158px; overflow: hidden; border: 6px solid var(--iron); outline: 3px solid rgb(196 220 190 / .22); box-shadow: 0 8px 14px rgb(0 0 0 / .6);
+  /* The bars, the lamp over them, and the gym's keys on their board behind. */
+  background: repeating-linear-gradient(90deg, transparent 0 58px, #0c0a07 58px 60px, #a8853f 60px 63px, #6b4c1b 63px 67px, #0c0a07 67px 69px),
+    radial-gradient(ellipse 80% 70% at 50% 18%, rgb(255 214 140 / .3), transparent 75%), linear-gradient(rgb(10 7 4 / .3), rgb(10 7 4 / .66)),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='69' height='104'%3E%3Cpath d='M0 10h69' stroke='%2317100b' stroke-width='3'/%3E%3Cpath d='M31 6v12' stroke='%23c9c0ac' stroke-width='3'/%3E%3Cg fill='%23a27a36' stroke='%2317100b' stroke-width='2'%3E%3Cpath d='M27 40h9v7l-4 3 4 4v6l-5 3 5 4v9l-5 6-4-5z'/%3E%3Cpath fill-rule='evenodd' d='M31 14a14 14 0 1 0 .1 0zM31 18a4 4 0 1 1-.1 0z'/%3E%3C/g%3E%3C/svg%3E") 0 34px / 69px 104px,
+    #4a3218;
+}
+.hook { position: absolute; inset: 0 0 18px; display: flex; align-items: center; justify-content: center; }
+.key { flex: none; width: 104px; height: 268px; margin: 0 -74px; rotate: -90deg; overflow: visible; filter: drop-shadow(-7px 5px 4px rgb(0 0 0 / .7)); }
+.old { rotate: -104deg; translate: 0 -10px; }
+.hook:has(.old) .key:not(.old) { translate: 8px 20px; }
+.cut { fill: none; stroke: #fffbe8; stroke-width: 4; }
+.letter { position: absolute; bottom: 14px; left: 50%; height: 104px; translate: -50% 0; filter: drop-shadow(0 6px 5px rgb(0 0 0 / .7)); }
+.hook:has(.key) ~ .letter { left: 12px; height: 76px; translate: 0 0; }
+
+/* The shutter, rolled up over the window or run down to the ledge. */
+.shutter { position: absolute; inset: 0 0 auto; height: 22px; background: repeating-linear-gradient(#aeb1a8 0 3px, #7e827a 3px 15px, #3b3e39 15px 20px, #14150f 20px 22px); box-shadow: 0 5px 8px rgb(0 0 0 / .7); }
+.shut .shutter { height: calc(100% - 18px); }
+/* The ledge things are pushed across: worn plank, a bright edge. */
+.ledge { position: absolute; inset: auto 0 0; height: 18px; background: repeating-linear-gradient(91deg, rgb(40 20 6 / .35) 0 2px, transparent 2px 17px), linear-gradient(#c08c4c, #7d4f22 60%, #3b220d); border-top: 2px solid #17100b; }
+
+/* ---------------------------------------------------- the steps of the job */
+.steps { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 12px; padding: 0; list-style: none; font: 700 20px/1.2 var(--font-body, sans-serif); }
+.steps > li:not([aria-hidden]) { padding: 9px 14px; border: 3px solid #cdb98f; background: #101c15; color: #fff4d9; }
+/* The one that is on is a brass plate: filled, not only another colour. */
+.steps > .on:not([aria-hidden]) { border-color: var(--night); outline: 3px solid #ffd98c; background: linear-gradient(#ffe3a0, #d8a648); color: var(--night); }
+
+/* ------------------------------------------------------------- the papers */
+/* A slip off the pad, hung on a nail: holes along the edge it was torn from. */
+.slip { position: relative; display: flex; flex-direction: column; gap: 24px; padding: 48px 16px 28px; color: var(--night); background: radial-gradient(circle, #9a8658 0 3px, transparent 3.6px) 0 0 / 17px 13px repeat-x, url('/look/bone.webp') 0 0 / 512px, #ece2c6; box-shadow: inset 0 0 34px rgb(120 84 40 / .26), 0 12px 20px rgb(0 0 0 / .6); }
+.slip::before { content: ''; position: absolute; top: 19px; left: calc(50% - 9px); width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #f4efe2, #8d8779 45%, #2b2823); box-shadow: 0 4px 4px rgb(0 0 0 / .55); }
+.slip > * { min-width: 0; margin: 0; }
+.slip form { margin: 0; }
+/* The tag that goes on a finished key: two corners off, an eyelet, and a green band under it. */
+.tag { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 22px; padding: 74px 18px 32px; color: var(--night); text-align: center; filter: drop-shadow(0 11px 9px rgb(0 0 0 / .6)); }
+.tag::before { content: ''; position: absolute; inset: 0; z-index: -1; clip-path: polygon(54px 0, calc(100% - 54px) 0, 100% 58px, 100% 100%, 0 100%, 0 58px); background: linear-gradient(transparent 58px, #1c5230 58px 66px, transparent 66px), url('/look/manila.webp') 0 0 / 512px, #dec48e; }
+.tag::after { content: ''; position: absolute; top: 15px; left: calc(50% - 15px); width: 30px; height: 30px; border: 8px solid #a3211a; border-radius: 50%; background: #0c140f; }
+.tag > * { margin: 0; }
+.booth > .out { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+
+/* ------------------------------------------------------------ wide screens */
+@media (min-width: 720px) {
+  .page { padding: 34px 20px 56px; }
+  /* The last row takes what the window has over, so nothing on the right is pulled apart. */
+  .booth { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); grid-template-rows: auto repeat(5, auto) 1fr; padding: 0 24px 34px; }
+  .booth > * { grid-column: 2; }
+  .booth > .sign { grid-column: 1 / -1; margin: 0 -24px; padding: 30px 34px 32px; }
+  .booth > .window { grid-area: 2 / 1 / -1 / 2; height: auto; min-height: 470px; max-height: 660px; }
+  .hook { inset: 54px 0 auto; align-items: flex-start; }
+  .hook::before { content: ''; position: absolute; top: -16px; left: calc(50% - 5px); z-index: 1; width: 10px; height: 46px; border-radius: 0 0 6px 6px; background: linear-gradient(90deg, #45413a, #f0ece2 40%, #5d5a54); box-shadow: 0 3px 4px rgb(0 0 0 / .6); }
+  .key { width: 146px; height: 376px; margin: 0; rotate: 3deg; transform-origin: 50% 10%; }
+  .old { position: absolute; rotate: 19deg; translate: 0 0; }
+  .hook:has(.old) .key:not(.old) { translate: 0 0; rotate: -7deg; }
+  .shutter { height: 42px; }
+  .shut .shutter { height: calc(100% - 34px); }
+  .ledge { height: 34px; }
+  .letter { bottom: 30px; height: auto; width: min(230px, 74%); }
+  .hook:has(.key) ~ .letter { left: 8px; height: auto; width: min(128px, 46%); }
+  .slip { padding: 56px 34px 34px; }
+  .tag { padding: 78px 34px 36px; }
+}
+
+@media (forced-colors: active) { .steps > .on:not([aria-hidden]) { border-width: 7px; } .window { display: none; } }
+@media print {
+  .window, .slip::before, .tag::after { display: none; }
+  .booth, .booth > .sign, .slip { background: none; border: 0; box-shadow: none; }
+  .booth :is(h1, h2, p, label, li, span, strong, a, button) { color: #17100b; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shutter { transition: height .4s cubic-bezier(.5, 0, .8, .6); }
+  .cut { animation: spark .5s ease-out; }
+}
+@keyframes spark { from { stroke: #fff; stroke-width: 12; } }
