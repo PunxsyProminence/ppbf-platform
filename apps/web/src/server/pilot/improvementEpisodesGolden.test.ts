@@ -450,6 +450,19 @@ const CASES: GoldenCase[] = [
     },
   },
   {
+    id: 'reading-shared-later-ask-frees', why: 'the same with one more ask on day 22, after e1\'s span but before e2\'s first session: e2 now leaves out every reading up to day 22, so it has no "before" and uses no reading, and e1 shares none',
+    input: {
+      target: target({ askDays: [D(9), D(17), D(22)] }),
+      readings: energy([...range(11, 15), ...range(17, 22), ...range(24, 28)]),
+      executions: [
+        work({ sessionDays: [D(16)] }),
+        work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, startDay: D(23), sessionDays: [D(23)] }),
+      ],
+    },
+    rules: STRICT, want: { e1: [], e2: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: range(11, 15), after: range(17, 21), sessions: 1, change: 0 } },
+  },
+  {
     id: 'reading-not-shared', why: 'with one more reading between them, each has its own',
     input: {
       target: target({ askDays: [D(9), D(21)] }),
@@ -682,6 +695,19 @@ const CASES: GoldenCase[] = [
     }),
     rules: lighter(2), want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['TOO_FEW_AFTER'] },
     phases: { e1: { before: range(15, 19), after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-no-start-acceptance-after-earlier-work', why: 'hand-picked work with no start day, accepted on day 12, and delivered work that began on day 3: this work needs a known start to be a second option, so both sets go, the last two up to the ask on day 16 and up to its recorded day 13',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(2), D(12), D(16)] }),
+      readings: energy([...range(5, 19), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 4, 4, 4, 4, 4]),
+      executions: [
+        work({ option: A, acceptance: { option: B, day: D(12) }, recordedDay: D(13), startDay: null }),
+        work({ id: 'other', option: C, acceptance: null, startDay: D(3), recordedDay: D(4), sessionDays: [D(3), D(4)] }),
+      ],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [11, 14, 17, 18, 19], after: range(23, 27), sessions: 2, change: 0.6 } },
   },
   {
     id: 'lighter-unknown-work-recorded-earlier', why: 'work of unknown delivery with no days at all, recorded on day 5, before this one\'s start on day 10: a record dates nothing, so it is not surely first; both sets go, and it cannot be placed',
