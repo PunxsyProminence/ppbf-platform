@@ -2,8 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import DonationQr from "@/components/DonationQr";
+import RoomSwitch from "@/components/look/RoomSwitch";
 import { getOperatingOrganizationProfile } from "@/src/server/pilot/organizationProfileStore";
 import { DONATION_LINKS } from "@/src/shared/donationLinks";
+
+import room from "./DonateRoom.module.css";
 
 /* The public donate page, and printed, the gym's donation sign (Jason
    2026-12-02, "Both"). Two Stripe-hosted links, each as a button and a QR
@@ -38,26 +41,29 @@ const PRINT_RULES = `@media print {
   .donate-sign .donate-choices a { display: block !important; border: 0 !important; background: none !important; text-decoration: none !important; font-size: 16pt !important; }
 }`;
 
-export default async function DonatePage() {
-  const gym = await getOperatingOrganizationProfile();
-
+/* Both looks are this one drawing. The new one adds clothes that are worn on
+   screen only, so the printed sign cannot differ between them. */
+function DonateSign({ gym, dressed }: { gym: { shortName: string; legalName: string }; dressed: boolean }) {
+  const wear = (part: string) => (dressed ? ` ${part}` : "");
   return (
     <main className="donate-page on-canvas min-h-screen">
       <style>{PRINT_RULES}</style>
-      <article className="donate-sign mx-auto w-full max-w-[760px] px-[var(--s5)] py-[var(--s7)] text-center lg:px-[var(--s6)]">
-        <h1 className="t-command" style={{ fontSize: "var(--t-2xl)" }}>
-          Support {gym.shortName}
-        </h1>
-        <p className="t-body mt-[var(--s3)]" style={{ fontSize: "var(--t-md)" }}>
-          {gym.legalName}
-        </p>
-        <p className="t-body mt-[var(--s3)]" style={{ fontSize: "var(--t-md)" }}>
-          Scan a code with your phone camera.
-        </p>
+      <article className={`donate-sign mx-auto w-full max-w-[760px] px-[var(--s5)] py-[var(--s7)] text-center lg:px-[var(--s6)]${wear(room.sign)}`}>
+        <div className={dressed ? room.board : undefined}>
+          <h1 className="t-command" style={{ fontSize: "var(--t-2xl)" }}>
+            Support {gym.shortName}
+          </h1>
+          <p className="t-body mt-[var(--s3)]" style={{ fontSize: "var(--t-md)" }}>
+            {gym.legalName}
+          </p>
+          <p className="t-body mt-[var(--s3)]" style={{ fontSize: "var(--t-md)" }}>
+            Scan a code with your phone camera.
+          </p>
+        </div>
 
-        <div className="donate-choices mt-[var(--s5)] grid gap-[var(--s5)] sm:grid-cols-2">
+        <div className={`donate-choices mt-[var(--s5)] grid gap-[var(--s5)] sm:grid-cols-2${wear(room.counter)}`}>
           {CHOICES.map(({ link, label, button }) => (
-            <div key={link} className="flex flex-col items-center gap-[var(--s3)]">
+            <div key={link} className={`flex flex-col items-center gap-[var(--s3)]${wear(room.can)}`}>
               <DonationQr link={link} label={label} className="donate-qr w-full max-w-[18rem]" />
               <a href={link} target="_blank" rel="noopener noreferrer" className={button}>
                 {label}
@@ -66,10 +72,10 @@ export default async function DonatePage() {
           ))}
         </div>
 
-        <p className="t-body mx-auto mt-[var(--s5)] max-w-[68ch]" style={{ fontSize: "var(--t-md)" }}>
+        <p data-paper={dressed ? "" : undefined} className={`t-body mx-auto mt-[var(--s5)] max-w-[68ch]${wear(room.note)}`} style={{ fontSize: "var(--t-md)" }}>
           Cost is never a barrier to training here. Youth train free, and the adult $20 a month is a suggested donation, not a fee.
         </p>
-        <p className="screen-only t-body mt-[var(--s3)]">
+        <p className={`screen-only t-body mt-[var(--s3)]${wear(room.foot)}`}>
           <Link href="/refund-policy">Donations, refunds and cancellations</Link>
         </p>
         <p className="screen-only mt-[var(--s5)]">
@@ -80,4 +86,11 @@ export default async function DonatePage() {
       </article>
     </main>
   );
+}
+
+export default async function DonatePage() {
+  const { shortName, legalName } = await getOperatingOrganizationProfile();
+  const sign = (dressed: boolean) => <DonateSign gym={{ shortName, legalName }} dressed={dressed} />;
+
+  return <RoomSwitch room="donate" old={sign(false)} rebuilt={sign(true)} />;
 }
