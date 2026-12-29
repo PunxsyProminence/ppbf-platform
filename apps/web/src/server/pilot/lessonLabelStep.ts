@@ -12,7 +12,7 @@ import type { BehaviourObservation, InterventionAdherence } from './patterns/typ
 // SHADOW lesson labels (build item 12's label step; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8).
 // Pure: no database, no clock, no number of its own. From the engine's results and the converted bar's label rules,
 // decideLessonLabel says which label one lesson may carry, or none and why, and watchLessonLabel whether it still stands,
-// which follow-ups held, and whether a re-check is due. lessonJudgement.ts asks, nothing in production calls that yet
+// which follow-ups held, and whether a re-check is due. lessonJudgement.ts asks, for lessonEvaluator.ts, which nothing calls yet
 // (shadowChainWiring.test.ts), and no row carries a label.
 //
 // THE CALLER (the evaluator) hands in every current execution of this behaviour for this athlete, undelivered ones

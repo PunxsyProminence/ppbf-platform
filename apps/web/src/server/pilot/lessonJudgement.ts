@@ -20,7 +20,7 @@ import type { BehaviourObservation, InterventionAdherence, PatternIntervention }
 // The lesson evaluator's judging: every lesson of one athlete on one behaviour, from the record as it stands at one review
 // point (docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8d). Pure: no database and no clock. It reads the bars, finds
 // each lesson's window and its one look, works out whose readings count, asks the engine, names every tested limit the lesson
-// is outside, and asks the label step. It saves nothing, and nothing calls it yet.
+// is outside, and asks the label step. It saves nothing. lessonEvaluator.ts reads the record and asks; nothing calls that yet.
 
 /** One current execution of this athlete's, as the ledger holds it, begun by the review point or with no start recorded. */
 export interface LessonExecution {
@@ -283,7 +283,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     const without = own.find((look) => look.state === 'no_look');
     if (without?.state === 'no_look') return Object.freeze({ state: without.state, reasons: without.reasons, executionId });
     const uncertain = record.executions.filter((each) => looks.get(each)!.length > 1 && (each === execution || bearsOn(execution, each)));
-    const ways = uncertain.length === 0 ? [[]] : lastDaysTogether(coded, uncertain.map((each) => each.startedAt!), MOST_WAYS);
+    const ways = uncertain.length === 0 ? [[]] : lastDaysTogether(coded, uncertain.map((each) => each.inputs.intervention!.startedAt), MOST_WAYS);
     if (ways === null) return Object.freeze({ ...none('TOO_MANY_POSSIBLE_LOOKS'), executionId });
     const answers = ways.flatMap((way) => {
       const lookOf = (each: LessonExecution): Look => {
