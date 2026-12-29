@@ -200,9 +200,10 @@ const CLEARINGS: Array<[string, string, string]> = [
     'pilot_family_thread_posts_append_only'],
   ['goals written', 'update pilot.family_goals set created_by_account_id = null where organization_id = $1 and created_by_account_id = $2',
     'pilot_family_goals_fixed_writer'],
-  // The first of the two is retired, which is what its guard names.
-  ['goals edited', 'update pilot.family_goals set updated_by_account_id = null where organization_id = $1 and updated_by_account_id = $2',
-    'pilot_family_goals_retired_kept'],
+  // The live one only: a retired goal is refused by another name, and which comes first is not fixed.
+  ['goals edited',
+    'update pilot.family_goals set updated_by_account_id = null where organization_id = $1 and updated_by_account_id = $2 and retired_at is null',
+    'pilot_family_goals_editor_named'],
 ];
 
 /** The constraint a refused statement names; the transaction goes on. */
@@ -231,7 +232,7 @@ describe("with the gym and login named, that login's side of that gym clears", (
 
     await nameSide(GYM, LOGIN);
     const counts = [];
-    for (const [, sql] of CLEARINGS) counts.push((await db.query(sql, [GYM, LOGIN])).rowCount);
+    for (const [, sql] of CLEARINGS) counts.push((await db.query(sql.replace(' and retired_at is null', ''), [GYM, LOGIN])).rowCount);
     expect(counts).toEqual([1, 1, 1, 3, 2]);
     expect(await rows(GYM)).toEqual(ordinary);
     expect(JSON.stringify(await rows(GYM))).not.toContain(`"${LOGIN}"`);
