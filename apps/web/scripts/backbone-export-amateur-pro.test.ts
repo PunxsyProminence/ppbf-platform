@@ -358,15 +358,16 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 99 templates, 583 items, 14 tracks, 16 blocks and 800 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+  it('are 99 templates, 625 items, 14 tracks, 16 blocks and 800 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
     // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
     // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
     // 407 after lane BT-1 replaced the 14 Block Templates pages' 20 typed steps with 107 linked steps (2026-12-17; App Overwatch's answer A on BT-1).
     // 99 templates and 559 items after lane CAMP-1 added 18 eight-week camp pages (152 steps) and rewrote the bout-day page's 9 steps in place;
     // 800 block sessions after it replaced trk_a5e16184502c0f's one plan row with 56 (2026-12-17; App Overwatch's answer A on CAMP-1).
-    // 583 items after lane WORKOUTS-1 (2026-12-28) replaced the 7 First 90 Days pages' 17 typed steps with 41 linked steps.
+    // 583 items after lane WORKOUTS-1 (2026-12-28) replaced the 7 First 90 Days pages' 17 typed steps with 41 linked steps,
+    // and 625 after WORKOUTS-2 replaced the 7 Phase 1 Scenario A pages' 7 typed steps with 49.
     // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
-    expect([templates.length, items.length, tracks.length]).toEqual([99, 583, 14]);
+    expect([templates.length, items.length, tracks.length]).toEqual([99, 625, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
     expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 800]);
     const perTrack: Record<string, number> = {};
@@ -422,12 +423,14 @@ describe('the committed amateur + pro rows', () => {
     }
   });
 
-  it('hold lane WORKOUTS drafts on exactly these 7 intents, each INFERRED', () => {
+  it('hold lane WORKOUTS drafts on exactly these 14 intents, each INFERRED', () => {
     const own = allDrafted.filter(({ label }) => label.draft?.startsWith(WORKOUTS));
     expect(own.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
       'wtp_010bb6fbf7c731', 'wtp_08e72f7394aefe', 'wtp_1745f8a78ac098', 'wtp_5df3589b9085d2',
       'wtp_aa6e79d35d0ec7', 'wtp_c90799996823b7', 'wtp_e33a4f20bca215',
-    ].map((id) => `${id} intent`));
+      'wtp_08589f20aec776', 'wtp_1e77dabdfa54f8', 'wtp_305c9d8653ae3c', 'wtp_58f38298573058',
+      'wtp_650f015252583e', 'wtp_66bc4949709320', 'wtp_84cb2cf887a94a',
+    ].sort().map((id) => `${id} intent`));
     expect(own.every(({ label }) => label.status === 'INFERRED')).toBe(true);
   });
 

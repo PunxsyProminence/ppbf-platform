@@ -30,6 +30,13 @@ const PAGES: Record<string, number> = {
   wtp_c90799996823b7: 8, // Friday
   wtp_1745f8a78ac098: 2, // Saturday
   wtp_5df3589b9085d2: 3, // Sunday
+  wtp_650f015252583e: 8, // Phase 1, Scenario A (the short week), Monday
+  wtp_66bc4949709320: 8, // Tuesday
+  wtp_1e77dabdfa54f8: 3, // Wednesday
+  wtp_58f38298573058: 10, // Thursday
+  wtp_305c9d8653ae3c: 8, // Friday
+  wtp_08589f20aec776: 10, // Saturday
+  wtp_84cb2cf887a94a: 2, // Sunday
 };
 
 describe('one-line workout pages rewritten by lane WORKOUTS', () => {
