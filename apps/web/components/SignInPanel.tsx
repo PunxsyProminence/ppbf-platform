@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import AnnouncementBanner from '@/components/AnnouncementBanner';
+import { useRoomLook } from '@/components/look/roomLook';
 import RefusalStamp, { type RefusalStampKind } from '@/components/RefusalStamp';
+import SignInRoom from '@/components/SignInRoom';
 import WorkAxis from '@/components/WorkAxis';
 import { apiBase } from '@/lib/apiBase';
 import {
@@ -29,6 +31,9 @@ import { endThisSessionWithOutcome, SIGN_OUT_WORDS, signOutsAnswered, type SignO
 function trimTrailingPeriod(message: string): string {
   return message.endsWith('.') ? message.slice(0, -1) : message;
 }
+
+/** What the PIN box can hold, typed or pressed on the pad of keys: digits, and no more than a PIN has. */
+const asPin = (text: string) => text.replace(/\D/g, '').slice(0, DEFAULT_PIN_LENGTH);
 
 /**
  * SIGNOUT-3: once a sign-in may have made a session in this browser, the
@@ -175,6 +180,8 @@ export default function SignInPanel({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  // The new look is the page's. The popover, where it is used, keeps the old drawing.
+  const rebuilt = useRoomLook('signIn') === 'new' && !embedded;
   // THERE IS NO LONGER A SELECTED METHOD, and that is the point of the
   // approved layout (AF-01, AF-M02): all three doors stand open on the page at
   // once. The picker this replaces had to choose a default, and every choice
@@ -600,394 +607,380 @@ export default function SignInPanel({
     }
   }
 
-  return (
-    <div>
-      <div className="frame">
-      <span className="rivet rivet--tl" />
-      <span className="rivet rivet--tr" />
-      <span className="rivet rivet--bl" />
-      <span className="rivet rivet--br" />
-      <div className="frame-in mat-paper" style={{ padding: 'var(--s6)' }}>
-        {/* The eyebrow and the way out stay on the top rail; the masthead is
-            centred under them, the way the approved board is laid out. */}
-        <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
-          <div className="t-eyebrow">Member Access</div>
-          {embedded ? (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close sign in"
-              className="btn btn--ghost"
-            >
-              Close
-            </button>
-          ) : (
-            <Link href="/" className="btn btn--ghost">
-              Public Page
-            </Link>
-          )}
+  /* EVERY PART OF THE PAGE IS DRAWN ONCE, here, for both looks: the same words,
+     fields, buttons and refusals. The two only put them in different places. */
+  const topRail = (
+    <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
+      <div className="t-eyebrow">Member Access</div>
+      {embedded ? (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close sign in"
+          className="btn btn--ghost"
+        >
+          Close
+        </button>
+      ) : (
+        <Link href="/" className="btn btn--ghost">
+          Public Page
+        </Link>
+      )}
+    </div>
+  );
+  const masthead = (
+    <header className="mb-[var(--s6)] mt-[var(--s5)] text-center">
+      {/* The bell itself. Decorative: it is the room's mark (The Bell),
+          and the heading directly below says what the page is for.
+          Announcing a bell to a screen reader would be noise. Drawn rather
+          than set in an emoji or an icon font: neither is a system glyph
+          and neither holds its shape at this size. */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 48 48"
+        className="mx-auto block h-[42px] w-[42px]"
+        fill="none"
+        stroke="var(--brass-800)"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M24 7c-6.6 0-12 5.4-12 12v8l-3.5 6h31L36 27v-8c0-6.6-5.4-12-12-12Z" />
+        <path d="M24 4v3" />
+        <path d="M20 37a4 4 0 0 0 8 0" />
+      </svg>
+      <h1 className="t-painted mt-[var(--s4)]" style={{ fontSize: 'var(--t-2xl)' }}>
+        Sign In
+      </h1>
+      {/* THE HEADING AND THE ORDER ARE JASON'S (app scrub FAM-15, lane
+          SIGNIN-FIX #2143): Q3 "A: Sign In" -- the page says what it is
+          for, and The Bell stays the room's name everywhere else; Q2 "C:
+          Parents first" -- Email Link, then Account ID & PIN, then
+          Microsoft. The lead line tells a parent which block is theirs, in
+          body type rather than the small muted line. */}
+      <p className="t-body mt-[var(--s3)]">
+        Sign in to continue. Parents: Email Link, the first way below, is
+        yours.
+      </p>
+      <p className="t-muted mx-auto mt-[var(--s3)] max-w-[52ch]" style={{ fontSize: 'var(--t-sm)' }}>
+        Once you are signed in, you will land on the right dashboard for
+        your role.
+      </p>
+    </header>
+  );
+  const refusedHere = (
+    <>
+      {/* Sign-in failures arrive as a full-page redirect, which resets the
+          tab to PIN. While this banner lived inside the Microsoft panel a
+          rejected user saw an empty PIN form and no reason at all. */}
+      {/* Brass/bone, never red -- the same treatment the PIN and magic-link
+          refusals below already use, and for the same reason. The comment
+          that stood here defended the red on Law 3 grounds: the glyph and
+          the uppercase label carry the state too, so the colour was never
+          the only channel. That reasoning is sound and it is not the rule
+          that governs. The locked art policy of 2026-08-19 is NARROWER than
+          Law 3 -- red/--locked belongs to medically_not_allowed alone, so
+          that an unscoped coach and a same-day medical hold never wear the
+          same colour of "no" -- and the narrower rule wins. A sign-in
+          refusal is not medical.
+
+          role="alert" stays on this wrapper. RefusalStamp gives its six
+          non-medical kinds role="status" (its header explains why), which is
+          that component's decision to make rather than this caller's; but a
+          refusal the user was redirected here to read is the reason they are
+          looking at the page at all, so the wrapper keeps the assertive
+          role this panel has always announced with. */}
+      {/* The session bar's two sentences (src/lib/signOut.ts), with its ▲
+          so colour is not the only channel; .t-body is this paper's ink. */}
+      {signOutProblem && (
+        <p className="t-body mb-[var(--s5)]" role="alert">
+          <span aria-hidden="true">▲ </span>
+          <span>{SIGN_OUT_WORDS[signOutProblem]}</span>
+        </p>
+      )}
+
+      {authErrorRefusal && (
+        <div className="mb-[var(--s5)]" role="alert">
+          <RefusalStamp
+            kind={authErrorRefusal.kind}
+            detail={trimTrailingPeriod(authErrorRefusal.message)}
+          />
         </div>
-
-        <header className="mb-[var(--s6)] mt-[var(--s5)] text-center">
-          {/* The bell itself. Decorative: it is the room's mark (The Bell),
-              and the heading directly below says what the page is for.
-              Announcing a bell to a screen reader would be noise. Drawn rather
-              than set in an emoji or an icon font: neither is a system glyph
-              and neither holds its shape at this size. */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 48 48"
-            className="mx-auto block h-[42px] w-[42px]"
-            fill="none"
-            stroke="var(--brass-800)"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M24 7c-6.6 0-12 5.4-12 12v8l-3.5 6h31L36 27v-8c0-6.6-5.4-12-12-12Z" />
-            <path d="M24 4v3" />
-            <path d="M20 37a4 4 0 0 0 8 0" />
-          </svg>
-          <h1 className="t-painted mt-[var(--s4)]" style={{ fontSize: 'var(--t-2xl)' }}>
-            Sign In
-          </h1>
-          {/* THE HEADING AND THE ORDER ARE JASON'S (app scrub FAM-15, lane
-              SIGNIN-FIX #2143): Q3 "A: Sign In" -- the page says what it is
-              for, and The Bell stays the room's name everywhere else; Q2 "C:
-              Parents first" -- Email Link, then Account ID & PIN, then
-              Microsoft. The lead line tells a parent which block is theirs, in
-              body type rather than the small muted line. */}
-          <p className="t-body mt-[var(--s3)]">
-            Sign in to continue. Parents: Email Link, the first way below, is
-            yours.
-          </p>
-          <p className="t-muted mx-auto mt-[var(--s3)] max-w-[52ch]" style={{ fontSize: 'var(--t-sm)' }}>
-            Once you are signed in, you will land on the right dashboard for
-            your role.
-          </p>
-        </header>
-
-        {/* Sign-in failures arrive as a full-page redirect, which resets the
-            tab to PIN. While this banner lived inside the Microsoft panel a
-            rejected user saw an empty PIN form and no reason at all. */}
-        {/* Brass/bone, never red -- the same treatment the PIN and magic-link
-            refusals below already use, and for the same reason. The comment
-            that stood here defended the red on Law 3 grounds: the glyph and
-            the uppercase label carry the state too, so the colour was never
-            the only channel. That reasoning is sound and it is not the rule
-            that governs. The locked art policy of 2026-08-19 is NARROWER than
-            Law 3 -- red/--locked belongs to medically_not_allowed alone, so
-            that an unscoped coach and a same-day medical hold never wear the
-            same colour of "no" -- and the narrower rule wins. A sign-in
-            refusal is not medical.
-
-            role="alert" stays on this wrapper. RefusalStamp gives its six
-            non-medical kinds role="status" (its header explains why), which is
-            that component's decision to make rather than this caller's; but a
-            refusal the user was redirected here to read is the reason they are
-            looking at the page at all, so the wrapper keeps the assertive
-            role this panel has always announced with. */}
-        {/* The session bar's two sentences (src/lib/signOut.ts), with its ▲
-            so colour is not the only channel; .t-body is this paper's ink. */}
-        {signOutProblem && (
-          <p className="t-body mb-[var(--s5)]" role="alert">
-            <span aria-hidden="true">▲ </span>
-            <span>{SIGN_OUT_WORDS[signOutProblem]}</span>
-          </p>
-        )}
-
-        {authErrorRefusal && (
-          <div className="mb-[var(--s5)]" role="alert">
-            <RefusalStamp
-              kind={authErrorRefusal.kind}
-              detail={trimTrailingPeriod(authErrorRefusal.message)}
-            />
-          </div>
-        )}
-
-        <form
-          aria-labelledby="signin-magic-link-heading"
-          // Two buttons and neither is the form's default, so Enter is
-          // answered by the box it was pressed in: in the email box it asks
-          // for the link, exactly as it did before the password box existed
-          // (whatever a browser may have filled into the other box); in the
-          // password box it signs in.
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
-            e.preventDefault();
-            if (passwordBusy || magicLinkBusy) return;
-            void (e.target.id === 'magic-link-password' ? loginWithPassword() : requestMagicLink());
-          }}
-          // A submit that arrives without that key (a password manager, an
-          // on-screen keyboard that names its Go key something else) has no
-          // box to go by, so it goes by whether a password is there.
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (passwordBusy || magicLinkBusy) return;
-            void (emailPassword ? loginWithPassword() : requestMagicLink());
-          }}
-          className="grid gap-[var(--s5)]"
-        >
-          <div>
-            <h2 id="signin-magic-link-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
-              Email Link
-            </h2>
-            <p className="t-body mt-[var(--s3)]">
-              For parents, and for coaches, staff and volunteers. Enter your
-              email and we will send a link that signs you in. Parents who have
-              made a password can type it instead.
-            </p>
-          </div>
-          <div className="field">
-            <label className="t-label" htmlFor="magic-link-email">
-              Email Address
-            </label>
-            <input
-              id="magic-link-email"
-              type="email"
-              value={magicLinkEmail}
-              onChange={(event) => setMagicLinkEmail(event.target.value)}
-              placeholder="you@example.com"
-              autoComplete="email"
-              className="input input--kiosk"
-            />
-          </div>
-          <div className="field">
-            <label className="t-label" htmlFor="magic-link-password">
-              Password (If You Made One)
-            </label>
-            <input
-              id="magic-link-password"
-              type="password"
-              value={emailPassword}
-              onChange={(event) => setEmailPassword(event.target.value)}
-              autoComplete="current-password"
-              className="input input--kiosk"
-            />
-          </div>
-          {/* Deliberately the same message whether the address has an
-              account or not. The server answers identically for both --
-              saying "sent!" for one and "not found" for the other would
-              make this form a way to ask which families attend the gym. */}
-          {magicLinkSent && (
-            <div className="rounded-[var(--r-md)] border-2 border-[color:var(--proven)] p-[var(--s4)]" role="status">
-              <p className="t-body">
-                If that address has an account, a sign-in link is on its way. It
-                works once and expires in 15 minutes.
-              </p>
-            </div>
-          )}
-          {/* A 429 here is a WAIT state (kind="wait"), never a refusal --
-              the refusal-stamp family keeps its red/--locked stamp for
-              medically_not_allowed alone.
-              Every other magic-link failure is a genuine, non-medical
-              refusal (kind="cannot_be_done"): brass/bone, same as PIN
-              login's own error treatment below, never the clinic-red
-              these used to share. */}
-          {magicLinkError && (
-            <RefusalStamp
-              kind={magicLinkRateLimited ? 'wait' : 'cannot_be_done'}
-              detail={magicLinkRateLimited ? 'a few minutes' : trimTrailingPeriod(magicLinkError)}
-            />
-          )}
-          {/* The visible words are the owner's (OD-2026-10-01-002 section 3
-              item 4). The accessible name of the first says which Sign In it
-              is: the PIN form below has a button with the same two words. */}
-          <button
-            type="button"
-            onClick={() => void loginWithPassword()}
-            disabled={passwordBusy || magicLinkBusy || !magicLinkEmail.trim() || !emailPassword}
-            aria-label={passwordBusy ? 'Signing In…' : 'Sign In With Password'}
-            className="btn btn--kiosk disabled:cursor-not-allowed disabled:opacity-60 disabled:grayscale"
-          >
-            {passwordBusy ? 'Signing In…' : 'Sign In'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void requestMagicLink()}
-            disabled={magicLinkBusy || passwordBusy}
-            className="btn btn--kiosk"
-          >
-            {magicLinkBusy ? 'Sending…' : 'Email Me A Link Instead'}
-          </button>
-        </form>
-
-        <MethodRule />
-
-        <form
-          aria-labelledby="signin-pin-heading"
-          /* THE ONE ATHLETE PIN FORM (scrub ATH-15; Jason 2026-11-23, Q5 "A",
-             lane SIGNIN-FIX #2143). /athlete/sign-in now redirects here, to
-             this form's heading. A child signs in here at the gym tablet, so
-             the form is a gym-floor surface: the design system's kiosk floor
-             (ppbf-foundation.css, [data-surface="kiosk"]) lifts its labels and
-             body text to 19.1px and every control to 55px, as the old athlete
-             page did by hand. */
-          data-surface="kiosk"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void loginWithPin();
-          }}
-          className="grid gap-[var(--s5)]"
-        >
-          <div>
-            <h2 id="signin-pin-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
-              Account ID &amp; PIN
-            </h2>
-            <p className="t-body mt-[var(--s3)]">
-              Enter your Account ID and PIN. Ask the gym office if you do not have one.
-            </p>
-            <p className="t-body mt-[var(--s4)] rounded-[var(--r-sm)] border border-[rgba(0,0,0,0.14)] bg-[var(--paper-2)] px-[var(--s4)] py-[var(--s3)]">
-              First time here with an activation code?{' '}
-              {/* The athlete sign-in page's words for the same link (lane AS-8, scrub ATH-15, Q14 A on #2020). */}
-              <Link href="/activate" onClick={(event) => void openActivate(event)} className="font-semibold text-[color:var(--brass-800)] underline">
-                Set up your sign-in
-              </Link>
-            </p>
-          </div>
-          <div className="grid gap-[var(--s4)]">
-            {/* Law 5: --tap and --t-md are the gym-floor floor. An athlete
-                signs in on a shared tablet with sweaty hands, so the PIN
-                pair gets kiosk sizing even though the desk could go
-                smaller — the old 48px/16px pair cleared neither. */}
-            <div className="field">
-              <label className="t-label" htmlFor="login-account-id">
-                Account ID
-              </label>
-              <input
-                id="login-account-id"
-                type="text"
-                value={loginAccountId}
-                onChange={(event) => setLoginAccountId(event.target.value)}
-                placeholder="account-001"
-                autoComplete="username"
-                className="input input--kiosk"
-              />
-            </div>
-            <div className="field relative">
-              <label className="t-label" htmlFor="login-pin">
-                PIN ({DEFAULT_PIN_LENGTH} digits)
-              </label>
-              <input
-                id="login-pin"
-                type={showPin ? 'text' : 'password'}
-                inputMode="numeric"
-                value={loginPin}
-                // Non-digits dropped and the value capped, so the field
-                // cannot hold something the policy will reject. The old
-                // field took any length and any character, and the server
-                // refused it with a message about the wrong thing.
-                onChange={(event) =>
-                  setLoginPin(event.target.value.replace(/\D/g, '').slice(0, DEFAULT_PIN_LENGTH))
-                }
-                maxLength={DEFAULT_PIN_LENGTH}
-                placeholder={'•'.repeat(DEFAULT_PIN_LENGTH)}
-                autoComplete="current-password"
-                className="input input--kiosk pr-[var(--s7)]"
-              />
-              {/* The reveal sits inside the field's own box so it cannot be
-                  mistaken for a second control in the form. aria-pressed
-                  carries the state; the glyph is on top of it, not instead
-                  of it (Law 3). */}
-              <button
-                type="button"
-                onClick={() => setShowPin((shown) => !shown)}
-                aria-pressed={showPin}
-                aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                className="absolute bottom-0 right-0 grid h-[var(--tap)] w-[var(--tap)] place-items-center text-[color:var(--brass-800)]"
-              >
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  className="h-[21px] w-[21px]"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M1.8 12S5.4 5.4 12 5.4 22.2 12 22.2 12 18.6 18.6 12 18.6 1.8 12 1.8 12Z" />
-                  <circle cx="12" cy="12" r="3.1" />
-                  {showPin ? <path d="M4.4 19.6 19.6 4.4" /> : null}
-                </svg>
-              </button>
-            </div>
-            {/* A 429 is a WAIT state, not a refusal -- the confirmed bug
-                this fixes. Everything else here (wrong PIN length, an
-                invalid account/PIN pair, a session that failed to verify,
-                timeout, network) is a genuine but non-medical refusal, so
-                it drops the "Sign-in refused" badge and red/--locked too:
-                only medically_not_allowed gets that treatment. */}
-            {loginError && (
-              <RefusalStamp
-                kind={loginRateLimited ? 'wait' : 'cannot_be_done'}
-                detail={loginRateLimited ? 'a few minutes' : trimTrailingPeriod(loginError)}
-              />
-            )}
-            <button
-              type="submit"
-              disabled={loginBusy || !loginAccountId.trim() || !loginPin.trim()}
-              /* A brass face at reduced opacity still reads as a live
-                 control. Desaturating it too drops it off the chassis
-                 entirely, which is what "not yet" should look like. */
-              className="btn btn--kiosk disabled:cursor-not-allowed disabled:opacity-60 disabled:grayscale"
-            >
-              {loginBusy ? 'Signing In…' : 'Sign In'}
-            </button>
-          </div>
-        </form>
-
-        <MethodRule />
-
-        <section className="grid gap-[var(--s5)]" aria-labelledby="signin-microsoft-heading">
-          <div>
-            <h2 id="signin-microsoft-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
-              Microsoft Sign In
-            </h2>
-            <p className="t-body mt-[var(--s3)]">
-              For coaches, staff and admins. Your organization admin manages who can access the platform.
-              Parents: Email Link is above.
-            </p>
-          </div>
-          <button type="button" onClick={() => void microsoftSignIn()} className="btn btn--kiosk">
-            Continue With Microsoft
-          </button>
-        </section>
-
-        {/* "Access logged" stood here and was false, shipped by the same
-            commit that removed "Your PIN is local and never leaves your
-            device" for being false (#555). Replacing one false security claim
-            with another is the failure that comment was written to prevent.
-
-            No door on this panel records a refusal. PIN returns 401 in
-            login/route.ts before auditLoginEvent is reached; magic-link
-            consume returns 401 before its own write; requesting a link writes
-            nothing by design, because a row keyed to a real account is exactly
-            the address-enumeration signal that route exists to suppress. There
-            is no vocabulary for a refusal either -- auditEventTypes.ts carries
-            'login' and no failure type. Nor is the rate limiter the missing
-            record: a successful sign-in DELETES the attempt bucket
-            (clearDurableRateLimit in rateLimit.ts).
-
-            So the line claims only what all three doors do: on success they
-            write a 'login' row to pilot.audit_events -- login/route.ts,
-            magic-link/consume/route.ts and microsoft/callback/route.ts.
-            Recording refusals needs a new event type, a widened check
-            constraint and a migration; that is an owner decision, not a copy
-            fix, and until it is made this line must not imply it.
-
-            The PIN line is still not shipped, for the reason it never was: the
-            PIN is POSTed to /api/pilot/auth/login and saying otherwise on a
-            sign-in form would be a false security claim to a child. */}
-        <p
-          className="t-muted mt-[var(--s6)] text-center"
-          style={{ fontSize: 'var(--t-sm)' }}
-        >
-          Secure sign-in · Successful sign-ins are recorded
+      )}
+    </>
+  );
+  const emailForm = (
+    <form
+      aria-labelledby="signin-magic-link-heading"
+      // Two buttons and neither is the form's default, so Enter is
+      // answered by the box it was pressed in: in the email box it asks
+      // for the link, exactly as it did before the password box existed
+      // (whatever a browser may have filled into the other box); in the
+      // password box it signs in.
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
+        e.preventDefault();
+        if (passwordBusy || magicLinkBusy) return;
+        void (e.target.id === 'magic-link-password' ? loginWithPassword() : requestMagicLink());
+      }}
+      // A submit that arrives without that key (a password manager, an
+      // on-screen keyboard that names its Go key something else) has no
+      // box to go by, so it goes by whether a password is there.
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (passwordBusy || magicLinkBusy) return;
+        void (emailPassword ? loginWithPassword() : requestMagicLink());
+      }}
+      className="grid gap-[var(--s5)]"
+    >
+      <div>
+        <h2 id="signin-magic-link-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+          Email Link
+        </h2>
+        <p className="t-body mt-[var(--s3)]">
+          For parents, and for coaches, staff and volunteers. Enter your
+          email and we will send a link that signs you in. Parents who have
+          made a password can type it instead.
         </p>
       </div>
+      <div className="field">
+        <label className="t-label" htmlFor="magic-link-email">
+          Email Address
+        </label>
+        <input
+          id="magic-link-email"
+          type="email"
+          value={magicLinkEmail}
+          onChange={(event) => setMagicLinkEmail(event.target.value)}
+          placeholder="you@example.com"
+          autoComplete="email"
+          className="input input--kiosk"
+        />
+      </div>
+      <div className="field">
+        <label className="t-label" htmlFor="magic-link-password">
+          Password (If You Made One)
+        </label>
+        <input
+          id="magic-link-password"
+          type="password"
+          value={emailPassword}
+          onChange={(event) => setEmailPassword(event.target.value)}
+          autoComplete="current-password"
+          className="input input--kiosk"
+        />
+      </div>
+      {/* Deliberately the same message whether the address has an
+          account or not. The server answers identically for both --
+          saying "sent!" for one and "not found" for the other would
+          make this form a way to ask which families attend the gym. */}
+      {magicLinkSent && (
+        <div className="rounded-[var(--r-md)] border-2 border-[color:var(--proven)] p-[var(--s4)]" role="status">
+          <p className="t-body">
+            If that address has an account, a sign-in link is on its way. It
+            works once and expires in 15 minutes.
+          </p>
+        </div>
+      )}
+      {/* A 429 here is a WAIT state (kind="wait"), never a refusal --
+          the refusal-stamp family keeps its red/--locked stamp for
+          medically_not_allowed alone.
+          Every other magic-link failure is a genuine, non-medical
+          refusal (kind="cannot_be_done"): brass/bone, same as PIN
+          login's own error treatment below, never the clinic-red
+          these used to share. */}
+      {magicLinkError && (
+        <RefusalStamp
+          kind={magicLinkRateLimited ? 'wait' : 'cannot_be_done'}
+          detail={magicLinkRateLimited ? 'a few minutes' : trimTrailingPeriod(magicLinkError)}
+        />
+      )}
+      {/* The visible words are the owner's (OD-2026-10-01-002 section 3
+          item 4). The accessible name of the first says which Sign In it
+          is: the PIN form below has a button with the same two words. */}
+      <button
+        type="button"
+        onClick={() => void loginWithPassword()}
+        disabled={passwordBusy || magicLinkBusy || !magicLinkEmail.trim() || !emailPassword}
+        aria-label={passwordBusy ? 'Signing In…' : 'Sign In With Password'}
+        className="btn btn--kiosk disabled:cursor-not-allowed disabled:opacity-60 disabled:grayscale"
+      >
+        {passwordBusy ? 'Signing In…' : 'Sign In'}
+      </button>
+      <button
+        type="button"
+        onClick={() => void requestMagicLink()}
+        disabled={magicLinkBusy || passwordBusy}
+        className="btn btn--kiosk"
+      >
+        {magicLinkBusy ? 'Sending…' : 'Email Me A Link Instead'}
+      </button>
+    </form>
+  );
+  const pinWords = (
+    <div>
+      <h2 id="signin-pin-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+        Account ID &amp; PIN
+      </h2>
+      <p className="t-body mt-[var(--s3)]">
+        Enter your Account ID and PIN. Ask the gym office if you do not have one.
+      </p>
+      <p className="t-body mt-[var(--s4)] rounded-[var(--r-sm)] border border-[rgba(0,0,0,0.14)] bg-[var(--paper-2)] px-[var(--s4)] py-[var(--s3)]">
+        First time here with an activation code?{' '}
+        {/* The athlete sign-in page's words for the same link (lane AS-8, scrub ATH-15, Q14 A on #2020). */}
+        <Link href="/activate" onClick={(event) => void openActivate(event)} className="font-semibold text-[color:var(--brass-800)] underline">
+          Set up your sign-in
+        </Link>
+      </p>
     </div>
+  );
+  const accountField = (
+    <div className="field">
+      <label className="t-label" htmlFor="login-account-id">
+        Account ID
+      </label>
+      <input
+        id="login-account-id"
+        type="text"
+        value={loginAccountId}
+        onChange={(event) => setLoginAccountId(event.target.value)}
+        placeholder="account-001"
+        autoComplete="username"
+        className="input input--kiosk"
+      />
+    </div>
+  );
+  const pinField = (
+    <div className="field relative">
+      <label className="t-label" htmlFor="login-pin">
+        PIN ({DEFAULT_PIN_LENGTH} digits)
+      </label>
+      <input
+        id="login-pin"
+        type={showPin ? 'text' : 'password'}
+        inputMode="numeric"
+        value={loginPin}
+        // Non-digits dropped and the value capped, so the field
+        // cannot hold something the policy will reject. The old
+        // field took any length and any character, and the server
+        // refused it with a message about the wrong thing.
+        onChange={(event) =>
+          setLoginPin(asPin(event.target.value))
+        }
+        maxLength={DEFAULT_PIN_LENGTH}
+        placeholder={'•'.repeat(DEFAULT_PIN_LENGTH)}
+        autoComplete="current-password"
+        className="input input--kiosk pr-[var(--s7)]"
+      />
+      {/* The reveal sits inside the field's own box so it cannot be
+          mistaken for a second control in the form. aria-pressed
+          carries the state; the glyph is on top of it, not instead
+          of it (Law 3). */}
+      <button
+        type="button"
+        onClick={() => setShowPin((shown) => !shown)}
+        aria-pressed={showPin}
+        aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+        className="absolute bottom-0 right-0 grid h-[var(--tap)] w-[var(--tap)] place-items-center text-[color:var(--brass-800)]"
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="h-[21px] w-[21px]"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M1.8 12S5.4 5.4 12 5.4 22.2 12 22.2 12 18.6 18.6 12 18.6 1.8 12 1.8 12Z" />
+          <circle cx="12" cy="12" r="3.1" />
+          {showPin ? <path d="M4.4 19.6 19.6 4.4" /> : null}
+        </svg>
+      </button>
+    </div>
+  );
+  const pinRefusal = (
+    <>
+      {/* A 429 is a WAIT state, not a refusal -- the confirmed bug
+          this fixes. Everything else here (wrong PIN length, an
+          invalid account/PIN pair, a session that failed to verify,
+          timeout, network) is a genuine but non-medical refusal, so
+          it drops the "Sign-in refused" badge and red/--locked too:
+          only medically_not_allowed gets that treatment. */}
+      {loginError && (
+        <RefusalStamp
+          kind={loginRateLimited ? 'wait' : 'cannot_be_done'}
+          detail={loginRateLimited ? 'a few minutes' : trimTrailingPeriod(loginError)}
+        />
+      )}
+    </>
+  );
+  const pinSubmit = (
+    <button
+      type="submit"
+      disabled={loginBusy || !loginAccountId.trim() || !loginPin.trim()}
+      /* A brass face at reduced opacity still reads as a live
+         control. Desaturating it too drops it off the chassis
+         entirely, which is what "not yet" should look like. */
+      className="btn btn--kiosk disabled:cursor-not-allowed disabled:opacity-60 disabled:grayscale"
+    >
+      {loginBusy ? 'Signing In…' : 'Sign In'}
+    </button>
+  );
+  const microsoft = (
+    <section className="grid gap-[var(--s5)]" aria-labelledby="signin-microsoft-heading">
+      <div>
+        <h2 id="signin-microsoft-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+          Microsoft Sign In
+        </h2>
+        <p className="t-body mt-[var(--s3)]">
+          For coaches, staff and admins. Your organization admin manages who can access the platform.
+          Parents: Email Link is above.
+        </p>
+      </div>
+      <button type="button" onClick={() => void microsoftSignIn()} className="btn btn--kiosk">
+        Continue With Microsoft
+      </button>
+    </section>
+  );
+  const recorded = (
+    <>
+      {/* "Access logged" stood here and was false, shipped by the same
+          commit that removed "Your PIN is local and never leaves your
+          device" for being false (#555). Replacing one false security claim
+          with another is the failure that comment was written to prevent.
 
+          No door on this panel records a refusal. PIN returns 401 in
+          login/route.ts before auditLoginEvent is reached; magic-link
+          consume returns 401 before its own write; requesting a link writes
+          nothing by design, because a row keyed to a real account is exactly
+          the address-enumeration signal that route exists to suppress. There
+          is no vocabulary for a refusal either -- auditEventTypes.ts carries
+          'login' and no failure type. Nor is the rate limiter the missing
+          record: a successful sign-in DELETES the attempt bucket
+          (clearDurableRateLimit in rateLimit.ts).
+
+          So the line claims only what all three doors do: on success they
+          write a 'login' row to pilot.audit_events -- login/route.ts,
+          magic-link/consume/route.ts and microsoft/callback/route.ts.
+          Recording refusals needs a new event type, a widened check
+          constraint and a migration; that is an owner decision, not a copy
+          fix, and until it is made this line must not imply it.
+
+          The PIN line is still not shipped, for the reason it never was: the
+          PIN is POSTed to /api/pilot/auth/login and saying otherwise on a
+          sign-in form would be a false security claim to a child. */}
+      <p
+        className="t-muted mt-[var(--s6)] text-center"
+        style={{ fontSize: 'var(--t-sm)' }}
+      >
+        Secure sign-in · Successful sign-ins are recorded
+      </p>
+    </>
+  );
+  const help = (
+    <>
       {/* Help and gym notices sit outside the frame: the framed paper is the
           thing you fill in, and this is what's tacked up next to it. Kept in
           both contexts (embedded or standalone) -- forgetting a PIN is exactly
@@ -1012,6 +1005,92 @@ export default function SignInPanel({
           <AnnouncementBanner placement="gym_notices" source="public" limit={3} />
         </div>
       </section>
+    </>
+  );
+
+  if (rebuilt) {
+    return (
+      <SignInRoom
+        topRail={topRail}
+        masthead={masthead}
+        refusedHere={refusedHere}
+        emailForm={emailForm}
+        pinWords={pinWords}
+        accountField={accountField}
+        pinField={pinField}
+        pinRefusal={pinRefusal}
+        pinSubmit={pinSubmit}
+        microsoft={microsoft}
+        recorded={recorded}
+        help={help}
+        foot={<WorkAxis />}
+        pinCount={loginPin.length}
+        onPinSubmit={() => void loginWithPin()}
+        onDigit={(digit) => setLoginPin((pin) => asPin(pin + digit))}
+        onTakeBack={() => setLoginPin((pin) => pin.slice(0, -1))}
+        onClear={() => setLoginPin('')}
+      />
+    );
+  }
+
+  return (
+    <div>
+      <div className="frame">
+      <span className="rivet rivet--tl" />
+      <span className="rivet rivet--tr" />
+      <span className="rivet rivet--bl" />
+      <span className="rivet rivet--br" />
+      <div className="frame-in mat-paper" style={{ padding: 'var(--s6)' }}>
+        {/* The eyebrow and the way out stay on the top rail; the masthead is
+            centred under them, the way the approved board is laid out. */}
+        {topRail}
+
+        {masthead}
+
+        {refusedHere}
+
+        {emailForm}
+
+        <MethodRule />
+
+        <form
+          aria-labelledby="signin-pin-heading"
+          /* THE ONE ATHLETE PIN FORM (scrub ATH-15; Jason 2026-11-23, Q5 "A",
+             lane SIGNIN-FIX #2143). /athlete/sign-in now redirects here, to
+             this form's heading. A child signs in here at the gym tablet, so
+             the form is a gym-floor surface: the design system's kiosk floor
+             (ppbf-foundation.css, [data-surface="kiosk"]) lifts its labels and
+             body text to 19.1px and every control to 55px, as the old athlete
+             page did by hand. */
+          data-surface="kiosk"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void loginWithPin();
+          }}
+          className="grid gap-[var(--s5)]"
+        >
+          {pinWords}
+          <div className="grid gap-[var(--s4)]">
+            {/* Law 5: --tap and --t-md are the gym-floor floor. An athlete
+                signs in on a shared tablet with sweaty hands, so the PIN
+                pair gets kiosk sizing even though the desk could go
+                smaller — the old 48px/16px pair cleared neither. */}
+            {accountField}
+            {pinField}
+            {pinRefusal}
+            {pinSubmit}
+          </div>
+        </form>
+
+        <MethodRule />
+
+        {microsoft}
+
+        {recorded}
+      </div>
+    </div>
+
+      {help}
 
       {/* The foot of the door, in both mockups that show one. Not rendered in
           the popover: it is the foot of a PAGE, and the popover is a panel

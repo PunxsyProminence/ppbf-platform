@@ -33,7 +33,9 @@ for (const entry of ADMIN_NARROW_PAGES) {
   }
 }
 
-test('/admin/people keeps its table title on screen at 375px while the table scrolls', async ({ page }) => {
+// In the new look the roster is a rack of cards with nothing to scroll; the old one is a wide table in its own box.
+for (const look of ['new', 'old']) test(`/admin/people keeps its table title on screen at 375px while the table scrolls (${look} look)`, async ({ page }) => {
+  await page.addInitScript((asked) => window.localStorage.setItem('ppbf.look', asked), look);
   const entry = ADMIN_NARROW_PAGES.find((candidate) => candidate.page === 'people');
   if (!entry) throw new Error('people fixture missing');
   await page.setViewportSize({ width: 375, height: 900 });
@@ -41,7 +43,7 @@ test('/admin/people keeps its table title on screen at 375px while the table scr
   await openSignedIn(page, entry.path);
   await expect(page.getByText(entry.expectText)).toBeVisible();
 
-  const title = page.locator('table.ledger caption span');
+  const title = page.locator('table caption span');
   await expect(title).toHaveText('Everyone in this gym');
   const box = await title.boundingBox();
   expect(box).not.toBeNull();
@@ -49,7 +51,7 @@ test('/admin/people keeps its table title on screen at 375px while the table scr
   expect(box!.x + box!.width).toBeLessThanOrEqual(375);
 
   // Scroll the table's own box to its far edge: the title is still in view.
-  await page.locator('table.ledger').evaluate((table) => {
+  await page.locator('table').evaluate((table) => {
     const scroller = table.parentElement as HTMLElement;
     scroller.scrollLeft = scroller.scrollWidth;
   });

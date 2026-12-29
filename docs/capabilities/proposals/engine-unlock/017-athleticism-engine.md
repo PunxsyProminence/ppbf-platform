@@ -91,7 +91,7 @@ grade, or index.
 - A single "athleticism score," index, grade, tier, or percentile.
 - Any cross-metric or cross-protocol composite (no averaging reps-based and
   time-based metrics into anything).
-- Any cross-athlete comparison, rank, or leaderboard, at any role level.
+- Any cross-athlete comparison, rank, or leaderboard, at any role level. *(Amended 2026-12-28 by the owner's answer to Question 1 of `docs/current/SHADOW_IMPROVE_DESIGN.md` (#3005 comment 8146110924; applied in 8146583711; OWNER_DECISIONS entry owed): behind the screen, SHADOW may use staff-only totals within one gym as a starting point, only as that document's section 4.6 sets out and only after its simulation passes. This engine still shows no comparison, rank or leaderboard, and no athlete or parent sees another athlete's results.)*
 - Any number not traceable to a specific row's real column value.
 
 **Explicit UNKNOWN states:**

@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import AthleteCheckInPanel, { type AthleteCheckInRecord } from './AthleteCheckInPanel';
 import { answerShortQuestion, openMoreDetail, showShortQuestion, skipToAnswers } from '@/src/testing/checkInSteps';
+import { LOOK_KEY } from './look/looks';
 
 // Mood and stress on the short "How I feel today" form (Jason 2026-10-18,
 // "Mood + stress (Rec.)"): asked without pressing "+ Add more detail", sent
@@ -64,22 +65,24 @@ test('mood and stress are on the short form, before "+ Add more detail"', async 
   expect(screen.queryByText('How focused do you feel?')).toBeNull();
 });
 
-test('the short form is energy, soreness, mood, stress, one at a time; sleep and motivation are behind "+ Add more detail"', async () => {
+test.each([['old', 4], ['try', 5]])('?look=%s: the short form is energy, soreness, mood, stress, one at a time, and in the new look sleep; motivation is behind "+ Add more detail"', async (look, count) => {
+  window.localStorage.setItem(LOOK_KEY, String(look));
   await renderPanel();
+  window.localStorage.removeItem(LOOK_KEY);
   const shortForm: (string | null | undefined)[] = [];
-  for (let step = 1; step <= 4; step += 1) {
+  for (let step = 1; step <= count; step += 1) {
     const groups = screen.getAllByRole('group');
     expect(groups).toHaveLength(1);
-    expect(screen.getByText(`${step} of 4`)).toBeInTheDocument();
+    expect(screen.getByText(`${step} of ${count}`)).toBeInTheDocument();
     shortForm.push(groups[0].querySelector('legend')?.textContent);
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   }
-  expect(shortForm).toEqual(['How much energy do you have?', 'How sore are you?', MOOD_Q, STRESS_Q]);
+  expect(shortForm).toEqual(['How much energy do you have?', 'How sore are you?', MOOD_Q, STRESS_Q, ...(count === 5 ? ['How many hours did you sleep?'] : [])]);
   expect(screen.queryByLabelText('How many hours did you sleep?')).toBeNull();
   expect(screen.queryByText('How much do you want to train today?')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: '+ Add more detail' }));
-  expect(screen.getByLabelText('How many hours did you sleep?')).toBeInTheDocument();
+  expect(screen.queryAllByLabelText('How many hours did you sleep?')).toHaveLength(count === 4 ? 1 : 0);
   expect(screen.getByText('How much do you want to train today?')).toBeInTheDocument();
 });
 

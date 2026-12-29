@@ -26,6 +26,8 @@ jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfile: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
   getOperatingOrganizationProfileOrNull: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
 }));
+// The shop reads the database (homepageGear.ts); nothing is for sale in these tests.
+jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => [] }));
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a> }));
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
