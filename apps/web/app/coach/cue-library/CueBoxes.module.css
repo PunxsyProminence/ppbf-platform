@@ -1,0 +1,20 @@
+/* THE CUE LIBRARY: a wooden card box for each family of cues, its name on the label and one index card a cue. Drawn here;
+   no photograph, no logo. Buttons, fields and notices are the house look's. */
+
+.room { width: 100%; max-width: 1480px; margin: 0 auto; }
+.room > header > p { max-width: 760px; }
+.find { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px 24px; margin-bottom: 30px; padding: 18px 20px 22px; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 8px 16px rgb(0 0 0 / .55); color: #17120e; }
+
+.boxes { display: grid; gap: 40px; }
+.box { min-width: 0; padding: 0 16px 20px; border: 3px solid #17100b; background: linear-gradient(rgb(0 0 0 / .55), rgb(0 0 0 / .15) 60px, rgb(0 0 0 / .3)), repeating-linear-gradient(0deg, #5a3619 0 58px, #3a2210 58px 61px); box-shadow: 0 14px 22px rgb(0 0 0 / .6); }
+.label.label.label { display: inline-block; max-width: 100%; margin: -14px 0 18px; padding: 10px 18px; border: 3px solid #17100b; box-shadow: inset 0 0 0 200px #dec48e; font-size: 27px; overflow-wrap: anywhere; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+
+/* An index card: a red line under what is said, blue ruling under the rest. */
+.card { min-width: 0; padding: 14px 16px 14px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 4px 8px rgb(0 0 0 / .55); color: #17120e; overflow-wrap: anywhere; }
+.card.card > p { font-size: var(--t-md); line-height: 1.4; }
+.card.card > p:first-child { padding-bottom: 8px; border-bottom: 3px solid #a3211a; font: 400 27px/1.2 var(--head); letter-spacing: .01em; }
+.card.card > p + p + p { margin-top: 6px; padding-top: 8px; border-top: 2px solid rgb(31 61 92 / .45); }
+.room :is(a, button, input, select) { scroll-margin-block: 280px 90px; }
+
+@media (forced-colors: active) { .find, .box, .card { border: 2px solid; } }
