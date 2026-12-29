@@ -4,7 +4,7 @@
 // a withdrawal (drillLibraryWithdraw.ts) cannot be undone, and this is "for now". Nothing is deleted.
 //
 // HIDDEN FROM every list a drill is found in: the coach library and its pickers, the cue library, the
-// athlete library and the content-import prompt. STILL READ BY ID, on purpose: work already issued on
+// athlete library, the constraint library, recorded easier-drill links and the content-import prompt. STILL READ BY ID, on purpose: work already issued on
 // one, with its stop rules, keeps opening (OD-2026-09-19-002).
 //
 // TO BRING ONE BACK, delete its line. Keyed by LINEAGE, so an edited or re-imported version stays hidden.
@@ -25,5 +25,6 @@ const ids = Object.keys(PARKED_DRILL_LINEAGES);
 // The ids are written into the SQL, so only the minted shape is let through.
 for (const id of ids) if (!/^drl_[0-9a-f]{14}$/.test(id)) throw new Error(`Not a drill id: ${id}`);
 
-/** Correlated on `d`, a pilot.drill_library row. Always true when nothing is parked. */
-export const NOT_PARKED = ids.length === 0 ? ' true' : ` d.lineage_id not in (${ids.map((id) => `'${id}'`).join(', ')})`;
+/** For a pilot.drill_library row under the given alias. Always true when nothing is parked. */
+export const notParked = (alias: 'd' | 'r'): string => (ids.length === 0 ? ' true' : ` ${alias}.lineage_id not in (${ids.map((id) => `'${id}'`).join(', ')})`);
+export const NOT_PARKED = notParked('d');

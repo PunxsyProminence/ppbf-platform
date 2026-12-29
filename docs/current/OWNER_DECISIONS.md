@@ -22,8 +22,8 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-28-004 | 2026-12-28 | "remove these from the app for now": nine drills with no published source are hidden | PRIMARY |  | yes |
 | OD-2026-12-28-003 | 2026-12-28 | Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app | PRIMARY |  |  |
-| OD-2026-12-28-002 | 2026-12-28 | "remove these from the app for now": nine drills with no published source are hidden | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -833,6 +833,23 @@ and should not try to.
 
 ---
 
+## OD-2026-12-28-004 -- "remove these from the app for now": nine drills with no published source are hidden
+
+**Provenance: PRIMARY.** Typed by Jason in the same chat session, 2026-12-28. The message time in UTC was not visible to the session that recorded this.
+
+He was replying to this line from a research summary: "Drills with no published source (about a quarter of the cards): rope heights, the push/nudge balance drills, the loaded band hold, the weight-shift metronome, "touch to reposition," "chaos recognition," a beginner neck protocol, and coaching for one-armed boxers. These are marked "NO SOURCE FOUND - COACH INPUT NEEDED.""
+
+**Jason:** *"remove these from the app for now,"*
+
+**Ruling:** the drills named there come out of the app for now, and he will have them researched further.
+
+**How it was applied (the session's reading, open to his correction):** Roll Under, Slip the Line, Base Under Light Push, Off-Balance Recovery, Loaded Transfer Hold, Weight Shift Metronome, Touch to Reposition, Chaos Recognition and Single-Arm Adaptation are hidden from every list by `parkedDrills.ts`. They are not withdrawn, because a withdrawal cannot be undone. Work already issued on one still opens.
+
+**Not ruled here:** the neck drills. The list names a beginner neck protocol. Several neck cards exist, among them Neck Preparation, Cervical Endurance Hold and Cervical holds into stance cues, and neck work is also in many warm-ups. None were hidden; he has not been asked which he meant.
+
+**Status:** recorded 2026-12-28 by PR. Built in the same PR.
+
+---
 ## OD-2026-12-28-003 -- Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app
 
 **Provenance: PRIMARY.** Typed by Jason in his Claude chat session on drill and workout content, 2026-12-28 (branch `claude/park-unsourced-drills`). The message time in UTC was not visible to the session that recorded this.
@@ -849,29 +866,12 @@ He was replying to this line from a research summary: "Youth boxing: the America
 
 4. Later the same day, when the session asked about it again, **Jason** answered: *"this idrift into safety again, we have always been a youth contact boxing club"*. Youth contact boxing is what the club has always done, not an expansion. A content session does not ask about it again.
 
-**Applied:** no drill or workout row carries the statement. The research evidence files and the SHADOW library do; they are not this lane's files and this entry changes nothing in them, conflict ledger CT-11 included. Findings on injury, head impact, age or dose are not the position statement and are still used.
+**Applied:** no drill or workout instruction carries the statement. One drill (Score-and-Leave) and one training track (the 48-session youth manual) cite it in their evidence field. The research evidence files and the SHADOW library do too; they are not this lane's files and this entry changes nothing in them, conflict ledger CT-11 included. Findings on injury, head impact, age or dose are not the position statement and are still used.
 
 **Status:** recorded 2026-12-28 by PR.
 
 ---
 
-## OD-2026-12-28-002 -- "remove these from the app for now": nine drills with no published source are hidden
-
-**Provenance: PRIMARY.** Typed by Jason in the same chat session, 2026-12-28. The message time in UTC was not visible to the session that recorded this.
-
-He was replying to this line from a research summary: "Drills with no published source (about a quarter of the cards): rope heights, the push/nudge balance drills, the loaded band hold, the weight-shift metronome, "touch to reposition," "chaos recognition," a beginner neck protocol, and coaching for one-armed boxers. These are marked "NO SOURCE FOUND - COACH INPUT NEEDED.""
-
-**Jason:** *"remove these from the app for now,"*
-
-**Ruling:** the drills named there come out of the app for now, and he will have them researched further.
-
-**How it was applied (the session's reading, open to his correction):** Roll Under, Slip the Line, Base Under Light Push, Off-Balance Recovery, Loaded Transfer Hold, Weight Shift Metronome, Touch to Reposition, Chaos Recognition and Single-Arm Adaptation are hidden from every list by `parkedDrills.ts`. They are not withdrawn, because a withdrawal cannot be undone. Work already issued on one still opens.
-
-**Not ruled here:** the neck drills. The list names a beginner neck protocol, which is not one card: neck work is a part of other drills and of many warm-ups. Nothing about them changes.
-
-**Status:** recorded 2026-12-28 by PR. Built in the same PR.
-
----
 
 ## OD-2026-12-27-006 -- An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`
 

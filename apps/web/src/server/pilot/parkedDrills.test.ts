@@ -5,7 +5,9 @@ import { readCsv } from './contentImport/csv';
 import {
   getAthleteDrillDetail, getDrillWithDetail, listAthleteCueLibrary, listAthleteDrillLibrary, listCueLibrary, listDrillLibrary,
 } from './drillLibraryV3';
-import { NOT_PARKED, PARKED_DRILL_LINEAGES } from './parkedDrills';
+import { listConstraintLibrary } from './constraintLibrary';
+import { listEasierLinks } from './drillEasierLinks';
+import { NOT_PARKED, notParked, PARKED_DRILL_LINEAGES } from './parkedDrills';
 
 const sent: string[] = [];
 jest.mock('./db', () => ({
@@ -36,11 +38,18 @@ test.each([
   ['the athlete library, its cues included', () => listAthleteDrillLibrary('org')],
   ['the home list', () => listAthleteDrillLibrary('org', { homeSafeOnly: true })],
   ['the athlete cue library', () => listAthleteCueLibrary('org')],
+  ['the constraint library', () => listConstraintLibrary('org')],
 ])('%s leaves the parked drills out, in every statement it sends', async (_name, read) => {
   await read();
   expect(sent.length).toBeGreaterThan(0);
   for (const sql of sent) for (const id of IDS) expect(sql).toContain(`'${id}'`);
   for (const sql of sent) expect(sql).toContain(NOT_PARKED);
+});
+
+test('a recorded easier-drill link to a parked drill is not offered', async () => {
+  await listEasierLinks('org', 'drl_00000000000000');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain(notParked('r'));
 });
 
 test('a drill read by id is not filtered, so work already issued on one still opens', async () => {
