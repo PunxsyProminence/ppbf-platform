@@ -79,8 +79,9 @@ export type LessonJudgement =
 
 /**
  * The most ways of looking at one record's lessons that are tried. They double with each lesson whose last session may have been
- * held on two days, so without a limit one record could hold up the night. It bounds the work and is no measure of a lesson:
- * past it none of the record's lessons is answered, which is stricter than any answer.
+ * held on two days, so without a limit one record could hold up the night. Each lesson is asked about under every way, so the
+ * work still grows with the lessons. The limit is no measure of a lesson: past it none of the record's lessons is answered,
+ * which is stricter than any answer.
  */
 const MOST_WAYS = 64;
 
