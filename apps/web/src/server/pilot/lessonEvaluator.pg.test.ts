@@ -322,6 +322,10 @@ test('which visits: the days marked present, not the excused, from the first les
   for (const [day, status] of [[18, 'present'], [19, 'present'], [20, 'present'], [25, 'absent'], [26, 'excused'], [50, 'present'], [51, 'present']] as const) {
     await insert('attendance', { organization_id: ORG, attendance_id: randomUUID(), athlete_id: of.athleteId, attendance_date: dayOf(day), status });
   }
+  // Neither is this athlete's visit to this gym: a teammate's, and one at another gym under the same athlete id.
+  for (const [organization_id, athlete_id, day] of [[ORG, TEAMMATE, 30], [NO_BAR_ORG, of.athleteId, 31]] as const) {
+    await insert('attendance', { organization_id, attendance_id: randomUUID(), athlete_id, attendance_date: dayOf(day), status: 'present' });
+  }
   expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(20), dayOf(50)]);
   // One whose protocol names no behaviour sets the first day too.
   await execution(of, `visits-unnamed-${of.athleteId}`, { protocol_id: await protocol(of, null), actual_start: at(19) });

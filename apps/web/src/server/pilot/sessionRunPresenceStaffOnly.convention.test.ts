@@ -490,8 +490,20 @@ describe('who was in a session, and notes on a run, are reached only from staff 
   it('the lesson evaluator takes one read of the reports from the behaviour writer, and nothing imports the evaluator', () => {
     const text = source(path.join(PILOT_DIR, 'lessonEvaluator.ts'));
     expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
-    // Whoever adds its caller decides here, on purpose, who may see a lesson's answer.
-    expect(ALL_SOURCE.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
+    // Every export but a type is counted: these two, and nothing passed on from the writer.
+    const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());
+    expect(exports).toEqual([
+      'export async function readLessonRecord(client: PoolClient, subject: LessonSubject): Promise<LessonRecord> {',
+      'export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement> {',
+    ]);
+    // And anywhere on a line: the word is only on those two and the one exported interface.
+    expect(text.split('\n').filter((line) => /\bexport\b/.test(line))).toEqual(['export interface LessonSubject {', ...exports]);
+    // Whoever adds its caller decides here, on purpose, who may see a lesson's answer. A nightly job is a script and its log is
+    // public (scripts/pilot-save-knowledge-ladder.ts), so the scripts and the files at the app's root are swept too (R3186-01).
+    const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
+      ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
+    for (const file of ['scripts/pilot-save-knowledge-ladder.ts', 'instrumentation.ts']) expect(everywhere.map(relative)).toContain(file);
+    expect(everywhere.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
   });
 
   it.each(WRITER_ROUTES)('%s admits only coach, organization admin and the legacy admin name, on every handler', (route) => {
