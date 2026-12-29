@@ -108,8 +108,8 @@
   /* On a phone lying on its side, or a page zoomed right in, the bar would be most of the window: there it scrolls away
      with the page. Not while a safety flag hangs on it: that one nobody walks past. */
   @media (max-height: 560px) { header[data-session-bar]:not(:has(a > .badge)) { position: relative; } }
-  /* The Home link on a page's own masthead, reached going backwards, stops under the bar and not behind it. */
-  main header a[href='/dashboard'] { scroll-margin-top: min(230px, 60vh); }
+  /* The links on a page's own masthead, reached going backwards, stop under the bar and not behind it. */
+  main header a { scroll-margin-top: min(230px, 60vh); }
   .job-bar--rail { border-top: 0; }
   .job-bar--rail .job-bar__tag { background: url('/look/tape.webp') center / 100% 100% no-repeat; border: 0; border-radius: 0; box-shadow: none; color: #17120e; font-family: var(--marker); font-weight: 700; font-size: 24px; letter-spacing: 0; text-transform: none; text-shadow: none; filter: none; padding-inline: 20px; }
   .job-bar--rail .job-bar__tag::before, .job-bar--rail .job-bar__tag::after { content: none; }
