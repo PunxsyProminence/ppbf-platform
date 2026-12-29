@@ -4,7 +4,7 @@
 .board { display: flow-root; max-width: 1480px; margin: 0 auto; --slips: 460px; }
 .board > * + * { margin-top: 24px; }
 .top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
-.top > p { flex: 1 1 100%; order: 1; max-width: 68ch; }
+.top > p { flex: 1 1 100%; order: 1; max-width: none; padding-right: max(0px, calc(100% - 760px)); }
 
 .wall > h2 { font-size: 34px; }
 .wall > .days + * { margin-top: 38px; }
@@ -26,6 +26,7 @@
 .row > div + div { flex: 0 1 auto; gap: 12px 10px; }
 .row.row p { margin: 0; max-width: none; font-size: var(--t-md); line-height: 1.35; overflow-wrap: anywhere; }
 .row.row .name { font-size: 28px; line-height: 1.12; }
+.row form fieldset > div { gap: 12px 10px; }
 .tags { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
 .tags > span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
@@ -42,7 +43,7 @@
 .slip.slip h3 { font-size: 28px; }
 .slip.slip div > p { line-height: 1.35; }
 .slip.slip div > p:first-child { font-size: 21px; }
-.slip button { margin-right: 10px; }
+.slip button { margin: 0 10px 8px 0; }
 .slips > .slip:nth-child(even)::before { left: 26px; }
 
 @media (min-width: 1200px) {
