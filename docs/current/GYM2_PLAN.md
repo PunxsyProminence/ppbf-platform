@@ -37,17 +37,17 @@ Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes th
 
 ### 1a: athlete tables no GET answer showed
 
-Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were there. These 24 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `behaviour_observations_drafts`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`).
+Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were there. These 24 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `behaviour_observations_drafts`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`). Step 1 is not done until each of the 24 is shown in an answer, or its readers are read by hand and noted here.
 
 ### 1b: what the write sweep does, and what it found
 
-Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. Then:
+Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. It counts only when the same request, sent again, is answered the same way and changes the same tables; new ids and times of day are left out of that comparison. The read sweep likewise counts only a request gym B is answered twice the same. One that varies is not proven. Then:
 
 - each working gym A request is sent again with gym B's ids in its links, lists included;
 - a parent's requests are sent again with the parent linked to the child in gym B only;
 - every working request is sent again with gym B's rows gone, so a count or a status taken from gym B shows. Times of day are left out of that comparison, and so is an answer that is never the same twice.
 
-**Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. A safety flag and a conduct concern are now saved without a bad link, and the answer says it was dropped; the others are refused. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
+**Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. A safety flag, a conduct concern and a medical restriction are now saved without a bad link, and the answer says it was dropped; the others are refused. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
 
 | Record | Link |
 |---|---|
@@ -58,8 +58,7 @@ Every row a request touches is journaled with its gym, then put back. A route is
 | Conduct concern | behavior standard |
 | Local finding | activities, assessments |
 | Session run | activity |
-
-**Left unchecked on purpose:** the incident id on a medical restriction. A coach types it by hand, and a wrong one must not stop a medical stop from being saved.
+| Medical restriction | sparring incident |
 
 **The first version of this suite overstated its result.** It said 202 proven. Two independent reviews showed that 22 of those had changed nothing, that several routes had only one of their actions tried, and that nine breaks went unseen, among them a consent withdrawal, a sign-off, a pain-report count and a list of links. A second round found three actions neither tried nor listed. The breaks from both rounds that were shown to do harm are caught now.
 

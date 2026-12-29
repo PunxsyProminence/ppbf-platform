@@ -6,13 +6,15 @@
 //
 // Test data only. It NEVER connects to production or staging.
 
+import { randomUUID } from 'node:crypto';
+
 import type { Client } from 'pg';
 
 import {
-  ATHLETE, GYM_A, GYM_B, ONLY_GYM_B, call, keyValue, startTwoGyms, stopTwoGyms, type DropRule, type Handler,
+  ATHLETE, GYM_A, GYM_B, ONLY_GYM_B, call, gymDay, keyValue, startTwoGyms, stopTwoGyms, type DropRule, type Handler,
 } from '@/src/testing/twoGyms';
 
-import { activityOfGym, assertCoachOfGym, assertRecordsOfGym, standardOfGym } from './gymReferences';
+import { activityOfGym, assertCoachOfGym, assertRecordsOfGym, incidentOfGym, standardOfGym } from './gymReferences';
 
 jest.setTimeout(300_000);
 
@@ -100,6 +102,29 @@ describe('what must never be lost to a bad link', () => {
     expect(bad).toMatchObject({ status: 201, said: { flag: { source_activity_id: null }, dropped: ['source_activity_id'] } });
     const good = await send('safety-flags', { ...flag, source_activity_id: activity(0) });
     expect(good).toMatchObject({ status: 201, said: { flag: { source_activity_id: activity(0) } } });
+    expect(good.said).not.toHaveProperty('dropped');
+  });
+
+  test('a medical restriction with another gym\'s incident is recorded without it, says so, and answers a retry the same', async () => {
+    const [ours, theirs] = [keyValue('incident_id', 'uuid', GYM_A), keyValue('incident_id', 'uuid', GYM_B, ONLY_GYM_B)];
+    // Both are real, each in its own gym only.
+    expect([await incidentOfGym(GYM_A, ours), await incidentOfGym(GYM_B, theirs)]).toEqual([ours, theirs]);
+    expect(await incidentOfGym(GYM_A, theirs)).toBeNull();
+    const stop = {
+      action: 'record', athlete_id: ATHLETE, source: 'ringside_affidavit', loss_of_consciousness: 'none', start_date: gymDay(), minimum_end_date: gymDay(864e5 * 30), note: 'Stopped.',
+    };
+    const held = async () => (await db.query('select 1 from pilot.medical_restrictions where organization_id = $1', [GYM_A])).rowCount!;
+    const before = await held();
+    for (const bad of [theirs, 'words, not an incident']) {
+      const entry = { ...stop, linked_incident_id: bad, request_key: randomUUID() };
+      const first = await send('coach/medical-restrictions', entry);
+      expect(first).toMatchObject({ status: 201, said: { restriction: { linked_incident_id: null }, dropped: ['linked_incident_id'] } });
+      const again = await send('coach/medical-restrictions', entry);
+      expect(again).toMatchObject({ status: 201, said: { replayed: true, dropped: ['linked_incident_id'], restriction: { restriction_id: first.said.restriction.restriction_id } } });
+    }
+    expect(await held()).toBe(before + 2);
+    const good = await send('coach/medical-restrictions', { ...stop, linked_incident_id: ours });
+    expect(good).toMatchObject({ status: 201, said: { restriction: { linked_incident_id: ours } } });
     expect(good.said).not.toHaveProperty('dropped');
   });
 });

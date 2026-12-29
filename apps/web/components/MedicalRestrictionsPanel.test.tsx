@@ -427,6 +427,21 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
   });
 
+  test.each([
+    ['left out', { dropped: ['linked_incident_id'] }, true],
+    ['kept', {}, false],
+  ])('an incident id the server %s: the form closes, and the panel says so only when it was left out', async (_what, extra, said) => {
+    const sent = serve(() => ({ status: 201, body: { ok: true, restriction: LANDED, ...extra } }), (n) => (n >= 1 ? [LANDED] : []));
+    await start();
+    fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Incident id (optional)'), { target: { value: 'typed by hand' } });
+    fillAndSave();
+    await waitFor(() => expect(screen.queryByLabelText('Start date')).toBeNull());
+    expect(sent[0].linked_incident_id).toBe('typed by hand');
+    expect(screen.queryAllByText('The restriction saved without the incident id: no incident in this gym has that id.')).toHaveLength(said ? 1 : 0);
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
+
   test('a lost answer that the re-read shows saved ends the entry: the next record gets a new key', async () => {
     const sent = serve((n) => (n === 1 ? 'drop' : SAVED), (n) => (n >= 1 ? [LANDED] : []));
     createPersistentRoleSession('coach');

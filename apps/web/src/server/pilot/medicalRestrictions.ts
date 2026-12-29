@@ -8,6 +8,7 @@ import { type ContactStage, isHardOrOpen } from './athleteContactCaps';
 import { writePilotAuditEvent } from './audit';
 import { queryOne, query, withTransaction } from './db';
 import { ConflictError, ForbiddenError, ValidationError } from './errors';
+import { incidentOfGym } from './gymReferences';
 
 /**
  * USA Boxing medical restrictions (Backbone schema proposal P22;
@@ -266,7 +267,10 @@ async function restrictionOfRequestKey(
 }
 
 /** Records a restriction and its audit row in one transaction. */
-export async function recordMedicalRestriction(input: RecordMedicalRestrictionInput): Promise<RecordedMedicalRestriction> {
+export async function recordMedicalRestriction(sent: RecordMedicalRestrictionInput): Promise<RecordedMedicalRestriction> {
+  // Saved without an incident that is not this gym's, never lost to one. Before
+  // the key is read, so a second send compares the link the first one stored.
+  const input = { ...sent, linkedIncidentId: await incidentOfGym(sent.organizationId, sent.linkedIncidentId) };
   if (input.minimumEndDate < input.startDate) {
     throw new ValidationError('Unsupported minimum_end_date: must be on or after start_date');
   }
