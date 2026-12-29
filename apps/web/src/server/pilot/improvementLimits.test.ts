@@ -157,17 +157,20 @@ describe('nothing in the app calls it yet', () => {
   const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
   // Any import or require of either file, with or without an extension, in any quote: 'x', "x", `x`.
   const NAMED = /improvementLimits(Loader)?(\.[cm]?[jt]sx?)?['"`]/;
-  const walk = (folder: string, found: string[]) => {
+  // One walk, so the files it is shown to reach are the files it searched.
+  const walk = (folder: string, scan: { visited: Set<string>; found: string[] }) => {
     for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative, found);
-      } else if (SOURCE.test(entry.name) && !TEST.test(entry.name) && NAMED.test(fs.readFileSync(path.join(WEB_ROOT, relative), 'utf8'))) {
-        found.push(relative);
+        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative, scan);
+      } else if (SOURCE.test(entry.name) && !TEST.test(entry.name)) {
+        scan.visited.add(relative);
+        if (NAMED.test(fs.readFileSync(path.join(WEB_ROOT, relative), 'utf8'))) scan.found.push(relative);
       }
     }
-    return found;
+    return scan;
   };
+  const scan = walk('', { visited: new Set<string>(), found: [] });
 
   it('the scan sees each way of naming the files', () => {
     for (const text of ["from './improvementLimits'", 'from "../pilot/improvementLimitsLoader"', "require('./improvementLimits.js')",
@@ -175,20 +178,14 @@ describe('nothing in the app calls it yet', () => {
     expect(NAMED.test("from './improvementLimitsGolden'")).toBe(false);
   });
 
-  it('no non-test source under apps/web imports the module or its loader', () => {
-    const found = walk('', []);
-    expect(found).toEqual([]);
+  it('the scan searched the root files and the app folders, and skipped the tests', () => {
+    expect(['instrumentation.ts', 'next.config.ts', 'src/server/pilot/improvementLimitsLoader.ts', 'src/server/pilot/improvementLimits.ts']
+      .filter((file) => !scan.visited.has(file))).toEqual([]);
+    expect([...scan.visited].filter((file) => /^(app|components|lib|scripts)\//.test(file)).length).toBeGreaterThan(0);
+    expect(scan.visited.has('src/server/pilot/improvementLimits.test.ts')).toBe(false);
   });
 
-  it('the scan reaches the root files and the app folders', () => {
-    const seen = new Set<string>();
-    const all = (folder: string) => {
-      for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
-        const relative = folder ? `${folder}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) { if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) all(relative); } else seen.add(relative);
-      }
-    };
-    all('');
-    expect(['instrumentation.ts', 'next.config.ts', 'src/server/pilot/improvementLimitsLoader.ts'].filter((file) => !seen.has(file))).toEqual([]);
+  it('no non-test source under apps/web imports the module or its loader', () => {
+    expect(scan.found).toEqual([]);
   });
 });

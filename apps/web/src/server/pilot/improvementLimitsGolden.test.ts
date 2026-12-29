@@ -127,6 +127,8 @@ const CASES: readonly GoldenCase[] = [
   limits('adult-unknown-stage-set', 'levels not known beside a stage', adult(cap('open_sparring', null)), UNKNOWN),
   limits('adult-days-true', 'a count of true is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: true as unknown as number }),
   limits('free-text-readable', 'a free-text step whose stored level reads none is still not trusted', adult(cap('open_sparring', null)), [workout('fake-workout-ft', [item(), item({ freeText: true })])]),
+  limits('free-text-not-boolean', 'a step whose free-text mark is neither true nor false is held back as one, with nothing set', adult(),
+    [workout('fake-workout-ftn', [item({ freeText: null })])]),
 
   // ── contact stage ──
   ...CONTACT_STAGES.map((stage) => limits(`stage-cap-${stage}`, 'each rung as the highest allowed stage', adult(cap(stage, null)))),
@@ -197,6 +199,7 @@ const CASES: readonly GoldenCase[] = [
   limits('not-ordered-and-unconfirmed', 'not ordered and not confirmed', adult('unavailable', { heat_exposure_minutes_per_session: HEAT }), ONE, { confirmations: [] }),
   limits('no-options', 'nothing to list', minor(), []),
   limits('duplicate-key', 'two options under one key: thrown, never listed', adult(), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
+  limits('duplicate-key-stopped', 'two options under one key on a list that stops: the stop comes first', minor(null), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
 
   // ── the level an option is compared at ──
   level('drill-own', 'a drill at its own level', drill('fake-drill-a', 'conditioned', 'A', { A: 'light_technical' })),
@@ -211,6 +214,8 @@ const CASES: readonly GoldenCase[] = [
   level('drill-no-scale-one-null', 'no demand level chosen, one unreadable', drill('fake-drill-a', 'none', null, { A: 'none', B: null })),
   level('drill-demand-record-null', 'a demand record that is null cannot be read', drill('fake-drill-a', 'none', 'A', null as unknown as Out)),
   level('drill-demand-record-list', 'a demand record that is a list cannot be read', drill('fake-drill-a', 'none', null, ['open_sparring'] as unknown as Out)),
+  level('drill-demand-record-empty-list', 'an empty list is not an empty demand record', drill('fake-drill-a', 'none', null, [] as unknown as Out)),
+  level('drill-demand-record-number', 'a number is not a demand record', drill('fake-drill-a', 'none', null, 5 as unknown as Out)),
   level('drill-demand-key-off-list', 'a demand record naming a level that is not A to C cannot be read', drill('fake-drill-a', 'none', 'A', { A: 'none', c: 'open_sparring' })),
   level('drill-no-scale-key-off-list', 'the same, with no demand level chosen', drill('fake-drill-a', 'none', null, { A: 'none', D: 'open_sparring' })),
   level('workout-steps', 'the highest of the steps', workout('fake-workout-a', [item({ storedLevel: 'light_technical' }), item({ drillLevel: 'conditioned', scaleLevel: 'B', demandLevels: { B: 'none' } })])),
@@ -218,6 +223,7 @@ const CASES: readonly GoldenCase[] = [
   level('workout-no-scale', 'a step with no demand level: its drill\'s highest', workout('fake-workout-a', [item({ scaleLevel: null, demandLevels: { A: 'none', B: 'controlled_sparring' } })])),
   level('workout-free-text', 'a free-text step is not trusted', workout('fake-workout-a', [item(), item({ freeText: true, storedLevel: 'none', drillLevel: null, demandLevels: {} })])),
   level('workout-free-text-readable', 'a free-text step is not trusted even when every level on it reads', workout('fake-workout-a', [item(), item({ freeText: true })])),
+  level('workout-free-text-not-boolean', 'a free-text mark that is neither true nor false is not trusted', workout('fake-workout-a', [item(), item({ freeText: null })])),
   level('workout-empty', 'a workout with no steps', workout('fake-workout-a', [])),
   level('workout-step-no-row', 'a step whose demand level has no row', workout('fake-workout-a', [item({ scaleLevel: 'B', demandLevels: { A: 'none' } })])),
   level('workout-stored-null', 'a stored level that could not be read', workout('fake-workout-a', [item({ storedLevel: null })])),
@@ -291,7 +297,7 @@ describe('improvement limits golden vectors', () => {
     expect(checked.filter((r) => r.throws !== undefined)).toEqual([{ throws: 'duplicate_option_key' }]);
   });
 
-  it('the list stops as "not set" exactly when it names a limit not set, and only a minor\'s are named', () => {
+  it('for a minor whose cap could be read, the list stops as "not set" exactly when a limit is named missing; nobody else\'s are named', () => {
     let minors = 0;
     for (const c of OUTCOMES.filter((o) => o.fn === 'checkImprovementLimits')) {
       const out = c.expected as Out;
