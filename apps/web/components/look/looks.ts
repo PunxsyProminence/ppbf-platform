@@ -72,6 +72,7 @@ export const LOOK_FOR_EVERYBODY = {
   lockers: 'new',
   headGame: 'new',
   visualization: 'new',
+  firstTimeIn: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
