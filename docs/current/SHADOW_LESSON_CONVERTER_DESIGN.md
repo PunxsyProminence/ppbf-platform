@@ -194,7 +194,7 @@ Nothing here changes a limit or a ruling. The labels abstain as the rulings ask;
 
 ### 8d. The evaluator's judging (`lessonJudgement.ts`)
 
-Pure: the record of one athlete and one behaviour in, every lesson's answer out, as of the end of the last closed gym day. It saves nothing, and nothing calls it yet. The rules are the answers in 8149460254 and 8150185239 (issue 3005), AI calls for the end-of-build review.
+Pure: the record of one athlete and one behaviour in, every lesson's answer out, as of the end of the last closed gym day. It saves nothing. Its one caller is the lesson evaluator (8e). The rules are the answers in 8149460254 and 8150185239 (issue 3005), AI calls for the end-of-build review.
 
 1. **The bar and the direction.** No lesson bar in force, one the converter refuses, or a behaviour that is not better when it shows less often: nothing is judged, by name.
 2. **The window** (`lessonTestedRange.ts`, 8a's rule). The last session is of the day most of its readings are on. When as many are on each of several days it may have been held on any of them. When it also has a reading the day before, it ran past midnight or has a wrong date; the readings do not say which, so it may be of either day. The record this judging is given holds no session's own start, which is what would show a session past midnight (8170086457). **The lesson is judged under each day, and a label stands only when every one gives it** (8167520075), beside every look of the lessons around it that can change the answer; when they give different labels, the weakest is the one kept. A session with one reading, or most of its readings, on a wrong day cannot be told from a right one. A session with a reading at or after the lesson's start is not the last one before it, but one wrong date can put it there: when it may have been held on the lesson's own day or on one before it, the lesson is judged with that as the last day too (8170746325, 8173066193), beside every day it is judged on without it, so its own windows are only added to. That is not a proof that no label can be gained in a record with several lessons. A session that was truly under way when the lesson was given is judged so as well, because nobody can tell it from one with a wrong time. A session across its start is left out whole, unless a reading made by the time asked about puts it after the lesson's start as well. Then the engine is given all of it, so that a fault or a held attempt in it can block. Nothing in it counts, for either series, transfer or retention. A failed capture places no session. A lesson with no session before it has no window, so no look (`NO_SESSION_BEFORE_LESSON`).
@@ -231,3 +231,13 @@ Measured on made-up records in the builder's container, for one lesson of one at
 The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job must keep time in mind when it calls this:** on a long record such a lesson costs minutes, every night. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`tiers@4`), so it is not changed here.
 
 No outside source was opened for any call in this section, and none is cited.
+
+### 8e. The evaluator's reads (`lessonEvaluator.ts`)
+
+For one athlete and one behaviour, the record 8d judges, read in one REPEATABLE READ, read-only transaction and judged once it is over. It saves nothing, and nothing in the app calls it. The caller clears the gym and the athlete; no role is checked here.
+
+- **Lessons:** every current execution on the behaviour, undelivered ones too, and every one whose protocol names no behaviour. One begun after the review point is left out; one with no readable start is not. Each comes with the pattern snapshot that was current when it began, as the database answers it now.
+- **Reports:** the gym's reports of the behaviour with the replaced ones, less what the pattern evaluation also hides (open windows, open drafts, de-identified athletes).
+- **Visits:** the days marked present, from the first lesson's day to the review point. **The first reach:** the first `established` snapshot ever saved, though replaced since.
+- **Take-backs already saved:** none, because nothing stores them before PR 6.
+- When the bars or the direction stop the judging, or no lesson is on the behaviour, no report is read.

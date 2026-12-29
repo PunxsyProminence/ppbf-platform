@@ -124,15 +124,9 @@ interface Probe {
 const UNCALLED: readonly Probe[] = [
   {
     id: 'SIA-04',
-    fixed: 'something calls the lesson evaluator\'s judging',
-    needle: 'judgeLessons',
-    today: ['src/server/pilot/lessonJudgement.ts'],
-  },
-  {
-    id: 'SIA-04',
-    fixed: 'something calls the intervention-ledger reader for lessons',
-    needle: 'readLessonLedgerInputs',
-    today: ['src/server/pilot/lessonLedgerInputs.ts'],
+    fixed: 'something calls the lesson evaluator',
+    needle: 'evaluateLessons',
+    today: ['src/server/pilot/lessonEvaluator.ts'],
   },
 ];
 
@@ -149,7 +143,7 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
 // Three of SIA-04's pairs, each looking for a caller of one lesson step. The judging (PR 5a of #3005's lesson-evaluator item)
 // is that caller, so this case replaced them. A fourth looked for one of decideLessonLabel, which only the step beside it in its
 // own file calls, so it could never be found; that call is pinned here instead. SIA-04 is still open, because nothing calls the
-// judging yet (its own pair is above), so this title does not begin with the id: research/sim/tests/test_replay.py reads one
+// evaluator yet (its own pair is above), so this title does not begin with the id: research/sim/tests/test_replay.py reads one
 // that does as a break closed.
 test('part of SIA-04: the lesson evaluator\'s judging is the one caller of the bar converter, the engine and the label step', () => {
   const judging = 'src/server/pilot/lessonJudgement.ts';
@@ -159,6 +153,15 @@ test('part of SIA-04: the lesson evaluator\'s judging is the one caller of the b
   for (const step of ['convertLessonBar', 'evaluateValidatedAthleteLesson', 'watchLessonLabel']) expect(calling(SERVER, step)).toContain(judging);
   expect(naming(SERVER, 'decideLessonLabel')).toEqual(['src/server/pilot/lessonLabelStep.ts']);
   expect(code('src/server/pilot/lessonLabelStep.ts')).toContain('const decision = decideLessonLabel(input);');
+});
+
+// Two more of SIA-04's pairs, each looking for a caller: of the judging, and of the ledger reader. The evaluator's reads (PR 5b of
+// the same item) are that caller.
+test('part of SIA-04: the lesson evaluator is the one caller of the judging and of the intervention-ledger reader', () => {
+  const evaluator = 'src/server/pilot/lessonEvaluator.ts';
+  expect(naming(SERVER, 'judgeLessons')).toEqual([evaluator, 'src/server/pilot/lessonJudgement.ts']);
+  expect(naming(SERVER, 'readLessonLedgerInputs')).toEqual([evaluator, 'src/server/pilot/lessonLedgerInputs.ts']);
+  for (const step of ['judgeLessons', 'readLessonLedgerInputs']) expect(calling(SERVER, step)).toContain(evaluator);
 });
 
 test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {
