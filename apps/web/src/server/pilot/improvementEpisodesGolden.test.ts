@@ -678,6 +678,15 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: range(15, 19), after: range(23, 27), sessions: 2 } },
   },
   {
+    id: 'lighter-unknown-work-recorded-earlier', why: 'work of unknown delivery with no days at all, recorded on day 5, before this one\'s start on day 10: a record dates nothing, so it is not surely first; both sets go, and it cannot be placed',
+    input: base({
+      target: target({ chosenDay: D(9), askDays: [D(9), D(16)] }), readings: energy([...range(11, 19), ...range(23, 27)], [3, 3, 3, 3, 1, 1, 3, 3, 3, 4, 4, 4, 4, 4]),
+      executions: [work({ acceptance: null, startDay: D(10) }), work({ id: 'other', option: B, acceptance: null, adherence: 'unknown', startDay: null, recordedDay: D(5), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [13, 14, 17, 18, 19], after: range(23, 27), sessions: 2 } },
+  },
+  {
     id: 'lighter-earlier-and-later-work', why: 'delivered work started on day 5, before this one\'s start on day 10, and more started on day 40: the earlier one alone makes this a second option, which keeps days 15 to 19',
     input: base({
       target: target({ chosenDay: D(9), askDays: [D(9), D(16)] }), readings: energy([...range(11, 19), ...range(23, 27)], [3, 3, 3, 3, 1, 1, 3, 3, 3, 4, 4, 4, 4, 4]),
@@ -825,6 +834,15 @@ const CASES: GoldenCase[] = [
       executions: [work({ acceptance: null, startDay: D(25) }), work({ id: 'other', option: B, acceptance: null, adherence: 'not_delivered', startDay: D(4), recordedDay: D(4), sessionDays: [] })],
     }),
     rules: lighter(2), want: { e1: [], other: ['NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
+  },
+  {
+    id: 'lighter-own-start-after-own-session-delivered-other', why: 'the same with the other work delivered, started on day 3 with a session on day 4: it began before day 25, but this work\'s start day dates nothing, so the order is still not known and both sets go',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(25) }), work({ id: 'other', option: B, acceptance: null, startDay: D(3), recordedDay: D(3), sessionDays: [D(4)] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
     phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
   },
   {
