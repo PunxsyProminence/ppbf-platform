@@ -263,6 +263,11 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: [] },
   },
   {
+    id: 'lighter-accept-day-not-counted', why: 'lighter: the five readings between the chosen day and the accept day, the accept day included, all count',
+    input: base({ readings: energy([...range(12, 16), ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: lighter(2), want: { e1: [] },
+  },
+  {
     id: 'strict-late-accept', why: 'the same record under strict',
     input: base({ readings: energy([...range(5, 9), 18, 19, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(16) } })] }),
     rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
