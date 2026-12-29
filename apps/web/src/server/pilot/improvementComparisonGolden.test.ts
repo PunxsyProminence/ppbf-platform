@@ -60,8 +60,12 @@ const KW = optionKey(W);
 const CLEAR: OptionStanding = { limit: 'clear', setting: 'shown_elsewhere' };
 const allClear = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, CLEAR]));
 
-/** One piece of work: its option, five readings before, five after, its sessions and the days from first to last. */
-interface Work { readonly option: RecordedOption; readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions?: number; readonly days?: number }
+/** One piece of work: its option, five readings before, five after, its sessions, the days from first to last, and
+ * whether the coach's review calls it confounded (its episode is then unusable, with its readings still filled). */
+interface Work {
+  readonly option: RecordedOption; readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions?: number; readonly days?: number;
+  readonly confounded?: boolean;
+}
 const STRONG = { before: [2, 3, 2, 3, 2], after: [4, 5, 4, 5, 4] }; // change 2.0
 const FLAT = { before: [3, 2, 3, 2, 3], after: [3, 2, 3, 3, 2] }; // change 0
 const MODEST = { before: [2, 3, 2, 3, 2], after: [3, 2, 3, 3, 3] }; // change 0.4
@@ -70,7 +74,8 @@ const RISING = { before: [1, 2, 3, 4, 5], after: [5, 5, 5, 5, 5] }; // baseline 
 
 const D = (n: number): string => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
 
-/** Lays each piece of work in its own 40-day block, begun on its first session, so every episode is usable. */
+/** Lays each piece of work in its own 40-day block, begun on its first session, so every episode is usable but those
+ * called confounded, which are unusable for that reason alone. */
 function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'behaviour'; readonly better?: 'increase' | 'decrease' } = {}): EpisodesResult {
   const kind = on.kind ?? 'energy';
   // Coach-observed readings carry one coach and one time, so rule 5 holds.
@@ -89,12 +94,17 @@ function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'beha
     work.after.forEach((value, k) => readings.push({ day: D(first + days + 1 + k), value, ...seen }));
     executions.push({
       id: `w${i + 1}`, adherence: 'delivered_as_planned', startDay: D(first), option: work.option, recordedDay: D(start),
-      acceptance: { option: work.option, day: D(start) }, sessionDays, confounded: false,
+      acceptance: { option: work.option, day: D(start) }, sessionDays, confounded: work.confounded ?? false,
     });
   });
   const result = buildEpisodes({ target: { kind, better: on.better ?? 'increase', chosenDay: D(0), askDays, trigger: null }, readings, executions },
     { rule2: { version: 'strict' }, afterWithinDays: null });
-  if (!result.episodes.every((e) => e.usable)) throw new Error('fixture: every episode must be usable');
+  result.episodes.forEach((e, i) => {
+    const ok = works[i].confounded
+      ? !e.usable && e.reasons.join() === 'CONFOUNDED' && e.beforeValues.length === 5 && e.afterValues.length === 5
+      : e.usable;
+    if (!ok) throw new Error(`fixture: episode ${e.executionId} is not as laid out`);
+  });
   return result;
 }
 
@@ -570,6 +580,38 @@ const CASES: GoldenCase[] = [
     id: 'near-zero-below', why: 'A from 2.4 to 3.4: answer 4, but the low of the difference is -0.0180, just below zero',
     episodes: nearZero([2, 3, 4, 4, 4]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' }, lows: [[KA, KB, -0.018016373036]] },
+  },
+  {
+    id: 'near-zero-below-with-unusable', why: 'the same with C called confounded, its readings all 3: an unusable episode is used for nothing (4.1), not even the spread, so the low is still -0.0180',
+    episodes: episodes([{ option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 4, 4, 4] }, { option: B, ...FLAT }, { option: C, before: [3, 3, 3, 3, 3], after: [3, 3, 3, 3, 3], confounded: true }]),
+    standings: allClear(KA, KB, KC), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' }, unreadable: [], lows: [[KA, KB, -0.018016373036]] },
+  },
+  {
+    id: 'wider-with-unusable', why: 'the same under the wider range, with C tried twice and called confounded both times: its scatter is not pooled either',
+    episodes: episodes([
+      { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 4, 4, 4] }, { option: B, ...FLAT },
+      { option: C, ...STRONG, confounded: true }, { option: C, ...HARMFUL, confounded: true },
+    ]),
+    standings: allClear(KA, KB, KC), values: VALUES, arms: { ...ARMS, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' }, lows: [[KA, KB, -0.018016373036]] },
+  },
+  {
+    id: 'little-change-not-named', why: 'smallest change 2: A from 2.4 to 3.4, range 0.395 to 1.605, is little change, so it is not named though it clears B, which fell by 1',
+    episodes: episodes([{ option: A, before: [2, 3, 2, 3, 2], after: [3, 3, 4, 3, 4] }, { option: B, before: [3, 4, 3, 4, 3], after: [2, 3, 2, 3, 2] }]),
+    standings: allClear(KA, KB), values: { ...VALUES, smallestChange: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'little_change', [KB]: 'little_change' } },
+  },
+  {
+    id: 'either-way-below-zero', why: 'B falls by 0.2, range -0.805 to 0.405: it crosses zero, so either way, not worse (3.2, row 3: "the whole range")',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, before: [3, 2, 3, 2, 3], after: [2, 2, 3, 2, 3] }]),
+    standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'either_way' }, episodeAnswers: { w2: 'either_way' } },
+  },
+  {
+    id: 'energy-all-not-known', why: 'energy, every option with its setting not known (8191315834): one setting for all, so the guard does nothing and A is named',
+    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'not_known' }, [KB]: { limit: 'clear', setting: 'not_known' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null },
   },
   {
     id: 'allowance-one', why: 'A from 2.4 to 3.8 is named with an allowance of 1',
