@@ -14,7 +14,7 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 208 of 383 proven, 175 open (below) |
 | 1c-1 | A gym removes a guardian only from itself (`loginLeavesGym.ts`) | PR #3162. OD-2026-12-28-002 |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
-| 1d | Each gym's own name on its own screens | Next |
+| 1d | Each gym's own name on its own screens | Signed-in screens built; the paired TV, sign-in email and SHADOW are open, listed below |
 
 ### What is still open, by name
 
@@ -83,7 +83,17 @@ What is missing:
 
 ### 1d: each gym's name
 
-`pilot.organization_profiles` holds one profile per gym, but `app/layout.tsx` always loads the operating gym's (`OPERATING_ORGANIZATION_ID`, `organizationProfileStore.ts`), signed in or not.
+`pilot.organization_profiles` holds one profile per gym. `screenGym.ts` chooses for the root layout: with nobody signed in, the operating gym (`OPERATING_ORGANIZATION_ID`), as before; signed in, the session's gym. A gym with no profile shows its organization name and no other fact. The homepage and `/wall` name the operating gym whoever reads them, because their content is the operating gym's.
+
+Still the operating gym's name for everybody:
+
+- the paired gym TV (`app/wall/page.tsx`): its key is sent only to `/api/pilot/tv`, so the page cannot tell which gym it is in, and that answer carries no name;
+- the sign-in email (`magicLinkStore.ts`, `gymProfile`);
+- SHADOW's first line, live and queued (`shadow/chat/route.ts`; `shadowJobProcessor.ts`, three places; a queued job's trust check does not hand over the gym);
+- the installed app's name (`app/manifest.ts`), which a browser asks for without a session;
+- the title, not the text, of the donate, privacy and refund pages, the other way round: a signed-in person of another gym sees their own gym's name after the page's;
+- a labelling session, which the layout reads as signed out;
+- fixed words: `UsabMembershipPanel.tsx` says PPBF is a registered USA Boxing club, which is a fact about one gym and not a name to swap.
 
 ## Step 2: wrestling setup
 
