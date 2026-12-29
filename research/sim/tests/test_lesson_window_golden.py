@@ -54,9 +54,7 @@ def test_the_whole_judging_compares_the_sessions_the_simulator_keeps(case):
     assert [name for name in kept if name in counted] == sorted(case["expected"]["compared"])
 
 
-def test_a_season_cuts_its_baselines_the_same_way(monkeypatch):
-    units, unit = [], season.Unit
-    monkeypatch.setattr(season, "Unit", lambda *a: units.append(unit(*a)) or units[-1])
+def test_a_season_cuts_its_baselines_the_same_way():
     lessons = cut = 0
     for cell in [*run.false_cells(0), *run.real_cells(0)]:
         for seed in range(3):
