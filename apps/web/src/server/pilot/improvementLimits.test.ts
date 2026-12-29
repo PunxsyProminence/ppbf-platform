@@ -1,0 +1,148 @@
+/**
+ * The rules of improvementLimits.ts, each stated as a test (SHADOW_IMPROVE_DESIGN.md section 6). The golden
+ * suite pins every answer; this one says why, and holds the two facts a golden file cannot: that the list stop
+ * is limitsStopReason's own, and that nothing in the app calls the module yet.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { checkImprovementLimits, type ImprovementLimitsInput, type ImprovementOption, optionContactLevel } from './improvementLimits';
+import { limitsStopReason } from './shadowCoachRecommendation';
+import type { ShadowAthleteLimits } from './shadowContextBuilder';
+
+jest.mock('./shadowCoachRecommendation', () => {
+  const actual = jest.requireActual('./shadowCoachRecommendation');
+  return { ...actual, limitsStopReason: jest.fn(actual.limitsStopReason) };
+});
+const mockStop = jest.mocked(limitsStopReason);
+
+const SET_AT = '2026-12-01T15:00:00.000Z';
+const HEAT = { limit_id: 'fake-heat', value_number: 20, value_text: null, set_at: SET_AT, set_by_role: 'coach' as const };
+const CUT = { limit_id: 'fake-cut', value_number: 3, value_text: null, set_at: SET_AT, set_by_role: 'coach' as const };
+const SUPERVISION = { limit_id: 'fake-sup', value_number: null, value_text: 'made-up words', set_at: SET_AT, set_by_role: 'coach' as const };
+const CAP = { cap_id: 'fake-cap', highest_allowed_stage: 'conditioned' as const, max_hard_open_sessions_per_7_days: 2, set_at: SET_AT, set_by_role: 'coach' as const };
+const NONE = { heat_exposure_minutes_per_session: null, weight_cut_max_percent_body_weight: null, supervision: null };
+
+const minor: ShadowAthleteLimits = {
+  athleteId: 'fake-athlete',
+  minorLimits: { athleteIsMinor: true, limits: { heat_exposure_minutes_per_session: HEAT, weight_cut_max_percent_body_weight: CUT, supervision: SUPERVISION } },
+  contactCap: CAP,
+};
+const adult: ShadowAthleteLimits = { athleteId: 'fake-athlete', minorLimits: { athleteIsMinor: false, limits: NONE }, contactCap: null };
+
+const drill = (key: string, level: string): ImprovementOption => ({ key, kind: 'drill', drillLevel: level as never, scaleLevel: 'A', demandLevels: { A: level as never } });
+const OPTIONS = [drill('d-none', 'none'), drill('d-light', 'light_technical'), drill('d-controlled', 'controlled_sparring'), { key: 'n', kind: 'nutrition' } as const];
+const fitsAll = OPTIONS.flatMap((o) => [
+  { optionKey: o.key, limitType: 'heat_exposure_minutes_per_session' as const, limitId: HEAT.limit_id, answer: 'fits' as const },
+  { optionKey: o.key, limitType: 'supervision' as const, limitId: SUPERVISION.limit_id, answer: 'fits' as const }]);
+const check = (reading: ShadowAthleteLimits | null, over: Partial<ImprovementLimitsInput> = {}) =>
+  checkImprovementLimits({ reading, hardOpenDaysIn7: 0, options: OPTIONS, confirmations: fitsAll, ...over });
+const listed = (result: ReturnType<typeof check>) => {
+  if (result.kind !== 'listed') throw new Error(`expected a list, got ${result.kind}`);
+  return result;
+};
+const status = (result: ReturnType<typeof check>) => Object.fromEntries(listed(result).options.map((o) => [o.key, o.status]));
+
+afterEach(() => mockStop.mockClear());
+
+describe('the list stop is limitsStopReason, reused', () => {
+  it('asks limitsStopReason with the reading as given, and stops on its answer alone', () => {
+    mockStop.mockReturnValueOnce('limits_not_set');
+    const result = check(adult);
+    expect(mockStop).toHaveBeenCalledWith(adult);
+    expect(result).toEqual({ kind: 'stopped', reason: 'limits_not_set', missing: [], unreadable: [] });
+  });
+
+  it('a minor missing any of the four stops the list, which names what is missing', () => {
+    const result = check({ ...minor, minorLimits: { athleteIsMinor: true, limits: { ...NONE, weight_cut_max_percent_body_weight: CUT } }, contactCap: null });
+    expect(result).toEqual({ kind: 'stopped', reason: 'limits_not_set', missing: ['heat_exposure_minutes_per_session', 'supervision', 'highest_allowed_stage'], unreadable: [] });
+  });
+
+  it('a refused read stops the list and says nothing about limits', () => {
+    expect(check(null)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: [] });
+  });
+});
+
+describe('a limit that cannot be read is never read as "none"', () => {
+  it('an adult\'s unreadable contact cap passes limitsStopReason, and the check beside it keeps what it may touch out of the ordering', () => {
+    const reading: ShadowAthleteLimits = { ...adult, contactCap: 'unavailable' };
+    expect(limitsStopReason(reading)).toBeNull();
+    expect(status(check(reading))).toEqual({ 'd-none': 'clear', 'd-light': 'not_ordered', 'd-controlled': 'not_ordered', n: 'clear' });
+  });
+
+  it('a minor with a stored value that cannot be read: limitsStopReason passes it, and the list stops naming it', () => {
+    const reading: ShadowAthleteLimits = { ...minor, contactCap: { ...CAP, highest_allowed_stage: 'full_contact' as never } };
+    expect(limitsStopReason(reading)).toBeNull();
+    expect(check(reading)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['highest_allowed_stage'] });
+  });
+
+  it('a count that could not be taken is never 0', () => {
+    const reading = { ...adult, contactCap: { ...CAP, highest_allowed_stage: 'open_sparring' as const, max_hard_open_sessions_per_7_days: 5 } };
+    expect(status(check(reading, { hardOpenDaysIn7: 'unavailable' }))['d-controlled']).toBe('not_ordered');
+    expect(status(check(reading, { hardOpenDaysIn7: 0 }))['d-controlled']).toBe('clear');
+  });
+});
+
+describe('the 7-day number', () => {
+  it('a minor with none set: sparring-level options are not ordered and it is asked for; an adult with none set is not', () => {
+    const noNumber = { ...CAP, highest_allowed_stage: 'open_sparring' as const, max_hard_open_sessions_per_7_days: null };
+    const forMinor = listed(check({ ...minor, contactCap: noNumber }));
+    expect(forMinor.askFor).toEqual(['max_hard_open_sessions_per_7_days']);
+    expect(status(forMinor)).toEqual({ 'd-none': 'clear', 'd-light': 'clear', 'd-controlled': 'not_ordered', n: 'clear' });
+    const forAdult = listed(check({ ...adult, contactCap: noNumber }));
+    expect(forAdult.askFor).toEqual([]);
+    expect(forAdult.options.every((o) => o.status === 'clear')).toBe(true);
+  });
+
+  it('one more hard or open day past the most is past it, and the count itself is never in the answer', () => {
+    const reading = { ...adult, contactCap: { ...CAP, highest_allowed_stage: 'open_sparring' as const, max_hard_open_sessions_per_7_days: 3 } };
+    expect(status(check(reading, { hardOpenDaysIn7: 2 }))['d-controlled']).toBe('clear');
+    const past = listed(check(reading, { hardOpenDaysIn7: 3 })).options.find((o) => o.key === 'd-controlled');
+    expect(past?.pastLimits).toEqual([{ limit: 'max_hard_open_sessions_per_7_days', limitId: 'fake-cap', most: 3 }]);
+    expect(JSON.stringify(check(reading, { hardOpenDaysIn7: 7919 }))).not.toContain('7919');
+  });
+});
+
+describe('an option past a limit is listed, never dropped', () => {
+  it('every option comes back, in the order given, past a limit or not', () => {
+    const result = listed(check(minor));
+    expect(result.options.map((o) => o.key)).toEqual(OPTIONS.map((o) => o.key));
+    expect(result.options.find((o) => o.key === 'd-controlled')).toMatchObject({
+      status: 'past_limit', pastLimits: [{ limit: 'highest_allowed_stage', highestAllowedStage: 'conditioned', optionLevel: 'controlled_sparring' }] });
+  });
+
+  it('heat and supervision wait for the coach, per option and per limit row; "does not fit" is past the limit', () => {
+    expect(status(check(minor, { confirmations: [] }))['d-light']).toBe('confirm_first');
+    expect(status(check(minor, { confirmations: fitsAll.map((c) => ({ ...c, limitId: `${c.limitId}-old` })) }))['d-light']).toBe('confirm_first');
+    const notFit = fitsAll.map((c) => (c.optionKey === 'd-light' && c.limitType === 'supervision' ? { ...c, answer: 'does_not_fit' as const } : c));
+    expect(status(check(minor, { confirmations: notFit }))['d-light']).toBe('past_limit');
+  });
+});
+
+describe('the level an option is compared at', () => {
+  it('a drill at the higher of its own and its demand level\'s; a free-text step is not trusted', () => {
+    expect(optionContactLevel({ key: 'x', kind: 'drill', drillLevel: 'none', scaleLevel: 'B', demandLevels: { A: 'none', B: 'conditioned' } })).toBe('conditioned');
+    expect(optionContactLevel({ key: 'x', kind: 'workout', items: [
+      { storedLevel: 'none', freeText: true, drillLevel: null, scaleLevel: null, demandLevels: {} }] })).toBe('not_known');
+  });
+});
+
+// The design's slice 1 is unwired: "Nothing in the app may call the new module yet". A text scan of the
+// non-test sources under apps/web, as shadowChainWiring.test.ts does; a caller added later turns this red on
+// purpose, in the slice that wires it.
+describe('nothing in the app calls it yet', () => {
+  const WEB_ROOT = path.resolve(__dirname, '../../..');
+  const found: string[] = [];
+  const walk = (folder: string) => {
+    for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
+      const relative = `${folder}/${entry.name}`;
+      if (entry.isDirectory()) { if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative); continue; }
+      if (/\.(ts|tsx|mjs|js)$/.test(entry.name) && !/\.test\.(ts|tsx|mjs|js)$/.test(entry.name)
+        && /improvementLimits(Loader)?['"]/.test(fs.readFileSync(path.join(WEB_ROOT, relative), 'utf8'))) found.push(relative);
+    }
+  };
+  it('no non-test source imports the module or its loader', () => {
+    for (const root of ['app', 'src', 'components', 'lib', 'scripts']) if (fs.existsSync(path.join(WEB_ROOT, root))) walk(root);
+    expect(found).toEqual([]);
+  });
+});
