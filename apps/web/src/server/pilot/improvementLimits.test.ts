@@ -158,12 +158,12 @@ describe('nothing in the app calls it yet', () => {
   // Any import or require of either file, with or without an extension, in any quote: 'x', "x", `x`.
   const NAMED = /improvementLimits(Loader)?(\.[cm]?[jt]sx?)?['"`]/;
   // One walk, so the files it is shown to reach are the files it searched.
-  const walk = (folder: string, scan: { visited: Set<string>; found: string[] }) => {
+  const walk = (folder: string, scan: { visited: Set<string>; found: string[] }, withTests = false) => {
     for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
       const relative = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative, scan);
-      } else if (SOURCE.test(entry.name) && !TEST.test(entry.name)) {
+        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative, scan, withTests);
+      } else if (SOURCE.test(entry.name) && (withTests || !TEST.test(entry.name))) {
         scan.visited.add(relative);
         if (NAMED.test(fs.readFileSync(path.join(WEB_ROOT, relative), 'utf8'))) scan.found.push(relative);
       }
@@ -178,11 +178,16 @@ describe('nothing in the app calls it yet', () => {
     expect(NAMED.test("from './improvementLimitsGolden'")).toBe(false);
   });
 
-  it('the scan searched the root files and the app folders, and skipped the tests', () => {
+  it('the scan searched the root files and each of app, components, lib and scripts, and skipped the tests', () => {
     expect(['instrumentation.ts', 'next.config.ts', 'src/server/pilot/improvementLimitsLoader.ts', 'src/server/pilot/improvementLimits.ts']
       .filter((file) => !scan.visited.has(file))).toEqual([]);
-    expect([...scan.visited].filter((file) => /^(app|components|lib|scripts)\//.test(file)).length).toBeGreaterThan(0);
+    expect(['app', 'components', 'lib', 'scripts'].filter((folder) => ![...scan.visited].some((file) => file.startsWith(`${folder}/`)))).toEqual([]);
     expect(scan.visited.has('src/server/pilot/improvementLimits.test.ts')).toBe(false);
+  });
+
+  it('the same walk finds a file that imports the module: here, with tests let in, this suite and the golden one', () => {
+    const withTests = walk('src/server/pilot', { visited: new Set<string>(), found: [] }, true);
+    expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementLimits.test.ts', 'src/server/pilot/improvementLimitsGolden.test.ts']));
   });
 
   it('no non-test source under apps/web imports the module or its loader', () => {
