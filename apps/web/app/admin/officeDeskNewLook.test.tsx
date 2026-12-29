@@ -70,6 +70,8 @@ const press = async (name: string | RegExp, at = 0) => { fireEvent.click(screen.
 function words() {
   const lines = new Set<string>();
   document.body.querySelectorAll('*').forEach((node) => {
+    // The old library's table repeats its own cards; row and card are held side by side further down.
+    if (node.closest('.hidden.overflow-x-auto')) return;
     if ([...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())) lines.add((node.textContent ?? '').replace(/\s+/g, ' ').trim());
   });
   return lines;
@@ -178,7 +180,7 @@ describe('the drawer and the table it replaces', () => {
 
     await open('new');
     await press('Capability Library');
-    expect(document.querySelector('table.ledger thead')).toBeNull();
+    expect(screen.getAllByRole('table')).toHaveLength(1); // this session's changes, and no other
     const card = screen.getByRole('checkbox', { name: new RegExp(`^Select ${id} `) }).closest('[data-paper]') as HTMLElement;
     expect([...card.querySelectorAll('p, h3')].map((one) => one.textContent)).toEqual([
       shownId, name, thing.slice(name.length), `Category: ${category}`, `Roles: ${roles}`, `Status: ${status} | Visibility: ${visibility}`, `Owner: ${owner}`,
@@ -200,7 +202,7 @@ describe('what a role holds', () => {
   it('is pressed in on the board only where the record gives it, and marked for review while in draft', async () => {
     await open('new');
     await press('Assignment Board');
-    const marks = [...document.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll<HTMLElement>('button')].map((one) => `${one.textContent}${one.dataset.on ?? ' not'}`));
+    const marks = [...screen.getByRole('table', { name: 'Assignment board' }).querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll<HTMLElement>('button')].map((one) => `${one.textContent}${one.dataset.on ?? ' not'}`));
     const none = '— not';
     expect(marks).toEqual([
       [none, none, none, '✓', none, none, none, none],

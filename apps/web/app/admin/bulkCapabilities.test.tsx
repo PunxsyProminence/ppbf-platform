@@ -106,12 +106,11 @@ function selectedCount(pattern: RegExp): number {
 }
 
 /**
- * A status cell in the desk table is a bare <span>. Scoped because the page's
- * counts strip above the tabs renders the word ACTIVE as a <p> label, and the
- * phone-width cards render "Status: ACTIVE | Visibility: ..." as one node.
+ * A capability's card says "Status: ACTIVE | Visibility: ..." in one line, and there is one card a capability
+ * in both looks. The old look's table says it again, in a cell of its own.
  */
 function statusCells(status: string) {
-  return screen.queryAllByText(status, { selector: 'span' });
+  return screen.queryAllByText(new RegExp(`^Status: ${status} \\|`));
 }
 
 /** Type into the library search box, which is the cheapest filter to move. */
