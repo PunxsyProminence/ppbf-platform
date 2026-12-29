@@ -1,0 +1,53 @@
+/* MY FILM: a back room for watching film. A red curtain on a rod, an old television, the rounds as a reel of film, and the
+   coach's words on a yellow pad. It stands on the house look, whose buttons, notices and paper sheets it keeps.
+   Nothing here is drawn over the picture, its captions or its controls: the television is a box round it. */
+
+.room { --cream: #fff4d9; --night: #17100b; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 40px 14px 34px; background: linear-gradient(#f7dd8e, #8b6420) 0 0 / 100% 14px no-repeat, linear-gradient(rgb(14 5 4 / .5), rgb(14 5 4 / .68)), url('/look/wall-curtain.webp') 50% 0 / 900px, #3a100d; box-shadow: 0 16px 26px rgb(0 0 0 / .6); }
+.room > * { min-width: 0; margin: 0; }
+.room :is(p, li, h1, h2, h3) { overflow-wrap: anywhere; }
+.room :is(a, button, h2, [data-film-row]) { scroll-margin-block: 130px 90px; }
+.top > * + * { margin-top: 10px; }
+
+/* ---------------------------------------------------------- the television */
+.set > div:first-child { padding: 12px 16px; background: var(--night); box-shadow: inset 0 0 0 2px #6b4a30; }
+.set h2 { flex: 1 1 240px; }
+/* A wooden cabinet with its cloth, knobs and dial under the tube. */
+.cabinet { position: relative; padding: 16px 16px 84px; background: repeating-linear-gradient(1deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 8px, rgb(255 190 120 / .06) 8px 10px, transparent 10px 17px), linear-gradient(#6b3b1c, #3a1d0c); border-radius: 14px 14px 6px 6px; box-shadow: inset 0 0 0 3px #1f0e05, inset 0 3px 0 4px rgb(255 205 150 / .25), 0 18px 20px rgb(0 0 0 / .65); }
+.cabinet::after { content: ''; position: absolute; right: 20px; bottom: 14px; left: 20px; height: 56px; pointer-events: none; background: radial-gradient(circle, #17100b 0 5px, #e3bb56 6px 21px, #6e4d14 22px 24px, transparent 25px) 100% 50% / 56px 56px no-repeat, radial-gradient(circle, #17100b 0 5px, #e3bb56 6px 21px, #6e4d14 22px 24px, transparent 25px) calc(100% - 64px) 50% / 56px 56px no-repeat, repeating-linear-gradient(90deg, #17100b 0 3px, #8a6442 3px 7px) 0 50% / calc(100% - 144px) 40px no-repeat; }
+.picture { display: block; width: 100%; max-height: 68vh; background: #000000; }
+.dark { display: none; }
+/* A tube that is switched off: grey-green glass with the window in it. */
+.glass { display: block; aspect-ratio: 16 / 10; border-radius: 9% / 11%; background: linear-gradient(118deg, transparent 12%, rgb(255 255 255 / .1) 13% 25%, transparent 27%), radial-gradient(ellipse at 50% 44%, #56604f, #2b322a 62%, #12150f); box-shadow: 0 0 0 8px #120a05, inset 0 0 46px #0a0c08; }
+
+/* The coach's words: a yellow legal pad under its red binding. */
+.pad { margin-top: 26px; padding: 0 20px 22px; background: linear-gradient(90deg, transparent 0 9px, rgb(163 33 26 / .5) 9px 11px, transparent 11px), #edd98c; box-shadow: 0 12px 18px rgb(0 0 0 / .6); color: var(--night); }
+.pad.pad.pad h3 { margin: 0 -20px 16px; padding: 12px 20px; background: #5e1a14; }
+.pad.pad.pad.pad.pad.pad h3 { color: var(--cream); font-size: 26px; }
+.pad.pad p { padding-left: 4px; }
+.note + .note { padding-top: 14px; border-top: 2px solid rgb(23 16 11 / .4); }
+
+/* ----------------------------------------------------------------- the reel */
+.reel { padding: 20px 16px 24px; background: #120d0a; box-shadow: inset 0 0 0 3px #3a2a1d, 0 14px 20px rgb(0 0 0 / .6); }
+.reel [role='alert'] { margin-top: 14px; }
+/* One round is one strip: celluloid with a row of holes along each edge. */
+.strip { --holes: repeating-linear-gradient(90deg, transparent 0 9px, #e9dfc4 9px 23px, transparent 23px 32px); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 36px 16px; background: var(--holes) 0 10px / auto 12px repeat-x, var(--holes) 0 calc(100% - 10px) / auto 12px repeat-x, linear-gradient(100deg, #4a2a14, #33200f 45%, #4d2c15); box-shadow: inset 0 0 0 2px #0a0604; }
+.strip > div { flex: 1 1 200px; min-width: 0; }
+.strip > div > p:first-child { font: 400 25px/1.15 var(--head, Impact, sans-serif); }
+.strip > button { flex: 0 1 auto; min-width: 116px; }
+
+.sheet { padding: 24px 20px; }
+.foot { display: flex; flex-wrap: wrap; gap: 16px; }
+
+@media (min-width: 720px) { .room { padding: 48px 28px 40px; } .sheet { padding: 28px; } }
+@media (min-width: 1000px) {
+  /* The set and the sheets stand on the left; the reel hangs down the right, as long as it is. */
+  .room { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 32px; }
+  .top, .foot { grid-column: 1 / -1; }
+  .set, .dark, .sheet { grid-column: 1; }
+  .set, .dark { grid-row: 2; }
+  .dark { display: block; }
+  .reel { grid-column: 2; grid-row: 2 / span 3; }
+}
+/* On paper out of a printer there is no curtain, and pale letters would not show. */
+@media print { .room { background: none; } .cabinet { display: none; } .room.room.room :is(h1, h2, h3, p, a) { color: #000000; } .strip, .reel, .set > div:first-child, .pad.pad.pad h3 { background: none; } }
+@media (forced-colors: active) { .set, .pad, .reel, .strip { border: 2px solid; } .dark { display: none; } }
