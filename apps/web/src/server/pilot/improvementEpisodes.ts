@@ -20,9 +20,10 @@
 //     session, and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
 //     out, that day included. Rule 2 (lighter): only the last N readings up to that day and before the first
 //     session, the accept day not counted; a rule gap's first option leaves out only the days that raised it. Any
-//     other work on the target that began earlier, delivered or not, makes this a second option. Work began on its
-//     first session or start day; work with neither began on its recorded or accept day; work with no day at all
-//     cannot be shown to be later, so it counts as earlier.
+//     other work on the target placed before the first session by a session or start day, delivered or not, makes
+//     this a second option. Work with neither could have come first or not: then the readings either reading would
+//     leave out are all left out, since the second option's anchor (its ask, or its recorded day) can be earlier
+//     than the first option's.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
@@ -301,21 +302,24 @@ function leftOut(
     });
     return out;
   }
-  // Lighter: is any other work on the target earlier than this option? Placed as rule 4 places it, else by its record.
-  const later = input.executions.some((other) => {
-    if (other.id === execution.id) return false;
-    const began = placedDays(other)[0] ?? other.recordedDay ?? other.acceptance?.day ?? null;
-    return began === null || began < firstSessionDay;
-  });
-  if (target.trigger && !later) return out;
-  const anchor = later
-    ? (chosenThroughOptions ? lastAsk : execution.recordedDay)
-    : latest([target.chosenDay, lastAsk, handPickedDay]);
-  if (anchor === null) return null;
-  const upTo = readings.flatMap((r, i) => (r.day <= anchor && r.day < firstSessionDay ? [i] : []));
-  let cut = Math.max(0, upTo.length - rules.rule2.lastN);
-  while (splitsDay(readings, upTo, cut)) cut -= 1;
-  for (const i of upTo.slice(cut)) out.add(i);
+  // Lighter. Other work placed before the first session, as rule 4 places it, makes this a second option. Work that
+  // nothing places could have come first or not, so both sets are left out.
+  const others = input.executions.filter((other) => other.id !== execution.id);
+  const earlier = others.some((other) => (placedDays(other)[0] ?? firstSessionDay) < firstSessionDay);
+  const unsure = !earlier && others.some((other) => placedDays(other).length === 0);
+  const n = rules.rule2.lastN;
+  const lastN = (anchor: string | null): Set<number> | null => {
+    if (anchor === null) return null;
+    const upTo = readings.flatMap((r, i) => (r.day <= anchor && r.day < firstSessionDay ? [i] : []));
+    let cut = Math.max(0, upTo.length - n);
+    while (splitsDay(readings, upTo, cut)) cut -= 1;
+    return new Set(upTo.slice(cut));
+  };
+  const asFirst = target.trigger ? new Set<number>() : lastN(latest([target.chosenDay, lastAsk, handPickedDay]));
+  const asSecond = lastN(chosenThroughOptions ? lastAsk : execution.recordedDay);
+  const sets = earlier ? [asSecond] : unsure ? [asFirst, asSecond] : [asFirst];
+  if (sets.some((set) => set === null)) return null;
+  for (const set of sets) set?.forEach((i) => out.add(i));
   return out;
 }
 
