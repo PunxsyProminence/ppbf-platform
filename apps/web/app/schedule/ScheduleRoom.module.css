@@ -6,6 +6,12 @@
 .top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
 .top > p { flex: 1 1 100%; order: 1; max-width: 68ch; }
 
+.wall > h2 { font-size: 34px; }
+.wall > .days + * { margin-top: 38px; }
+.wall.wall > h3 { font-size: 24px; }
+/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot. */
+.board :is(a, button, input, select, textarea, h2, h3) { scroll-margin-block: 280px 90px; }
+
 /* One page a day: the red binding with its two rings, and the edges of the pages still to come under it. */
 .days { display: grid; gap: 30px; margin-top: 16px; }
 .day { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 0 20px; align-items: start; padding: 42px 22px 14px 14px; background: radial-gradient(circle at 22% 13px, #17100b 0 6px, #d9d6cc 7px 9px, transparent 10px), radial-gradient(circle at 78% 13px, #17100b 0 6px, #d9d6cc 7px 9px, transparent 10px), linear-gradient(#8f1c16 0 26px, #5d100c 26px 29px, transparent 29px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 3px 0 #dcd4bd, 0 6px 0 #cbc2a8, 0 9px 0 #b9b095, 0 18px 16px rgb(0 0 0 / .55); color: #17120e; text-shadow: none; }
@@ -17,7 +23,7 @@
 
 .row { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; justify-content: space-between; padding: 12px 0 16px; }
 .row > div:first-child { flex: 1 1 300px; min-width: 0; display: grid; gap: 4px; }
-.row > div + div { flex: 0 1 auto; }
+.row > div + div { flex: 0 1 auto; gap: 12px 10px; }
 .row.row p { margin: 0; max-width: none; font-size: var(--t-md); line-height: 1.35; overflow-wrap: anywhere; }
 .row.row .name { font-size: 28px; line-height: 1.12; }
 .tags { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
@@ -34,6 +40,9 @@
 .slip::before { content: ''; position: absolute; top: -16px; left: calc(50% - 75px); width: 150px; height: 36px; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
 .slip > * + * { margin-top: 16px; }
 .slip.slip h3 { font-size: 28px; }
+.slip.slip div > p { line-height: 1.35; }
+.slip.slip div > p:first-child { font-size: 21px; }
+.slip button { margin-right: 10px; }
 .slips > .slip:nth-child(even)::before { left: 26px; }
 
 @media (min-width: 1200px) {

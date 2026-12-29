@@ -1818,6 +1818,9 @@ export default function SchedulerPage() {
     );
   };
 
+  /** The old drawing's letter sizes; the new look's are in its own sheet. */
+  const size = (fontSize: string) => (newLook ? undefined : { fontSize });
+
   /* The stamps on a calendar page (new look): who of this viewer's own is on the class, and a full class. Read from
      the registrations and the class's status already on the page; none while those are out, could not be read
      again, or on a cancelled class, which has its own mark. */
@@ -1853,7 +1856,7 @@ export default function SchedulerPage() {
       className={newLook ? s.row : 'flex flex-wrap items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] mat-leather--raised p-[var(--s4)]'}
     >
       <div>
-        <p className={newLook ? `t-command ${s.name}` : 't-command'} style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>
+        <p className={newLook ? `t-command ${s.name}` : 't-command'} style={size('var(--t-sm)')}>
           {classTitle(item)}
           {item.status === 'cancelled' ? (
             <span className="badge badge--filed ml-[var(--s3)]"><i aria-hidden="true">✕</i>Cancelled</span>
@@ -2048,7 +2051,7 @@ export default function SchedulerPage() {
         <div className={newLook ? s.board : 'mx-auto w-full max-w-7xl space-y-[var(--s5)]'}>
           <header className={newLook ? s.top : 'border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)]'}>
             {newLook ? null : <p className="t-eyebrow">Schedule</p>}
-            <h1 className={newLook ? undefined : 't-command mt-[var(--s3)]'} style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
+            <h1 className={newLook ? undefined : 't-command mt-[var(--s3)]'} style={size('var(--t-xl)')}>
               Schedule
             </h1>
             <p className={newLook ? 't-body' : 't-body mt-[var(--s3)] max-w-[80ch]'}>
@@ -2136,7 +2139,7 @@ export default function SchedulerPage() {
           ) : (
             <>
               <section className={newLook ? s.wall : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
-                <h2 ref={classHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Class Schedule</h2>
+                <h2 ref={classHeadingRef} tabIndex={-1} className="t-command" style={size('var(--t-lg)')}>Class Schedule</h2>
                 {schedulerFailed ? (
                   <div className="mt-[var(--s3)] space-y-[var(--s3)]">
                     <p className="t-muted">The schedule could not be loaded just now.</p>
@@ -2172,7 +2175,7 @@ export default function SchedulerPage() {
               <section className={newLook ? s.slips : 'grid gap-4 lg:grid-cols-2'}>
                 {roleCanManageClasses(role) ? (
                   <article {...card()}>
-                    <h3 ref={newClassHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-md)' }}>Schedule New Class</h3>
+                    <h3 ref={newClassHeadingRef} tabIndex={-1} className="t-command" style={size('var(--t-md)')}>Schedule New Class</h3>
                     {/* One status line whose words change, so the read's end is announced too
                         (reviewer L on #2240); the button sits outside it. */}
                     {planAsked === null ? null : (
@@ -2397,7 +2400,7 @@ export default function SchedulerPage() {
                 ) : null}
 
                 <article {...card()}>
-                  <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Request Individual Coaching</h3>
+                  <h3 className="t-command" style={size('var(--t-md)')}>Request Individual Coaching</h3>
 
                   {/* A parent's child is the one picked at the top (AS9-4). */}
                   {role === 'parent' && familyChildInSentence ? (
@@ -2472,7 +2475,7 @@ export default function SchedulerPage() {
                   {/* ONE REGISTER WORD FOR COACHES (CF-09; Overwatch Q1 = A on #2043):
                       "Who is here", the class screen's word for the same register.
                       A family's heading and "I'm here" are unchanged here. */}
-                  <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+                  <h3 className="t-command" style={size('var(--t-md)')}>
                     {isFamily ? 'Attendance Check-In' : 'Who is here'}
                   </h3>
                   {noClassToday ? (
@@ -2690,7 +2693,7 @@ export default function SchedulerPage() {
                 <article {...card(false)}>
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
-                  <h3 ref={recordsHeadingRef} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+                  <h3 ref={recordsHeadingRef} tabIndex={-1} className="t-command" style={size('var(--t-md)')}>
                     {isFamily && !viewerIsAdult ? 'Parent Review and Records' : 'Registrations and attendance'}
                   </h3>
                   <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto">
@@ -2711,7 +2714,7 @@ export default function SchedulerPage() {
 
                     {registrations.map((item) => (
                       <div key={item.registration_id} className="input">
-                        <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>
+                        <p className="t-command" style={size('var(--t-sm)')}>
                           {registrationLine(
                             recordName(item.athlete_id),
                             classTitleById(item.class_id),
@@ -2767,7 +2770,7 @@ export default function SchedulerPage() {
                               )
                             }
                             disabled={actionInFlight}
-                            className="mt-1 min-h-[var(--tap)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-2 font-bold uppercase tracking-[0.08em] disabled:opacity-50"
+                            className={newLook ? 'btn btn--ghost mt-2' : 'mt-1 min-h-[var(--tap)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-2 font-bold uppercase tracking-[0.08em] disabled:opacity-50'}
                           >
                             Mark Parent Reviewed
                           </button>
@@ -2777,7 +2780,7 @@ export default function SchedulerPage() {
 
                     {attendance.map((item) => (
                       <div key={item.attendance_id} className="input">
-                        <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>
+                        <p className="t-command" style={size('var(--t-sm)')}>
                           {`${recordName(item.athlete_id)} at ${classTitleById(item.class_id)}`}
                         </p>
                         <p className="text-[color:var(--bone-300)]">{ATTENDANCE_STATUS_WORDS[item.status] ?? item.status}{attendanceMethodWords(item.method) ? `, via ${attendanceMethodWords(item.method)}` : ''}</p>
@@ -2791,14 +2794,14 @@ export default function SchedulerPage() {
               </section>
 
               <section {...card(false)}>
-                <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Coaching Requests</h3>
+                <h3 className="t-command" style={size('var(--t-md)')}>Coaching Requests</h3>
                 <div className="mt-3 space-y-2">
                   {schedulerFailed ? (
                     <p className="t-muted">Coaching requests could not be loaded just now.</p>
                   ) : coachingRequests.length === 0 ? <p className="t-muted">No coaching requests yet.</p> : null}
                   {coachingRequests.map((item) => (
                     <div key={item.request_id} className="input">
-                      <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>{recordName(item.athlete_id)}</p>
+                      <p className="t-command" style={size('var(--t-sm)')}>{recordName(item.athlete_id)}</p>
                       <p className="text-[color:var(--bone-300)]">
                         {requestTimeLine(item)} | Status: {coachingRequestStatusText(item, cancelClockMs)}
                         {/* A family reads the name the server built; when it could not
