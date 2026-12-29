@@ -325,6 +325,11 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: range(11, 15), after: range(23, 27), sessions: 2, change: 1.6 } },
   },
   {
+    id: 'other-work-accepted-on-its-first-session-day', why: 'other work with no start day, accepted on day 30, the day of its only session: the session may have come before the acceptance, so the acceptance bounds nothing, and the work may have begun in the span',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(30) }, startDay: null, recordedDay: D(30), sessionDays: [D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
     id: 'other-work-session-days-out-of-order', why: 'other work storing its session days out of order, day 30 then day 5: it covers the span',
     input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(29) }, recordedDay: D(29), sessionDays: [D(30), D(5)] })] }), rules: STRICT,
     want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
@@ -710,6 +715,24 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: [11, 14, 17, 18, 19], after: range(23, 27), sessions: 2, change: 0.6 } },
   },
   {
+    id: 'lighter-other-work-began-after-known-start', why: 'other work started on day 5, after this one\'s known start on day 3, though before its first session on day 30: this one surely came first, so only the first option\'s set goes, the last two up to the ask on day 26',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(2), D(26)] }), readings: energy([...range(12, 15), ...range(24, 26), ...range(31, 35)], [3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(3), recordedDay: D(15), sessionDays: [D(30)] }), work({ id: 'other', option: B, acceptance: null, startDay: D(5), recordedDay: D(5), sessionDays: [D(6), D(7)] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [12, 13, 14, 15, 24], after: range(31, 35), sessions: 1, change: 0.8 } },
+  },
+  {
+    id: 'lighter-other-work-accepted-after-known-start', why: 'other work with no start day, accepted on day 5, after this one\'s known start on day 3: it began no earlier than day 5, so this one surely came first, and only the first option\'s set goes',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(2), D(26)] }), readings: energy([...range(12, 15), ...range(24, 26), ...range(31, 35)], [3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(3), recordedDay: D(15), sessionDays: [D(30)] }), work({ id: 'other', option: B, acceptance: { option: B, day: D(5) }, startDay: null, recordedDay: D(5), sessionDays: [D(6), D(7)] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [12, 13, 14, 15, 24], after: range(31, 35), sessions: 1, change: 0.8 } },
+  },
+  {
     id: 'lighter-unknown-work-recorded-earlier', why: 'work of unknown delivery with no days at all, recorded on day 5, before this one\'s start on day 10: a record dates nothing, so it is not surely first; both sets go, and it cannot be placed',
     input: base({
       target: target({ chosenDay: D(9), askDays: [D(9), D(16)] }), readings: energy([...range(11, 19), ...range(23, 27)], [3, 3, 3, 3, 1, 1, 3, 3, 3, 4, 4, 4, 4, 4]),
@@ -804,6 +827,19 @@ const CASES: GoldenCase[] = [
     id: 'lighter-second-option-ask-on-first-session-day', why: 'lighter: a second option chosen through options, with asks on day 15 and on day 20, its first session day: the later one may have come after that session, so the last two up to each go',
     input: base({
       target: target({ chosenDay: D(15), askDays: [D(15), D(20)] }), readings: energy([...range(8, 19), ...range(23, 27)], [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [
+        work({ acceptance: { option: A, day: D(15) }, startDay: D(20), recordedDay: D(20), sessionDays: [D(20), D(22)] }),
+        work({ id: 'other', option: B, acceptance: null, startDay: D(3), recordedDay: D(3), sessionDays: [D(3), D(4)] }),
+      ],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [11, 12, 13, 16, 17], after: range(23, 27), sessions: 2, change: 0 } },
+  },
+  {
+    id: 'lighter-gap-second-option-ask-on-first-session-day', why: 'the same on a rule gap: the second option\'s ask on day 20, its first session day, counts both ways there too',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(5), firingSideDays: 1 }, chosenDay: null, askDays: [D(15), D(20)] }),
+      readings: energy([...range(8, 19), ...range(23, 27)], [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]),
       executions: [
         work({ acceptance: { option: A, day: D(15) }, startDay: D(20), recordedDay: D(20), sessionDays: [D(20), D(22)] }),
         work({ id: 'other', option: B, acceptance: null, startDay: D(3), recordedDay: D(3), sessionDays: [D(3), D(4)] }),
@@ -1232,6 +1268,10 @@ const CASES: GoldenCase[] = [
   {
     id: 'acceptance-missing', why: 'whether the work came from an acceptance is not recorded',
     input: base({ executions: [work({ acceptance: undefined as unknown as null })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  {
+    id: 'demand-level-missing', why: 'a recorded option with no demand level field, which is not the same as none',
+    input: base({ executions: [work({ option: { ...A, demandLevel: undefined as unknown as null } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
   },
   { id: 'version-zero', why: 'versions start at 1', input: base({ executions: [work({ option: { ...A, version: 0 } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
   {
