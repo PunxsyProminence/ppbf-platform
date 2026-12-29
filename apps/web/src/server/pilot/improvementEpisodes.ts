@@ -16,16 +16,17 @@
 //     reason, when "before" or "after" would hold some of one day's readings and not the others, because the phase's
 //     edge falls inside that day, the episode is unusable (DAY_SPLIT), and rule 5 is not read on it: readings carry
 //     no order within a day. The lighter rule's last N that reaches into a day leaves out the whole day.
-//   * Rule 2 (strict): every reading up to the latest of the chosen day, the last ask before the first
-//     session, and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
+//   * Rule 2 (strict): every reading up to the latest of the chosen day and the last ask, each counted only up to
+//     the first session ("Asking again later never changes a past episode"; choosing a target is asking for options
+//     on it, section 5), and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
 //     out, that day included. Rule 2 (lighter): only the last N readings up to that day and before the first
 //     session, the accept day not counted; a rule gap's first option leaves out only the days that raised it. Any
 //     other work on the target that began before this one, by a session or start day, delivered or not, makes this
 //     a second option. Where the order is not known, the readings either reading would leave out are all left out,
 //     since the second option's anchor (its ask, or its recorded day) can be earlier than the first option's: other
 //     work that began on or after this one's first day but before its first session, and work with neither day
-//     unless its recorded or accept day is on or after the first session ("Asking again later never changes a past
-//     episode"). A record's days never make work earlier.
+//     unless its recorded or accept day, the earlier, is after the first session ("Asking again later never changes a
+//     past episode"; a record on that day could have come first). A record's days never make work earlier.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
@@ -231,8 +232,9 @@ export function assertEpisodeRules(rules: EpisodeRules): void {
 }
 
 function targetReasons(input: EpisodeInput): TargetReason[] {
-  const { target, readings, executions } = input;
   // A missing part is unreadable, not a thrown error.
+  if (!isRecord(input)) return ['UNREADABLE_TARGET'];
+  const { target, readings, executions } = input;
   if (!isRecord(target)) return ['UNREADABLE_TARGET'];
   const reasons: TargetReason[] = [];
   if (target.better !== 'increase' && target.better !== 'decrease') reasons.push('NO_DIRECTION');
@@ -298,9 +300,11 @@ function leftOut(
     });
   }
   const lastAsk = latest(target.askDays.filter((day) => day <= firstSessionDay));
+  // Choosing the target is asking for options on it (section 5), so it too counts only up to the first session.
+  const chosenDay = target.chosenDay !== null && target.chosenDay <= firstSessionDay ? target.chosenDay : null;
   const handPickedDay = chosenThroughOptions ? null : execution.recordedDay;
   if (rules.rule2.version === 'strict') {
-    const anchor = latest([target.chosenDay, lastAsk, chosenThroughOptions ? execution.acceptance!.day : handPickedDay]);
+    const anchor = latest([chosenDay, lastAsk, chosenThroughOptions ? execution.acceptance!.day : handPickedDay]);
     if (anchor === null) return null;
     readings.forEach((r, i) => {
       if (r.day <= anchor) out.add(i);
@@ -316,7 +320,7 @@ function leftOut(
   const unsure = !earlier && others.some((other) => {
     const began = placedDays(other)[0] ?? null;
     const dated = [other.recordedDay, other.acceptance?.day ?? null].filter((day) => day !== null).sort()[0];
-    return began !== null ? began < firstSessionDay : dated === undefined || dated < firstSessionDay;
+    return began !== null ? began < firstSessionDay : dated === undefined || dated <= firstSessionDay;
   });
   const n = rules.rule2.lastN;
   const lastN = (anchor: string | null): Set<number> | null => {
@@ -326,7 +330,7 @@ function leftOut(
     while (splitsDay(readings, upTo, cut)) cut -= 1;
     return new Set(upTo.slice(cut));
   };
-  const asFirst = target.trigger ? new Set<number>() : lastN(latest([target.chosenDay, lastAsk, handPickedDay]));
+  const asFirst = target.trigger ? new Set<number>() : lastN(latest([chosenDay, lastAsk, handPickedDay]));
   const asSecond = lastN(chosenThroughOptions ? lastAsk : execution.recordedDay);
   const sets = earlier ? [asSecond] : unsure ? [asFirst, asSecond] : [asFirst];
   if (sets.some((set) => set === null)) return null;

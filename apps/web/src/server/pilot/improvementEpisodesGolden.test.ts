@@ -125,6 +125,15 @@ const CASES: GoldenCase[] = [
     phases: { e1: { ...FIVE_FIVE, sessions: 2, lastFive: range(11, 15) } },
   },
   {
+    id: 'strict-chosen-after-sessions', why: 'the target chosen and asked about on day 50, after this hand-picked work: asking again later never changes a past episode, so the recorded day 10 is the anchor',
+    input: base({ target: target({ chosenDay: D(50), askDays: [D(50)] }), executions: [work({ acceptance: null })] }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  {
+    id: 'strict-chosen-on-first-session-day', why: 'a target chosen on the first session day counts, as an ask on that day does: a day cannot say which came first',
+    input: base({ target: target({ chosenDay: D(20), askDays: [] }), executions: [work({ acceptance: null })] }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
     id: 'strict-reading-between-sessions', why: 'a reading between the first and the last session is in neither phase',
     input: base({ readings: energy([...range(11, 15), 21, ...range(23, 27)], [2, 2, 3, 2, 3, 5, 4, 4, 3, 4, 5]) }), rules: STRICT, want: { e1: [] },
     phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
@@ -505,6 +514,39 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
+    id: 'lighter-accepted-on-first-session-day', why: 'unplaced work accepted on day 20, the first session day, and recorded on day 30: a record on that day may have come first, so both sets go',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: { option: B, day: D(20) }, adherence: 'not_delivered', recordedDay: D(30), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'lighter-chosen-after-sessions-hand-picked', why: 'lighter, N of 2: the target chosen and asked about on day 50, after this hand-picked work, does not move its anchor from the recorded day 10, so the low point of days 9 and 10 stays out of before',
+    input: base({
+      target: target({ chosenDay: D(50), askDays: [D(50)] }),
+      readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 1, 1, 4, 4, 4, 4, 4, 4, 4, 4, 4]),
+      executions: [work({ acceptance: null })],
+    }),
+    rules: lighter(2), want: { e1: [] },
+    phases: { e1: { before: [8, 11, 12, 13, 14], after: range(23, 27), sessions: 2, change: 0 } },
+  },
+  {
+    id: 'lighter-chosen-after-sessions-through-options', why: 'lighter, N of 2, chosen through options: a chosen day of 30 is after the first session, so only the last two up to the ask on day 9 go',
+    input: base({
+      target: target({ chosenDay: D(30), askDays: [D(9)] }),
+      readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+    }),
+    rules: lighter(2), want: { e1: [] },
+    phases: { e1: { before: range(10, 14), after: range(23, 27), sessions: 2, change: 0.2 } },
+  },
+  {
+    id: 'lighter-last-n-stops-before-sessions', why: 'lighter, N of 2, hand-picked work recorded on day 25: the last two counted stop before the first session, so a reading on day 20 is not one of them',
+    input: base({ target: target({ askDays: [] }), readings: energy([...range(5, 14), 20, ...range(23, 27)]), executions: [work({ acceptance: null, recordedDay: D(25) })] }),
+    rules: lighter(2), want: { e1: [] },
+    phases: { e1: { before: range(8, 12), after: range(23, 27), sessions: 2 } },
+  },
+  {
     id: 'lighter-own-start-day-first', why: 'this work started on day 5, before the other work\'s session on day 6, so the order is not known and both sets go: the low point of days 13 and 14, before the ask, is not in before',
     input: base({
       target: target({ chosenDay: D(2), askDays: [D(14)] }),
@@ -690,6 +732,13 @@ const CASES: GoldenCase[] = [
   },
   { id: 'no-direction', why: 'no stored direction: nothing is read', input: base({ target: target({ better: null }) }), rules: STRICT, want: { target: ['NO_DIRECTION'] } },
   { id: 'bad-chosen-day', why: 'not a calendar day', input: base({ target: target({ chosenDay: '2026-02-30' }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  { id: 'input-null', why: 'no input at all', input: null as unknown as EpisodeInput, rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  {
+    id: 'target-kind-unknown', why: 'a target kind that is neither energy nor behaviour',
+    input: base({ target: target({ kind: 'strength' as never }), readings: behaviour(PHASES, () => ['c1']) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] },
+  },
+  { id: 'ask-days-not-a-list', why: 'ask days that are not a list', input: base({ target: target({ askDays: null as never }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  { id: 'adherence-unknown', why: 'an adherence value that is not one of the stored ones', input: base({ executions: [work({ adherence: 'done' as never })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
   {
     id: 'bad-trigger', why: 'a trigger of no days',
     input: base({ target: target({ trigger: { evaluationDay: D(16), firingSideDays: 0 } }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] },
