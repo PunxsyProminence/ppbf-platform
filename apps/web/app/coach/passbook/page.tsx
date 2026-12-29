@@ -289,7 +289,7 @@ export default function CoachPassbookPage() {
             </section>
 
             <Page title="Attendance" empty={pages.attendance.length === 0}>
-              <ul className={newLook ? s.days : 'space-y-[var(--s1)]'}>
+              <ul className={newLook ? s.days : 'space-y-[var(--s1)]'} tabIndex={newLook ? 0 : undefined}>
                 {pages.attendance.map((a) => (
                   <li key={a.attendance_id}>
                     {day(a.attendance_date)}: {newLook ? <b>{a.stamp_code ?? a.status}</b> : <span className="font-semibold">{a.stamp_code ?? a.status}</span>}
