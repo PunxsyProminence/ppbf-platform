@@ -3,6 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import type { AuthProvider } from './authProviders';
 import { lockConsentSet } from './consentSetLock';
 import type { PilotRole } from './contracts';
+import { requiredCredentialFor } from './credentialPolicy';
 import { query, queryOne, withTransaction } from './db';
 import { clearMicrosoftIdentityOnLoginEmailChangeTx } from './auth';
 import { accountDeletedSql, deletedLoginConflict, isDeletedAccount } from './deletedAccountSignIn';
@@ -674,10 +675,22 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // Role or organization may have just changed. resolvePrincipal reads
       // the membership role live on every request and judges the session's
       // credential against it and pilot.accounts.role, so any session minted
-      // under the previous configuration must not survive this write.
+      // here under the previous configuration must not survive this write.
+      //
+      // Another gym's sessions take their role from that gym, and go on, unless
+      // this write makes them unsafe: the login was off or signed in another
+      // way, or the credential the home role needs changed. The last is also
+      // read off each session, since the role may have changed since the read
+      // above (leaveHomeGym says why the home role decides).
+      const needed = requiredCredentialFor({ role });
+      const everywhere = !existing.active_flag
+        || existing.auth_provider !== 'microsoft'
+        || requiredCredentialFor({ role: existing.role }) !== needed;
       await client.query(
-        'update pilot.session_tokens set revoked_at = now() where account_id = $1 and revoked_at is null',
-        [accountId],
+        `update pilot.session_tokens set revoked_at = now()
+          where account_id = $1 and revoked_at is null
+            and (organization_id = $2 or $3::boolean or ($4::text <> 'magic_link' and sign_in_method is distinct from $4::text))`,
+        [accountId, organizationId, everywhere, needed],
       );
     }
 
