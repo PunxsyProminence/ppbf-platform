@@ -332,7 +332,7 @@ describe('undo', () => {
     fireEvent.click(selectAllBox());
     fireEvent.click(screen.getByRole('button', { name: /^SET ARCHIVED$/ }));
 
-    expect(screen.getByText(/Set 5 capabilities to ARCHIVED/)).toBeTruthy();
+    expect(screen.getByText(/Done: Set 5 capabilities to ARCHIVED/)).toBeTruthy();
     expect(screen.getByRole('button', { name: /^UNDO$/ })).toBeTruthy();
   });
 
@@ -426,6 +426,6 @@ describe('reversible bulk actions', () => {
     fireEvent.click(screen.getByRole('button', { name: /^TAKE FROM ADMIN$/ }));
     // CAP-001 and CAP-002 lose their only role, CAP-003 and CAP-005 were
     // already bare. CAP-004 holds Coach and is untouched.
-    await waitFor(() => expect(screen.queryAllByText('Unassigned', { selector: 'span' }).length).toBe(4));
+    await waitFor(() => expect(screen.queryAllByText('Roles: Unassigned').length).toBe(4));
   });
 });
