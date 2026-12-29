@@ -13,13 +13,18 @@ import { createECDH, randomBytes, randomUUID } from 'node:crypto';
 
 import type { Client } from 'pg';
 
-import { ATHLETE, GYM_A, GYM_B, startTwoGyms, stopTwoGyms, type DropRule } from '@/src/testing/twoGyms';
+import { GET as exportRoster } from '@/app/api/pilot/admin/export/roster/route';
+import { ATHLETE, GYM_A, GYM_B, call, startTwoGyms, stopTwoGyms, type DropRule } from '@/src/testing/twoGyms';
 
 import { assertActiveCoachAccount } from './access';
 import { listPersonClearancesForVerification, listStaffCredentialStatus } from './clearanceRegister';
 import { deliverEmailAlertSend, type EmailAlertSenderDependencies } from './emailAlertSender';
+import { listOrganizationFeedback } from './feedback';
+import { countEligibleVoters, getTally, resolveActorDisplayName } from './onePercentClub';
+import { getSubjectIdentity } from './profileDb';
 import { deliverPushAlertSend, type PushAlertSenderDependencies } from './pushAlertSender';
 import { planRosterImport } from './rosterImport';
+import { listCoachDisplayNames } from './schedulerDb';
 
 jest.setTimeout(600_000);
 
@@ -200,5 +205,78 @@ describe('3. assigning a coach', () => {
   ] as typeof PEOPLE)('%s', async (_label, accountId, change, here) => {
     await change();
     expect(await taken(accountId)).toEqual({ assigned: here, imported: here });
+  });
+});
+
+describe('4. names', () => {
+  beforeEach(async () => {
+    // No typed name: the name comes from the login.
+    await db.query('update pilot.account_profiles set staff_display_name = null where account_id = $1', [COACH]);
+    await db.query(`delete from pilot.feedback_submissions where submitted_by_account_id = any($1::text[])`, [[COACH, STRANGER]]);
+    for (const accountId of [COACH, STRANGER]) {
+      await db.query(
+        `insert into pilot.feedback_submissions (organization_id, submitted_by_account_id, submitted_by_role, kind, body, route, triage_status)
+         values ($1, $2, 'coach', 'idea', 'by ' || $2::text, 'product', 'new')`, [GYM_B, accountId],
+      );
+    }
+  });
+
+  const login = (accountId: string) => (accountId === COACH ? LOGIN : 'only.a@example.org');
+  const spoken = (accountId: string) => (accountId === COACH ? 'Dana Reyes' : 'Only A');
+
+  test.each(PEOPLE)('%s', async (_label, accountId, change, here) => {
+    await change();
+    await db.query('update pilot.athletes set coach_id = $3 where organization_id = $1 and athlete_id = $2', [GYM_B, ATHLETE, accountId]);
+    const roster = await call(exportRoster, { id: '', path: '/api/pilot/admin/export/roster', file: '' }, 'organization_admin', GYM_B);
+    await db.query('update pilot.athletes set coach_id = $3 where organization_id = $1 and athlete_id = $2', [GYM_B, ATHLETE, COACH]);
+    expect(roster).toMatch(/^200 /);
+    expect(roster).toContain(accountId);
+    // One comparison, so a failure shows every reader that is wrong.
+    expect({
+      schedule: (await listCoachDisplayNames(GYM_B, [accountId])).get(accountId),
+      card: (await getSubjectIdentity(GYM_B, accountId))?.fullName ?? null,
+      feedback: (await listOrganizationFeedback(GYM_B)).find((row) => row.body === `by ${accountId}`)?.submitter_name,
+      roster: roster.includes(login(accountId)),
+    }).toEqual({
+      schedule: here ? `Coach ${spoken(accountId)}` : 'Your coach',
+      card: here ? spoken(accountId) : null,
+      feedback: here ? login(accountId) : null,
+      roster: here,
+    });
+  });
+
+  test('an administrator is named by the name this gym typed', async () => {
+    await roleInGymB('organization_admin');
+    await db.query(`update pilot.account_profiles set staff_display_name = 'Dana R' where account_id = $1 and organization_id = $2`, [COACH, GYM_B]);
+    const { rowCount } = await db.query(`select 1 from pilot.account_profiles where account_id = $1 and organization_id = $2`, [COACH, GYM_B]);
+    expect(rowCount).toBeGreaterThan(0);
+    const named = () => resolveActorDisplayName({ organizationId: GYM_B, accountId: COACH, role: 'organization_admin' });
+    expect(await named()).toBe('Admin Dana R');
+    await leavesGymB();
+    expect(await named()).toBe('An administrator');
+  });
+
+  test('votes and voters are the active staff of this gym', async () => {
+    const nomination = (await db.query('select nomination_id from pilot.one_percent_nominations where organization_id = $1 order by 1 limit 1', [GYM_B])).rows[0].nomination_id;
+    await db.query('delete from pilot.one_percent_votes where organization_id = $1 and nomination_id = $2', [GYM_B, nomination]);
+    for (const accountId of [COACH, STRANGER]) {
+      await db.query(
+        `insert into pilot.one_percent_votes (organization_id, nomination_id, voter_account_id, voter_role, vote) values ($1, $2, $3, 'coach', 'yes')`,
+        [GYM_B, nomination, accountId],
+      );
+    }
+    // admin-b and the visiting coach; never the coach of the other gym only.
+    expect(await countEligibleVoters(GYM_B)).toBe(2);
+    expect(await getTally(GYM_B, nomination)).toMatchObject({ yes_count: 1, eligible_count: 2 });
+    await leavesGymB();
+    expect(await countEligibleVoters(GYM_B)).toBe(1);
+    expect(await getTally(GYM_B, nomination)).toMatchObject({ yes_count: 0, eligible_count: 1 });
+  });
+
+  test('a home athlete_id never names the child this gym has under the same id', async () => {
+    await db.query('update pilot.accounts set athlete_id = $2 where account_id = $1', [COACH, ATHLETE]);
+    expect(await getSubjectIdentity(GYM_B, COACH)).toMatchObject({ fullName: 'Dana Reyes', athleteId: null });
+    expect((await getSubjectIdentity(GYM_A, COACH))?.athleteId).toBe(ATHLETE);
+    expect((await listOrganizationFeedback(GYM_B)).find((row) => row.body === `by ${COACH}`)?.submitter_name).toBe(LOGIN);
   });
 });
