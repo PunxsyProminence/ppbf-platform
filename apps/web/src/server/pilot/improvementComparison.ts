@@ -50,7 +50,15 @@
 //   * readings all the same add exactly no scatter, so a spread of zero is found as zero (4.3, "Abstains: when the
 //     spread is zero"), whatever the rounding of their average;
 //   * the wider range's scatter is pooled over every (option, band), since an option's average is taken within a band;
-//     one episode's own answer under the wider range uses that scatter with m = 1.
+//     one episode's own answer under the wider range uses that scatter with m = 1;
+//   * drills, workouts and nutrition are never ordered against each other (section 5, step 3: "Order, or abstain,
+//     inside one target and one kind"). A call orders the one kind it is given: only that kind's options and episodes
+//     are rated and listed, and the spread and the wider range's scatter stay pooled over every usable episode on the
+//     target (4.3, "all the athlete's usable episodes");
+//   * at a tie between the wider range's scatter and the simple figure, the simple figure is used: the scatter is used
+//     only when larger by more than TIE of it, so the order a sum ran in cannot decide which;
+//   * energy gets no setting standing (App Overwatch, #3005 comment 8191315834), so the caller passes not_known for it
+//     and the practice-only guard does nothing; a standing with no setting cannot be read.
 
 import type { Episode, EpisodesResult, RecordedOption } from './improvementEpisodes';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
@@ -183,6 +191,8 @@ export interface Comparison {
 }
 
 const PHASE_TERM = (1 / APPROVED_ATHLETE_LESSON_V1.baselinePoints) + (1 / APPROVED_ATHLETE_LESSON_V1.afterPoints);
+/** The share by which the wider range's scatter must pass the simple figure to be used (the golden file's tolerance). */
+const TIE = 1e-12;
 const ABSTAINS: readonly SingleCaseVerdict[] = ['insufficient_evidence', 'baseline_unstable'];
 
 /** The key an option is compared by: kind, lineage, version and demand level. */
@@ -263,8 +273,10 @@ export function compareOptions(
   standings: Readonly<Record<string, OptionStanding>>,
   values: ComparisonValues,
   arms: ComparisonArms,
+  kind: string,
 ): Comparison {
   assertComparisonSetup(values, arms);
+  if (typeof kind !== 'string' || kind.trim().length === 0) throw new TypeError('COMPARISON_SETUP_INVALID: kind is the one kind ordered.');
   if (result.state === 'unreadable') {
     return { state: 'unreadable', named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [], spread: null, bands: [], episodes: [] };
   }
@@ -307,7 +319,7 @@ export function compareOptions(
   const estimate = (value: number, readingTerm: number, between: { variance: number; df: number } | null, m: number): Estimate | null => {
     if (spread === null) return null;
     const simple = { value, variance: spread.variance * values.allowance * PHASE_TERM * readingTerm, df: spread.df };
-    if (arms.range === 'wider' && between !== null && between.variance / m > simple.variance) {
+    if (arms.range === 'wider' && between !== null && between.variance / m > simple.variance * (1 + TIE)) {
       return { value, variance: between.variance / m, df: between.df };
     }
     return simple;
@@ -318,7 +330,9 @@ export function compareOptions(
     ...(spread === null ? ['SPREAD_ZERO' as const] : []),
   ];
 
-  const episodes: EpisodeAnswer[] = rated.map((r) => {
+  // Only the kind ordered is rated from here on; the spread and the scatter above are over every kind.
+  const ofKind = rated.filter((r) => r.episode.option.kind === kind);
+  const episodes: EpisodeAnswer[] = ofKind.map((r) => {
     const answered = answerOf(estimate(r.episode.change, 1, betweenChange, 1), notKnown([r]), values);
     return {
       executionId: r.episode.executionId, option: r.key, band: bandKey(r), rulingC: r.rulingC, ...answered,
@@ -326,12 +340,12 @@ export function compareOptions(
     };
   });
 
-  const bandKeys = [...new Set(rated.map(bandKey))].sort((a, b) => {
+  const bandKeys = [...new Set(ofKind.map(bandKey))].sort((a, b) => {
     const [x, y] = [a.split('|').map(Number), b.split('|').map(Number)];
     return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
   });
   const bands: Band[] = bandKeys.map((band) => {
-    const members = rated.filter((r) => bandKey(r) === band);
+    const members = ofKind.filter((r) => bandKey(r) === band);
     const keys = [...new Set(members.map((r) => r.key))].sort();
     const options: BandOption[] = keys.map((key) => {
       const group = members.filter((r) => r.key === key);
@@ -383,11 +397,11 @@ export function compareOptions(
   });
 
   const confirm = [...new Set(bands.flatMap((b) => b.unconfirmed))].sort();
-  const unreadable = [...new Set(rated.map((r) => r.key))].filter((key) => standing(key) === null).sort();
+  const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => standing(key) === null).sort();
   const named = [...new Set(bands.flatMap((b) => (b.named === null ? [] : [b.named])))];
   let abstain: AbstainReason | null = null;
   if (unreadable.length > 0) abstain = 'INPUT_UNREADABLE';
-  else if (new Set(rated.map((r) => r.key)).size < 2) abstain = 'FEWER_THAN_TWO_OPTIONS';
+  else if (new Set(ofKind.map((r) => r.key)).size < 2) abstain = 'FEWER_THAN_TWO_OPTIONS';
   else if (!bands.some((b) => b.options.length >= 2)) abstain = 'DIFFERENT_CONDITIONS';
   else if (confirm.length > 0) abstain = 'CONFIRM_LIMITS';
   else if (named.length > 1) abstain = 'BANDS_DISAGREE';

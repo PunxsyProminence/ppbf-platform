@@ -55,6 +55,8 @@ const [A, B, C] = [option('drill-a'), option('drill-b'), option('drill-c')];
 const [KA, KB, KC] = [A, B, C].map(optionKey);
 const DRILL_D = option('drill-d');
 const KD = optionKey(DRILL_D);
+const W: RecordedOption = { kind: 'workout', lineage: 'workout-w', version: 1, demandLevel: 'A' };
+const KW = optionKey(W);
 const CLEAR: OptionStanding = { limit: 'clear', setting: 'shown_elsewhere' };
 const allClear = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, CLEAR]));
 
@@ -113,6 +115,8 @@ interface Want {
   readonly comparedWith?: readonly string[];
   /** The options each band's named option was compared with, by band key. */
   readonly bandComparedWith?: Readonly<Record<string, readonly string[]>>;
+  /** Episodes' bands, by execution id: only the ids given are checked. */
+  readonly episodeBands?: Readonly<Record<string, string>>;
   /** The band keys, in the order given. */
   readonly bandOrder?: readonly string[];
   /** Episodes' own answers, by execution id: only the ids given are checked. */
@@ -128,6 +132,8 @@ interface GoldenCase {
   readonly standings: Readonly<Record<string, OptionStanding>>;
   readonly values: ComparisonValues;
   readonly arms: ComparisonArms;
+  /** The kind ordered: drill, unless the case says. */
+  readonly kind?: string;
   readonly want: Want | { readonly throws: string };
 }
 
@@ -385,7 +391,7 @@ const CASES: GoldenCase[] = [
     id: 'bands-in-order-of-days', why: 'two bands on days, the longer work first: bands are listed by sessions, then days, then starting level',
     episodes: episodes([{ option: A, ...STRONG, sessions: 2, days: 9 }, { option: B, ...FLAT, sessions: 2, days: 9 }, { option: A, ...STRONG }, { option: B, ...FLAT }]),
     standings: allClear(KA, KB), values: { ...VALUES, bandEdges: { ...VALUES.bandEdges, days: [5] } }, arms: ARMS,
-    want: { named: KA, abstain: null, bandOrder: ['0|0|0', '0|1|0'] },
+    want: { named: KA, abstain: null, bandOrder: ['0|0|0', '0|1|0'], episodeBands: { w1: '0|1|0', w3: '0|0|0' } },
   },
   {
     id: 'confirm-in-order', why: 'C to confirm in the short band and B in the long one: the list to confirm is sorted by option',
@@ -396,6 +402,36 @@ const CASES: GoldenCase[] = [
     standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' }, [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } },
     values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB, KC].sort() },
+  },
+  {
+    id: 'kinds-never-ordered', why: 'a drill and a workout are never ordered against each other (section 5, step 3): among drills, A is alone',
+    episodes: episodes([{ option: A, ...STRONG }, { option: W, ...FLAT }]), standings: allClear(KA, KW), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'FEWER_THAN_TWO_OPTIONS', comparable: { '0|0|0': [KA] }, episodeAnswers: { w1: 'after_better' } },
+  },
+  {
+    id: 'kinds-never-ordered-workout', why: 'the same episodes, ordering workouts: W is alone',
+    episodes: episodes([{ option: A, ...STRONG }, { option: W, ...FLAT }]), standings: allClear(KA, KW), values: VALUES, arms: ARMS, kind: 'workout',
+    want: { named: null, abstain: 'FEWER_THAN_TWO_OPTIONS', comparable: { '0|0|0': [KW] }, episodeAnswers: { w2: 'either_way' } },
+  },
+  {
+    id: 'kinds-other-unreadable', why: 'ordering drills, a workout with no standing is not read: it is never compared, so it does not stop the drills',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: W, ...FLAT }]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, unreadable: [], comparedWith: [KB] },
+  },
+  {
+    id: 'spread-includes-left-out', why: 'C is past a limit, but its scatter is in the spread (4.3, "all the athlete\'s usable episodes"): spread 1.8, so A does not clear B',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, before: [1, 5, 1, 5, 1], after: [5, 1, 5, 1, 5] }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC] },
+  },
+  {
+    id: 'confirm-once', why: 'C to confirm in both bands is listed once',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: C, ...FLAT },
+      { option: A, ...STRONG, sessions: 10 }, { option: C, ...FLAT, sessions: 10 },
+    ]),
+    standings: { [KA]: CLEAR, [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC] },
   },
   {
     id: 'too-few-band-names-nothing', why: 'the long band would name C over A, beside B, once, which is short: it names nothing, so the bands cannot disagree, and the reason is too few episodes',
@@ -600,7 +636,7 @@ const T_TABLE: readonly (readonly [number, number, number])[] = [
 
 function run(c: GoldenCase): unknown {
   try {
-    return compareOptions(c.episodes, c.standings, c.values, c.arms);
+    return compareOptions(c.episodes, c.standings, c.values, c.arms, c.kind ?? 'drill');
   } catch (error) {
     return { throws: (error as Error).message.split(':')[0] };
   }
@@ -615,7 +651,7 @@ function buildGolden(): string {
     tolerance: { relative: 1e-12, absolute: 1e-12 },
     t_multiples: T_TABLE.map(([df, confidence]) => ({ df, confidence, t: tMultiple(df, confidence) })),
   }).slice(0, -1);
-  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, values: c.values, arms: c.arms }, expected: run(c) }));
+  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, values: c.values, arms: c.arms, kind: c.kind ?? 'drill' }, expected: run(c) }));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
 }
 
@@ -652,6 +688,7 @@ describe('comparison golden vectors', () => {
     if (want.leftOutForLimit) expect(got.bands.flatMap((b) => b.leftOutForLimit)).toEqual(want.leftOutForLimit);
     if (want.confirm) expect(got.confirm).toEqual(want.confirm);
     if (want.bandOrder) expect(got.bands.map((b) => b.band)).toEqual(want.bandOrder);
+    for (const [id, band] of Object.entries(want.episodeBands ?? {})) expect(got.episodes.find((e) => e.executionId === id)?.band).toBe(band);
     if (want.unreadable) expect(got.unreadable).toEqual(want.unreadable);
     for (const [band, name] of Object.entries(want.bandNamed ?? {})) expect(got.bands.find((b) => b.band === band)?.named).toBe(name);
     for (const [band, keys] of Object.entries(want.comparable ?? {})) expect(got.bands.find((b) => b.band === band)?.comparable).toEqual(keys);

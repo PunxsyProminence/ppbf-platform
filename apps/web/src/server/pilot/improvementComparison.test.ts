@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import {
   assertComparisonSetup,
-  compareOptions,
+  compareOptions as compareKind,
   optionKey,
   tMultiple,
   type ComparisonArms,
@@ -28,12 +28,15 @@ const VALUES: ComparisonValues = {
   smallestChange: null, episodeBar: { singleCasePolicy: POLICY, dualCriterionRule: RULE },
 };
 const ARMS: ComparisonArms = { order: 'difference', pull: null, range: 'simple' };
+/** Orders drills: every fixture option is one, except the workout W where a test says so. */
+const compareOptions = (...args: Parameters<typeof compareKind> extends [...infer Head, string] ? Head : never) => compareKind(...args, 'drill');
 
 const option = (lineage: string): RecordedOption => ({ kind: 'drill', lineage, version: 1, demandLevel: 'A' });
 const [A, B] = [option('drill-a'), option('drill-b')];
 const [KA, KB] = [A, B].map(optionKey);
+const W: RecordedOption = { kind: 'workout', lineage: 'workout-w', version: 1, demandLevel: 'A' };
 const CLEAR = { limit: 'clear', setting: 'shown_elsewhere' } as const;
-const STANDINGS = { [KA]: CLEAR, [KB]: CLEAR };
+const STANDINGS = { [KA]: CLEAR, [KB]: CLEAR, [optionKey(W)]: CLEAR };
 const D = (n: number): string => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
 
 interface Work { readonly option: RecordedOption; readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions?: number }
@@ -81,6 +84,13 @@ describe('the spread and the simple range', () => {
     const half = tMultiple(16, 0.9) * Math.sqrt(0.12);
     expect(option0(c, KA).low).toBeCloseTo(2 - half, 12);
     expect(option0(c, KA).high).toBeCloseTo(2 + half, 12);
+  });
+
+  it('takes the spread over every kind, though only the kind ordered is rated', () => {
+    const c = compareOptions(episodes([{ option: A, before: LOW, after: HIGH }, { option: B, before: LOW, after: LOW }, { option: W, before: LOW, after: HIGH }]),
+      STANDINGS, VALUES, ARMS);
+    expect([c.spread!.df, c.spread!.variance]).toEqual([24, expect.closeTo(7.2 / 24, 12)]);
+    expect([c.bands[0].options.map((o) => o.option), c.episodes.map((e) => e.executionId), c.named]).toEqual([[KA, KB].sort(), ['w1', 'w2'], KA]);
   });
 
   it('a target that should fall counts a fall as the better side', () => {
@@ -155,6 +165,17 @@ describe('the wider range', () => {
     expect([simple.low, simple.high]).toEqual([expect.closeTo(2.6 - simpleHalf, 12), expect.closeTo(2.6 + simpleHalf, 12)]);
   });
 
+  it('gives an option the same shown range under every order arm, the scatter of changes under (d) too', () => {
+    const twoSessions = episodes([
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 2 },
+      { option: B, before: LOW, after: LOW, sessions: 2 }, { option: B, before: LOW, after: LOW, sessions: 2 },
+    ]);
+    const shown = (arms: ComparisonArms) => compareOptions(twoSessions, STANDINGS, VALUES, arms).bands[0].options.map((o) => [o.answer, o.low, o.high]);
+    const wider = { ...ARMS, range: 'wider' } as const;
+    expect(shown({ ...wider, order: 'per_session' })).toEqual(shown(wider));
+    expect(shown({ ...wider, order: 'pulled', pull: 2 })).toEqual(shown(wider));
+  });
+
   it('gives an episode its range from the scatter of changes under every order arm', () => {
     const twoSessions = episodes([
       { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 2 },
@@ -164,6 +185,40 @@ describe('the wider range', () => {
     const plain = compareOptions(twoSessions, STANDINGS, VALUES, wider).episodes;
     expect(compareOptions(twoSessions, STANDINGS, VALUES, { ...wider, order: 'per_session' }).episodes).toEqual(plain);
     expect(compareOptions(twoSessions, STANDINGS, VALUES, { ...wider, order: 'pulled', pull: 2 }).episodes).toEqual(plain);
+  });
+
+  it('pools the scatter over every kind, so a workout\'s repeats add their degrees of freedom to a drill\'s', () => {
+    // A twice (2.6 and 0, 3.38 on one degree), W twice at 0 (one degree), B once: 1.69 on two degrees, over m = 2.
+    const c = compareOptions(episodes([
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5] }, { option: A, before: LOW, after: LOW },
+      { option: W, before: LOW, after: LOW }, { option: W, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },
+    ]), STANDINGS, VALUES, { ...ARMS, range: 'wider' });
+    expect(option0(c, KA).order).toEqual({ value: expect.closeTo(1.3, 12), variance: expect.closeTo(0.845, 12), df: 2 });
+  });
+
+  it('does not scale the scatter by the allowance, and sets it against the simple figure with the allowance in it', () => {
+    const doubled = { ...VALUES, allowance: 2 };
+    expect(option0(compareOptions(scatter, STANDINGS, doubled, { ...ARMS, range: 'wider' }), KA).order)
+      .toEqual({ value: expect.closeTo(1.3, 12), variance: expect.closeTo(0.845, 12), df: 2 });
+    // A at 2.0 and 1.2: scatter 0.32 / 2 = 0.16 on two degrees, 0.08 over m = 2, under the simple 0.3 x 2 x 0.4 / 2 = 0.12.
+    const close = episodes([
+      { option: A, before: LOW, after: HIGH }, { option: A, before: LOW, after: [3, 4, 3, 4, 4] },
+      { option: B, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },
+    ]);
+    expect(option0(compareOptions(close, STANDINGS, doubled, { ...ARMS, range: 'wider' }), KA).order)
+      .toEqual({ value: expect.closeTo(1.6, 12), variance: expect.closeTo(0.12, 12), df: 32 });
+  });
+
+  it('at a tie with the simple figure keeps the simple one, whatever order the episodes come in', () => {
+    // Spread 10.8 / 24 = 0.45. B's scatter 0.18 / 2 = 0.09 equals 0.45 x 0.4 / 2; A's 0.18 equals 0.45 x 0.4.
+    const a = { option: A, before: [2, 3, 2, 3, 3], after: [5, 5, 4, 5, 5], sessions: 2 };
+    const b1 = { option: B, before: [2, 3, 1, 3, 2], after: [3, 1, 2, 3, 2], sessions: 2 };
+    const b2 = { option: B, before: [2, 4, 3, 3, 3], after: [4, 3, 4, 3, 4], sessions: 2 };
+    const wider = { ...ARMS, range: 'wider' } as const;
+    for (const works of [[b1, a, b2], [a, b2, b1], [b2, b1, a]]) {
+      const c = compareOptions(episodes(works), STANDINGS, VALUES, wider);
+      expect([c.named, option0(c, KA).order!.df, option0(c, KB).order!.df]).toEqual([KA, 24, 24]);
+    }
   });
 
   it('keeps the simple figure when the scatter is the smaller', () => {
@@ -192,6 +247,12 @@ describe('a bad value or arm is a caller\'s bug and throws', () => {
   ];
   it.each(bad)('%s', (_name, values, arms) => {
     expect(() => assertComparisonSetup({ ...VALUES, ...values }, { ...ARMS, ...arms })).toThrow(/^COMPARISON_SETUP_INVALID: /);
+  });
+
+  it('refuses a kind that is not given', () => {
+    const two = episodes([{ option: A, before: LOW, after: HIGH }, { option: B, before: LOW, after: LOW }]);
+    expect(() => compareKind(two, STANDINGS, VALUES, ARMS, '')).toThrow(/^COMPARISON_SETUP_INVALID: /);
+    expect(() => compareKind(two, STANDINGS, VALUES, ARMS, undefined as unknown as string)).toThrow(/^COMPARISON_SETUP_INVALID: /);
   });
 
   it('checks the episode bar with ruling C\'s own guards', () => {
