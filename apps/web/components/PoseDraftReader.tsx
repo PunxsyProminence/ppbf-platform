@@ -56,9 +56,8 @@ const SAME_AS: Record<string, string> = { shown: 'occurrence', not_shown: 'count
 // the server again. So does the server's word that the draft is gone or de-identified, which has no code (R3149-C03a).
 const NO_CLIP = { clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: true };
 const GONE = 'That draft is not in this gym.';
-const clipBarred = (status: number, { code, error }: { code?: unknown; error?: unknown }) => status === 401 || status === 403
-  || status === 404 || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || error === GONE
-  || (typeof code === 'string' && code.includes('CONSENT'));
+const clipBarred = (status: number, { code, error }: { code?: unknown; error?: unknown }) => status === 401 || status === 403 || status === 404
+  || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || error === GONE || (typeof code === 'string' && code.includes('CONSENT'));
 // Blocked: a coach who may tap it, but its clip or a consent fails a check that can be put right; a maker never is.
 const blockedNow = (view?: { mayTap: boolean; canTapNow: boolean } | null) => Boolean(view?.mayTap && !view.canTapNow);
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
@@ -310,13 +309,12 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   useEffect(() => {
     if (stoppedInList) void readDraft(stoppedInList, opening.current);
   }, [stoppedInList]);
-  // A draft that moves to blocked drops a clip asked for while it was not, and asks the server afresh (R3149-C03b).
+  // A draft that moves to blocked drops a clip asked for while it was not, and asks the server afresh, once (R3149-C03b).
   const blocked = Boolean(panel && (blockedNow(panelRow) || blockedNow(panel.draft)));
   if (panel?.asked && !blocked) setPanel({ ...panel, asked: false });
   const staleClip = blocked && panel?.asked === false && !panel.barred ? panel.draft?.videoSessionId ?? null : null;
   useEffect(() => {
     if (staleClip) void loadClip(staleClip, opening.current, true);
-    // Asked once as the block is first seen; loadClip is new each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staleClip]);
   const closingRow = closing && list.kind === 'list' ? list.drafts.find((row) => row.draftId === closing.draftId) : undefined;

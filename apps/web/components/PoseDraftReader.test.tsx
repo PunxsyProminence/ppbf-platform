@@ -895,6 +895,11 @@ describe('the reviews\' cases', () => {
     await settle();
     expect(document.querySelector('video')).toBeNull();
     expect(screen.getByText('This video is being checked.')).toBeTruthy();
+    // Asking again under the block is one ask, not one more from the block.
+    fireEvent.click(button('Load the clip again'));
+    await waitFor(() => expect(clipCalls()).toBe(3));
+    await settle();
+    expect(clipCalls()).toBe(3);
   });
 
   test('R3149-C03b a clip asked before the block that answers after the fresh ask is not drawn', async () => {
