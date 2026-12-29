@@ -1,0 +1,50 @@
+/* RECORD FOR FILM STUDY: the back room's film camera on its legs. The picture is its finder, the athlete and the title
+   go on the slate, and the lamp on top is red while it runs. It stands on the house look, whose buttons, fields and
+   notices it keeps. Drawn here; no photograph, no logo. Nothing here is drawn over the picture. */
+
+.room { --night: #17100b; max-width: 1240px; margin: 0 auto; padding: 26px 14px 34px; background: linear-gradient(rgb(13 10 7 / .74), rgb(13 10 7 / .9) 600px); box-shadow: inset 0 0 0 3px #0d0a07, 0 16px 26px rgb(0 0 0 / .6); }
+.room > * + * { margin-top: 24px; }
+.room :is(p, label, legend) { overflow-wrap: anywhere; }
+.room.room :is(p, label, legend, input, select) { font-size: 19.2px; line-height: 1.4; }
+.room header > p:last-child { max-width: 82ch; margin-top: 12px; }
+/* The app's bar is up to 210px deep for a coach, and a phone has one at its foot: what is focused stops clear of both. */
+.room :is(a, button, input, select, .kept) { scroll-margin-block: 230px 130px; }
+
+/* Where the footage goes, on a manila tag tied on before anything is pressed. */
+.tag { padding: 18px 20px 18px 58px; background: radial-gradient(circle, var(--night) 0 7px, #9a7328 8px 14px, transparent 15px) 14px 50% / 32px 32px no-repeat, #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: inset 0 0 0 3px #7a1510, 0 10px 16px rgb(0 0 0 / .6); }
+.tag a { display: inline-block; padding-block: 10px; }
+/* Footage that is being kept: a sheet with a red band down its side. */
+.kept { padding: 20px 18px 22px 34px; background: linear-gradient(90deg, #a3211a 0 14px, transparent 14px), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 10px 16px rgb(0 0 0 / .6); }
+
+/* ------------------------------------------------------------- the camera */
+.camera { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); padding: 26px 16px 24px; background: repeating-linear-gradient(45deg, rgb(255 255 255 / .025) 0 2px, transparent 2px 5px), linear-gradient(#3f4a42, #252d28); border: 4px solid #0d0a07; border-radius: 10px; box-shadow: inset 0 3px 0 #76857a, 0 18px 24px rgb(0 0 0 / .7); }
+.camera > * { min-width: 0; }
+.camera > p { margin-top: 14px; }
+/* The lamp on its top plate: dark, and red while it runs. The words under the picture say so too. */
+.camera::before { content: ''; position: absolute; top: -17px; left: 34px; width: 34px; height: 15px; background: #4a120d; border: 3px solid #0d0a07; border-bottom: 0; border-radius: 9px 9px 0 0; }
+.rolling::before { background: #ff4a36; box-shadow: 0 -4px 20px #ff4a36; }
+/* The slate: its clapper is the first line's top edge. */
+.slate, .chalk { padding: 14px 16px; background: #14181a; border: solid #6b4a30; border-width: 0 6px; font-weight: 700; }
+.slate { padding-top: 46px; background: repeating-linear-gradient(115deg, #fff4d9 0 26px, #17100b 26px 52px) 0 0 / 100% 28px no-repeat, #14181a; }
+.chalk { padding-top: 2px; border-bottom-width: 6px; }
+.finder { display: block; width: 100%; margin-top: 20px; border: 12px solid #0b0806; background: #000000; }
+.dated { min-width: 0; margin-top: 20px; }
+.presses { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 20px; }
+.presses > button { flex: 1 1 210px; }
+.presses > button:first-child { min-height: 64px; }
+
+@media (min-width: 720px) {
+  .room { padding: 34px 28px 40px; }
+  .camera { padding: 32px 28px 28px; }
+}
+@media (min-width: 1000px) {
+  /* The finder on the left, and beside it all that is set before Record, with Record under it. */
+  .camera { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); grid-template-rows: repeat(12, min-content) 1fr; column-gap: 28px; }
+  .camera > * { grid-column: 2; }
+  .camera > .finder { grid-column: 1; grid-row: 1 / span 13; align-self: start; margin-top: 0; }
+  /* Three wooden legs under it. */
+  .legs { padding-bottom: 66px; background: linear-gradient(100deg, transparent 47%, #6b4a30 47% 53%, transparent 53%) 22% 100% / 130px 66px no-repeat, linear-gradient(#6b4a30, #3a2412) 32% 100% / 18px 66px no-repeat, linear-gradient(80deg, transparent 47%, #6b4a30 47% 53%, transparent 53%) 43% 100% / 130px 66px no-repeat; }
+}
+/* On paper out of a printer there is no dark room, and pale letters would not show. */
+@media print { .room, .camera, .tag, .kept, .slate, .chalk, .legs { background: none; box-shadow: none; } .room h1 { font-size: 32px; } .room.room.room :is(h1, p, a, label, legend) { color: #000000; } .finder { display: none; } .camera::before { content: none; } }
+@media (forced-colors: active) { .tag, .kept, .camera { border: 2px solid; } }
