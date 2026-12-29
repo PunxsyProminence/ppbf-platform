@@ -99,9 +99,8 @@ function possibleDaysOf({ days }: CodedSession): readonly number[] {
 
 /**
  * The days on which a session with readings on both sides of the lesson's start may have been the last one before it: any before
- * the lesson's own, and that day too unless a reading after the start is on it. Such a session was under way when the lesson was
- * given, or cannot be told from one that was. Any other was held before the lesson, with a wrong date after it, or after it,
- * with one before.
+ * the lesson's own, and that day too unless a reading from the start on is on it: then the session may have been under way when
+ * the lesson was given.
  */
 function daysIfBefore(session: CodedSession, start: number): readonly number[] {
   if (!(session.first < start && session.last >= start)) return [];
