@@ -1,0 +1,44 @@
+/* PROGRAM MEMBERSHIPS: the gym's sign-up book, ruled and bound at the side, with its loose forms round it. A DESK ROOM:
+   the office works here sitting down. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the
+   house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 1480px; margin: 0 auto; }
+.room.room > * { margin-block: 0; }
+.room > header > p { max-width: 860px; margin-top: 12px; font-size: 18px; line-height: 1.45; }
+
+.sheet { position: relative; min-width: 0; padding: 24px 26px 28px; overflow-x: auto; background: #cbdabe url('/look/ledger.webp') 0 0 / 512px; box-shadow: 0 3px 0 #8fa083, 0 12px 20px rgb(0 0 0 / .6); color: #17120e; }
+.sheet caption { padding-bottom: 12px; font: 400 27px/1.15 var(--head, Impact, sans-serif); text-transform: uppercase; }
+.sheet caption > span { padding-top: 6px; text-transform: none; }
+.sheet :is(th, td) { padding: 12px 14px; font-size: 18px; line-height: 1.35; vertical-align: top; }
+/* The house look's letters are finer than an office form can be. */
+.sheet.sheet :is(label, p) { font-size: 17px; line-height: 1.35; }
+.sheet.sheet h2 { font-size: 27px; }
+.sheet select { min-width: 104px; }
+.sheet th { border-bottom: 4px solid #17100b; }
+
+/* The book: a red cloth binding, and the double red rule a clerk writes from. */
+.book { padding-left: 36px; border-left: 36px solid #7d1a14; background: linear-gradient(90deg, #4a0f0b 0 4px, transparent 4px 18px, #a3211a 18px 20px, transparent 20px 23px, #a3211a 23px 25px, transparent 25px), #cbdabe url('/look/ledger.webp') 0 0 / 512px; }
+.book td:first-child { min-width: 170px; font-size: 21px; overflow-wrap: anywhere; }
+.book td:nth-child(4) { min-width: 178px; }
+.book td:nth-child(5) { min-width: 190px; white-space: normal; }
+.book td:last-child { min-width: 330px; }
+
+/* A form to fill in, on manila; the programs, a white card. */
+.form { max-width: 980px; border-top: 16px solid #6b3a12; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 12px 20px rgb(0 0 0 / .6); }
+.programs { background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; border-top: 8px solid #2f5a3c; box-shadow: 0 12px 20px rgb(0 0 0 / .6); }
+.support caption { font-size: 21px; }
+.support { border-top: 8px solid #1f3d5c; }
+.create { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 22px; }
+.create > input { flex: 1 1 220px; width: auto; min-width: 0; }
+.room :is(a, button, input, select) { scroll-margin-block: 220px 90px; }
+
+@media (min-width: 1200px) {
+  .room { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .room > :not(.support, .support + .programs) { grid-column: 1 / -1; }
+}
+@media (max-width: 620px) {
+  .sheet { padding: 20px 14px 22px; }
+  .book { padding-left: 14px; border-left-width: 12px; background: #cbdabe url('/look/ledger.webp') 0 0 / 512px; }
+}
+@media print { .room > header > h1 { font-size: 32px !important; } .room { display: block; } .sheet { padding-inline: 0; overflow: visible; background: none; box-shadow: none; } }
+@media (forced-colors: active) { .sheet { border: 2px solid; } }

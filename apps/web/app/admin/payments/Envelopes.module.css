@@ -1,0 +1,24 @@
+/* PAYMENT ACCOUNTS: two brown envelopes, one for each lane, and a till slip of what is still to do. No sum of money is
+   drawn, because the page reads none. A DESK ROOM. Drawn here; no photograph, no logo. Buttons, tags and notices are the
+   house look's. */
+
+.room { max-width: 1240px; margin: 0 auto; }
+.room.room > :is(header, p) , .room.room > header > p { max-width: 860px; font-size: 18px; line-height: 1.45; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 34px 28px; align-items: stretch; }
+
+/* The flap is folded over the top, and its point holds the string and button. */
+.envelope { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 122px 26px 28px; background: #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px rgb(60 35 10 / .55), 0 14px 22px rgb(0 0 0 / .6); color: #17120e; overflow-wrap: anywhere; }
+.envelope::before { content: ''; position: absolute; inset: 0 0 auto; height: 96px; background: linear-gradient(rgb(255 240 205 / .25), rgb(60 35 10 / .3)), #b88f5a; clip-path: polygon(0 0, 100% 0, 54% 100%, 46% 100%); }
+.envelope::after { content: ''; position: absolute; top: 62px; left: calc(50% - 13px); width: 26px; height: 26px; border: 3px solid #17100b; border-radius: 50%; background: radial-gradient(circle, #17100b 0 3px, #8f1610 4px); }
+.envelope h2 { font-size: 36px; }
+.envelope > p { font-size: 18px; line-height: 1.4; }
+.envelope > .account { margin-top: 14px; padding-top: 12px; border-top: 2px dashed #17100b; }
+.envelope > div:last-child { margin-top: auto; padding-top: 20px; }
+
+.slip { max-width: 620px; margin-top: 34px; padding: 24px 24px 34px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), 95% 100%, 90% calc(100% - 10px), 85% 100%, 80% calc(100% - 10px), 75% 100%, 70% calc(100% - 10px), 65% 100%, 60% calc(100% - 10px), 55% 100%, 50% calc(100% - 10px), 45% 100%, 40% calc(100% - 10px), 35% 100%, 30% calc(100% - 10px), 25% 100%, 20% calc(100% - 10px), 15% 100%, 10% calc(100% - 10px), 5% 100%, 0 calc(100% - 10px)); color: #17120e; overflow-wrap: anywhere; }
+.slip h2 { padding-bottom: 10px; border-bottom: 3px dashed #17100b; font-size: 27px; }
+.slip li { font-size: 18px; line-height: 1.4; }
+.slip li + li { padding-top: 10px; border-top: 2px solid rgb(23 16 11 / .3); }
+
+@media print { .room > header > h1 { font-size: 32px !important; } .envelope { padding-top: 26px; break-inside: avoid; } .envelope::before, .envelope::after { content: none; } }
+@media (forced-colors: active) { .envelope, .slip { border: 2px solid; clip-path: none; } }
