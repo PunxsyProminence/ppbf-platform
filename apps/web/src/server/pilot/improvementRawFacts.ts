@@ -34,7 +34,7 @@ import { gymDayIso } from '../../lib/gymTime';
 import { daysBefore, type GapOutcomeReading, gymDayOf, isDay, isEnergy } from './gapOutcome';
 import { collapseToEpisodes } from './patterns/episodes';
 import { trainedSettingError } from './interventionExecutions';
-import { admitObservations } from './patterns/evidence';
+import { admitObservations, scopeFailure } from './patterns/evidence';
 import { buildSessionRateSeries } from './patterns/inference/drift';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
 import type { BehaviourObservation, PatternReasonCode } from './patterns/types';
@@ -211,7 +211,7 @@ export const COST_REASONS = [
   'WEEK_NOT_FULLY_RATED',
   /** A week of the span with nothing attended that is not a marked rest week. */
   'WEEK_NOT_LOGGED',
-  /** The rows do not match the coverage's rated sessions, hold an unreadable number, are dated outside their week, or give a week not one coverage row or more rated than attended. */
+  /** The rows do not match the coverage's rated sessions, hold an unreadable number, are dated outside their week, or give a week not one coverage row or a rest week rated sessions. */
   'LOAD_ROWS_DISAGREE',
   'LOAD_ZERO',
 ] as const;
@@ -353,7 +353,7 @@ export const SETTING_REASONS = [
   /** The work's trained setting is not one of the nine setting keys. */
   'TRAINED_SETTING_NOT_KNOWN',
   'UNREADABLE_LAST_SESSION_DAY',
-  /** A report near the window whose gym day cannot be read, so it cannot be placed in or out of it. */
+  /** A report whose gym day cannot be read and whose written date could be in the window, or is not a date. */
   'UNREADABLE_DAY',
   /** A session with a report in the window has reports on two gym days, or one with no gym day. */
   'SESSION_ON_TWO_DAYS',
@@ -383,9 +383,10 @@ const knownSetting = (key: unknown): key is string => typeof key === 'string' &&
  * and a disputed one in another setting keeps the work from `practice_only`.
  * `practice_only` also waits until the window's last gym day has ended, and
  * is kept back by a session in the window that is not on one gym day, which
- * gives no sighting either, or by a report near the window with no gym day.
- * Every doubt gives `not_known`. An `asOf` that is not an instant throws, as
- * admitObservations does: it is the caller's clock, not a record. Every
+ * gives no sighting either, or by a report with no gym day whose written date
+ * could be in the window. Every doubt gives `not_known`. An `asOf` that cannot
+ * be parsed throws, as admitObservations does, and one with no zone is read in
+ * the process's zone: it is the caller's clock, not a record. Every
  * stored report is a coach's (behaviourObservations.ts writes only
  * `human_observed`), so none is weighed by who made it here.
  */
@@ -424,9 +425,13 @@ export function settingStanding(input: {
     const day = dayOf(report);
     return day !== null && day >= first && day <= last;
   });
-  // A report with no gym day is in doubt only if its instant, read in any zone, could fall in the window.
-  const near = (at: number) => at >= Date.parse(`${first}T00:00:00Z`) - 2 * DAY_MS && at < Date.parse(`${last}T00:00:00Z`) + 3 * DAY_MS;
-  const unplaced = admitted.some((report) => dayOf(report) === null && near(Date.parse(report.observedAt)));
+  // A report of this athlete and behaviour with no gym day, admitted or not, is in doubt unless the date written
+  // on it is a day more than one day outside the window: read in any zone, a written day D is the gym's D-1 to D+1.
+  const unplaced = input.reports.some((report) => {
+    if (![null, 'INVALID_TIMESTAMP'].includes(scopeFailure(scope, report)) || gymDayOf(String(report.observedAt)) !== null) return false;
+    const written = String(report.observedAt).slice(0, 10);
+    return !isDay(written) || (written >= daysBefore(first, 1) && written <= daysBefore(last, -1));
+  });
   const split = new Set([...new Set(inWindow.map((report) => report.sessionId))].filter((sessionId) => (
     new Set(admitted.filter((report) => report.sessionId === sessionId).map(dayOf)).size !== 1)));
   const placed = inWindow.filter((report) => !split.has(report.sessionId));
@@ -448,6 +453,7 @@ export function settingStanding(input: {
   const reasons: SettingReason[] = [];
   if (unplaced) reasons.push('UNREADABLE_DAY');
   if (split.size > 0) reasons.push('SESSION_ON_TWO_DAYS');
+  // Every report in the window, a split session's included, must have a known setting (8191315834).
   if (inWindow.some((report) => !knownSetting(report.taskContextKey))) reasons.push('SETTING_NOT_KNOWN');
   if (placed.some(elsewhere)) reasons.push('DISPUTED_ELSEWHERE');
   if (!episodes.some((episode) => episode.polarity === wanted && episode.taskContextKey === trained)) reasons.push('NOT_SHOWN');

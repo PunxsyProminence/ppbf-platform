@@ -355,7 +355,7 @@ describe('setting standing: 3.1\'s window, the 2nd to the 6th gym day after the 
   test('shown only in the trained setting, every report in the window in a known setting, is practice_only', () => {
     expect(standing([
       inTrained('s1', '2026-05-12'),
-      inTrained('s1', '2026-05-12T16:05:00.000Z', { polarity: 'counterexample' }),
+      report('s1', '2026-05-12T16:05:00.000Z', { taskContextKey: TRAINED, polarity: 'counterexample' }),
       report('s2', on('2026-05-16'), { taskContextKey: 'context:open_sparring', polarity: 'counterexample' }),
       report('s0', on('2026-05-11'), { taskContextKey: 'drill:jab-cross' }),
       report('s9', on('2026-05-17'), { taskContextKey: 'drill:jab-cross' }),
@@ -429,10 +429,16 @@ describe('setting standing: 3.1\'s window, the 2nd to the 6th gym day after the 
     const trainedOnly = inTrained('s1', '2026-05-12');
     const sighting = report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring' });
     expect(standing([trainedOnly, report('s3', '2026-05-14T16:00:00')])).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
-    // Times are read in whatever zone the process has, so these stay well inside or outside the bound.
-    expect(standing([trainedOnly, report('s3', '2026-05-17T06:00:00')])).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
-    expect(standing([trainedOnly, report('s3', '2026-05-07T12:00:00')])).toEqual({ standing: 'practice_only' });
-    expect(standing([trainedOnly, report('s3', '2025-05-13T16:00:00')])).toEqual({ standing: 'practice_only' });
+    // A written day D is the gym's D-1 to D+1 in some zone, so 05-11 and 05-17 are in doubt; 05-10 and 05-18 are not.
+    for (const at of ['2026-05-11T23:30:00', '2026-05-17T05:00:00', '2026-05-14T25:00:00Z', '2026-05', 'not a time']) {
+      // 00:30 at the gym on 05-17: the window has ended, and the report is after asOf if read as UTC.
+      expect(standing([trainedOnly, report('s3', at, { taskContextKey: 'drill:jab-cross' })], { asOf: '2026-05-17T04:30:00.000Z' }))
+        .toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
+    }
+    for (const at of ['2026-05-10T12:00:00', '2026-05-18T12:00:00', '2025-05-13T16:00:00']) {
+      expect(standing([trainedOnly, report('s3', at, { taskContextKey: 'drill:jab-cross' })])).toEqual({ standing: 'practice_only' });
+    }
+    expect(standing([trainedOnly, report('s3', '2026-05-14T16:00:00', { athleteId: 'athlete-2' })])).toEqual({ standing: 'practice_only' });
     expect(standing([sighting, report('s3', '2026-05-14T16:00:00')])).toMatchObject({ standing: 'shown_elsewhere' });
   });
 
