@@ -121,6 +121,13 @@ describe('/activate', () => {
   });
 });
 
+it('a refused activation is dark ink on a sheet of its own, not the wall\'s pale letters', async () => {
+  await open(<ActivatePage />, 'new', {});
+  fill('activation-code', 'ab-12');
+  await send();
+  expect(screen.getByRole('alert').hasAttribute('data-paper')).toBe(true);
+});
+
 describe('/change-pin', () => {
   const three = (now: string, next: string, again = next) => { fill('current-pin', now); fill('new-pin', next); fill('confirm-pin', again); };
 

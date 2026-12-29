@@ -204,7 +204,7 @@ function ActivatePageContent() {
         {stage !== 'done' && (
           /* The step marker is real sequence -- you cannot choose a PIN before
              the code is accepted -- so numbering it says something true. */
-          <ol className={rebuilt ? s.steps : 'flex items-center justify-center gap-[var(--s4)] font-mono text-[length:var(--t-md)] uppercase tracking-[0.12em]'}>
+          <ol className={rebuilt ? s.steps : 'flex items-center justify-center gap-[var(--s4)] font-mono text-[length:var(--t-md)] uppercase tracking-[0.12em]'} data-own={paper}>
             <li className={stage === 'code' ? stepOn : stepOff}>1. Your code</li>
             <li aria-hidden="true" className={stepOff}>→</li>
             <li className={stage === 'pin' ? stepOn : stepOff}>2. Your PIN</li>
@@ -216,7 +216,7 @@ function ActivatePageContent() {
              survives greyscale and colour blindness. A refused code is not a
              medical stop, so it is restricted, not the --locked mark (OW25-48 A).
              ▲ is also this page's "not yet" hint, so the refusal names itself. */
-          <p role="alert" className={ALERT}>
+          <p role="alert" className={ALERT} data-paper={paper}>
             <span aria-hidden="true" className="font-bold text-[color:var(--restricted)]">▲</span>
             <span>
               <strong className="block">Not activated</strong>
