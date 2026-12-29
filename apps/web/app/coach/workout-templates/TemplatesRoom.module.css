@@ -6,9 +6,9 @@
 .top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
 .top > p { flex: 1 1 100%; max-width: 76ch; }
 .links { display: flex; flex-wrap: wrap; gap: 12px; }
+.pile { overflow-wrap: anywhere; }
 .pile > h2 { font-size: 34px; }
-/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot. */
-.room :is(a, button, input, select, summary, h2, p[tabindex], div[tabindex]) { scroll-margin-block: 280px 90px; }
+.pile > div > input { margin-bottom: 8px; }
 
 /* A pad: a brown binding with its stitches, and ruled sheets under it. */
 .pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 26px 22px; margin-top: 26px; }

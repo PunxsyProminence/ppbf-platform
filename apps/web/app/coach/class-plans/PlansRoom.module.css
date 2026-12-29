@@ -7,8 +7,9 @@
 .top > p { flex: 1 1 100%; max-width: 76ch; }
 .links { display: flex; flex-wrap: wrap; gap: 12px; }
 .room h2 { font-size: 34px; overflow-wrap: anywhere; }
-/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot. */
-.room :is(a, button, input, select) { scroll-margin-block: 280px 90px; }
+
+/* A failed read, said on the bare wall. */
+.room p[role='alert'], .room > section > div > p:first-child { font-size: var(--t-md); }
 
 /* A clipboard: the nail it hangs on, a brown board, a steel clip, a sheet of paper. */
 .nails { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 44px 26px; margin-top: 34px; }
@@ -50,4 +51,4 @@
   .clipboard { padding-inline: 28px; }
 }
 /* Colours the reader's own: every sheet keeps an edge. */
-@media (forced-colors: active) { .clipboard, .slip, .day { border: 2px solid; } .open { border-width: 6px; } }
+@media (forced-colors: active) { .clipboard, .slip, .day { border: 2px solid; } .clipboard { background: Canvas; } .open { border-width: 6px; } }

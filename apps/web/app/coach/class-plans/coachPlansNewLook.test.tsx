@@ -80,7 +80,7 @@ async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server) 
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
   asked = [];
   global.fetch = jest.fn((url: string, init?: RequestInit) => {
-    asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
+    asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')} ${init?.credentials}`);
     const said = server[Object.keys(server).find((part) => `${init?.method ?? 'GET'} ${url}`.includes(part)) ?? ''] ?? {};
     if (said === 'waiting') return new Promise(() => {});
     if (said === 'fails') return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
@@ -94,6 +94,7 @@ async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server) 
 
 const clean = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 function told(box: HTMLElement) {
+  box.querySelector('style')?.remove(); // The new look's scroll padding: not words.
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const words: string[] = [];
   while (walker.nextNode()) { const text = clean(walker.currentNode.textContent); if (text) words.push(text); }
@@ -102,7 +103,8 @@ function told(box: HTMLElement) {
     headings: [...box.querySelectorAll('h1, h2, h3, h4, h5')].map((one) => `${one.tagName} ${clean(one.textContent)}`),
     offers: [...box.querySelectorAll('a, button, input, select, option, textarea, summary')].map((one) => [
       one.tagName, one.getAttribute('aria-label') ?? (one as HTMLInputElement).labels?.[0]?.textContent ?? clean(one.textContent), one.getAttribute('href'), one.id,
-      (one as HTMLInputElement).disabled, (one as HTMLInputElement).value, one.getAttribute('aria-pressed'), one.getAttribute('aria-expanded'),
+      (one as HTMLInputElement).disabled, (one as HTMLInputElement).value, one.getAttribute('aria-pressed'), one.getAttribute('aria-expanded'), (one as HTMLInputElement).checked,
+      one.closest('[data-surface]')?.getAttribute('data-surface'), one.closest('[aria-labelledby]')?.getAttribute('aria-labelledby'),
     ].join('|')),
     notices: [...box.querySelectorAll('[role="alert"], [role="status"], [aria-live]')].map((one) => `${one.getAttribute('role')}: ${clean(one.textContent)}`),
     hidden: [...box.querySelectorAll('[hidden]')].map((one) => clean(one.textContent)),
