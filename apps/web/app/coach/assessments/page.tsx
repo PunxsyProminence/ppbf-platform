@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -15,6 +15,8 @@ import RetestTrainingPanel from '@/components/RetestTrainingPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from './JudgesTable.module.css';
 
 /*
  * Jump test and skill ratings for ONE athlete (map items 7-8).
@@ -154,6 +156,30 @@ const RETEST_KINDS = new Set(['physical_test', 'skill_rubric']);
 const SKILL_RATING_PREFIX = 'ppbf-skill-rating-';
 
 export default function CoachAssessmentsPage() {
+  // The judge's table in the new look (JudgesTable.module.css). The parts, their words and their order are the same.
+  const table = useRoomLook('assessments') === 'new';
+  const wear = (old: string, sheet: string) => (table ? sheet : old);
+  const room = useRef<HTMLDivElement | null>(null);
+  // The app's bar stays at the top of the window, one row high or three. What a save answered stops under it, and what
+  // the keyboard moves to stops under both: said of the whole page, because a date's day, month and year are stops of
+  // the browser's own.
+  useEffect(() => {
+    const bar = document.querySelector('[data-session-bar]');
+    if (!table || !bar) return undefined;
+    const page = document.documentElement;
+    const measure = () => {
+      const high = bar.getBoundingClientRect().height;
+      room.current?.style.setProperty('--bar', `${high}px`);
+      page.style.scrollPaddingTop = `min(${high + 90}px, 45vh)`;
+    };
+    measure();
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    watch?.observe(bar);
+    return () => {
+      watch?.disconnect();
+      page.style.scrollPaddingTop = '';
+    };
+  }, [table]);
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
@@ -483,6 +509,13 @@ export default function CoachAssessmentsPage() {
     }
   }
 
+  function rate(familyId: string, level: string) {
+    const next = { ...ratings };
+    if (level) next[familyId] = Number(level);
+    else delete next[familyId];
+    setRatings(next);
+  }
+
   const athleteName = athletes.find((a) => a.athlete_id === athleteId)?.full_name ?? '';
   const levelLabel = (level: number) => data?.rating_levels.find((l) => l.level === level)?.label ?? '';
   const day = (iso: string) => formatGymDay(iso) ?? iso;
@@ -529,10 +562,10 @@ export default function CoachAssessmentsPage() {
       );
     }
     return (
-      <fieldset className="mt-[var(--s2)] space-y-[var(--s2)]">
+      <fieldset className={wear('mt-[var(--s2)] space-y-[var(--s2)]', s.answers)}>
         <legend className="t-label">Which saved result answers this request?</legend>
         {results.map((h) => (
-          <label key={h.id} className="flex items-center gap-[var(--s2)]">
+          <label key={h.id} className={wear('flex items-center gap-[var(--s2)]', s.pick)}>
             <input type="radio" name={`close-${r.request_id}`} value={h.id} checked={closePick === h.id} onChange={() => setClosePick(h.id)} />
             <span>{day(h.on)} · {h.text}</span>
           </label>
@@ -547,6 +580,21 @@ export default function CoachAssessmentsPage() {
     );
   }
 
+  // While a save's own re-read is out, the table keeps this athlete's sheets where they are: nothing jumps, the button
+  // that was pressed keeps the keyboard, and a number typed under Other physical tests is not thrown away.
+  const sheets = dataState === 'loaded' || table;
+  /** What a save answered. */
+  const said = message && (
+    <p
+      role={message.tone === 'error' ? 'alert' : 'status'}
+      className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}${table ? ` ${s.said}` : ''}`}
+    >
+      {message.text}
+    </p>
+  );
+  /** On the table a panel's form lies beside what was recorded with it. */
+  const beside = (tool: string, panel: ReactNode) => (table ? <div className={`${s.pair} ${tool}`}>{panel}</div> : panel);
+
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -555,8 +603,8 @@ export default function CoachAssessmentsPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div ref={room} id={table ? s.table : undefined} className={wear('space-y-[var(--s5)]', s.room)}>
+        <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Testing</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Jump Test and Skill Ratings</h1>
           <div className="mt-[var(--s3)]"><BackHome /></div>
@@ -569,7 +617,7 @@ export default function CoachAssessmentsPage() {
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.who}`)}>
           <h2 className="t-eyebrow">Athlete</h2>
           <div className="field">
             <label htmlFor="assessAthlete" className="t-label">Which athlete</label>
@@ -602,18 +650,13 @@ export default function CoachAssessmentsPage() {
               This athlete&apos;s tests could not be loaded.
             </p>
           )}
-          {message && (
-            <p
-              role={message.tone === 'error' ? 'alert' : 'status'}
-              className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}
-            >
-              {message.text}
-            </p>
-          )}
+          {!table && said}
         </section>
+        {/* On the table it lies by itself, so it stays in sight from the button that was pressed. */}
+        {table && said}
 
         {athleteId && queueState !== 'idle' && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]">
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]', `mat-leather ${s.asks}`)}>
             <h2 className="t-eyebrow">Open test and rating requests{athleteName ? ` for ${athleteName}` : ''}</h2>
             {queueState === 'loading' && <p className="t-body">Loading…</p>}
             {queueState === 'unavailable' && (
@@ -643,15 +686,15 @@ export default function CoachAssessmentsPage() {
           </section>
         )}
 
-        {athleteId && data && dataState === 'loaded' && (
+        {athleteId && sheets && data && (
           <>
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+            <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.jump}`)}>
               <h2 className="t-eyebrow">Jump test{athleteName ? ` for ${athleteName}` : ''}</h2>
               <form onSubmit={submitJump} className="space-y-[var(--s4)]">
-                <fieldset className="space-y-[var(--s2)]">
+                <fieldset className={wear('space-y-[var(--s2)]', s.tests)}>
                   <legend className="t-label">Test</legend>
                   {data.jump_protocols.map((p) => (
-                    <label key={p.protocol_id} className="flex items-start gap-[var(--s2)]">
+                    <label key={p.protocol_id} className={wear('flex items-start gap-[var(--s2)]', s.pick)}>
                       <input
                         type="radio"
                         name="jumpProtocol"
@@ -708,7 +751,7 @@ export default function CoachAssessmentsPage() {
               </form>
             </section>
 
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+            <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.card}`)}>
               <h2 className="t-eyebrow">Skill ratings{athleteName ? ` for ${athleteName}` : ''}</h2>
               {/* SKREG-1: a newer rating lower than an earlier one, shown for the
                   coach to judge. Information only: no alert role, no colour state,
@@ -716,7 +759,7 @@ export default function CoachAssessmentsPage() {
               {(data.history.some((h) => h.kind === 'skill_rating')
                 || data.history_truncated
                 || (data.skill_ratings_went_back?.length ?? 0) > 0) && (
-                <div data-testid="skill-ratings-went-back" className="space-y-[var(--s2)]">
+                <div data-testid="skill-ratings-went-back" className={wear('space-y-[var(--s2)]', s.lower)}>
                   <h3 className="t-label">Lower than an earlier rating</h3>
                   {Array.isArray(data.skill_ratings_went_back) ? (
                     data.skill_ratings_went_back.length === 0 ? (
@@ -803,35 +846,57 @@ export default function CoachAssessmentsPage() {
                   )}
                 </div>
               )}
-              <ol className="space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+              <ol className={wear('space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]', s.scale)}>
                 {data.rating_levels.map((l) => (
                   <li key={l.level}><span className="font-semibold">{l.level} {l.label}:</span> {l.description}</li>
                 ))}
               </ol>
               <form onSubmit={submitRatings} className="space-y-[var(--s4)]">
-                <div className="grid gap-[var(--s3)] sm:grid-cols-2">
-                  {data.skill_families.map((family) => (
-                    <div key={family.skill_family_id} className="field">
-                      <label htmlFor={`rate-${family.skill_family_id}`} className="t-label">{family.name}</label>
-                      <select
-                        id={`rate-${family.skill_family_id}`}
-                        value={ratings[family.skill_family_id] ?? ''}
-                        onChange={(event) => {
-                          const next = { ...ratings };
-                          if (event.target.value) next[family.skill_family_id] = Number(event.target.value);
-                          else delete next[family.skill_family_id];
-                          setRatings(next);
-                        }}
-                        className="select"
-                      >
-                        <option value="">Not rated</option>
-                        {data.rating_levels.map((l) => (
-                          <option key={l.level} value={l.level}>{l.level} {l.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
+                {table ? (
+                  <div className={s.rows}>
+                    {data.skill_families.map((family) => {
+                      const id = `rate-${family.skill_family_id}`;
+                      const box = (level: string, words: ReactNode) => (
+                        <label key={level} className={level ? s.score : s.unrated}>
+                          <input
+                            type="radio"
+                            name={id}
+                            value={level}
+                            checked={String(ratings[family.skill_family_id] ?? '') === level}
+                            onChange={() => rate(family.skill_family_id, level)}
+                          />
+                          <span>{words}</span>
+                        </label>
+                      );
+                      return (
+                        <div key={family.skill_family_id} role="radiogroup" aria-labelledby={id} className={s.family}>
+                          <p id={id} className={s.name}>{family.name}</p>
+                          {box('', 'Not rated')}
+                          {data.rating_levels.map((l) => box(String(l.level), <><b>{l.level}</b> {l.label}</>))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid gap-[var(--s3)] sm:grid-cols-2">
+                    {data.skill_families.map((family) => (
+                      <div key={family.skill_family_id} className="field">
+                        <label htmlFor={`rate-${family.skill_family_id}`} className="t-label">{family.name}</label>
+                        <select
+                          id={`rate-${family.skill_family_id}`}
+                          value={ratings[family.skill_family_id] ?? ''}
+                          onChange={(event) => rate(family.skill_family_id, event.target.value)}
+                          className="select"
+                        >
+                          <option value="">Not rated</option>
+                          {data.rating_levels.map((l) => (
+                            <option key={l.level} value={l.level}>{l.level} {l.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid gap-[var(--s4)] sm:grid-cols-2">
                   <div className="field">
                     <label htmlFor="ratingDate" className="t-label">Rating date (blank = today)</label>
@@ -858,7 +923,7 @@ export default function CoachAssessmentsPage() {
               </form>
             </section>
 
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+            <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.past}`)}>
               <h2 className="t-eyebrow">History{athleteName ? ` for ${athleteName}` : ''}</h2>
               {data.history_truncated && (
                 <p className="t-body text-[color:var(--bone-300)]">
@@ -922,8 +987,8 @@ export default function CoachAssessmentsPage() {
           </>
         )}
 
-        {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
-        {athleteId && data && dataState === 'loaded' && (
+        {athleteId && beside(s.timed, <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />)}
+        {athleteId && sheets && data && beside(s.other, (
           <ImportedTestsPanel
             key={`imported-${athleteId}`}
             athleteId={athleteId}
@@ -934,8 +999,8 @@ export default function CoachAssessmentsPage() {
             unavailable={!!data.imported_unavailable}
             onSaved={async () => { bumpRetest(); await Promise.all([loadAthlete(athleteId, true), loadQueue(athleteId, true)]); }}
           />
-        )}
-        {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
+        ))}
+        {athleteId && beside(s.mobility, <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />)}
         {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} revision={retestRevision} />}
       </div>
     </RoleStandaloneView>
