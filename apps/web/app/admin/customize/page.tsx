@@ -14,6 +14,8 @@ import { GYM_PHOTO_SLOTS, gymPhotoSlotText, gymPhotoSrc } from '@/src/shared/gym
 import { apiBase } from '@/lib/apiBase';
 import { usePilotSession } from '@/components/usePilotSession';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from './GymSetupRoom.module.css';
 
 /**
  * THE CUSTOMIZATION CENTER -- everything the gym can change about how it looks
@@ -86,6 +88,8 @@ const BOARDS: ReadonlyArray<{ placement: AnnouncementPlacement; where: string; w
 ];
 
 export default function AdminCustomizePage() {
+  // The new look (GymSetupRoom.module.css) is the same page in other clothes.
+  const newLook = useRoomLook('gymSetup') === 'new';
   const gym = useOrganizationProfile();
   const pilotSession = usePilotSession();
   const isPlatformOwner = pilotSession.role === 'platform_owner';
@@ -217,11 +221,19 @@ export default function AdminCustomizePage() {
     );
   }
 
+  /** A part of the page: a leaf of the shop manual in the new look. */
+  const part = (old: string, half = false) => (newLook ? `mat-paper ${s.part}${half ? ` ${s.half}` : ''}` : `${old} max-w-[1000px]`);
+  /** The old drawing's letter sizes; the new look's are in its own sheet. */
+  const size = (fontSize: string) => (newLook ? undefined : { fontSize });
+  const tag = newLook ? s.tag : 'btn btn--ghost';
+
   return (
-    <main className="room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]">
-      <header className="mat-leather max-w-[1000px] p-[var(--s5)]">
-        <p className="t-eyebrow">Customize the gym</p>
-        <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+    <main className={newLook ? `room room--office min-h-screen py-[var(--s6)] ${s.room}` : 'room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]'}>
+      {/* What a tag jumps to, and what the keyboard reaches, stops clear of the app's bars. */}
+      {newLook ? <style>{'html { scroll-padding-block: 280px 110px; }'}</style> : null}
+      <header className={newLook ? s.top : 'mat-leather max-w-[1000px] p-[var(--s5)]'}>
+        {newLook ? null : <p className="t-eyebrow">Customize the gym</p>}
+        <h1 className={newLook ? undefined : 't-command mt-[var(--s2)]'} style={size('var(--t-xl)')}>
           Customize the Gym
         </h1>
         <p className="t-body mt-[var(--s3)] max-w-[68ch]">
@@ -233,22 +245,22 @@ export default function AdminCustomizePage() {
             jumps to, then Quotes (that page's title). Quotes opens for the same
             people this desk does: its gate is ['admin'] (organization admin and
             admin), as the photo route that opens this desk is. */}
-        <nav aria-label="On this page" className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
-          <a href="#customize-profile" className="btn btn--ghost">The gym&apos;s profile</a>
-          <a href="#customize-photos" className="btn btn--ghost">Photographs on the wall</a>
-          <a href="#customize-boards" className="btn btn--ghost">The boards</a>
-          <a href="#customize-tablet" className="btn btn--ghost">Gym tablet sign-out</a>
-          <a href="#customize-stopped-coming" className="btn btn--ghost">Stopped coming</a>
-          <a href="#customize-email-alerts" className="btn btn--ghost">Email alerts</a>
-          <a href="#customize-record" className="btn btn--ghost">The record</a>
-          <Link href="/admin/quotes" className="btn btn--ghost">Quotes</Link>
+        <nav aria-label="On this page" className={newLook ? s.tags : 'mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]'} data-own={newLook || undefined}>
+          <a href="#customize-profile" className={tag}>The gym&apos;s profile</a>
+          <a href="#customize-photos" className={tag}>Photographs on the wall</a>
+          <a href="#customize-boards" className={tag}>The boards</a>
+          <a href="#customize-tablet" className={tag}>Gym tablet sign-out</a>
+          <a href="#customize-stopped-coming" className={tag}>Stopped coming</a>
+          <a href="#customize-email-alerts" className={tag}>Email alerts</a>
+          <a href="#customize-record" className={tag}>The record</a>
+          <Link href="/admin/quotes" className={tag}>Quotes</Link>
         </nav>
       </header>
 
       {/* --------------------------------------------- 0. THE GYM PROFILE -- */}
       {/* Lane L31 P3: the stored profile every page reads, edited here. */}
-      <section className="mt-[var(--s6)] max-w-[1000px]" aria-labelledby="customize-profile">
-        <h2 id="customize-profile" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s6)]')} aria-labelledby="customize-profile">
+        <h2 id="customize-profile" className="t-command" style={size('var(--t-lg)')}>
           The gym&apos;s profile
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
@@ -262,8 +274,8 @@ export default function AdminCustomizePage() {
       </section>
 
       {/* ------------------------------------------------ 1. PHOTOGRAPHS -- */}
-      <section className="mt-[var(--s6)] max-w-[1000px]" aria-labelledby="customize-photos">
-        <h2 id="customize-photos" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s6)]')} aria-labelledby="customize-photos">
+        <h2 id="customize-photos" className="t-command" style={size('var(--t-lg)')}>
           Photographs on the wall
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
@@ -273,7 +285,7 @@ export default function AdminCustomizePage() {
           not of people — you are the release decision, so look at the photograph before you hang it.
         </p>
 
-        <div className="mt-[var(--s4)] grid gap-[var(--s5)]">
+        <div className={newLook ? s.photos : 'mt-[var(--s4)] grid gap-[var(--s5)]'}>
           {GYM_PHOTO_SLOTS.map((slot) => {
             const hasUpload = uploaded.has(slot.key);
             const slotBusy = busy[slot.key] ?? 'idle';
@@ -283,10 +295,10 @@ export default function AdminCustomizePage() {
               ? `/api/pilot/gym-photos/${slot.key}${version > 0 ? `?v=${version}` : ''}`
               : gymPhotoSrc(slot.file);
             return (
-              <article key={slot.key} className="mat-leather p-[var(--s5)]">
+              <article key={slot.key} className={newLook ? `mat-leather ${s.photo}` : 'mat-leather p-[var(--s5)]'}>
                 <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                   <div>
-                    <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{slot.title}</h3>
+                    <h3 className="t-command" style={size('var(--t-md)')}>{slot.title}</h3>
                     <p className="t-muted mt-[var(--s1)]">{gymPhotoSlotText(slot, gym).caption}</p>
                   </div>
                   {hasUpload ? (
@@ -297,7 +309,7 @@ export default function AdminCustomizePage() {
                 </div>
 
                 {previewSrc && (
-                  <div className="mt-[var(--s4)] max-w-[610px] border border-[color:var(--hide-600)]">
+                  <div className={newLook ? s.print : 'mt-[var(--s4)] max-w-[610px] border border-[color:var(--hide-600)]'}>
                     {/* Same bare-<img> reasoning as PhotoSlot: the uploaded route
                         is session-scoped and must not pass through the optimizer's
                         shared cache. */}
@@ -357,8 +369,8 @@ export default function AdminCustomizePage() {
       </section>
 
       {/* ------------------------------------------------- 2. THE BOARDS -- */}
-      <section className="mt-[var(--s7)] max-w-[1000px]" aria-labelledby="customize-boards">
-        <h2 id="customize-boards" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s7)]')} aria-labelledby="customize-boards">
+        <h2 id="customize-boards" className="t-command" style={size('var(--t-lg)')}>
           The boards
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
@@ -368,7 +380,7 @@ export default function AdminCustomizePage() {
           board says why.
         </p>
 
-        <div className="mt-[var(--s4)] flex flex-col gap-[var(--s6)]">
+        <div className={newLook ? s.boards : 'mt-[var(--s4)] flex flex-col gap-[var(--s6)]'}>
           {BOARDS.map((board) => (
             <section key={board.placement} aria-label={board.where}>
               <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{board.where}</p>
@@ -384,8 +396,8 @@ export default function AdminCustomizePage() {
       {/* ------------------------------------------- 3. THE GYM TABLET -- */}
       {/* Lane U1, AS2-b: Jason's ruling OW25-53 A puts the tablet idle time
           in gym settings, set by the gym admin. */}
-      <section className="mt-[var(--s7)] max-w-[1000px]" aria-labelledby="customize-tablet">
-        <h2 id="customize-tablet" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s7)]', true)} aria-labelledby="customize-tablet">
+        <h2 id="customize-tablet" className="t-command" style={size('var(--t-lg)')}>
           Gym tablet sign-out
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
@@ -403,8 +415,8 @@ export default function AdminCustomizePage() {
       {/* ------------------------------------------- 4. STOPPED COMING -- */}
       {/* Lane W4-6, SC-0b: Jason's ruling OW27-30 A makes the number of days a
           gym setting the gym admin can change, first value 2 weeks. */}
-      <section className="mt-[var(--s7)] max-w-[1000px]" aria-labelledby="customize-stopped-coming">
-        <h2 id="customize-stopped-coming" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s7)]', true)} aria-labelledby="customize-stopped-coming">
+        <h2 id="customize-stopped-coming" className="t-command" style={size('var(--t-lg)')}>
           Stopped coming
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
@@ -422,8 +434,8 @@ export default function AdminCustomizePage() {
       {/* Lane W4-1, EM-6: Jason's ruling OW27-10 A has the gym's organization
           admin pick, per user type, which events may send the email; OW27-39 A,
           every event starts ticked and each person's own switch starts off. */}
-      <section className="mt-[var(--s7)] max-w-[1000px]" aria-labelledby="customize-email-alerts">
-        <h2 id="customize-email-alerts" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s7)]')} aria-labelledby="customize-email-alerts">
+        <h2 id="customize-email-alerts" className="t-command" style={size('var(--t-lg)')}>
           Email alerts
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
@@ -440,8 +452,8 @@ export default function AdminCustomizePage() {
       </section>
 
       {/* ------------------------------------------------- 6. THE RECORD -- */}
-      <section className="mt-[var(--s7)] max-w-[1000px]" aria-labelledby="customize-record">
-        <h2 id="customize-record" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+      <section className={part('mt-[var(--s7)]')} aria-labelledby="customize-record">
+        <h2 id="customize-record" className="t-command" style={size('var(--t-lg)')}>
           The record
         </h2>
         <p className="t-muted mt-[var(--s2)] max-w-[68ch]">
