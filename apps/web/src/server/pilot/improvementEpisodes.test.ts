@@ -53,7 +53,7 @@ describe('the phases', () => {
     expect([up.startingLevel, up.change]).toEqual([3, 2]);
     const behaviour: EpisodeInput = {
       target: { kind: 'behaviour', better: 'decrease', chosenDay: D(9), askDays: [D(9)], trigger: null },
-      readings: days.map((day, i) => ({ day: D(day), value: [0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25][i], observers: ['c1'] })),
+      readings: days.map((day, i) => ({ day: D(day), value: [0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25][i], observers: ['c1'], time: '17:30:00' })),
       executions: [work()],
     };
     const down = buildEpisodes(behaviour, STRICT).episodes[0];
@@ -100,7 +100,7 @@ describe('the order executions come in changes nothing', () => {
 describe('the order of readings within one day', () => {
   const behaviour = (values: readonly number[], days: readonly number[]): EpisodeInput => ({
     target: { kind: 'behaviour', better: 'increase', chosenDay: D(9), askDays: [D(9)], trigger: null },
-    readings: days.map((day, i) => ({ day: D(day), value: values[i], observers: ['c1'] })),
+    readings: days.map((day, i) => ({ day: D(day), value: values[i], observers: ['c1'], time: '17:30:00' })),
     executions: [work()],
   });
   const read = (built: ReturnType<typeof buildEpisodes>) => built.episodes.map((e) => [e.usable, e.reasons, e.change]);

@@ -24,7 +24,12 @@
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
 //     cannot be read. The number removed counts the episodes whose two phases were complete, where rule 4 was read.
-//   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers).
+//   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers), and the same
+//     time of day (TIMING-4, OD-2026-12-27-005, the reading of the approved bar's requireSameObserversAndTiming; App
+//     Overwatch, #3005 comment 8189560774). The rule is copied from lessons.ts seriesTimingBlockers: every reading in
+//     the two phases before 12:00:00 by the gym's clock, or none is; and each phase's median time within the other's
+//     earliest to latest, both included. A reading with no time gives TIMING_UNDEFINED. Until slice 6 carries the
+//     time, every behaviour episode is unusable.
 
 import type { AdherenceState } from './interventionExecutions';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
@@ -55,6 +60,8 @@ export const EPISODE_REASONS = [
   'CONFOUNDED', // rule 4: the coach's review
   'OBSERVER_UNRECORDED', // rule 5
   'OBSERVERS_DIFFER', // rule 5
+  'TIMING_UNDEFINED', // rule 5: a reading in a phase has no time of day
+  'TIMING_DIFFERS', // rule 5: TIMING-4's rule (a) or (b2) fails
   'READING_SHARED', // rule 3
 ] as const;
 export type EpisodeReason = (typeof EPISODE_REASONS)[number];
@@ -84,6 +91,8 @@ export interface EpisodeReading {
   readonly value: number;
   /** The coaches who recorded it; null for a check-in. */
   readonly observers: readonly string[] | null;
+  /** Gym-local clock time, "HH:MM:SS"; null or absent when not known. Read for coach-observed readings only. */
+  readonly time?: string | null;
 }
 
 export interface EpisodeExecution {
@@ -152,6 +161,7 @@ export interface EpisodesResult {
 const BEFORE_POINTS = APPROVED_ATHLETE_LESSON_V1.baselinePoints;
 const AFTER_POINTS = APPROVED_ATHLETE_LESSON_V1.afterPoints;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 const MS_PER_DAY = 86_400_000;
 
 /** A real calendar day: 2026-02-30 is not one. */
@@ -172,6 +182,21 @@ function mean(values: readonly number[]): number {
   let total = 0;
   for (const value of values) total += value;
   return total / values.length;
+}
+
+/** A gym clock time ("HH:MM:SS") as seconds since midnight (lessons.ts clockSeconds). */
+const clockSeconds = (clock: string): number => clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+const GYM_NOON = clockSeconds('12:00:00');
+
+/** TIMING-4 rule (b2), as lessons.ts mediansWithinEachOther: each side's median within the other side's range, inclusive. */
+function mediansWithinEachOther(before: readonly number[], after: readonly number[]): boolean {
+  const medianWithin = (of: readonly number[], other: readonly number[]): boolean => {
+    const inOrder = [...of].sort((left, right) => left - right);
+    // For an even count, the mean of the two middle values, not rounded (never reached at five a phase).
+    const median = (inOrder[Math.floor((inOrder.length - 1) / 2)] + inOrder[Math.floor(inOrder.length / 2)]) / 2;
+    return median >= Math.min(...other) && median <= Math.max(...other);
+  };
+  return medianWithin(after, before) && medianWithin(before, after);
 }
 
 function isOption(option: unknown): option is RecordedOption {
@@ -208,6 +233,7 @@ function targetReasons(input: EpisodeInput): TargetReason[] {
     reasons.push('UNREADABLE_TARGET');
   }
   const readable = (r: EpisodeReading): boolean => isDay(r.day)
+    && (r.time === undefined || r.time === null || (typeof r.time === 'string' && CLOCK.test(r.time)))
     && (r.observers === null || (Array.isArray(r.observers) && r.observers.every((o) => typeof o === 'string')))
     && (target.kind === 'energy'
       ? Number.isInteger(r.value) && r.value >= WELLNESS_SCALE_MIN && r.value <= WELLNESS_SCALE_MAX
@@ -367,6 +393,14 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
     const coachesAfter = coaches(after);
     if (coachesBefore.size !== coachesAfter.size || [...coachesBefore].some((coach) => !coachesAfter.has(coach))) {
       reasons.push('OBSERVERS_DIFFER');
+    }
+    // TIMING-4, as lessons.ts seriesTimingBlockers, on the same two phases.
+    if (!phase.every((r) => typeof r.time === 'string')) reasons.push('TIMING_UNDEFINED');
+    else {
+      const clocks = (side: readonly number[]) => side.map((i) => clockSeconds(readings[i].time as string));
+      const [clocksBefore, clocksAfter] = [clocks(before), clocks(after)];
+      const sameHalfOfDay = new Set([...clocksBefore, ...clocksAfter].map((clock) => clock < GYM_NOON)).size === 1;
+      if (!(sameHalfOfDay && mediansWithinEachOther(clocksBefore, clocksAfter))) reasons.push('TIMING_DIFFERS');
     }
   }
   if (reasons.length > 0) return finish({ ...phases, spanStart, spanEnd });

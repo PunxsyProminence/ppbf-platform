@@ -42,9 +42,16 @@ const D = (n: number): string => new Date(Date.UTC(2026, 3, 1 + n)).toISOString(
 const energy = (days: readonly number[], values: readonly number[] = []): EpisodeReading[] => (
   days.map((day, i) => ({ day: D(day), value: values[i] ?? 3, observers: null }))
 );
-const behaviour = (days: readonly number[], coaches: (day: number) => string[] | null): EpisodeReading[] => (
-  days.map((day, i) => ({ day: D(day), value: (i % 4) / 4, observers: coaches(day) }))
-);
+/** Coach-observed readings, at 17:30:00 unless `times` says otherwise (undefined leaves the field out). */
+const behaviour = (
+  days: readonly number[],
+  coaches: (day: number) => string[] | null,
+  times: (day: number, i: number) => string | null | undefined = () => '17:30:00',
+): EpisodeReading[] => days.map((day, i) => {
+  const time = times(day, i);
+  return { day: D(day), value: (i % 4) / 4, observers: coaches(day), ...(time === undefined ? {} : { time }) };
+});
+
 const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
 const A: RecordedOption = { kind: 'drill', lineage: 'drill-a', version: 1, demandLevel: 'B' };
@@ -87,6 +94,11 @@ interface GoldenCase {
 const FIVE_FIVE = { before: range(11, 15), after: range(23, 27) };
 
 const base = (over: Partial<EpisodeInput> = {}): EpisodeInput => ({ target: target(), readings: BASE_READINGS, executions: [work()], ...over });
+const PHASES = [...range(11, 15), ...range(23, 27)];
+/** A behaviour case on the usual phases with the five times before and the five after. */
+const timed = (before: readonly string[], after: readonly string[]): EpisodeInput => base({
+  target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? before[i] : after[i - 5])),
+});
 
 const CASES: GoldenCase[] = [
   {
@@ -289,6 +301,41 @@ const CASES: GoldenCase[] = [
     rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2 } },
   },
   {
+    id: 'behaviour-time-missing', why: 'rule 5, TIMING-4: one reading in a phase has no time',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (day) => (day === 24 ? null : '17:30:00')) }),
+    rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
+  },
+  {
+    id: 'behaviour-time-absent', why: 'readings with no time field, as slice 6 gives them today: every behaviour episode is unusable',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], () => undefined) }),
+    rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
+  },
+  {
+    id: 'behaviour-time-one-morning', why: 'rule (a): one reading before noon and the rest after; the medians alone would pass',
+    input: timed(['11:00:00', '13:00:00', '13:00:00', '13:00:00', '13:00:00'], Array(5).fill('13:00:00')), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'behaviour-time-noon-is-afternoon', why: 'rule (a): 12:00:00 is at or after noon, with 13:00:00',
+    input: timed(['12:00:00', '13:00:00', '13:00:00', '13:00:00', '13:00:00'], Array(5).fill('13:00:00')), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'behaviour-time-medians-apart', why: 'rule (b2): all afternoon, but 13:00 before and 17:00 after',
+    input: timed(Array(5).fill('13:00:00'), Array(5).fill('17:00:00')), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'behaviour-time-median-on-edge', why: 'rule (b2) is inclusive: the after median 15:00 is inside 13:00 to 17:00, and the before median 15:00 is on the after range',
+    input: timed(['13:00:00', '14:00:00', '15:00:00', '16:00:00', '17:00:00'], Array(5).fill('15:00:00')), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'behaviour-time-median-one-way', why: 'rule (b2) both ways: the after median is inside the before range, but the before median 13:00 is outside 17:00 to 17:00',
+    input: timed(['13:00:00', '13:00:00', '13:00:00', '13:00:00', '17:00:00'], Array(5).fill('17:00:00')), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'behaviour-time-outside-phases', why: 'a morning reading on a session day is in neither phase, so TIMING-4 does not see it',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(11, 15), 20, ...range(23, 27)], () => ['c1'], (day) => (day === 20 ? '09:00:00' : '17:30:00')) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
     id: 'decrease', why: 'a behaviour better when it shows less: the change is turned round',
     input: base({ target: target({ kind: 'behaviour', better: 'decrease' }), readings: behaviour([...range(11, 15), ...range(23, 27)], () => ['c1']) }),
     rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: -0.05 } },
@@ -410,6 +457,11 @@ const CASES: GoldenCase[] = [
   },
   { id: 'energy-out-of-scale', why: 'energy is 1 to 5', input: base({ readings: energy([11, 12], [3, 6]) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
   { id: 'energy-not-whole', why: 'energy is a whole number', input: base({ readings: energy([11, 12], [3, 2.5]) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  {
+    id: 'behaviour-time-unreadable', why: 'a time that is not a gym clock time',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 12], () => ['c1'], (day) => (day === 12 ? '24:00:00' : '17:30:00')) }),
+    rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
   {
     id: 'behaviour-share-over-one', why: 'a share is 0 to 1',
     input: base({ target: target({ kind: 'behaviour' }), readings: [{ day: D(11), value: 1.2, observers: ['c1'] }] }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
