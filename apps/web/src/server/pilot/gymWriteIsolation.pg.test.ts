@@ -597,11 +597,19 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
 }
 
 /** An answer without the time of day and the new ids in it, which differ each time by themselves. */
+/**
+ * What a request makes new each time it is sent is not an answer that wavers: an
+ * id minted from the clock or at random, a one-time code, the number of the row
+ * it wrote. Only for asking twice. Two gyms' answers are compared with all of it.
+ */
+const withoutNew = (text: string) => steadyText(text)
+  .replace(/\b[a-z]+_\d{13}_[0-9a-f]{8}\b/g, '*').replace(/\b(?:bk_|ppbf-mobility-c-)[0-9a-f]{16}\b/g, '*')
+  .replace(/"(activation_code|join_code|code|auditEventId|row_version|researchRequirementId|research_requirement_id)":"?[\w-]+"?/g, '"$1":*');
 const steadyText = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
 
 /** How a second answer to the same request differs from the first, or '' when it does not: the same words, and the same tables changed. */
 function variesFrom(first: Pick<Found, 'answer' | 'changed'>, second: Pick<Found, 'answer' | 'changed'>): string {
-  const [one, two] = [steadyText(first.answer), steadyText(second.answer)];
+  const [one, two] = [withoutNew(first.answer), withoutNew(second.answer)];
   if (one !== two) {
     const at = [...one].findIndex((letter, index) => letter !== two[index]);
     return `answered ${one.slice(Math.max(0, at - 40), at + 40)} and then ${two.slice(Math.max(0, at - 40), at + 40)}`;
