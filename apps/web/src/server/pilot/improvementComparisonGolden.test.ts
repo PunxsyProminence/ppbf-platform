@@ -153,6 +153,22 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'DIFFERENT_CONDITIONS' },
   },
   {
+    id: 'on-the-edge', why: 'five sessions with a band edge at five is in the band above, with ten',
+    episodes: episodes([{ option: A, ...STRONG, sessions: 5 }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
+    want: { named: KA, abstain: null },
+  },
+  {
+    id: 'days-band', why: 'one day and nine days from first to last session, with an edge at five days: never compared',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT, days: 9 }]), standings: allClear(KA, KB),
+    values: { ...VALUES, bandEdges: { ...VALUES.bandEdges, days: [5] } }, arms: ARMS,
+    want: { named: null, abstain: 'DIFFERENT_CONDITIONS' },
+  },
+  {
+    id: 'level-band', why: 'starting levels 2.4 and 2.6, with an edge at 2.5: never compared',
+    episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, bandEdges: { ...VALUES.bandEdges, startingLevel: [2.5] } }, arms: ARMS,
+    want: { named: null, abstain: 'DIFFERENT_CONDITIONS' },
+  },
+  {
     id: 'range-crosses-zero', why: 'A is a little higher than B, but the range of the difference reaches below zero',
     episodes: episodes([{ option: A, ...MODEST }, { option: B, ...FLAT }]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },

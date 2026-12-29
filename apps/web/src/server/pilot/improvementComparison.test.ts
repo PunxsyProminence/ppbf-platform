@@ -102,6 +102,23 @@ describe('the order arms change the difference test only', () => {
     expect(c.bands[0].options.map((o) => [o.answer, o.low, o.high])).toEqual(plain.bands[0].options.map((o) => [o.answer, o.low, o.high]));
   });
 
+  it('(d) with more than one episode: sum(1/n²) over m², and the per-session values averaged', () => {
+    const c = compareOptions(episodes([{ option: A, before: LOW, after: HIGH, sessions: 2 }, { option: A, before: LOW, after: HIGH, sessions: 4 }, { option: B, before: LOW, after: LOW }]),
+      STANDINGS, VALUES, { ...ARMS, order: 'per_session' });
+    expect(option0(c, KA).order).toEqual({
+      value: expect.closeTo((1 + 0.5) / 2, 12), variance: expect.closeTo(c.spread!.variance * 0.4 * (1 / 4 + 1 / 16) / 4, 12), df: c.spread!.df,
+    });
+  });
+
+  it('(d) with the wider range uses the scatter of the per-session values, not of the changes', () => {
+    // A: changes 2.6 and 0 over two sessions each, so per-session 1.3 and 0: scatter 0.845 on one degree; B adds one.
+    const c = compareOptions(episodes([
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 2 },
+      { option: B, before: LOW, after: LOW, sessions: 2 }, { option: B, before: LOW, after: LOW, sessions: 2 },
+    ]), STANDINGS, VALUES, { order: 'per_session', pull: null, range: 'wider' });
+    expect(option0(c, KA).order).toEqual({ value: expect.closeTo(0.65, 12), variance: expect.closeTo(0.845 / 2 / 2, 12), df: 2 });
+  });
+
   it('(e) pulled: m x average / (m + K0), error scaled by m / (m + K0)', () => {
     const many = [{ option: A, before: LOW, after: HIGH }, ...Array.from({ length: 4 }, () => ({ option: B, before: LOW, after: [3, 4, 3, 4, 3] }))];
     const c = compareOptions(episodes(many), STANDINGS, VALUES, { ...ARMS, order: 'pulled', pull: 2 });
