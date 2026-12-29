@@ -20,11 +20,13 @@
 //     session, and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
 //     out, that day included. Rule 2 (lighter): only the last N readings up to that day and before the first
 //     session, the accept day not counted; a rule gap's first option leaves out only the days that raised it. Any
-//     other work on the target that began earlier, delivered or not, makes this a second option.
+//     other work on the target that began earlier, delivered or not, makes this a second option. Work began on its
+//     first session or start day; work with neither began on its recorded or accept day; work with no day at all
+//     cannot be shown to be later, so it counts as earlier.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
-//     cannot be read. The number removed counts the episodes whose two phases were complete, where rule 4 was read.
+//     cannot be read. It falls in the span only by its start day, and with none it is not other work. The number removed counts the episodes whose two phases were complete, where rule 4 was read.
 //   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers), and the same
 //     time of day (TIMING-4, OD-2026-12-27-005, the reading of the approved bar's requireSameObserversAndTiming; App
 //     Overwatch, #3005 comment 8189560774). The rule is copied from lessons.ts seriesTimingBlockers: every reading in
@@ -299,9 +301,12 @@ function leftOut(
     });
     return out;
   }
-  // Lighter: is any other work on the target earlier than this option? Placed as rule 4 places it.
-  const later = input.executions.some((other) => other.id !== execution.id
-    && placedDays(other).some((day) => day < firstSessionDay));
+  // Lighter: is any other work on the target earlier than this option? Placed as rule 4 places it, else by its record.
+  const later = input.executions.some((other) => {
+    if (other.id === execution.id) return false;
+    const began = placedDays(other)[0] ?? other.recordedDay ?? other.acceptance?.day ?? null;
+    return began === null || began < firstSessionDay;
+  });
   if (target.trigger && !later) return out;
   const anchor = later
     ? (chosenThroughOptions ? lastAsk : execution.recordedDay)
@@ -375,8 +380,9 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   const spanStart = readings[before[0]].day;
   const spanEnd = readings[after[after.length - 1]].day;
   for (const other of input.executions) {
-    if (other.id === execution.id || other.adherence === 'not_delivered') continue;
+    if (other.id === execution.id) continue;
     const days = placedDays(other);
+    if (other.adherence === 'not_delivered' && days.length === 0) continue;
     if (days.length === 0) reasons.push('OTHER_WORK_NOT_PLACED');
     else if (days[0] <= spanEnd && days[days.length - 1] >= spanStart) reasons.push('OTHER_WORK_IN_SPAN');
   }
