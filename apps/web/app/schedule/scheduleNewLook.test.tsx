@@ -6,6 +6,8 @@
 // same words, the same presses. So the page is drawn both ways from one server, and whatever the old one says or
 // offers the new one must too. What the new one says of its own (the date over a class, the tags) is listed here.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -227,6 +229,7 @@ describe('the calendar', () => {
     server.schedule = 'waiting';
     await press('Mark Parent Reviewed');
     expect(tags('Noon pads')).toEqual([]);
+    expect(readFileSync(path.join(__dirname, 'ScheduleRoom.module.css'), 'utf8')).toMatch(/^\.out \{ visibility: hidden; \}$/m);
 
     // An answer that never came back, and then a read that fails: the page keeps its lists and says they may be old.
     await open('new', { schedule: FULL, press: 'lost' });
