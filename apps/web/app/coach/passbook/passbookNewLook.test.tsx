@@ -215,6 +215,21 @@ describe('the tabs', () => {
     expect(at()).toEqual(['Sessions']);
   });
 
+  it.each([
+    [[['high', 'identified'], ['low', 'in_progress'], ['critical', 'completed']], '2 open · high'],
+    [[['medium', 'assigned'], ['critical', 'assigned'], ['high', 'assigned']], '3 open · critical'],
+    [[['high', 'completed']], ''],
+    [[['critical', 'deferred'], ['low', 'identified']], '1 open · low · 1 deferred'],
+    [[['very bad', 'identified']], '1 open · very bad'],
+    [[['very bad', 'identified'], ['high', 'identified'], ['low', 'some_new_word']], '2 open · high · very bad · 1 some new word'],
+    [[], 'nothing on record'],
+  ])('says on the gaps tab what is open and how bad, for %j', async (gaps, says) => {
+    await open('new', { pages: { ...FULL, progression_gaps: gaps.map(([severity, status], i) => ({ ...FULL.progression_gaps[0], gap_id: `x${i}`, severity, status })) } });
+    await pick('a1');
+    expect(tabs()[4].textContent).toBe(`Progression gaps${says}`);
+    expect(at()).toEqual(['Sessions']);
+  });
+
   it('keeps what was typed when the page is turned, and reads nothing again', async () => {
     await open('new', {});
     await pick('a1');

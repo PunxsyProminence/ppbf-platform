@@ -15,6 +15,7 @@ import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
+import { OPEN_GAP_STATUSES } from '@/src/lib/routeChangeProposals';
 import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
 import OpenBook, { BookPage } from './OpenBook';
@@ -82,6 +83,24 @@ type BookState = 'idle' | 'loading' | 'loaded' | 'refused' | 'missing' | 'unavai
 
 const humanize = (value: string) => value.replace(/_/g, ' ');
 const day = (value: string) => formatGymDay(value) ?? value;
+
+const SEVERITIES = ['critical', 'high', 'medium', 'low'];
+
+/**
+ * The gaps' tab in the new look (Look Overwatch on #3172): how many are open and the highest severity among those, as the
+ * record words them: "2 open · high". A completed gap does not count. A severity this page has no order for is said
+ * beside the highest, and a gap that is neither open nor completed is counted under its own word.
+ */
+function gapsAtAGlance(gaps: Passbook['pages']['progression_gaps']): string {
+  const open = gaps.filter((gap) => OPEN_GAP_STATUSES.includes(gap.status)).map((gap) => gap.severity);
+  const highest = SEVERITIES.find((one) => open.includes(one));
+  const unknown = [...new Set(open.filter((one) => !SEVERITIES.includes(one)))];
+  const others = gaps.map((gap) => gap.status).filter((status) => status !== 'completed' && !OPEN_GAP_STATUSES.includes(status));
+  return [
+    ...(open.length > 0 ? [`${open.length} open`, highest, ...unknown] : []),
+    ...[...new Set(others)].map((status) => `${others.filter((one) => one === status).length} ${humanize(status)}`),
+  ].filter(Boolean).join(' · ');
+}
 
 function Page({ title, empty, newLook, children }: { title: string; empty: boolean; newLook: boolean; children: React.ReactNode }) {
   return (
@@ -269,7 +288,7 @@ export default function CoachPassbookPage() {
                 { id: 'readiness', name: 'Readiness', empty: pages.readiness.length === 0 },
                 { id: 'goals', name: 'Goals', empty: pages.goals.length === 0 },
                 { id: 'corner', name: 'Corner', empty: pages.corner.guardians.length === 0 && pages.corner.observations.length === 0 },
-                { id: 'gaps', name: 'Progression gaps', empty: pages.progression_gaps.length === 0 },
+                { id: 'gaps', name: 'Progression gaps', empty: pages.progression_gaps.length === 0, says: gapsAtAGlance(pages.progression_gaps) },
                 // These read for themselves, and say for themselves what came back.
                 { id: 'behaviour', name: 'Behaviour' },
                 { id: 'head', name: 'Head' },

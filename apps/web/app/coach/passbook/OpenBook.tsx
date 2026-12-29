@@ -21,6 +21,8 @@ export interface BookTab {
   readonly name: string;
   /** The book holds nothing for this page, and its tab says so. Not said of a part that does its own reading. */
   readonly empty?: boolean;
+  /** What the book already knows behind this tab that must not wait for a press, in its own words. */
+  readonly says?: string;
 }
 
 const Open = createContext<{ readonly at: string; readonly prefix: string; readonly tell: (tab: string, notice: boolean) => void } | null>(null);
@@ -73,6 +75,7 @@ export default function OpenBook({ drawn, tabs, left, children }: {
               >
                 {tab.name}
                 {tab.empty ? <small>nothing on record</small> : null}
+                {tab.says ? <small>{tab.says}</small> : null}
                 {notices.includes(tab.id) ? <small>▲ has a notice</small> : null}
                 {tab.id === at ? <em aria-hidden="true">✓ open</em> : null}
               </button>
