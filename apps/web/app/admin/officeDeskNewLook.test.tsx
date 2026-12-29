@@ -159,6 +159,12 @@ describe('the desk', () => {
     expect(screen.getByText('Record Only')).toBeTruthy();
     await open('new', { registry: FULL, marks: 'waiting' });
     expect([...document.querySelectorAll<HTMLElement>('[data-on]')].map((one) => one.textContent)).toEqual(['On']);
+    // The template's own marks, before the record is read or when it cannot be, light nothing.
+    for (const registry of ['waiting', 'fails'] as const) {
+      await open('new', { registry, marks: { 'CAP-001': true } });
+      expect(screen.getAllByRole('button', { name: 'On' }).length).toBeGreaterThan(0);
+      expect(document.querySelectorAll('[data-on]')).toHaveLength(0);
+    }
   });
 });
 

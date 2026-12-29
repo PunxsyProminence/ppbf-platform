@@ -5,6 +5,8 @@
 .top { max-width: 1480px; margin: 0 auto; padding: 28px 24px 0; }
 .word { max-width: 1480px; margin: 0 auto; padding: 14px 24px 0; font-size: 19.2px; line-height: 1.5; }
 .refused { width: min(1432px, 100% - 48px); margin: 18px auto 0; font-size: 19.2px; }
+.refused.refused { display: grid; gap: 10px; }
+.refused > p { margin: 0; }
 
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); grid-template-rows: auto auto 1fr; gap: 28px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 24px; }
 .desk > * { min-width: 0; grid-column: 1; }
@@ -55,19 +57,20 @@
 
 /* The switchboard is a record, not a control panel: the plate that says so is the largest thing on the box after its name. */
 .fusebox { padding: 26px; border: 8px solid #14150f; border-radius: 8px; background: linear-gradient(165deg, #55564a, #33342b 40%, #23241d); box-shadow: 0 14px 22px rgb(0 0 0 / .65), inset 0 2px 0 rgb(255 255 255 / .2); color: #fff4d9; }
-.fusebox.fusebox :is(h2, p) { color: #fff4d9; }
+/* The words on the steel are pale. An empty notice on it is a card of the house look's, with its own dark ink. */
+.fusebox.fusebox > div:first-child :is(h2, p), .fusebox.fusebox .pair > div > p, .circuit.circuit p { color: #fff4d9; }
 .fusebox h2 { font: 400 30px/1.1 var(--head); text-transform: uppercase; }
-.fusebox.fusebox .record { display: inline-block; margin: 12px 0 0; padding: 6px 14px; border: 3px solid #17100b; background: #ffd98c; color: #17120e; font: 400 21px/1.2 var(--head); text-transform: uppercase; }
+.fusebox.fusebox > div:first-child .record { display: inline-block; margin: 12px 0 0; padding: 6px 14px; border: 3px solid #17100b; background: #ffd98c; color: #17120e; font: 400 21px/1.2 var(--head); text-transform: uppercase; }
 .circuit { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 10px 12px; margin-top: 8px; border: 2px solid #14150f; background: #1c1d17; }
 .circuit > div { min-width: 0; overflow-wrap: anywhere; }
 .circuit.circuit p { font: 400 19.2px/1.35 var(--font-body); }
 .circuit.circuit p:first-child { font: 400 21px/1.2 var(--head); letter-spacing: .01em; text-transform: uppercase; }
 .fusebox .pair > div > p { font: 400 19.2px/1.4 var(--font-body); letter-spacing: 0; text-transform: none; }
-.fusebox .pair > div > p:first-child { font: 400 22px/1.2 var(--head); color: #ffd98c; }
+.fusebox.fusebox .pair > div > p:first-child { font: 400 22px/1.2 var(--head); color: #ffd98c; }
 .lever { flex: none; min-width: 104px; min-height: 55px; padding: 6px 14px; border: 3px solid #eadbb8; border-radius: 4px; background: #17100b; color: #fff4d9; font: 400 19.2px/1.1 var(--head); text-transform: uppercase; cursor: pointer; }
 .lever[data-on] { border-color: #17100b; background: #ffd98c; color: #17120e; box-shadow: 0 0 0 3px #eadbb8; }
 .lever:hover:not(:disabled) { border-color: #ffd23f; }
-.lever:disabled { border-style: dashed; cursor: default; }
+.lever:disabled { border-style: dashed; opacity: .7; cursor: default; }
 
 /* The library: a steel drawer of index cards. A card's top line is its number, ruled off in red. */
 .sheet { padding: 24px; }
@@ -90,9 +93,9 @@
 :is(.chip, .square):hover:not(:disabled) { outline: 3px solid #a3211a; }
 :is(.chip, .square):disabled { opacity: .6; cursor: default; }
 
-/* The board is wider than most screens: it slides under its first column, which stays put. */
+/* The board is wider than most screens, and slides in its own box. No column is pinned: it would cover the square the keyboard is on. */
 .board { padding: 20px; overflow-x: auto; }
-.board :is(th, td):first-child:not([colspan]) { position: sticky; left: -20px; z-index: 1; min-width: 250px; max-width: 320px; background: #ece2c6; overflow-wrap: anywhere; }
+.board :is(th, td):first-child:not([colspan]) { min-width: 250px; overflow-wrap: anywhere; }
 
 @media (max-width: 1100px) {
   .desk { grid-template-columns: minmax(0, 1fr); }
@@ -108,6 +111,6 @@
   .fusebox { padding: 18px 12px; }
   .sheet { padding: 18px 14px; }
   .drawer { padding: 18px 8px 26px; }
-  .board :is(th, td):first-child:not([colspan]) { min-width: 170px; max-width: 170px; }
+  .board :is(th, td):first-child:not([colspan]) { min-width: 170px; }
 }
 @media (prefers-reduced-motion: no-preference) { .pile { transition: translate .15s; } }

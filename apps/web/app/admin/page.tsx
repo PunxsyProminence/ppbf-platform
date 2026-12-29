@@ -520,12 +520,12 @@ function formatDateLabel(value: string): string {
 }
 
 function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: PilotSessionState }) {
+  // The new look (issue #3131) is a desk: the same reads, words and presses, laid out by OfficeDesk.module.css.
+  const desk = useRoomLook('officeHome') === 'new';
   // The People console is organization-scoped; every route behind it rejects a
   // platform owner. Showing the entry point to someone who can only receive a
   // 403 from it is worse than not showing it at all -- they get Organization
   // Provisioning instead, which is the surface that actually does their job.
-  // The new look (issue #3131) is a desk: the same reads, words and presses, laid out by OfficeDesk.module.css.
-  const desk = useRoomLook('officeHome') === 'new';
   const canManagePeople = isOrganizationAdminSessionRole(pilotSession.role);
   // The organization provisioning links that used to sit here were for the
   // platform owner, who now gets the per-gym notice (see the role switch below)
@@ -1475,7 +1475,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                           <button
                             type="button"
                             onClick={() => setActiveTab(switchboardEmptiedByArchive ? 'library' : 'builder')}
-                            className="btn btn--ghost"
+                            className={desk ? s.lever : 'btn btn--ghost'}
                           >
                             {switchboardEmptiedByArchive ? 'OPEN THE LIBRARY' : 'OPEN THE BUILDER'}
                           </button>
@@ -1495,7 +1495,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             disabled={registryUnread}
                             onClick={() => setCapabilityStatus(capability.id, isOn ? 'BLOCKED' : 'ACTIVE')}
                             className={switchClass(isOn)}
-                            data-on={desk && isOn ? '' : undefined}
+                            data-on={desk && isOn && !registryUnread ? '' : undefined}
                           >
                             {isOn ? 'On' : 'Off'}
                           </button>
@@ -1545,7 +1545,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             // placeholders, and a mark would be saved under their IDs.
                             disabled={accessUnread || registryUnread}
                             className={switchClass(allowed && !accessUnread)}
-                            data-on={desk && (allowed && !accessUnread) ? '' : undefined}
+                            data-on={desk && allowed && !accessUnread && !registryUnread ? '' : undefined}
                           >
                             {accessUnread ? 'Unknown' : allowed ? 'Marked' : 'Not Marked'}
                           </button>
