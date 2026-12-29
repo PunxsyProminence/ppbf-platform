@@ -166,6 +166,14 @@ src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alo
 Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
 
+## Golden vectors for the lesson's baseline window
+
+`golden/lesson_window.json` holds which sessions the app keeps in a lesson's baseline (`lessonTestedRange.ts`, and the whole
+judging in `lessonJudgement.ts`): the 84 gym days back from the last session before the lesson. Written by
+`apps/web/src/server/pilot/lessonWindowGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/lessonWindowGolden`).
+`tests/test_lesson_window_golden.py` holds `lesson_series.current` to it, and `repeat_sim/season.py` to the same cut on the
+athletes it makes. Cases that turn on a clock are marked `"simulator": false`: the simulator has whole days only.
+
 ## Golden vectors for the pattern tiers (Track A of the replay)
 
 `ppbf_sim/pattern_tiers.py` is the step from stored taps to emerging, pattern, established or none:
