@@ -60,6 +60,10 @@ export const LOOK_FOR_EVERYBODY = {
   backOffice: 'new',
   boardRoom: 'new',
   gymSetup: 'new',
+  noticeBoard: 'new',
+  myProfile: 'old',
+  helpDesk: 'old',
+  myWorkspace: 'old',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
