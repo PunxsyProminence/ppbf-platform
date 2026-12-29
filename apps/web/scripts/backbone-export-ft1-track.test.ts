@@ -451,7 +451,8 @@ describe('the committed FT1 rows', () => {
         const laneN72 = LANE_N72_PAGES.includes(row.template_id ?? '')
           && leftFields === 'coach_notes,intent'
           && left.every(([, label]) => label?.draft === N72_D);
-        const laneCf1 = left.some(([, label]) => CF1.test(String(label?.draft ?? '')))
+        // Drill rows only: lanes CONTENT-FIX changed no template (review R3118-C07).
+        const laneCf1 = Boolean(row.drill_id) && left.some(([, label]) => CF1.test(String(label?.draft ?? '')))
           && left.every(([field, label]) => (field === 'stop_rules' && laneDc5)
             || (CF1_FIELDS.includes(field) && (CF1.test(String(label?.draft ?? '')) || (field === 'cues' && (laneCue || laneDc5)))));
         const labels = left.length === 0 || laneCf1 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) || laneN72 ? '' : row.field_labels;
