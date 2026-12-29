@@ -124,12 +124,18 @@ describe('the baseline window', () => {
     const from = (readings: readonly CodedReading[], start = at(103)) => lessonBaselineWindows(readings, start).map((window) => window.baselineFrom);
     const stray = (...days: number[]) => [...on(16, 97), ...session('last', at(100), at(100, '18:10:00'), ...days.map((day) => at(day)))];
     expect(from(stray(104))).toEqual([at(16, '00:00:00'), at(13, '00:00:00')]);
+    // At the very start is after it too.
+    expect(from(stray(103))).toEqual([at(16, '00:00:00'), at(13, '00:00:00')]);
     // As many readings after it as before: it may be of either day, and only the one before the lesson is a day it can be the last on.
     expect(from(stray(104, 104))).toEqual([at(16, '00:00:00'), at(13, '00:00:00')]);
     // A session after the lesson, with one reading dated before it, was not the last one before.
     expect(from(stray(104, 105, 105, 105))).toEqual([at(13, '00:00:00')]);
     // One under way when the lesson was given is of the lesson's own day.
     expect(from([...on(16, 97), ...session('under-way', at(103), at(103, '18:20:00'))], at(103, '18:10:00'))).toEqual([at(13, '00:00:00')]);
+    // One of that day that was over before the start is not: its reading after the start is on another day.
+    expect(from([...on(16, 97), ...session('morning', at(103, '10:00:00'), at(103, '10:10:00'), at(104))])).toEqual([at(19, '00:00:00'), at(13, '00:00:00')]);
+    // With one later the same day it reads like one under way.
+    expect(from([...on(16, 97), ...session('morning', at(103, '10:00:00'), at(103, '10:10:00'), at(103, '23:59:00'))])).toEqual([at(13, '00:00:00')]);
     // Older than the last one either way, it changes nothing; and alone it makes no window where there was none.
     expect(from([...on(16, 101), ...session('older', at(100), at(100, '18:10:00'), at(104))])).toEqual([at(17, '00:00:00')]);
     expect(from(session('alone', at(100), at(100, '18:10:00'), at(104)))).toEqual([]);

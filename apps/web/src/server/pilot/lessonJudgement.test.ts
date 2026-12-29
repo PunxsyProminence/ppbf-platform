@@ -275,6 +275,18 @@ describe('the baseline window', () => {
     }
   });
 
+  test('nor when that session was held on the lesson\'s own day, and was over before it', () => {
+    const rows = [-55, -53, 1, 5, 9, 13, 17, 21, 25, 32].flatMap((day) => session(day, 6, {}, at(day, '10:00:00')));
+    const clear = [36, 40, 43, 47, 50].flatMap((day) => session(day, 0));
+    const over = { executions: [lesson({ review: at(50, '20:00:00') })], reviewPoint: dayEnd(51), firstEstablishedCutoff: dayEnd(21) };
+    const misdated = rows.map((row) => (row.episode_id === 'athlete-1/32/1' ? { ...row, observed_at: at(33) } : row));
+    for (const each of [rows, misdated]) {
+      const { look, watch } = looked({ ...over, gymReadings: [...PAIR, ...each, ...clear] });
+      expect(look.evaluation.blockers).toContain('BASELINE_SHORTER_THAN_TESTED');
+      expect(watch).toMatchObject({ standing: 'no_label' });
+    }
+  });
+
   test('a label stands when the lesson gets it on every day the last session may have been held on, and at most one more judging a day is run', () => {
     // Nothing is coded near the window's start, so it is the same baseline from either day.
     const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31' || ['athlete-1/31/0', 'athlete-1/31/1'].includes(row.episode_id))
@@ -343,15 +355,17 @@ describe('the baseline window', () => {
     test('another lesson given earlier bears on this one only by when it closed', () => {
       const next = lesson({ executionId: 'lesson-2', protocolId: 'protocol-2', startedAt: at(50), endedAt: at(50, '18:30:00'), review: null });
       const later = [52, 56, 59, 63, 66].flatMap((day) => session(day, 0));
-      const answer = (rows: StoredBehaviourReading[]) => {
+      const answer = (rows: StoredBehaviourReading[], adherence: LessonExecution['adherence'] = 'delivered_as_planned') => {
         watches.mockClear();
-        const { watch } = looked({ gymReadings: [...rows, ...later], executions: [lesson(), next], reviewPoint: dayEnd(67) }, 'lesson-2');
+        const { watch } = looked({ gymReadings: [...rows, ...later], executions: [{ ...lesson(), adherence }, next], reviewPoint: dayEnd(67) }, 'lesson-2');
         const asked = watches.mock.calls.filter(([input]) => input.executionId === 'lesson-2').length;
         return [asked, watch.state === 'watched' && watch.decision.openAlongside];
       };
       // Closed at the same look on both of its days, and then on one of them never looked at, so never closed.
       expect(answer(base)).toEqual([1, []]);
       expect(answer([...base, ...alone(-55, 160)])).toEqual([2, ['lesson-1']]);
+      // Not delivered, it is no lesson, whenever it closed.
+      expect(answer([...base, ...alone(-55, 160)], 'not_delivered')).toEqual([1, []]);
     });
 
     test('the ways double with each uncertain session, and past 64 of them the lesson is not answered, and only that one', () => {
