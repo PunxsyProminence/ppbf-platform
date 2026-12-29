@@ -28,7 +28,7 @@ import { readCsv } from './contentImport/csv';
 
 const DRAFT_MARK = 'AI draft, lane L2b, 2026-11-16 (OD-2026-11-15-002 ruling 2)';
 const R7_DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
-// Slice 5 of SHADOW_IMPROVE_DESIGN section 10 drafts a skill_id on head_movement drills, any lane's, with its own marker;
+// Slice 5 of SHADOW_IMPROVE_DESIGN section 10 drafts a skill_id on library drills, any lane's, one category per PR, with its own marker;
 // skillFamilies.test.ts pins those cells.
 const S5_SKILL_MARK = 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)';
 // Lane N72 batches 3 and 2 (2026-12-17; App Overwatch's answer A on #2833): 68 + 77 new drills with stage keys, so
