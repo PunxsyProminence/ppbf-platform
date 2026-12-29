@@ -68,7 +68,7 @@ describe('the wall of names on screen', () => {
     expect(screen.getByText('A.D.')).toBeTruthy();
     expect(screen.getByText('B.K.')).toBeTruthy();
 
-    const years = [...container.querySelectorAll('.wall-names-year-plate')].map((el) => el.textContent);
+    const years = [...container.querySelectorAll('main h2')].map((el) => el.textContent);
     expect(years).toEqual(['2019', '2024']);
   });
 
@@ -92,7 +92,7 @@ describe('the wall of names on screen', () => {
     // Nothing beside a person's name is a number: no session count, no years
     // served, no milestone tally. A shared board that puts 233 beside one child
     // and 3 beside another ranks children against each other.
-    const people = [...container.querySelectorAll('.wall-names-item')].map((el) => el.textContent ?? '');
+    const people = [...container.querySelectorAll('main li')].map((el) => el.textContent ?? '');
     expect(people).toHaveLength(2);
     for (const entry of people) {
       expect({ entry, hasDigit: /\d/.test(entry) }).toEqual({ entry, hasDigit: false });
@@ -381,7 +381,7 @@ describe('the names come down when the session may have changed', () => {
     // jsdom lays nothing out: a page holding names is 4000 tall here, and one
     // holding none is as tall as the room held for it.
     const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.querySelector('.wall-names-item') ? 4000 : parseInt(this.style.minHeight, 10) || 300;
+      return this.querySelector('li') ? 4000 : parseInt(this.style.minHeight, 10) || 300;
     });
     try {
       const { container } = await openWall();
