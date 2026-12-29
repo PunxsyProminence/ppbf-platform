@@ -2675,14 +2675,20 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       }
     });
 
-    test('R3149-C02-T01 two videos let go one after the other: the older proposals answer lands late and the newest fails, so both stay off', async () => {
+    test('R3149-C02-T01 two videos let go at once: the first let-go\'s proposals answer lands late and the newest fails, so both stay off', async () => {
       const withdrawn = new Set<string>();
       const older = later();
       let notes = 0;
+      let held = false;
       global.fetch = mockFetch({
         videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
-        // The first read after a release is held; every read after it fails.
-        proposalsGet: () => { notes += 1; return notes === 1 ? reply({ proposals: NOTES }) : notes === 2 ? older.promise : reply({ error: 'Internal server error' }, 500); },
+        // Before any let-go the notes are read; the first read after the first let-go is held; every read after it fails.
+        proposalsGet: () => {
+          notes += 1;
+          if (withdrawn.size === 0) return reply({ proposals: NOTES });
+          if (!held) { held = true; return older.promise; }
+          return reply({ error: 'Internal server error' }, 500);
+        },
         poseDrafts: (url, init) => {
           const id = url.split('/').pop() ?? '';
           if (init?.method === 'PATCH') { withdrawn.add(id); return reply({ ok: true }); }
@@ -2697,15 +2703,16 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       expect(drawn('y')).toBe(false);
       fireEvent.click((await screen.findAllByRole('button', { name: 'Withdraw this draft' }))[0]!);
       fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
-      await waitFor(() => expect(notes).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(held).toBe(true));
       await drain();
-      expect(withdrawn.has('d1')).toBe(true);
+      expect(withdrawn).toEqual(new Set(['d1']));
+      expect(drawn('x')).toBe(false);
       const before = notes;
       fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
       fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
       await waitFor(() => expect(notes).toBeGreaterThan(before));
       await drain();
-      expect(withdrawn.has('d2')).toBe(true);
+      expect(withdrawn).toEqual(new Set(['d1', 'd2']));
       expect(drawn('y')).toBe(false);
       await act(async () => { older.answer(reply({ proposals: NOTES })); });
       await drain();

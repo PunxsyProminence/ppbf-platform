@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
@@ -35,8 +35,8 @@ interface Panel {
   clip: string | null; clipError: string; clipLoaded: boolean; clipRetry: boolean;
   /** The server has said this clip may not be used: a link that lands after is dropped, and only Open asks again. */
   barred: boolean;
-  /** Whether the clip was asked for while the draft was blocked (mayTap, not canTapNow); null before it is asked for. */
-  asked: boolean | null;
+  /** Per source, list row and draft read: whether the clip was asked for while it showed the draft blocked, until it shows it clear. */
+  asked: { row: boolean; read: boolean } | null;
   /** The chance shown, by index; chances.length is the end. */
   at: number;
 }
@@ -55,9 +55,8 @@ const SAME_AS: Record<string, string> = { shown: 'occurrence', not_shown: 'count
 // was lost, or access or a consent was refused (http.ts jsonError sends the code; consent codes name CONSENT). Open asks
 // the server again. So does the server's word that the draft is gone or de-identified, which has no code (R3149-C03a).
 const NO_CLIP = { clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: true };
-const GONE = 'That draft is not in this gym.';
 const clipBarred = (status: number, { code, error }: { code?: unknown; error?: unknown }) => status === 401 || status === 403 || status === 404
-  || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || error === GONE || (typeof code === 'string' && code.includes('CONSENT'));
+  || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || error === 'That draft is not in this gym.' || (typeof code === 'string' && code.includes('CONSENT'));
 // Blocked: a coach who may tap it, but its clip or a consent fails a check that can be put right; a maker never is.
 const blockedNow = (view?: { mayTap: boolean; canTapNow: boolean } | null) => Boolean(view?.mayTap && !view.canTapNow);
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
@@ -137,7 +136,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   const loadClip = async (videoSessionId: string, mine: number, blocked: boolean) => {
     const ask = ++clipAsks.current;
     const drawn = (p: Panel) => p.barred || ask !== clipAsks.current;
-    update(mine, (p) => ({ ...p, clip: null, clipError: '', clipLoaded: false, clipRetry: false, asked: blocked }));
+    update(mine, (p) => ({ ...p, clip: null, clipError: '', clipLoaded: false, clipRetry: false, asked: { row: blocked, read: blocked } }));
     try {
       const res = await call(`/api/pilot/video/${encodeURIComponent(videoSessionId)}`);
       if (!res.ok) {
@@ -302,18 +301,19 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   // stopped takes the clip at once, and the draft is read again. Set while rendering, as React's guide does for a prop
   // that changes; Open clears the stop time.
   const panelRow = panel && list.kind === 'list' ? list.drafts.find((row) => row.draftId === panel.draftId && row.athleteId !== null) : undefined;
+  // A move to blocked in the list or a read, even with the other still blocked, drops the clip before paint and asks afresh (R3149-C03b).
+  const rowBlocked = blockedNow(panelRow), readBlocked = blockedNow(panel?.draft), blocked = rowBlocked || readBlocked;
   if (panel && (list.kind === 'refused' || (list.kind === 'list' && !panelRow))) setPanel(null);
   else if (panel && panelRow?.state === 'stopped' && !panel.barred) setPanel({ ...panel, ...NO_CLIP });
+  else if (panel?.asked && ((panel.asked.row && !rowBlocked) || (panel.asked.read && !readBlocked)))
+    setPanel({ ...panel, asked: { row: panel.asked.row && rowBlocked, read: panel.asked.read && readBlocked } });
   // Only a draft already read and drawn as not stopped: while Open's read is out, that read answers (R3149 M-02).
   const stoppedInList = panel?.draft && panelRow?.state === 'stopped' && panel.draft.state !== 'stopped' ? panel.draftId : null;
   useEffect(() => {
     if (stoppedInList) void readDraft(stoppedInList, opening.current);
   }, [stoppedInList]);
-  // A draft that moves to blocked drops a clip asked for while it was not, and asks the server afresh, once (R3149-C03b).
-  const blocked = Boolean(panel && (blockedNow(panelRow) || blockedNow(panel.draft)));
-  if (panel?.asked && !blocked) setPanel({ ...panel, asked: false });
-  const staleClip = blocked && panel?.asked === false && !panel.barred ? panel.draft?.videoSessionId ?? null : null;
-  useEffect(() => {
+  const staleClip = panel?.asked && !panel.barred && ((rowBlocked && !panel.asked.row) || (readBlocked && !panel.asked.read)) ? panel.draft?.videoSessionId ?? null : null;
+  useLayoutEffect(() => {
     if (staleClip) void loadClip(staleClip, opening.current, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staleClip]);
