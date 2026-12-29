@@ -1,0 +1,54 @@
+/* THE BOARD ROOM: the way in to the board's pages is a row of folders, the figures are a ledger lying open, and the
+   seats are place cards on a long walnut table. Drawn here and in public/look; no photograph, no logo.
+
+   The panels are drawn on the seat pages too, so nothing is written into them: they are found by where they stand on
+   this page, and #boardroom is what lets this sheet outrank the house look's paper. Nothing here says anything about
+   who sits in a seat. The stamps ("Suppressed", "Not your seat") are the house look's and are not touched. */
+
+@media screen {
+.room { max-width: 1480px; overflow-wrap: anywhere; }
+.room#boardroom > * { margin-top: 0; }
+.room#boardroom > * + * { margin-top: 34px; }
+.room#boardroom > header { padding: 0; border: 0; }
+
+/* The boundary: a notice in a black frame, on the wall. */
+.room#boardroom > section:not(:last-child) { padding: 24px 30px 26px; border: 0; background: #f3eee2 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 3px #fbf6e8, 0 0 0 14px #17100b, 0 0 0 16px #5a4326, 0 16px 20px 8px rgb(0 0 0 / .5); margin-inline: 16px; }
+.room#boardroom > section:not(:last-child) p { max-width: 96ch; }
+
+/* The folders: a shelf, and a folder with its tab for each page. */
+.room#boardroom > nav { padding: 20px 26px 0; border: 0; border-bottom: 16px solid #6b4122; background: linear-gradient(rgb(0 0 0 / .5), rgb(0 0 0 / .72)); box-shadow: 0 3px 0 #2a170b, 0 14px 16px rgb(0 0 0 / .55); }
+.room#boardroom > nav > h2 { color: #ffd98c; }
+.room#boardroom > nav > div { gap: 0 20px; align-items: end; margin-top: 22px; }
+.room#boardroom > nav a { position: relative; flex: 1 1 210px; justify-content: flex-start; min-height: 84px; margin-top: 22px; padding: 14px 18px; border: 2px solid #4a3416; border-bottom: 0; background: linear-gradient(rgb(255 246 214 / .35), transparent 34px), #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 -4px 9px rgb(0 0 0 / .5); color: #17120e; text-align: left; white-space: normal; }
+.room#boardroom > nav a::before { content: ''; position: absolute; left: -2px; bottom: 100%; width: 46%; height: 18px; border: 2px solid #4a3416; border-bottom: 0; border-radius: 8px 14px 0 0; background: #e8d3a2; }
+.room#boardroom > nav a:hover { translate: 0 -5px; box-shadow: 0 -4px 9px rgb(0 0 0 / .5); }
+/* The house look's ring round what the keyboard is on, which this sheet's own shadow would take away. */
+.room#boardroom > nav a:focus-visible { box-shadow: 0 0 0 8px #17100b; z-index: 1; }
+
+/* The ledger: two pages in a green cloth binding, the gutter down the middle. */
+.room#boardroom > div > section:only-child { padding: 34px 40px 38px; border: 14px solid #1f3a2b; border-radius: 10px; background: linear-gradient(90deg, transparent calc(50% - 46px), rgb(40 50 30 / .3) 50%, rgb(255 255 255 / .25) calc(50% + 2px), transparent calc(50% + 40px)), #dfe6d2 url('/look/ledger.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px #10231a, inset 0 0 26px rgb(60 70 40 / .4), 0 6px 0 -1px #cfd6c0, 0 9px 0 -1px #1f3a2b, 0 24px 26px rgb(0 0 0 / .6); }
+.room#boardroom > div > section > div > article:not([aria-label]) { padding: 16px 4px 18px; border: 0; border-top: 3px double #2f5a3c; background: none; box-shadow: none; }
+.room#boardroom > div > section > div:has(> article:not([aria-label])) { gap: 14px 56px; }
+
+/* The table: one long top with a rolled edge, a lamp's light on it, a place card for each seat. */
+.room#boardroom > section:last-child { gap: 40px 28px; margin-top: 44px; padding: 54px 44px 60px; border: 12px solid #5a361c; border-radius: 74px; background: radial-gradient(ellipse at 50% 44%, rgb(255 214 140 / .34), transparent 66%), linear-gradient(rgb(110 62 28 / .5), rgb(66 34 14 / .62)), url('/look/wall-walnut.webp') center / 900px, #4a2c17; box-shadow: inset 0 0 0 3px #a8743f, inset 0 0 50px rgb(0 0 0 / .6), 0 10px 0 #2a170b, 0 32px 34px rgb(0 0 0 / .75); }
+.room#boardroom > section:last-child > article { position: relative; min-width: 0; padding: 26px 22px 24px; border: 0; background: linear-gradient(rgb(255 255 255 / .6) 0 11px, rgb(0 0 0 / .16) 11px 13px, transparent 13px), #f6f0df url('/look/white.webp') 0 0 / 512px; box-shadow: 0 2px 0 #cbbf9c, 0 16px 16px rgb(0 0 0 / .6); }
+/* A seat this person may not open is a card laid flat: no lift, and the stamp says why. */
+.room#boardroom > section:last-child > article:not(:has(a)) { background: #ddd2b6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 2px 3px rgb(0 0 0 / .7); }
+.room#boardroom > section:last-child > article > h2 { margin-top: 8px; padding: 10px 14px; border: 2px solid #5b4312; background: linear-gradient(#f0d68c, #cfa347 46%, #e6c469); box-shadow: inset 0 1px 0 #fff3c4, 0 3px 4px rgb(0 0 0 / .4); font-size: 25px; text-align: center; }
+.room#boardroom > section:last-child > article ul { margin-left: 0; padding-left: 20px; list-style: disc; }
+.room#boardroom > section:last-child > article > a, .room#boardroom > section:last-child > article > div:last-child { margin-top: auto; }
+.room#boardroom > section:last-child > article > :nth-last-child(2) { margin-bottom: 18px; }
+}
+@media screen and (min-width: 1360px) {
+  .room#boardroom > section:last-child { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media screen and (max-width: 767px) {
+  .room { padding-inline: 12px; }
+  .room#boardroom > section:not(:last-child) { padding-inline: 18px; }
+  .room#boardroom > nav { padding-inline: 14px; }
+  .room#boardroom > div > section:only-child { padding: 24px 14px; border-width: 8px; background-size: 0 0, 512px; }
+  .room#boardroom > section:last-child { padding: 26px 10px 34px; border-width: 8px; border-radius: 26px; gap: 24px; }
+}
+/* Colours the reader's own: every part keeps an edge. */
+@media screen and (forced-colors: active) { .room#boardroom > :is(nav, section), .room#boardroom article { border: 2px solid; } }
