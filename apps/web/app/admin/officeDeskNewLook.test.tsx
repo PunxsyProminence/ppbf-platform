@@ -216,6 +216,11 @@ describe('what a role holds', () => {
       Array(8).fill(none),
       [none, none, none, none, none, '✓', none, none],
     ]);
+    // A mark alone names no square: each says whose it is, for what, and how it stands.
+    const names = [...screen.getByRole('table', { name: 'Assignment board' }).querySelectorAll<HTMLElement>('tbody button')].map((one) => one.getAttribute('aria-label') ?? '');
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((one) => one.startsWith('✓'))).toEqual([expect.stringMatching(/, .+: assigned$/), expect.stringMatching(/, .+: assigned$/)]);
+    expect(names.filter((one) => one.startsWith('⚠'))).toEqual([expect.stringMatching(/: assigned, still a draft$/), expect.stringMatching(/: assigned, still a draft$/)]);
   });
 });
 
@@ -265,7 +270,7 @@ describe('the same presses', () => {
 
   it('cuts the board and hands over a square', async () => {
     await sameInBoth(GOOD, async () => { await press('Assignment Board'); await press('Show Only Multi-Role'); });
-    await sameInBoth(GOOD, async () => { await press('Assignment Board'); await press('—'); });
+    await sameInBoth(GOOD, async () => { await press('Assignment Board'); await press(/^— /); });
     expect(asked.at(-1)).toMatch(/^POST/);
   });
 

@@ -2367,6 +2367,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               <button
                                 type="button"
                                 disabled={registryUnread}
+                                aria-label={`${marker} ${role}, ${capability.name}: ${registryUnread ? 'not read' : needsReview ? 'assigned, still a draft' : assigned ? 'assigned' : 'not assigned'}`}
                                 onClick={() => toggleCapabilityRole(capability.id, role)}
                                 className={desk ? s.square : `h-11 min-w-[90px] border px-2 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${assignmentClass}`}
                                 data-on={desk && assigned ? (needsReview ? 'draft' : '') : undefined}
