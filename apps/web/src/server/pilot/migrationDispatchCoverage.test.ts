@@ -586,5 +586,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // after the two migrations that add the columns a keyed create compares or reads.
     expect(at('goal-request-key')).toBeGreaterThan(at('goal-category-progress'));
     expect(at('goal-request-key')).toBeGreaterThan(at('achievements'));
+    // training-attempt-drill adds a column to the attempts and keys it onto the
+    // drill library; its SQL refuses to run without either table.
+    expect(at('training-attempt-drill')).toBeGreaterThan(at('training-attempts'));
+    expect(at('training-attempt-drill')).toBeGreaterThan(at('drill-library-v3'));
   });
 });
