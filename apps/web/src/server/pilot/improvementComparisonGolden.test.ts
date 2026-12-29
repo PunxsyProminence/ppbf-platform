@@ -433,6 +433,18 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KA, KB] },
   },
   {
+    id: 'sessions-not-days-band', why: 'A held 4 sessions on 2 days: sessions are counted, not days (4.1, "two sessions on one day count as two"), so with an edge at 3 A and B are in different bands',
+    episodes: episodes([{ option: A, ...STRONG, sessions: 4, days: 1 }, { option: B, ...FLAT }]),
+    standings: allClear(KA, KB), values: twoBands([3]), arms: ARMS,
+    want: { named: null, abstain: 'DIFFERENT_CONDITIONS', bandOrder: ['0|0|0', '1|0|0'], episodeBands: { w1: '1|0|0', w2: '0|0|0' } },
+  },
+  {
+    id: 'per-session-counts-sessions', why: 'per session: A rose by 2.0 over 4 sessions on 2 days (0.5 a session), B by 2.0 over 2 (1.0); spread 0.3 on 16 df, variances 0.3 x 0.4 / 16 and / 4, so B - A has low 0.1619 and B is named',
+    episodes: episodes([{ option: A, ...STRONG, sessions: 4, days: 1 }, { option: B, ...STRONG }]),
+    standings: allClear(KA, KB), values: VALUES, arms: { ...ARMS, order: 'per_session' },
+    want: { named: KB, abstain: null, lows: [[KB, KA, 0.16191107986834]] },
+  },
+  {
     id: 'confirm-in-order', why: 'C to confirm in the short band and B in the long one: the list to confirm is sorted by option',
     episodes: episodes([
       { option: A, ...STRONG }, { option: C, ...FLAT },
