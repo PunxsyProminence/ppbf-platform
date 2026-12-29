@@ -1,0 +1,295 @@
+/**
+ * Raw facts around a piece of work (ALGO-IMPROVE slice 6,
+ * docs/current/SHADOW_IMPROVE_DESIGN.md sections 3.1, 4.1 "A reading" and
+ * 4.2). Pure: rows in, facts out. No query, no clock, no route, and nothing in
+ * the app calls it yet.
+ *
+ * WHAT IT GIVES
+ *   readings  -- one athlete's records of one target, as the readings an
+ *                episode is cut from (slice 2 takes them as
+ *                `{ day, value, observers }`, oldest first). A behaviour gives
+ *                one reading per session, its share of chances shown; energy
+ *                gives one gym day's check-in answer.
+ *   costs     -- what a piece of work cost: delivered sessions, recorded
+ *                minutes and session load, each a number or "not known" with
+ *                its reason. Nothing is divided by a cost here.
+ *
+ * WHAT IT DOES NOT GIVE. No episode window, rule 2 or usability check (slice
+ * 2's), no change, average, rate, "higher" or "lower" (section 8 holds them
+ * back), and nothing is stored. A missing or unreadable input is never filled
+ * in: it is "not known", or the readings are `unreadable`.
+ */
+
+import { gymDayIso } from '../../lib/gymTime';
+import { daysBefore, type GapOutcomeReading, gymDayOf, isDay, isEnergy } from './gapOutcome';
+import { admitObservations } from './patterns/evidence';
+import { buildSessionRateSeries } from './patterns/inference/drift';
+import type { BehaviourObservation, PatternReasonCode } from './patterns/types';
+import {
+  LOAD_JUMP_PRIOR_WEEKS,
+  readLoadWeekCoverage,
+  type WeeklyCoverageRow,
+  type WeeklyLoadRow,
+} from './weeklySessionLoad';
+
+// ---------------------------------------------------------------- readings
+
+/** One reading, in the shape slice 2's episodes take, with the raw counts beside it. */
+export interface ImprovementReading {
+  /** The gym day (YYYY-MM-DD). */
+  readonly day: string;
+  /** A behaviour: the share of chances in which it was shown. Energy: the 1-5 answer. */
+  readonly value: number;
+  /**
+   * A behaviour: the coaches who observed the session, sorted. Empty when any
+   * report in the session names no coach, so the session can never pass as
+   * observed by the coaches it does name (patterns/lessons.ts
+   * seriesObserverBlockers). Energy: null, because nobody observes a check-in.
+   */
+  readonly observers: readonly string[] | null;
+  /** A behaviour's chances and the chances it was shown in; null for energy. */
+  readonly chances: number | null;
+  readonly shown: number | null;
+  readonly sessionId: string | null;
+}
+
+export const READING_REASONS = [
+  /** A session's reports fall on two gym days, so it has no one day to stand on. */
+  'SESSION_ON_TWO_DAYS',
+  /** An answered check-in whose day cannot be read. */
+  'UNREADABLE_DAY',
+  /** An answer that is not a whole number on the 1-5 scale. */
+  'UNREADABLE_VALUE',
+  /** Two answers on one gym day: the check-in table allows one. */
+  'DUPLICATE_DAY',
+] as const;
+export type ReadingReason = (typeof READING_REASONS)[number];
+
+export type ReadingsResult =
+  | {
+    readonly state: 'read';
+    readonly readings: readonly ImprovementReading[];
+    /** Reports the evidence rules left out, with the engine's own reason (patterns/evidence.ts). */
+    readonly leftOut: readonly { readonly observationId: string; readonly reason: PatternReasonCode }[];
+  }
+  | { readonly state: 'unreadable'; readonly reasons: readonly ReadingReason[] };
+
+const unreadable = (reasons: ReadingReason[]): ReadingsResult => Object.freeze({
+  state: 'unreadable' as const,
+  reasons: Object.freeze([...new Set(reasons)].sort()),
+});
+
+const named = (report: BehaviourObservation): boolean => report.interpretation === 'human_observed'
+  && typeof report.observerAccountId === 'string' && report.observerAccountId.trim().length > 0;
+
+/**
+ * This athlete's reports of one behaviour as readings, one per session.
+ *
+ * The reports are admitted as of `asOf` by the evidence rules (a superseded,
+ * out-of-scope or failed record is left out and listed; one made after `asOf`
+ * is not counted at all), then each session's share comes from
+ * buildSessionRateSeries. A session whose admitted reports fall on two gym
+ * days makes the readings unreadable: a misdated chance must never move a
+ * session across the work. Its cost is a session that runs past midnight.
+ */
+export function behaviourReadings(input: {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly behaviourKey: string;
+  readonly reports: readonly BehaviourObservation[];
+  /** An ISO instant. */
+  readonly asOf: string;
+}): ReadingsResult {
+  const scope = { organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey: input.behaviourKey };
+  const { admitted, excluded } = admitObservations(scope, input.reports, input.asOf);
+
+  const bySession = new Map<string, BehaviourObservation[]>();
+  for (const report of admitted) bySession.set(report.sessionId, [...(bySession.get(report.sessionId) ?? []), report]);
+
+  const readings: ImprovementReading[] = [];
+  for (const point of buildSessionRateSeries(admitted)) {
+    const reports = bySession.get(point.sessionId) ?? [];
+    const days = new Set(reports.map((report) => gymDayIso(report.observedAt)));
+    if (days.has(null)) return unreadable(['UNREADABLE_DAY']);
+    if (days.size !== 1) return unreadable(['SESSION_ON_TWO_DAYS']);
+    const [day] = days as Set<string>;
+    readings.push(Object.freeze({
+      day,
+      value: point.rate,
+      observers: Object.freeze(reports.every(named)
+        ? [...new Set(reports.map((report) => report.observerAccountId as string))].sort()
+        : []),
+      chances: point.trials,
+      shown: point.occurrences,
+      sessionId: point.sessionId,
+    }));
+  }
+
+  return Object.freeze({
+    state: 'read' as const,
+    readings: Object.freeze(readings),
+    leftOut: Object.freeze(excluded.map((entry) => Object.freeze({ ...entry }))),
+  });
+}
+
+/**
+ * Check-in energy as readings, one per gym day, by the gap verdict's own rules
+ * (gapOutcome.ts gymDayOf and isEnergy). An unanswered check-in is not a
+ * reading. An answered one that cannot be placed, or read, makes them all
+ * unreadable, as it does the gap's.
+ */
+export function energyReadings(checkIns: readonly GapOutcomeReading[]): ReadingsResult {
+  const reasons: ReadingReason[] = [];
+  const answered: { day: string; value: number }[] = [];
+  for (const checkIn of checkIns) {
+    if (checkIn.value === null || checkIn.value === undefined) continue;
+    const day = typeof checkIn.observedAt === 'string' ? gymDayOf(checkIn.observedAt) : null;
+    if (day === null) reasons.push('UNREADABLE_DAY');
+    if (typeof checkIn.value !== 'number' || !isEnergy(checkIn.value)) reasons.push('UNREADABLE_VALUE');
+    if (day !== null) answered.push({ day, value: checkIn.value });
+  }
+  const days = answered.map((reading) => reading.day);
+  if (new Set(days).size < days.length) reasons.push('DUPLICATE_DAY');
+  if (reasons.length > 0) return unreadable(reasons);
+
+  answered.sort((left, right) => left.day.localeCompare(right.day));
+  return Object.freeze({
+    state: 'read' as const,
+    readings: Object.freeze(answered.map(({ day, value }) => Object.freeze({
+      day, value, observers: null, chances: null, shown: null, sessionId: null,
+    }))),
+    leftOut: Object.freeze([]),
+  });
+}
+
+// ------------------------------------------------------------------- costs
+
+export const COST_REASONS = [
+  'NO_SESSIONS',
+  'UNREADABLE_SESSION_DAY',
+  'MINUTES_NOT_RECORDED',
+  'MINUTES_ZERO',
+  'MINUTES_UNREADABLE',
+  'NO_SPAN',
+  'UNREADABLE_SPAN',
+  /** The span reaches past the five weeks the load read covers. */
+  'LONGER_THAN_READ',
+  'LOAD_NOT_READ',
+  /** A week of the span in which not every attended session has a rating and minutes. */
+  'WEEK_NOT_FULLY_RATED',
+  /** A week of the span with nothing attended that is not a marked rest week. */
+  'WEEK_NOT_LOGGED',
+  /** The load rows and the coverage rows do not count the same rated sessions. */
+  'LOAD_ROWS_DISAGREE',
+  'LOAD_ZERO',
+] as const;
+export type CostReason = (typeof COST_REASONS)[number];
+
+/** A cost is a number, or "not known" with its reason. Missing or zero is never a number. */
+export type Cost = { readonly known: true; readonly value: number } | { readonly known: false; readonly reason: CostReason };
+
+/** One week of the load read: its days, its coverage counts and what they make it. */
+export interface LoadWeek {
+  readonly fromDay: string;
+  readonly toDay: string;
+  readonly attended: number;
+  readonly rated: number;
+  readonly status: 'fully_rated' | 'rest_marked' | 'not_fully_rated' | 'not_logged';
+}
+
+export interface WorkCosts {
+  /** The count of stored delivered sessions, not of days. */
+  readonly sessions: Cost;
+  /** Recorded minutes only. A planned figure is beside it, labelled, and never used. */
+  readonly minutes: Cost & { readonly planned: number | null };
+  /**
+   * Session effort x minutes over whole weeks of the read, the last ending on
+   * the span's last day. `fromDay` and `toDay` name the days it covers, which
+   * can start up to six days before the span does. Null when no week is placed.
+   */
+  readonly load: Cost & { readonly fromDay: string | null; readonly toDay: string | null; readonly weeks: readonly LoadWeek[] };
+}
+
+const known = (value: number): Cost => Object.freeze({ known: true as const, value });
+const notKnown = (reason: CostReason): Cost => Object.freeze({ known: false as const, reason });
+const DAY_MS = 86_400_000;
+
+function minutesCost(actual: unknown, planned: unknown): WorkCosts['minutes'] {
+  const plannedMinutes = typeof planned === 'number' && Number.isFinite(planned) && planned > 0 ? planned : null;
+  const cost = actual === undefined || actual === null ? notKnown('MINUTES_NOT_RECORDED')
+    : actual === 0 ? notKnown('MINUTES_ZERO')
+      : typeof actual === 'number' && Number.isFinite(actual) && actual > 0 ? known(actual)
+        : notKnown('MINUTES_UNREADABLE');
+  return Object.freeze({ ...cost, planned: plannedMinutes });
+}
+
+function loadCost(
+  span: { readonly firstDay: string; readonly lastDay: string } | null,
+  athleteId: string,
+  read: { readonly loads: readonly WeeklyLoadRow[]; readonly coverage: readonly WeeklyCoverageRow[] } | null,
+): WorkCosts['load'] {
+  const none = (reason: CostReason, weeks: readonly LoadWeek[] = [], fromDay: string | null = null, toDay: string | null = null) => (
+    Object.freeze({ ...notKnown(reason), fromDay, toDay, weeks: Object.freeze(weeks) })
+  );
+  if (span === null) return none('NO_SPAN');
+  if (!isDay(span.firstDay) || !isDay(span.lastDay) || span.firstDay > span.lastDay) return none('UNREADABLE_SPAN');
+  const lastWeek = Math.floor((Date.parse(`${span.lastDay}T00:00:00Z`) - Date.parse(`${span.firstDay}T00:00:00Z`)) / DAY_MS / 7);
+  if (lastWeek > LOAD_JUMP_PRIOR_WEEKS) return none('LONGER_THAN_READ');
+  if (read === null) return none('LOAD_NOT_READ');
+
+  // Week 0 is the seven days ending on the span's last day, as the read counts them with asOf on that day.
+  const coverage = readLoadWeekCoverage(read.coverage, athleteId);
+  const weeks: LoadWeek[] = coverage.slice(0, lastWeek + 1).map((week) => Object.freeze({
+    fromDay: daysBefore(span.lastDay, week.week_index * 7 + 6),
+    toDay: daysBefore(span.lastDay, week.week_index * 7),
+    attended: week.attended,
+    rated: week.rated,
+    status: week.attended > 0
+      ? (week.rated === week.attended ? 'fully_rated' : 'not_fully_rated')
+      : (week.status === 'rest_marked' ? 'rest_marked' : 'not_logged'),
+  }));
+  const fromDay = weeks[weeks.length - 1].fromDay;
+  if (weeks.some((week) => week.status === 'not_fully_rated')) return none('WEEK_NOT_FULLY_RATED', weeks, fromDay, span.lastDay);
+  if (weeks.some((week) => week.status === 'not_logged')) return none('WEEK_NOT_LOGGED', weeks, fromDay, span.lastDay);
+
+  let total = 0;
+  for (const week of coverage.slice(0, lastWeek + 1)) {
+    const rows = read.loads.filter((row) => row.athlete_id === athleteId && Number(row.week_index) === week.week_index);
+    const counted = rows.reduce((sum, row) => sum + Number(row.session_count), 0);
+    const load = rows.reduce((sum, row) => sum + Number(row.week_load), 0);
+    if (counted !== week.rated || !Number.isFinite(load) || load < 0) return none('LOAD_ROWS_DISAGREE', weeks, fromDay, span.lastDay);
+    total += load;
+  }
+  if (!(total > 0)) return none('LOAD_ZERO', weeks, fromDay, span.lastDay);
+  return Object.freeze({ ...known(total), fromDay, toDay: span.lastDay, weeks: Object.freeze(weeks) });
+}
+
+/**
+ * What one piece of work cost (design 4.2). Each cost stands alone, and a
+ * missing one is "not known", never zero. The load is the weakest of the
+ * three, staff-only, never stored and never a target: it counts only when
+ * every attended session in each week of the read has a rating and minutes,
+ * and the other weeks are marked rest weeks, because a `logged` week may miss
+ * up to a quarter of its ratings (weeklySessionLoad.ts RATED_SHARE_MIN).
+ */
+export function workCosts(input: {
+  /** One gym day per delivered session; two sessions on one day are two entries. */
+  readonly sessionDays: readonly string[];
+  /** The execution's recorded exposure (actual_exposure), and its plan (planned_exposure). */
+  readonly actualExposure: Readonly<Record<string, unknown>> | null;
+  readonly plannedExposure: Readonly<Record<string, unknown>> | null;
+  /** The episode's span: its first "before" reading to its fifth "after" reading (slice 2). */
+  readonly span: { readonly firstDay: string; readonly lastDay: string } | null;
+  readonly athleteId: string;
+  /** getWeeklySessionLoads and getWeeklyLoadCoverage for this athlete, both with asOf on the span's last day. */
+  readonly loadRead: { readonly loads: readonly WeeklyLoadRow[]; readonly coverage: readonly WeeklyCoverageRow[] } | null;
+}): WorkCosts {
+  const sessions = input.sessionDays.length === 0 ? notKnown('NO_SESSIONS')
+    : input.sessionDays.every(isDay) ? known(input.sessionDays.length)
+      : notKnown('UNREADABLE_SESSION_DAY');
+  return Object.freeze({
+    sessions,
+    minutes: minutesCost(input.actualExposure?.minutes, input.plannedExposure?.minutes),
+    load: loadCost(input.span, input.athleteId, input.loadRead),
+  });
+}
