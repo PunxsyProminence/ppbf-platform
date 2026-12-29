@@ -228,6 +228,8 @@ describe('the baseline window', () => {
     expect(look.baselineFrom).toBe(at(-56, '00:00:00'));
     expect(look.evaluation.blockers).toContain('SCD_NO_EFFECT_DETECTED');
     expect(watch).toMatchObject({ standing: 'no_label' });
+    // Which days it may have been held on is asked of the start its windows are cut at, whatever the execution's own row says (R3155-D3-02).
+    expect(blockersOf({ gymReadings: two, executions: [{ ...lesson(), startedAt: at(20) }] })).toContain('SCD_NO_EFFECT_DETECTED');
     // Nor is it an earlier demonstration for the lesson after it.
     const next = lesson({ executionId: 'lesson-2', startedAt: at(50), endedAt: at(50, '18:30:00'), review: at(67, '20:00:00') });
     const later = looked({ gymReadings: [...two, ...[53, 56, 60, 63, 67].flatMap((day) => session(day, 0))], executions: [lesson(), next], reviewPoint: dayEnd(68) }, 'lesson-2').watch;

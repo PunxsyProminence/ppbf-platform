@@ -95,7 +95,7 @@ The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under
 
 ## 8. The label step (`lessonLabelStep.ts`)
 
-One pure module, no database and no clock. `decideLessonLabel` says which label a lesson may carry and why (calls A to F); `watchLessonLabel` says whether it still stands, which follow-ups held and whether a re-check is due (calls C and F to Q). **`lessonJudgement.ts` asks (8d), nothing calls that yet, no row carries a label, and the three lesson holds stand.** Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
+One pure module, no database and no clock. `decideLessonLabel` says which label a lesson may carry and why (calls A to F); `watchLessonLabel` says whether it still stands, which follow-ups held and whether a re-check is due (calls C and F to Q). **`lessonJudgement.ts` asks (8d) for the lesson evaluator (8e), nothing calls that yet, no row carries a label, and the three lesson holds stand.** Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
 
 ### 8a. How a label is given
 
@@ -238,6 +238,6 @@ For one athlete and one behaviour, the record 8d judges, read in one REPEATABLE 
 
 - **Lessons:** every current execution on the behaviour, undelivered ones too, and every one whose protocol names no behaviour. One begun after the review point is left out; one with no readable start is not. Each comes with the pattern snapshot that was current when it began, as the database answers it now.
 - **Reports:** the gym's reports of the behaviour with the replaced ones, less what the pattern evaluation also hides (open windows, open drafts, de-identified athletes).
-- **Visits:** the days marked present, from the first lesson's day to the review point. **The first reach:** the first `established` snapshot ever saved, though replaced since.
+- **Visits:** the days marked present, from the day of the first of those lessons to begin, one that names no behaviour too, to the review point. **The first reach:** the first `established` snapshot ever saved, though replaced since.
 - **Take-backs already saved:** none, because nothing stores them before PR 6.
 - When the bars or the direction stop the judging, or no lesson is on the behaviour, no report is read.

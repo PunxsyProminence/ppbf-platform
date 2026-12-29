@@ -70,13 +70,17 @@ async function readExecutions({ organizationId, athleteId, behaviourKey, reviewP
   return executions;
 }
 
-/** The gym days with a recorded visit, from the first lesson's start to the review point (the label step's re-check, call N). */
+/**
+ * The gym days with a recorded visit, from the first start of any execution read, one that names no behaviour
+ * too, to the review point (the label step's re-check, call N).
+ */
 async function readVisitDays({ organizationId, athleteId, reviewPoint }: LessonSubject, executions: readonly LessonExecution[]): Promise<string[]> {
   const starts = executions.map((each) => Date.parse(each.startedAt ?? '')).filter(Number.isFinite);
   if (starts.length === 0) return [];
   const [from, to] = [gymDayIso(Math.min(...starts)), gymDayIso(reviewPoint)];
   if (!from || !to) throw new TypeError('A lesson record needs readable times.');
-  const days = await listAthleteAttendanceDays(organizationId, athleteId, { from, to });
+  // gymDayIso writes the year 12 as '12', which the database would read as another date.
+  const days = await listAthleteAttendanceDays(organizationId, athleteId, { from: from.padStart(10, '0'), to });
   return days.filter((day) => day.status === 'present').map((day) => day.attendance_date);
 }
 

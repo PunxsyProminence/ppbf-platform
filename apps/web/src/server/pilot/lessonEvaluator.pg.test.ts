@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 import { parseInstantAsGymTime } from '../../lib/gymTime';
-import { windowEpisodeId } from './behaviourObservations';
+import { readBehaviourReadingsForEvaluation, windowEpisodeId } from './behaviourObservations';
 import { closePool, withTransaction } from './db';
 import * as policies from './learningPolicies';
 import { APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
@@ -283,7 +283,7 @@ test('which reports: the gym\'s of this behaviour, with the replaced ones and wh
   const original = await report({ ...mine, day: 3 });
   const revision = await report({ ...mine, day: 3, shown: false, over: { supersedes_observation_id: original } });
   const failed = await report({ ...mine, day: 3, over: { supersedes_observation_id: revision, source_quality: 'failed' } });
-  const teammate = await report({ ...mine, athlete: TEAMMATE, day: 4 });
+  const teammate = await report({ ...mine, athlete: TEAMMATE, day: 4, over: { fatigue_context: 'fatigued' } });
   await report({ ...mine, athlete: `anon_${randomUUID()}`, day: 5, over: { deidentified_at: at(6) } });
   await report({ ...mine, key: 'another_behaviour', day: 5 });
   await report({ ...mine, org: NO_BAR_ORG, day: 5 });
@@ -308,17 +308,24 @@ test('which reports: the gym\'s of this behaviour, with the replaced ones and wh
   const { gymReadings } = await recordOf(of);
   expect(gymReadings.map((row) => row.observation_id).sort()).toEqual([original, revision, failed, teammate, taps[1]].sort());
   expect(gymReadings.find((row) => row.observation_id === failed)).toMatchObject({ supersedes_observation_id: revision, source_quality: 'failed', athlete_id: of.athleteId });
+  // Every report the pattern evaluation reads too comes as that read gives it, field by field.
+  const evaluated = await withTransaction((client) => readBehaviourReadingsForEvaluation(client, ORG, of.behaviourKey));
+  expect(evaluated.map((row) => row.observation_id)).toContain(teammate);
+  expect(evaluated).toEqual(gymReadings.filter((row) => evaluated.some((each) => each.observation_id === row.observation_id)));
 });
 
-test('which visits: the days marked present, from the first lesson\'s day to the review point', async () => {
+test('which visits: the days marked present, not the excused, from the first lesson\'s day to the review point', async () => {
   const of = await subject();
   const mine = await protocol(of);
   await execution(of, `visits-${of.athleteId}`, { protocol_id: mine, actual_start: at(32) });
   await execution(of, `visits-first-${of.athleteId}`, { protocol_id: mine, actual_start: at(20, '23:30:00') });
-  for (const [day, status] of [[19, 'present'], [20, 'present'], [25, 'absent'], [50, 'present'], [51, 'present']] as const) {
+  for (const [day, status] of [[19, 'present'], [20, 'present'], [25, 'absent'], [26, 'excused'], [50, 'present'], [51, 'present']] as const) {
     await insert('attendance', { organization_id: ORG, attendance_id: randomUUID(), athlete_id: of.athleteId, attendance_date: dayOf(day), status });
   }
   expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(20), dayOf(50)]);
+  // A start in the first century, which only a direct write could store, reads as that year and takes no visit away.
+  await execution(of, `visits-old-${of.athleteId}`, { protocol_id: mine, actual_start: '0012-12-30T22:00:00Z' });
+  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(19), dayOf(20), dayOf(50)]);
 });
 
 describe('the one transaction', () => {
@@ -334,15 +341,15 @@ describe('the one transaction', () => {
   }
 
   test('no lesson bar in force, or a behaviour that is not better less often: said by name, and no execution or report is read', async () => {
-    // The same behaviour name in another gym, better less often there, says nothing here.
+    // The same behaviour name in another gym, better less often there and stored first, says nothing here.
+    for (const next of [made + 2, made + 3]) {
+      await insert('behaviour_keys', {
+        organization_id: NO_BAR_ORG, behaviour_key: `behaviour_${next}`, label: `behaviour_${next}`, skill_id: 'SK-JAB-01', created_by_account_id: 'coach-a', improvement_direction: 'decrease',
+      });
+    }
     const [noBar, more, unknown] = [await subject({ org: NO_BAR_ORG }), await subject({ direction: 'increase' }), await subject({ direction: null })];
     for (const [of, reason] of [[noBar, 'NO_LESSON_BAR_IN_FORCE'], [more, 'BETTER_IS_NOT_LESS_OFTEN'], [unknown, 'BETTER_IS_NOT_LESS_OFTEN']] as const) {
       await execution(of, `stopped-${of.athleteId}`);
-      if (of.organizationId === ORG) {
-        await insert('behaviour_keys', {
-          organization_id: NO_BAR_ORG, behaviour_key: of.behaviourKey, label: of.behaviourKey, skill_id: 'SK-JAB-01', created_by_account_id: 'coach-a', improvement_direction: 'decrease',
-        });
-      }
       const sent = await statements(async () => expect(await evaluateLessons(of)).toMatchObject({ state: 'not_judged', reason }));
       expect(sent.filter((text) => /intervention_executions|behaviour_observations/.test(text))).toEqual([]);
     }
