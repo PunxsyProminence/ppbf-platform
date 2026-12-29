@@ -4,7 +4,8 @@ import { closesAt, watchLessonLabel, type LessonForLabel, type LessonLabelWatch,
 import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
-  busiestWeek, lastDaysTogether, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type LessonBaselineWindow,
+  busiestWeek, lastDaysTogether, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionsSinceTier,
+  type LessonBaselineWindow, type LessonRecordBlocker,
 } from './lessonTestedRange';
 import { admitObservations } from './patterns/evidence';
 import type { LedgerGap } from './patterns/fromLedger';
@@ -226,8 +227,10 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       sessionsSinceTier: patternEstablishedWhenBegun
         ? sessionsSinceTier({ readings: coded, startedAt, establishedAt, firstSavedCutoff: record.firstEstablishedCutoff }) : 0,
     });
+    // Asked of all that is coded up to tonight: a session held after the look can have put one early date in the baseline.
+    const named = [...(sessionDatedAcrossStart(coded, startedAt) ? ['SESSION_DATED_ACROSS_START' as const satisfies LessonRecordBlocker] : []), ...outside];
     const evaluation = Object.freeze({
-      ...engine, eligible: engine.eligible && outside.length === 0, blockers: Object.freeze([...outside, ...engine.blockers]),
+      ...engine, eligible: engine.eligible && named.length === 0, blockers: Object.freeze([...named, ...engine.blockers]),
     });
     // Whose readings count is asked again tonight (Q8, #3005 comment 8149460254): a pair that lapsed suspends the label.
     const { verdicts, held } = calibrationAt(reviewPoint);

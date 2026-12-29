@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
-  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type CodedReading,
+  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionsSinceTier, type CodedReading,
 } from './lessonTestedRange';
 import { patternWindowPhase } from './patterns/tiers';
 
@@ -140,6 +140,22 @@ describe('the baseline window', () => {
     // Older than the last one either way, it changes nothing; and alone it makes no window where there was none.
     expect(from([...on(16, 101), ...session('older', at(100), at(100, '18:10:00'), at(104))])).toEqual([at(17, '00:00:00')]);
     expect(from(session('alone', at(100), at(100, '18:10:00'), at(104)))).toEqual([]);
+  });
+
+  test('a session with readings on both sides of the start contradicts itself unless it may be of the lesson\'s own day', () => {
+    const dated = (...times: string[]) => sessionDatedAcrossStart([...on(16, 97, 110), ...session('one', ...times)], at(103));
+    // Wholly before the start, or wholly from it on.
+    expect(dated(at(90), at(100))).toBe(false);
+    expect(dated(at(103), at(108))).toBe(false);
+    expect(dated(at(100), at(100, '18:10:00'), at(104))).toBe(true);
+    expect(dated(at(100), at(104), at(104, '18:10:00'))).toBe(true);
+    // At the very start is from it on.
+    expect(dated(at(100), at(100, '18:10:00'), at(103))).toBe(true);
+    // Most of its readings on the lesson's own day, or as many as on another.
+    expect(dated(at(103, '17:50:00'), at(103, '18:10:00'))).toBe(false);
+    expect(dated(at(100), at(103))).toBe(false);
+    // Past midnight from the lesson's own day, with most of it on the next.
+    expect(dated(at(103, '17:50:00'), at(104, '00:10:00'), at(104, '00:20:00'))).toBe(false);
   });
 
   describe('the days several lessons are judged on together', () => {

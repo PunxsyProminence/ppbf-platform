@@ -1,7 +1,7 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { LESSON_LABELS, type LessonLabel } from './learningPolicies';
 import { isEffectRuleRegression, lessonLabelText, type ConvertedLessonPolicies, type LessonLabelRules } from './lessonPolicyConverter';
-import type { LessonRangeBlocker } from './lessonTestedRange';
+import type { LessonRangeBlocker, LessonRecordBlocker } from './lessonTestedRange';
 import { collapseToEpisodes } from './patterns/episodes';
 import { admitObservations } from './patterns/evidence';
 import { buildSessionRateSeries } from './patterns/inference/drift';
@@ -44,8 +44,8 @@ export interface LessonForLabel {
   readonly behaviourUnknown?: boolean;
   /** Null until the engine has judged it, whatever the engine said. */
   readonly look: {
-    /** The engine's result, with every tested limit the lesson is outside among its blockers (lessonTestedRange.ts). */
-    readonly evaluation: Omit<AthleteLessonEvaluation, 'blockers'> & { readonly blockers: readonly (LessonReasonCode | LessonRangeBlocker)[] };
+    /** The engine's result, with every tested limit the lesson is outside, and a record that contradicts itself, among its blockers (lessonTestedRange.ts). */
+    readonly evaluation: Omit<AthleteLessonEvaluation, 'blockers'> & { readonly blockers: readonly (LessonReasonCode | LessonRangeBlocker | LessonRecordBlocker)[] };
     /**
      * The start of the baseline window the look was given (SHADOW_LESSON_BAR_V2.md section 9: 84 gym days back from the last
      * session before the lesson, whether or not that one counts, so a change in who counts never moves it). It is the
@@ -79,6 +79,7 @@ export type LessonLabelReason =
   | 'NOT_EARLIER'
   | 'TOO_FEW_DEMONSTRATIONS'
   | LessonRangeBlocker
+  | LessonRecordBlocker
   | LessonReasonCode;
 
 export interface LessonLabelStanding {

@@ -96,13 +96,15 @@ function possibleDaysOf({ days }: CodedSession): readonly number[] {
   return [...new Set([...days].flatMap(([day, readings]) => (readings === most ? [day, ...(days.has(day - 1) ? [day - 1] : [])] : [])))];
 }
 
+const isAcross = (session: CodedSession, start: number): boolean => session.first < start && session.last >= start;
+
 /**
  * The days on which a session with readings on both sides of the lesson's start may have been the last one before it: any up to
  * the lesson's own. One that was under way when the lesson was given is among them, because a wrong time on one that was over by
  * then reads the same (8173066193).
  */
 function daysIfBefore(session: CodedSession, start: number): readonly number[] {
-  if (!(session.first < start && session.last >= start)) return [];
+  if (!isAcross(session, start)) return [];
   const startDay = gymDayOf(start);
   return possibleDaysOf(session).filter((day) => day <= startDay);
 }
@@ -256,6 +258,19 @@ export function busiestWeek(readings: readonly CodedReading[], baselineFrom: str
   const inWeek = (day: number): number => sessions.filter(({ days }) => [...days.keys()].some((other) => other >= day && other < day + DAYS_PER_WEEK)).length;
   return Math.max(0, ...sessions.flatMap(({ days }) => [...days.keys()].map(inWeek)));
 }
+
+/**
+ * Whether a session has readings on both sides of the lesson's start and cannot have been held on the lesson's own day. It was
+ * not under way when the lesson was given, so one of its dates is wrong. The engine leaves such a session out whole (D25), and
+ * with it whatever it showed against the lesson, so the lesson is given no label (8173586176).
+ */
+export function sessionDatedAcrossStart(readings: readonly CodedReading[], startedAt: string): boolean {
+  const start = instant(startedAt);
+  return sessionsOf(readings).some((session) => isAcross(session, start) && !possibleDaysOf(session).includes(gymDayOf(start)));
+}
+
+/** Why the judging gives a lesson no label whatever its numbers are: the record contradicts itself. */
+export type LessonRecordBlocker = 'SESSION_DATED_ACROSS_START';
 
 export type LessonRangeBlocker =
   | 'TIER_FIRST_REACHED_UNKNOWN'
