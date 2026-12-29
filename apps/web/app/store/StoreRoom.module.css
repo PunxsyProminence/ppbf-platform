@@ -37,7 +37,7 @@
 .case .ticket { margin: 6px 0 2px; padding: 9px 22px 9px 44px; rotate: -2deg; background: radial-gradient(circle at 22px 50%, #1d140d 0 6px, #a3211a 7px 10px, transparent 11px), url('/look/manila.webp') 0 0 / 512px, #f3e6c4; clip-path: polygon(18px 0, 100% 0, 100% 100%, 18px 100%, 0 calc(100% - 16px), 0 16px); color: #7a1510; font: 400 40px/1.1 var(--letters); text-shadow: none; }
 .case .elsewhere { font-weight: 700; }
 /* Buy is a brass tag; what cannot be bought here is a line of words, and looks like nothing to press. */
-.buy { display: flex; align-items: center; min-height: 66px; min-width: min(100%, 190px); max-width: 100%; margin-top: auto; padding: 8px 24px 8px 58px; background: radial-gradient(circle at 28px 50%, #2a1a10 0 6px, #7d5a17 7px 10px, transparent 11px), linear-gradient(100deg, #d9a93f, #f7dd8e 42%, #cf9a35 60%, #e3bb56); clip-path: polygon(22px 0, 100% 0, 100% 100%, 22px 100%, 0 68%, 0 32%); font: 400 23px/1.12 var(--letters); text-decoration: none; text-shadow: none; text-transform: uppercase; }
+.buy { overflow-wrap: anywhere; display: flex; align-items: center; min-height: 66px; min-width: min(100%, 190px); max-width: 100%; margin-top: auto; padding: 8px 24px 8px 58px; background: radial-gradient(circle at 28px 50%, #2a1a10 0 6px, #7d5a17 7px 10px, transparent 11px), linear-gradient(100deg, #d9a93f, #f7dd8e 42%, #cf9a35 60%, #e3bb56); clip-path: polygon(22px 0, 100% 0, 100% 100%, 22px 100%, 0 68%, 0 32%); font: 400 23px/1.12 var(--letters); text-decoration: none; text-shadow: none; text-transform: uppercase; }
 .buy.buy, .buy.buy:hover { color: var(--night); }
 .buy:hover { filter: brightness(1.09); }
 .buy:active { translate: 0 3px; }

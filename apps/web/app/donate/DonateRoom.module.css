@@ -28,4 +28,4 @@
   .note { margin-top: 40px; padding: 24px 22px; background: url('/look/bone.webp') 0 0 / 512px, #ece2c6; border-top: 12px solid #a3211a; box-shadow: 0 12px 20px rgb(0 0 0 / .6); }
   .foot a { display: inline-flex; align-items: center; min-height: 58px; }
 }
-@media (forced-colors: active) { .board, .can, .note { border: 2px solid; } }
+@media screen and (forced-colors: active) { .board, .can, .note { border: 2px solid; } }

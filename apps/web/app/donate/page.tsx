@@ -78,7 +78,7 @@ function DonateSign({ gym, dressed }: { gym: { shortName: string; legalName: str
         <p className={`screen-only t-body mt-[var(--s3)]${wear(room.foot)}`}>
           <Link href="/refund-policy">Donations, refunds and cancellations</Link>
         </p>
-        <p className="screen-only mt-[var(--s5)]">
+        <p className={`screen-only mt-[var(--s5)]${wear(room.foot)}`}>
           <Link href="/" className="btn btn--ghost">
             Back to the front page
           </Link>
