@@ -31,12 +31,15 @@
 //   * a band is blocked when two or more of its options are not out for a limit (section 6, "at least two options in a
 //     band could be compared") and one has an unconfirmed limit, and then no option is named anywhere (4.5: "No option
 //     is named");
-//   * a band where any option not out for a limit has fewer episodes than the least (4.3, "of each option in the band")
-//     names nothing, so the option tried more often cannot win by habit (section 8: "Familiar options must not win by
-//     habit"); when nothing is named for that reason the coach sees 4.5's "Not enough evidence to order these";
+//   * a band where any option not out for a limit has fewer episodes than the least (4.3, "of each option in the band"),
+//     and at least two could be compared, names nothing, and then no option is named anywhere, as with a limit, so the
+//     option tried more often cannot win by habit (section 8: "Familiar options must not win by habit"); when nothing is
+//     named for that reason the coach sees 4.5's "Not enough evidence to order these";
 //   * an option whose answer is not known still counts as one the named option must beat;
-//   * a standing that is missing or cannot be read is an unconfirmed limit and an unknown setting, never "clear"
-//     (section 6: "A limit that cannot be read is never read as 'none'");
+//   * an option whose limit slice 1 could not read is "not_ordered" (section 6: "For an adult the option it touches is not
+//     ordered"; for a minor slice 1 stops the list before this runs), and is out of the comparison like one past a limit;
+//   * a standing that is missing or cannot be read here is a missing input: nothing is named (INPUT_UNREADABLE; 4.3,
+//     "Abstains ... when any input is missing"), and the coach is not asked to confirm it;
 //   * readings all the same add exactly no scatter, so a spread of zero is found as zero (4.3, "Abstains: when the
 //     spread is zero"), whatever the rounding of their average;
 //   * the wider range's scatter is pooled over every (option, band), since an option's average is taken within a band;
@@ -69,11 +72,13 @@ export const ABSTAIN_REASONS = [
 ] as const;
 export type AbstainReason = (typeof ABSTAIN_REASONS)[number];
 
-const LIMITS = ['clear', 'past_limit', 'does_not_fit', 'unconfirmed'] as const;
+const LIMITS = ['clear', 'past_limit', 'does_not_fit', 'not_ordered', 'unconfirmed'] as const;
+/** Out of the comparison, and named on the screen as left out because of a limit. */
+const OUT: readonly OptionStanding['limit'][] = ['past_limit', 'does_not_fit', 'not_ordered'];
 const SETTINGS = ['shown_elsewhere', 'practice_only', 'not_known'] as const;
 
 export interface OptionStanding {
-  /** From the limits (slice 1): past a limit and "does not fit" are out of the comparison and mentioned. */
+  /** From the limits (slice 1): past a limit, "does not fit" and not ordered are out of the comparison and mentioned. */
   readonly limit: (typeof LIMITS)[number];
   /** From the settings (slice 6). */
   readonly setting: (typeof SETTINGS)[number];
@@ -161,6 +166,8 @@ export interface Comparison {
   readonly abstain: AbstainReason | null;
   /** Options to confirm before anything can be named. */
   readonly confirm: readonly string[];
+  /** Options with a usable episode whose standing is missing or cannot be read: nothing is named. */
+  readonly unreadable: readonly string[];
   readonly spread: { readonly variance: number; readonly df: number } | null;
   readonly bands: readonly Band[];
   readonly episodes: readonly EpisodeAnswer[];
@@ -250,14 +257,17 @@ export function compareOptions(
 ): Comparison {
   assertComparisonSetup(values, arms);
   if (result.state === 'unreadable') {
-    return { state: 'unreadable', named: null, abstain: 'INPUT_UNREADABLE', confirm: [], spread: null, bands: [], episodes: [] };
+    return { state: 'unreadable', named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [], spread: null, bands: [], episodes: [] };
   }
   const usable = result.episodes.filter((e): e is Episode & { option: RecordedOption; change: number; startingLevel: number } => e.usable);
-  const standing = (key: string): OptionStanding => {
+  const readStanding = (key: string): OptionStanding | null => {
     const given = (Object.hasOwn(standings, key) ? standings[key] : null) as Partial<Record<keyof OptionStanding, unknown>> | null;
-    const limit = LIMITS.find((known) => known === given?.limit) ?? 'unconfirmed';
-    return { limit, setting: SETTINGS.find((known) => known === given?.setting) ?? 'not_known' };
+    const limit = LIMITS.find((known) => known === given?.limit);
+    const setting = SETTINGS.find((known) => known === given?.setting);
+    return limit === undefined || setting === undefined ? null : { limit, setting };
   };
+  // One that cannot be read is left out of every band, and nothing is named (INPUT_UNREADABLE).
+  const standing = (key: string): OptionStanding => readStanding(key) ?? { limit: 'not_ordered', setting: 'not_known' };
   const spreadFit = pooled(usable.flatMap((e) => [e.beforeValues, e.afterValues]));
   const spread = spreadFit !== null && spreadFit.variance > 0 ? spreadFit : null;
   const bar = values.episodeBar;
@@ -331,7 +341,7 @@ export function compareOptions(
       }
       return { option: key, episodes: m, change, order, ...answerOf(shown, notKnown(group), values) };
     });
-    const out = keys.filter((key) => ['past_limit', 'does_not_fit'].includes(standing(key).limit));
+    const out = keys.filter((key) => OUT.includes(standing(key).limit));
     const compared = options.filter((o) => !out.includes(o.option));
     const unconfirmed = compared.length >= 2 ? compared.filter((o) => standing(o.option).limit === 'unconfirmed').map((o) => o.option) : [];
     const tooFewEpisodes = compared.filter((o) => o.episodes < values.minEpisodesPerOption).map((o) => o.option);
@@ -362,20 +372,22 @@ export function compareOptions(
   });
 
   const confirm = [...new Set(bands.flatMap((b) => b.unconfirmed))].sort();
+  const unreadable = [...new Set(rated.map((r) => r.key))].filter((key) => readStanding(key) === null).sort();
   const named = [...new Set(bands.flatMap((b) => (b.named === null ? [] : [b.named])))];
   let abstain: AbstainReason | null = null;
-  if (new Set(rated.map((r) => r.key)).size < 2) abstain = 'FEWER_THAN_TWO_OPTIONS';
+  if (unreadable.length > 0) abstain = 'INPUT_UNREADABLE';
+  else if (new Set(rated.map((r) => r.key)).size < 2) abstain = 'FEWER_THAN_TWO_OPTIONS';
   else if (!bands.some((b) => b.options.length >= 2)) abstain = 'DIFFERENT_CONDITIONS';
   else if (confirm.length > 0) abstain = 'CONFIRM_LIMITS';
   else if (named.length > 1) abstain = 'BANDS_DISAGREE';
-  else if (named.length === 0) {
-    abstain = bands.some((b) => b.comparable.length >= 2 && b.tooFewEpisodes.length > 0) ? 'TOO_FEW_EPISODES' : 'NO_CLEAR_DIFFERENCE';
-  }
+  else if (bands.some((b) => b.comparable.length >= 2 && b.tooFewEpisodes.length > 0)) abstain = 'TOO_FEW_EPISODES';
+  else if (named.length === 0) abstain = 'NO_CLEAR_DIFFERENCE';
   return {
     state: 'read',
     named: abstain === null ? named[0] : null,
     abstain,
     confirm,
+    unreadable,
     spread,
     bands,
     episodes,
