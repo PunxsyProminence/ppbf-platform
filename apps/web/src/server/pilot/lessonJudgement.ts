@@ -4,7 +4,7 @@ import { closesAt, watchLessonLabel, type LessonForLabel, type LessonLabelWatch,
 import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
-  busiestWeek, lastDaysTogether, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionsSinceTier,
+  busiestWeek, lastDaysTogether, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier,
   type LessonBaselineWindow, type LessonRecordBlocker,
 } from './lessonTestedRange';
 import { admitObservations } from './patterns/evidence';
@@ -227,8 +227,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       sessionsSinceTier: patternEstablishedWhenBegun
         ? sessionsSinceTier({ readings: coded, startedAt, establishedAt, firstSavedCutoff: record.firstEstablishedCutoff }) : 0,
     });
-    // Asked of all that is coded up to tonight: a session held after the look can have put one early date in the baseline.
-    const named = [...(sessionDatedAcrossStart(coded, startedAt) ? ['SESSION_DATED_ACROSS_START' as const satisfies LessonRecordBlocker] : []), ...outside];
+    // Asked of all that is coded up to tonight: a session held after the look can have put one early date in the baseline, and a
+    // relapse with one chance dated before the look is hidden from the watch.
+    const contradictions: readonly LessonRecordBlocker[] = [
+      ...(sessionDatedAcrossStart(coded, startedAt) ? ['SESSION_DATED_ACROSS_START' as const] : []),
+      ...(sessionDatedDaysApart(coded, baselineFrom) ? ['SESSION_DATED_DAYS_APART' as const] : []),
+    ];
+    const named = [...contradictions, ...outside];
     const evaluation = Object.freeze({
       ...engine, eligible: engine.eligible && named.length === 0, blockers: Object.freeze([...named, ...engine.blockers]),
     });
