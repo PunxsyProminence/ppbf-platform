@@ -356,6 +356,11 @@ function Library() {
   const [detailError, setDetailError] = useState('');
   // Only the latest open may change what is shown (two taps on slow wifi).
   const detailRead = useRef(0);
+  // The open manual lies under all the shelves: opening one brings it into sight and gives it the focus.
+  const manualHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (openTrackId !== null) manualHeading.current?.focus();
+  }, [openTrackId]);
 
   const load = useCallback(async () => {
     try {
@@ -457,7 +462,7 @@ function Library() {
 
       {openTrackId !== null && (
         <section className={newLook ? `mat-leather ${s.manual}` : 'mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]'}>
-          <h2 className="t-command text-[length:var(--t-lg)]">{detail ? detail.name : 'Library track'}</h2>
+          <h2 ref={manualHeading} tabIndex={-1} className="t-command text-[length:var(--t-lg)]" style={{ scrollMarginTop: 'min(280px, 40vh)' }}>{detail ? detail.name : 'Library track'}</h2>
           {detailLoading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading the track...</p>}
           {!detailLoading && detailError && (
             <p role="alert" className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">

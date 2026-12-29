@@ -21,6 +21,9 @@ import {
 } from './profileClient';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
+import { useRoomLook } from './look/roomLook';
+
+import s from './ProfileLocker.module.css';
 
 /**
  * YOUR CORNER — the one screen in the platform that is about you rather than
@@ -64,7 +67,21 @@ const EMAIL_ALERT_STYLES: EmailAlertSwitchStyles = {
   choiceOff: CHOICE_OFF,
 };
 
+const BAD = 'text-[length:var(--t-xs)] text-[color:var(--restricted-ink)]';
+const GOOD = 'text-[length:var(--t-xs)] text-[color:var(--cleared-ink)]';
+
+/** What each part is drawn on, by the names the parts below ask for: the leather panels, or the locker of the new look. */
+const OLD_DRAWING = { email: EMAIL_ALERT_STYLES, push: EMAIL_ALERT_STYLES, picture: PANEL, ring: PANEL, corner: PANEL, program: PANEL, key: PANEL, panel: PANEL, heading: HEADING, help: HELP, bad: BAD, good: GOOD, said: 't-muted text-[length:var(--t-xs)]' };
+const ON_A_SHELF: EmailAlertSwitchStyles = { panel: `${s.thing} ${s.card}`, heading: s.name, help: s.words, choiceBase: s.pick, choiceOn: '', choiceOff: '' };
+const LOCKER: typeof OLD_DRAWING = {
+  email: ON_A_SHELF, push: ON_A_SHELF, picture: `${s.thing} ${s.picture}`, ring: `${s.thing} ${s.ring}`, corner: s.thing, program: `${s.thing} ${s.program}`, key: `${s.thing} ${s.key}`, panel: s.thing,
+  heading: s.name, help: s.words, bad: s.bad, good: s.good, said: s.said,
+};
+const TOWEL: Partial<Record<CornerChoice, string>> = { red: s.red, blue: s.blue };
+
 export default function ProfileSettings() {
+  const newLook = useRoomLook('myProfile') === 'new';
+  const look = newLook ? LOCKER : OLD_DRAWING;
   const [settings, setSettings] = useState<ProfileSettingsPayload | null>(null);
   const removing = useRef(false);
   const [removingPhoto, setRemovingPhoto] = useState(false);
@@ -285,8 +302,8 @@ export default function ProfileSettings() {
 
   if (loadError) {
     return (
-      <div className={PANEL}>
-        <p className="text-[color:var(--restricted-ink)] text-[length:var(--t-sm)]"><span aria-hidden="true">▲ </span><span>{loadError}</span></p>
+      <div className={look.panel}>
+        <p className={newLook ? s.bad : 'text-[color:var(--restricted-ink)] text-[length:var(--t-sm)]'}><span aria-hidden="true">▲ </span><span>{loadError}</span></p>
         <button type="button" className="btn btn--ghost" onClick={() => void load()}>Try again</button>
       </div>
     );
@@ -294,8 +311,8 @@ export default function ProfileSettings() {
 
   if (!settings) {
     return (
-      <div className={PANEL}>
-        <p className="t-muted">Loading your card…</p>
+      <div className={look.panel}>
+        <p className={newLook ? s.words : 't-muted'}>Loading your card…</p>
       </div>
     );
   }
@@ -307,19 +324,22 @@ export default function ProfileSettings() {
         ? 'This photo was taken down by the gym. Talk to your coach.'
         : null;
 
-  return (
-    <div className="space-y-[var(--s5)] corner-scope" data-corner={settings.corner}>
-      {/* The rope is the corner post's tape. It is the first thing on the
-          member's own screen, and it is the only place on this page the corner
-          appears as a large area of colour. */}
+  // The rope is the corner post's tape. It is the first thing on the member's
+  // own screen, and it is the only place on this page the corner appears as a
+  // large area of colour.
+  const cardUnderItsRope = (
+    <>
       <div className="corner-rope" aria-hidden="true" />
 
       {card && <FightCard card={card} />}
-
+    </>
+  );
+  const parts = (
+    <>
       {/* ------------------------------------------------------ PORTRAIT -- */}
-      <section className={PANEL} aria-labelledby="portrait-heading">
-        <h2 id="portrait-heading" className={HEADING}>Your portrait</h2>
-        <p className={HELP}>
+      <section className={look.picture} aria-labelledby="portrait-heading">
+        <h2 id="portrait-heading" className={look.heading}>Your portrait</h2>
+        <p className={look.help}>
           JPEG or PNG, stored at 512 pixels. Location and camera data are stripped from the
           file before it is saved — the gym never keeps where a photo was taken.
         </p>
@@ -344,18 +364,18 @@ export default function ProfileSettings() {
             </button>
           )}
         </div>
-        {reviewNotice && <p className={HELP}>{reviewNotice}</p>}
-        {photoNotice && <p className="text-[length:var(--t-xs)] text-[color:var(--cleared-ink)]"><span aria-hidden="true">✓ </span><span>{photoNotice}</span></p>}
-        {photoError && <p className="text-[length:var(--t-xs)] text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span><span>{photoError}</span></p>}
-        <p className={HELP}>
+        {reviewNotice && <p className={look.help}>{reviewNotice}</p>}
+        {photoNotice && <p className={look.good}><span aria-hidden="true">✓ </span><span>{photoNotice}</span></p>}
+        {photoError && <p className={look.bad}><span aria-hidden="true">▲ </span><span>{photoError}</span></p>}
+        <p className={look.help}>
           With no photo your card shows a brass plate with your initials. That is a finished
           object, not a placeholder — nothing on your card looks unfinished without one.
         </p>
       </section>
 
       {/* ----------------------------------------------------- RING NAME -- */}
-      <section className={PANEL} aria-labelledby="ring-heading">
-        <h2 id="ring-heading" className={HEADING}>Your ring name</h2>
+      <section className={look.ring} aria-labelledby="ring-heading">
+        <h2 id="ring-heading" className={look.heading}>Your ring name</h2>
         {/* Says what the server does. Who sees it: resolveRelationship and
             decideRingName (an administrator sees an adult's, not a minor's; a
             guardian's link ends at 18). Who else takes it down: POST
@@ -363,7 +383,7 @@ export default function ProfileSettings() {
             or guardian relationship, so only a gym administrator can for them.
             When it is not known which the caller is, neither is said. No lock
             length is promised here. */}
-        <p className={HELP}>
+        <p className={look.help}>
           What the gym calls you.{' '}
           {settings.has_athlete_record === true
             && 'Coaches at your gym can see it. While you are under 18, so can a parent or '
@@ -391,17 +411,17 @@ export default function ProfileSettings() {
             onChange={(event) => setNicknameDraft(event.target.value)}
           />
         </label>
-        <p className={HELP}>
+        <p className={look.help}>
           {[...nicknameDraft].length}/{NICKNAME_MAX_LENGTH} characters. Letters, numbers, spaces,
           apostrophes and hyphens.
         </p>
         {settings.nickname_locked && (
-          <p className="text-[length:var(--t-xs)] text-[color:var(--restricted-ink)]">
+          <p className={look.bad}>
             Your ring name was cleared by the gym. Talk to your coach before setting a new one.
           </p>
         )}
         {nicknameError && (
-          <p className="text-[length:var(--t-xs)] text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span><span>{nicknameError}</span></p>
+          <p className={look.bad}><span aria-hidden="true">▲ </span><span>{nicknameError}</span></p>
         )}
         <div className="flex flex-wrap gap-[var(--s4)]">
           <button
@@ -425,42 +445,44 @@ export default function ProfileSettings() {
       </section>
 
       {/* -------------------------------------------------------- CORNER -- */}
-      <section className={PANEL} aria-labelledby="corner-heading">
-        <h2 id="corner-heading" className={HEADING}>Your corner</h2>
-        <p className={HELP}>
+      <section className={look.corner} aria-labelledby="corner-heading">
+        <h2 id="corner-heading" className={look.heading}>Your corner</h2>
+        <p className={look.help}>
           Red or blue. It tints your own card, your own plate and your own header — nobody
           else&rsquo;s screen changes. The dyes are kept deliberately quieter than the gym&rsquo;s
           safety colours, so a corner can never be mistaken for a clearance state.
         </p>
-        <div className="flex flex-wrap gap-[var(--s3)]" role="group" aria-label="Corner">
+        <div {...(newLook ? { className: s.towels, 'data-own': true } : { className: 'flex flex-wrap gap-[var(--s3)]' })} role="group" aria-label="Corner">
           {CORNER_OPTIONS.map((option) => (
             <button
               key={option.value}
               type="button"
               aria-pressed={settings.corner === option.value}
-              className={`${CHOICE_BASE} ${settings.corner === option.value ? CHOICE_ON : CHOICE_OFF}`}
+              className={newLook ? TOWEL[option.value] : `${CHOICE_BASE} ${settings.corner === option.value ? CHOICE_ON : CHOICE_OFF}`}
               onClick={() => void patch({ corner: option.value satisfies CornerChoice })}
             >
-              <span
-                aria-hidden="true"
-                className="h-[13px] w-[13px] flex-none rounded-[2px] corner-scope"
-                data-corner={option.value}
-                style={{ backgroundColor: 'var(--corner-edge)' }}
-              />
+              {newLook ? null : (
+                <span
+                  aria-hidden="true"
+                  className="h-[13px] w-[13px] flex-none rounded-[2px] corner-scope"
+                  data-corner={option.value}
+                  style={{ backgroundColor: 'var(--corner-edge)' }}
+                />
+              )}
               {option.label}
             </button>
           ))}
         </div>
-        <p className={HELP}>{CORNER_OPTIONS.find((o) => o.value === settings.corner)?.hint}</p>
+        <p className={look.help}>{CORNER_OPTIONS.find((o) => o.value === settings.corner)?.hint}</p>
       </section>
 
       {/* ----------------------------------------------------- PROGRAMME -- */}
       {/* A staff member's own card carries no program line (FightCard,
           PrintableFightCard), so a choice made here would show nowhere. */}
       {!card?.staffOwnCard && (
-      <section className={PANEL} aria-labelledby="programme-heading">
-        <h2 id="programme-heading" className={HEADING}>Your program</h2>
-        <p className={HELP}>
+      <section className={look.program} aria-labelledby="programme-heading">
+        <h2 id="programme-heading" className={look.heading}>Your program</h2>
+        <p className={look.help}>
           What you come here for. Every program reads the same on a card — this gym runs
           fitness, adult recreational, youth mentorship and competitive, and none of them is a
           lesser version of another.
@@ -471,7 +493,7 @@ export default function ProfileSettings() {
               key={option.value}
               type="button"
               aria-pressed={settings.program === option.value}
-              className={`${CHOICE_BASE} ${settings.program === option.value ? CHOICE_ON : CHOICE_OFF}`}
+              className={newLook ? s.pick : `${CHOICE_BASE} ${settings.program === option.value ? CHOICE_ON : CHOICE_OFF}`}
               onClick={() => void patch({ program: option.value satisfies ProgramChoice })}
             >
               {option.label}
@@ -483,16 +505,16 @@ export default function ProfileSettings() {
 
       {/* -------------------------------------------------- EMAIL ALERTS -- */}
       {/* Staff, parents and adult athletes; it renders nothing for anyone else (EM-2, EM-2b-3). */}
-      <EmailAlertSwitch styles={EMAIL_ALERT_STYLES} />
+      <EmailAlertSwitch styles={look.email} />
 
       {/* -------------------------------------------- POP-UPS ON THIS DEVICE -- */}
       {/* Web push (W5-WP, WP-3): offered to the same people; nothing for anyone else. */}
-      <PushAlertSwitch styles={EMAIL_ALERT_STYLES} />
+      <PushAlertSwitch styles={look.push} />
 
       {/* -------------------------------------------------------- SIGN-IN -- */}
-      <section className={PANEL} aria-labelledby="signin-heading">
-        <h2 id="signin-heading" className={HEADING}>Your sign-in</h2>
-        <p className={HELP}>
+      <section className={look.key} aria-labelledby="signin-heading">
+        <h2 id="signin-heading" className={look.heading}>Your sign-in</h2>
+        <p className={look.help}>
           If you left yourself signed in on a gym tablet or a phone you no longer have, this ends
           every session you hold here, including this one. Your sign-in still works: you sign back
           in on the device you want.
@@ -513,15 +535,30 @@ export default function ProfileSettings() {
           )}
         </div>
         {signOutEverywhereError && (
-          <p role="alert" className="text-[length:var(--t-xs)] text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span><span>{signOutEverywhereError}</span></p>
+          <p role="alert" className={look.bad}><span aria-hidden="true">▲ </span><span>{signOutEverywhereError}</span></p>
         )}
       </section>
 
-      <p className="t-muted text-[length:var(--t-xs)]" aria-live="polite">
+      <p className={look.said} aria-live="polite">
         {saving === 'saving' && 'Saving…'}
         {saving === 'saved' && 'Saved.'}
         {saving === 'failed' && 'That change was not saved.'}
       </p>
+    </>
+  );
+
+  if (newLook) {
+    return (
+      <div className={`${s.locker} corner-scope`} data-corner={settings.corner}>
+        <div className={s.door}><div className={s.holder}>{cardUnderItsRope}</div></div>
+        <div className={s.inside}>{parts}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-[var(--s5)] corner-scope" data-corner={settings.corner}>
+      {cardUnderItsRope}
+      {parts}
     </div>
   );
 }

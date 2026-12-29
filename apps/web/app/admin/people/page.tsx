@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -654,6 +654,9 @@ function PeopleConsoleContent({
 
   // The plaintext activation code exists only in this response and is shown
   // once; only its hash is persisted server-side.
+  // The slip is at the top of the page and the button that makes it can be far
+  // down the list, so a new one is brought into sight and gets the focus.
+  const slipHeading = useRef<HTMLHeadingElement>(null);
   const [createdAthlete, setCreatedAthlete] = useState<{
     accountId: string;
     activationCode: string;
@@ -661,6 +664,9 @@ function PeopleConsoleContent({
     /** The roster record the code's login is for, so the next steps can name it; null when this page cannot tell. */
     athleteId: string | null;
   } | null>(null);
+  useEffect(() => {
+    if (createdAthlete) slipHeading.current?.focus();
+  }, [createdAthlete]);
 
   // Resolves to the guardian links this read returned, or null when it gave
   // none, for a caller that must check the fresh links (the guardian remove).
@@ -1810,7 +1816,7 @@ function PeopleConsoleContent({
             <div className="frame-in mat-leather p-[var(--s5)]">
               <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                 <div>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
+                  <h2 ref={slipHeading} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)', scrollMarginTop: 'min(280px, 40vh)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
                     // A login just made is not on the member list this page holds yet.
                     ?? (rosterById.get(createdAthlete.athleteId ?? '')?.full_name?.trim() || 'this athlete')}</h2>
                   <p className="t-body mt-[var(--s2)]">

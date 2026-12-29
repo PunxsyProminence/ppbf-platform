@@ -132,3 +132,12 @@ it('points only at pictures that are here, keeps none it does not use, and none 
   expect(here.filter((one) => !used.includes(one))).toEqual([]);
   expect(here.filter((one) => statSync(path.join(PUBLIC, one)).size > 70_000)).toEqual([]);
 });
+
+it('keeps the bar in sight in every window while a safety flag hangs on it', () => {
+  const loose = [...sheet.matchAll(/([^{}]*)\{[^{}]*position:\s*(?:relative|static|absolute)[^{}]*\}/g)].map(([, on]) => on.trim()).filter((on) => on.startsWith('header[data-session-bar]'));
+  expect(loose).toEqual(['header[data-session-bar]:not(:has(a > .badge))']);
+  // Both flags are a badge straight inside a link, and nothing else on the bar is.
+  const flags = readFileSync(path.join(__dirname, '../components/SafetyAttentionBadge.tsx'), 'utf8');
+  expect(flags.match(/<span className=(?:"badge |\{`badge )/g)).toHaveLength(2);
+  expect(readFileSync(path.join(__dirname, '../components/GlobalRoleHeader.tsx'), 'utf8')).not.toMatch(/className=["{`]+badge/);
+});
