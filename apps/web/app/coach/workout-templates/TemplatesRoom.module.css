@@ -12,25 +12,23 @@
 
 /* A pad: a brown binding with its stitches, and ruled sheets under it. */
 .pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 26px 22px; margin-top: 26px; }
-.pad { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; padding: 40px 20px 20px; background: repeating-linear-gradient(90deg, transparent 0 14px, #e3cfa4 14px 24px) 0 12px / 100% 3px no-repeat, linear-gradient(#6d4826 0 24px, #4c3018 24px 27px, transparent 27px), repeating-linear-gradient(transparent 0 33px, rgb(52 92 120 / .2) 33px 35px) 0 27px, #f6f2e6; box-shadow: 0 3px 0 #dcd4bd, 0 6px 0 #cbc2a8, 0 14px 16px rgb(0 0 0 / .5); color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
+.pad { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; padding: 40px 20px 20px; background: repeating-linear-gradient(90deg, transparent 0 14px, #e3cfa4 14px 24px) 0 12px / 100% 3px no-repeat, linear-gradient(#6d4826 0 24px, #4c3018 24px 27px, transparent 27px), repeating-linear-gradient(transparent 0 33px, rgb(52 92 120 / .11) 33px 35px) 0 27px, #f6f2e6; box-shadow: 0 3px 0 #dcd4bd, 0 6px 0 #cbc2a8, 0 14px 16px rgb(0 0 0 / .5); color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
 .pad > div { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; width: 100%; }
 .pad > div > span { max-width: 100%; white-space: normal; }
 .pad h3 { flex: 1 1 180px; min-width: 0; font-size: 25px; }
 .pad p { margin: 0; line-height: 1.35; }
 .pad > button { margin-top: auto; }
 
-/* The clipboard: a brown board as wide as the wall, a steel clip, and the house look's sheet held under it. */
-.board { position: relative; grid-column: 1 / -1; min-width: 0; margin-top: 16px; padding: 30px 22px 24px; border-radius: 14px; background: linear-gradient(100deg, #8a6038, #6d4826 60%, #7d5631); box-shadow: 0 14px 18px rgb(0 0 0 / .55); }
-.board::before { content: ''; position: absolute; z-index: 1; top: -20px; left: calc(50% - 105px); width: 210px; height: 70px; border-radius: 16px 16px 5px 5px; background: radial-gradient(circle at 50% 18px, #17100b 0 8px, transparent 9px), linear-gradient(transparent 46px, rgb(23 16 11 / .55) 46px 48px, transparent 48px), linear-gradient(#e6e3da, #97938a); box-shadow: 0 4px 5px rgb(0 0 0 / .5); }
-.board > section { padding: 54px 30px 30px; overflow-wrap: anywhere; }
-.board > section h2 { font-size: 40px; }
-.board > section h3 { font-size: 28px; }
+/* The clipboard: the house look's sheet on a brown board (its outline) as wide as the wall, under a steel clip. */
+.board { position: relative; grid-column: 1 / -1; min-width: 0; margin: 42px 24px 24px; padding: 60px 30px 30px; outline: 24px solid #7a5330; overflow-wrap: anywhere; }
+.board > div:first-child::before { content: ''; position: absolute; top: -44px; left: calc(50% - 105px); width: 210px; height: 70px; border-radius: 16px 16px 5px 5px; background: radial-gradient(circle at 50% 18px, #17100b 0 8px, transparent 9px), linear-gradient(transparent 46px, rgb(23 16 11 / .55) 46px 48px, transparent 48px), linear-gradient(#e6e3da, #97938a); box-shadow: 0 4px 5px rgb(0 0 0 / .5); }
+.board h2 { font-size: 40px; }
+.board h3 { font-size: 28px; }
 
 @media (max-width: 620px) {
-  .board { padding: 24px 8px 10px; }
-  .board::before { left: calc(50% - 75px); width: 150px; }
-  .board > section { padding: 44px 14px 18px; }
-  .board > section h2 { font-size: 30px; }
+  .board { margin: 34px 10px 10px; padding: 50px 14px 18px; outline-width: 10px; }
+  .board > div:first-child::before { top: -30px; left: calc(50% - 75px); width: 150px; }
+  .board h2 { font-size: 30px; }
 }
 /* Colours the reader's own: every pad and the board keep an edge. */
-@media (forced-colors: active) { .pad, .board { border: 2px solid; } }
+@media (forced-colors: active) { .pad { border: 2px solid; } }

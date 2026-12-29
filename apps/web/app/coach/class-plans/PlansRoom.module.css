@@ -25,6 +25,9 @@
 .slip::before { content: ''; position: absolute; top: -18px; left: calc(50% - 75px); width: 150px; height: 36px; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
 .slip > :is(div, section) { margin: 0; }
 .slip > section { padding: 0; border: 0; background: none; }
+.slip > section > * + * { margin-top: 16px; }
+.slip li > div { gap: 10px; }
+.slip input[type='checkbox'] { flex: none; width: 28px; height: 28px; }
 .slip h3 { font-size: 27px; }
 .slip p[role='alert'] { background: #fffdf4; font-size: var(--t-md); }
 .slip :is(select, button) { max-width: 100%; }

@@ -247,7 +247,7 @@ describe('Workout Templates says, offers and asks for what the old look does', (
     const box = await open('new', WorkoutTemplatesPage, PADS);
     await openFirst();
     const pads = [...box.querySelectorAll('.pads > *')];
-    expect(pads.map((one) => one.className)).toEqual(['pad', 'board', 'pad', 'pad']);
+    expect(pads.map((one) => one.className)).toEqual(['pad', 'mat-leather board', 'pad', 'pad']);
     const picker = screen.getByLabelText('Athlete');
     await pick('Find a template', 'circuit');
     expect(screen.getByLabelText('Athlete')).toBe(picker);

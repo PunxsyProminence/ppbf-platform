@@ -1281,11 +1281,11 @@ function CoachWorkoutTemplates() {
   const openHeldByFilter = filtering && openIsListed
     && !templates.some((template) => template.template_id === openTemplateId && templateMatches(template, query));
 
-  const openSection = openTemplateId === null ? null : (
+  const detailSection = openTemplateId === null ? null : (
           <section
             key="open-template"
             aria-labelledby="open-template-heading"
-            className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] md:col-span-2"
+            className={newLook ? `mat-leather ${s.board}` : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] md:col-span-2'}
           >
             <div className="flex flex-wrap items-baseline">
               <h2
@@ -1436,8 +1436,6 @@ function CoachWorkoutTemplates() {
             )}
           </section>
   );
-  // On its clipboard in the new look. One key, as the section has, so moving it never remounts it.
-  const detailSection = newLook && openSection ? <div key="open-template" className={s.board}>{openSection}</div> : openSection;
 
   return (
     <main
