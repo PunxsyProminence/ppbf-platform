@@ -70,7 +70,7 @@ const RISING = { before: [1, 2, 3, 4, 5], after: [5, 5, 5, 5, 5] }; // baseline 
 
 const D = (n: number): string => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
 
-/** Lays each piece of work in its own 40-day block, so every episode is usable and none touches another. */
+/** Lays each piece of work in its own 40-day block, begun on its first session, so every episode is usable. */
 function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'behaviour'; readonly better?: 'increase' | 'decrease' } = {}): EpisodesResult {
   const kind = on.kind ?? 'energy';
   // Coach-observed readings carry one coach and one time, so rule 5 holds.
@@ -88,7 +88,7 @@ function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'beha
     work.before.forEach((value, k) => readings.push({ day: D(start + 1 + k), value, ...seen }));
     work.after.forEach((value, k) => readings.push({ day: D(first + days + 1 + k), value, ...seen }));
     executions.push({
-      id: `w${i + 1}`, adherence: 'delivered_as_planned', startDay: null, option: work.option, recordedDay: D(start),
+      id: `w${i + 1}`, adherence: 'delivered_as_planned', startDay: D(first), option: work.option, recordedDay: D(start),
       acceptance: { option: work.option, day: D(start) }, sessionDays, confounded: false,
     });
   });
