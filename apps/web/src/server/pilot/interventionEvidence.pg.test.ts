@@ -1408,7 +1408,7 @@ describe('through the routes: revise, unlink and correct, and what the next read
   });
 });
 
-// Build item 11 (#2919): the ledger read for the lesson engine, against real rows. Nothing calls it yet, so this is its proof. The two lesson columns come from the learning-loop
+// Build item 11 (#2919): the ledger read for the lesson engine, against real rows. This is its proof; lessonEvaluator.ts is its one caller. The two lesson columns come from the learning-loop
 // migration, applied here to this test's own database only (the shared chain above is left as it is).
 describe('readLessonLedgerInputs against real rows', () => {
   const LEARNING_LOOP_FILE = 'pilot_slice_postgres_learning_loop_migration.sql';

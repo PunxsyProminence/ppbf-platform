@@ -5,8 +5,11 @@ import Link from 'next/link';
 
 import ClusterNav from '@/components/ClusterNav';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import type { ClassPlanTrackDetail, LibraryTrackSummary } from '@/src/server/pilot/classPlanShapes';
+
+import s from './Bookshelf.module.css';
 
 // Library: the gym's library tracks, read-only. A library track is a training
 // track with no weeks or days, only text: manuals, sheets and checklists, kept
@@ -342,6 +345,8 @@ function LibraryTrack({ detail }: { readonly detail: ClassPlanTrackDetail }) {
 }
 
 function Library() {
+  // The new look (Bookshelf.module.css) is the same page in other clothes: the tracks are covers on a shelf.
+  const newLook = useRoomLook('bookshelf') === 'new';
   const [tracks, setTracks] = useState<LibraryTrackSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -400,10 +405,10 @@ function Library() {
 
   return (
     <main className="room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]" data-surface="kiosk">
-      <div className="mx-auto max-w-5xl">
-      <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
-        <p className="t-eyebrow">Coach Workspace</p>
-        <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Library</h1>
+      <div className={newLook ? s.room : 'mx-auto max-w-5xl'}>
+      <header className={newLook ? undefined : 'border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
+        {newLook ? null : <p className="t-eyebrow">Coach Workspace</p>}
+        <h1 className={newLook ? undefined : 't-command mt-[var(--s3)] text-[length:var(--t-2xl)]'}>Library</h1>
         <ClusterNav cluster="planning" />
         <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
           The gym&apos;s manuals, sheets and checklists, shown as written. This page only reads.
@@ -427,10 +432,10 @@ function Library() {
         {!loading && !loadError && tracks.length === 0 && (
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No library tracks are loaded in this environment yet.</p>
         )}
-        <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
+        <div className={newLook ? s.shelves : 'mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2'}>
           {tracks.map((track) => (
-            <article key={track.track_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h3 className="t-command text-[length:var(--t-md)]">{track.name}</h3>
+            <article key={track.track_id} {...(newLook ? { className: s.cover, 'data-paper': true } : { className: 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]' })}>
+              <h3 className={newLook ? s.name : 't-command text-[length:var(--t-md)]'}>{track.name}</h3>
               {(track.part_heading || track.chapter_heading) && (
                 <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                   {[track.part_heading, track.chapter_heading].filter(Boolean).join(' · ')}
@@ -451,7 +456,7 @@ function Library() {
       </section>
 
       {openTrackId !== null && (
-        <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section className={newLook ? `mat-leather ${s.manual}` : 'mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]'}>
           <h2 className="t-command text-[length:var(--t-lg)]">{detail ? detail.name : 'Library track'}</h2>
           {detailLoading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading the track...</p>}
           {!detailLoading && detailError && (
