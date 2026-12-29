@@ -22,7 +22,9 @@
 /* The sentences are pressed, and look it. */
 .corner#awards [aria-label='Send recognition'] button[title], .corner#awards [aria-label='Mark a milestone'] > div button { border: 3px solid #17100b; border-radius: 0; background: #fffaec; box-shadow: 0 4px 0 #17100b; color: #17120e; }
 .corner#awards [aria-label='Send recognition'] button[title]:hover, .corner#awards [aria-label='Mark a milestone'] > div button:hover { background: #ffe9ad; }
-.corner#awards [aria-label='Send recognition'] button[title]:disabled, .corner#awards [aria-label='Mark a milestone'] > div button:disabled { border-style: dashed; background: #cbbfa2; box-shadow: none; }
+.corner#awards [aria-label='Send recognition'] button[title]:disabled, .corner#awards [aria-label='Mark a milestone'] > div button:disabled { border-style: dashed; background: #cbbfa2; box-shadow: none; color: #3b3126; opacity: 1; }
+/* The house look's ring round what the keyboard is on, which a shadow of this sheet's own would take away. */
+.corner#awards .wall :is(button, li):focus-visible { box-shadow: 0 0 0 8px #17100b; }
 
 /* What was said: a strip of slips on a dark board. The words around them stand on the board's own label. */
 .corner#awards [aria-labelledby='sent-recognition-heading'] { margin: 21px 0; padding: 30px 26px; border: 0; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 0 0 10px #2a170b, 0 0 0 12px #8a5a30, 0 18px 22px 8px rgb(0 0 0 / .5); }
@@ -45,7 +47,8 @@
   .top > a { grid-area: auto; justify-self: start; }
   .corner#awards [aria-label='Send recognition'] { margin: 14px 8px; padding: 34px 22px 32px; background-position: 9px 9px, 9px calc(100% - 9px), 9px 9px, calc(100% - 9px) 9px, 0 0; background-size: calc(100% - 18px) 3px, calc(100% - 18px) 3px, 3px calc(100% - 18px), 3px calc(100% - 18px), 512px; box-shadow: 0 0 0 3px #17100b, 0 0 0 9px #c9a04a, 0 0 0 11px #6d5320, 0 16px 16px 8px rgb(0 0 0 / .5); }
   .corner#awards [aria-labelledby='sent-recognition-heading'] { margin: 10px; padding: 24px 16px; }
-  .corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing']) { padding: 134px 18px 24px; }
+  .corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing']) { padding: 142px 18px 24px; }
+  .corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing'])::before { height: 54px; }
 }
 /* Colours the reader's own: every card keeps an edge. */
 @media (forced-colors: active) { .corner#awards .wall > section { border: 2px solid; } }

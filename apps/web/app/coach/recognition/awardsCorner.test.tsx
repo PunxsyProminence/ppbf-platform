@@ -89,6 +89,8 @@ it.each<[string, Server, () => Promise<void>, string]>([
   await doing();
   expect({ ...page(drawn), sent }).toEqual(before);
   expect(drawn.getAttribute('data-surface')).toBe('kiosk');
+  // Without it the sheet loses to the house look's paper, and the frame and the ribbons are gone.
+  expect(drawn.firstElementChild?.id).toBeTruthy();
 });
 
 // The sheet finds each panel by the name it carries, so a renamed panel would lose its card and say nothing.

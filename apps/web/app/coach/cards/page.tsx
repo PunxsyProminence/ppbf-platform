@@ -508,7 +508,7 @@ export default function CoachCardsPage() {
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/cards" allowedRoles={['coach']} room="floor" showShellHeader={false}>
       <div className={newLook ? s.desk : 'space-y-[var(--s5)]'}>
-        <header className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+        <header className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Coach Cards</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Coach Cards</h1>
           <ClusterNav cluster="planning" />
