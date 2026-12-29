@@ -40,7 +40,7 @@ Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were 
 
 ### 1b: what the write sweep does, and what it found
 
-Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. Then:
+Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. It counts only when the same request, sent again, is answered the same way and changes the same tables; new ids and times of day are left out of that comparison. The read sweep likewise counts only a request gym B is answered twice the same. One that varies is not proven. Then:
 
 - each working gym A request is sent again with gym B's ids in its links, lists included;
 - a parent's requests are sent again with the parent linked to the child in gym B only;
