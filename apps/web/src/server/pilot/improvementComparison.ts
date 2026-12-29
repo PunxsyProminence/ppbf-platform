@@ -28,17 +28,18 @@
 // and the answer shown for an option (3.2) is the same under every order arm.
 //
 // Readings of the design kept here:
-//   * a band is blocked when two or more of its options are not out for a limit (section 6, "at least two options in a
-//     band could be compared") and one has an unconfirmed limit, and then no option is named anywhere (4.5: "No option
-//     is named");
+//   * when two or more of a band's options are not out for a limit (section 6, "at least two options in a band could be
+//     compared") and one has an unconfirmed limit, no option is named anywhere (4.5: "No option is named");
 //   * a band where any option not out for a limit has fewer episodes than the least (4.3, "of each option in the band"),
 //     and at least two could be compared, names nothing, and then no option is named anywhere, as with a limit, so the
 //     option tried more often cannot win by habit (section 8: "Familiar options must not win by habit"); when nothing is
 //     named for that reason the coach sees 4.5's "Not enough evidence to order these";
 //   * an option whose answer is not known still counts as one the named option must beat;
-//   * an option whose limit slice 1 could not read is "not_ordered" (section 6: "For an adult the option it touches is not
-//     ordered"; for a minor slice 1 stops the list before this runs), and is out of the comparison like one past a limit.
-//     It does not block its band: section 6 asks the confirmation only of "each option that could be compared";
+//   * an option slice 1 marks "not_ordered" is out of the comparison like one past a limit. Slice 1 gives it for a limit
+//     or level it could not check: an adult's limit it could not read (section 6: "For an adult the option it touches is
+//     not ordered"), a free-text step, a contact level or hard or open days it could not find, and a minor's
+//     sparring-level option with no 7-day number ("sparring-level options are not ordered"). It does not block its
+//     band: section 6 asks the confirmation only of "each option that could be compared";
 //   * the limit names are slice 1's OptionLimitStatus (#3188) as it is: clear, past_limit (a coach's "does not fit"
 //     included), not_ordered and confirm_first;
 //   * a standing that is missing or cannot be read here is a missing input: nothing is named (INPUT_UNREADABLE; 4.3,
@@ -67,7 +68,7 @@ export const ANSWERS = ['not_known', 'little_change', 'after_worse', 'after_bett
 export type Answer = (typeof ANSWERS)[number];
 
 /** Why an answer is "not known". */
-export const NOT_KNOWN_REASONS = ['INPUT_UNREADABLE', 'NO_EPISODE_BAR', 'RULING_C_ABSTAINED', 'SPREAD_ZERO'] as const;
+export const NOT_KNOWN_REASONS = ['NO_EPISODE_BAR', 'RULING_C_ABSTAINED', 'SPREAD_ZERO'] as const;
 export type NotKnownReason = (typeof NOT_KNOWN_REASONS)[number];
 
 /** Section 4.5: why no option is named, first that fits. */

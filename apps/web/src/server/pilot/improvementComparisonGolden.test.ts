@@ -111,7 +111,9 @@ interface Want {
   readonly comparable?: Readonly<Record<string, readonly string[]>>;
   /** The options the named option was compared with. */
   readonly comparedWith?: readonly string[];
-  /** Each episode's own answer, by execution id. */
+  /** The options each band's named option was compared with, by band key. */
+  readonly bandComparedWith?: Readonly<Record<string, readonly string[]>>;
+  /** Episodes' own answers, by execution id: only the ids given are checked. */
   readonly episodeAnswers?: Readonly<Record<string, Answer>>;
   /** Lows of the difference test, [option, against, low], in the first band that has the pair, worked out apart from this code (scipy's t), to 9 places. */
   readonly lows?: readonly (readonly [string, string, number])[];
@@ -152,7 +154,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'ruling-c-abstains-on-one', why: 'ruling C abstains on one of A\'s episodes, so A\'s answer is not known',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...RISING }, { option: B, ...FLAT }]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
-    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'either_way' } },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'either_way' }, episodeAnswers: { w2: 'not_known' } },
   },
   {
     id: 'spread-zero', why: 'every reading the same within its five: no spread, no range, nothing said',
@@ -292,7 +294,7 @@ const CASES: GoldenCase[] = [
     id: 'confirm-blocks-other-band', why: 'in the long band C is unconfirmed beside D: the short band would name A, but nothing is named anywhere',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: DRILL_D, ...FLAT, sessions: 10 }]),
     standings: { ...allClear(KA, KB, KD), [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
-    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC] },
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC], bandComparedWith: { '0|0|0': [], '1|0|0': [] } },
   },
   {
     id: 'practice-only-not-named', why: 'A\'s change was seen only where it was trained, and B\'s elsewhere',
@@ -334,6 +336,16 @@ const CASES: GoldenCase[] = [
     ]),
     standings: allClear(KA, KB, KC), values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'disagree-before-too-few', why: 'A is named in the short band and B in the middle one, and the long band is short: the bands disagreeing is the reason given first',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT },
+      { option: B, ...STRONG, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, { option: A, ...FLAT, sessions: 10 }, { option: A, ...FLAT, sessions: 10 },
+      { option: C, ...STRONG, sessions: 30 }, { option: DRILL_D, ...FLAT, sessions: 30 }, { option: DRILL_D, ...FLAT, sessions: 30 },
+    ]),
+    standings: allClear(KA, KB, KC, KD), values: { ...twoBands([5, 20]), minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', bandNamed: { '0|0|0': null, '1|0|0': null, '2|0|0': null } },
   },
   {
     id: 'too-few-band-names-nothing', why: 'the long band would name C over A, beside B, once, which is short: it names nothing, so the bands cannot disagree, and the reason is too few episodes',
@@ -593,7 +605,8 @@ describe('comparison golden vectors', () => {
     for (const [band, name] of Object.entries(want.bandNamed ?? {})) expect(got.bands.find((b) => b.band === band)?.named).toBe(name);
     for (const [band, keys] of Object.entries(want.comparable ?? {})) expect(got.bands.find((b) => b.band === band)?.comparable).toEqual(keys);
     if (want.comparedWith) expect(got.bands.find((b) => b.named !== null)?.comparedWith).toEqual(want.comparedWith);
-    if (want.episodeAnswers) expect(Object.fromEntries(got.episodes.map((e) => [e.executionId, e.answer]))).toEqual(want.episodeAnswers);
+    for (const [band, keys] of Object.entries(want.bandComparedWith ?? {})) expect(got.bands.find((b) => b.band === band)?.comparedWith).toEqual(keys);
+    for (const [id, answer] of Object.entries(want.episodeAnswers ?? {})) expect(got.episodes.find((e) => e.executionId === id)?.answer).toBe(answer);
     for (const [x, y, low] of want.lows ?? []) {
       const found = got.bands.flatMap((b) => b.differences).find((d) => d.option === x && d.against === y);
       expect(found?.low).toBeCloseTo(low, 9);
@@ -606,8 +619,7 @@ describe('comparison golden vectors', () => {
     const answers = results.flatMap((r) => [...r.bands.flatMap((b) => b.options.map((o) => o.answer)), ...r.episodes.map((e) => e.answer)]);
     expect([...new Set(answers)].sort()).toEqual([...ANSWERS].sort());
     const reasons = results.flatMap((r) => [...r.bands.flatMap((b) => b.options.flatMap((o) => o.reasons)), ...r.episodes.flatMap((e) => e.reasons)]);
-    // INPUT_UNREADABLE is the whole comparison's, never an option's.
-    expect([...new Set(reasons)].sort()).toEqual(NOT_KNOWN_REASONS.filter((reason) => reason !== 'INPUT_UNREADABLE').sort());
+    expect([...new Set(reasons)].sort()).toEqual([...NOT_KNOWN_REASONS].sort());
     expect([...new Set(results.map((r) => r.abstain).filter((a) => a !== null))].sort()).toEqual([...ABSTAIN_REASONS].sort());
   });
 });
