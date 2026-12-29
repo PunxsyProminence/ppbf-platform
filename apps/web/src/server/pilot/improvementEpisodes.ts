@@ -20,10 +20,12 @@
 //     session, and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
 //     out, that day included. Rule 2 (lighter): only the last N readings up to that day and before the first
 //     session, the accept day not counted; a rule gap's first option leaves out only the days that raised it. Any
-//     other work on the target placed before the first session by a session or start day, delivered or not, makes
-//     this a second option. Work with neither could have come first or not: then the readings either reading would
-//     leave out are all left out, since the second option's anchor (its ask, or its recorded day) can be earlier
-//     than the first option's.
+//     other work on the target that began before this one, by a session or start day, delivered or not, makes this
+//     a second option. Where the order is not known, the readings either reading would leave out are all left out,
+//     since the second option's anchor (its ask, or its recorded day) can be earlier than the first option's: other
+//     work that began on or after this one's first day but before its first session, and work with neither day
+//     unless its recorded or accept day is on or after the first session ("Asking again later never changes a past
+//     episode"). A record's days never make work earlier.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
@@ -183,6 +185,7 @@ const latest = (days: readonly (string | null)[]): string | null => (
 );
 const isWhole = (value: unknown, minimum: number): value is number => Number.isInteger(value) && (value as number) >= minimum;
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const isRecord = (value: unknown): boolean => typeof value === 'object' && value !== null;
 
 function mean(values: readonly number[]): number {
   let total = 0;
@@ -229,6 +232,8 @@ export function assertEpisodeRules(rules: EpisodeRules): void {
 
 function targetReasons(input: EpisodeInput): TargetReason[] {
   const { target, readings, executions } = input;
+  // A missing part is unreadable, not a thrown error.
+  if (!isRecord(target)) return ['UNREADABLE_TARGET'];
   const reasons: TargetReason[] = [];
   if (target.better !== 'increase' && target.better !== 'decrease') reasons.push('NO_DIRECTION');
   const trigger = target.trigger;
@@ -238,20 +243,20 @@ function targetReasons(input: EpisodeInput): TargetReason[] {
     || (trigger !== null && (!isDay(trigger?.evaluationDay) || !isWhole(trigger?.firingSideDays, 1)))) {
     reasons.push('UNREADABLE_TARGET');
   }
-  const readable = (r: EpisodeReading): boolean => isDay(r.day)
+  const readable = (r: EpisodeReading): boolean => isRecord(r) && isDay(r.day)
     && (r.time === undefined || r.time === null || (typeof r.time === 'string' && CLOCK.test(r.time)))
     && (r.observers === null || (Array.isArray(r.observers) && r.observers.every((o) => typeof o === 'string')))
     && (target.kind === 'energy'
       ? Number.isInteger(r.value) && r.value >= WELLNESS_SCALE_MIN && r.value <= WELLNESS_SCALE_MAX
       : Number.isFinite(r.value) && r.value >= 0 && r.value <= 1);
-  if (!readings.every(readable)) reasons.push('UNREADABLE_READING');
+  if (!Array.isArray(readings) || !readings.every(readable)) reasons.push('UNREADABLE_READING');
   // Energy is one answer a gym day, so two on a day are out of order too.
   else if (readings.some((r, i) => i > 0 && (r.day < readings[i - 1].day || (target.kind === 'energy' && r.day === readings[i - 1].day)))) {
     reasons.push('READINGS_OUT_OF_ORDER');
   }
-  const ids = new Set(executions.map((e) => e.id));
   const adherence: readonly string[] = [...DELIVERED_ADHERENCE, ...UNDELIVERED_ADHERENCE];
-  if (ids.size < executions.length || !executions.every((e) => isText(e.id)
+  if (!Array.isArray(executions) || new Set(executions.map((e) => (isRecord(e) ? e.id : null))).size < executions.length
+    || !executions.every((e) => isRecord(e) && isText(e.id)
     && adherence.includes(e.adherence)
     && (e.startDay === null || isDay(e.startDay))
     && (e.option === null || isOption(e.option))
@@ -302,11 +307,17 @@ function leftOut(
     });
     return out;
   }
-  // Lighter. Other work placed before the first session, as rule 4 places it, makes this a second option. Work that
-  // nothing places could have come first or not, so both sets are left out.
+  // Lighter. Other work that began before this one, placed as rule 4 places work, makes this a second option. Where
+  // the order is not known, both sets are left out: other work that began on or after this one's first day but
+  // before its first session, or work nothing places unless its record dates it on or after the first session.
   const others = input.executions.filter((other) => other.id !== execution.id);
-  const earlier = others.some((other) => (placedDays(other)[0] ?? firstSessionDay) < firstSessionDay);
-  const unsure = !earlier && others.some((other) => placedDays(other).length === 0);
+  const mine = placedDays(execution)[0] ?? firstSessionDay;
+  const earlier = others.some((other) => (placedDays(other)[0] ?? mine) < mine);
+  const unsure = !earlier && others.some((other) => {
+    const began = placedDays(other)[0] ?? null;
+    const dated = [other.recordedDay, other.acceptance?.day ?? null].filter((day) => day !== null).sort()[0];
+    return began !== null ? began < firstSessionDay : dated === undefined || dated < firstSessionDay;
+  });
   const n = rules.rule2.lastN;
   const lastN = (anchor: string | null): Set<number> | null => {
     if (anchor === null) return null;
