@@ -303,6 +303,11 @@ const CASES: GoldenCase[] = [
     want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
   },
   {
+    id: 'other-work-accepted-after-its-session-stored-out-of-order', why: 'the same with its session days stored as day 30, then day 28: the first session is day 28, before the acceptance, so it bounds nothing',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(29) }, recordedDay: D(30), sessionDays: [D(30), D(28)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
     id: 'other-work-start-after-its-session', why: 'other work with a start day of 40 but a session on day 30: a session came first, so the start day dates nothing, and the work may have begun in the span',
     input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: null, startDay: D(40), recordedDay: D(40), sessionDays: [D(30)] })] }), rules: STRICT,
     want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
@@ -737,6 +742,15 @@ const CASES: GoldenCase[] = [
     input: base({
       target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
       executions: [work({ acceptance: null, startDay: D(20) }), work({ id: 'other', option: B, acceptance: null, recordedDay: D(30), sessionDays: [D(40)] })],
+    }),
+    rules: lighter(2), want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_AFTER'] },
+    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-later-work-start-after-its-session', why: 'the same work with a session on day 40 and a start day of 45: a session came first, so the start day dates nothing; the order is not known and both sets go, and it may fall in the span',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, startDay: D(20) }), work({ id: 'other', option: B, acceptance: null, startDay: D(45), recordedDay: D(30), sessionDays: [D(40)] })],
     }),
     rules: lighter(2), want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_AFTER'] },
     phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
