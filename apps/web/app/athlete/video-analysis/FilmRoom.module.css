@@ -6,7 +6,7 @@
 .room > * { min-width: 0; margin: 0; }
 .room :is(p, li, h1, h2, h3) { overflow-wrap: anywhere; }
 /* The app's bar is two or three rows deep up to a small laptop's width: an opened round's title stops clear of it. */
-.room :is(a, button, h2, [data-film-row]) { scroll-margin-block: 200px 90px; }
+.room :is(a, button, h2, [data-film-row], .picture) { scroll-margin-block: 200px 90px; }
 .top > * + * { margin-top: 10px; }
 .room h2 { font-size: 28px; }
 
@@ -38,7 +38,8 @@
 .sheet { padding: 24px 20px; }
 .foot { display: flex; flex-wrap: wrap; gap: 16px; }
 
-@media (min-width: 720px) { .room { padding: 48px 28px 40px; } .cabinet { padding: 16px 16px 84px; } .cabinet::after { bottom: 14px; } .sheet { padding: 28px; } }
+/* Two rows at most from here, and an upright film still ends on a laptop's screen. */
+@media (min-width: 720px) { .room :is(a, button, h2, [data-film-row], .picture) { scroll-margin-top: 160px; } .room { padding: 48px 28px 40px; } .cabinet { padding: 16px 16px 84px; } .cabinet::after { bottom: 14px; } .sheet { padding: 28px; } }
 @media (min-width: 1000px) {
   /* The set and the sheets stand on the left; the reel hangs down the right, as long as it is. */
   .room { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 32px; }
