@@ -93,6 +93,8 @@ it.each(MANUALS.map((one) => [one.name, one] as const))('says every word of %s',
   const seen = await bothWays({ tracks: [manual] }, () => press(name));
   expect(seen.words).toContain(`H2 ${name}`);
   expect(seen.asked).toHaveLength(2);
+  // A wide table moves in a box of its own, so the page does not.
+  for (const table of document.querySelectorAll('table')) expect(table.parentElement).toHaveProperty('className', expect.stringContaining('overflow-x-auto'));
 });
 
 it.each([

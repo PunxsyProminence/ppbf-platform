@@ -23,6 +23,13 @@
 .manual :is(td, th) { overflow-wrap: normal; }
 .room :is(a, button, summary) { scroll-margin-block: 280px 90px; }
 
-@media (max-width: 620px) { .cover { border-left-width: 30px; } .cover::before { left: -22px; } }
-@media print { .cover::after { content: none; } }
+@media (max-width: 620px) {
+  .shelves { row-gap: 40px; }
+  .cover { padding: 8px 12px 12px; border-width: 8px 8px 8px 26px; }
+  .cover::before { inset: -8px auto -8px -18px; }
+  .cover::after { top: calc(100% + 9px); height: 14px; }
+  .name.name.name { font-size: 23px; }
+  .cover > p:last-of-type { margin-bottom: 8px; }
+}
+@media print { .room > header > h1 { font-size: 32px !important; } .cover { break-inside: avoid; } .cover::after { content: none; } }
 @media (forced-colors: active) { .manual { border: 2px solid; } }

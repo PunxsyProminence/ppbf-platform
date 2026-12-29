@@ -13,8 +13,9 @@
 /* An index card: a red line under what is said, blue ruling under the rest. */
 .card { min-width: 0; padding: 14px 16px 14px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 4px 8px rgb(0 0 0 / .55); color: #17120e; overflow-wrap: anywhere; }
 .card.card > p { font-size: var(--t-md); line-height: 1.4; }
-.card.card > p:first-child { padding-bottom: 8px; border-bottom: 3px solid #a3211a; font: 400 27px/1.2 var(--head); letter-spacing: .01em; }
+.card.card > p:first-child { padding-bottom: 8px; border-bottom: 3px solid #a3211a; font: 400 27px/1.2 var(--head, Impact, sans-serif); letter-spacing: .01em; }
 .card.card > p + p + p { margin-top: 6px; padding-top: 8px; border-top: 2px solid rgb(31 61 92 / .45); }
 .room :is(a, button, input, select) { scroll-margin-block: 280px 90px; }
 
+@media print { .room > header > h1 { font-size: 32px !important; } .card { break-inside: avoid; } .box, .find, .card { box-shadow: none; } .box { background: none; } }
 @media (forced-colors: active) { .find, .box, .card { border: 2px solid; } }
