@@ -118,7 +118,11 @@ describe('inputs and rules', () => {
 
 describe('nothing in the app calls it (slice 2 is not wired)', () => {
   const APP = path.resolve(__dirname, '../../..');
-  const ALLOWED = new Set(['improvementEpisodes.test.ts', 'improvementEpisodesGolden.test.ts']);
+  // The comparison (slice 2b) is the one module that reads episodes, and it is not wired either.
+  const ALLOWED = new Set([
+    'improvementEpisodes.test.ts', 'improvementEpisodesGolden.test.ts',
+    'improvementComparison.ts', 'improvementComparison.test.ts', 'improvementComparisonGolden.test.ts',
+  ]);
 
   function sources(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

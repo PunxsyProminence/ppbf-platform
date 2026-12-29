@@ -1,0 +1,343 @@
+// SHADOW item 21, slice 2b: the comparison (docs/current/SHADOW_IMPROVE_DESIGN.md sections 3.2, 3.3, 4.3 and 4.5).
+//
+// Pure, and nothing in the app calls it. It takes one athlete's episodes on one target (improvementEpisodes.ts), each
+// option's limit and setting (slices 1 and 6 produce them), the values and the arms, and gives each option's answer, each
+// episode's answer and "Improved after", and the one option that may be named, or why none is. Closed-form arithmetic on
+// this athlete's own readings only: no language model, no other athlete, nothing stored. Nothing here is shown until the
+// simulation passes (section 8); research/sim/golden/improvement_comparison.json holds it for the slice 3 Python copy.
+//
+// The spread is pooled over every usable episode's five-and-five, four degrees of freedom a group. An option's average
+// over m episodes in a band has reading-error variance spread² x allowance x (1/5 + 1/5) / m. A range is the value plus
+// or minus a Student t multiple of its standard error, with the t from the beta quantile (no new numerics).
+//
+// THE ARMS (every one the simulation compares; App Overwatch, #3005 comment 8188849183, answer A):
+//   range 'simple'   -- the variance above.
+//   range 'wider'    -- the scatter of episode values round their own option's average, pooled over every (option, band)
+//                       with two or more episodes, divided by m, is set against the simple figure; the larger is used,
+//                       with its degrees of freedom. With no option repeated it is the simple range (section 4.3).
+//   order 'difference' (c) -- options are compared by the difference of their average changes (section 4.3).
+//   order 'per_session' (d) -- the same test on each episode's change divided by its delivered sessions; the reading-
+//                       error variance of the average becomes spread² x allowance x (1/5 + 1/5) x sum(1/n_i²) / m², and
+//                       the wider range's scatter is of the per-session values. The sessions band stays.
+//   order 'pulled' (e) -- each option's average change in the band is pulled toward zero as if K0 episodes of zero change
+//                       were added, m x average / (m + K0), and its error is scaled by the same m / (m + K0). One K0, an
+//                       input with no default, taken from a list fixed in slice 3b's pre-registration. The form is section
+//                       4.6's K (call 18) with zero in place of the gym total.
+// Each order arm changes the difference test only. Bands, answer 4 for a named option, the whole range of every
+// difference above zero, the limits, the practice-only guard and the least number of episodes are (c)'s under every arm,
+// and the answer shown for an option (3.2) is the same under every order arm.
+//
+// Readings of the design kept here: a band is blocked when two or more options have usable episodes in it and one has
+// an unconfirmed limit, and then no option is named anywhere (4.5: "No option is named"); an option whose answer is not
+// known still counts as one the named option must beat; a missing standing is an unconfirmed limit and an unknown setting.
+
+import type { Episode, EpisodesResult, RecordedOption } from './improvementEpisodes';
+import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
+import { betaQuantile } from './patterns/inference/beta';
+import {
+  assertDualCriterionRule,
+  assertSingleCaseDesignPolicy,
+  assessRulingC,
+  type DualCriterionRule,
+  type SingleCaseDesignPolicy,
+  type SingleCaseVerdict,
+} from './patterns/inference/singleCase';
+
+/** Section 3.2's answers, in its order. 'after_better' is answer 4, "readings after were higher" turned to the better side. */
+export const ANSWERS = ['not_known', 'little_change', 'after_worse', 'after_better', 'either_way'] as const;
+export type Answer = (typeof ANSWERS)[number];
+
+/** Why an answer is "not known". */
+export const NOT_KNOWN_REASONS = ['INPUT_UNREADABLE', 'NO_EPISODE_BAR', 'RULING_C_ABSTAINED', 'SPREAD_ZERO'] as const;
+export type NotKnownReason = (typeof NOT_KNOWN_REASONS)[number];
+
+/** Section 4.5: why no option is named, first that fits. */
+export const ABSTAIN_REASONS = [
+  'INPUT_UNREADABLE', 'FEWER_THAN_TWO_OPTIONS', 'DIFFERENT_CONDITIONS', 'CONFIRM_LIMITS', 'BANDS_DISAGREE', 'NO_CLEAR_DIFFERENCE',
+] as const;
+export type AbstainReason = (typeof ABSTAIN_REASONS)[number];
+
+export interface OptionStanding {
+  /** From the limits (slice 1): past a limit and "does not fit" are out of the comparison and mentioned. */
+  readonly limit: 'clear' | 'past_limit' | 'does_not_fit' | 'unconfirmed';
+  /** From the settings (slice 6). */
+  readonly setting: 'shown_elsewhere' | 'practice_only' | 'not_known';
+}
+
+/** The values the simulation chooses. None is approved here. */
+export interface ComparisonValues {
+  readonly confidence: number;
+  readonly allowance: number;
+  readonly minEpisodesPerOption: number;
+  /** Ascending edges; a value on an edge is in the band above it. */
+  readonly bandEdges: { readonly sessions: readonly number[]; readonly days: readonly number[]; readonly startingLevel: readonly number[] };
+  /** The smallest change that matters; null until a source supplies it, and then answer 2 is never given. */
+  readonly smallestChange: number | null;
+  /** Ruling C's approved values for episodes; null while none exists, and then every answer is "not known". */
+  readonly episodeBar: { readonly singleCasePolicy: SingleCaseDesignPolicy; readonly dualCriterionRule: DualCriterionRule } | null;
+}
+
+export interface ComparisonArms {
+  readonly order: 'difference' | 'per_session' | 'pulled';
+  /** K0: a positive number for 'pulled', and null for the others. No default. */
+  readonly pull: number | null;
+  readonly range: 'simple' | 'wider';
+}
+
+export interface Estimate {
+  readonly value: number;
+  readonly variance: number;
+  readonly df: number;
+}
+
+export interface Answered {
+  readonly answer: Answer;
+  readonly reasons: readonly NotKnownReason[];
+  /** The range; null when the answer is not known. */
+  readonly low: number | null;
+  readonly high: number | null;
+}
+
+export interface BandOption extends Answered {
+  readonly option: string;
+  readonly episodes: number;
+  /** Average change in the better direction. */
+  readonly change: number;
+  /** What the difference test uses under the order arm; null when there is no spread. */
+  readonly order: Estimate | null;
+}
+
+export interface Band {
+  readonly band: string;
+  readonly options: readonly BandOption[];
+  readonly comparable: readonly string[];
+  readonly tooFewEpisodes: readonly string[];
+  readonly leftOutForLimit: readonly string[];
+  readonly unconfirmed: readonly string[];
+  readonly named: string | null;
+  readonly comparedWith: readonly string[];
+}
+
+export interface EpisodeAnswer extends Answered {
+  readonly executionId: string;
+  readonly option: string;
+  readonly band: string;
+  readonly rulingC: SingleCaseVerdict | null;
+  /** Section 3.3: answer 4 on this one episode and both of ruling C's tests met. Never that the work was the cause. */
+  readonly improvedAfter: boolean;
+}
+
+export interface Comparison {
+  readonly state: 'read' | 'unreadable';
+  readonly named: string | null;
+  readonly abstain: AbstainReason | null;
+  /** Options to confirm before anything can be named. */
+  readonly confirm: readonly string[];
+  readonly spread: { readonly variance: number; readonly df: number } | null;
+  readonly bands: readonly Band[];
+  readonly episodes: readonly EpisodeAnswer[];
+}
+
+const PHASE_TERM = (1 / APPROVED_ATHLETE_LESSON_V1.baselinePoints) + (1 / APPROVED_ATHLETE_LESSON_V1.afterPoints);
+const ABSTAINS: readonly SingleCaseVerdict[] = ['insufficient_evidence', 'baseline_unstable'];
+
+/** The key an option is compared by: kind, lineage, version and demand level. */
+export const optionKey = (option: RecordedOption): string => JSON.stringify([option.kind, option.lineage, option.version, option.demandLevel]);
+
+function mean(values: readonly number[]): number {
+  let total = 0;
+  for (const value of values) total += value;
+  return total / values.length;
+}
+
+/** Sum of squares round each group's own mean, and its degrees of freedom (groups of one add nothing). */
+function pooled(groups: readonly (readonly number[])[]): { variance: number; df: number } | null {
+  let squares = 0;
+  let df = 0;
+  for (const group of groups) {
+    if (group.length < 2) continue;
+    const centre = mean(group);
+    for (const value of group) {
+      const d = value - centre;
+      squares += d * d;
+    }
+    df += group.length - 1;
+  }
+  return df > 0 ? { variance: squares / df, df } : null;
+}
+
+/** The two-sided Student t multiple: P(|T| > t) = I_{df/(df+t²)}(df/2, 1/2) = 1 - confidence. */
+export function tMultiple(df: number, confidence: number): number {
+  if (!(df > 0) || !(confidence > 0 && confidence < 1)) throw new RangeError('tMultiple needs df > 0 and confidence in (0, 1).');
+  const x = betaQuantile(df / 2, 0.5, 1 - confidence);
+  return Math.sqrt((df * (1 - x)) / x);
+}
+
+const ascending = (edges: unknown): boolean => Array.isArray(edges)
+  && edges.every((edge, i) => Number.isFinite(edge) && (i === 0 || edge > edges[i - 1]));
+
+/** A bad value or arm is a caller's bug, not an abstention. */
+export function assertComparisonSetup(values: ComparisonValues, arms: ComparisonArms): void {
+  const fail = (what: string): never => { throw new TypeError(`COMPARISON_SETUP_INVALID: ${what}`); };
+  if (!(values.confidence > 0 && values.confidence < 1)) fail('confidence must be strictly between 0 and 1.');
+  if (!(Number.isFinite(values.allowance) && values.allowance >= 1)) fail('allowance must be at least 1.');
+  if (!(Number.isInteger(values.minEpisodesPerOption) && values.minEpisodesPerOption >= 1)) fail('minEpisodesPerOption must be a whole number, at least 1.');
+  const edges = values.bandEdges;
+  if (!edges || !ascending(edges.sessions) || !ascending(edges.days) || !ascending(edges.startingLevel)) fail('band edges must be ascending finite numbers.');
+  if (values.smallestChange !== null && !(Number.isFinite(values.smallestChange) && values.smallestChange > 0)) fail('smallestChange is null or positive.');
+  if (values.episodeBar !== null) {
+    assertSingleCaseDesignPolicy(values.episodeBar.singleCasePolicy);
+    assertDualCriterionRule(values.episodeBar.dualCriterionRule);
+  }
+  if (!['difference', 'per_session', 'pulled'].includes(arms.order)) fail('order must be difference, per_session or pulled.');
+  if (arms.order === 'pulled' ? !(Number.isFinite(arms.pull) && (arms.pull as number) > 0) : arms.pull !== null) {
+    fail('pull (K0) is a positive number for pulled, and null otherwise.');
+  }
+  if (arms.range !== 'simple' && arms.range !== 'wider') fail('range must be simple or wider.');
+}
+
+const bandIndex = (edges: readonly number[], value: number): number => edges.filter((edge) => edge <= value).length;
+
+function answerOf(estimate: Estimate | null, reasons: NotKnownReason[], values: ComparisonValues): Answered {
+  if (reasons.length > 0 || estimate === null) return { answer: 'not_known', reasons, low: null, high: null };
+  const half = tMultiple(estimate.df, values.confidence) * Math.sqrt(estimate.variance);
+  const low = estimate.value - half;
+  const high = estimate.value + half;
+  const delta = values.smallestChange;
+  let answer: Answer = 'either_way';
+  if (delta !== null && low > -delta && high < delta) answer = 'little_change';
+  else if (high < 0) answer = 'after_worse';
+  else if (low > 0) answer = 'after_better';
+  return { answer, reasons, low, high };
+}
+
+export function compareOptions(
+  result: EpisodesResult,
+  standings: Readonly<Record<string, OptionStanding>>,
+  values: ComparisonValues,
+  arms: ComparisonArms,
+): Comparison {
+  assertComparisonSetup(values, arms);
+  if (result.state === 'unreadable') {
+    return { state: 'unreadable', named: null, abstain: 'INPUT_UNREADABLE', confirm: [], spread: null, bands: [], episodes: [] };
+  }
+  const usable = result.episodes.filter((e): e is Episode & { option: RecordedOption; change: number; startingLevel: number } => e.usable);
+  const standing = (key: string): OptionStanding => (Object.hasOwn(standings, key) ? standings[key] : { limit: 'unconfirmed', setting: 'not_known' });
+  const spreadFit = pooled(usable.flatMap((e) => [e.beforeValues, e.afterValues]));
+  const spread = spreadFit !== null && spreadFit.variance > 0 ? spreadFit : null;
+  const bar = values.episodeBar;
+  const rated = usable.map((e) => {
+    const edges = values.bandEdges;
+    return {
+      episode: e,
+      key: optionKey(e.option),
+      band: [bandIndex(edges.sessions, e.sessions), bandIndex(edges.days, e.daysFirstToLast!), bandIndex(edges.startingLevel, e.startingLevel)],
+      perSession: e.change / e.sessions,
+      rulingC: bar === null ? null : assessRulingC(
+        { baseline: e.beforeValues, treatment: e.afterValues, direction: result.better! },
+        bar.singleCasePolicy,
+        bar.dualCriterionRule,
+      ).verdict,
+    };
+  });
+  type Rated = (typeof rated)[number];
+  const bandKey = (r: Rated) => r.band.join('|');
+  const groups = new Map<string, Rated[]>();
+  for (const r of rated) {
+    const id = `${bandKey(r)}#${r.key}`;
+    groups.set(id, [...(groups.get(id) ?? []), r]);
+  }
+  const betweenChange = pooled([...groups.values()].map((g) => g.map((r) => r.episode.change)));
+  const betweenPerSession = pooled([...groups.values()].map((g) => g.map((r) => r.perSession)));
+
+  /** The estimate of an average under the range arm: the reading-error figure, or the between-episode one if larger. */
+  const estimate = (value: number, readingTerm: number, between: { variance: number; df: number } | null, m: number): Estimate | null => {
+    if (spread === null) return null;
+    const simple = { value, variance: spread.variance * values.allowance * PHASE_TERM * readingTerm, df: spread.df };
+    if (arms.range === 'wider' && between !== null && between.variance / m > simple.variance) {
+      return { value, variance: between.variance / m, df: between.df };
+    }
+    return simple;
+  };
+  const notKnown = (members: readonly Rated[]): NotKnownReason[] => [
+    ...(bar === null ? ['NO_EPISODE_BAR' as const] : []),
+    ...(members.some((r) => r.rulingC !== null && ABSTAINS.includes(r.rulingC)) ? ['RULING_C_ABSTAINED' as const] : []),
+    ...(spread === null ? ['SPREAD_ZERO' as const] : []),
+  ];
+
+  const episodes: EpisodeAnswer[] = rated.map((r) => {
+    const answered = answerOf(estimate(r.episode.change, 1, betweenChange, 1), notKnown([r]), values);
+    return {
+      executionId: r.episode.executionId, option: r.key, band: bandKey(r), rulingC: r.rulingC, ...answered,
+      improvedAfter: answered.answer === 'after_better' && r.rulingC === 'effect_supported',
+    };
+  });
+
+  const bandKeys = [...new Set(rated.map(bandKey))].sort((a, b) => {
+    const [x, y] = [a.split('|').map(Number), b.split('|').map(Number)];
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+  });
+  const bands: Band[] = bandKeys.map((band) => {
+    const members = rated.filter((r) => bandKey(r) === band);
+    const keys = [...new Set(members.map((r) => r.key))].sort();
+    const options: BandOption[] = keys.map((key) => {
+      const group = members.filter((r) => r.key === key);
+      const m = group.length;
+      const change = mean(group.map((r) => r.episode.change));
+      const shown = estimate(change, 1 / m, betweenChange, m);
+      let order = shown;
+      if (arms.order === 'per_session') {
+        let inverseSquares = 0;
+        for (const r of group) inverseSquares += 1 / (r.episode.sessions * r.episode.sessions);
+        order = estimate(mean(group.map((r) => r.perSession)), inverseSquares / (m * m), betweenPerSession, m);
+      } else if (arms.order === 'pulled' && shown !== null) {
+        const f = m / (m + (arms.pull as number));
+        order = { value: f * change, variance: f * f * shown.variance, df: shown.df };
+      }
+      return { option: key, episodes: m, change, order, ...answerOf(shown, notKnown(group), values) };
+    });
+    const out = keys.filter((key) => ['past_limit', 'does_not_fit'].includes(standing(key).limit));
+    const unconfirmed = keys.length >= 2 ? keys.filter((key) => standing(key).limit === 'unconfirmed') : [];
+    const tooFewEpisodes = options.filter((o) => !out.includes(o.option) && o.episodes < values.minEpisodesPerOption).map((o) => o.option);
+    const compared = options.filter((o) => !out.includes(o.option) && !tooFewEpisodes.includes(o.option));
+    const settings = new Set(compared.map((o) => standing(o.option).setting));
+    const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
+      && (settings.size === 1 || standing(o.option).setting === 'shown_elsewhere');
+    const winner = unconfirmed.length > 0 || compared.length < 2 ? undefined : compared.find((x) => canBeNamed(x)
+      && compared.every((y) => {
+        if (y === x) return true;
+        if (y.order === null) return false;
+        const variance = x.order!.variance + y.order.variance;
+        const df = Math.min(x.order!.df, y.order.df);
+        return x.order!.value - y.order.value - tMultiple(df, values.confidence) * Math.sqrt(variance) > 0;
+      }));
+    return {
+      band,
+      options,
+      comparable: compared.map((o) => o.option),
+      tooFewEpisodes,
+      leftOutForLimit: out,
+      unconfirmed,
+      named: winner?.option ?? null,
+      comparedWith: winner ? compared.filter((o) => o !== winner).map((o) => o.option) : [],
+    };
+  });
+
+  const confirm = [...new Set(bands.flatMap((b) => b.unconfirmed))].sort();
+  const named = [...new Set(bands.flatMap((b) => (b.named === null ? [] : [b.named])))];
+  let abstain: AbstainReason | null = null;
+  if (new Set(rated.map((r) => r.key)).size < 2) abstain = 'FEWER_THAN_TWO_OPTIONS';
+  else if (!bands.some((b) => b.options.length >= 2)) abstain = 'DIFFERENT_CONDITIONS';
+  else if (confirm.length > 0) abstain = 'CONFIRM_LIMITS';
+  else if (named.length > 1) abstain = 'BANDS_DISAGREE';
+  else if (named.length === 0) abstain = 'NO_CLEAR_DIFFERENCE';
+  return {
+    state: 'read',
+    named: abstain === null ? named[0] : null,
+    abstain,
+    confirm,
+    spread,
+    bands,
+    episodes,
+  };
+}
