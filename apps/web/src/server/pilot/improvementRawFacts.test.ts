@@ -1,14 +1,15 @@
 /**
  * Raw facts around a piece of work (improvementRawFacts.ts; design sections
- * 3.1, 4.1 "A reading" and 4.2). Readings in the shape slice 2 takes, and the
- * three costs, each a number or "not known" with its reason.
+ * 3.1, 4.1 "A reading" and 4.2). Readings in the shape slice 2 takes, the
+ * three costs, each a number or "not known" with its reason, and the setting
+ * standing (App Overwatch 8191315834).
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 import type { GapOutcomeReading } from './gapOutcome';
-import { behaviourReadings, energyReadings, workCosts } from './improvementRawFacts';
+import { behaviourReadings, energyReadings, settingStanding, workCosts } from './improvementRawFacts';
 import type { BehaviourObservation } from './patterns/types';
 import type { WeeklyCoverageRow, WeeklyLoadRow } from './weeklySessionLoad';
 
@@ -312,8 +313,114 @@ describe('costs: load, only over fully rated or marked-rest weeks', () => {
   });
 });
 
+describe('setting standing: 3.1\'s window, the 2nd to the 6th gym day after the last delivered session', () => {
+  const TRAINED = 'context:sparring_drills';
+  const LAST_SESSION = '2026-05-10';
+  /** The window is 2026-05-12 to 2026-05-16; 05-17 at the gym is after it. */
+  const CLOSED = '2026-05-18T00:00:00.000Z';
+  const on = (day: string) => `${day}T16:00:00.000Z`;
+  const standing = (reports: BehaviourObservation[], overrides: Partial<Parameters<typeof settingStanding>[0]> = {}) => settingStanding({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, direction: 'increase',
+    trainedSettingKey: TRAINED, lastSessionDay: LAST_SESSION, reports, asOf: CLOSED, ...overrides,
+  });
+  const inTrained = (sessionId: string, day: string, extra: Partial<BehaviourObservation> = {}) => report(sessionId, on(day), { taskContextKey: TRAINED, ...extra });
+
+  test('shown in another known setting in the window is shown_elsewhere, each day and setting once, oldest first', () => {
+    expect(standing([
+      inTrained('s1', '2026-05-12'),
+      report('s2', on('2026-05-14'), { taskContextKey: 'context:open_sparring' }),
+      report('s2', '2026-05-14T16:05:00.000Z', { taskContextKey: 'context:open_sparring' }),
+      report('s3', on('2026-05-13'), { taskContextKey: 'context:technical_sparring' }),
+      report('s4', on('2026-05-13'), { taskContextKey: 'drill:jab-cross' }),
+    ])).toEqual({
+      standing: 'shown_elsewhere',
+      sightings: [
+        { day: '2026-05-13', setting: 'context:technical_sparring' },
+        { day: '2026-05-14', setting: 'context:open_sparring' },
+      ],
+    });
+  });
+
+  test('for decrease the wanted side is a chance without the behaviour', () => {
+    const elsewhere = (polarity: BehaviourObservation['polarity']) => report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring', polarity });
+    expect(standing([elsewhere('counterexample')], { direction: 'decrease' }))
+      .toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-13', setting: 'context:open_sparring' }] });
+    expect(standing([elsewhere('occurrence')], { direction: 'decrease' })).toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN'] });
+    expect(standing([inTrained('s1', '2026-05-12', { polarity: 'counterexample' }), elsewhere('occurrence')], { direction: 'decrease' }))
+      .toEqual({ standing: 'practice_only' });
+  });
+
+  test('shown only in the trained setting, every report in the window in a known setting, is practice_only', () => {
+    expect(standing([
+      inTrained('s1', '2026-05-12'),
+      inTrained('s1', '2026-05-12T16:05:00.000Z', { polarity: 'counterexample' }),
+      report('s2', on('2026-05-16'), { taskContextKey: 'context:open_sparring', polarity: 'counterexample' }),
+      report('s0', on('2026-05-11'), { taskContextKey: 'drill:jab-cross' }),
+      report('s9', on('2026-05-17'), { taskContextKey: 'drill:jab-cross' }),
+    ])).toEqual({ standing: 'practice_only' });
+  });
+
+  test('the window is the 2nd to the 6th day: a sighting on the 1st or the 7th is not one', () => {
+    const elsewhere = (sessionId: string, day: string) => report(sessionId, on(day), { taskContextKey: 'context:open_sparring' });
+    expect(standing([elsewhere('s1', '2026-05-11'), elsewhere('s2', '2026-05-17')])).toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN'] });
+    expect(standing([elsewhere('s1', '2026-05-12')])).toMatchObject({ standing: 'shown_elsewhere' });
+    expect(standing([elsewhere('s1', '2026-05-16')])).toMatchObject({ standing: 'shown_elsewhere' });
+  });
+
+  test('a report in the window with no known setting keeps it from practice_only, not from shown_elsewhere', () => {
+    for (const key of ['drill:jab-cross', 'block:b1', 'context:garage']) {
+      expect(standing([inTrained('s1', '2026-05-12'), report('s2', on('2026-05-13'), { taskContextKey: key, polarity: 'counterexample' })]))
+        .toEqual({ standing: 'not_known', reasons: ['SETTING_NOT_KNOWN'] });
+    }
+  });
+
+  test('an attempt the coaches disagree on is no sighting, and in another setting it keeps the work from practice_only', () => {
+    const disputed = (key: string) => [
+      report('s2', on('2026-05-13'), { taskContextKey: key, opportunityKey: 'rep-x' }),
+      report('s2', '2026-05-13T16:00:05.000Z', { taskContextKey: key, opportunityKey: 'rep-x', observerAccountId: 'coach-b', polarity: 'counterexample' }),
+    ];
+    expect(standing([inTrained('s1', '2026-05-12'), ...disputed('context:open_sparring')])).toEqual({ standing: 'not_known', reasons: ['DISPUTED_ELSEWHERE'] });
+    expect(standing(disputed(TRAINED))).toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN'] });
+  });
+
+  test('practice_only waits for the window\'s last gym day to end; a sighting does not', () => {
+    const trainedOnly = [inTrained('s1', '2026-05-12')];
+    expect(standing(trainedOnly, { asOf: '2026-05-17T03:59:00.000Z' })).toEqual({ standing: 'not_known', reasons: ['WINDOW_OPEN'] });
+    expect(standing(trainedOnly, { asOf: '2026-05-17T04:00:00.000Z' })).toEqual({ standing: 'practice_only' });
+    expect(standing([report('s2', on('2026-05-12'), { taskContextKey: 'context:open_sparring' })], { asOf: '2026-05-13T00:00:00.000Z' }))
+      .toMatchObject({ standing: 'shown_elsewhere' });
+  });
+
+  test('a report made after asOf, another athlete\'s, or a superseded one is not counted', () => {
+    const elsewhere = report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring' });
+    expect(standing([elsewhere], { asOf: '2026-05-13T15:00:00.000Z' })).toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN', 'WINDOW_OPEN'] });
+    expect(standing([{ ...elsewhere, athleteId: 'athlete-2' }])).toEqual({ standing: 'not_known', reasons: ['NOT_SHOWN'] });
+    const correction = report('s2', '2026-05-13T16:10:00.000Z', { taskContextKey: 'context:open_sparring', supersedesObservationId: elsewhere.observationId, polarity: 'counterexample', opportunityKey: elsewhere.opportunityKey });
+    expect(standing([inTrained('s1', '2026-05-12'), elsewhere, correction])).toEqual({ standing: 'practice_only' });
+  });
+
+  test('no direction, no known trained setting or no readable last session day is not known', () => {
+    const reports = [report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring' })];
+    expect(standing(reports, { direction: null })).toEqual({ standing: 'not_known', reasons: ['NO_DIRECTION'] });
+    for (const key of [null, 'drill:jab-cross', 'context:garage', '']) {
+      expect(standing(reports, { trainedSettingKey: key })).toEqual({ standing: 'not_known', reasons: ['TRAINED_SETTING_NOT_KNOWN'] });
+    }
+    for (const day of [null, '2026-02-30', '2026-5-10']) {
+      expect(standing(reports, { lastSessionDay: day })).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_LAST_SESSION_DAY'] });
+    }
+  });
+
+  test('a report with no readable gym day, or a session in the window on two gym days, is not known', () => {
+    const sighting = report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring' });
+    expect(standing([sighting, report('s3', '2026-04-01T16:00:00')])).toEqual({ standing: 'not_known', reasons: ['UNREADABLE_DAY'] });
+    expect(standing([sighting, report('s2', on('2026-05-11'), { taskContextKey: 'context:open_sparring' })]))
+      .toEqual({ standing: 'not_known', reasons: ['SESSION_ON_TWO_DAYS'] });
+    expect(standing([sighting, report('s8', on('2026-04-01')), report('s8', on('2026-04-02'))])).toMatchObject({ standing: 'shown_elsewhere' });
+  });
+});
+
 describe('nothing in the app calls it yet', () => {
-  test('no file under apps/web but this test imports the module', () => {
+  test('no file under apps/web but its two tests imports the module', () => {
     const webRoot = path.resolve(__dirname, '../../..');
     const found: string[] = [];
     const walk = (folder: string) => {
@@ -327,6 +434,6 @@ describe('nothing in the app calls it yet', () => {
       }
     };
     walk('');
-    expect(found).toEqual(['src/server/pilot/improvementRawFacts.test.ts']);
+    expect(found.sort()).toEqual(['src/server/pilot/improvementRawFacts.test.ts', 'src/server/pilot/improvementRawFactsGolden.test.ts']);
   });
 });

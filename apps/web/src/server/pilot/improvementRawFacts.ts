@@ -13,6 +13,16 @@
  *   costs     -- what a piece of work cost: delivered sessions, recorded
  *                minutes and session load, each a number or "not known" with
  *                its reason. Nothing is divided by a cost here.
+ *   setting   -- one piece of work's setting standing (3.1; App Overwatch
+ *                8191315834 on #3005). One window, 3.1's own: the reports on
+ *                the 2nd to the 6th gym day after the last delivered session,
+ *                with a stored direction and a known trained setting.
+ *                `shown_elsewhere` when 3.1's line holds for one of them;
+ *                `practice_only` when every report in the window has a known
+ *                setting, at least one shows the wanted side in the trained
+ *                setting and none shows it in another; else `not_known`. A
+ *                setting is known only as one of the nine trained-setting keys.
+ *                Energy has no setting and gets no standing.
  *
  * WHAT IT DOES NOT GIVE. No episode window, rule 2 or usability check (slice
  * 2's), no change, average, rate, "higher" or "lower" (section 8 holds them
@@ -23,8 +33,10 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { daysBefore, type GapOutcomeReading, gymDayOf, isDay, isEnergy } from './gapOutcome';
 import { collapseToEpisodes } from './patterns/episodes';
+import { trainedSettingError } from './interventionExecutions';
 import { admitObservations } from './patterns/evidence';
 import { buildSessionRateSeries } from './patterns/inference/drift';
+import type { ImprovementDirection } from './patterns/inference/singleCase';
 import type { BehaviourObservation, PatternReasonCode } from './patterns/types';
 import {
   LOAD_JUMP_PRIOR_WEEKS,
@@ -331,4 +343,102 @@ export function workCosts(input: {
     minutes: minutesCost(input.actualExposure?.minutes, input.plannedExposure?.minutes),
     load: loadCost(input.span, input.athleteId, input.loadRead),
   });
+}
+
+// --------------------------------------------------------- setting standing
+
+export const SETTING_REASONS = [
+  /** The behaviour has no stored direction, so neither side is the wanted one. */
+  'NO_DIRECTION',
+  /** The work's trained setting is not one of the nine setting keys. */
+  'TRAINED_SETTING_NOT_KNOWN',
+  'UNREADABLE_LAST_SESSION_DAY',
+  /** A report whose gym day cannot be read, so it cannot be placed in or out of the window. */
+  'UNREADABLE_DAY',
+  /** A session with a report in the window has reports on two gym days. */
+  'SESSION_ON_TWO_DAYS',
+  /** A report in the window has no known setting: filed under a drill or a block, or not filed. */
+  'SETTING_NOT_KNOWN',
+  /** A report in another setting shows the wanted side, but the coaches disagree on its attempt. */
+  'DISPUTED_ELSEWHERE',
+  /** No attempt in the window shows the wanted side in the trained setting. */
+  'NOT_SHOWN',
+  /** The window's last gym day has not ended at asOf, so "none in another setting" is not yet so. */
+  'WINDOW_OPEN',
+] as const;
+export type SettingReason = (typeof SETTING_REASONS)[number];
+
+export type SettingStanding =
+  | { readonly standing: 'shown_elsewhere'; readonly sightings: readonly { readonly day: string; readonly setting: string }[] }
+  | { readonly standing: 'practice_only' }
+  | { readonly standing: 'not_known'; readonly reasons: readonly SettingReason[] };
+
+const knownSetting = (key: unknown): key is string => typeof key === 'string' && trainedSettingError(key) === null;
+
+/**
+ * One piece of work's setting standing (3.1; App Overwatch 8191315834), from
+ * this athlete's reports of one behaviour, admitted as of `asOf` as the
+ * readings are. A chance is one attempt (collapseToEpisodes): a sighting or a
+ * wanted side in the trained setting must be an attempt the coaches agree on,
+ * and a disputed one in another setting keeps the work from `practice_only`.
+ * `practice_only` also waits until the window's last gym day has ended.
+ * Every doubt gives `not_known`.
+ */
+export function settingStanding(input: {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly behaviourKey: string;
+  readonly direction: ImprovementDirection | null;
+  /** The execution's trained_task_context_key. */
+  readonly trainedSettingKey: string | null;
+  /** The gym day of the work's last delivered session. */
+  readonly lastSessionDay: string | null;
+  readonly reports: readonly BehaviourObservation[];
+  /** An ISO instant. */
+  readonly asOf: string;
+}): SettingStanding {
+  const notKnownFor = (reasons: SettingReason[]): SettingStanding => Object.freeze({
+    standing: 'not_known' as const,
+    reasons: Object.freeze([...new Set(reasons)].sort()),
+  });
+  const wanted = input.direction === 'increase' ? 'occurrence' : input.direction === 'decrease' ? 'counterexample' : null;
+  if (wanted === null) return notKnownFor(['NO_DIRECTION']);
+  const trained = input.trainedSettingKey;
+  if (!knownSetting(trained)) return notKnownFor(['TRAINED_SETTING_NOT_KNOWN']);
+  if (!isDay(input.lastSessionDay)) return notKnownFor(['UNREADABLE_LAST_SESSION_DAY']);
+  // daysBefore with a negative count counts forward.
+  const first = daysBefore(input.lastSessionDay, -2);
+  const last = daysBefore(input.lastSessionDay, -6);
+
+  const scope = { organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey: input.behaviourKey };
+  const { admitted } = admitObservations(scope, input.reports, input.asOf);
+  const days = new Map(admitted.map((report) => [report, gymDayOf(report.observedAt)]));
+  if ([...days.values()].includes(null)) return notKnownFor(['UNREADABLE_DAY']);
+  const dayOf = (report: BehaviourObservation) => days.get(report) as string;
+  const inWindow = admitted.filter((report) => dayOf(report) >= first && dayOf(report) <= last);
+  for (const sessionId of new Set(inWindow.map((report) => report.sessionId))) {
+    const sessionDays = new Set(admitted.filter((report) => report.sessionId === sessionId).map(dayOf));
+    if (sessionDays.size !== 1) return notKnownFor(['SESSION_ON_TWO_DAYS']);
+  }
+
+  const { episodes } = collapseToEpisodes(inWindow);
+  const elsewhere = (report: BehaviourObservation) => report.polarity === wanted
+    && knownSetting(report.taskContextKey) && report.taskContextKey !== trained;
+  const sightings = [...new Set(episodes.filter(elsewhere).map((episode) => JSON.stringify([dayOf(episode), episode.taskContextKey])))].sort();
+  if (sightings.length > 0) {
+    return Object.freeze({
+      standing: 'shown_elsewhere' as const,
+      sightings: Object.freeze(sightings.map((pair) => {
+        const [day, setting] = JSON.parse(pair) as [string, string];
+        return Object.freeze({ day, setting });
+      })),
+    });
+  }
+
+  const reasons: SettingReason[] = [];
+  if (inWindow.some((report) => !knownSetting(report.taskContextKey))) reasons.push('SETTING_NOT_KNOWN');
+  if (inWindow.some(elsewhere)) reasons.push('DISPUTED_ELSEWHERE');
+  if (!episodes.some((episode) => episode.polarity === wanted && episode.taskContextKey === trained)) reasons.push('NOT_SHOWN');
+  if (!((gymDayIso(input.asOf) ?? '') > last)) reasons.push('WINDOW_OPEN');
+  return reasons.length > 0 ? notKnownFor(reasons) : Object.freeze({ standing: 'practice_only' as const });
 }
