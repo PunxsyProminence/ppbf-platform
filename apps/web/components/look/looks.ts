@@ -61,7 +61,7 @@ export const LOOK_FOR_EVERYBODY = {
   boardRoom: 'new',
   gymSetup: 'new',
   athleteFiles: 'new',
-  attendanceBook: 'old',
+  attendanceBook: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
