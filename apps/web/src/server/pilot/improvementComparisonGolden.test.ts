@@ -107,6 +107,8 @@ interface Want {
   readonly unreadable?: readonly string[];
   /** What each band names, by band key. */
   readonly bandNamed?: Readonly<Record<string, string | null>>;
+  /** Each band's comparable options, by band key. */
+  readonly comparable?: Readonly<Record<string, readonly string[]>>;
   /** The options the named option was compared with. */
   readonly comparedWith?: readonly string[];
   /** Each episode's own answer, by execution id. */
@@ -249,13 +251,16 @@ const CASES: GoldenCase[] = [
     id: 'limit-unreadable', why: 'a limit value this module cannot read is never read as none: nothing is named, and the coach is not asked to confirm it',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
     standings: { ...allClear(KA, KB), [KC]: { limit: 'unreadable', setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
-    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [], bandNamed: { '0|0|0': null } },
+    want: {
+      named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [], bandNamed: { '0|0|0': null },
+      comparable: { '0|0|0': [KA, KB] },
+    },
   },
   {
     id: 'unreadable-alone-in-band', why: 'C, with no standing, is alone in the long band: nothing is named in the short band either',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }]),
     standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
-    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KC], bandNamed: { '0|0|0': null, '1|0|0': null } },
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KC], bandNamed: { '0|0|0': null, '1|0|0': null }, comparable: { '1|0|0': [] } },
   },
   {
     id: 'unreadable-before-fewer', why: 'one option only, with no standing: the missing input is the reason given first',
@@ -326,6 +331,16 @@ const CASES: GoldenCase[] = [
     episodes: episodes([
       { option: A, ...STRONG }, { option: A, ...STRONG }, { option: C, ...FLAT }, { option: C, ...FLAT },
       { option: A, ...FLAT, sessions: 10 }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 },
+    ]),
+    standings: allClear(KA, KB, KC), values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'too-few-band-names-nothing', why: 'the long band would name C over A, beside B, once, which is short: it names nothing, so the bands cannot disagree, and the reason is too few episodes',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: A, ...STRONG }, { option: C, ...FLAT }, { option: C, ...FLAT },
+      { option: C, ...STRONG, sessions: 10 }, { option: C, ...STRONG, sessions: 10 }, { option: A, ...FLAT, sessions: 10 },
+      { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 },
     ]),
     standings: allClear(KA, KB, KC), values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': null, '1|0|0': null } },
@@ -576,6 +591,7 @@ describe('comparison golden vectors', () => {
     if (want.confirm) expect(got.confirm).toEqual(want.confirm);
     if (want.unreadable) expect(got.unreadable).toEqual(want.unreadable);
     for (const [band, name] of Object.entries(want.bandNamed ?? {})) expect(got.bands.find((b) => b.band === band)?.named).toBe(name);
+    for (const [band, keys] of Object.entries(want.comparable ?? {})) expect(got.bands.find((b) => b.band === band)?.comparable).toEqual(keys);
     if (want.comparedWith) expect(got.bands.find((b) => b.named !== null)?.comparedWith).toEqual(want.comparedWith);
     if (want.episodeAnswers) expect(Object.fromEntries(got.episodes.map((e) => [e.executionId, e.answer]))).toEqual(want.episodeAnswers);
     for (const [x, y, low] of want.lows ?? []) {
