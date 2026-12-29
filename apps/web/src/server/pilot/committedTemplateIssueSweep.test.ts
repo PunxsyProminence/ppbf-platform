@@ -240,15 +240,9 @@ const COACH_RUN: Record<string, number[]> = {
   // Lane WORKOUTS-1 (2026-12-28) linked every step of the 7 First 90 Days pages to library drills, so they left this list.
   // Lane WORKOUTS-2 (2026-12-28) did the same for the 7 Phase 1 Scenario A pages.
   // Lane WORKOUTS-3 (2026-12-29) did the same for the 7 Phase 3 camp-week pages.
-  wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
-  wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
-  wtp_15fd46693aae7e: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Saturday
-  wtp_23849b29f8592f: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Sunday
+  // Lane WORKOUTS-4 (2026-12-29) did the same for the 7 Phase 4 mid-camp pages.
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
-  wtp_588adc80b308df: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Monday
-  wtp_6bd117a9ae1263: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Thursday
   wtp_6bdab8e5169726: [1], // Phase 1 — Foundation / Novice — Scenario B Monday
-  wtp_b52e6a56afea4b: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Wednesday
   wtp_b604cd74564a8c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Tuesday
   wtp_e3aa9cda9f1675: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Monday
   wtp_f3d74ccca9cc85: [1, 2, 3], // 8-Week Non-Contact Boxing Pilot Program — Friday Protocol

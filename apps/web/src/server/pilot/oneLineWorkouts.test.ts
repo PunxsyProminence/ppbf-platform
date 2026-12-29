@@ -51,6 +51,13 @@ const SPLIT_DAYS: Record<string, { steps: number; parts: Record<string, number> 
   wtp_f448464103ec0a: { steps: 13, parts: { AM: 45, Midday: 20, PM: 75 } }, // Phase 3 camp-week
   wtp_70dc2415bd2c93: { steps: 11, parts: { AM: 100, Midday: 20 } }, // Phase 3 camp-week
   wtp_1881d8b08576e5: { steps: 4, parts: { AM: 30, Midday: 30 } }, // Phase 3 camp-week
+  wtp_588adc80b308df: { steps: 9, parts: { AM: 75, PM: 40 } }, // Phase 4 mid-camp
+  wtp_060d401d23d474: { steps: 12, parts: { AM: 50, PM: 90 } }, // Phase 4 mid-camp
+  wtp_b52e6a56afea4b: { steps: 10, parts: { AM: 45, PM: 105 } }, // Phase 4 mid-camp
+  wtp_6bd117a9ae1263: { steps: 12, parts: { AM: 40, PM: 90 } }, // Phase 4 mid-camp
+  wtp_06679961df65bb: { steps: 11, parts: { AM: 40, PM: 60 } }, // Phase 4 mid-camp
+  wtp_15fd46693aae7e: { steps: 11, parts: { AM: 90, PM: 30 } }, // Phase 4 mid-camp
+  wtp_23849b29f8592f: { steps: 2, parts: { PM: 45 } }, // Phase 4 mid-camp
 };
 
 describe('one-line workout pages rewritten by lane WORKOUTS', () => {

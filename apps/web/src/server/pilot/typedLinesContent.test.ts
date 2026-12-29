@@ -186,8 +186,9 @@ const CAMP_PAGES = new Set([
 const CAMP_REUSE_COUNT = 48;
 /**
  * The 7 First 90 Days pages rewritten in place by lane WORKOUTS-1 and the 7 Phase 1 Scenario A pages by WORKOUTS-2,
- * and the 7 Phase 3 camp-week pages by WORKOUTS-3 (2026-12-29). As with BT-1, the exception for reuse of
- * lane W4-8 drills on steps they do not name is pinned below: exactly 35 steps, each at the drill's own contact level.
+ * and the 7 Phase 3 camp-week pages by WORKOUTS-3,
+ * and the 7 Phase 4 mid-camp pages by WORKOUTS-4 (2026-12-29). As with BT-1, the exception for reuse of
+ * lane W4-8 drills on steps they do not name is pinned below: exactly 56 steps, each at the drill's own contact level.
  */
 const WORKOUT_PAGES = new Set([
   'wtp_010bb6fbf7c731', 'wtp_08e72f7394aefe', 'wtp_1745f8a78ac098', 'wtp_5df3589b9085d2',
@@ -196,8 +197,10 @@ const WORKOUT_PAGES = new Set([
   'wtp_650f015252583e', 'wtp_66bc4949709320', 'wtp_84cb2cf887a94a',
   'wtp_10c6082f9d5089', 'wtp_1881d8b08576e5', 'wtp_2759a2e4865091', 'wtp_70dc2415bd2c93',
   'wtp_7e4b1fcacf2a9b', 'wtp_cfa42f86002f98', 'wtp_f448464103ec0a',
+  'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_15fd46693aae7e', 'wtp_23849b29f8592f',
+  'wtp_588adc80b308df', 'wtp_6bd117a9ae1263', 'wtp_b52e6a56afea4b',
 ]);
-const WORKOUT_REUSE_COUNT = 35;
+const WORKOUT_REUSE_COUNT = 56;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
   || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id) || CAMP_PAGES.has(item.template_id)
   || WORKOUT_PAGES.has(item.template_id);

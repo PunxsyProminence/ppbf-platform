@@ -280,7 +280,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(result.counts['drill-library']?.unchanged).toBe(rowsOf(committed['drill-library/seed_drill_library.csv']).length);
   });
 
-  it('loads it: 14 tracks, 16 blocks, 800 block sessions, 99 templates, 681 items, every Backbone field kept, and plans nothing more', async () => {
+  it('loads it: 14 tracks, 16 blocks, 800 block sessions, 99 templates, 734 items, every Backbone field kept, and plans nothing more', async () => {
     await applyCommitted(ORG, admin, committed);
     const counts = await observer.query<{ tracks: string; blocks: string; sessions: string; templates: string; items: string }>(
       `select (select count(*) from pilot.training_tracks where organization_id = $1 and track_id = any($2::text[])) as tracks,
@@ -298,7 +298,8 @@ describe('the amateur and pro content added to a gym that has everything before 
     // 583 items after lane WORKOUTS-1 (2026-12-28) linked every step of the 7 First 90 Days pages.
     // 625 items after lane WORKOUTS-2 (2026-12-28) did the same for the 7 Phase 1 Scenario A pages.
     // 681 items after lane WORKOUTS-3 (2026-12-29) did the same for the 7 Phase 3 camp-week pages.
-    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '800', templates: '99', items: '681' });
+    // 734 items after lane WORKOUTS-4 (2026-12-29) did the same for the 7 Phase 4 mid-camp pages.
+    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '800', templates: '99', items: '734' });
 
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofApTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
     const stored = await observer.query<{ track_id: string; details: unknown }>(
