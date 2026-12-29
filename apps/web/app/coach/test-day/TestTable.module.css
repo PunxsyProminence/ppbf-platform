@@ -1,0 +1,107 @@
+/* TEST DAY: the testing table on the gym floor. An old steel folding table, the tape measure run out along its back edge,
+   the stopwatch on its cord, and a card for each athlete. On a card the boxes in centimetres lie on the tape, and the two
+   shuttle boxes on a rubber lane between its white lines, so whoever is at one station finds the box without reading. A
+   FLOOR ROOM: it is filled in standing up, so what is typed is as big as a card allows. Drawn here; no photograph, no
+   logo. Buttons, fields and notices are the house look's. */
+
+.room { max-width: 1240px; margin: 0 auto; padding: 6px 0 96px; }
+.top { position: relative; padding: 4px 0 30px; }
+.top > h1 { margin: 6px 0 0; font-size: clamp(50px, 9vw, 104px) !important; line-height: .98 !important; }
+.top > p { max-width: 720px; margin-top: 14px; }
+.top.top a { display: inline-block; padding-block: 14px; font-size: 20px; }
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+/* Going backwards, Chrome stops at the parts of a date box, and it is the part that has to clear the bar. */
+.slip input::-webkit-datetime-edit-month-field, .slip input::-webkit-datetime-edit-day-field, .slip input::-webkit-datetime-edit-year-field, .slip input::-webkit-calendar-picker-indicator { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room.room :is(p, li) { line-height: 1.45; }
+
+/* The stopwatch, on a cord from a nail over the table. Its hands stand at nothing: it is not a clock of this page. */
+.top::after {
+  content: ''; position: absolute; z-index: 1; right: 4%; top: -4px; width: 200px; height: 336px; pointer-events: none; filter: drop-shadow(0 12px 12px rgb(0 0 0 / .65));
+  background: url('./stopwatch.svg') center / contain no-repeat;
+}
+
+/* The table: grey enamel over steel, chipped along the lip, a bolt at each corner. */
+.table {
+  --bolt: radial-gradient(circle at 40% 35%, #f1efe6 0 2px, #8d8b80 3px 5px, #17100b 6px 7px, transparent 8px);
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 130px 26px 34px; border: solid #17100b; border-width: 4px 4px 16px; text-shadow: none;
+  background: var(--bolt) 6px 6px / 18px 18px no-repeat, var(--bolt) calc(100% - 6px) 6px / 18px 18px no-repeat, var(--bolt) 6px calc(100% - 6px) / 18px 18px no-repeat, var(--bolt) calc(100% - 6px) calc(100% - 6px) / 18px 18px no-repeat, url('/look/dirt.webp') 0 100% / 900px 74px repeat-x, linear-gradient(100deg, rgb(255 255 255 / .16), transparent 30% 72%, rgb(0 0 0 / .3)), linear-gradient(#6d736d, #4d534e 60%, #3a3f3b);
+  box-shadow: inset 0 3px 0 rgb(255 255 255 / .35), inset 0 -6px 0 #9b9d92, 0 26px 34px rgb(0 0 0 / .7);
+}
+/* Its legs, folded out under it. */
+.table::after { content: ''; position: absolute; top: calc(100% + 16px); left: 5%; right: 5%; height: 78px; pointer-events: none; background: linear-gradient(90deg, #2a2d29, #a9ab9f 40%, #4d534e 70%, #17100b) 0 0 / 20px 100% no-repeat, linear-gradient(90deg, #2a2d29, #a9ab9f 40%, #4d534e 70%, #17100b) 100% 0 / 20px 100% no-repeat, linear-gradient(#a9ab9f, #4d534e 60%, #17100b) 0 34px / 100% 12px no-repeat; }
+/* The tape measure at the back edge, its blade run out to the hook. No numbers on it: the numbers are the coach's. */
+.table::before {
+  content: ''; position: absolute; top: 14px; left: 26px; right: 26px; height: 98px; pointer-events: none; filter: drop-shadow(0 7px 5px rgb(0 0 0 / .55));
+  background:
+    url('./tape-measure.svg') 0 0 / 130px 98px no-repeat,
+    linear-gradient(90deg, #f1efe6, #8d8b80) 100% 46px / 12px 46px no-repeat,
+    repeating-linear-gradient(90deg, #17100b 0 3px, transparent 3px 60px) 124px 52px / calc(100% - 134px) 25px no-repeat,
+    repeating-linear-gradient(90deg, #17100b 0 2px, transparent 2px 12px) 124px 52px / calc(100% - 134px) 12px no-repeat,
+    linear-gradient(#e0ad1f, #fbdc62 45%, #d9a21a 90%, #7c5608) 120px 52px / calc(100% - 128px) 34px no-repeat;
+}
+
+/* What lies on it: paper. The sheet with the date is first. */
+.slip, .card, .note, .said { background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 2px 0 #b9ab85, 0 9px 14px rgb(0 0 0 / .55); color: #17120e; }
+.slip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 26px; padding: 18px 20px 20px; border-top: 8px solid #a3211a; }
+.slip > div:empty { display: none; }
+.slip > div { display: grid; gap: 10px; }
+.slip > div:not(:empty) > p { padding-left: 14px; border-left: 6px solid #17100b; font-weight: 600; }
+.slip > label > :is(input, select) { width: 100%; min-height: 64px; font-size: 24px; font-weight: 700; }
+.note { padding: 20px; font-size: 21px; }
+.table > div:empty { display: none; }
+
+.cards { display: grid; gap: 20px; margin: 0; padding: 0; list-style: none; }
+.card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 14px 16px; }
+.card.card.card > p { font: 400 28px/1.15 var(--head, Impact, sans-serif); letter-spacing: .01em; overflow-wrap: anywhere; }
+.tape, .lane { display: grid; gap: 10px; align-items: end; border: 3px solid #17100b; }
+.tape { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 22px 10px 12px; background: repeating-linear-gradient(90deg, #17100b 0 2px, transparent 2px 50px) 9px 0 / 100% 16px no-repeat, repeating-linear-gradient(90deg, #17100b 0 1px, transparent 1px 10px) 9px 0 / 100% 9px no-repeat, linear-gradient(#e6b426, #f8d85e 50%, #e2ae22); }
+.lane { --ink: #fff4d9; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px 22px; background: linear-gradient(#f3eee0, #f3eee0) 7px 0 / 6px 100% no-repeat, linear-gradient(#f3eee0, #f3eee0) calc(100% - 7px) 0 / 6px 100% no-repeat, url('/look/dirt.webp') 0 100% / 900px 74px repeat-x, #2b2a27; }
+.card label { min-width: 0; }
+.room.room label > :is(input, select) { margin-top: 10px; }
+/* The house's yellow focus ring is lost on a yellow tape: there the band between its two black lines is white. */
+.tape input:focus-visible { outline-color: #fffdf4 !important; }
+.card.card label > span { font-size: 19.2px; line-height: 1.15; }
+.card.card input { min-height: 68px; padding-inline: 6px; font-size: 32px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; }
+
+/* The one thing to press, and what came of it right under it. */
+.table .save { width: 100%; min-height: 84px; font-size: 34px !important; }
+.said { display: grid; gap: 8px; padding: 18px 20px; border: 3px solid #17100b; border-left: 16px solid #6b2a04; }
+.said > p:first-child { font-size: 21px; font-weight: 700; }
+.kept { border-left-color: #1c5230; }
+.said ul { padding-left: 22px; }
+
+@media (min-width: 700px) {
+  .slip { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .slip > div { grid-column: 1 / -1; }
+  .card { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .card > p { grid-column: 1 / -1; }
+}
+@media (min-width: 1100px) {
+  .card { grid-template-columns: minmax(0, 24fr) minmax(0, 45fr) minmax(0, 31fr); align-items: stretch; }
+  .card.card.card > p { grid-column: auto; align-self: center; font-size: 32px; }
+  .table .save { justify-self: center; width: min(100%, 620px); }
+}
+@media (max-width: 1099px) { .top::after { right: 0; width: 150px; height: 252px; top: 0; } .top > p:not(:first-child) { max-width: calc(100% - 170px); } }
+@media (max-width: 767px) {
+  .top::after { right: 6px; top: -2px; width: 60px; height: 100px; }
+  .top > p:first-child, .top > h1 { max-width: calc(100% - 74px); }
+  .top > p:not(:first-child) { max-width: none; }
+  .table { margin-inline: -8px; padding: 104px 10px 26px; }
+  .table::before { left: 12px; right: 12px; top: 12px; background-size: 104px 78px, 10px 38px, calc(100% - 106px) 20px, calc(100% - 106px) 10px, calc(100% - 102px) 28px; background-position: 0 0, 100% 37px, 98px 42px, 98px 42px, 96px 42px; height: 80px; }
+}
+@media (max-width: 359px) { .tape { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* On paper: the names and the numbers, in ink, without the table. */
+@media print {
+  .room, .table, .slip, .card, .tape, .lane, .said, .note { padding: 0; border: 0; background: none; box-shadow: none; }
+  .room.room.room :is(h1, p, a, li, span, label, input, select) { color: #000000; }
+  .top::after, .table::before, .table::after, .save { display: none; }
+  .top > h1 { font-size: 32px !important; }
+  .table { display: block; }
+  .card { grid-template-columns: 3fr 2fr; gap: 4px 14px; margin-top: 14px; padding-bottom: 8px; border-bottom: 1px solid #000; break-inside: avoid; }
+  .card.card.card > p { grid-column: 1 / -1; font: 700 20px/1.2 sans-serif; }
+  .card.card label > span { font: 500 19.2px/1.2 var(--font-body, sans-serif); letter-spacing: 0; text-transform: none; }
+  .card.card input { min-height: 55px; border: 1px solid #000; font-size: 22px; }
+  .said { margin-top: 14px; }
+}
+@media (forced-colors: active) { .slip, .card, .said, .note { border: 2px solid; } .said { border-left-width: 16px; } }

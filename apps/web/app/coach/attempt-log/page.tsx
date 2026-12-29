@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
@@ -10,8 +10,11 @@ import BackHome from '@/components/BackHome';
 import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
 import CoachBeyondBest from '@/components/CoachBeyondBest';
 import CoachMissToMake from '@/components/CoachMissToMake';
+import { useRoomLook } from '@/components/look/roomLook';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+
+import s from './TallyPad.module.css';
 
 // The attempt log (owner decision 2026-08-16): quick entry for every
 // attempt -- made OR failed -- because the failed ones are the point. "One
@@ -149,7 +152,7 @@ function recorderLabel(role: string | null): string {
 // One attempt: its athlete-source facts, the coach's current review beside
 // them (never over them), the confirm/correct/dispute controls, and the
 // review history so disagreement stays visible.
-function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt: AttemptRow; contextLabel: string; canReview: boolean; onReviewed: () => Promise<void> }) {
+function AttemptCard({ pad, attempt, contextLabel, canReview, onReviewed }: { pad: boolean; attempt: AttemptRow; contextLabel: string; canReview: boolean; onReviewed: () => Promise<void> }) {
   const [mode, setMode] = useState<'idle' | 'correct' | 'dispute'>('idle');
   const [reason, setReason] = useState('');
   const [correctedAchieved, setCorrectedAchieved] = useState('');
@@ -242,9 +245,9 @@ function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt
   const unit = unitFor(attempt.metric_kind);
 
   return (
-    <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]" data-row-key={attempt.attempt_id} tabIndex={-1}>
+    <li className={pad ? s.line : 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]'} data-row-key={attempt.attempt_id} tabIndex={-1}>
       {/* ATHLETE SOURCE — the athlete's own numbers, never overwritten. */}
-      <div className="flex flex-wrap items-center gap-[var(--s3)]">
+      <div className={pad ? s.facts : 'flex flex-wrap items-center gap-[var(--s3)]'}>
         {attempt.partial_held ? (
           <span className="badge badge--monitor"><i aria-hidden="true">◐</i>partly done</span>
         ) : attempt.made === null ? (
@@ -299,7 +302,7 @@ function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt
           regardless of role. Client hiding is not the security boundary -- the
           coach-only review route is. */}
       {mode === 'idle' && canReview && (
-        <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+        <div className={pad ? s.verdicts : 'mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]'}>
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={confirm}>Confirm</button>
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setError(null); setMode('correct'); }}>Correct</button>
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setError(null); setMode('dispute'); }}>Dispute</button>
@@ -369,7 +372,13 @@ function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt
   );
 }
 
+/** The pages beside the pad in the new look: the attempts, and what is read out of them. A clean one until an athlete is picked. */
+function Pages({ on, clean, children }: { on: boolean; clean: boolean; children: ReactNode }) {
+  return on ? <div className={clean ? `${s.pages} ${s.clean}` : s.pages}>{children}</div> : <>{children}</>;
+}
+
 export default function AttemptLogPage() {
+  const pad = useRoomLook('attemptLog') === 'new';
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
@@ -381,6 +390,8 @@ export default function AttemptLogPage() {
   const [olderError, setOlderError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Whether that message is about the list, not about a press of save: only for where the new look says it.
+  const [listFailed, setListFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' });
   // FAIL-1: "partly done" and its two parts. Cleared with the form after a save.
@@ -635,7 +646,10 @@ export default function AttemptLogPage() {
       setListLoading(false);
     } catch (error) {
       if (signal.aborted) return;
-      if (first) setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+      if (first) {
+        setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+        setListFailed(true);
+      }
       setListLoading(false);
     }
   }, [athleteId, reloadAttempts]);
@@ -646,6 +660,7 @@ export default function AttemptLogPage() {
   });
 
   const handleRecord = async () => {
+    setListFailed(false);
     if (!athleteId) {
       setErrorMessage('Pick an athlete first.');
       return;
@@ -753,11 +768,21 @@ export default function AttemptLogPage() {
     }
   };
 
+  const failure = errorMessage && (
+    <div className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">Failed</p>
+        <p className="alert-msg">{errorMessage}</p>
+      </div>
+    </div>
+  );
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div className={pad ? s.room : 'mx-auto w-full max-w-4xl'}>
+          <header className={pad ? s.top : 'mb-[var(--s5)]'}>
             <p className="t-eyebrow">Coach Workspace</p>
             <h1 ref={headingRef} tabIndex={-1} className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Attempt Log</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
@@ -768,18 +793,11 @@ export default function AttemptLogPage() {
             </p>
           </header>
 
-          {errorMessage && (
-            <div className="alert alert--warning" role="alert">
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                <p className="alert-title">Failed</p>
-                <p className="alert-msg">{errorMessage}</p>
-              </div>
-            </div>
-          )}
+          {/* In the new look only a list that could not be read is said up here, beside the athlete just picked. */}
+          {(!pad || listFailed) && failure}
 
-          <section className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-            <div className="grid gap-[var(--s3)] md:grid-cols-2">
+          <section data-paper={pad ? '' : undefined} className={pad ? s.pad : 'mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]'}>
+            <div className={pad ? s.form : 'grid gap-[var(--s3)] md:grid-cols-2'}>
               <div className="field md:col-span-2">
                 <label className="t-label" htmlFor="attempt-athlete">Athlete</label>
                 {/* Held while a record is in flight, so its answer always lands
@@ -800,7 +818,7 @@ export default function AttemptLogPage() {
                   </div>
                 )}
               </div>
-              <div className="field">
+              <div className={pad ? `field ${s.half}` : 'field'}>
                 <label className="t-label" htmlFor="attempt-metric">Metric</label>
                 <select id="attempt-metric" className="select" value={form.metric_kind}
                   onChange={(e) => setForm((f) => ({ ...f, metric_kind: e.target.value }))}>
@@ -809,7 +827,7 @@ export default function AttemptLogPage() {
                   ))}
                 </select>
               </div>
-              <div className="field">
+              <div className={pad ? `field ${s.half}` : 'field'}>
                 <label className="t-label" htmlFor="attempt-context">Context (where it happened)</label>
                 <select id="attempt-context" className="select" value={form.context_type}
                   onChange={(e) => {
@@ -900,12 +918,12 @@ export default function AttemptLogPage() {
                   This athlete has no sessions you can read, so this is saved as open floor.
                 </p>
               )}
-              <div className="field">
+              <div className={pad ? `field ${s.number}` : 'field'}>
                 <label className="t-label" htmlFor="attempt-target">Target (optional — no target means a measurement)</label>
                 <input id="attempt-target" className="input" inputMode="decimal" value={form.target_value}
                   onChange={(e) => setForm((f) => ({ ...f, target_value: e.target.value }))} />
               </div>
-              <div className="field">
+              <div className={pad ? `field ${s.number}` : 'field'}>
                 <label className="t-label" htmlFor="attempt-achieved">Achieved</label>
                 <input id="attempt-achieved" className="input" inputMode="decimal" value={form.achieved_value}
                   onChange={(e) => setForm((f) => ({ ...f, achieved_value: e.target.value }))} />
@@ -920,7 +938,7 @@ export default function AttemptLogPage() {
                 refuses anyone else. Off by default, so an attempt is recorded
                 exactly as before unless this is chosen. */}
             {canMarkPartial && (
-              <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+              <div className={pad ? s.partly : 'mt-[var(--s4)] space-y-[var(--s3)]'}>
                 <button type="button" className={partly ? 'btn' : 'btn btn--ghost'} aria-pressed={partly}
                   disabled={busy} onClick={() => setPartly((value) => !value)}>
                   Partly done
@@ -941,52 +959,57 @@ export default function AttemptLogPage() {
                 )}
               </div>
             )}
-            <div className="mt-[var(--s4)]">
+            <div className={pad ? s.record : 'mt-[var(--s4)]'}>
               <button type="button" className="btn" disabled={busy} onClick={() => void handleRecord()}>
                 {busy ? 'Recording…' : 'Record attempt'}
               </button>
+              {/* What went wrong with a press of save stands right under the button. */}
+              {pad && !listFailed && failure}
             </div>
           </section>
 
-          {athleteId && (
-            listLoading ? (
-              <div className="flex justify-center py-[var(--s6)]">
-                <span className="working">Loading attempts...</span>
-              </div>
-            ) : attempts.length === 0 && !errorMessage ? (
-              <div className="mat-leather rounded-[var(--r-lg)]">
-                <div className="empty">
-                  <div className="empty-title">No attempts on record</div>
-                  <p className="empty-msg mx-auto">Every attempt lands here — the misses matter most.</p>
+          <Pages on={pad} clean={!athleteId}>
+            {athleteId && (
+              listLoading ? (
+                <div data-paper={pad ? '' : undefined} className={pad ? s.blank : 'flex justify-center py-[var(--s6)]'}>
+                  <span className="working">Loading attempts...</span>
                 </div>
+              ) : attempts.length === 0 && !errorMessage ? (
+                <div data-paper={pad ? '' : undefined} className={pad ? s.blank : 'mat-leather rounded-[var(--r-lg)]'}>
+                  <div className="empty">
+                    <div className="empty-title">No attempts on record</div>
+                    <p className="empty-msg mx-auto">Every attempt lands here — the misses matter most.</p>
+                  </div>
+                </div>
+              ) : (
+                <ul ref={listRef} data-paper={pad ? '' : undefined} className={pad ? s.tally : 'space-y-[var(--s2)]'}>
+                  {attempts.map((attempt) => (
+                    <AttemptCard
+                      key={attempt.attempt_id}
+                      pad={pad}
+                      attempt={attempt}
+                      contextLabel={contextLabelFor(attempt)}
+                      canReview={canReview}
+                      onReviewed={() => reloadAttempts(athleteId)}
+                    />
+                  ))}
+                </ul>
+              )
+            )}
+            {athleteId && !listLoading && !errorMessage && hasMore && (
+              <div className={pad ? s.older : 'mt-[var(--s3)]'}>
+                {olderError && <p className="alert-msg" role="alert">{olderError}</p>}
+                <button type="button" className="btn btn--ghost min-h-[var(--tap)]" aria-disabled={olderLoading} onClick={() => void showOlder()}>
+                  {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
+                </button>
               </div>
-            ) : (
-              <ul ref={listRef} className="space-y-[var(--s2)]">
-                {attempts.map((attempt) => (
-                  <AttemptCard
-                    key={attempt.attempt_id}
-                    attempt={attempt}
-                    contextLabel={contextLabelFor(attempt)}
-                    canReview={canReview}
-                    onReviewed={() => reloadAttempts(athleteId)}
-                  />
-                ))}
-              </ul>
-            )
-          )}
-          {athleteId && !listLoading && !errorMessage && hasMore && (
-            <div className="mt-[var(--s3)]">
-              {olderError && <p className="alert-msg" role="alert">{olderError}</p>}
-              <button type="button" className="btn btn--ghost min-h-[var(--tap)]" aria-disabled={olderLoading} onClick={() => void showOlder()}>
-                {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
-              </button>
-            </div>
-          )}
-          {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
-          {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachMissToMake key={athleteId} athleteId={athleteId} attempts={attempts} />}
-          {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachBeyondBest athleteId={athleteId} attempts={attempts} />}
+            )}
+            {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
+            {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachMissToMake key={athleteId} athleteId={athleteId} attempts={attempts} />}
+            {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachBeyondBest athleteId={athleteId} attempts={attempts} />}
+          </Pages>
 
-          <div className="mt-[var(--s5)]">
+          <div className={pad ? s.back : 'mt-[var(--s5)]'}>
             <BackHome />
           </div>
         </div>
