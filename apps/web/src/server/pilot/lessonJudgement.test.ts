@@ -277,12 +277,12 @@ describe('the baseline window', () => {
 
   test('nor when that session was held on the lesson\'s own day, and was over before it', () => {
     const rows = [-55, -53, 1, 5, 9, 13, 17, 21, 25, 32].flatMap((day) => session(day, 6, {}, at(day, '10:00:00')));
-    const clear = [36, 40, 43, 47, 50].flatMap((day) => session(day, 0));
+    const clear = [36, 40, 43, 47, 50].flatMap((day) => session(day, 0, {}, at(day, '10:00:00')));
     const over = { executions: [lesson({ review: at(50, '20:00:00') })], reviewPoint: dayEnd(51), firstEstablishedCutoff: dayEnd(21) };
     const misdated = rows.map((row) => (row.episode_id === 'athlete-1/32/1' ? { ...row, observed_at: at(33) } : row));
     for (const each of [rows, misdated]) {
       const { look, watch } = looked({ ...over, gymReadings: [...PAIR, ...each, ...clear] });
-      expect(look.evaluation.blockers).toContain('BASELINE_SHORTER_THAN_TESTED');
+      expect(look.evaluation.blockers).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
       expect(watch).toMatchObject({ standing: 'no_label' });
     }
   });
