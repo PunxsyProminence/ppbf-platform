@@ -56,6 +56,7 @@ describe('behaviour readings: one per session, its share of chances shown', () =
       state: 'read',
       readings: [{ day: '2026-05-04', value: 2 / 3, observers: ['coach-a'], chances: 3, shown: 2, sessionId: 's1' }],
       leftOut: [],
+      disputedAttempts: [],
     });
   });
 
@@ -110,8 +111,54 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     }
   });
 
+  test('a chance is one attempt: two coaches scoring one rep count it once, as the lesson path does', () => {
+    const result = read([
+      report('s1', '2026-05-04T16:00:00.000Z', { opportunityKey: 'rep-a' }),
+      report('s1', '2026-05-04T16:00:05.000Z', { opportunityKey: 'rep-a', observerAccountId: 'coach-b' }),
+      report('s1', '2026-05-04T16:01:00.000Z', { opportunityKey: 'rep-b', polarity: 'counterexample' }),
+    ]);
+    expect(result).toMatchObject({
+      state: 'read',
+      readings: [{ value: 0.5, chances: 2, shown: 1, observers: ['coach-a', 'coach-b'] }],
+      disputedAttempts: [],
+    });
+  });
+
+  test('an attempt the coaches disagree on counts for neither side and is listed; its coach still counts as an observer', () => {
+    const result = read([
+      report('s1', '2026-05-04T16:00:00.000Z', { opportunityKey: 'rep-x' }),
+      report('s1', '2026-05-04T16:00:05.000Z', { opportunityKey: 'rep-x', observerAccountId: 'coach-b', polarity: 'counterexample' }),
+      report('s1', '2026-05-04T16:01:00.000Z', { opportunityKey: 'rep-y', polarity: 'counterexample' }),
+    ]);
+    expect(result).toMatchObject({
+      state: 'read',
+      readings: [{ value: 0, chances: 1, shown: 0, observers: ['coach-a', 'coach-b'] }],
+      disputedAttempts: [JSON.stringify(['attempt', 's1', 'context:session', 'rep-x'])],
+    });
+  });
+
+  test('a session of disputed attempts only gives no reading, and is still held to one gym day', () => {
+    const disputed = [
+      report('s2', '2026-05-11T16:00:00.000Z', { opportunityKey: 'rep-z' }),
+      report('s2', '2026-05-11T16:00:05.000Z', { opportunityKey: 'rep-z', observerAccountId: 'coach-b', polarity: 'counterexample' }),
+    ];
+    const result = read([report('s1', '2026-05-04T16:00:00.000Z'), ...disputed]);
+    expect(result.state === 'read' && result.readings.map((reading) => reading.sessionId)).toEqual(['s1']);
+    expect(read([report('s1', '2026-05-04T16:00:00.000Z'), disputed[0], { ...disputed[1], observedAt: '2026-05-12T16:00:05.000Z' }]))
+      .toEqual({ state: 'unreadable', reasons: ['SESSION_ON_TWO_DAYS'] });
+  });
+
+  test('in winter the gym is five hours behind UTC: 04:30Z is still the gym\'s evening before', () => {
+    const result = read([report('s1', '2026-01-15T04:30:00.000Z')], '2026-02-01T00:00:00.000Z');
+    expect(result.state === 'read' && result.readings[0].day).toBe('2026-01-14');
+  });
+
+  test('a report time with no zone cannot be placed on a gym day, so the readings are unreadable', () => {
+    expect(read([report('s1', '2026-05-04T16:00:00')])).toEqual({ state: 'unreadable', reasons: ['UNREADABLE_DAY'] });
+  });
+
   test('no reports, no readings', () => {
-    expect(read([])).toEqual({ state: 'read', readings: [], leftOut: [] });
+    expect(read([])).toEqual({ state: 'read', readings: [], leftOut: [], disputedAttempts: [] });
   });
 });
 
@@ -126,6 +173,7 @@ describe('energy readings: one gym day\'s answer, by the gap verdict\'s own rule
         { day: '2026-05-06', value: 4, observers: null, chances: null, shown: null, sessionId: null },
       ],
       leftOut: [],
+      disputedAttempts: [],
     });
   });
 
@@ -178,9 +226,11 @@ describe('costs: load, only over fully rated or marked-rest weeks', () => {
   const load = (week: number, sessions: number, value: number, athlete = ATHLETE): WeeklyLoadRow => (
     { athlete_id: athlete, week_index: week, week_load: value, session_count: sessions, week_minutes: 0 }
   );
-  const costsOf = (firstDay: string, coverage: WeeklyCoverageRow[], loads: WeeklyLoadRow[]) => workCosts({
+  /** Noon at the gym on LAST. */
+  const READ_AT = '2026-05-31T16:00:00.000Z';
+  const costsOf = (firstDay: string, coverage: WeeklyCoverageRow[], loads: WeeklyLoadRow[], asOf = READ_AT) => workCosts({
     sessionDays: [], actualExposure: null, plannedExposure: null, athleteId: ATHLETE,
-    span: { firstDay, lastDay: LAST }, loadRead: { coverage, loads },
+    span: { firstDay, lastDay: LAST }, loadRead: { asOf, coverage, loads },
   }).load;
 
   test('two fully rated weeks: their load is summed, and the days it covers are named', () => {
@@ -230,16 +280,31 @@ describe('costs: load, only over fully rated or marked-rest weeks', () => {
     expect(costsOf('2026-05-26', [cover(0, 2, 2)], [])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
   });
 
+  test('a read not taken on the span\'s last gym day is refused: UTC midnight of that date is the gym\'s day before', () => {
+    expect(costsOf('2026-05-26', [cover(0, 2, 2)], [load(0, 2, 600)], '2026-05-31T00:00:00.000Z'))
+      .toMatchObject({ known: false, reason: 'READ_NOT_ON_SPAN_END', fromDay: null });
+    expect(costsOf('2026-05-26', [cover(0, 2, 2)], [load(0, 2, 600)], '2026-06-01T03:59:00.000Z')).toMatchObject({ known: true, value: 600 });
+  });
+
+  test('a row dated outside its week, an unreadable number, rated above attended, or a load in a rest week is not known', () => {
+    expect(costsOf('2026-05-26', [cover(0, 2, 2)], [{ ...load(0, 2, 600), newest_day: '2026-06-03' }])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+    expect(costsOf('2026-05-26', [{ ...cover(0, 2, 2), newest_day: '2026-05-24' }], [load(0, 2, 600)])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+    expect(costsOf('2026-05-26', [cover(0, 2, 2)], [{ ...load(0, 2, 0), week_load: null as unknown as number }])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+    expect(costsOf('2026-05-26', [{ ...cover(0, 0, 0, 7), attended: null as unknown as number }], [])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+    expect(costsOf('2026-05-26', [cover(0, 2, 3)], [load(0, 3, 900)])).toMatchObject({ known: false, reason: 'WEEK_NOT_FULLY_RATED' });
+    expect(costsOf('2026-05-20', [cover(0, 2, 2), cover(1, 0, 0, 7)], [load(0, 2, 600), load(1, 1, 300)])).toMatchObject({ known: false, reason: 'LOAD_ROWS_DISAGREE' });
+  });
+
   test('another athlete\'s rows are not this athlete\'s', () => {
     const result = costsOf('2026-05-26', [cover(0, 2, 2), cover(0, 5, 1, 0, 'athlete-2')], [load(0, 2, 600), load(0, 9, 5000, 'athlete-2')]);
     expect(result).toMatchObject({ known: true, value: 600 });
   });
 
   test('no span, an unreadable or backwards span, or no read is not known', () => {
-    const costs = (span: { firstDay: string; lastDay: string } | null, loadRead: { coverage: WeeklyCoverageRow[]; loads: WeeklyLoadRow[] } | null) => workCosts({
+    const costs = (span: { firstDay: string; lastDay: string } | null, loadRead: { asOf: string; coverage: WeeklyCoverageRow[]; loads: WeeklyLoadRow[] } | null) => workCosts({
       sessionDays: [], actualExposure: null, plannedExposure: null, athleteId: ATHLETE, span, loadRead,
     }).load;
-    const loadRead = { coverage: [cover(0, 1, 1)], loads: [load(0, 1, 100)] };
+    const loadRead = { asOf: READ_AT, coverage: [cover(0, 1, 1)], loads: [load(0, 1, 100)] };
     expect(costs(null, loadRead)).toMatchObject({ known: false, reason: 'NO_SPAN' });
     expect(costs({ firstDay: '2026-05-31', lastDay: '2026-05-30' }, loadRead)).toMatchObject({ known: false, reason: 'UNREADABLE_SPAN' });
     expect(costs({ firstDay: '2026-05-3', lastDay: LAST }, loadRead)).toMatchObject({ known: false, reason: 'UNREADABLE_SPAN' });
