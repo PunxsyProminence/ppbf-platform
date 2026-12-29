@@ -44,7 +44,7 @@ const today = () => gymDayIso(new Date()) ?? new Date().toISOString().slice(0, 1
 
 /** The chosen day: who is where. In the new look all of it hangs on the board. */
 const OnTheBoard = ({ on, children }: { readonly on: boolean; readonly children: ReactNode }) =>
-  on ? <div className={s.board} data-paper>{children}</div> : <>{children}</>;
+  on ? <div className={s.steel} data-paper>{children}</div> : <>{children}</>;
 
 export default function FloorGroupsPage() {
   // THE MAGNET BOARD (MagnetBoard.module.css) or the page from before it: one
@@ -433,7 +433,7 @@ export default function FloorGroupsPage() {
                           {group.members.length === 0 ? (
                             <li {...hang('t-body', s.nobody)} style={size('t-sm')}>Nobody placed yet.</li>
                           ) : group.members.map((member) => (
-                            <li key={member.athlete_id} {...hang('t-body', s.tag)} style={size('t-sm')}>
+                            <li key={member.athlete_id} {...hang('t-body', s.nameplate)} style={size('t-sm')}>
                               {member.athlete_name}
                               <button type="button" className="btn btn--ghost" disabled={busy}
                                 onClick={() => void handleRemove(member.athlete_id, group.group_id)}>

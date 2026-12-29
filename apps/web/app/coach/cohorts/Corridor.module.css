@@ -3,7 +3,7 @@
    each room, "Fits" or "Not yet", with the reasons under it. A DESK ROOM: a coach reads this sitting down. Drawn here; no
    photograph, no logo. Buttons, fields, tags and plaques are the house look's. A colour is never the only sign. */
 
-.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 34px; align-items: start; max-width: 1480px; margin: 0 auto; }
+.room { --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 34px; align-items: start; max-width: 1480px; margin: 0 auto; }
 .room > * { min-width: 0; }
 /* A box or a button reached with Tab, either way, stops clear of the top bar and of the phone's foot bar. */
 .room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
@@ -11,6 +11,7 @@
 @media screen {
   .top > p { max-width: 74ch; font-size: 18px; line-height: 1.45; }
 
+  .card.card label { font-size: 17.5px; }
   .name { padding-bottom: 8px; border-bottom: 4px solid #17100b; font-size: 28px; }
   .small.small.small { font: 400 22px/1.16 var(--head); letter-spacing: .01em; overflow-wrap: anywhere; text-transform: uppercase; }
   .says { font-size: 17.5px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -33,7 +34,7 @@
   .done { margin-top: 16px; padding: 11px 16px; border-left: 12px solid #17100b; background: #fbf6e8; font-size: 18px; font-weight: 700; line-height: 1.4; }
 
   /* A pass for each room. The word is stamped on its stub; one that fits is a whole ticket, one that does not is an outline. */
-  .passes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
+  .passes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-items: start; gap: 18px; margin: 0; padding: 0; list-style: none; }
   .pass { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; justify-items: start; min-width: 0; padding: 18px 18px 22px; }
   .fits { border: 4px solid #1c5230; background: linear-gradient(#1c5230, #1c5230) 0 0 / 100% 7px no-repeat, #fbf6e8; box-shadow: 0 7px 10px rgb(60 40 20 / .45); }
   .notYet { border: 4px dashed #574937; background: rgb(255 253 244 / .42); }
@@ -60,7 +61,7 @@
   .door.door { --foot: 104px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-height: 330px; padding: 26px 22px 24px; border: 24px solid transparent; border-bottom-width: var(--foot); background: linear-gradient(118deg, transparent 18%, rgb(255 255 255 / .5) 19% 25%, transparent 26% 60%, rgb(255 255 255 / .28) 61% 64%, transparent 65%) padding-box, radial-gradient(ellipse at 50% 40%, #f0f1e6, #dbe0d3 62%, #b9c1b4) padding-box, linear-gradient(90deg, rgb(255 226 170 / .16) 0 3px, transparent 4px calc(100% - 5px), rgb(0 0 0 / .6)) border-box, linear-gradient(rgb(18 10 5 / .1), rgb(18 10 5 / .5)) border-box, #5b3820 url('/class-board/wood-wall.webp') center / 620px border-box; box-shadow: inset 0 0 0 4px #1d1008, inset 0 6px 14px rgb(30 38 34 / .55), 0 0 0 4px #1d1008, 0 18px 24px rgb(0 0 0 / .65); }
   .door::before { content: ''; position: absolute; right: -22px; bottom: -40px; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #fff 0 3px, #ece6d4 8px, #9b937c 14px); box-shadow: 0 0 0 4px #7a5a20, 0 0 0 6px #1d1008, 3px 7px 7px rgb(0 0 0 / .65); }
   .door::after { content: ''; position: absolute; inset: auto -8px calc(16px - var(--foot)); height: 42px; border: 1px solid #1d1008; background: radial-gradient(circle at 9px 9px, #3b2a0c 0 2px, transparent 3px), radial-gradient(circle at calc(100% - 9px) 9px, #3b2a0c 0 2px, transparent 3px), linear-gradient(100deg, rgb(255 244 200 / .5), transparent 26% 62%, rgb(255 244 200 / .28) 70%, transparent), #9a7430; }
-  .painted.painted.painted { font: 400 29px/1.08 var(--slab); letter-spacing: 0; text-transform: uppercase; overflow-wrap: anywhere; }
+  .painted { font-size: 29px; overflow-wrap: anywhere; }
   .rule.rule { padding-block: 7px; border-block: 3px solid #17100b; font: 400 24px/1.16 var(--head); letter-spacing: .02em; }
   .door .head > span { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 

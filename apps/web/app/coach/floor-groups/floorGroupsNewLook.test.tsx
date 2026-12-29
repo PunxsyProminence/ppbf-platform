@@ -75,7 +75,7 @@ async function bothWays(first: Server, then: () => Promise<void> | void = () => 
   const seen = [];
   for (const look of ['old', 'new'] as const) {
     const box = await open(look, first);
-    expect(box.querySelectorAll('.board')).toHaveLength(look === 'new' ? 1 : 0);
+    expect(box.querySelectorAll('.steel')).toHaveLength(look === 'new' ? 1 : 0);
     await then();
     seen.push(told(box));
   }
@@ -183,7 +183,7 @@ describe('the board', () => {
     const box = await open('new', {});
     await pick();
     const lanes = [...box.querySelectorAll<HTMLElement>('.lane')];
-    expect(lanes.map((lane) => [lane.querySelector('.strip')?.textContent, [...lane.querySelectorAll('.tag')].map((tag) => tag.firstChild?.textContent)])).toEqual([
+    expect(lanes.map((lane) => [lane.querySelector('.strip')?.textContent, [...lane.querySelectorAll('.nameplate')].map((plate) => plate.firstChild?.textContent)])).toEqual([
       ['Group A', ['Jordan P.', 'Robin T.']], ['Group B', []],
     ]);
     expect(within(lanes[1]).getByText('Nobody placed yet.')).toBeTruthy();
