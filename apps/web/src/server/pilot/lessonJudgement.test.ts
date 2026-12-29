@@ -261,6 +261,20 @@ describe('the baseline window', () => {
     }
   });
 
+  test('nor does one dated after the lesson began, which takes the last session from before it (8170746325)', () => {
+    // Ten sessions rightly dated, of which day -59 and day -57 are outside the 84 days of day 28. Day -59 is inside those of day 24.
+    const rows = [-59, -57, 0, 4, 8, 12, 16, 20, 24, 28].flatMap((day) => session(day, 6));
+    const clear = [36, 40, 43, 47, 50].flatMap((day) => session(day, 0));
+    const over = { executions: [lesson({ review: at(50, '20:00:00') })], reviewPoint: dayEnd(51), firstEstablishedCutoff: dayEnd(24) };
+    // One of day 28's six chances.
+    const misdated = rows.map((row) => (row.episode_id === 'athlete-1/28/1' ? { ...row, observed_at: at(33) } : row));
+    for (const each of [rows, misdated]) {
+      const { look, watch } = looked({ ...over, gymReadings: [...PAIR, ...each, ...clear] });
+      expect(look.evaluation.blockers).toContain('BASELINE_SHORTER_THAN_TESTED');
+      expect(watch).toMatchObject({ standing: 'no_label' });
+    }
+  });
+
   test('a label stands when the lesson gets it on every day the last session may have been held on, and at most one more judging a day is run', () => {
     // Nothing is coded near the window's start, so it is the same baseline from either day.
     const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31' || ['athlete-1/31/0', 'athlete-1/31/1'].includes(row.episode_id))

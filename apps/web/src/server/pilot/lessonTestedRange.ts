@@ -96,6 +96,17 @@ function possibleDaysOf({ days }: CodedSession): readonly number[] {
   return [...new Set([...days].flatMap(([day, readings]) => (readings === most ? [day, ...(days.has(day - 1) ? [day - 1] : [])] : [])))];
 }
 
+/**
+ * The days before the lesson's own that a session with readings on both sides of its start may have been held on. A session under
+ * way when the lesson was given is of the lesson's day, so it has none; one that has was held before the lesson, with a wrong
+ * date after it, or after it, with one before.
+ */
+function daysIfBefore(session: CodedSession, start: number): readonly number[] {
+  if (!(session.first < start && session.last >= start)) return [];
+  const startDay = gymDayOf(start);
+  return possibleDaysOf(session).filter((day) => day < startDay);
+}
+
 const whollyBefore = (sessions: readonly CodedSession[], start: number): readonly CodedSession[] => sessions.filter((session) => session.last < start);
 /** Whichever days are right, the last of these sessions was held no earlier than this. */
 const earliestLastDay = (sessions: readonly CodedSession[]): number => Math.max(...sessions.map((session) => Math.min(...possibleDaysOf(session))));
@@ -104,12 +115,16 @@ const earliestLastDay = (sessions: readonly CodedSession[]): number => Math.max(
  * Every session in the 84 gym days counted back from the last session wholly before the lesson, and no older one. None when
  * no session is. It is counted from that session, never from the lesson's start, which can be days later. When the day of the
  * last session is uncertain there is a window for each day it may be, the latest first: whoever judges the lesson must take the
- * strictest answer (R3155-C06).
+ * strictest answer (R3155-C06). A session that one reading puts past the lesson's start may still have been the last one, so its
+ * days are added (8170746325). They are only ever added: with no session wholly before the lesson there is still no window.
  */
 export function lessonBaselineWindows(readings: readonly CodedReading[], startedAt: string): readonly LessonBaselineWindow[] {
-  const before = whollyBefore(sessionsOf(readings), instant(startedAt));
+  const start = instant(startedAt);
+  const sessions = sessionsOf(readings);
+  const before = whollyBefore(sessions, start);
+  if (before.length === 0) return [];
   const earliest = earliestLastDay(before);
-  return [...new Set(before.flatMap(possibleDaysOf))].filter((day) => day >= earliest).sort((left, right) => right - left).map((lastDay) => {
+  return [...new Set([...before.flatMap(possibleDaysOf), ...sessions.flatMap((session) => daysIfBefore(session, start))])].filter((day) => day >= earliest).sort((left, right) => right - left).map((lastDay) => {
     const from = beginningOf(lastDay - LESSON_TESTED_RANGE.baselineDays);
     return Object.freeze({
       lastDay,
@@ -121,15 +136,20 @@ export function lessonBaselineWindows(readings: readonly CodedReading[], started
 
 /**
  * Every way the `lastDay` of several lessons can fall together, one day for each start given. A session was held on one day, so
- * one that is the last before several lessons is taken to be of the same day for all of them. Null past `most` ways.
+ * one that is the last before several lessons is taken to be of the same day for all of them. One across a lesson's start is taken
+ * both as before that lesson and as not, on each of its days. Null past `most` ways.
  */
 export function lastDaysTogether(readings: readonly CodedReading[], starts: readonly string[], most: number): readonly (readonly number[])[] | null {
   const sessions = sessionsOf(readings);
   const before = starts.map((startedAt) => new Set(whollyBefore(sessions, instant(startedAt))));
   let ways: readonly (readonly number[])[] = [before.map((each) => earliestLastDay([...each]))];
   for (const session of sessions) {
+    const across = starts.map((startedAt) => new Set(daysIfBefore(session, instant(startedAt))));
+    const last = (held: number, counted: boolean) => (way: readonly number[]): readonly number[] => (
+      way.map((day, index) => (before[index].has(session) || (counted && across[index].has(held)) ? Math.max(day, held) : day))
+    );
     // A session's earliest day moves no lesson past where it is already, so the ways only grow and the count can stop here.
-    const next = possibleDaysOf(session).flatMap((held) => ways.map((way) => way.map((day, index) => (before[index].has(session) ? Math.max(day, held) : day))));
+    const next = possibleDaysOf(session).flatMap((held) => [...ways.map(last(held, false)), ...ways.map(last(held, true))]);
     ways = [...new Map(next.map((way) => [way.join(), way])).values()];
     if (ways.length > most) return null;
   }

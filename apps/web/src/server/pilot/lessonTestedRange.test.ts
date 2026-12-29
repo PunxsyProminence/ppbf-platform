@@ -120,6 +120,21 @@ describe('the baseline window', () => {
     expect(from(at(100), at(100, '18:10:00'), at(101))).toEqual([both[1]]);
   });
 
+  test('a session that one reading puts past the lesson may still have been the last one: its day is added, and none is lost', () => {
+    const from = (readings: readonly CodedReading[], start = at(103)) => lessonBaselineWindows(readings, start).map((window) => window.baselineFrom);
+    const stray = (...days: number[]) => [...on(16, 97), ...session('last', at(100), at(100, '18:10:00'), ...days.map((day) => at(day)))];
+    expect(from(stray(104))).toEqual([at(16, '00:00:00'), at(13, '00:00:00')]);
+    // As many readings after it as before: it may be of either day, and only the one before the lesson is a day it can be the last on.
+    expect(from(stray(104, 104))).toEqual([at(16, '00:00:00'), at(13, '00:00:00')]);
+    // A session after the lesson, with one reading dated before it, was not the last one before.
+    expect(from(stray(104, 105, 105, 105))).toEqual([at(13, '00:00:00')]);
+    // One under way when the lesson was given is of the lesson's own day.
+    expect(from([...on(16, 97), ...session('under-way', at(103), at(103, '18:20:00'))], at(103, '18:10:00'))).toEqual([at(13, '00:00:00')]);
+    // Older than the last one either way, it changes nothing; and alone it makes no window where there was none.
+    expect(from([...on(16, 101), ...session('older', at(100), at(100, '18:10:00'), at(104))])).toEqual([at(17, '00:00:00')]);
+    expect(from(session('alone', at(100), at(100, '18:10:00'), at(104)))).toEqual([]);
+  });
+
   describe('the days several lessons are judged on together', () => {
     const day0 = lessonBaselineWindows(on(0), at(1))[0].lastDay;
     const together = (readings: readonly CodedReading[], starts: string[], most = 64) => (
@@ -133,9 +148,16 @@ describe('the baseline window', () => {
       expect(together([...tied('one', 12, 15), ...tied('two', 22, 25)], [at(16), at(26)])).toEqual([[12, 22], [12, 25], [15, 22], [15, 25]]);
       // Two doubts at once: the later of the days they give is the last one.
       expect(together([...tied('one', 12, 15), ...tied('two', 13, 14)], [at(16)])).toEqual([[13], [14], [15]]);
-      // A doubt over before the last session, or not wholly before a lesson, is none of that lesson's.
+      // A doubt over before the last session is none of that lesson's; one across a lesson's start may or may not be.
       expect(together([...tied('one', 2, 5), ...on(8)], [at(9)])).toEqual([[8]]);
-      expect(together([...on(1), ...tied('one', 2, 5)], [at(3), at(6)])).toEqual([[1, 2], [1, 5]]);
+      expect(together([...on(1), ...tied('one', 2, 5)], [at(3), at(6)])).toEqual([[1, 2], [1, 5], [2, 2]]);
+    });
+
+    test('a session across one lesson\'s start and before another\'s is of the same day for both, or not before the first', () => {
+      const readings = [...on(5), ...tied('across', 10, 14)];
+      // Of day 10 or day 14; before the first lesson only on day 10, and then perhaps.
+      expect(together(readings, [at(12), at(16)])).toEqual([[10, 10], [5, 10], [5, 14]]);
+      expect(together(readings, [at(12)])).toEqual([[10], [5]]);
     });
 
     test('past the most it is given it says so', () => {
