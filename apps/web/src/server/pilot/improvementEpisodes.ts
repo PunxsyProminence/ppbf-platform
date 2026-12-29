@@ -16,22 +16,23 @@
 //     reason, when "before" or "after" would hold some of one day's readings and not the others, because the phase's
 //     edge falls inside that day, the episode is unusable (DAY_SPLIT), and rule 5 is not read on it: readings carry
 //     no order within a day. The lighter rule's last N that reaches into a day leaves out the whole day.
-//   * Rule 2 (strict): every reading up to the latest of the chosen day and the last ask, each counted only up to
-//     the first session ("Asking again later never changes a past episode"; choosing a target is asking for options
-//     on it, section 5), and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
-//     out, that day included. Rule 2 (lighter): only the last N readings up to that day and before the first
-//     session, the accept day not counted; a rule gap's first option leaves out only the days that raised it. Any
-//     other work on the target that surely began before this one's known start, by a session or its known start,
-//     delivered or not, makes this a second option. Where the order is not known, the readings either reading would
-//     leave out are all left out, since the second option's anchor (its ask, or its recorded day) can be earlier than
-//     the first option's. When work began: on its start day, unless a session came before that day or the day came
-//     before the acceptance the work came from (7.2: "Starting the work is a separate act, later than accepting");
-//     otherwise on a day not known, up to its first session, and not before that acceptance, unless a session came
-//     before it. A start day so contradicted is still a day the work may have begun. Its record's own day bounds
-//     nothing: route 10 records sessions already held, and every execution was started. So the order is not known
-//     with other work that may have begun, by a session or any start day, before this one's first session and did
-//     not surely begin before its known start (at any time, when it has none); or with other work with no known
-//     start, unless it was accepted after the first session (an acceptance on that day could have come first).
+//   * Rule 2 (strict): every reading up to the latest of the chosen day and the last ask, each counted only up to the
+//     first session ("Asking again later never changes a past episode"; choosing a target is asking for options on it,
+//     section 5), and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left out,
+//     that day included. Rule 2 (lighter): only the last N readings up to that day and before the first session, the
+//     accept day not counted; a rule gap's first option leaves out only the days that raised it. Any other work on the
+//     target that surely began before this one's known start, by a session or its known start, makes this a second
+//     option, unless it was not delivered: a plan never delivered may have been no first option ("a plan is not a
+//     delivery", 7.2), so the order with it is at most not known. Where the order is not known, the readings either
+//     reading would leave out are all left out, since the second option's anchor (its ask, or its recorded day) can be
+//     earlier than the first option's. When work began: on its start day, unless a session came before that day or the
+//     day came before the acceptance the work came from (7.2: "Starting the work is a separate act, later than
+//     accepting"); otherwise on a day not known, up to its first session, and not before that acceptance, unless a
+//     session came before it. A start day so contradicted is still a day the work may have begun. Its record's own day
+//     bounds nothing: route 10 records sessions already held, and every execution was started. So the order is not
+//     known with other work that may have begun, by a session or any start day, before this one's first session and did
+//     not surely begin before its known start (at any time, when it has none); or with other work with no known start,
+//     unless it was accepted after the first session (an acceptance on that day could have come first).
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
@@ -342,11 +343,12 @@ function leftOut(
     });
     return out;
   }
-  // Lighter. Other work that surely began before this one's known start makes this a second option. Where the order
-  // is not known, both sets are left out (see the header).
+  // Lighter. Other work, delivered or not known to be undelivered, that surely began before this one's known start
+  // makes this a second option. Where the order is not known, both sets are left out (see the header).
   const others = input.executions.filter((other) => other.id !== execution.id);
   const mine = knownStart(execution);
-  const earlier = mine !== null && others.some((other) => (knownStart(other) ?? firstOf(other) ?? mine) < mine);
+  const earlier = mine !== null && others.some((other) => other.adherence !== 'not_delivered'
+    && (knownStart(other) ?? firstOf(other) ?? mine) < mine);
   const unsure = !earlier && others.some((other) => {
     const began = placedDays(other)[0] ?? null;
     if (began !== null && began < firstSessionDay) return true;
