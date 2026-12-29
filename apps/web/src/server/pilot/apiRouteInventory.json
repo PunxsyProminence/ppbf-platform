@@ -3497,6 +3497,52 @@
     }
   },
   {
+    "id": "app/api/pilot/auth/gyms/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/auth/gyms",
+    "gate": "requirePrincipal (no role check, by design; the caller's own memberships only)",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The gyms this login has an active membership in (gymSwitch.ts listOwnGyms, by principal.accountId): id, gym name, own role there. Takes no account id. Crosses gyms by design, and only the caller's own.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/auth/gyms/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/auth/gyms",
+    "gate": "requirePrincipal, then switchGym: an active membership in an active gym, sessionCredentialFits, and the session's own sign_in_method",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Moves the caller's own session to another gym they belong to: revokes the current token and mints the next in one transaction, same expiry and sign_in_method. Every refusal is one neutral 403, except an own membership whose role needs another sign-in. Audit login {action: gym_switch} in the gym entered.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/auth/login/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/auth/login",

@@ -803,7 +803,8 @@ async function readSession(
     accountId: row.account_id,
     role: row.role,
     organizationId,
-    athleteId: row.athlete_id,
+    // The home gym's athlete. The same id in another gym is another child's.
+    athleteId: organizationId === row.home_organization_id ? row.athlete_id : null,
     sessionToken: token,
     authProvider: row.auth_provider,
     hasMasterShadowAccess: row.has_master_shadow_access,

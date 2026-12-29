@@ -17,6 +17,7 @@ import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
 import { canUseOperationsHub } from "./operationsAccess";
 import FeedbackBox from "./FeedbackBox";
+import GymSwitch from "./GymSwitch";
 import Corridor from "./Corridor";
 import JobBar from "./JobBar";
 import CardCatalog from "./CardCatalog";
@@ -447,6 +448,8 @@ export default function GlobalRoleHeader() {
               Home
             </ChromeLink>
           </span>
+          {/* Draws nothing for a login with one gym. An athlete's login has one, and is never asked. */}
+          {session.role === "athlete" ? null : <GymSwitch key={`gyms:${session.role}`} />}
           <button type="button" onClick={() => void signOut()} disabled={signOutState === "pending"} className={CONTROL_EXIT}>
             Logout
           </button>

@@ -219,6 +219,7 @@
       "POST /api/pilot/auth/activate",
       "POST /api/pilot/auth/change-pin",
       "POST /api/pilot/auth/dev-sign-in",
+      "POST /api/pilot/auth/gyms",
       "POST /api/pilot/auth/login",
       "POST /api/pilot/auth/logout-all",
       "POST /api/pilot/auth/logout",
