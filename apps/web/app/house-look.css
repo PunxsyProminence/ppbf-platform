@@ -94,8 +94,9 @@
   [data-session-bar]::before, [data-session-bar]::after { content: none; }
   [data-session-bar] :is(a, button):not(.job-bar *) { background: #22160e; border: 2px solid #eadbb8; border-radius: 0; color: #fff4d9; font-family: var(--head); font-weight: 400; letter-spacing: .04em; box-shadow: none; }
   [data-session-bar] :is(a, button):not(.job-bar *):hover { background: #fff4d9; color: #17120e; text-decoration: none; }
-  /* On a phone lying on its side, or a page zoomed right in, the bar would be most of the window: there it scrolls away with the page. */
-  @media (max-height: 560px) { header[data-session-bar] { position: relative; } }
+  /* On a phone lying on its side, or a page zoomed right in, the bar would be most of the window: there it scrolls away
+     with the page. Not while a safety flag hangs on it: that one nobody walks past. */
+  @media (max-height: 560px) { header[data-session-bar]:not(:has(a > .badge)) { position: relative; } }
   /* The Home link on a page's own masthead, reached going backwards, stops under the bar and not behind it. */
   main header a[href='/dashboard'] { scroll-margin-top: min(230px, 60vh); }
   .job-bar--rail { border-top: 0; }
