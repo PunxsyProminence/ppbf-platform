@@ -518,6 +518,36 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: range(8, 12), after: range(23, 27), sessions: 2, change: -1 } },
   },
   {
+    id: 'lighter-start-day-earlier-hand-picked', why: 'other work started on day 3 came first, so this hand-picked work is a second option: the last two up to its recorded day 10 go, and the readings at the ask on day 14 stay (4.4)',
+    input: base({
+      target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null }), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', startDay: D(3), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [8, 11, 12, 13, 14], after: range(23, 27), sessions: 2, change: 0.2 } },
+  },
+  {
+    id: 'lighter-earliest-day-hand-picked', why: 'other work with sessions on days 3 and 30 began on day 3, so this is a second option, though the work runs through the span',
+    input: base({
+      target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null }), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(3), D(30)] })],
+    }),
+    rules: lighter(2), want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] },
+    phases: { e1: { before: [8, 11, 12, 13, 14], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-unsure-both-sets', why: 'this work started on day 5 and the other on day 6, before the first session: the last two up to the ask on day 14 and up to the recorded day 10 all go',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(7, 14), ...range(23, 27)]),
+      executions: [
+        work({ acceptance: null, recordedDay: D(10), startDay: D(5) }),
+        work({ id: 'other', option: B, acceptance: null, recordedDay: D(6), sessionDays: [D(6)] }),
+      ],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
+  },
+  {
     id: 'lighter-unsure-no-ask', why: 'chosen through options with no ask, beside unplaced work: as a possible second option it has no ask to count from',
     input: base({
       target: target({ askDays: [] }), readings: energy([...range(5, 14), ...range(23, 27)]),
