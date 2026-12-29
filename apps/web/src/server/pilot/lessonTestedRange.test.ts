@@ -131,6 +131,8 @@ describe('the baseline window', () => {
       expect(together(on(1, 5), [at(6), at(7)])).toEqual([[5, 5]]);
       expect(together(tied('one', 2, 5), [at(6), at(7)])).toEqual([[2, 2], [5, 5]]);
       expect(together([...tied('one', 12, 15), ...tied('two', 22, 25)], [at(16), at(26)])).toEqual([[12, 22], [12, 25], [15, 22], [15, 25]]);
+      // Two doubts at once: the later of the days they give is the last one.
+      expect(together([...tied('one', 12, 15), ...tied('two', 13, 14)], [at(16)])).toEqual([[13], [14], [15]]);
       // A doubt over before the last session, or not wholly before a lesson, is none of that lesson's.
       expect(together([...tied('one', 2, 5), ...on(8)], [at(9)])).toEqual([[8]]);
       expect(together([...on(1), ...tied('one', 2, 5)], [at(3), at(6)])).toEqual([[1, 2], [1, 5]]);

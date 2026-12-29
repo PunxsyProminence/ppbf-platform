@@ -344,15 +344,27 @@ describe('the baseline window', () => {
       // The same lesson seven times, each after a session of its own that may have been held on either of two days.
       const lessons = Array.from({ length: 7 }, (_, each) => lesson({ executionId: `lesson-${each + 1}`, startedAt: at(31 + 4 * each), endedAt: at(31 + 4 * each, '18:30:00'), review: null }));
       const own = lessons.flatMap((_, each) => session(30 + 4 * each, 3).map((row) => (Number(row.episode_id.split('/')[2]) < 3 ? { ...row, observed_at: plus(String(row.observed_at), -24 * 60) } : row)));
-      const rows = [...PAIR, ...[0, 3, 7, 10, 14, 17, 21, 24].flatMap((day) => session(day, 6)), ...own, ...[57, 60, 64, 67, 71].flatMap((day) => session(day, 0))];
+      const rows = [...PAIR, ...[0, 3, 7, 10, 14, 17, 21, 24].flatMap((day) => session(day, 6)), ...own, ...[58, 61, 65, 68, 72].flatMap((day) => session(day, 0))];
       const last = { startedAt: at(56), endedAt: at(56, '18:30:00'), review: null };
       const executions = [...lessons, lesson({ executionId: 'another', protocolId: 'protocol-2', ...last }), lesson({ executionId: 'no-start', startedAt: null, adherence: 'not_delivered' })];
-      const found = judged({ gymReadings: rows, executions, reviewPoint: dayEnd(72) });
-      expect(found.map((each) => (each.state === 'no_look' ? each.reasons : each.state))).toEqual([
-        ...Array.from({ length: 6 }, () => 'review_missing'), ['TOO_MANY_POSSIBLE_LOOKS'], 'review_missing', ['NO_ACTUAL_START'],
-      ]);
       const asked = (executionId: string) => watches.mock.calls.filter(([input]) => input.executionId === executionId).length;
-      expect(lessons.map(({ executionId }) => asked(executionId))).toEqual([2, 4, 8, 16, 32, 64, 0]);
+      const answers = () => {
+        watches.mockClear();
+        return judged({ gymReadings: rows, executions, reviewPoint: dayEnd(73) }).map((each) => (each.state === 'no_look' ? each.reasons : each.state));
+      };
+      // None of them passed on any day, so none can be an earlier demonstration: each lesson has its own doubt only.
+      const looks = Array.from({ length: 6 }, () => 'review_missing');
+      expect(answers()).toEqual([...looks, 'review_missing', 'review_missing', ['NO_ACTUAL_START']]);
+      expect(lessons.map(({ executionId }) => asked(executionId))).toEqual([2, 2, 2, 2, 2, 2, 2]);
+      // The same days with every one passed by the engine, which these records do not give it reason to.
+      const actual = jest.requireActual<typeof lessonsEngine>('./patterns/lessons').evaluateValidatedAthleteLesson;
+      try {
+        engineRuns.mockImplementation((input) => ({ ...actual(input), eligible: true, blockers: [] }));
+        expect(answers()).toEqual([...looks, ['TOO_MANY_POSSIBLE_LOOKS'], 'review_missing', ['NO_ACTUAL_START']]);
+        expect(lessons.map(({ executionId }) => asked(executionId))).toEqual([2, 4, 8, 16, 32, 64, 0]);
+      } finally {
+        engineRuns.mockImplementation(actual);
+      }
     });
   });
 
@@ -586,6 +598,23 @@ describe('the lessons beside it', () => {
         const found = judged({ gymReadings, executions: [lesson(), second({ protocolId: 'protocol-1', review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
         expect([...seen].sort()).toEqual([early, late]);
         expect(found[1]).toMatchObject({ watch: { standing: 'no_label' } });
+      }
+    } finally {
+      watches.mockImplementation(actual);
+    }
+  });
+
+  test('of two answers with the same label the one that no longer stands is kept, whichever day gives it', () => {
+    const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31' || ['athlete-1/31/0', 'athlete-1/31/1'].includes(row.episode_id))
+      .map((row) => (row.episode_id === 'athlete-1/31/1' ? { ...row, observed_at: at(-20) } : row)), ...CLEAR];
+    const actual = jest.requireActual<typeof labelStep>('./lessonLabelStep').watchLessonLabel;
+    try {
+      for (const taken of [31, 28]) {
+        watches.mockImplementation((input) => {
+          const answer = actual(input);
+          return answer.state === 'watched' && input.lessons[0].look?.baselineFrom === at(taken - 84, '00:00:00') ? { ...answer, standing: 'taken_back' } : answer;
+        });
+        expect(looked({ gymReadings }).watch).toMatchObject({ standing: 'taken_back', decision: { label: 'improved_after' } });
       }
     } finally {
       watches.mockImplementation(actual);

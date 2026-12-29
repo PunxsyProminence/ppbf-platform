@@ -262,13 +262,14 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   /**
    * Whether the doubt about one lesson's look can change the label of another. Only a delivered one that began earlier can: one
    * that began later is open to the lesson from its start whatever its look, and one not delivered is no lesson to the label
-   * step. An earlier one bears on it by what it showed, when it is the same lesson given before, and otherwise by when it
-   * closed. (What is said of the others in `notCounted` is then of one of their looks.)
+   * step. An earlier one bears on it by what it showed, when it is the same lesson given before and passed on some day, and
+   * otherwise by when it closed. (What is said of the others in `notCounted` is then of one of their looks.)
    */
   const bearsOn = (lesson: LessonExecution, other: LessonExecution): boolean => {
     if (other.adherence === 'not_delivered' || !(Date.parse(other.startedAt ?? '') < Date.parse(lesson.startedAt ?? ''))) return false;
-    return (lesson.protocolId !== null && other.protocolId === lesson.protocolId)
-      || new Set(looks.get(other)!.map((look) => closesAt(forLabel(other, look)))).size > 1;
+    const others = looks.get(other)!;
+    return (lesson.protocolId !== null && other.protocolId === lesson.protocolId && others.some((look) => look.state !== 'no_look' && look.look.evaluation.eligible))
+      || new Set(others.map((look) => closesAt(forLabel(other, look)))).size > 1;
   };
 
   /** One lesson's answer: under every day its last session may have been of, and beside every look of the others that bears on it, the strictest. */
