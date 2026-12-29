@@ -263,8 +263,9 @@ export function busiestWeek(readings: readonly CodedReading[], baselineFrom: str
 /**
  * Whether a session has readings on both sides of the lesson's start and nothing shows it was under way when the lesson was
  * given: it cannot have been held on the lesson's own day, or it has no reading of that day on one side of the start. Then one
- * of its dates is wrong, or it ran past midnight on that side of the lesson, which its readings do not show. The engine leaves such a session out whole (D25), and with it whatever it showed against the lesson, so
- * the lesson is given no label (8173586176).
+ * of its dates is wrong, or it ran past midnight on that side of the lesson, which its readings do not show. The engine leaves
+ * such a session out whole (D25), and with it whatever it showed against the lesson, so the lesson is given no label
+ * (8173586176).
  */
 export function sessionDatedAcrossStart(readings: readonly CodedReading[], startedAt: string): boolean {
   const start = instant(startedAt);

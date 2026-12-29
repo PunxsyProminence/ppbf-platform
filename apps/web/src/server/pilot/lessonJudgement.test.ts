@@ -295,6 +295,12 @@ describe('the baseline window', () => {
     const pairs = [...PAIR, ...[-60, -45, -30, -15].flatMap((day) => session(day, 3, { athlete_id: 'athlete-2' }))];
     /** Day 36 shows the fault again, in every setting but the trained one. */
     const again = session(36, 0).map((row) => (row.task_context_key === 'context:mitts' ? row : { ...row, polarity: 'occurrence' as const }));
+    /** Every session before the last shows all six faults, and no week has three sessions, whichever day the last is of. */
+    const besideLast = (last: StoredBehaviourReading[]) => {
+      const others = [...BEFORE.slice(0, -1).flatMap((day) => session(day, 6)), ...[38, 42, 45, 49, 52].flatMap((day) => session(day, 0))];
+      const { look, watch } = looked({ gymReadings: [...PAIR, ...others, ...last], executions: [lesson({ review: at(52, '20:00:00') })], reviewPoint: dayEnd(53) });
+      return [look.evaluation.blockers, watch.state === 'watched' && watch.standing];
+    };
     const answer = (rows: StoredBehaviourReading[]) => {
       const { look, watch } = looked({ gymReadings: [...pairs, ...weekly, ...rows], executions: [lesson({ review: at(71, '20:00:00') })], reviewPoint: dayEnd(72), firstEstablishedCutoff: dayEnd(15) });
       return [look.evaluation.blockers, look.evaluation.eligible, watch.state === 'watched' && watch.standing];
@@ -307,14 +313,9 @@ describe('the baseline window', () => {
     });
 
     test('nor does one late date on the last session before the lesson, when that is the clear one', () => {
-      // Every session before it shows all six faults: that day's clear one is why there is no effect to see.
-      const faults = BEFORE.slice(0, -1).flatMap((day) => session(day, 6));
       const clear = session(31, 0);
-      expect(blockersOf({ gymReadings: [...PAIR, ...faults, ...clear, ...CLEAR] })).toContain('SCD_NO_EFFECT_DETECTED');
-      const late = clear.map((row) => (row.episode_id === 'athlete-1/31/1' ? { ...row, observed_at: at(34) } : row));
-      const { look, watch } = looked({ gymReadings: [...PAIR, ...faults, ...late, ...CLEAR] });
-      expect(look.evaluation.blockers).toContain('SESSION_DATED_ACROSS_START');
-      expect(watch).toMatchObject({ standing: 'no_label' });
+      expect(besideLast(clear)).toEqual([['SCD_NO_EFFECT_DETECTED'], 'no_label']);
+      expect(besideLast(clear.map((row) => (row.episode_id === 'athlete-1/31/1' ? { ...row, observed_at: at(34) } : row)))).toEqual([['SESSION_DATED_ACROSS_START'], 'no_label']);
     });
 
     test('nor when the session is of the day after the lesson, or of its own day and over before it', () => {
@@ -324,12 +325,8 @@ describe('the baseline window', () => {
       expect(answer(next.map((row) => (row.episode_id === 'athlete-1/33/1' ? { ...row, observed_at: at(32, '10:00:00') } : row)))).toEqual([['SESSION_DATED_ACROSS_START'], false, 'no_label']);
       // The clear session at three on the lesson's own day, with one of its six chances dated the day after.
       const own = session(32, 0, {}, at(32, '15:00:00'));
-      const faults = BEFORE.slice(0, -1).flatMap((day) => session(day, 6));
-      const late = own.map((row) => (row.episode_id === 'athlete-1/32/1' ? { ...row, observed_at: at(33) } : row));
-      expect(blockersOf({ gymReadings: [...PAIR, ...faults, ...own, ...CLEAR] })).toContain('SCD_NO_EFFECT_DETECTED');
-      const { look, watch } = looked({ gymReadings: [...PAIR, ...faults, ...late, ...CLEAR] });
-      expect(look.evaluation.blockers).toContain('SESSION_DATED_ACROSS_START');
-      expect(watch).toMatchObject({ standing: 'no_label' });
+      expect(besideLast(own)).toEqual([['SCD_NO_EFFECT_DETECTED'], 'no_label']);
+      expect(besideLast(own.map((row) => (row.episode_id === 'athlete-1/32/1' ? { ...row, observed_at: at(33) } : row)))).toEqual([['SESSION_DATED_ACROSS_START'], 'no_label']);
     });
 
     test('nor does a session held after the look put one early date in the baseline', () => {
