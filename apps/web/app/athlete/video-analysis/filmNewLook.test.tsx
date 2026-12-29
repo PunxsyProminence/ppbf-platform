@@ -142,11 +142,15 @@ it('draws the knobs under the picture and never over it, and the dark set on wid
   const sheet = readFileSync(path.join(__dirname, 'FilmRoom.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   expect(sheet).toMatch(/\n\.picture \{ display: block; width: 100%; max-height: 68vh; background: #000000; \}/);
   expect(sheet.match(/\.picture/g)).toHaveLength(1);
-  expect(sheet).not.toMatch(/\.cabinet::before|\bvideo\b/);
+  expect([...sheet.matchAll(/[.\w-]+::(?:before|after)/g)].map(([one]) => one)).toEqual(['.cabinet::after', '.cabinet::after']);
+  expect(sheet).not.toMatch(/\bvideo\b|z-index/);
   // The knobs' strip and its gap fit in the wood under the tube, at both widths.
   const wood = [...sheet.matchAll(/\.cabinet \{[^}]*?padding: \d+px \d+px (\d+)px/g)].map(([, px]) => Number(px));
   const gaps = [...sheet.matchAll(/\.cabinet::after \{[^}]*?bottom: (\d+)px/g)].map(([, px]) => Number(px));
   expect([wood.length, gaps.length]).toEqual([2, 2]);
   wood.forEach((px, i) => expect(gaps[i] + 56).toBeLessThan(px));
   expect(sheet).toMatch(/\n\.dark \{ display: none; \}/);
+  expect(sheet.slice(sheet.indexOf('@media (min-width: 1000px)')).split('@media print')[0]).toContain('.dark { display: block; }');
+  // Measured: the app's bar is up to 181px deep on a phone and 145px on a tablet.
+  expect([...sheet.matchAll(/scroll-margin[\w-]*: (\d+)px/g)].map(([, px]) => Number(px))).toEqual([200]);
 });

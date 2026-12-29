@@ -5,7 +5,8 @@
 .room { --cream: #fff4d9; --night: #17100b; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 40px 14px 34px; background: linear-gradient(#f7dd8e, #8b6420) 0 0 / 100% 14px no-repeat, linear-gradient(rgb(14 5 4 / .5), rgb(14 5 4 / .68)), url('/look/wall-curtain.webp') 50% 0 / 900px, #3a100d; box-shadow: 0 16px 26px rgb(0 0 0 / .6); }
 .room > * { min-width: 0; margin: 0; }
 .room :is(p, li, h1, h2, h3) { overflow-wrap: anywhere; }
-.room :is(a, button, h2, [data-film-row]) { scroll-margin-block: 130px 90px; }
+/* The app's bar is two or three rows deep up to a small laptop's width: an opened round's title stops clear of it. */
+.room :is(a, button, h2, [data-film-row]) { scroll-margin-block: 200px 90px; }
 .top > * + * { margin-top: 10px; }
 .room h2 { font-size: 28px; }
 
@@ -37,8 +38,6 @@
 .sheet { padding: 24px 20px; }
 .foot { display: flex; flex-wrap: wrap; gap: 16px; }
 
-/* The app's bar is two or three rows deep on a phone. */
-@media (max-width: 719px) { .room :is(a, button, h2, [data-film-row]) { scroll-margin-top: 200px; } }
 @media (min-width: 720px) { .room { padding: 48px 28px 40px; } .cabinet { padding: 16px 16px 84px; } .cabinet::after { bottom: 14px; } .sheet { padding: 28px; } }
 @media (min-width: 1000px) {
   /* The set and the sheets stand on the left; the reel hangs down the right, as long as it is. */
@@ -50,5 +49,5 @@
   .reel { grid-column: 2; grid-row: 2 / span 3; }
 }
 /* On paper out of a printer there is no curtain, and pale letters would not show. */
-@media print { .room { background: none; } .cabinet { display: none; } .room.room.room :is(h1, h2, h3, p, a) { color: #000000; } .strip, .reel, .set > div:first-child { background: none; } }
+@media print { .room { background: none; } .room h1 { font-size: 40px; } .cabinet { display: none; } .room.room.room :is(h1, h2, h3, p, a) { color: #000000; } .strip, .reel, .set > div:first-child { background: none; } }
 @media (forced-colors: active) { .set, .pad, .reel, .strip { border: 2px solid; } .dark { display: none; } }
