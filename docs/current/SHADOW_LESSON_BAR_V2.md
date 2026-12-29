@@ -1,6 +1,6 @@
 # SHADOW lesson bar v2: two proposed values, two decisions, one frozen set (design only)
 
-**Status when written: PROPOSED, nothing approved, nothing in force, no app code changed.** Since then the set has been approved in code (OD-2026-12-27-006, an AI call, not the owner's words), and later items have built the checks in section 6 and the mapping in section 7. No organization admin has ratified it, so it is not in force. This is item 13 of the build order in `SHADOW_INTEGRATION_AUDIT_2026-12-24.md`, with the calls items 15 and 16 wait for. D2 (`OWNER_DECISIONS.md:943`) lets the lesson bar's NAP floor and baseline-trend ceiling come only from a simulation of the combined verdict, reviewed independently. The app's save still refuses a lesson bar, so there is no stored bar to convert.
+**Status when written: PROPOSED, nothing approved, nothing in force, no app code changed.** Since then the set has been approved in code (OD-2026-12-27-006, an AI call, not the owner's words), and later items have built the checks in section 6 and the mapping in section 7. No organization admin has ratified it, so it is not in force. This is item 13 of the build order in `SHADOW_INTEGRATION_AUDIT_2026-12-24.md`, with the calls items 15 and 16 wait for. D2 (`OWNER_DECISIONS.md:943`) lets the lesson bar's NAP floor and baseline-trend ceiling come only from a simulation of the combined verdict, reviewed independently. The app's save now takes this set and no other lesson bar (#3013 comment 8122290124); nothing in the app reads a stored one yet.
 
 Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/results/lesson_bar_v2/`. Lines were read on main at `a8a908f9`. INFERRED and UNVERIFIED are marked. **All data is synthetic.**
 
@@ -304,6 +304,20 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 4. **The coach and timing check** (section 6).
 5. **The mapping and the null state** (section 7).
 6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
+
+**Built since, points 1 to 3:** `pilot/lessonTestedRange.ts`, which nothing calls yet. What this section left open is answered below, by App Overwatch's comments 8149460254 and 8150185239 (issue 3005) except the first row. They are AI calls, to be listed for the owner's end-of-build review:
+
+| open here | answer |
+|---|---|
+| is the 84th day in | yes: a session exactly 84 gym days before the last one is in the baseline, as it was in the runs (`current` in `research/sim/ppbf_sim/lesson_series.py`) |
+| which look | the end of the first gym day by which 5 session points after the lesson count, on that day's own verdicts. A later change in who counts does not move it. More than 10 by then abstains |
+| "3 or more times a week" | 3 or more sessions with any coded reading, counting or not, in any 7 gym days in a row, from the baseline's start to the look |
+| "first reached" | the earlier of what today's record gives, asked at each gym day's end and, on a day with several sessions, at the end of each; and the day the first saved `established` snapshot was evidence for. The session that reached it is not counted: 8 after it pass, 9 abstain. A first reach that cannot be shown abstains |
+| the shortest baseline | 9 session points, the fewest in the runs the values were chosen and confirmed on. Fewer came up only in the sensitivity run at one session a week |
+
+The cost of the weekly rule: one extra session in one week turns a lesson away.
+
+**A limit of the first reach.** The tier is asked for only at the end of a session or of a day. If a coach pair became calibrated through another athlete's session, the tier may have been reached before this athlete's next session that day began. That session is then taken as the one that reached it, so the count is one short; and if it lost the tier again, that reach is not seen at all. On a day with one session only the day's end is asked, so a tier reached at that session's end and lost by the day's end, through another athlete's session, is not seen either.
 
 OD-2026-12-27-006 adds more for the evaluator to build: calibration in the lesson path, a check that the athlete improved in the trained setting before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
 

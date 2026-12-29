@@ -9,7 +9,7 @@
  *   check-ins and session load -> a suggested gap -> a confirmed gap -> the gap outcome under the v2 bar   (track B)
  *
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
- * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
+ * through the route and read back by the app's own reader), SIA-07 by #3009 (the v1 lesson bar is refused), and SIA-08 and
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
  * #2994 gave the start day its column and #3063 its write route and control (SIA-09). Their cases are ordinary assertions.
  * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
@@ -44,7 +44,7 @@
  * the screen offers the control under a live session. Six kinds of request here are sent by no screen, each marked
  * where it is made: saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to
  * see its default), the probes of what another coach's session answers (SIA-18), the bars route's refusals (a coach, an
- * emailed-link session, changed numbers, the held lesson bar), and the gap filed by hand for the SIA-13 fixture. Not
+ * emailed-link session, changed numbers, the v1 lesson bar), and the gap filed by hand for the SIA-13 fixture. Not
  * real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
@@ -133,13 +133,14 @@ import {
 import { convertGapOutcomeVerdictBar, judgeGapOutcome, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 import { KNOWLEDGE_LADDER_READER_SWITCH, type KnowledgeLadderRead, type KnowledgeLadderState } from './knowledgeLadderReader';
 import { KNOWLEDGE_LADDER_WRITER_ENV, lastClosedReviewPoint } from './knowledgeLadderWriter';
-import { gapOutcomeVerdictInForce, listActiveLearningPolicies } from './learningPolicies';
+import { gapOutcomeVerdictInForce, lessonBarInForce, listActiveLearningPolicies } from './learningPolicies';
 import {
   APPROVED_ATHLETE_LESSON_V1,
   APPROVED_CITATIONS_V1,
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from './lessonPolicyApprovedV2';
 import { readLessonLedgerInputs } from './lessonLedgerInputs';
 import { APPROVED_LESSON_POLICY_SETS, convertLessonBar, establishedInContextFor } from './lessonPolicyConverter';
 import { evaluatePatternStanding } from './patternStanding';
@@ -1025,8 +1026,8 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(standing()).toMatchObject({ tier: null, calibrated: false, kappa: 1, ongoing: 'share_missed' });
   });
 
-  // Lesson bars as a ratification would hand them to the converter. Built here, not read from the table:
-  // the app does not store a lesson bar (SIA-07, below).
+  // Lesson bars as a ratification would hand them to the converter. Built here, not read from the table;
+  // the case after them (SIA-07) puts one in force through the route and reads it back.
   const asRatified = () => ({ policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString() });
 
   test('SIA-04: one lesson policy set is approved (OD-2026-12-27-006), and it converts', () => {
@@ -1039,14 +1040,15 @@ describe('track A, the lesson stage: held, and not fed', () => {
       .toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
   });
 
-  // SIA-07, closed on main by #3009. D5: "the lesson bar waits for D2 and the converter". App Overwatch ruled on PR #3002
-  // (comment 8036829339, 2026-12-24) that the app refuses it, and #3009 made the save answer 409 with code
-  // LESSON_BAR_HELD before any write. The bars page no longer offers the bar, so this request is a probe of that refusal.
-  test('the route refuses to put the lesson bar in force until D2 and the converter exist (D5), and stores nothing', async () => {
-    const refused = await ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson);
-    expectStatus(refused, 409);
-    expect(refused.json.code).toBe('LESSON_BAR_HELD');
-    expect((await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson')).toEqual([]);
+  // SIA-07. D5: "the lesson bar waits for D2 and the converter". #3009 made the save refuse the bar until both existed;
+  // it now takes the approved v2 set (OD-2026-12-27-006) and nothing else. The first request is a probe of that refusal.
+  test('SIA-07: the route refuses the v1 lesson bar and stores nothing; it stores the approved v2 set, which converts', async () => {
+    const lessonRows = async () => (await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson');
+    expectStatus(await ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson), 400);
+    expect(await lessonRows()).toEqual([]);
+    expectStatus(await ratify('athlete_lesson', APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS), 201);
+    expect(await lessonRows()).toHaveLength(1);
+    expect(convertLessonBar(lessonBarInForce(await lessonRows())).state).toBe('converted');
   });
 });
 

@@ -91,6 +91,8 @@ async function renderHub() {
 
 describe('Quick Actions (FAM-04, FAM-05)', () => {
   test('keeps Open Schedule and drops the tab switches and the second SHADOW button', async () => {
+    // The old drawing's order; the fridge's is familyFridge.test.tsx's.
+    window.localStorage.setItem('ppbf.look', 'old');
     installFetch();
     await renderHub();
 

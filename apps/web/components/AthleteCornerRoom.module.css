@@ -1,0 +1,97 @@
+/* THE ATHLETE'S CORNER (AthleteCornerRoom.tsx), on the gym's block wall: the ring post, a slate, a red pad, the
+   canvas apron and four sewn patches. Drawn here and in public/class-board and public/look; no photograph, no logo.
+   The leather, the canvas and the cloth are the browser's own noise with a light on it.
+   The words are the page's: a colour here is never the only sign. */
+
+.room {
+  --red: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='360'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.14 .18' numOctaves='4' seed='5' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' surfaceScale='2.4' lighting-color='%23b02a1e'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Cpath filter='url%28%23m)' d='M0 0h520v360H0z'/%3E%3C/svg%3E");
+  --canvas: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55 .09' numOctaves='4' seed='11' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' surfaceScale='1.1' lighting-color='%23e9dcb9'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Cpath filter='url%28%23m)' d='M0 0h400v400H0z'/%3E%3C/svg%3E");
+  --cloth: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.5 .5' numOctaves='4' seed='3' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' surfaceScale='1.8' lighting-color='%23c8c8c8'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Cpath filter='url%28%23m)' d='M0 0h300v300H0z'/%3E%3C/svg%3E");
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 26px; align-items: start; font: 500 var(--t-md)/1.4 var(--font-body); color: #fff4d9;
+}
+.room > * { min-width: 0; overflow-wrap: anywhere; }
+.room > :is(.post, .handed, .patches) { grid-column: 1 / -1; }
+.post > *, .hurt > *, .slate > *, .apron > * { margin: 0; }
+.handed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.handed:empty { display: none; }
+
+/* The post: three ropes tied to a pad, the athlete on tape at one side and the clock at the other. */
+.post { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-areas: 'who pad when' 'where where where' 'lead lead lead'; gap: 12px 18px; align-items: center; justify-items: center; text-align: center; text-shadow: 0 1px 3px #120c07, 0 0 9px #120c07; }
+.ropes { position: absolute; inset: 14px 0 auto; height: 172px; display: grid; align-content: space-between; }
+.ropes > i { height: 17px; border-radius: 9px; background: repeating-linear-gradient(62deg, rgb(0 0 0 / .34) 0 2px, transparent 3px 11px), linear-gradient(#ef6a58, #b3261b 45%, #5b0f0a); box-shadow: 0 9px 8px rgb(0 0 0 / .55); }
+.ropes > i:nth-child(2) { background: repeating-linear-gradient(62deg, rgb(0 0 0 / .3) 0 2px, transparent 3px 11px), linear-gradient(#fffaf0, #d9ceb4 45%, #7d725c); }
+.ropes > i:nth-child(3) { background: repeating-linear-gradient(62deg, rgb(0 0 0 / .34) 0 2px, transparent 3px 11px), linear-gradient(#6e93bb, #2c4f78 45%, #14263c); }
+.pad { position: relative; grid-area: pad; display: grid; place-content: center; width: min(210px, 44vw); min-height: 200px; padding: 16px 14px; border-radius: 16px; background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 22% 76%, rgb(0 0 0 / .55)), var(--red), #8f1e16; box-shadow: 0 12px 16px rgb(0 0 0 / .65), inset 0 0 0 5px rgb(40 6 4 / .55), inset 0 3px 2px rgb(255 190 170 / .35); font: 400 clamp(34px, 9vw, 50px)/1.02 var(--head); text-transform: uppercase; color: #fff4d9; text-shadow: 0 3px 3px rgb(0 0 0 / .8); }
+.who, .when { position: relative; max-width: 100%; padding: 14px 30px 16px; background: url('/look/tape.webp') center / 100% 100% no-repeat; font: 700 clamp(22px, 3.4vw, 32px)/1.05 var(--marker); color: #17100b; text-shadow: none; filter: drop-shadow(0 4px 4px rgb(0 0 0 / .6)); }
+.who { grid-area: who; rotate: -2.4deg; }
+.when { grid-area: when; rotate: 2deg; }
+.where { grid-area: where; font-size: 20px; }
+.where > b { font: 400 24px/1.1 var(--head); text-transform: uppercase; }
+.lead { grid-area: lead; max-width: 62ch; }
+
+/* The pad to report on. */
+.hurt { display: grid; gap: 10px; padding: 24px 26px 26px; border-radius: 14px; background: radial-gradient(ellipse at 40% 25%, rgb(255 190 170 / .16), rgb(0 0 0 / .42) 95%), var(--red), #8f1e16; box-shadow: 0 9px 14px rgb(0 0 0 / .6), inset 0 0 0 4px rgb(40 6 4 / .5), inset 0 3px 2px rgb(255 190 170 / .35); text-shadow: 0 2px 2px rgb(0 0 0 / .75); }
+.hurt h2, .apron h2 { font: 400 32px/1.08 var(--head); text-transform: uppercase; }
+.hurt button { min-height: 68px; margin-top: 4px; padding: 10px 20px; border: 4px solid #17100b; background: #fff4d9; color: #17100b; font: 400 25px/1.1 var(--head); text-transform: uppercase; cursor: pointer; box-shadow: 0 5px 0 #17100b; }
+.hurt button:hover { background: #fff; }
+
+/* Tonight, and the four steps, in chalk. */
+.slate { display: grid; gap: 14px; padding: 16px 18px 18px; border: 14px solid #7b5a38; border-image: url('/class-board/board-frame.webp') 36 / 14px stretch; background: #1c1b1a url('/class-board/slate.webp') center / 760px auto padding-box; color: #f6f1e2; box-shadow: 0 8px 14px rgb(0 0 0 / .6), inset 0 0 26px rgb(0 0 0 / .7); }
+.next { font: 700 clamp(30px, 3.6vw, 40px)/1.08 var(--marker); }
+.next > small { display: block; font: 700 var(--t-md)/1.3 var(--font-body); color: #ffdc8c; }
+.slate ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0; list-style: none; }
+.slate li { display: grid; justify-items: center; align-content: start; font: 700 28px/1.1 var(--marker); text-align: center; }
+.slate li > i { display: grid; place-content: center; width: 46px; height: 46px; margin-bottom: 4px; border: 3px solid #cfc6b0; border-radius: 5px 7px 4px 8px; font: 700 38px/1 var(--marker); font-style: normal; rotate: -1.5deg; }
+.slate li > small { font: 600 var(--t-md)/1.15 var(--font-body); color: #ddd6c4; }
+.slate li[data-mark='done'] > i { border-color: #ffdc8c; color: #ffdc8c; }
+.slate li[data-mark='done'] > small { color: #ffdc8c; }
+.slate li:is([data-mark='unknown'], [data-mark='none']) > i { border-style: dashed; }
+
+/* The apron of the ring, laced along the top. */
+.apron { display: grid; grid-column: 1 / -1; gap: 10px; padding: 34px 26px 26px; border-top: 9px solid #17100b; background: repeating-linear-gradient(90deg, transparent 0 25px, #17100b 26px 34px, transparent 35px 60px) 0 8px / 100% 8px no-repeat, linear-gradient(rgb(255 250 235 / .3), rgb(90 66 34 / .22)), var(--canvas), #d9ccaa; box-shadow: 0 10px 14px rgb(0 0 0 / .6); color: #17120e; }
+.apron [role='alert'] { padding-left: 12px; border-left: 7px solid #8a4a00; font-weight: 800; }
+.apron button { min-height: 84px; padding: 12px 24px; border: 4px solid #17100b; border-radius: 10px; background: linear-gradient(#ffd566, #e9a92c 55%, #c98618); color: #17100b; font: 400 clamp(30px, 6vw, 42px)/1.05 var(--head); text-transform: uppercase; cursor: pointer; box-shadow: 0 6px 0 #17100b, 0 12px 12px rgb(0 0 0 / .45), inset 0 3px 1px rgb(255 248 215 / .8); }
+.apron button:hover { filter: brightness(1.07); }
+.apron button:disabled { filter: grayscale(.8); cursor: default; }
+
+/* Patches off an old robe, sewn on. */
+.patches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.patch { --dye: #23405f; display: grid; align-content: center; gap: 4px; min-height: 118px; padding: 18px 20px; border: 0; border-radius: 9px; background: radial-gradient(ellipse at 45% 30%, rgb(255 255 255 / .1), rgb(0 0 0 / .34) 95%), var(--cloth), var(--dye); background-blend-mode: normal, soft-light, normal; outline-offset: 3px; box-shadow: 0 7px 10px rgb(0 0 0 / .6); text-align: left; cursor: pointer; }
+.patch.patch, .patch.patch:hover { color: #fff4d9; text-decoration: none; }
+.patch { background-clip: padding-box; border: 3px dashed #e8cf96; background-origin: border-box; background-clip: border-box; }
+.patch:nth-child(2) { --dye: #26422e; rotate: .5deg; }
+.patch:nth-child(3) { --dye: #5b2f1a; rotate: -.6deg; }
+.patch:nth-child(4) { --dye: #33302e; }
+.patch:hover { filter: brightness(1.16); }
+.patch > b { font: 400 25px/1.1 var(--head); text-transform: uppercase; }
+.patch > :is(span, small) { font: 600 var(--t-md)/1.25 var(--font-body); }
+
+@media (max-width: 900px) { .patches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* A phone: the tape goes under the pad, so a long name has the width of the page. */
+@media (max-width: 760px) {
+  .room { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .post { grid-template-columns: repeat(2, minmax(0, auto)); grid-template-areas: 'pad pad' 'who when' 'where where' 'lead lead'; gap: 6px 10px; }
+  .post:not(:has(> .who)) > .when, .post:not(:has(> .when)) > .who { grid-column: 1 / -1; }
+  .who, .when { padding: 10px 22px 12px; }
+  .where { font-size: 19.2px; line-height: 1.25; }
+  .lead { line-height: 1.25; }
+  .ropes { height: 76px; inset: 10px 0 auto; }
+  .ropes > i { height: 11px; }
+  .pad { min-height: 96px; padding: 8px 14px; font-size: 32px; }
+  .hurt, .apron { padding-inline: 18px; }
+  .hurt { padding-top: 16px; }
+  .slate { padding: 12px 8px 14px; }
+}
+/* A wide, short screen, like the gym's tablet on its side: Report pain stands clear of the bar at the foot. */
+@media (min-width: 761px) and (max-height: 900px) {
+  .post { gap: 6px 18px; }
+  .ropes { height: 88px; inset: 10px 0 auto; }
+  .ropes > i { height: 12px; }
+  .pad { min-height: 108px; padding: 8px 16px; font-size: 38px; }
+}
+@media (max-width: 420px) { .patches { gap: 12px; } .patch { padding: 14px 12px; } .patch > b { font-size: 22px; } }
+
+/* Colours the reader's own: the leather and the chalk are gone, and every edge is a line. */
+@media (forced-colors: active) {
+  .hurt, .slate, .apron, .patch, .pad, .who, .when { border: 3px solid; background: Canvas; }
+}

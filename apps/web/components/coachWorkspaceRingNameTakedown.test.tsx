@@ -22,6 +22,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import CoachWorkspace from './CoachWorkspace';
 import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
+import { openDrawersAsTheyAreDrawn } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 // The floor view at the top of the dashboard repeats names and reports that
 // the panels below also show, which would make every query here ambiguous. It
@@ -157,7 +160,7 @@ async function renderWorkspace(routes: Routes = {}): Promise<jest.Mock> {
   await act(async () => {
     render(<CoachWorkspace />);
   });
-  await screen.findByText('Marisol Vance');
+  await screen.findAllByText('Marisol Vance');
   return fetchMock;
 }
 
@@ -165,7 +168,8 @@ async function renderWorkspace(routes: Routes = {}): Promise<jest.Mock> {
 async function selectAthlete(athleteId: string): Promise<void> {
   const name = ATHLETE_NAMES[athleteId];
   await act(async () => {
-    fireEvent.click(screen.getByText(name).closest('button') as HTMLElement);
+    // The last of them: a name's tag on the board, above the roster, only goes there.
+    fireEvent.click(screen.getAllByText(name).at(-1)?.closest('button') as HTMLElement);
   });
 }
 

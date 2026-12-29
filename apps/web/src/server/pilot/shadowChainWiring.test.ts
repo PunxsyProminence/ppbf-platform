@@ -136,6 +136,18 @@ const UNCALLED: readonly Probe[] = [
   },
   {
     id: 'SIA-04',
+    fixed: 'something calls the step that gives a lesson its label',
+    needle: 'decideLessonLabel',
+    today: ['src/server/pilot/lessonLabelStep.ts'],
+  },
+  {
+    id: 'SIA-04',
+    fixed: 'something calls the step that watches a lesson\'s label',
+    needle: 'watchLessonLabel',
+    today: ['src/server/pilot/lessonLabelStep.ts'],
+  },
+  {
+    id: 'SIA-04',
     fixed: 'something calls the intervention-ledger reader for lessons',
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
@@ -150,6 +162,15 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   test.failing(`${id}: ${fixed}`, () => {
     expect(calling(SERVER, needle).filter((file) => !today.includes(file)).length).toBeGreaterThan(0);
   });
+});
+
+test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {
+  const page = 'app/admin/learning-policies/page.tsx';
+  expect(CLIENT.filter((file) => /api\/pilot\/admin\/learning-policies/.test(code(file)))).toEqual([page]);
+  // The page posts a bar only from its button, and a bar with a reason to wait gets no button (page.test.tsx renders it).
+  expect(code(page).match(/putInForce\(/g)).toHaveLength(2);
+  expect(code(page)).toMatch(/mayRatify && policies && !inForce && !bar\.waits && \(/);
+  expect(code(page)).toMatch(/kind: 'athlete_lesson',(?:(?!kind: ')[\s\S])*\bwaits: '/);
 });
 
 // The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
@@ -294,7 +315,7 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
     'athleteCheckIns.ts', 'wellnessTrend.ts', 'weeklySessionLoad.ts'].map((name) => `${PILOT}/${name}`);
   const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyApprovedV2.ts', 'lessonPolicyConverter.ts',
-    'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
+    'lessonLabelStep.ts', 'lessonLedgerInputs.ts', 'lessonTestedRange.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
 
   test('SIA-14 today: no pattern, ladder or lesson file reads check-ins or gaps, and no check-in or gap file reads the ladder or a behaviour', () => {
     expect(PATTERN_TRACK.length).toBeGreaterThan(15);
