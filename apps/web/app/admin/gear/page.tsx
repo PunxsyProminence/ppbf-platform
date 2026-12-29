@@ -356,7 +356,7 @@ function GearCatalogueConsole() {
               {shelves.map((shelf) => (
                 <li key={shelf.key} className={shelf.key === 'missing' && shelf.items.length > 0 ? s.look : undefined} data-own>
                   {shelf.items.length > 0
-                    ? <a href={`#shelf-${shelf.key}`}><b>{shelf.items.length}</b> {shelf.name}</a>
+                    ? <a href={`#shelf-${shelf.key}`}><b>{shelf.items.length}</b> <span>{shelf.name}</span></a>
                     : <span><b>0</b> {shelf.name}</span>}
                 </li>
               ))}
@@ -449,7 +449,12 @@ function GearCatalogueConsole() {
                   </p>
                   <label className={s.wide}>
                     Description
-                    <textarea className="textarea" aria-label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+                    <textarea
+                      // Tabbing in brings only its first line into view, which on a phone is under the foot bar.
+                      onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: 'nearest' })}
+                      className="textarea" aria-label="Description" value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
                   </label>
                   <label className={s.wide}>
                     Checkout link (from the payment provider)
@@ -504,7 +509,7 @@ function GearCatalogueConsole() {
                 <div className={s.rack}>
                   {shelves.filter((shelf) => shelf.items.length > 0).map((shelf) => (
                     <section key={shelf.key} aria-labelledby={`shelf-${shelf.key}`}>
-                      <div className={s.beam}><h3 id={`shelf-${shelf.key}`} data-paper>{shelf.name} ({shelf.items.length})</h3></div>
+                      <div className={s.beam} data-own><h3 id={`shelf-${shelf.key}`} data-paper>{shelf.name} ({shelf.items.length})</h3></div>
                       <ul className={s.bay}>
                         {shelf.items.map((item) => {
                           const missing = missingFrom(item);
@@ -531,7 +536,8 @@ function GearCatalogueConsole() {
                                     : 'Supplier not recorded'}
                                 </p>
                                 <p className={s.money}>
-                                  Paid <b>{formatMoney(item.wholesale_cost_cents)}</b> &middot; charging <b>{formatMoney(item.retail_price_cents)}</b> &middot;{' '}
+                                  <span>Paid <b>{formatMoney(item.wholesale_cost_cents)}</b></span>&nbsp;&middot;{' '}
+                                  <span>charging <b>{formatMoney(item.retail_price_cents)}</b></span>&nbsp;&middot;{' '}
                                   <strong className={item.margin_cents < 0 ? s.loss : undefined}>
                                     {formatMoney(item.margin_cents)}
                                     {item.margin_percent !== null ? ` (${item.margin_percent}%)` : ''}

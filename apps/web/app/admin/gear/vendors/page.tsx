@@ -349,7 +349,12 @@ function VendorConsole() {
                   </label>
                   <label className={s.wide}>
                     Notes
-                    <textarea className="textarea" aria-label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+                    <textarea
+                      // Tabbing in brings only its first line into view, which on a phone is under the foot bar.
+                      onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: 'nearest' })}
+                      className="textarea" aria-label="Notes" value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                    />
                   </label>
                   <label className={s.tick}>
                     <input type="checkbox" aria-label="We still buy from this supplier" checked={active} onChange={(e) => setActive(e.target.checked)} />
