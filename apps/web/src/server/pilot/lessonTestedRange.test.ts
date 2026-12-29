@@ -142,7 +142,7 @@ describe('the baseline window', () => {
     expect(from(session('alone', at(100), at(100, '18:10:00'), at(104)))).toEqual([]);
   });
 
-  test('a session with readings on both sides of the start contradicts itself unless it may be of the lesson\'s own day', () => {
+  test('a session with readings on both sides of the start contradicts itself unless it reads as under way then', () => {
     const dated = (...times: string[]) => sessionDatedAcrossStart([...on(16, 97, 110), ...session('one', ...times)], at(103));
     // Wholly before the start, or wholly from it on.
     expect(dated(at(90), at(100))).toBe(false);
@@ -151,11 +151,17 @@ describe('the baseline window', () => {
     expect(dated(at(100), at(104), at(104, '18:10:00'))).toBe(true);
     // At the very start is from it on.
     expect(dated(at(100), at(100, '18:10:00'), at(103))).toBe(true);
-    // Most of its readings on the lesson's own day, or as many as on another.
+    // Under way: readings of the lesson's own day on both sides of the start, as many of them as there are of any other.
     expect(dated(at(103, '17:50:00'), at(103, '18:10:00'))).toBe(false);
-    expect(dated(at(100), at(103))).toBe(false);
-    // Past midnight from the lesson's own day, with most of it on the next.
-    expect(dated(at(103, '17:50:00'), at(104, '00:10:00'), at(104, '00:20:00'))).toBe(false);
+    expect(dated(at(103, '17:50:00'), at(103, '18:10:00'), at(104, '00:10:00'), at(104, '00:20:00'), at(104, '00:30:00'))).toBe(false);
+    expect(dated(at(103, '17:50:00'), at(103, '18:10:00'), at(100), at(100, '18:10:00'), at(100, '18:20:00'))).toBe(true);
+    // It may be of that day, and has no reading of it on one side of the start.
+    expect(dated(at(100), at(103))).toBe(true);
+    expect(dated(at(103, '10:00:00'), at(104), at(104, '18:10:00'))).toBe(true);
+    expect(dated(at(103, '15:00:00'), at(103, '15:10:00'), at(104))).toBe(true);
+    // From the first moment of that day to its last.
+    expect(dated(at(103, '00:00:00'), at(103))).toBe(false);
+    expect(dated(at(103, '17:59:00'), new Date(Date.parse(at(104, '00:00:00')) - 1).toISOString())).toBe(false);
   });
 
   describe('the days several lessons are judged on together', () => {

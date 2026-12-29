@@ -3,7 +3,8 @@ import type { BehaviourObservation } from './patterns/types';
 
 // The range the v2 lesson values were tested in (docs/current/SHADOW_LESSON_BAR_V2.md section 9, points 1 to 3), for the
 // lesson evaluator. Pure: no database, no clock. It says which sessions are a lesson's baseline, when its one look is, how
-// long after the tier it began, and which of the tested limits it is outside. It judges no lesson: lessonJudgement.ts does.
+// long after the tier it began, which of the tested limits it is outside, and whether a session's dates contradict it. It
+// judges no lesson: lessonJudgement.ts does.
 //
 // The answers it is built to are App Overwatch's (#3005 comments 8149460254 and 8150185239): AI calls under
 // OD-2026-12-11-005, to be listed for the owner's end-of-build review.
@@ -260,13 +261,22 @@ export function busiestWeek(readings: readonly CodedReading[], baselineFrom: str
 }
 
 /**
- * Whether a session has readings on both sides of the lesson's start and cannot have been held on the lesson's own day. It was
- * not under way when the lesson was given, so one of its dates is wrong. The engine leaves such a session out whole (D25), and
- * with it whatever it showed against the lesson, so the lesson is given no label (8173586176).
+ * Whether a session has readings on both sides of the lesson's start and nothing shows it was under way when the lesson was
+ * given: it cannot have been held on the lesson's own day, or it has no reading of that day on one side of the start. Then one
+ * of its dates is wrong, or it ran past midnight on that side of the lesson, which its readings do not show. The engine leaves such a session out whole (D25), and with it whatever it showed against the lesson, so
+ * the lesson is given no label (8173586176).
  */
 export function sessionDatedAcrossStart(readings: readonly CodedReading[], startedAt: string): boolean {
   const start = instant(startedAt);
-  return sessionsOf(readings).some((session) => isAcross(session, start) && !possibleDaysOf(session).includes(gymDayOf(start)));
+  const startDay = gymDayOf(start);
+  const [opens, closes] = [beginningOf(startDay), endOf(startDay)];
+  const heldIn = (from: number, to: number) => new Set(
+    readings.filter(({ observedAt }) => instant(observedAt) >= from && instant(observedAt) <= to).map(({ sessionId }) => sessionId),
+  );
+  const [before, after] = [heldIn(opens, start - 1), heldIn(start, closes)];
+  return sessionsOf(readings).some((session) => isAcross(session, start) && !(
+    possibleDaysOf(session).includes(startDay) && before.has(session.sessionId) && after.has(session.sessionId)
+  ));
 }
 
 /** Why the judging gives a lesson no label whatever its numbers are: the record contradicts itself. */

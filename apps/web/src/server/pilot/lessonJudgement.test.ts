@@ -283,7 +283,8 @@ describe('the baseline window', () => {
     const misdated = [at(32), at(32, '19:00:00'), at(32, '20:00:00'), at(33)].map((observed_at) => rows.map((row) => (row.episode_id === 'athlete-1/32/1' ? { ...row, observed_at } : row)));
     for (const each of [rows, ...misdated]) {
       const { look, watch } = looked({ ...over, gymReadings: [...PAIR, ...each, ...clear] });
-      expect(look.evaluation.blockers).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
+      // The day after, nothing shows it was under way, and that is named too.
+      expect(look.evaluation.blockers).toEqual([...(each === misdated[3] ? ['SESSION_DATED_ACROSS_START'] : []), 'BASELINE_SHORTER_THAN_TESTED']);
       expect(watch).toMatchObject({ standing: 'no_label' });
     }
   });
@@ -311,6 +312,21 @@ describe('the baseline window', () => {
       const clear = session(31, 0);
       expect(blockersOf({ gymReadings: [...PAIR, ...faults, ...clear, ...CLEAR] })).toContain('SCD_NO_EFFECT_DETECTED');
       const late = clear.map((row) => (row.episode_id === 'athlete-1/31/1' ? { ...row, observed_at: at(34) } : row));
+      const { look, watch } = looked({ gymReadings: [...PAIR, ...faults, ...late, ...CLEAR] });
+      expect(look.evaluation.blockers).toContain('SESSION_DATED_ACROSS_START');
+      expect(watch).toMatchObject({ standing: 'no_label' });
+    });
+
+    test('nor when the session is of the day after the lesson, or of its own day and over before it', () => {
+      // The same fault shown again, on day 33, with one of its six chances dated that morning.
+      const next = session(33, 0).map((row) => (row.task_context_key === 'context:mitts' ? row : { ...row, polarity: 'occurrence' as const }));
+      expect(answer(next)).toEqual([['SCD_NO_EFFECT_DETECTED'], false, 'no_label']);
+      expect(answer(next.map((row) => (row.episode_id === 'athlete-1/33/1' ? { ...row, observed_at: at(32, '10:00:00') } : row)))).toEqual([['SESSION_DATED_ACROSS_START'], false, 'no_label']);
+      // The clear session at three on the lesson's own day, with one of its six chances dated the day after.
+      const own = session(32, 0, {}, at(32, '15:00:00'));
+      const faults = BEFORE.slice(0, -1).flatMap((day) => session(day, 6));
+      const late = own.map((row) => (row.episode_id === 'athlete-1/32/1' ? { ...row, observed_at: at(33) } : row));
+      expect(blockersOf({ gymReadings: [...PAIR, ...faults, ...own, ...CLEAR] })).toContain('SCD_NO_EFFECT_DETECTED');
       const { look, watch } = looked({ gymReadings: [...PAIR, ...faults, ...late, ...CLEAR] });
       expect(look.evaluation.blockers).toContain('SESSION_DATED_ACROSS_START');
       expect(watch).toMatchObject({ standing: 'no_label' });
