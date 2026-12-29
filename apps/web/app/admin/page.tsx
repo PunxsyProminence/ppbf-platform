@@ -18,6 +18,8 @@ import {
   type Selection,
 } from '@/components/bulkSelection';
 import { formatGymClock24, formatGymDateNumeric } from '@/src/lib/gymTime';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from './OfficeDesk.module.css';
 
 type CapabilityStatus = 'DRAFT' | 'ACTIVE' | 'BLOCKED' | 'ARCHIVED';
 type CapabilityVisibility = 'Internal' | 'Role-Bound' | 'Public Placeholder';
@@ -305,7 +307,14 @@ const MATRIX_FILTER_OPTIONS: Array<{ id: MatrixFilter; label: string; missing: s
   { id: 'active', label: 'Show Only Active', missing: 'active capabilities' },
 ];
 
-const TAB_KEY_SET = new Set<TabKey>(['overview', 'library', 'matrix', 'builder', 'revenue']);
+const SECTIONS: Array<{ id: TabKey; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'library', label: 'Capability Library' },
+  { id: 'matrix', label: 'Assignment Board' },
+  { id: 'builder', label: 'Capability Builder' },
+  { id: 'revenue', label: 'Revenue & Funding Center' },
+];
+const TAB_KEY_SET = new Set<TabKey>(SECTIONS.map((section) => section.id));
 
 function parseTabKey(raw: string | null): TabKey | null {
   if (!raw) {
@@ -515,6 +524,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   // platform owner. Showing the entry point to someone who can only receive a
   // 403 from it is worse than not showing it at all -- they get Organization
   // Provisioning instead, which is the surface that actually does their job.
+  // The new look (issue #3131) is a desk: the same reads, words and presses, laid out by OfficeDesk.module.css.
+  const desk = useRoomLook('officeHome') === 'new';
   const canManagePeople = isOrganizationAdminSessionRole(pilotSession.role);
   // The organization provisioning links that used to sit here were for the
   // platform owner, who now gets the per-gym notice (see the role switch below)
@@ -596,7 +607,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   const [builderNotes, setBuilderNotes] = useState('');
 
   const [eventTraces, setEventTraces] = useState<EventTrace[]>([]);
-  const [showTelemetry, setShowTelemetry] = useState(false);
+  // Folded away in the old look, open from the start on the desk, until somebody presses the button.
+  const [telemetryAsked, setTelemetryAsked] = useState<boolean | null>(null);
+  const showTelemetry = telemetryAsked ?? desk;
   const [showIntegrationStubs, setShowIntegrationStubs] = useState(false);
   const [gymCapabilityAccess, setGymCapabilityAccess] = useState<Record<string, boolean>>({});
   const [capabilityStoreError, setCapabilityStoreError] = useState('');
@@ -1128,13 +1141,40 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
     resetBuilder();
   }
 
+  function openSection(section: { id: TabKey; label: string }) {
+    setActiveTab(section.id);
+    logTrace('tab changed', section.label);
+  }
+
+  // What lies on top of each pile. Until the registry is read there is no number to give, and none is made up.
+  const onPile: Record<TabKey, string> = registryUnread
+    ? { overview: '', library: capabilityStoreError ? 'Could not be read' : '', matrix: '', builder: '', revenue: '' }
+    : {
+        overview: `${dashboardCounts.active} active`,
+        library: `${dashboardCounts.total} on file`,
+        matrix: `${dashboardCounts.unassigned} with no role`,
+        builder: `${dashboardCounts.draft} in draft`,
+        revenue: '',
+      };
+  const sheet = 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]';
+  const brightSheet = 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]';
+  const switchClass = (on: boolean) =>
+    desk
+      ? s.lever
+      : `disabled:opacity-50 inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
+          on
+            ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
+            : 'border-[var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
+        }`;
+  const circuit = desk ? s.circuit : 'flex items-center justify-between gap-3 border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3';
+
   return (
     <>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <header className="relative border-b-4 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-6 py-4">
+        <header className={desk ? s.top : 'relative border-b-4 border-[color:var(--brass-700)] bg-[var(--hide-900)] px-6 py-4'}>
           {/* The desk lamp. .lamp draws the shade and the pool under it -- the
               office's own fixture, unused anywhere in the app until now. */}
-          <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
+          {desk ? null : <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               {/* "AUTHORITY CONSOLE" is the After Hours room's word for itself,
@@ -1176,7 +1216,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
               <button
                 type="button"
                 onClick={exportCapabilities}
-                className="inline-flex h-11 items-center border border-[color:var(--brass-700)] bg-[var(--hide-950)] px-4 text-[length:var(--t-sm)] font-bold text-[color:var(--brass-300)] transition hover:border-[color:var(--brass-300)]"
+                className={desk ? 'btn btn--ghost' : 'inline-flex h-11 items-center border border-[color:var(--brass-700)] bg-[var(--hide-950)] px-4 text-[length:var(--t-sm)] font-bold text-[color:var(--brass-300)] transition hover:border-[color:var(--brass-300)]'}
               >
                 EXPORT JSON
               </button>
@@ -1184,25 +1224,25 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
           </div>
         </header>
 
-        <section className="border-b border-[color:var(--hide-600)] bg-[var(--hide-900)] px-6 py-3 text-[length:var(--t-sm)] text-[color:var(--bone-400)]">
+        <section className={desk ? s.word : 'border-b border-[color:var(--hide-600)] bg-[var(--hide-900)] px-6 py-3 text-[length:var(--t-sm)] text-[color:var(--bone-400)]'}>
           Capability, role assignment, and gym feature changes are saved to your organization&apos;s record as you make them. Jason approval is still required for platform-wide changes.
         </section>
 
         {registryUnread && !capabilityStoreError && (
-          <p role="status" className="t-body px-6 py-3">
+          <p role="status" className={desk ? `t-body ${s.word}` : 't-body px-6 py-3'}>
             Loading the capability registry. Editing opens when it has loaded.
           </p>
         )}
 
         {(capabilityStoreError || gymCapabilityStoreError) && (
-          <section role="alert" className="border-b border-[color:var(--brass-700)] bg-[var(--rust-900)] px-6 py-3 text-[length:var(--t-sm)] text-[var(--restricted-ink)]">
+          <section role="alert" className={desk ? `alert ${s.refused}` : 'border-b border-[color:var(--brass-700)] bg-[var(--rust-900)] px-6 py-3 text-[length:var(--t-sm)] text-[var(--restricted-ink)]'}>
             {capabilityStoreError && <p>{capabilityStoreError}</p>}
             {gymCapabilityStoreError && <p className={capabilityStoreError ? 'mt-1' : undefined}>{gymCapabilityStoreError}</p>}
           </section>
         )}
 
-        <div className="mx-auto max-w-[1500px] space-y-8 px-6 py-8">
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div className={desk ? s.desk : 'mx-auto max-w-[1500px] space-y-8 px-6 py-8'} data-wide={activeTab === 'matrix' || activeTab === 'revenue' ? '' : undefined}>
+          <section className={desk ? s.tape : 'grid gap-3 sm:grid-cols-2 lg:grid-cols-6'} data-own={desk ? '' : undefined} data-paper={desk ? '' : undefined}>
             {[
               { label: 'TOTAL CAPABILITIES', value: dashboardCounts.total },
               { label: 'ACTIVE', value: dashboardCounts.active },
@@ -1211,9 +1251,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
               { label: 'UNASSIGNED', value: dashboardCounts.unassigned },
               { label: 'ARCHIVED', value: dashboardCounts.archived },
             ].map((card) => (
-              <article key={card.label} className="stat">
-                <p className="stat-label">{card.label}</p>
-                <p className="stat-val">{card.value}</p>
+              <article key={card.label} className={desk ? undefined : 'stat'}>
+                <p className={desk ? undefined : 'stat-label'}>{card.label}</p>
+                <p className={desk ? undefined : 'stat-val'}>{desk && registryUnread ? '—' : card.value}</p>
               </article>
             ))}
           </section>
@@ -1237,25 +1277,34 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
           */}
           <section
             aria-label="Capability room sections"
-            className="flex flex-wrap gap-[var(--s2)] border border-[color:var(--hide-700)] bg-[var(--hide-950)] p-[var(--s2)]"
+            className={desk ? s.piles : 'flex flex-wrap gap-[var(--s2)] border border-[color:var(--hide-700)] bg-[var(--hide-950)] p-[var(--s2)]'}
+            data-own={desk ? '' : undefined}
           >
-            {[
-              { id: 'overview', label: 'Overview' },
-              { id: 'library', label: 'Capability Library' },
-              { id: 'matrix', label: 'Assignment Board' },
-              { id: 'builder', label: 'Capability Builder' },
-              { id: 'revenue', label: 'Revenue & Funding Center' },
-            ].map((tab) => {
+            {SECTIONS.map((tab) => {
               const isActiveTab = activeTab === tab.id;
+              if (desk) {
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={s.pile}
+                    aria-current={isActiveTab ? 'true' : undefined}
+                    aria-labelledby={`pile-${tab.id}`}
+                    aria-describedby={onPile[tab.id] ? `pile-${tab.id}-count` : undefined}
+                    onClick={() => openSection(tab)}
+                  >
+                    <span id={`pile-${tab.id}`}>{tab.label}</span>
+                    <span id={`pile-${tab.id}-count`}>{onPile[tab.id]}</span>
+                    {isActiveTab ? <span aria-hidden="true">Open</span> : null}
+                  </button>
+                );
+              }
               return (
                 <button
                   key={tab.id}
                   type="button"
                   aria-current={isActiveTab ? 'true' : undefined}
-                  onClick={() => {
-                    setActiveTab(tab.id as TabKey);
-                    logTrace('tab changed', tab.label);
-                  }}
+                  onClick={() => openSection(tab)}
                   className={`inline-flex min-h-[var(--tap)] items-center border border-b-4 px-[var(--s5)] text-[length:var(--t-md)] font-bold tracking-[0.03em] transition-colors duration-[var(--m-base)] ease-[var(--e-stamp)] ${
                     isActiveTab
                       ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
@@ -1269,8 +1318,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
           </section>
 
           {activeTab === 'overview' && (
-            <section className="grid gap-6">
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+            <section className={desk ? s.overview : 'grid gap-6'}>
+              <article className={desk ? `mat-leather ${s.chat}` : brightSheet}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     {/* OFF-12 (lane U1): this card promised "the full tutorial
@@ -1284,10 +1333,10 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                 </div>
               </article>
 
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+              <article className={desk ? s.running : sheet}>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>How the House Is Running</h2>
-                <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                  <div className="space-y-3">
+                <div className={desk ? s.pair : 'mt-4 grid gap-4 lg:grid-cols-2'}>
+                  <div className={desk ? 'mat-paper' : 'space-y-3'}>
                     <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Last Touched</h3>
                     {recentlyUpdated.length === 0 ? (
                       <div className="empty border border-[var(--hide-700)] bg-[var(--hide-900)]">
@@ -1304,7 +1353,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                       </div>
                     ) : (
                       recentlyUpdated.map((capability) => (
-                        <div key={capability.id} className="border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3">
+                        <div key={capability.id} className={desk ? s.line : 'border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3'}>
                           <p className="t-command">{capability.capabilityId} - {capability.name}</p>
                           <p className="t-muted">{capability.group} • {capability.status}</p>
                         </div>
@@ -1312,37 +1361,37 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                     )}
                   </div>
 
-                  <div className="space-y-3">
+                  <div className={desk ? 'mat-paper' : 'space-y-3'}>
                     <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Who Sees What</h3>
                     {roleExposureSnapshot.map((item) => (
-                      <div key={item.role} className="flex items-center justify-between border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3">
+                      <div key={item.role} className={desk ? s.line : 'flex items-center justify-between border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3'}>
                         <p className="text-[length:var(--t-sm)] text-[color:var(--bone-100)]">{item.role}</p>
-                        <p className="text-[length:var(--t-sm)] font-bold text-[color:var(--brass-300)]">{item.count}</p>
+                        <p className="text-[length:var(--t-sm)] font-bold text-[color:var(--brass-300)]">{desk && registryUnread ? '—' : item.count}</p>
                       </div>
                     ))}
                   </div>
                 </div>
               </article>
 
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+              <article className={desk ? s.needs : sheet}>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>What Still Needs Work</h2>
-                <div className="mt-4 grid gap-4 md:grid-cols-3">
-                  <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                <div className={desk ? s.spikes : 'mt-4 grid gap-4 md:grid-cols-3'} data-own={desk ? '' : undefined}>
+                  <div data-paper={desk ? '' : undefined} className={desk ? undefined : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
                     <p className="t-command">Nobody Assigned</p>
-                    <p className="t-command--brass mt-[var(--s3)] t-command">{missingAssignments.length}</p>
+                    <p className="t-command--brass mt-[var(--s3)] t-command">{desk && registryUnread ? '—' : missingAssignments.length}</p>
                   </div>
-                  <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                  <div data-paper={desk ? '' : undefined} className={desk ? undefined : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
                     <p className="t-command">Waiting On Review</p>
-                    <p className="t-command--brass mt-[var(--s3)] t-command">{pendingReview.length}</p>
+                    <p className="t-command--brass mt-[var(--s3)] t-command">{desk && registryUnread ? '—' : pendingReview.length}</p>
                   </div>
-                  <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                  <div data-paper={desk ? '' : undefined} className={desk ? undefined : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
                     <p className="t-command">Still In Draft</p>
-                    <p className="t-command--brass mt-[var(--s3)] t-command">{draftCapabilities.length}</p>
+                    <p className="t-command--brass mt-[var(--s3)] t-command">{desk && registryUnread ? '—' : draftCapabilities.length}</p>
                   </div>
                 </div>
               </article>
 
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+              <article className={desk ? `mat-leather ${s.owed}` : brightSheet}>
                 {/*
                   This panel used to lead with
                   "PLANNED | FRONT-END PLACEHOLDER | NOT YET AUTOMATED | BACKEND REQUIRED",
@@ -1379,7 +1428,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                 </p>
               </article>
 
-              <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+              <article className={desk ? s.fusebox : brightSheet} data-own={desk ? '' : undefined}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>The Switchboard</h2>
@@ -1389,7 +1438,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                         admin_capability_registry and admin_gym_capability_access,
                         and no feature reads either: switching one off turns
                         nothing off. */}
-                    <p className="t-eyebrow mt-[var(--s2)]">Record Only</p>
+                    <p className={desk ? s.record : 't-eyebrow mt-[var(--s2)]'}>Record Only</p>
                     <p className="t-body mt-[var(--s3)]">
                       Mark which capabilities are live, and which ones gym admins may mark, so the record shows
                       it. These switches are a record only: no feature reads them, and switching one off does not
@@ -1398,7 +1447,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                   </div>
                 </div>
 
-                <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                <div className={desk ? s.pair : 'mt-5 grid gap-4 lg:grid-cols-2'}>
                   <div className="space-y-3">
                     <p className="t-eyebrow">Platform Switches</p>
                     {switchboardCapabilities.length === 0 && (
@@ -1426,7 +1475,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                     {switchboardCapabilities.map((capability) => {
                       const isOn = capability.status === 'ACTIVE';
                       return (
-                        <div key={capability.id} className="flex items-center justify-between gap-3 border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3">
+                        <div key={capability.id} className={circuit}>
                           <div>
                             <p className="t-command">{capability.capabilityId} - {capability.name}</p>
                             <p className="text-[length:var(--t-xs)] text-[var(--bone-400)]">{capability.group} • {capability.status}</p>
@@ -1435,11 +1484,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             type="button"
                             disabled={registryUnread}
                             onClick={() => setCapabilityStatus(capability.id, isOn ? 'BLOCKED' : 'ACTIVE')}
-                            className={`disabled:opacity-50 inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
-                              isOn
-                                ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                                : 'border-[var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
-                            }`}
+                            className={switchClass(isOn)}
+                            data-on={desk && isOn ? '' : undefined}
                           >
                             {isOn ? 'On' : 'Off'}
                           </button>
@@ -1471,7 +1517,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                       // the autosave would not keep.
                       const accessUnread = !gymCapabilityHydrated;
                       return (
-                        <div key={capability.capabilityId} className="flex items-center justify-between gap-3 border border-[var(--hide-700)] bg-[var(--hide-900)] px-4 py-3">
+                        <div key={capability.capabilityId} className={circuit}>
                           <div>
                             <p className="t-command">{capability.capabilityId}</p>
                             <p className="text-[length:var(--t-xs)] text-[var(--bone-400)]">
@@ -1488,11 +1534,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             // The rows come from the registry: until it is read they are
                             // placeholders, and a mark would be saved under their IDs.
                             disabled={accessUnread || registryUnread}
-                            className={`disabled:opacity-50 inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
-                              allowed && !accessUnread
-                                ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                                : 'border-[var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
-                            }`}
+                            className={switchClass(allowed && !accessUnread)}
+                            data-on={desk && (allowed && !accessUnread) ? '' : undefined}
                           >
                             {accessUnread ? 'Unknown' : allowed ? 'Marked' : 'Not Marked'}
                           </button>
@@ -2518,10 +2561,10 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
 
           {activeTab === 'revenue' && <RevenueFundingCenter />}
 
-          <section className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+          <section className={desk ? `mat-leather--raised ${s.slip}` : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
             <button
               type="button"
-              onClick={() => setShowTelemetry((current) => !current)}
+              onClick={() => setTelemetryAsked(!showTelemetry)}
               className="btn btn--ghost"
             >
               {showTelemetry ? 'Hide' : 'Show'} what changed this session
@@ -2538,7 +2581,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                 per entry, the time in its own column. The empty state was
                 already the clerk's own voice and is untouched. */}
             {showTelemetry && (
-              <div className="panel-settle mt-3 max-h-[220px] overflow-y-auto">
+              <div className={`panel-settle mt-3 overflow-y-auto ${desk ? 'max-h-[420px]' : 'max-h-[220px]'}`}>
                 {eventTraces.length === 0 ? (
                   <div className="empty" style={{ padding: 'var(--s6) var(--s5)' }}>
                     <div className="empty-title">Nothing logged yet</div>
