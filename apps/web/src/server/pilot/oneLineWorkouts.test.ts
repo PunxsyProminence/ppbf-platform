@@ -39,6 +39,20 @@ const PAGES: Record<string, number> = {
   wtp_84cb2cf887a94a: 2, // Sunday
 };
 
+/**
+ * Days with a morning and an evening part: page id, how many steps, and the minutes each part books. A part with a live
+ * step stays under its minutes; any other part adds up to them.
+ */
+const SPLIT_DAYS: Record<string, { steps: number; parts: Record<string, number> }> = {
+  wtp_2759a2e4865091: { steps: 10, parts: { AM: 45, PM: 90 } }, // Phase 3 camp-week
+  wtp_7e4b1fcacf2a9b: { steps: 15, parts: { AM: 55, Midday: 20, PM: 100 } }, // Phase 3 camp-week
+  wtp_10c6082f9d5089: { steps: 11, parts: { AM: 40, PM: 75 } }, // Phase 3 camp-week
+  wtp_cfa42f86002f98: { steps: 11, parts: { AM: 61, PM: 90 } }, // Phase 3 camp-week
+  wtp_f448464103ec0a: { steps: 13, parts: { AM: 45, Midday: 20, PM: 75 } }, // Phase 3 camp-week
+  wtp_70dc2415bd2c93: { steps: 11, parts: { AM: 100, Midday: 20 } }, // Phase 3 camp-week
+  wtp_1881d8b08576e5: { steps: 4, parts: { AM: 30, Midday: 30 } }, // Phase 3 camp-week
+};
+
 describe('one-line workout pages rewritten by lane WORKOUTS', () => {
   it.each(Object.entries(PAGES))('%s has %i steps, each a drill a coach can run, and its minutes fit the page', (id, count) => {
     const page = templates.find((row) => row.template_id === id) as Row;
@@ -56,5 +70,30 @@ describe('one-line workout pages rewritten by lane WORKOUTS', () => {
     const details = JSON.parse(page.details) as { contact_structure: string; replaced_steps: { line: string }[] };
     expect(details.replaced_steps.length).toBeGreaterThan(0);
     expect(details.contact_structure).toBe(steps.every((step) => step.contact_level === 'none') ? 'non_contact' : 'contact');
+  });
+
+  it.each(Object.entries(SPLIT_DAYS))('%s has its steps, each a drill a coach can run, and each part of the day fits', (id, day) => {
+    const page = templates.find((row) => row.template_id === id) as Row;
+    const steps = items.filter((row) => row.template_id === id);
+    expect(steps.map((step) => Number(step.ordinal))).toEqual(Array.from({ length: day.steps }, (_, i) => i + 1));
+    const minutes: Record<string, number> = {};
+    const live = new Set<string>();
+    for (const step of steps) {
+      const at = `${id} ${step.ordinal}`;
+      const { slot } = JSON.parse(step.details) as { slot: string };
+      minutes[slot] = (minutes[slot] ?? 0) + Number(step.duration_minutes || 0);
+      if (LIVE.includes(step.contact_level)) live.add(slot);
+      expect({ at, typed: step.free_text_drill, contact: step.contact_level }).toEqual({ at, typed: '', contact: drills.get(step.drill_id)?.contact_level });
+      for (const part of ['Clock: ', 'Athlete: ', 'Watch: ', 'Easier: ', 'Harder: ']) expect({ at, part, found: step.coach_note.includes(part) }).toEqual({ at, part, found: true });
+      expect({ at, minutes: step.duration_minutes === '' }).toEqual({ at, minutes: LIVE.includes(step.contact_level) });
+    }
+    expect(Object.keys(minutes).sort()).toEqual(Object.keys(day.parts).sort());
+    for (const [slot, booked] of Object.entries(day.parts)) {
+      if (live.has(slot)) expect(minutes[slot]).toBeLessThan(booked);
+      else expect({ slot, minutes: minutes[slot] }).toEqual({ slot, minutes: booked });
+    }
+    const details = JSON.parse(page.details) as { contact_structure: string; replaced_steps: { line: string }[] };
+    expect(details.replaced_steps.length).toBeGreaterThan(0);
+    expect(details.contact_structure).toBe(live.size > 0 ? 'contact' : 'non_contact');
   });
 });
