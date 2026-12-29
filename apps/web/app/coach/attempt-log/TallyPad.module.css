@@ -9,7 +9,7 @@
 
 /* The name, and the old count somebody cut into the planks beside it. */
 .top > p { max-width: 74ch; margin-top: 12px; line-height: 1.45; }
-.top.top.top > h1 { margin: 6px 0 0; font-size: clamp(46px, 8vw, 92px); line-height: .98; }
+.top > h1 { margin: 6px 0 0; font-size: clamp(46px, 8vw, 92px) !important; line-height: .98 !important; }
 .top::after { content: ''; display: block; width: min(100%, 420px); height: 80px; margin-top: 20px; background: url('./scratched.svg') 0 0 / contain no-repeat; opacity: .82; }
 
 /* The pad. */
@@ -22,15 +22,16 @@
 .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px; }
 .form > * { grid-column: 1 / -1; min-width: 0; margin: 0; }
 .form > .number { grid-column: auto; align-self: end; }
-.pad.pad label { display: block; margin-bottom: 6px; font-size: 20px; line-height: 1.2; }
+.pad.pad label { display: block; margin-bottom: 10px; font-size: 20px; line-height: 1.2; }
 .pad.pad :is(input, select) { width: 100%; min-height: 62px; font-size: 22px; font-weight: 700; }
 /* The two numbers, as big as the hand writes them. */
 .pad.pad .number > input { min-height: 84px; font-size: 42px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; }
 .form p { font-size: 20px; line-height: 1.4; }
 .partly { display: grid; gap: 16px; margin-top: 20px; }
+.partly > div { gap: 16px; }
 .partly > button { justify-self: start; min-width: 200px; }
 .record { display: grid; gap: 18px; margin-top: 22px; }
-.pad.pad .record > button { width: 100%; min-height: 84px; font-size: 34px; }
+.pad.pad .record > button { width: 100%; min-height: 84px; font-size: 34px !important; }
 
 /* The pages already written, torn off the coil. */
 .pages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
@@ -48,7 +49,14 @@
 .facts.facts > :nth-child(2) { font-size: 30px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 12px; }
 .line :is(label, input) { display: block; width: 100%; font-size: 20px; }
+.line input { margin-top: 10px; }
 .line input { min-height: 60px; }
+/* A correction or a dispute being written, on the line it is about. */
+.line > div:has(input) { display: grid; gap: 14px; }
+.line > div:has(input) > * { margin-block: 0; }
+.line > div:has(input) > div:last-child { gap: 14px; margin-top: 4px; }
+/* What could not be read or kept, said where it was asked for, also on the bare wall. */
+.form [role='alert'], .line > [role='alert'], .older > [role='alert'] { --ink: #17120e; margin-bottom: 10px; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #fbf6e8; color: #17120e; font-size: 20px; line-height: 1.4; text-shadow: none; }
 .older > button { width: 100%; min-height: 64px; }
 
 @media (min-width: 700px) {
@@ -58,7 +66,7 @@
 }
 @media (min-width: 1100px) {
   .room { grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); }
-  .room > .top, .room > .back { grid-column: 1 / -1; }
+  .room > :not(.pad, .pages) { grid-column: 1 / -1; }
   .top { display: grid; grid-template-columns: minmax(0, 1fr) 400px; column-gap: 40px; }
   .top > * { grid-column: 1; }
   .top::after { grid-area: 1 / 2 / span 3; align-self: center; width: 100%; margin: 0; }
@@ -78,7 +86,8 @@
   .pad, .tally, .blank, .clean, .line { padding: 0; background: none; border: 0; box-shadow: none; }
   .pad::before, .pad::after, .top::after { content: none; }
   .room.room.room.room :is(h1, h2, p, a, li, span, label, input, select, th, td) { color: #000000; }
-  .top.top.top > h1 { font-size: 32px; }
+  .top > h1 { font-size: 32px !important; }
+  .pad.pad :is(input, select) { min-height: 55px; border: 1px solid #000; }
   .line { padding: 10px 0; border-bottom: 1px solid #000; break-inside: avoid; }
 }
 @media (forced-colors: active) { .pad, .tally, .blank { border: 2px solid; } }

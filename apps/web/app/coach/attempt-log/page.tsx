@@ -390,6 +390,8 @@ export default function AttemptLogPage() {
   const [olderError, setOlderError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Whether that message is about the list, not about a press of save: only for where the new look says it.
+  const [listFailed, setListFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' });
   // FAIL-1: "partly done" and its two parts. Cleared with the form after a save.
@@ -644,7 +646,10 @@ export default function AttemptLogPage() {
       setListLoading(false);
     } catch (error) {
       if (signal.aborted) return;
-      if (first) setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+      if (first) {
+        setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+        setListFailed(true);
+      }
       setListLoading(false);
     }
   }, [athleteId, reloadAttempts]);
@@ -655,6 +660,7 @@ export default function AttemptLogPage() {
   });
 
   const handleRecord = async () => {
+    setListFailed(false);
     if (!athleteId) {
       setErrorMessage('Pick an athlete first.');
       return;
@@ -787,7 +793,8 @@ export default function AttemptLogPage() {
             </p>
           </header>
 
-          {!pad && failure}
+          {/* In the new look only a list that could not be read is said up here, beside the athlete just picked. */}
+          {(!pad || listFailed) && failure}
 
           <section data-paper={pad ? '' : undefined} className={pad ? s.pad : 'mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]'}>
             <div className={pad ? s.form : 'grid gap-[var(--s3)] md:grid-cols-2'}>
@@ -956,8 +963,8 @@ export default function AttemptLogPage() {
               <button type="button" className="btn" disabled={busy} onClick={() => void handleRecord()}>
                 {busy ? 'Recording…' : 'Record attempt'}
               </button>
-              {/* In the new look what went wrong stands under the button that was pressed, not over the form. */}
-              {pad && failure}
+              {/* What went wrong with a press of save stands right under the button. */}
+              {pad && !listFailed && failure}
             </div>
           </section>
 

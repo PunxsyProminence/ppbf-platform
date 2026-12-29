@@ -142,6 +142,17 @@ describe('the pad', () => {
     expect(screen.getByRole('button', { name: 'Record attempt' }).nextElementSibling).toBe(screen.getByRole('alert'));
   });
 
+  it('says that the attempts could not be read over the form, by the athlete just picked, with no empty page beside it', async () => {
+    const box = await open('new', { attempts: 'fails' });
+    await pick();
+    expect(screen.getByRole('alert').nextElementSibling).toBe(box.querySelector('.pad'));
+    expect(box.querySelector('.tally')?.childElementCount).toBe(0);
+    expect(box.querySelector('.clean')).toBeNull();
+    // A press of save after that is answered under its button, and nothing is said twice.
+    await press('Record attempt');
+    expect(screen.getByRole('button', { name: 'Record attempt' }).nextElementSibling).toBe(screen.getByRole('alert'));
+  });
+
   it('has a line of the tally for each attempt read, its verdict in a word on its tag, and a clean page until somebody is picked', async () => {
     const box = await open('new', {});
     expect(box.querySelector('.clean')?.textContent).toBe('');
