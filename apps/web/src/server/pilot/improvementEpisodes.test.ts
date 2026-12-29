@@ -119,6 +119,16 @@ describe('the order of readings within one day', () => {
       expect(read(buildEpisodes(behaviour(values, days), STRICT))).toEqual([[false, ['DAY_SPLIT'], null]]);
     }
   });
+
+  it('nor its reasons: rule 5 is not read on a split day, so a second coach on one of its readings changes nothing', () => {
+    const days = [11, 11, 12, 13, 14, 15, ...range(23, 27)];
+    const withCoaches = (first: string[], second: string[]): EpisodeInput => {
+      const built = behaviour(Array(11).fill(1), days);
+      return { ...built, readings: built.readings.map((r, i) => (i === 0 ? { ...r, observers: first } : i === 1 ? { ...r, observers: second } : r)) };
+    };
+    expect(read(buildEpisodes(withCoaches(['c2'], ['c1']), STRICT))).toEqual([[false, ['DAY_SPLIT'], null]]);
+    expect(read(buildEpisodes(withCoaches(['c1'], ['c2']), STRICT))).toEqual([[false, ['DAY_SPLIT'], null]]);
+  });
 });
 
 describe('the number rule 4 removes', () => {
