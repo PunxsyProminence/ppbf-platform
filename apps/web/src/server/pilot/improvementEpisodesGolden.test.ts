@@ -783,6 +783,44 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
+    id: 'lighter-ask-on-first-session-day', why: 'lighter: an ask on day 20, the first session day, may have come after that session, so the last two up to it go, and so do the last two up to the ask before it on day 15, where the low is',
+    input: base({
+      target: target({ chosenDay: D(15), askDays: [D(15), D(20)] }), readings: energy([...range(8, 19), ...range(23, 27)], [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: { option: A, day: D(15) }, recordedDay: D(20), sessionDays: [D(20), D(22)] })],
+    }),
+    rules: lighter(2), want: { e1: [] },
+    phases: { e1: { before: [11, 12, 13, 16, 17], after: range(23, 27), sessions: 2, change: 0 } },
+  },
+  {
+    id: 'lighter-chosen-on-first-session-day-hand-picked', why: 'lighter: the target chosen on day 20, the first session day, and hand-picked work recorded on day 15: the choice may have come after the session, so the last two up to day 15 go too',
+    input: base({
+      target: target({ chosenDay: D(20), askDays: [] }), readings: energy([...range(8, 19), ...range(23, 27)], [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null, recordedDay: D(15), sessionDays: [D(20), D(22)] })],
+    }),
+    rules: lighter(2), want: { e1: [] },
+    phases: { e1: { before: [11, 12, 13, 16, 17], after: range(23, 27), sessions: 2, change: 0 } },
+  },
+  {
+    id: 'lighter-second-option-ask-on-first-session-day', why: 'lighter: a second option chosen through options, with asks on day 15 and on day 20, its first session day: the later one may have come after that session, so the last two up to each go',
+    input: base({
+      target: target({ chosenDay: D(15), askDays: [D(15), D(20)] }), readings: energy([...range(8, 19), ...range(23, 27)], [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [
+        work({ acceptance: { option: A, day: D(15) }, startDay: D(20), recordedDay: D(20), sessionDays: [D(20), D(22)] }),
+        work({ id: 'other', option: B, acceptance: null, startDay: D(3), recordedDay: D(3), sessionDays: [D(3), D(4)] }),
+      ],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [11, 12, 13, 16, 17], after: range(23, 27), sessions: 2, change: 0 } },
+  },
+  {
+    id: 'lighter-only-ask-on-first-session-day', why: 'lighter: the target chosen, and the only ask, on day 20, the first session day: if they came after that session, there was no ask before it, so there is no day to count from',
+    input: base({
+      target: target({ chosenDay: D(20), askDays: [D(20)] }), readings: energy([...range(8, 19), ...range(23, 27)], [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: { option: A, day: D(20) }, recordedDay: D(20), sessionDays: [D(20), D(22)] })],
+    }),
+    rules: lighter(2), want: { e1: ['NO_START_DAY'] },
+  },
+  {
     id: 'lighter-chosen-after-sessions-hand-picked', why: 'lighter, N of 2: the target chosen and asked about on day 50, after this hand-picked work, does not move its anchor from the recorded day 10, so the low point of days 9 and 10 stays out of before',
     input: base({
       target: target({ chosenDay: D(50), askDays: [D(50)] }),
@@ -1162,6 +1200,38 @@ const CASES: GoldenCase[] = [
   {
     id: 'confounded-missing', why: 'whether other work confounds it is not recorded',
     input: base({ executions: [work({ confounded: undefined as unknown as boolean })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  {
+    id: 'trigger-missing', why: 'whether a rule gap raised the target is not recorded',
+    input: base({ target: target({ trigger: undefined as unknown as null }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] },
+  },
+  {
+    id: 'chosen-day-missing', why: 'the day the target was chosen is not recorded, which is not the same as none',
+    input: base({ target: target({ chosenDay: undefined as unknown as null }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] },
+  },
+  {
+    id: 'observers-missing', why: 'a reading with no record of who observed it, which is not the same as none recorded',
+    input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, observers: undefined as unknown as null } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
+  {
+    id: 'energy-time-not-clock', why: 'a time that is not a gym clock time makes the readings unreadable, on energy too, though energy never reads it',
+    input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, time: '9:00' } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
+  {
+    id: 'start-day-missing', why: 'whether the work stores a start is not recorded',
+    input: base({ executions: [work({ startDay: undefined as unknown as null })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  {
+    id: 'option-missing', why: 'whether the work records an option is not recorded',
+    input: base({ executions: [work({ option: undefined as unknown as null })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  {
+    id: 'recorded-day-missing', why: 'hand-picked work whose recorded day is missing: its anchor would be no day at all',
+    input: base({ target: target({ chosenDay: null, askDays: [] }), executions: [work({ acceptance: null, recordedDay: undefined as unknown as null })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  {
+    id: 'acceptance-missing', why: 'whether the work came from an acceptance is not recorded',
+    input: base({ executions: [work({ acceptance: undefined as unknown as null })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
   },
   { id: 'version-zero', why: 'versions start at 1', input: base({ executions: [work({ option: { ...A, version: 0 } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
   {
