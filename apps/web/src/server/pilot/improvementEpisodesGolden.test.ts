@@ -1,0 +1,413 @@
+/**
+ * Golden vectors for the episode (SHADOW item 21, slice 2a; docs/current/SHADOW_IMPROVE_DESIGN.md section 4.1, rule 2's
+ * two versions from section 4.4).
+ *
+ * The simulation (slice 3) will run a Python copy of improvementEpisodes.ts, and it must give the same answers. This suite
+ * writes what the TypeScript gives for a fixed set of made-up records to research/sim/golden/improvement_episodes.json and
+ * fails when the file no longer matches. Each case also carries the reasons a person wrote down for it before the run, so a
+ * wrong answer cannot be written into the file without this suite failing. No Python copy exists yet: slice 3a adds it,
+ * with its section in research/sim/README.md.
+ *
+ * NO POLICY LIVES HERE. N and the after-time limit are chosen to land on an edge, not values anyone approved. Every
+ * record is made up.
+ *
+ * To regenerate after a deliberate change:
+ *   PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementEpisodesGolden
+ * and commit the file.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import {
+  buildEpisodes,
+  EPISODE_REASONS,
+  TARGET_REASONS,
+  type EpisodeExecution,
+  type EpisodeInput,
+  type EpisodeReading,
+  type EpisodeReason,
+  type EpisodeRules,
+  type EpisodeTarget,
+  type RecordedOption,
+  type TargetReason,
+} from './improvementEpisodes';
+
+const GOLDEN_FILE = path.resolve(__dirname, '../../../../..', 'research/sim/golden/improvement_episodes.json');
+
+/** Gym day n, counted from 1 April 2026. */
+const D = (n: number): string => new Date(Date.UTC(2026, 3, 1 + n)).toISOString().slice(0, 10);
+const energy = (days: readonly number[], values: readonly number[] = []): EpisodeReading[] => (
+  days.map((day, i) => ({ day: D(day), value: values[i] ?? 3, observers: null }))
+);
+const behaviour = (days: readonly number[], coaches: (day: number) => string[] | null): EpisodeReading[] => (
+  days.map((day, i) => ({ day: D(day), value: (i % 4) / 4, observers: coaches(day) }))
+);
+const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+const A: RecordedOption = { kind: 'drill', lineage: 'drill-a', version: 1, demandLevel: 'B' };
+const B: RecordedOption = { kind: 'drill', lineage: 'drill-b', version: 3, demandLevel: null };
+
+const target = (over: Partial<EpisodeTarget> = {}): EpisodeTarget => ({
+  kind: 'energy', better: 'increase', chosenDay: D(9), askDays: [D(9)], trigger: null, ...over,
+});
+const work = (over: Partial<EpisodeExecution> = {}): EpisodeExecution => ({
+  id: 'e1',
+  adherence: 'delivered_as_planned',
+  startDay: null,
+  option: A,
+  recordedDay: D(10),
+  acceptance: { option: A, day: D(10) },
+  sessionDays: [D(20), D(22)],
+  confounded: false,
+  ...over,
+});
+/** Five readings after the accept day (11 to 15) and five after the last session (23 to 27). */
+const BASE_READINGS = energy([...range(11, 15), ...range(23, 27)], [2, 2, 3, 2, 3, 4, 4, 3, 4, 5]);
+const STRICT: EpisodeRules = { rule2: { version: 'strict' }, afterWithinDays: null };
+const lighter = (lastN: number): EpisodeRules => ({ rule2: { version: 'lighter', lastN }, afterWithinDays: null });
+
+type Want = Readonly<Record<string, readonly EpisodeReason[]>> | { readonly target: readonly TargetReason[] } | { readonly throws: string };
+
+interface GoldenCase {
+  readonly id: string;
+  readonly why: string;
+  readonly input: EpisodeInput;
+  readonly rules: EpisodeRules;
+  /** What was expected before the run: each execution's reasons, the target's, or the error. */
+  readonly want: Want;
+}
+
+const base = (over: Partial<EpisodeInput> = {}): EpisodeInput => ({ target: target(), readings: BASE_READINGS, executions: [work()], ...over });
+
+const CASES: GoldenCase[] = [
+  { id: 'strict-usable', why: 'five readings after the accept day, five after the last session', input: base(), rules: STRICT, want: { e1: [] } },
+  {
+    id: 'strict-reading-on-accept-day', why: 'a reading on the accept day is left out, so only four remain; the last five before the first session are still listed',
+    input: base({ readings: energy([...range(10, 14), ...range(23, 27)]) }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'strict-reading-between-sessions', why: 'a reading between the first and the last session is in neither phase',
+    input: base({ readings: energy([...range(11, 15), 21, ...range(23, 27)], [2, 2, 3, 2, 3, 5, 4, 4, 3, 4, 5]) }), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'strict-reading-on-last-session-day', why: 'a reading on a stored session day is in neither phase, so only four after',
+    input: base({ readings: energy([...range(11, 15), ...range(22, 26)]) }), rules: STRICT, want: { e1: ['TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'two-sessions-one-day', why: 'two sessions on one day are counted as two',
+    input: base({ executions: [work({ sessionDays: [D(22), D(20), D(20)] })] }), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'hand-picked-no-acceptance', why: 'hand-picked work uses the day the option was recorded',
+    input: base({ executions: [work({ acceptance: null, recordedDay: D(12) })] }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'hand-picked-other-version', why: 'an acceptance of another version is not the recorded option, so the recorded day counts',
+    input: base({ executions: [work({ acceptance: { option: { ...A, version: 2 }, day: D(5) }, recordedDay: D(12) })] }), rules: STRICT,
+    want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'hand-picked-other-level', why: 'an acceptance at another demand level is not the recorded option',
+    input: base({ executions: [work({ acceptance: { option: { ...A, demandLevel: 'C' }, day: D(5) }, recordedDay: D(12) })] }), rules: STRICT,
+    want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'chosen-recorded-day-ignored', why: 'chosen through Show options: the accept day counts, a later recorded day does not',
+    input: base({ executions: [work({ recordedDay: D(18) })] }), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'strict-chosen-day-latest', why: 'the day the coach chose the target is one of the four days',
+    input: base({ target: target({ chosenDay: D(12), askDays: [] }) }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'strict-ask-before-first-session', why: 'the last ask before the first session is one of the four days',
+    input: base({ executions: [work({ acceptance: null, recordedDay: D(10) })], target: target({ askDays: [D(9), D(13)] }) }), rules: STRICT,
+    want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'strict-ask-after-first-session', why: 'an ask after the first session does not count',
+    input: base({ executions: [work({ acceptance: null, recordedDay: D(10) })], target: target({ askDays: [D(9), D(21)] }) }), rules: STRICT,
+    want: { e1: [] },
+  },
+  {
+    id: 'strict-ask-on-first-session-day', why: 'an ask on the first session day counts as before it, and leaves nothing before',
+    input: base({ executions: [work({ acceptance: null, recordedDay: D(10) })], target: target({ askDays: [D(20)] }) }), rules: STRICT,
+    want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'strict-no-start-day', why: 'no chosen day, no ask, no acceptance and no recorded day: nothing shows whether it began at a low point',
+    input: base({ target: target({ chosenDay: null, askDays: [] }), executions: [work({ acceptance: null, recordedDay: null })] }), rules: STRICT,
+    want: { e1: ['OPTION_NOT_RECORDED', 'NO_START_DAY'] },
+  },
+  {
+    id: 'strict-gap-trigger', why: 'a rule gap: the three days ending on the evaluation day raised it and are left out',
+    input: base({ target: target({ trigger: { evaluationDay: D(16), firingSideDays: 3 } }), readings: energy([...range(11, 19), ...range(23, 27)]) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'strict-gap-trigger-too-few', why: 'the trigger days leave four before',
+    input: base({ target: target({ trigger: { evaluationDay: D(16), firingSideDays: 3 } }), readings: energy([...range(11, 17), ...range(23, 27)]) }),
+    rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'too-few-after', why: 'four readings after the last session',
+    input: base({ readings: energy([...range(11, 15), ...range(23, 26)]) }), rules: STRICT, want: { e1: ['TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'after-limit-edge-in', why: 'the fifth reading after is seven days after the last session, and the limit is seven',
+    input: base({ readings: energy([...range(11, 15), 23, 24, 25, 26, 29]) }), rules: { ...STRICT, afterWithinDays: 7 }, want: { e1: [] },
+  },
+  {
+    id: 'after-limit-edge-out', why: 'the same reading with a limit of six is too late',
+    input: base({ readings: energy([...range(11, 15), 23, 24, 25, 26, 29]) }), rules: { ...STRICT, afterWithinDays: 6 }, want: { e1: ['TOO_FEW_AFTER'] },
+  },
+  { id: 'not-delivered', why: 'rule 1', input: base({ executions: [work({ adherence: 'not_delivered' })] }), rules: STRICT, want: { e1: ['NOT_DELIVERED'] } },
+  { id: 'delivery-unknown', why: 'rule 1', input: base({ executions: [work({ adherence: 'unknown' })] }), rules: STRICT, want: { e1: ['NOT_DELIVERED'] } },
+  { id: 'under-delivered', why: 'under-delivered is delivered', input: base({ executions: [work({ adherence: 'under_delivered' })] }), rules: STRICT, want: { e1: [] } },
+  { id: 'no-option', why: 'rule 1', input: base({ executions: [work({ option: null })] }), rules: STRICT, want: { e1: ['OPTION_NOT_RECORDED'] } },
+  { id: 'no-session-days', why: 'rule 1', input: base({ executions: [work({ sessionDays: [] })] }), rules: STRICT, want: { e1: ['NO_SESSION_DAYS'] } },
+  { id: 'confounded', why: 'the coach called it confounded', input: base({ executions: [work({ confounded: true })] }), rules: STRICT, want: { e1: ['CONFOUNDED'] } },
+  {
+    id: 'other-work-in-span', why: 'other work on the target inside the span',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(24)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'other-work-on-span-end', why: 'other work on the day of the fifth reading after is inside the span',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(27)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'other-work-after-span', why: 'other work the day after the span is outside it',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(28)] })] }), rules: STRICT,
+    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'other-work-before-span', why: 'other work the day before the first reading before is outside it',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(10)] })] }), rules: STRICT,
+    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'other-work-not-delivered', why: 'work that was not delivered is not other work',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', sessionDays: [D(24)] })] }), rules: STRICT,
+    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'other-work-unplaced', why: 'other work with no day cannot be shown to be outside the span',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', sessionDays: [] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'other-work-start-day-only', why: 'other work started inside the span with no session yet',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', startDay: D(25), sessionDays: [] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'reading-shared', why: 'two otherwise usable episodes would both use the readings of days 18 to 21',
+    input: {
+      target: target({ askDays: [D(9), D(17)] }),
+      readings: energy([...range(11, 15), ...range(17, 22), ...range(24, 28)]),
+      executions: [
+        work({ sessionDays: [D(16)] }),
+        work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, sessionDays: [D(23)] }),
+      ],
+    },
+    rules: STRICT, want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
+  },
+  {
+    id: 'reading-not-shared', why: 'with one more reading between them, each has its own',
+    input: {
+      target: target({ askDays: [D(9), D(21)] }),
+      readings: energy([...range(11, 15), ...range(17, 26), ...range(28, 32)]),
+      executions: [
+        work({ sessionDays: [D(16)] }),
+        work({ id: 'e2', option: B, recordedDay: D(21), acceptance: { option: B, day: D(21) }, sessionDays: [D(27)] }),
+      ],
+    },
+    rules: STRICT, want: { e1: [], e2: [] },
+  },
+  {
+    id: 'behaviour-same-coaches', why: 'the same two coaches before and after',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(11, 15), ...range(23, 27)], (day) => (day % 2 ? ['c1', 'c2'] : ['c2', 'c1'])) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'behaviour-coaches-differ', why: 'a third coach after',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(11, 15), ...range(23, 27)], (day) => (day === 25 ? ['c1', 'c3'] : ['c1'])) }),
+    rules: STRICT, want: { e1: ['OBSERVERS_DIFFER'] },
+  },
+  {
+    id: 'behaviour-coach-unrecorded', why: 'a reading that names no coach',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(11, 15), ...range(23, 27)], (day) => (day === 12 ? null : ['c1'])) }),
+    rules: STRICT, want: { e1: ['OBSERVER_UNRECORDED'] },
+  },
+  {
+    id: 'behaviour-coach-list-empty', why: 'a reading with an empty list of coaches names no coach either',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(11, 15), ...range(23, 27)], (day) => (day === 24 ? [] : ['c1'])) }),
+    rules: STRICT, want: { e1: ['OBSERVER_UNRECORDED'] },
+  },
+  {
+    id: 'behaviour-two-sessions-one-day', why: 'two behaviour readings on one day are two readings',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 12, 12, 13, 14, 23, 23, 24, 25, 26], () => ['c1']) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'decrease', why: 'a behaviour better when it shows less: the change is turned round',
+    input: base({ target: target({ kind: 'behaviour', better: 'decrease' }), readings: behaviour([...range(11, 15), ...range(23, 27)], () => ['c1']) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'lighter-late-accept', why: 'lighter: readings before the accept day count; strict would leave two',
+    input: base({ readings: energy([...range(5, 9), 18, 19, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: lighter(2), want: { e1: [] },
+  },
+  {
+    id: 'strict-late-accept', why: 'the same record under strict',
+    input: base({ readings: energy([...range(5, 9), 18, 19, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'lighter-n-edge', why: 'with N of 3 the last three up to the chosen day go, and four remain',
+    input: base({ readings: energy([...range(5, 9), 18, 19, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: lighter(3), want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'lighter-n-zero', why: 'N of 0 leaves nothing out',
+    input: base({ readings: energy([...range(6, 9), 19, ...range(23, 27)]) }), rules: lighter(0), want: { e1: [] },
+  },
+  {
+    id: 'lighter-gap-first-option', why: 'a gap\'s first option leaves out only the days that raised it, not the last N',
+    input: base({ target: target({ trigger: { evaluationDay: D(9), firingSideDays: 2 } }), readings: energy([...range(5, 12), ...range(23, 27)]) }),
+    rules: lighter(4), want: { e1: [] },
+  },
+  {
+    id: 'lighter-gap-first-option-trigger', why: 'its trigger days are still left out',
+    input: base({ target: target({ trigger: { evaluationDay: D(9), firingSideDays: 4 } }), readings: energy([...range(5, 12), ...range(23, 27)]) }),
+    rules: lighter(4), want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'lighter-gap-second-option', why: 'a gap\'s second option uses the last N up to its latest ask',
+    input: {
+      target: target({ trigger: { evaluationDay: D(2), firingSideDays: 1 }, askDays: [D(1), D(40)] }),
+      readings: energy([...range(3, 7), ...range(12, 16), ...range(35, 41), ...range(46, 50)]),
+      executions: [
+        work({ recordedDay: D(1), acceptance: { option: A, day: D(1) }, sessionDays: [D(10)] }),
+        work({ id: 'e2', option: B, recordedDay: D(42), acceptance: { option: B, day: D(42) }, sessionDays: [D(44)] }),
+      ],
+    },
+    rules: lighter(2), want: { e1: [], e2: [] },
+  },
+  {
+    id: 'lighter-gap-second-option-reaches-back', why: 'with N of 3 the second option reaches back to day 16, the first option\'s last reading after: neither may use it',
+    input: {
+      target: target({ trigger: { evaluationDay: D(2), firingSideDays: 1 }, askDays: [D(1), D(40)] }),
+      readings: energy([...range(3, 7), ...range(12, 16), ...range(35, 41), ...range(46, 50)]),
+      executions: [
+        work({ recordedDay: D(1), acceptance: { option: A, day: D(1) }, sessionDays: [D(10)] }),
+        work({ id: 'e2', option: B, recordedDay: D(42), acceptance: { option: B, day: D(42) }, sessionDays: [D(44)] }),
+      ],
+    },
+    rules: lighter(3), want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
+  },
+  {
+    id: 'lighter-second-hand-picked', why: 'hand-picked second work uses the last N up to the day it was recorded, not its later ask',
+    input: {
+      target: target({ askDays: [D(9), D(41)] }),
+      readings: energy([...range(11, 15), ...range(23, 27), ...range(34, 43), ...range(46, 50)]),
+      executions: [
+        work(),
+        work({ id: 'e2', option: B, recordedDay: D(40), acceptance: null, sessionDays: [D(44)] }),
+      ],
+    },
+    rules: lighter(2), want: { e1: [], e2: [] },
+  },
+  {
+    id: 'lighter-second-no-ask', why: 'second work chosen through options with no ask before its first session has no day to count from',
+    input: {
+      target: target({ askDays: [D(50)] }),
+      readings: energy([...range(11, 15), ...range(23, 27), ...range(34, 40), ...range(46, 50)]),
+      executions: [
+        work({ acceptance: { option: A, day: D(10) } }),
+        work({ id: 'e2', option: B, recordedDay: D(40), acceptance: { option: B, day: D(40) }, sessionDays: [D(44)] }),
+      ],
+    },
+    rules: lighter(2), want: { e1: [], e2: ['NO_START_DAY'] },
+  },
+  { id: 'no-direction', why: 'no stored direction: nothing is read', input: base({ target: target({ better: null }) }), rules: STRICT, want: { target: ['NO_DIRECTION'] } },
+  { id: 'bad-chosen-day', why: 'not a calendar day', input: base({ target: target({ chosenDay: '2026-02-30' }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  {
+    id: 'bad-trigger', why: 'a trigger of no days',
+    input: base({ target: target({ trigger: { evaluationDay: D(16), firingSideDays: 0 } }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] },
+  },
+  { id: 'energy-out-of-scale', why: 'energy is 1 to 5', input: base({ readings: energy([11, 12], [3, 6]) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  { id: 'energy-not-whole', why: 'energy is a whole number', input: base({ readings: energy([11, 12], [3, 2.5]) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  {
+    id: 'behaviour-share-over-one', why: 'a share is 0 to 1',
+    input: base({ target: target({ kind: 'behaviour' }), readings: [{ day: D(11), value: 1.2, observers: ['c1'] }] }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
+  { id: 'readings-out-of-order', why: 'oldest first', input: base({ readings: energy([12, 11]) }), rules: STRICT, want: { target: ['READINGS_OUT_OF_ORDER'] } },
+  { id: 'energy-two-one-day', why: 'one check-in a gym day', input: base({ readings: energy([11, 11]) }), rules: STRICT, want: { target: ['READINGS_OUT_OF_ORDER'] } },
+  { id: 'duplicate-execution', why: 'two executions with one id', input: base({ executions: [work(), work()] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  {
+    id: 'bad-session-day', why: 'a session day that is not a day',
+    input: base({ executions: [work({ sessionDays: ['2026-04-31'] })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  { id: 'rules-bad-version', why: 'a rule value is a caller\'s bug', input: base(), rules: { rule2: { version: 'loose' }, afterWithinDays: null } as unknown as EpisodeRules, want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'rules-bad-n', why: 'N is a whole number', input: base(), rules: lighter(1.5), want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'rules-bad-after-limit', why: 'the after-time limit is at least one day', input: base(), rules: { ...STRICT, afterWithinDays: 0 }, want: { throws: 'EPISODE_RULES_INVALID' } },
+];
+
+function run(c: GoldenCase): unknown {
+  try {
+    return buildEpisodes(c.input, c.rules);
+  } catch (error) {
+    return { throws: (error as Error).message.split(':')[0] };
+  }
+}
+
+function buildGolden(): string {
+  const head = JSON.stringify({
+    note: 'Golden vectors for buildEpisodes (apps/web/src/server/pilot/improvementEpisodes.ts), SHADOW item 21 slice 2a. Written by improvementEpisodesGolden.test.ts; never edit by hand. Days are gym days; reading and execution order is the input order. Rule values are fixtures chosen to land on an edge; none is approved. Every record is made up. A case that throws gives the error code before its colon.',
+    episode_reasons: EPISODE_REASONS,
+    target_reasons: TARGET_REASONS,
+  }).slice(0, -1);
+  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: c.input, rules: c.rules, expected: run(c) }));
+  return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
+}
+
+describe('episode golden vectors', () => {
+  const text = buildGolden();
+
+  it('the committed golden file matches what the TypeScript computes', () => {
+    const committed = fs.existsSync(GOLDEN_FILE) ? fs.readFileSync(GOLDEN_FILE, 'utf8').replace(/\r\n/g, '\n') : '';
+    // Read before anything is written, and never written in CI (readersGolden.test.ts).
+    if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) {
+      fs.writeFileSync(GOLDEN_FILE, text);
+      return;
+    }
+    expect(committed).toBe(text);
+  });
+
+  it.each(CASES.map((c) => [c.id, c] as const))('%s gives the reasons written down for it', (_id, c) => {
+    const got = run(c) as { throws?: string; state?: string; reasons?: string[]; episodes?: { executionId: string; reasons: string[] }[] };
+    if ('throws' in c.want) {
+      expect(got).toEqual({ throws: c.want.throws });
+    } else if ('target' in c.want) {
+      expect(got.state).toBe('unreadable');
+      expect(got.reasons).toEqual(c.want.target);
+    } else {
+      expect(got.state).toBe('read');
+      expect(Object.fromEntries(got.episodes!.map((e) => [e.executionId, e.reasons]))).toEqual(c.want);
+    }
+  });
+
+  it('case ids are unique, and the cases reach every reason', () => {
+    expect(new Set(CASES.map((c) => c.id)).size).toBe(CASES.length);
+    const wants = CASES.map((c) => c.want);
+    const episodeReasons = wants.flatMap((w) => ('throws' in w || 'target' in w ? [] : Object.values(w).flat()));
+    const targetReasons = wants.flatMap((w) => ('target' in w ? w.target : []));
+    expect([...new Set(episodeReasons)].sort()).toEqual([...EPISODE_REASONS].sort());
+    expect([...new Set(targetReasons)].sort()).toEqual([...TARGET_REASONS].sort());
+  });
+});

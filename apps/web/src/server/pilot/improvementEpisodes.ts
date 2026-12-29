@@ -1,0 +1,376 @@
+// SHADOW item 21, slice 2a: the episode (docs/current/SHADOW_IMPROVE_DESIGN.md section 4.1, with both
+// versions of rule 2 from section 4.4).
+//
+// Pure, and nothing in the app calls it. No query, no route, no screen, no storage. It takes one athlete's
+// target, its readings and every execution on that target, and says for each execution whether it gives a
+// usable episode: one option worked on, five readings before its first delivered session and five after its
+// last. Slices 9 and 12 store the days it takes as input; slice 2b compares the episodes; the simulation
+// (slice 3) runs a Python copy held to research/sim/golden/improvement_episodes.json.
+//
+// What this does not say. A change here is a difference in readings, never that the work caused it, and
+// nothing is shown from it until the simulation passes (section 8). Costs per minute and load are slice 6's.
+//
+// The design's words are kept where they decide something:
+//   * "After" starts at the LAST delivered session, so the count of sessions matches the change.
+//   * A reading on any stored session day is in neither phase: a day cannot say which came first.
+//   * Rule 2 (strict): every reading up to the latest of the chosen day, the last ask before the first
+//     session, and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
+//     out, that day included. Rule 2 (lighter): only the last N readings up to that day, the accept day not
+//     counted; a rule gap's first option leaves out only the days that raised it.
+//   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
+//   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it.
+//   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers).
+
+import type { AdherenceState } from './interventionExecutions';
+import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
+import type { ImprovementDirection } from './patterns/inference/singleCase';
+import { WELLNESS_SCALE_MAX, WELLNESS_SCALE_MIN } from '../../shared/wellnessScales';
+
+/** Delivered, in the sense of rule 1: anything but `not_delivered` and `unknown`. */
+export const DELIVERED_ADHERENCE = ['delivered_as_planned', 'delivered_with_deviations', 'under_delivered'] as const satisfies readonly AdherenceState[];
+export const UNDELIVERED_ADHERENCE = ['not_delivered', 'unknown'] as const satisfies readonly AdherenceState[];
+
+/** Why the whole target cannot be read: section 3.2's answer 1. */
+export const TARGET_REASONS = [
+  'NO_DIRECTION', 'UNREADABLE_TARGET', 'UNREADABLE_READING', 'READINGS_OUT_OF_ORDER', 'UNREADABLE_EXECUTION',
+] as const;
+export type TargetReason = (typeof TARGET_REASONS)[number];
+
+/** Why one episode is unusable, in the order they are listed. */
+export const EPISODE_REASONS = [
+  'OPTION_NOT_RECORDED', // rule 1: no option, or no day it was recorded
+  'NOT_DELIVERED', // rule 1: not_delivered or unknown
+  'NO_SESSION_DAYS', // rule 1
+  'NO_START_DAY', // rule 2: none of its days is known
+  'TOO_FEW_BEFORE',
+  'TOO_FEW_AFTER',
+  'OTHER_WORK_NOT_PLACED', // rule 4
+  'OTHER_WORK_IN_SPAN', // rule 4
+  'CONFOUNDED', // rule 4: the coach's review
+  'OBSERVER_UNRECORDED', // rule 5
+  'OBSERVERS_DIFFER', // rule 5
+  'READING_SHARED', // rule 3
+] as const;
+export type EpisodeReason = (typeof EPISODE_REASONS)[number];
+
+export interface RecordedOption {
+  readonly kind: string;
+  readonly lineage: string;
+  readonly version: number;
+  readonly demandLevel: string | null;
+}
+
+export interface EpisodeTarget {
+  /** Energy is one gym day's check-in, 1-5 whole; a behaviour is one session's share of chances shown, 0-1. */
+  readonly kind: 'energy' | 'behaviour';
+  /** The stored direction; null when none is stored, and then nothing is read. */
+  readonly better: ImprovementDirection | null;
+  /** The gym day the coach chose the target, or null (work picked elsewhere has none). */
+  readonly chosenDay: string | null;
+  /** Every gym day the coach asked for options on this target. */
+  readonly askDays: readonly string[];
+  /** A rule gap only: the stored evaluation day and how many gym days, ending on it, raised the gap. */
+  readonly trigger: { readonly evaluationDay: string; readonly firingSideDays: number } | null;
+}
+
+export interface EpisodeReading {
+  readonly day: string;
+  readonly value: number;
+  /** The coaches who recorded it; null for a check-in. */
+  readonly observers: readonly string[] | null;
+}
+
+export interface EpisodeExecution {
+  readonly id: string;
+  readonly adherence: AdherenceState;
+  readonly startDay: string | null;
+  readonly option: RecordedOption | null;
+  /** The gym day the option was recorded on the execution. */
+  readonly recordedDay: string | null;
+  /** The acceptance this work came from, if any; it counts only when its option is the one recorded. */
+  readonly acceptance: { readonly option: RecordedOption; readonly day: string } | null;
+  /** One gym day per delivered session: two sessions on one day are two entries. */
+  readonly sessionDays: readonly string[];
+  readonly confounded: boolean;
+}
+
+export interface EpisodeInput {
+  readonly target: EpisodeTarget;
+  /** Oldest first; for energy, at most one a day. */
+  readonly readings: readonly EpisodeReading[];
+  readonly executions: readonly EpisodeExecution[];
+}
+
+/** The arms and values the simulation chooses. None is ratified. */
+export interface EpisodeRules {
+  readonly rule2: { readonly version: 'strict' } | { readonly version: 'lighter'; readonly lastN: number };
+  /** Each reading after must fall within this many days of the last session; null until section 8 sets one. */
+  readonly afterWithinDays: number | null;
+}
+
+export interface Episode {
+  readonly executionId: string;
+  readonly option: RecordedOption | null;
+  /** The recorded option is the accepted one (kind, lineage, version, demand level). */
+  readonly chosenThroughOptions: boolean;
+  readonly usable: boolean;
+  readonly reasons: readonly EpisodeReason[];
+  readonly sessions: number;
+  readonly firstSessionDay: string | null;
+  readonly lastSessionDay: string | null;
+  readonly daysFirstToLast: number | null;
+  /** Indexes of the last five readings before the first session, whatever rule 2 leaves out. */
+  readonly lastFiveBeforeFirstSession: readonly number[];
+  /** Indexes into the readings; short when the phase is incomplete. */
+  readonly before: readonly number[];
+  readonly after: readonly number[];
+  readonly beforeValues: readonly number[];
+  readonly afterValues: readonly number[];
+  readonly spanStart: string | null;
+  readonly spanEnd: string | null;
+  /** Average before; null unless usable. */
+  readonly startingLevel: number | null;
+  /** Average after less average before, in the better direction; null unless usable. */
+  readonly change: number | null;
+}
+
+export interface EpisodesResult {
+  readonly state: 'read' | 'unreadable';
+  readonly reasons: readonly TargetReason[];
+  readonly better: ImprovementDirection | null;
+  readonly episodes: readonly Episode[];
+  /** Episodes removed by rule 4 (other work, or the coach's `confounded`), which the screen shows. */
+  readonly removedByRule4: number;
+}
+
+const BEFORE_POINTS = APPROVED_ATHLETE_LESSON_V1.baselinePoints;
+const AFTER_POINTS = APPROVED_ATHLETE_LESSON_V1.afterPoints;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const MS_PER_DAY = 86_400_000;
+
+/** A real calendar day: 2026-02-30 is not one. */
+function isDay(day: unknown): day is string {
+  if (typeof day !== 'string' || !DAY.test(day)) return false;
+  const at = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day;
+}
+
+const dayNumber = (day: string): number => Date.parse(`${day}T00:00:00Z`) / MS_PER_DAY;
+const latest = (days: readonly (string | null)[]): string | null => (
+  days.reduce<string | null>((last, day) => (day !== null && (last === null || day > last) ? day : last), null)
+);
+const isWhole = (value: unknown, minimum: number): value is number => Number.isInteger(value) && (value as number) >= minimum;
+const isText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+
+function mean(values: readonly number[]): number {
+  let total = 0;
+  for (const value of values) total += value;
+  return total / values.length;
+}
+
+function isOption(option: unknown): option is RecordedOption {
+  const o = option as RecordedOption | null;
+  return typeof o === 'object' && o !== null && isText(o.kind) && isText(o.lineage) && isWhole(o.version, 1)
+    && (o.demandLevel === null || isText(o.demandLevel));
+}
+
+const sameOption = (a: RecordedOption, b: RecordedOption): boolean => (
+  a.kind === b.kind && a.lineage === b.lineage && a.version === b.version && a.demandLevel === b.demandLevel
+);
+
+/** A bad rule value is a caller's bug, not an abstention. */
+export function assertEpisodeRules(rules: EpisodeRules): void {
+  const version = rules?.rule2?.version;
+  if (version !== 'strict' && version !== 'lighter') throw new TypeError('EPISODE_RULES_INVALID: rule2 must be strict or lighter.');
+  if (version === 'lighter' && !isWhole((rules.rule2 as { lastN: unknown }).lastN, 0)) {
+    throw new TypeError('EPISODE_RULES_INVALID: the lighter rule 2 needs lastN, a whole number of readings, at least 0.');
+  }
+  if (rules.afterWithinDays !== null && !isWhole(rules.afterWithinDays, 1)) {
+    throw new TypeError('EPISODE_RULES_INVALID: afterWithinDays is null or a whole number of days, at least 1.');
+  }
+}
+
+function targetReasons(input: EpisodeInput): TargetReason[] {
+  const { target, readings, executions } = input;
+  const reasons: TargetReason[] = [];
+  if (target.better !== 'increase' && target.better !== 'decrease') reasons.push('NO_DIRECTION');
+  const trigger = target.trigger;
+  if ((target.kind !== 'energy' && target.kind !== 'behaviour')
+    || (target.chosenDay !== null && !isDay(target.chosenDay))
+    || !Array.isArray(target.askDays) || !target.askDays.every(isDay)
+    || (trigger !== null && (!isDay(trigger?.evaluationDay) || !isWhole(trigger?.firingSideDays, 1)))) {
+    reasons.push('UNREADABLE_TARGET');
+  }
+  const readable = (r: EpisodeReading): boolean => isDay(r.day)
+    && (r.observers === null || (Array.isArray(r.observers) && r.observers.every((o) => typeof o === 'string')))
+    && (target.kind === 'energy'
+      ? Number.isInteger(r.value) && r.value >= WELLNESS_SCALE_MIN && r.value <= WELLNESS_SCALE_MAX
+      : Number.isFinite(r.value) && r.value >= 0 && r.value <= 1);
+  if (!readings.every(readable)) reasons.push('UNREADABLE_READING');
+  // Energy is one answer a gym day, so two on a day are out of order too.
+  else if (readings.some((r, i) => i > 0 && (r.day < readings[i - 1].day || (target.kind === 'energy' && r.day === readings[i - 1].day)))) {
+    reasons.push('READINGS_OUT_OF_ORDER');
+  }
+  const ids = new Set(executions.map((e) => e.id));
+  const adherence: readonly string[] = [...DELIVERED_ADHERENCE, ...UNDELIVERED_ADHERENCE];
+  if (ids.size < executions.length || !executions.every((e) => isText(e.id)
+    && adherence.includes(e.adherence)
+    && (e.startDay === null || isDay(e.startDay))
+    && (e.option === null || isOption(e.option))
+    && (e.recordedDay === null || isDay(e.recordedDay))
+    && (e.acceptance === null || (isOption(e.acceptance?.option) && isDay(e.acceptance?.day)))
+    && Array.isArray(e.sessionDays) && e.sessionDays.every(isDay)
+    && typeof e.confounded === 'boolean')) {
+    reasons.push('UNREADABLE_EXECUTION');
+  }
+  return reasons;
+}
+
+/** Indexes rule 2 leaves out of "before" for one execution, or null when none of its days is known. */
+function leftOut(
+  input: EpisodeInput,
+  rules: EpisodeRules,
+  execution: EpisodeExecution,
+  firstSessionDay: string,
+  chosenThroughOptions: boolean,
+): Set<number> | null {
+  const { target, readings } = input;
+  const out = new Set<number>();
+  if (target.trigger) {
+    const { evaluationDay, firingSideDays } = target.trigger;
+    const firstFiring = dayNumber(evaluationDay) - (firingSideDays - 1);
+    readings.forEach((r, i) => {
+      if (dayNumber(r.day) >= firstFiring && r.day <= evaluationDay) out.add(i);
+    });
+  }
+  const lastAsk = latest(target.askDays.filter((day) => day <= firstSessionDay));
+  const handPickedDay = chosenThroughOptions ? null : execution.recordedDay;
+  if (rules.rule2.version === 'strict') {
+    const anchor = latest([target.chosenDay, lastAsk, chosenThroughOptions ? execution.acceptance!.day : handPickedDay]);
+    if (anchor === null) return null;
+    readings.forEach((r, i) => {
+      if (r.day <= anchor) out.add(i);
+    });
+    return out;
+  }
+  // Lighter: is any other work on the target earlier than this option?
+  const later = input.executions.some((other) => other.id !== execution.id && other.adherence !== 'not_delivered'
+    && other.sessionDays.some((day) => day < firstSessionDay));
+  if (target.trigger && !later) return out;
+  const anchor = later
+    ? (chosenThroughOptions ? lastAsk : execution.recordedDay)
+    : latest([target.chosenDay, lastAsk, handPickedDay]);
+  if (anchor === null) return null;
+  const upTo = readings.flatMap((r, i) => (r.day <= anchor ? [i] : []));
+  for (const i of upTo.slice(Math.max(0, upTo.length - rules.rule2.lastN))) out.add(i);
+  return out;
+}
+
+/** Rules 1, 2, 4 and 5 for one execution; rule 3 needs every episode and is applied after. */
+function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: EpisodeExecution): Episode {
+  const { target, readings } = input;
+  const reasons: EpisodeReason[] = [];
+  const option = execution.option;
+  if (option === null || execution.recordedDay === null) reasons.push('OPTION_NOT_RECORDED');
+  if (!(DELIVERED_ADHERENCE as readonly string[]).includes(execution.adherence)) reasons.push('NOT_DELIVERED');
+  const sessionDays = [...execution.sessionDays].sort();
+  const chosenThroughOptions = option !== null && execution.acceptance !== null && sameOption(execution.acceptance.option, option);
+  const empty = {
+    executionId: execution.id,
+    option,
+    chosenThroughOptions,
+    sessions: sessionDays.length,
+    lastFiveBeforeFirstSession: [] as number[],
+    before: [] as number[],
+    after: [] as number[],
+    spanStart: null,
+    spanEnd: null,
+    startingLevel: null,
+    change: null,
+  };
+  const finish = (fields: Partial<Episode>): Episode => {
+    const ordered = EPISODE_REASONS.filter((reason) => reasons.includes(reason));
+    const episode = { ...empty, firstSessionDay: null, lastSessionDay: null, daysFirstToLast: null, ...fields };
+    return {
+      ...episode,
+      usable: ordered.length === 0,
+      reasons: ordered,
+      beforeValues: episode.before.map((i) => readings[i].value),
+      afterValues: episode.after.map((i) => readings[i].value),
+    } as Episode;
+  };
+  if (sessionDays.length === 0) {
+    reasons.push('NO_SESSION_DAYS');
+    if (execution.confounded) reasons.push('CONFOUNDED');
+    return finish({});
+  }
+  const first = sessionDays[0];
+  const last = sessionDays[sessionDays.length - 1];
+  const sessionFields = { firstSessionDay: first, lastSessionDay: last, daysFirstToLast: dayNumber(last) - dayNumber(first) };
+  const indexes = readings.map((_, i) => i);
+  const lastFiveBeforeFirstSession = indexes.filter((i) => readings[i].day < first).slice(-BEFORE_POINTS);
+  const out = leftOut(input, rules, execution, first, chosenThroughOptions);
+  if (out === null) reasons.push('NO_START_DAY');
+  const before = out === null ? [] : indexes.filter((i) => readings[i].day < first && !out.has(i)).slice(-BEFORE_POINTS);
+  const after = indexes.filter((i) => readings[i].day > last
+    && (rules.afterWithinDays === null || dayNumber(readings[i].day) - dayNumber(last) <= rules.afterWithinDays))
+    .slice(0, AFTER_POINTS);
+  if (out !== null && before.length < BEFORE_POINTS) reasons.push('TOO_FEW_BEFORE');
+  if (after.length < AFTER_POINTS) reasons.push('TOO_FEW_AFTER');
+  if (execution.confounded) reasons.push('CONFOUNDED');
+  const phases = { ...sessionFields, lastFiveBeforeFirstSession, before, after };
+  if (before.length < BEFORE_POINTS || after.length < AFTER_POINTS) return finish(phases);
+
+  const spanStart = readings[before[0]].day;
+  const spanEnd = readings[after[after.length - 1]].day;
+  for (const other of input.executions) {
+    if (other.id === execution.id || other.adherence === 'not_delivered') continue;
+    const days = [...other.sessionDays, ...(other.startDay === null ? [] : [other.startDay])].sort();
+    if (days.length === 0) reasons.push('OTHER_WORK_NOT_PLACED');
+    else if (days[0] <= spanEnd && days[days.length - 1] >= spanStart) reasons.push('OTHER_WORK_IN_SPAN');
+  }
+  if (target.kind === 'behaviour') {
+    const phase = [...before, ...after].map((i) => readings[i]);
+    const named = (coach: string) => coach.trim().length > 0;
+    if (!phase.every((r) => r.observers !== null && r.observers.length > 0 && r.observers.every(named))) {
+      reasons.push('OBSERVER_UNRECORDED');
+    }
+    const coaches = (side: readonly number[]) => new Set(side.flatMap((i) => (readings[i].observers ?? []).filter(named)));
+    const coachesBefore = coaches(before);
+    const coachesAfter = coaches(after);
+    if (coachesBefore.size !== coachesAfter.size || [...coachesBefore].some((coach) => !coachesAfter.has(coach))) {
+      reasons.push('OBSERVERS_DIFFER');
+    }
+  }
+  if (reasons.length > 0) return finish({ ...phases, spanStart, spanEnd });
+  const startingLevel = mean(before.map((i) => readings[i].value));
+  const rise = mean(after.map((i) => readings[i].value)) - startingLevel;
+  return finish({ ...phases, spanStart, spanEnd, startingLevel, change: target.better === 'decrease' ? -rise : rise });
+}
+
+export function buildEpisodes(input: EpisodeInput, rules: EpisodeRules): EpisodesResult {
+  assertEpisodeRules(rules);
+  const reasons = targetReasons(input);
+  if (reasons.length > 0) {
+    return { state: 'unreadable', reasons, better: null, episodes: [], removedByRule4: 0 };
+  }
+  const read = input.executions.map((execution) => readEpisode(input, rules, execution));
+  // Rule 3: a reading two otherwise usable episodes would use makes both unusable.
+  const uses = new Map<number, number>();
+  for (const episode of read.filter((e) => e.usable)) {
+    for (const i of [...episode.before, ...episode.after]) uses.set(i, (uses.get(i) ?? 0) + 1);
+  }
+  const episodes = read.map((episode) => (
+    episode.usable && [...episode.before, ...episode.after].some((i) => (uses.get(i) ?? 0) > 1)
+      ? { ...episode, usable: false, reasons: ['READING_SHARED'] as EpisodeReason[], startingLevel: null, change: null }
+      : episode
+  ));
+  const rule4: readonly EpisodeReason[] = ['OTHER_WORK_NOT_PLACED', 'OTHER_WORK_IN_SPAN', 'CONFOUNDED'];
+  return {
+    state: 'read',
+    reasons: [],
+    better: input.target.better,
+    episodes,
+    removedByRule4: episodes.filter((e) => e.reasons.some((reason) => rule4.includes(reason))).length,
+  };
+}

@@ -1,0 +1,141 @@
+/**
+ * The episode (improvementEpisodes.ts): what its golden file cannot say by itself. The golden suite holds every rule to
+ * a written reason; this holds the phases a rule picks, that the answer does not depend on the order executions come in,
+ * and that nothing in the app calls the module yet (slice 2 of item 21 is not wired to anything).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { ADHERENCE_STATES } from './interventionExecutions';
+import {
+  assertEpisodeRules,
+  buildEpisodes,
+  DELIVERED_ADHERENCE,
+  UNDELIVERED_ADHERENCE,
+  type EpisodeExecution,
+  type EpisodeInput,
+  type EpisodeRules,
+  type RecordedOption,
+} from './improvementEpisodes';
+
+const D = (n: number): string => new Date(Date.UTC(2026, 3, 1 + n)).toISOString().slice(0, 10);
+const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const A: RecordedOption = { kind: 'drill', lineage: 'drill-a', version: 1, demandLevel: 'B' };
+const B: RecordedOption = { kind: 'workout', lineage: 'template-b', version: 2, demandLevel: null };
+const STRICT: EpisodeRules = { rule2: { version: 'strict' }, afterWithinDays: null };
+const work = (over: Partial<EpisodeExecution> = {}): EpisodeExecution => ({
+  id: 'e1', adherence: 'delivered_as_planned', startDay: null, option: A, recordedDay: D(10),
+  acceptance: { option: A, day: D(10) }, sessionDays: [D(20), D(22)], confounded: false, ...over,
+});
+const input = (days: readonly number[], values: readonly number[], executions: EpisodeExecution[], askDays = [D(9)]): EpisodeInput => ({
+  target: { kind: 'energy', better: 'increase', chosenDay: D(9), askDays, trigger: null },
+  readings: days.map((day, i) => ({ day: D(day), value: values[i] ?? 3, observers: null })),
+  executions,
+});
+const daysOf = (indexes: readonly number[], days: readonly number[]) => indexes.map((i) => days[i]);
+
+describe('the phases', () => {
+  it('before is the last five after rule 2, after is the first five after the LAST session', () => {
+    const days = [...range(8, 19), 21, ...range(23, 30)];
+    const [episode] = buildEpisodes(input(days, [], [work()]), STRICT).episodes;
+    expect(daysOf(episode.before, days)).toEqual([15, 16, 17, 18, 19]);
+    expect(daysOf(episode.after, days)).toEqual([23, 24, 25, 26, 27]);
+    // Listed whatever rule 2 leaves out: here the same five.
+    expect(daysOf(episode.lastFiveBeforeFirstSession, days)).toEqual([15, 16, 17, 18, 19]);
+    expect([episode.spanStart, episode.spanEnd]).toEqual([D(15), D(27)]);
+  });
+
+  it('the change is average after less average before, turned round for a behaviour better when it shows less', () => {
+    const days = [...range(11, 15), ...range(23, 27)];
+    const values = [1, 2, 3, 4, 5, 5, 5, 5, 5, 5];
+    const up = buildEpisodes(input(days, values, [work()]), STRICT).episodes[0];
+    expect([up.startingLevel, up.change]).toEqual([3, 2]);
+    const behaviour: EpisodeInput = {
+      target: { kind: 'behaviour', better: 'decrease', chosenDay: D(9), askDays: [D(9)], trigger: null },
+      readings: days.map((day, i) => ({ day: D(day), value: [0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25][i], observers: ['c1'] })),
+      executions: [work()],
+    };
+    const down = buildEpisodes(behaviour, STRICT).episodes[0];
+    expect([down.startingLevel, down.change]).toEqual([0.5, 0.25]);
+  });
+
+  it('a later hand-picked option counts its last N from the day it was recorded, not from a later ask', () => {
+    const days = [...range(11, 15), ...range(23, 27), ...range(34, 43), ...range(46, 50)];
+    const second = work({ id: 'e2', option: B, recordedDay: D(40), acceptance: null, sessionDays: [D(44)] });
+    const { episodes } = buildEpisodes(input(days, [], [work(), second], [D(9), D(41)]), { rule2: { version: 'lighter', lastN: 2 }, afterWithinDays: null });
+    // Days 39 and 40 are left out; 41, before the ask that came after recording, counts.
+    expect(daysOf(episodes[1].before, days)).toEqual([37, 38, 41, 42, 43]);
+  });
+
+  it('an unusable episode carries no starting level and no change', () => {
+    const days = [...range(11, 15), ...range(23, 27)];
+    const [episode] = buildEpisodes(input(days, [], [work({ confounded: true })]), STRICT).episodes;
+    expect([episode.usable, episode.startingLevel, episode.change]).toEqual([false, null, null]);
+    expect(episode.beforeValues).toHaveLength(5);
+  });
+});
+
+describe('the order executions come in changes nothing', () => {
+  const days = [...range(11, 15), ...range(17, 22), ...range(24, 28)];
+  const first = work({ sessionDays: [D(16)] });
+  const second = work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, sessionDays: [D(23)] });
+  const other = work({ id: 'e3', option: null, acceptance: null, adherence: 'unknown', startDay: D(12), sessionDays: [] });
+  const byId = (executions: EpisodeExecution[]) => Object.fromEntries(
+    buildEpisodes(input(days, [], executions, [D(9), D(17)]), STRICT).episodes.map((e) => [e.executionId, e]),
+  );
+
+  it('for rule 3, whichever execution comes first', () => {
+    const forwards = byId([first, second]);
+    expect(forwards.e1.reasons).toEqual(['READING_SHARED']);
+    expect(byId([second, first])).toEqual(forwards);
+  });
+
+  it('for rule 4, whichever execution comes first', () => {
+    expect(byId([other, first, second])).toEqual(byId([second, other, first]));
+    expect(byId([first, other]).e1.reasons).toEqual(['OTHER_WORK_IN_SPAN']);
+  });
+});
+
+describe('inputs and rules', () => {
+  it('delivered and undelivered together are every adherence state, so a new one must be placed', () => {
+    expect([...DELIVERED_ADHERENCE, ...UNDELIVERED_ADHERENCE].sort()).toEqual([...ADHERENCE_STATES].sort());
+  });
+
+  it('a rule value outside its range throws, and a good one does not', () => {
+    expect(() => assertEpisodeRules(STRICT)).not.toThrow();
+    expect(() => assertEpisodeRules({ rule2: { version: 'lighter', lastN: 0 }, afterWithinDays: 1 })).not.toThrow();
+    for (const bad of [
+      { rule2: { version: 'lighter', lastN: -1 }, afterWithinDays: null },
+      { rule2: { version: 'lighter' }, afterWithinDays: null },
+      { rule2: { version: 'strict' }, afterWithinDays: 2.5 },
+      { rule2: null, afterWithinDays: null },
+    ]) {
+      expect(() => assertEpisodeRules(bad as unknown as EpisodeRules)).toThrow(/^EPISODE_RULES_INVALID/);
+    }
+  });
+});
+
+describe('nothing in the app calls it (slice 2 is not wired)', () => {
+  const APP = path.resolve(__dirname, '../../..');
+  const ALLOWED = new Set(['improvementEpisodes.test.ts', 'improvementEpisodesGolden.test.ts']);
+
+  function sources(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      if (entry.name === 'node_modules' || entry.name === '.next' || entry.name.startsWith('.')) return [];
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return sources(full);
+      return /\.(tsx?|mjs|cjs|js)$/.test(entry.name) ? [full] : [];
+    });
+  }
+
+  it('no file under apps/web imports improvementEpisodes but its own tests', () => {
+    const importers = sources(APP)
+      .filter((file) => !file.endsWith(`${path.sep}improvementEpisodes.ts`))
+      .filter((file) => /improvementEpisodes['"]/.test(fs.readFileSync(file, 'utf8')))
+      .map((file) => path.basename(file));
+    expect(importers.filter((name) => !ALLOWED.has(name))).toEqual([]);
+    // The search itself finds the importers it should.
+    expect(importers.sort()).toEqual([...ALLOWED].sort());
+  });
+});
