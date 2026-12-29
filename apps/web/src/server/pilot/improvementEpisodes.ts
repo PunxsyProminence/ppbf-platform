@@ -22,26 +22,27 @@
 //     that day included. Rule 2 (lighter): only the last N readings up to that day and before the first session, the
 //     accept day not counted; a rule gap's first option leaves out only the days that raised it. Any other work on the
 //     target that surely began before this one's known start, by a session or its known start, makes this a second
-//     option, unless it was not delivered: a plan never delivered may have been no first option ("a plan is not a
-//     delivery", 7.2), so the order with it is at most not known. Where the order is not known, the readings either
-//     reading would leave out are all left out, since the second option's anchor (its ask, or its recorded day) can be
-//     earlier than the first option's. When work began: on its start day, unless a session came before that day or the
-//     day came before the acceptance the work came from (7.2: "Starting the work is a separate act, later than
-//     accepting"); otherwise on a day not known, up to its first session, and not before that acceptance, unless a
-//     session came before it. A start day so contradicted is still a day the work may have begun. Its record's own day
-//     bounds nothing: route 10 records sessions already held, and every execution was started. So the order is not
-//     known with other work that may have begun, by a session or any start day, before this one's first session and did
-//     not surely begin before its known start (at any time, when it has none); or with other work with no known start,
-//     unless it was accepted after the first session (an acceptance on that day could have come first).
+//     option, unless it was not delivered: a plan never delivered may have been no first option (rule 1: a delivery is
+//     something other than `not_delivered`), so the order with it is at most not known. Where the order is not known,
+//     the readings either reading would leave out are all left out, since the second option's anchor (its ask, or its
+//     recorded day) can be earlier than the first option's. When work began: on its start day, unless a session came
+//     before that day or the day came before the acceptance the work came from (7.2: "Starting the work is a separate
+//     act, later than accepting"); otherwise on a day not known, up to its first session, and not before that
+//     acceptance, unless a session came before it. A start day so contradicted is still a day the work may have begun.
+//     Its record's own day bounds nothing: route 10 records sessions already held, and every execution was started. So
+//     the order is not known with other work that may have begun, by a session or any start day, before this one's
+//     first session and did not surely begin before its known start (at any time, when it has none); or with other work
+//     with no known start, unless it was accepted after the first session (an acceptance on that day could have come
+//     first).
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
-//   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
-//     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
-//     cannot be read. It falls in the span only by a start day it stores, and with none it is not other work: rule 4
-//     asks for an intervention, and its record says none was delivered ("a plan is not a delivery", 7.2). Work that
-//     cannot be placed removes it too: work that may have sessions it does not store, begun before the span; and,
-//     unless it was accepted after the span by the rule above, work with no known start whose sessions are after
-//     the span, or with no day at all. The number removed counts the episodes whose two phases were complete, where
-//     rule 4 was read.
+//   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that was
+//     not delivered has no session days ("a planned session that did not happen has no day"); one that has them cannot
+//     be read. It falls in the span only by a start day it stores, and with none it is not other work: rule 4 asks for
+//     an intervention, and its record says none was delivered (rule 1: a delivery is something other than
+//     `not_delivered`). Work that cannot be placed removes it too: work that may have sessions it does not store, begun
+//     before the span; and, unless it was accepted after the span by the rule above, work with no known start whose
+//     sessions are after the span, or with no day at all. The number removed counts the episodes whose two phases were
+//     complete, where rule 4 was read.
 //   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers), and the same
 //     time of day (TIMING-4, OD-2026-12-27-005, the reading of the approved bar's requireSameObserversAndTiming; App
 //     Overwatch, #3005 comment 8189560774). The rule is copied from lessons.ts seriesTimingBlockers: every reading in
