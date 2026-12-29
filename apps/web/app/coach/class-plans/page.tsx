@@ -5,9 +5,11 @@ import Link from 'next/link';
 
 import ClusterNav from '@/components/ClusterNav';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import PlanProgress from './PlanProgress';
 import StartOnPlan from './StartOnPlan';
+import s from './PlansRoom.module.css';
 import {
   readinessLine,
   type ClassPlanDay,
@@ -59,11 +61,14 @@ function DetailValue({ value }: { readonly value: unknown }) {
   return <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{String(value)}</p>;
 }
 
-function Day({ day }: { readonly day: ClassPlanDay }) {
+function Day({ day, newLook }: { readonly day: ClassPlanDay; readonly newLook: boolean }) {
   const { template } = day;
   const line = readinessLine(template);
   return (
-    <li className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+    <li
+      className={newLook ? s.day : 'rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]'}
+      data-paper={newLook || undefined}
+    >
       <p className="t-label">{day.day}</p>
       <p className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
         {template.state === 'missing' ? 'Template missing' : template.name}
@@ -92,6 +97,8 @@ function Day({ day }: { readonly day: ClassPlanDay }) {
 }
 
 function ClassPlans() {
+  // The new look (PlansRoom.module.css) is the same page in other clothes.
+  const newLook = useRoomLook('coachPlans') === 'new';
   const [tracks, setTracks] = useState<ClassPlanTrackSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -149,24 +156,32 @@ function ClassPlans() {
   }, []);
 
   return (
-    <main className="room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]" data-surface="kiosk">
-      <div className="mx-auto max-w-5xl">
-      <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
-        <p className="t-eyebrow">Coach Workspace</p>
-        <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Class plans</h1>
+    <main
+      className={newLook
+        ? 'room room--floor min-h-screen px-[var(--s4)] py-[var(--s6)]'
+        : 'room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]'}
+      data-surface="kiosk"
+    >
+      {/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot: said of the page, because a
+          browser scrolls to the inside of a box of several lines or a date by itself. */}
+      {newLook ? <style>{'html { scroll-padding-block: 280px 110px; }'}</style> : null}
+      <div className={newLook ? s.room : 'mx-auto max-w-5xl'}>
+      <header className={newLook ? s.top : 'border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
+        {newLook ? null : <p className="t-eyebrow">Coach Workspace</p>}
+        <h1 className={newLook ? undefined : 't-command mt-[var(--s3)] text-[length:var(--t-2xl)]'}>Class plans</h1>
         <ClusterNav cluster="planning" />
-        <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
+        <p className={newLook ? 't-body' : 't-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]'}>
           What the gym runs, class by class: each plan is a run of weeks, each week a set of days, each day
           one workout template. Open a day to see its template and issue it from there. You can also start an athlete on a plan, which writes draft blocks for you to review, and mark where an athlete is on a plan. A workout is issued from this page only when you press Issue this session.
         </p>
-        <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+        <div className={newLook ? s.links : 'mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]'}>
           <Link href="/coach/workout-templates" className="btn btn--ghost">Workout Templates</Link>
           <Link href="/coach/library" className="btn btn--ghost">Library tracks</Link>
         </div>
       </header>
 
-      <section className="mt-[var(--s6)]">
-        <h2 className="t-command text-[length:var(--t-lg)]">Plans</h2>
+      <section className={newLook ? undefined : 'mt-[var(--s6)]'}>
+        <h2 className={newLook ? undefined : 't-command text-[length:var(--t-lg)]'}>Plans</h2>
         {loading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading...</p>}
         {!loading && loadError && (
           <div className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
@@ -179,11 +194,17 @@ function ClassPlans() {
         {!loading && !loadError && tracks.length === 0 && (
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No class plans are loaded in this environment yet.</p>
         )}
-        <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
+        <div className={newLook ? s.nails : 'mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2'}>
           {tracks.map((track) => (
-            <article key={track.track_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h3 className="t-command text-[length:var(--t-md)]">{track.name}</h3>
-              <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+            <article
+              key={track.track_id}
+              className={newLook
+                ? (openTrackId === track.track_id ? `${s.clipboard} ${s.open}` : s.clipboard)
+                : 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]'}
+              data-paper={newLook || undefined}
+            >
+              <h3 className={newLook ? undefined : 't-command text-[length:var(--t-md)]'}>{track.name}</h3>
+              <p className={newLook ? 't-body' : 't-body mt-[var(--s2)] text-[color:var(--bone-300)]'}>
                 {track.duration_weeks !== null ? `${track.duration_weeks} weeks` : `${track.block_count} blocks`}
                 {` · ${track.day_count} sessions · ${track.age_band}`}
               </p>
@@ -201,8 +222,8 @@ function ClassPlans() {
       </section>
 
       {openTrackId !== null && (
-        <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 className="t-command text-[length:var(--t-lg)]">{detail ? detail.name : 'Class plan'}</h2>
+        <section className={newLook ? undefined : 'mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]'}>
+          <h2 className={newLook ? undefined : 't-command text-[length:var(--t-lg)]'}>{detail ? detail.name : 'Class plan'}</h2>
           {detailLoading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading the plan...</p>}
           {!detailLoading && detailError && (
             <p role="alert" className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">
@@ -211,29 +232,35 @@ function ClassPlans() {
           )}
           {!detailLoading && !detailError && detail && (
             <>
-              <StartOnPlan key={detail.track_id} trackId={detail.track_id} />
-              <PlanProgress key={`progress-${detail.track_id}`} trackId={detail.track_id} />
+              <div className={newLook ? s.slips : 'contents'}>
+                <div className={newLook ? s.slip : 'contents'} data-paper={newLook || undefined}>
+                  <StartOnPlan key={detail.track_id} trackId={detail.track_id} />
+                </div>
+                <div className={newLook ? s.slip : 'contents'} data-paper={newLook || undefined}>
+                  <PlanProgress key={`progress-${detail.track_id}`} trackId={detail.track_id} />
+                </div>
+              </div>
               {detail.weeks.length === 0 && (
                 <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">This plan has no weeks yet.</p>
               )}
-              <div className="mt-[var(--s4)] flex flex-col gap-[var(--s5)]">
+              <div className={newLook ? s.weeks : 'mt-[var(--s4)] flex flex-col gap-[var(--s5)]'}>
                 {detail.weeks.map((week) => (
-                  <div key={`${week.block_order}-${week.week}`}>
-                    <h3 className="t-command text-[length:var(--t-md)]">
+                  <div key={`${week.block_order}-${week.week}`} className={newLook ? s.week : undefined}>
+                    <h3 className={newLook ? undefined : 't-command text-[length:var(--t-md)]'}>
                       {week.title ?? `Week ${week.week}`}
                     </h3>
                     {week.days.length === 0 && (
                       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No days listed.</p>
                     )}
-                    <ol className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2 lg:grid-cols-5">
-                      {week.days.map((day) => <Day key={day.block_session_id} day={day} />)}
+                    <ol role={newLook ? 'list' : undefined} className={newLook ? s.days : 'mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2 lg:grid-cols-5'}>
+                      {week.days.map((day) => <Day key={day.block_session_id} day={day} newLook={newLook} />)}
                     </ol>
                   </div>
                 ))}
               </div>
 
               {Object.keys(detail.details).length > 0 && (
-                <div className="mt-[var(--s6)]">
+                <div className={newLook ? `mat-paper ${s.about}` : 'mt-[var(--s6)]'}>
                   <h3 className="t-command text-[length:var(--t-md)]">About this plan</h3>
                   <div className="mt-[var(--s3)] flex flex-col gap-[var(--s4)]">
                     {Object.entries(detail.details).map(([key, value]) => (
