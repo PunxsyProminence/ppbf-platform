@@ -97,6 +97,40 @@ describe('the order executions come in changes nothing', () => {
   });
 });
 
+describe('the order of readings within one day', () => {
+  const behaviour = (values: readonly number[], days: readonly number[]): EpisodeInput => ({
+    target: { kind: 'behaviour', better: 'increase', chosenDay: D(9), askDays: [D(9)], trigger: null },
+    readings: days.map((day, i) => ({ day: D(day), value: values[i], observers: ['c1'] })),
+    executions: [work()],
+  });
+  const read = (built: ReturnType<typeof buildEpisodes>) => built.episodes.map((e) => [e.usable, e.reasons, e.change]);
+
+  it('changes nothing when no phase edge falls inside a day', () => {
+    const days = [11, 12, 12, 13, 14, ...range(23, 27)];
+    const forwards = buildEpisodes(behaviour([0, 0, 1, 0, 0, 1, 1, 1, 1, 1], days), STRICT);
+    const swapped = buildEpisodes(behaviour([0, 1, 0, 0, 0, 1, 1, 1, 1, 1], days), STRICT);
+    expect(read(swapped)).toEqual(read(forwards));
+    expect(forwards.episodes[0].change).toBeCloseTo(0.8, 12);
+  });
+
+  it('an edge inside a day is refused whichever reading comes first, so the order cannot decide the change', () => {
+    const days = [11, 11, 12, 13, 14, 15, ...range(23, 27)];
+    for (const values of [[0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1]]) {
+      expect(read(buildEpisodes(behaviour(values, days), STRICT))).toEqual([[false, ['DAY_SPLIT'], null]]);
+    }
+  });
+});
+
+describe('the number rule 4 removes', () => {
+  it('counts episodes whose two phases were complete, where rule 4 was read, and not one too short to read', () => {
+    const complete = work({ confounded: true });
+    const tooShort = work({ id: 'e2', option: B, confounded: true, sessionDays: [D(40)] });
+    const built = buildEpisodes(input([...range(11, 15), ...range(23, 27)], [], [complete, tooShort]), STRICT);
+    expect(built.episodes.map((e) => e.reasons)).toEqual([['CONFOUNDED'], ['TOO_FEW_AFTER', 'CONFOUNDED']]);
+    expect(built.removedByRule4).toBe(1);
+  });
+});
+
 describe('inputs and rules', () => {
   it('delivered and undelivered together are every adherence state, so a new one must be placed', () => {
     expect([...DELIVERED_ADHERENCE, ...UNDELIVERED_ADHERENCE].sort()).toEqual([...ADHERENCE_STATES].sort());

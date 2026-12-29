@@ -12,13 +12,18 @@
 //
 // The design's words are kept where they decide something:
 //   * "After" starts at the LAST delivered session, so the count of sessions matches the change.
-//   * A reading on any stored session day is in neither phase: a day cannot say which came first.
+//   * A reading on any stored session day is in neither phase: a day cannot say which came first. For the same
+//     reason, when "before" or "after" would hold some of one day's readings and not the others, because a phase's
+//     edge or the lighter rule's last N falls inside that day, the episode is unusable (DAY_SPLIT): readings carry no
+//     time, so their order within a day is not known.
 //   * Rule 2 (strict): every reading up to the latest of the chosen day, the last ask before the first
 //     session, and the accept day (chosen through "Show options") or the recorded day (hand-picked) is left
 //     out, that day included. Rule 2 (lighter): only the last N readings up to that day, the accept day not
 //     counted; a rule gap's first option leaves out only the days that raised it.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
-//   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it.
+//   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
+//     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
+//     cannot be read. The number removed counts the episodes whose two phases were complete, where rule 4 was read.
 //   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers).
 
 import type { AdherenceState } from './interventionExecutions';
@@ -44,6 +49,7 @@ export const EPISODE_REASONS = [
   'NO_START_DAY', // rule 2: none of its days is known
   'TOO_FEW_BEFORE',
   'TOO_FEW_AFTER',
+  'DAY_SPLIT', // a phase, or the lighter rule's last N, would take part of one day's readings
   'OTHER_WORK_NOT_PLACED', // rule 4
   'OTHER_WORK_IN_SPAN', // rule 4
   'CONFOUNDED', // rule 4: the coach's review
@@ -220,20 +226,34 @@ function targetReasons(input: EpisodeInput): TargetReason[] {
     && (e.recordedDay === null || isDay(e.recordedDay))
     && (e.acceptance === null || (isOption(e.acceptance?.option) && isDay(e.acceptance?.day)))
     && Array.isArray(e.sessionDays) && e.sessionDays.every(isDay)
+    && !(e.adherence === 'not_delivered' && e.sessionDays.length > 0)
     && typeof e.confounded === 'boolean')) {
     reasons.push('UNREADABLE_EXECUTION');
   }
   return reasons;
 }
 
-/** Indexes rule 2 leaves out of "before" for one execution, or null when none of its days is known. */
+/** The days that place a piece of work: its session days and its start day. */
+const placedDays = (execution: EpisodeExecution): string[] => (
+  [...execution.sessionDays, ...(execution.startDay === null ? [] : [execution.startDay])].sort()
+);
+
+/** True when cutting `indexes` before position `at` puts readings of one day on both sides. */
+const splitsDay = (readings: readonly EpisodeReading[], indexes: readonly number[], at: number): boolean => (
+  at > 0 && at < indexes.length && readings[indexes[at - 1]].day === readings[indexes[at]].day
+);
+
+/**
+ * Indexes rule 2 leaves out of "before" for one execution, or null when none of its days is known; `splitDay` is the day
+ * whose readings the lighter rule's last N would take some of and not the others.
+ */
 function leftOut(
   input: EpisodeInput,
   rules: EpisodeRules,
   execution: EpisodeExecution,
   firstSessionDay: string,
   chosenThroughOptions: boolean,
-): Set<number> | null {
+): { out: Set<number>; splitDay: string | null } | null {
   const { target, readings } = input;
   const out = new Set<number>();
   if (target.trigger) {
@@ -251,19 +271,20 @@ function leftOut(
     readings.forEach((r, i) => {
       if (r.day <= anchor) out.add(i);
     });
-    return out;
+    return { out, splitDay: null };
   }
-  // Lighter: is any other work on the target earlier than this option?
+  // Lighter: is any other work on the target earlier than this option? Placed as rule 4 places it.
   const later = input.executions.some((other) => other.id !== execution.id && other.adherence !== 'not_delivered'
-    && other.sessionDays.some((day) => day < firstSessionDay));
-  if (target.trigger && !later) return out;
+    && placedDays(other).some((day) => day < firstSessionDay));
+  if (target.trigger && !later) return { out, splitDay: null };
   const anchor = later
     ? (chosenThroughOptions ? lastAsk : execution.recordedDay)
     : latest([target.chosenDay, lastAsk, handPickedDay]);
   if (anchor === null) return null;
   const upTo = readings.flatMap((r, i) => (r.day <= anchor ? [i] : []));
-  for (const i of upTo.slice(Math.max(0, upTo.length - rules.rule2.lastN))) out.add(i);
-  return out;
+  const cut = Math.max(0, upTo.length - rules.rule2.lastN);
+  for (const i of upTo.slice(cut)) out.add(i);
+  return { out, splitDay: splitsDay(readings, upTo, cut) ? readings[upTo[cut]].day : null };
 }
 
 /** Rules 1, 2, 4 and 5 for one execution; rule 3 needs every episode and is applied after. */
@@ -309,14 +330,20 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   const sessionFields = { firstSessionDay: first, lastSessionDay: last, daysFirstToLast: dayNumber(last) - dayNumber(first) };
   const indexes = readings.map((_, i) => i);
   const lastFiveBeforeFirstSession = indexes.filter((i) => readings[i].day < first).slice(-BEFORE_POINTS);
-  const out = leftOut(input, rules, execution, first, chosenThroughOptions);
-  if (out === null) reasons.push('NO_START_DAY');
-  const before = out === null ? [] : indexes.filter((i) => readings[i].day < first && !out.has(i)).slice(-BEFORE_POINTS);
-  const after = indexes.filter((i) => readings[i].day > last
-    && (rules.afterWithinDays === null || dayNumber(readings[i].day) - dayNumber(last) <= rules.afterWithinDays))
-    .slice(0, AFTER_POINTS);
-  if (out !== null && before.length < BEFORE_POINTS) reasons.push('TOO_FEW_BEFORE');
+  const left = leftOut(input, rules, execution, first, chosenThroughOptions);
+  if (left === null) reasons.push('NO_START_DAY');
+  const canBefore = left === null ? [] : indexes.filter((i) => readings[i].day < first && !left.out.has(i));
+  const before = canBefore.slice(-BEFORE_POINTS);
+  const canAfter = indexes.filter((i) => readings[i].day > last
+    && (rules.afterWithinDays === null || dayNumber(readings[i].day) - dayNumber(last) <= rules.afterWithinDays));
+  const after = canAfter.slice(0, AFTER_POINTS);
+  if (left !== null && before.length < BEFORE_POINTS) reasons.push('TOO_FEW_BEFORE');
   if (after.length < AFTER_POINTS) reasons.push('TOO_FEW_AFTER');
+  // The last N's split matters only if "before" reaches that day; a phase's own edge splitting a day always does.
+  if ((left?.splitDay != null && before.some((i) => readings[i].day === left.splitDay))
+    || splitsDay(readings, canBefore, canBefore.length - BEFORE_POINTS) || splitsDay(readings, canAfter, AFTER_POINTS)) {
+    reasons.push('DAY_SPLIT');
+  }
   if (execution.confounded) reasons.push('CONFOUNDED');
   const phases = { ...sessionFields, lastFiveBeforeFirstSession, before, after };
   if (before.length < BEFORE_POINTS || after.length < AFTER_POINTS) return finish(phases);
@@ -325,7 +352,7 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   const spanEnd = readings[after[after.length - 1]].day;
   for (const other of input.executions) {
     if (other.id === execution.id || other.adherence === 'not_delivered') continue;
-    const days = [...other.sessionDays, ...(other.startDay === null ? [] : [other.startDay])].sort();
+    const days = placedDays(other);
     if (days.length === 0) reasons.push('OTHER_WORK_NOT_PLACED');
     else if (days[0] <= spanEnd && days[days.length - 1] >= spanStart) reasons.push('OTHER_WORK_IN_SPAN');
   }
@@ -345,7 +372,7 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   if (reasons.length > 0) return finish({ ...phases, spanStart, spanEnd });
   const startingLevel = mean(before.map((i) => readings[i].value));
   const rise = mean(after.map((i) => readings[i].value)) - startingLevel;
-  return finish({ ...phases, spanStart, spanEnd, startingLevel, change: target.better === 'decrease' ? -rise : rise });
+  return finish({ ...phases, spanStart, spanEnd, startingLevel, change: target.better === 'decrease' ? 0 - rise : rise });
 }
 
 export function buildEpisodes(input: EpisodeInput, rules: EpisodeRules): EpisodesResult {
@@ -371,6 +398,8 @@ export function buildEpisodes(input: EpisodeInput, rules: EpisodeRules): Episode
     reasons: [],
     better: input.target.better,
     episodes,
-    removedByRule4: episodes.filter((e) => e.reasons.some((reason) => rule4.includes(reason))).length,
+    // Rule 4 is read only once both phases are complete; a confounded episode too short to read is not counted.
+    removedByRule4: episodes.filter((e) => e.before.length === BEFORE_POINTS && e.after.length === AFTER_POINTS
+      && e.reasons.some((reason) => rule4.includes(reason))).length,
   };
 }
