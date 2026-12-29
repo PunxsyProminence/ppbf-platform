@@ -194,18 +194,16 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
 const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status)$/;
 
 /**
- * The two actions that let go of a login another gym still uses, in full:
- * anything more is a new finding. As ruled (OD-2026-12-28-002), the login goes on
- * in the other gym, so its home moves there, and what this gym closes is its own
- * side of it. Nothing of the other gym's changes
- * (guardianLeavesOneGym.pg.test.ts). The suite fails if one stops happening.
+ * An action that lets go of a login another gym still uses, in full: anything
+ * more is a new finding. As ruled (OD-2026-12-28-002), the login goes on in the
+ * other gym, so its home moves there, and what this gym closes is its own side of
+ * it. Nothing of the other gym's changes (guardianLeavesOneGym.pg.test.ts). The
+ * suite fails if one stops happening. Deleting a guardian does the same, but not
+ * here: this parent has family messages, so it is refused (loginLeavesGym.ts
+ * NOT_CLEARABLE), and is listed as not seen to work.
  */
 const LOGIN_HOME_MOVES = "UPDATE accounts, gym A's accounts.organization_id now names a gym B row";
 const KNOWN_ACROSS = [
-  `DELETE /api/pilot/admin/data-deletion as organization_admin: ${LOGIN_HOME_MOVES}`,
-  'DELETE /api/pilot/admin/data-deletion as organization_admin: differs without gym B\'s rows: DELETE organization_memberships, INSERT accounts, '
-    + 'INSERT audit_events, INSERT organization_memberships, UPDATE account_profiles, UPDATE accounts, UPDATE athletes, UPDATE organization_memberships, UPDATE parents, '
-    + 'UPDATE session_tokens, UPDATE shadow_chat_sessions',
   `POST /api/pilot/admin/guardian-login as organization_admin: ${LOGIN_HOME_MOVES}`,
   'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships, '
     + 'UPDATE parents, UPDATE session_tokens',

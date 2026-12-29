@@ -29,7 +29,7 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
 | **Total** | **49** | **175** |
 
-`writeActions` holds 117 more: a thing a route can be asked to do that was not seen to work in both gyms, 52 of them on proven routes. Some are only a status the code compares.
+`writeActions` holds 118 more: a thing a route can be asked to do that was not seen to work in both gyms, 53 of them on proven routes. Some are only a status the code compares.
 
 Not proven is not leaking: every route was asked from gym A, and no answer showed gym B's text and no request changed a gym B row. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
 
