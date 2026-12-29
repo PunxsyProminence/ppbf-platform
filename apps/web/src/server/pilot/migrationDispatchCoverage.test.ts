@@ -586,5 +586,11 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // after the two migrations that add the columns a keyed create compares or reads.
     expect(at('goal-request-key')).toBeGreaterThan(at('goal-category-progress'));
     expect(at('goal-request-key')).toBeGreaterThan(at('achievements'));
+    // one-gym-login-purge replaces four guards those migrations write; one of
+    // them applied after it would put its older guard back.
+    for (const earlier of ['family-message-reads', 'family-goals', 'family-threads']) {
+      expect(at(earlier)).toBeGreaterThan(-1);
+      expect(at('one-gym-login-purge')).toBeGreaterThan(at(earlier));
+    }
   });
 });
