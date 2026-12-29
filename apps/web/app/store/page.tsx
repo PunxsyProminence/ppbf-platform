@@ -4,9 +4,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 
 import { apiBase } from '@/lib/apiBase';
+
+import { StoreBoard } from './StoreRoom';
 
 /**
  * The index of gyms with a store.
@@ -56,6 +59,11 @@ export default function StoreIndexPage() {
   }, []);
 
   const signedIn = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null) !== null;
+
+  if (useRoomLook('gearStore') === 'new') {
+    const back = signedIn ? <BackHome /> : <Link href="/">Back to the front page</Link>;
+    return <StoreBoard back={back} stores={stores} isLoaded={isLoaded} errorMessage={errorMessage} />;
+  }
 
   return (
     <main className="min-h-screen bg-[var(--canvas-tan)] px-4 py-10 text-[var(--black)]">

@@ -3,10 +3,13 @@
 import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import {
   GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine, type GearAvailability,
 } from '@/src/shared/publicGear';
+
+import { StoreCases } from '../StoreRoom';
 
 /**
  * One gym's public store.
@@ -98,6 +101,10 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
       live = false;
     };
   }, [organizationId]);
+
+  if (useRoomLook('gearStore') === 'new') {
+    return <StoreCases gymName={gymName} products={products} isLoaded={isLoaded} errorMessage={errorMessage} />;
+  }
 
   return (
     <main className="min-h-screen bg-[var(--canvas-tan)] px-4 py-10 text-[var(--black)]">
