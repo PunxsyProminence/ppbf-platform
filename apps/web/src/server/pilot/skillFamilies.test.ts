@@ -188,7 +188,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
     expect(members).not.toContain('SK-RET-02');
   });
 
-  it('covers fifteen drills in the shipped library', () => {
+  // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded three head_movement drills into
+  // SKILL-01 (two SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
+  it('covers eighteen drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -200,7 +202,48 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(15);
+    expect(drills).toHaveLength(18);
+  });
+});
+
+/*
+  Slice 5 of SHADOW_IMPROVE_DESIGN section 10 gives library drills a skill code, one category per PR.
+  Each code is an AI judgment, and the drill's field_labels says so. Two things are held here:
+  a drafted code sits in a family (a behaviour name can only sit under a code skillFamilies.ts
+  lists, behaviourObservations.ts createBehaviourKey), and the label still names the code the
+  row carries, so a later edit of the code cannot keep a label written for another one.
+*/
+describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', () => {
+  const S5_SKILL_MARK = 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)';
+
+  it('every head_movement drill carries a family code, labelled as an AI draft that names it', () => {
+    const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
+    const header = rows[0];
+    const at = (name: string) => header.indexOf(name);
+    const drafted = rows
+      .slice(1)
+      .filter((r) => r.length >= header.length && r[at('drill_id')] !== '')
+      .filter((r) => {
+        const label = (JSON.parse(r[at('field_labels')] || '{}') as Record<string, { draft?: unknown }>).skill_id;
+        return label?.draft === S5_SKILL_MARK;
+      });
+
+    const headMovement = rows.slice(1).filter((r) => r.length >= header.length && r[at('category')] === 'head_movement');
+    expect(drafted.map((r) => r[at('drill_id')]).sort()).toEqual(headMovement.map((r) => r[at('drill_id')]).sort());
+    expect(drafted).toHaveLength(40);
+
+    const problems: string[] = [];
+    for (const r of drafted) {
+      const code = r[at('skill_id')];
+      const label = JSON.parse(r[at('field_labels')]).skill_id as { status: unknown; sources: unknown };
+      if (!MAPPED_CODES.includes(code)) problems.push(`${r[at('drill_id')]}: ${code || '(blank)'} is in no family`);
+      if (label.status !== 'INFERRED') problems.push(`${r[at('drill_id')]}: status ${JSON.stringify(label.status)}`);
+      const sources = Array.isArray(label.sources) ? (label.sources as unknown[]) : [];
+      if (!sources.some((source) => typeof source === 'string' && source.startsWith(`${code} as the library drills already under it use it: `))) {
+        problems.push(`${r[at('drill_id')]}: the label does not name ${code}`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });
 
