@@ -22,7 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
-| OD-2026-12-28-001 | 2026-12-28 | "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line | PRIMARY |  | yes |
+| OD-2026-12-28-005 | 2026-12-28 | "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -832,7 +832,7 @@ and should not try to.
 
 ---
 
-## OD-2026-12-28-001 -- "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line
+## OD-2026-12-28-005 -- "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line
 
 **Provenance: PRIMARY.** Typed by Jason in his Claude chat session on the drill-text fix, 2026-12-28 (branch `claude/short-drill-card`). The message time in UTC was not visible to the session that recorded this.
 

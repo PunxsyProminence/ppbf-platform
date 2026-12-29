@@ -131,6 +131,8 @@ const NO_FILTERS: Record<FilterKey, string> = {
 // rather than defaulting to Promote. A component rather than a helper called
 // during render, so the page's ref-guarded handlers are only ever passed down
 // as event handlers.
+const LIFECYCLE_NOT_READ = 'This drill\'s status in this gym could not be read.';
+
 function ReferenceActions({
   referenceDrillId,
   name,
@@ -199,7 +201,7 @@ function ReferenceActions({
     )
     : null;
   if (!state) {
-    return <p className="t-label text-[color:var(--bone-300)]">This drill&apos;s status in this gym could not be read.</p>;
+    return <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_NOT_READ}</p>;
   }
   const label = <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_LABELS[state.state]}</p>;
   // The promote route checks adoption readiness before it adopts OR updates in
@@ -706,8 +708,8 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
   // so it happens where the coach can see what they are adopting.
   const [openReferenceId, setOpenReferenceId] = useState('');
   const [openReference, setOpenReference] = useState<DrillDetailView | null>(null);
-  // The open drill's form. The page holds it, so a re-read after Adopt, Edit or "Looks right" stays in review,
-  // and a coach working through several drills reviews each without pressing again.
+  // The open drill's form. The page holds it, so a re-read after Adopt, Edit or "Looks right" stays in review.
+  // Leaving the drill ends the review: the next one opens as the short card.
   const [reviewing, setReviewing] = useState(false);
   // The raw detail as well as the view: adoption readiness is judged on the
   // server's own fields, by the same function the promote route enforces.
@@ -963,6 +965,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
   // drill, including an operational card far below the reference grid.
   function closeReferenceDrill() {
     putDrillBack();
+    setReviewing(false);
     const openerId = openerRef.current;
     if (openerId && typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
@@ -1555,7 +1558,8 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
 
   // In the new look the opened card carries the news, beside the button that made
   // it. It has no card while the drill is loading, failed to load or is being edited.
-  const newsOnCard = look === 'new' && !openReferenceLoading && openReference !== null
+  // The short card has no review controls, so the news shows above it instead.
+  const newsOnCard = look === 'new' && reviewing && !openReferenceLoading && openReference !== null
     && (editingId !== openReference.id || !openReferenceDetail);
 
   // LEVEL 2: the opened reference drill, with Promote on it.
@@ -1569,6 +1573,10 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
                 <div ref={looksRightAlertRef} tabIndex={-1} role="alert" className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[color:var(--hide-900)] p-[var(--s4)]">
                   <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]"><span aria-hidden="true">▲</span> <span>{looksRightError}</span></p>
                 </div>
+              )}
+              {/* In review it shows beside its button; that button is not on the short card. */}
+              {homeSafeError && !reviewing && (
+                <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{homeSafeError}</p>
               )}
               {openReferenceLoading && <p className="t-body text-[color:var(--bone-300)]">Loading the drill...</p>}
               {!openReferenceLoading && openReferenceError && (
@@ -1594,6 +1602,12 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
                   audience="coach"
                   focusOnMount
                   review={{ open: reviewing, onChange: setReviewing }}
+                  // Where the drill stands in this gym, when it is not simply available. In review, ReferenceActions says it.
+                  actions={!reviewing && lifecycle[openReference.id]?.state !== 'available' ? (
+                    <p className="t-label text-[color:var(--bone-300)]">
+                      {lifecycle[openReference.id] ? LIFECYCLE_LABELS[lifecycle[openReference.id].state] : LIFECYCLE_NOT_READ}
+                    </p>
+                  ) : undefined}
                   looksRight={canEdit && openReferenceDetail && openReferenceDetail.superseded_at === null
                     ? (target, label, describedBy) => (
                       // "Looks right" (OW25-55; Q7 = A), named for its field; the page owns the action, the detail places it.
@@ -1899,9 +1913,9 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
   if (look === 'new') {
     const besideDrawers = FILTERS.filter((spec) => spec.key !== 'category');
     // A cue typed for Restore, while Restore is still what the drill offers: using
-    // the cabinet would put the drill back and lose it.
+    // the cabinet would put the drill back and lose it. Only while the box it sits in is on screen.
     const standing = lifecycle[openReferenceId]?.state;
-    const cueTyped = restoreCues.trim() !== '' && (standing === 'retired' || standing === 'newer_version_retired');
+    const cueTyped = reviewing && restoreCues.trim() !== '' && (standing === 'retired' || standing === 'newer_version_retired');
     return (
       <DrillCabinet
         drills={referenceDrills}
@@ -1954,7 +1968,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
           <h2 id="reference-library-heading" tabIndex={-1} className="t-command text-[length:var(--t-lg)]">Reference library</h2>
           <p className="t-body mt-[var(--s2)] max-w-3xl text-[color:var(--bone-300)]">
             Seeded coaching material for planning and review. Open a
-            drill to read all of it; promoting it from there adopts that exact version into this gym&apos;s
+            drill for its short card, and press Full details and review to read all of it. Promoting it from there adopts that exact version into this gym&apos;s
             operational drills below, where assignments point. Once promoted, athletes in this gym can read
             it in Learn. Promoting does not assign the drill to any athlete.
           </p>

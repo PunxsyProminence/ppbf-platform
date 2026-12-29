@@ -163,16 +163,23 @@ export default function DrillDetail(props: DrillDetailProps) {
   );
 }
 
-const isReadiness = (rule: DrillStopRuleView) => rule.kind === 'warmup_decay';
+/** The gym's rules for this drill and the re-warm line every drill shares. A drill's own rules stay on its card. */
+const gymRules = (view: DrillDetailView) => ({
+  everyDrill: view.stopRules.filter((rule) => rule.origin === 'universal' && !rule.sharedReadiness),
+  readiness: view.stopRules.filter((rule) => rule.sharedReadiness),
+});
+const hasGymSafety = (view: DrillDetailView) => {
+  const { everyDrill, readiness } = gymRules(view);
+  return view.stopRules.length === 0 || everyDrill.length > 0 || readiness.length > 0;
+};
 
 /** The gym's rules for this drill, and what to do before contact: once, above the card, never folded. */
 function GymSafety({ view, boxRef }: { view: DrillDetailView; boxRef: RefObject<HTMLElement | null> }) {
-  const everyDrill = view.stopRules.filter((rule) => rule.origin === 'universal' && !isReadiness(rule));
-  const readiness = view.stopRules.filter(isReadiness);
-  if (view.stopRules.length > 0 && everyDrill.length === 0 && readiness.length === 0) return null;
+  if (!hasGymSafety(view)) return null;
+  const { everyDrill, readiness } = gymRules(view);
   return (
     <section ref={boxRef} id={`gym-safety-${view.id}`} aria-label={DRILL_WORDS.gymSafety} className={`mat-leather--raised scroll-mt-[12rem] ${SECTION} rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]`}>
-      <h3 className="t-label">{DRILL_WORDS.gymSafety}</h3>
+      <p className="t-label">{DRILL_WORDS.gymSafety}</p>
       {view.stopRules.length === 0 && <p className={BODY}>{DRILL_WORDS.noStopRules}</p>}
       {everyDrill.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={everyDrill} />}
       {readiness.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} />}
@@ -186,15 +193,15 @@ function draftLine(view: DrillDetailView): string | null {
   if (!drafts) return null;
   const states = [...Object.values(drafts.fields), ...Object.values(drafts.scaleLevels)];
   if (drafts.labelled === true && states.includes(true)) return DRILL_WORDS.draft;
-  if (view.scaleLevels.some((level) => level.authoringState && level.authoringState !== 'authored')) return DRILL_WORDS.levelsDraft;
-  return drafts.labelled !== true || states.includes(null) ? `(${DRAFT_NOT_CHECKED})` : null;
+  if (drafts.labelled !== true || states.includes(null)) return `(${DRAFT_NOT_CHECKED})`;
+  return view.scaleLevels.some((level) => level.authoringState && level.authoringState !== 'authored') ? DRILL_WORDS.levelsDraft : null;
 }
 
 /** Enough to run the drill, in the order a coach needs it; the rest one fold down. */
 function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: DrillDetailProps & { toggle: ReactNode }) {
   const headingId = `drill-detail-${view.id}`;
   const lines = (text: string) => listItemsOrNotWritten(stripGroundingClaimTags(text));
-  const ownStops = view.stopRules.filter((rule) => rule.origin === 'drill' && !isReadiness(rule));
+  const ownStops = view.stopRules.filter((rule) => rule.origin === 'drill' && !rule.sharedReadiness);
   const { setup, equipment } = setupAndEquipment(view.setup, view.equipment, view.id, view.coach?.lineageId);
   const steps = executionSteps(view.execution);
   const openLevel = view.scaleLevels.some((level) => level.level === chosenScale) ? chosenScale : null;
@@ -203,7 +210,7 @@ function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: Dri
   return (
     <article aria-labelledby={headingId} className="mat-leather--raised space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
       <header className="space-y-[var(--s2)]">
-        <h2 id={headingId} tabIndex={-1} aria-describedby={`gym-safety-${view.id}`} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
+        <h2 id={headingId} tabIndex={-1} aria-describedby={hasGymSafety(view) ? `gym-safety-${view.id}` : undefined} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
         <p className="flex flex-wrap gap-[var(--s2)]">
           <span className="plaque"><span className={KIOSK_TEXT}>{humanizeContactLevel(view.contactLevel)}</span></span>
           {view.coach && <span className="plaque"><span className={KIOSK_TEXT}>{view.coach.difficulty}</span></span>}

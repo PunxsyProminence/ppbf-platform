@@ -196,7 +196,7 @@ function ClosedSafety({ closed, gymRulesApply, audience }: { closed: ClosedState
 }
 
 function ruleViews(texts: readonly string[], origin: DrillStopRuleView['origin']): DrillStopRuleView[] {
-  return texts.map((text, index) => ({ ordinal: index + 1, text, origin, kind: '' }));
+  return texts.map((text, index) => ({ ordinal: index + 1, text, origin, kind: '', sharedReadiness: false }));
 }
 
 /** The gym's rules and the re-warm line, once, above every card (Overwatch Q1; no step numbers beside them). */

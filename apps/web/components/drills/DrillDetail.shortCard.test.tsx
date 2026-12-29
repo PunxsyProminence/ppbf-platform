@@ -68,6 +68,13 @@ describe.each([['coach', coach], ['athlete', athlete]] as const)('the short card
     expect(within(card()).getByText('Light technical contact').closest('details')).toBeNull();
   });
 
+  test("keeps a readiness rule written for this drill alone on the card, not in the gym's box", () => {
+    const only = 'Stop the set when the work stops sharpening position.';
+    render(<DrillDetail view={view({ stop_rules: [{ ordinal: 1, condition_text: only, rule_kind: 'warmup_decay', scope: 'drill_specific', origin: 'drill' }] })} audience={audience} />);
+    expect(within(card()).getByText(only).closest('details')).toBeNull();
+    expect(box()).not.toContainElement(screen.getByText(only));
+  });
+
   test('says a required coach authorization, unfolded, and says nothing when none is required', () => {
     const { unmount } = render(<DrillDetail view={view({ requires_coach_authorization: true })} audience={audience} />);
     expect(screen.getByText(/^Coach authorization required\./).closest('details')).toBeNull();
