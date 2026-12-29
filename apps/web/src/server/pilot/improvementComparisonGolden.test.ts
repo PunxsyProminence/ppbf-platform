@@ -394,6 +394,35 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null, bandOrder: ['0|0|0', '0|1|0'], episodeBands: { w1: '0|1|0', w3: '0|0|0' } },
   },
   {
+    id: 'bands-in-order-of-level', why: 'A at a starting level of 4.2 first, then B at 2.4, then C over longer days: listed by sessions, then days, then starting level',
+    episodes: episodes([{ option: A, before: [4, 4, 4, 4, 5], after: [5, 5, 5, 5, 5] }, { option: B, ...STRONG }, { option: C, ...STRONG, sessions: 2, days: 9 }]),
+    standings: allClear(KA, KB, KC), values: { ...VALUES, bandEdges: { ...VALUES.bandEdges, days: [5], startingLevel: [3.5] } }, arms: ARMS,
+    want: { named: null, abstain: 'DIFFERENT_CONDITIONS', bandOrder: ['0|0|0', '0|0|1', '0|1|0'] },
+  },
+  {
+    id: 'bands-ordered-as-numbers', why: 'ten sessions edges: band 2 is listed before band 10, as numbers, not as text',
+    episodes: episodes([{ option: B, ...STRONG, sessions: 12 }, { option: A, ...STRONG }]),
+    standings: allClear(KA, KB), values: twoBands([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), arms: ARMS,
+    want: { named: null, abstain: 'DIFFERENT_CONDITIONS', bandOrder: ['2|0|0', '10|0|0'] },
+  },
+  {
+    id: 'versions-are-options', why: 'two versions of one drill are two options (4.1: kind, lineage, version and demand level)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: { ...A, version: 2 }, ...FLAT }]),
+    standings: allClear(KA, optionKey({ ...A, version: 2 })), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, comparedWith: [optionKey({ ...A, version: 2 })] },
+  },
+  {
+    id: 'levels-are-options', why: 'one drill at two demand levels is two options (section 5, step 1 offers the next demand level as its own)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: { ...A, demandLevel: 'B' }, ...FLAT }]),
+    standings: allClear(KA, optionKey({ ...A, demandLevel: 'B' })), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, comparedWith: [optionKey({ ...A, demandLevel: 'B' })] },
+  },
+  {
+    id: 'unreadable-in-order', why: 'B\'s episode first, then A\'s, neither with a standing: the options that cannot be read are listed sorted',
+    episodes: episodes([{ option: B, ...FLAT }, { option: A, ...STRONG }]), standings: {}, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KA, KB] },
+  },
+  {
     id: 'confirm-in-order', why: 'C to confirm in the short band and B in the long one: the list to confirm is sorted by option',
     episodes: episodes([
       { option: A, ...STRONG }, { option: C, ...FLAT },
@@ -423,6 +452,18 @@ const CASES: GoldenCase[] = [
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: W, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB, KW),
     values: twoBands([5]), arms: ARMS,
     want: { named: KA, abstain: null, bandOrder: ['0|0|0'] },
+  },
+  {
+    id: 'spread-includes-unreadable-other-kind', why: 'a workout with no standing is never compared, but its scatter is in the spread: 1.8, so A does not clear B',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: W, before: [1, 5, 1, 5, 1], after: [5, 1, 5, 1, 5] }]),
+    standings: allClear(KA, KB), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', unreadable: [] },
+  },
+  {
+    id: 'wider-pools-unreadable-other-kind', why: 'a workout with no standing, tried twice (2.6 and 0): its scatter, 3.38 on one degree, is the wider range for A and B, so A does not clear B',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: W, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5] }, { option: W, ...FLAT }]),
+    standings: allClear(KA, KB), values: VALUES, arms: { ...ARMS, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', unreadable: [] },
   },
   {
     id: 'spread-includes-left-out', why: 'C is past a limit, but its scatter is in the spread (4.3, "all the athlete\'s usable episodes"): spread 1.8, so A does not clear B',

@@ -317,7 +317,7 @@ export function compareOptions(
   const betweenChange = pooled([...groups.values()].map((g) => g.map((r) => r.episode.change)));
   const betweenPerSession = pooled([...groups.values()].map((g) => g.map((r) => r.perSession)));
 
-  /** The estimate of an average under the range arm: the reading-error figure, or the between-episode one if larger. */
+  /** The estimate of an average under the range arm: the reading-error figure, or the between-episode one if larger or tied. */
   const estimate = (value: number, readingTerm: number, between: { variance: number; df: number } | null, m: number): Estimate | null => {
     if (spread === null) return null;
     const simple = { value, variance: spread.variance * values.allowance * PHASE_TERM * readingTerm, df: spread.df };

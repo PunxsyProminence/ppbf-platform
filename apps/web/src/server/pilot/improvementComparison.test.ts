@@ -240,6 +240,7 @@ describe('the wider range', () => {
     expect([at(3).named, at(3).abstain, option0(at(3), KA).order]).toEqual([null, 'NO_CLEAR_DIFFERENCE', { value: expect.closeTo(1, 12), variance: expect.closeTo(0.18, 12), df: 2 }]);
     expect(option0(at(3.6 / (1 + 1e-9)), KA).order!.df).toBe(2);
     expect(option0(at(3.6 * (1 + 1e-9)), KA).order).toEqual({ value: expect.closeTo(1, 12), variance: expect.closeTo(0.18 * (1 + 1e-9), 12), df: 32 });
+    expect(option0(at(3.6 * (1 + 1e-11)), KA).order!.df).toBe(32);
   });
 
   it('keeps the simple figure when the scatter is the smaller', () => {
