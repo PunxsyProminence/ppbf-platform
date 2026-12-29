@@ -1445,7 +1445,7 @@ export default function CoachVideoAnalysisPage() {
           ) : null}
         </section>
 
-        <div className={rebuilt ? s.tagged : undefined}><TaggedClipsList athletes={athletes} refreshKey={clipTagsVersion} /></div>
+        <TaggedClipsList athletes={athletes} refreshKey={clipTagsVersion} />
 
         {/* How often this gym's coaches have accepted what the model proposed.
             Sits ABOVE the queue on purpose: a coach about to spend twenty

@@ -511,7 +511,8 @@ function NoticesAuthoringPage() {
               under it, and "everything" is the one claim these rows cannot
               support. */}
           <h2 {...title}>Recently Posted</h2>
-          {items.length === 0 && !loadError ? (
+          {items.length === 0 && !loadError && !listRead ? <p {...hang('t-body', s.scrap, true)}>Reading notices...</p> : null}
+          {items.length === 0 && !loadError && listRead ? (
             /* The room's own named empty state, with the invite the DNA names
                beside it. .pap on the panel so .empty takes its paper inks --
                the bone rungs it pins are authored against leather. The invite

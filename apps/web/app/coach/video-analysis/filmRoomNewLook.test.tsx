@@ -194,5 +194,5 @@ it('draws nothing over a picture, and keeps the keyboard clear of the app\'s bar
   expect([...sheet.matchAll(/z-index: ([-\d]+)/g)].map(([, one]) => one)).toEqual(['-1']);
   expect(sheet).toMatch(/\n\.blank \{ display: none; \}/);
   // Measured: the app's bar is up to 210px deep for a coach.
-  expect(sheet.match(/scroll-margin[^;}]*/g)).toEqual(['scroll-margin-block: 230px 130px']);
+  expect(sheet.match(/scroll-margin[^;}]*/g)).toEqual(['scroll-margin-block: min(230px, 60vh) min(130px, 20vh)']);
 });

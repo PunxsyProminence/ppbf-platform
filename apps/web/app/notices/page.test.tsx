@@ -365,6 +365,12 @@ test('states no canvas ink in any class it writes', () => {
     .filter((value) => CANVAS_INK.some((token) => value.includes(token)));
 
   expect(offenders).toEqual([]);
+
+  // Most classes are now handed to hang() and cell() as plain strings, which that scan does not see: so the
+  // whole page is read as well, without its comments.
+  const markup = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  expect(markup).toContain('hang(');
+  expect(CANVAS_INK.filter((token) => markup.includes(token))).toEqual([]);
 });
 
 // How the page is drawn on a device that keeps the old look. The cork board is noticesNewLook.test.tsx.

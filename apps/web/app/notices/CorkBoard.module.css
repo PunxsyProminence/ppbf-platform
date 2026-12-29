@@ -5,7 +5,7 @@
    no logo. Buttons, fields, tags and notices are the house look's. */
 
 .room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 62px; max-width: 1480px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
-.room :is(a, button, input, select, textarea) { scroll-margin-block: 280px 90px; }
+.room :is(a, button, input, select, textarea) { scroll-margin-block: min(280px, 60vh) min(90px, 20vh); }
 .says, .sheet { overflow-wrap: anywhere; }
 
 @media screen {
@@ -90,6 +90,7 @@
 
   .doors { display: flex; flex-wrap: wrap; gap: 16px; }
 
+  @media (max-width: 767px) { .write::after { inset: auto -10px -26px; } }
   @media (max-width: 620px) {
     .room { gap: 54px; }
     .board { margin-inline: -4px; padding: 50px 14px 28px; border-width: 11px; }

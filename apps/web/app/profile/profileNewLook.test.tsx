@@ -103,3 +103,12 @@ it('keeps the alert switch above "Your sign-in", at the gym-floor tap height', a
   const sheet = readFileSync(join(__dirname, '../../components/ProfileLocker.module.css'), 'utf8');
   expect(Number(sheet.match(/\.pick \{[^}]*min-height: (\d+)px/)?.[1])).toBeGreaterThanOrEqual(55);
 });
+
+it('draws Retry as a button: the house sheet only draws the buttons that are one of a pair', async () => {
+  const box = await open('new', { alerts: 'fails' });
+  const retries = [...box.querySelectorAll('button')].filter((one) => one.textContent === 'Retry');
+  expect(retries.length).toBeGreaterThan(0);
+  expect(retries.every((one) => !one.hasAttribute('aria-pressed') && !one.classList.contains('btn'))).toBe(true);
+  const sheet = readFileSync(join(__dirname, '../../components/ProfileLocker.module.css'), 'utf8');
+  expect(sheet).toMatch(/\.pick\.pick:not\(\[aria-pressed\]\) \{ border: 3px solid [^}]*background: /);
+});

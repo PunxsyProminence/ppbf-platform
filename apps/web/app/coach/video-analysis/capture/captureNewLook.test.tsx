@@ -129,5 +129,5 @@ it('draws nothing over the picture', () => {
   // The lamp stands on the camera's top plate, clear of everything in it.
   expect(sheet).toMatch(/\.camera::before \{ content: ''; position: absolute; top: -17px; left: 34px; width: 34px; height: 15px;/);
   expect(sheet).not.toMatch(/z-index|\bvideo\b/);
-  expect(sheet.match(/scroll-margin[^;}]*/g)).toEqual(['scroll-margin-block: 230px 130px']);
+  expect(sheet.match(/scroll-margin[^;}]*/g)).toEqual(['scroll-margin-block: min(230px, 60vh) min(130px, 20vh)']);
 });

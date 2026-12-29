@@ -12,7 +12,7 @@ import { LOOK_KEY } from '@/components/look/looks';
 
 import AttendanceDashboardPage from './page';
 
-jest.mock('@/components/RoleSessionGate', () => ({ __esModule: true, default: ({ children }: { children: ReactNode }) => children }));
+jest.mock('@/components/RoleSessionGate', () => ({ __esModule: true, default: ({ children, allowedRoles }: { children: ReactNode; allowedRoles: string[] }) => <div data-gate={allowedRoles.join()}>{children}</div> }));
 
 const LONG = 'Wilhelmina Josephine Featherstonehaugh-Nakamura-Vanderwoude';
 const athlete = (athlete_id: string, full_name: string, present_count: number, excused_count: number, attendance_rate: number | null) => ({
@@ -113,4 +113,9 @@ it('never puts a figure on a counter for a list that was not read', async () => 
     expect([...box.querySelectorAll('.wheels')].map((one) => one.textContent)).toEqual(['—', '—', '—']);
     expect(within(box).queryByRole('table')).toBeNull();
   }
+});
+
+it.each(['old', 'new'] as const)('stands behind the same door in the %s look', async (look) => {
+  const box = await open(look, {});
+  expect([...box.querySelectorAll('[data-gate]')].map((one) => one.getAttribute('data-gate'))).toEqual(['admin,coach']);
 });

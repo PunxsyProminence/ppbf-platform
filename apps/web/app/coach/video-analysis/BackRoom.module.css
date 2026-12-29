@@ -13,7 +13,7 @@
 .room :is(.ticket, .slip, .clipboard, .card, .spike) > * + * { margin-top: 14px; }
 .room.room.room .name { font: 400 25px/1.15 var(--head, Impact, sans-serif); }
 /* The app's bar is up to 210px deep for a coach, and a phone has one at its foot: what is focused stops clear of both. */
-.room :is(a, button, h2, input, select, textarea, [data-row-key]) { scroll-margin-block: 230px 130px; }
+.room :is(a, button, h2, input, select, textarea, [data-row-key]) { scroll-margin-block: min(230px, 60vh) min(130px, 20vh); }
 
 /* ---------------------------------------------------------- the projector */
 .top { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }

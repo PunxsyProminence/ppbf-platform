@@ -7,7 +7,7 @@
 .room > header > p { max-width: 860px; margin: 12px 0 0; font-size: 18px; line-height: 1.45; }
 .ways { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 18px; }
 .floor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 34px; align-items: start; }
-.room :is(a, button, input, select, textarea, h2, h3) { scroll-margin-block: 290px 100px; }
+.room :is(a, button, input, select, textarea, h2, h3) { scroll-margin-block: min(290px, 60vh) min(100px, 20vh); }
 
 /* --------------------------------------------- how many stand where */
 .tally { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }

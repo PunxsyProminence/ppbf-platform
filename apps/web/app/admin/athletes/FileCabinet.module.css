@@ -43,7 +43,8 @@
 .gone:nth-child(n) { --card: #bdb6a2; }
 .out:nth-child(n) { --card: #fff3cf; }
 .out > .front > .tab { box-shadow: inset 0 8px 0 #a3211a; padding-top: 15px; }
-.folder.folder button { scroll-margin-block: calc(var(--bar) + 76px) 96px; }
+.find input, .top a { scroll-margin-block: min(calc(var(--bar) + 24px), 60vh) min(96px, 20vh); }
+.folder.folder button { scroll-margin-block: min(calc(var(--bar) + 76px), 60vh) min(96px, 20vh); }
 
 /* Words that stand where the folders would. */
 .note { padding: 16px 18px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 5px 8px rgb(0 0 0 / .5); font-size: 18px; line-height: 1.45; text-shadow: none; }
@@ -55,9 +56,13 @@
    read beside every press; it is the name already on the record, so it is not said a second time to a screen reader. */
 .file { --stock: url('/look/white.webp'); --stock-color: #f3eee0; --paper-soft: #3b3126; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; padding: 0 18px 30px; background: linear-gradient(transparent 26px, #b99a5c 26px); }
 .file::before { content: attr(data-name); content: attr(data-name) / ''; position: sticky; z-index: 5; top: var(--bar); justify-self: start; max-width: 100%; margin: 0 0 -8px -18px; padding: 15px 30px 8px 20px; border-radius: 0 16px 0 0; background: #fff3cf url('/look/manila.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: inset 0 8px 0 #a3211a, 0 5px 8px rgb(0 0 0 / .45); color: #17120e; font: 400 26px/1.15 var(--head, Impact, sans-serif); letter-spacing: .01em; overflow-wrap: anywhere; text-shadow: none; }
-.file :is(a, button, input, select, textarea, [tabindex]) { scroll-margin-block: calc(var(--bar) + 130px) 96px; }
+.file :is(a, button, input, select, textarea, [tabindex]) { scroll-margin-block: min(calc(var(--bar) + 130px), 60vh) min(96px, 20vh); }
+/* A long name keeps to one line of the tab on a phone (it is written out on the record itself), and in a short window
+   the tab scrolls away with its papers: either way it stands over no box somebody is typing in. */
+@media (max-width: 767px) { .file::before { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } }
+@media (max-height: 560px) { .file::before { position: relative; top: 0; } }
 .room.room :is(.file, .tracks) :is(p, label) { font-size: 17px; line-height: 1.45; }
-.tracks :is(button, select) { scroll-margin-block: calc(var(--bar) + 24px) 96px; }
+.tracks :is(button, select) { scroll-margin-block: min(calc(var(--bar) + 24px), 60vh) min(96px, 20vh); }
 
 @media (min-width: 1000px) {
   .room { grid-template-columns: minmax(360px, 5fr) minmax(0, 8fr); }

@@ -5,6 +5,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
+import AboveTheBars from '@/components/AboveTheBars';
 import BackHome from '@/components/BackHome';
 
 interface PendingPublication {
@@ -752,6 +753,7 @@ export default function VideoCompliancePage() {
               rivet per screen at most", and a riveted card is Front Office DNA,
               not this room's. */}
           {reasonFor ? (
+            <AboveTheBars>
             <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
               <div
                 ref={reasonDialogRef}
@@ -816,6 +818,7 @@ export default function VideoCompliancePage() {
                 </div>
               </div>
             </div>
+            </AboveTheBars>
           ) : null}
 
           <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">

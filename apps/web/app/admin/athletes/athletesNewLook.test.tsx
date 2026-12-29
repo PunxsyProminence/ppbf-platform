@@ -13,7 +13,7 @@ import { type PilotSessionState, usePilotSession } from '@/components/usePilotSe
 
 import AthleteRecordsPage from './page';
 
-jest.mock('@/components/RoleSessionGate', () => ({ __esModule: true, default: ({ children }: { children: ReactNode }) => children }));
+jest.mock('@/components/RoleSessionGate', () => ({ __esModule: true, default: ({ children, allowedRoles }: { children: ReactNode; allowedRoles: string[] }) => <div data-gate={allowedRoles.join()}>{children}</div> }));
 jest.mock('@/components/usePilotSession', () => ({ ...jest.requireActual('@/components/usePilotSession'), usePilotSession: jest.fn() }));
 
 const LONG = 'Wilhelmina Josephine Featherstonehaugh-Nakamura-Vanderwoude';
@@ -199,4 +199,9 @@ describe('whose record it is', () => {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
+});
+
+it.each(['old', 'new'] as const)('stands behind the same door in the %s look', async (look) => {
+  const box = await open(look, {});
+  expect([...box.querySelectorAll('[data-gate]')].map((one) => one.getAttribute('data-gate'))).toEqual(['admin,platform_owner']);
 });

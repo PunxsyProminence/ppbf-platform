@@ -701,6 +701,7 @@ describe('closing an escalation that fails or whose reply is lost (ADMINRECS-1, 
     await pressResolve();
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Resolving…' })).toBeTruthy());
+    expect(dialog.closest('.room')).toBeNull();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));

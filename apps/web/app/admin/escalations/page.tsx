@@ -17,6 +17,7 @@ import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
 // sync with the real one.
 import type { SafetyEscalationSourceType } from '@/src/server/pilot/escalationLadder';
 import { PAIN_ESCALATION_LABEL, isPainReportEscalation } from '@/src/shared/painScoreLabel';
+import AboveTheBars from '@/components/AboveTheBars';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
 import Link from 'next/link';
@@ -806,6 +807,7 @@ export default function EscalationsPage() {
               room's. Cabinetry, a green-shaded reading light, kiosk-sized
               field and buttons instead. */}
           {resolving ? (
+            <AboveTheBars>
             <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
               <div
                 ref={resolveDialogRef}
@@ -870,6 +872,7 @@ export default function EscalationsPage() {
                 </div>
               </div>
             </div>
+            </AboveTheBars>
           ) : null}
 
           <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">

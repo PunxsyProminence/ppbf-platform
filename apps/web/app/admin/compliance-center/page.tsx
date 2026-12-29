@@ -7,6 +7,7 @@ import ShadowDataDeletionQueue from '@/components/ShadowDataDeletionQueue';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymStamp } from '@/src/lib/gymTime';
 import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
+import AboveTheBars from '@/components/AboveTheBars';
 import BackHome from '@/components/BackHome';
 
 interface ComplianceViolation {
@@ -855,6 +856,7 @@ export default function AdminComplianceCenterPage() {
             room's own cabinetry carries it instead, and the dialog now matches
             the closing dialog below it rather than out-dressing it. */}
         {selectedViolation && (
+          <AboveTheBars>
           <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
             <div
               ref={escalateModalRef}
@@ -913,11 +915,13 @@ export default function AdminComplianceCenterPage() {
               </div>
             </div>
           </div>
+          </AboveTheBars>
         )}
 
         {/* Resolving or dismissing a violation on a child's record: the durable
             reason, collected in the room instead of in browser chrome. */}
         {closing ? (
+          <AboveTheBars>
           <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
             <div
               ref={closeDialogRef}
@@ -986,6 +990,7 @@ export default function AdminComplianceCenterPage() {
               </div>
             </div>
           </div>
+          </AboveTheBars>
         ) : null}
 
         <div className="flex flex-wrap gap-[var(--s4)]">
