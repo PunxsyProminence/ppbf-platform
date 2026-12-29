@@ -1,0 +1,139 @@
+/* THE LOCKERS: a stall in the changing room, over a long wooden bench. The stall is lined with the finish the athlete
+   picked; what they earned hangs from steel pipes across it, under a painted board for each kind. What is out hangs
+   there on its tag, and what is in the bag hangs there in a canvas kit bag with its string pulled: the words for both
+   stay on it. Their kit is on the bench underneath: an athlete's gloves, a coach's mitt and bottle, a family's clean
+   towels. The four finishes are given the same care and the same size, because none of them is better than another.
+   Drawn here and in ./kit-bench; no photograph, no logo. Buttons, fields and lettering are the house look's. */
+
+.page { max-width: 1400px; margin: 0 auto; }
+.page :is(a, button, input, select, [tabindex]) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+/* What was saved is held at the foot of the athlete's screen, so there a box stops clear of that too. */
+.athlete :is(a, button, input, select, [tabindex]) { scroll-margin-block: min(280px, 50vh) min(250px, 36vh); }
+
+/* The linings. */
+.plank { --lining: linear-gradient(90deg, #1a0d05 0 3px, rgb(255 214 160 / .3) 3px 5px, transparent 5px calc(100% - 4px), rgb(0 0 0 / .4) calc(100% - 4px)) 0 0 / 112px 100%, repeating-linear-gradient(91deg, transparent 0 9px, rgb(40 20 8 / .22) 9px 10px, transparent 10px 23px, rgb(40 20 8 / .3) 23px 25px, transparent 25px 37px), repeating-linear-gradient(89.4deg, rgb(255 210 150 / .07) 0 5px, transparent 5px 17px), linear-gradient(90deg, rgb(20 10 4 / .24) 25%, transparent 25% 50%, rgb(255 200 140 / .08) 50% 75%, rgb(20 10 4 / .12) 75%) 0 0 / 448px 100%, #6b4426; }
+.canvas { --lining: linear-gradient(90deg, transparent calc(50% - 7px), rgb(40 28 12 / .55) calc(50% - 7px) calc(50% - 5px), transparent calc(50% - 5px) calc(50% + 5px), rgb(40 28 12 / .55) calc(50% + 5px) calc(50% + 7px), transparent calc(50% + 7px)) 0 0 / 280px 100%, repeating-linear-gradient(0deg, rgb(255 246 216 / .1) 0 2px, transparent 2px 5px), repeating-linear-gradient(90deg, rgb(30 20 8 / .16) 0 2px, transparent 2px 5px), radial-gradient(ellipse at 30% 20%, rgb(255 240 200 / .2), transparent 60%), #8f8159; }
+.hide { --lining: linear-gradient(90deg, #150a05 0 3px, transparent 3px 12px, rgb(226 190 130 / .5) 12px 14px, transparent 14px calc(100% - 11px), rgb(226 190 130 / .5) calc(100% - 11px) calc(100% - 9px), transparent calc(100% - 9px)) 0 0 / 280px 100%, radial-gradient(circle at 24% 30%, rgb(255 190 130 / .2) 0 6%, transparent 28%), radial-gradient(circle at 76% 66%, rgb(255 190 130 / .16) 0 8%, transparent 32%), radial-gradient(rgb(0 0 0 / .3) 22%, transparent 26%) 0 0 / 7px 8px, radial-gradient(rgb(255 210 160 / .1) 20%, transparent 26%) 3px 4px / 9px 7px, #5f311c; }
+.brass { --lining: linear-gradient(90deg, #2c1d08 0 3px, transparent 3px) 0 0 / 280px 100%, radial-gradient(circle at 16px 16px, #f1d99b 0 2px, #3a270b 4px 6px, transparent 7px) 0 0 / 280px 96px, linear-gradient(100deg, rgb(255 236 180 / .28), transparent 22% 60%, rgb(40 24 4 / .3) 84%, transparent), repeating-linear-gradient(0deg, rgb(255 240 190 / .09) 0 1px, transparent 1px 3px), #8a6a30; }
+
+@media screen {
+  .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; padding-bottom: 20px; }
+  .top > p, .pick > p { font-size: 20px; }
+  .top > .about { max-width: 62ch; margin-top: 12px; font-size: 20px; line-height: 1.45; }
+  .back { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+
+  /* Whose stall it is: a strip off the trainer's roll, stuck over it and written on. */
+  .tape { --head: var(--marker); position: relative; isolation: isolate; justify-self: start; max-width: 100%; margin: 0 0 14px; padding: 12px 40px 13px 30px; font-size: 38px; -webkit-text-stroke: .9px currentColor; overflow-wrap: anywhere; rotate: -.6deg; }
+  .tape::before { content: ''; position: absolute; inset: 0; z-index: -1; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
+  .place { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .lines { display: grid; justify-items: start; }
+  .slip.slip { justify-self: start; max-width: 62ch; margin: 0; padding: 14px 22px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .55); font-size: 20px; line-height: 1.42; }
+  .failed.failed { padding: 14px 20px; border-left: 14px solid #6b2a04; background: #ffe2bf; font-size: 20px; font-weight: 700; line-height: 1.42; }
+  .again { justify-self: start; margin-top: 18px; }
+
+  /* The picker, a sheet tacked up beside the stalls. */
+  .pick.pick { position: relative; justify-self: start; width: min(100%, 720px); padding: 30px 26px 26px; background: #dec48e url('/look/manila.webp') 0 0 / 512px; border: 0; box-shadow: 0 10px 16px rgb(0 0 0 / .55); }
+  .pick::before { content: ''; position: absolute; top: 9px; left: calc(50% - 8px); width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #fff 0 1px, #b9b4a6 4px, #55503f 8px); box-shadow: 1px 3px 3px rgb(0 0 0 / .5); }
+  .who { margin-top: 4px; }
+  .none { font-size: 20px; }
+  .who > select { font-size: 21px; }
+
+  /* The stall: two posts and a top, standing on the floor, with the lining on the back. */
+  .stall { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 34px; min-width: 0; margin: 16px 14px 0; padding: 40px 30px 276px; border-inline: 20px solid; border-color: #5b3820 #3c2312; background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 5% 95%, rgb(0 0 0 / .5)), linear-gradient(rgb(0 0 0 / .55), transparent 90px), linear-gradient(transparent calc(100% - 106px), #0d0805 calc(100% - 106px)), var(--lining); box-shadow: 0 0 0 3px #1d1008, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .stall > * { grid-column: 1 / -1; min-width: 0; }
+  .stall::before { content: ''; position: absolute; inset: -20px -32px auto; height: 26px; border: 3px solid #1d1008; background: linear-gradient(#a8754a, #7d5230 30%, #4a2c17); box-shadow: 0 10px 12px rgb(0 0 0 / .55); }
+  /* The bench, and the kit that is on it. */
+  .stall::after, .page:not(:has(.stall))::after { content: ''; display: block; height: 236px; background: var(--kit) right 26px top / auto 140px no-repeat, linear-gradient(#c08a55, #8d5c35 10px 30px, #3a2211 31px 33px, #7a4d2b 34px, #57341b 44px, #1d1008 45px) 0 131px / 100% 46px no-repeat, linear-gradient(90deg, #0c0a08, #4a4640 40%, #14110e) 7% 100% / 22px 60px no-repeat, linear-gradient(90deg, #0c0a08, #4a4640 40%, #14110e) 93% 100% / 22px 60px no-repeat; filter: drop-shadow(0 9px 8px rgb(0 0 0 / .5)); pointer-events: none; }
+  .stall::after { position: absolute; inset: auto -40px 0; }
+  .athlete { --kit: url('./kit-bench/kit-athlete.svg'); }
+  .coach { --kit: url('./kit-bench/kit-coach.svg'); }
+  .family { --kit: url('./kit-bench/kit-family.svg'); }
+
+  /* The card tacked to the back: the finish, the goal, and the athlete's own pickers. */
+  .card.card { justify-self: start; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; width: min(100%, 560px); padding: 26px 24px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .24), 0 12px 16px rgb(0 0 0 / .6); font-size: 20px; line-height: 1.42; overflow-wrap: anywhere; }
+  .card:has(.finishes) { width: 100%; }
+  .cardName.cardName { padding-bottom: 8px; border-bottom: 5px solid #17100b; font-size: 32px; line-height: 1.1; }
+  .finish { font-size: 21px; font-weight: 700; }
+  .pinned.pinned { justify-self: start; margin-inline: -10px; padding: 14px 36px 15px 32px; background: url('/look/tape.webp') center / 100% 100% no-repeat; font: 700 30px/1.12 var(--marker); rotate: -.7deg; }
+  .small.small { display: block; margin-bottom: 12px; padding: 0; font: 800 22px/1.2 var(--font-body); }
+  .finishes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .finishes > :is(legend, p) { grid-column: 1 / -1; }
+  @media (min-width: 1000px) {
+    .card:has(.finishes) { grid-template: repeat(3, auto) 1fr / minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .9fr); column-gap: 34px; }
+    .card > .finishes { grid-area: 1 / 2 / -1 / 3; align-content: start; }
+    .card > .finishes ~ * { grid-area: 1 / 3 / -1 / 4; }
+  }
+  /* A cut of each lining, with its name on the strip under it. */
+  .swatch { display: flex; align-items: center; gap: 10px; min-height: 124px; padding: 72px 10px 4px; border: 3px solid #17100b; background: linear-gradient(transparent 68px, #17100b 68px 71px, #fffaec 71px), var(--lining); box-shadow: 0 5px 8px rgb(0 0 0 / .4); font-size: 21px; font-weight: 700; cursor: pointer; }
+  .swatch:has(input:checked) { box-shadow: 0 0 0 5px #a3211a, 0 7px 10px rgb(0 0 0 / .5); }
+  .swatch:hover { filter: brightness(1.07); }
+  .dot { width: 28px; height: 28px; flex: none; margin: 0; }
+  .pin.pin { width: 100%; min-width: 0; min-height: 56px; font-size: 20px; }
+
+  /* A painted board for each kind of thing ... */
+  /* (a kind with one thing in it shares its row with the next) */
+  @media (min-width: 1000px) { .stall > .rail:not(:has(.thing + .thing)) { grid-column: auto; } }
+  .board { --ink: #fff4d9; position: relative; isolation: isolate; padding: 10px 42px 11px; font-size: 28px; }
+  .board::before { content: ''; position: absolute; inset: 0; z-index: -1; border: 3px solid #0c1718; background: radial-gradient(circle at 18px 50%, #d9d6cc 0 3px, #0c0704 4px 6px, transparent 7px), radial-gradient(circle at calc(100% - 18px) 50%, #d9d6cc 0 3px, #0c0704 4px 6px, transparent 7px), linear-gradient(rgb(255 246 216 / .18), transparent 5px), #24464a; box-shadow: 0 6px 9px rgb(0 0 0 / .55); }
+  /* ... over a pipe that runs the whole way across, in every row. */
+  .pegs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 64px 24px; align-items: start; margin: 0 -10px; padding: 66px 10px 10px; list-style: none; overflow-x: clip; }
+  .thing { position: relative; min-width: 0; font-size: 21px; font-weight: 700; line-height: 1.34; color: #17120e; overflow-wrap: anywhere; }
+  .thing::before { content: ''; position: absolute; top: -44px; left: -40px; width: 4000px; height: 13px; background: linear-gradient(#e8ecea, #98a3a1 26%, #4c5757 72%, #1a2222); box-shadow: 0 8px 8px rgb(0 0 0 / .5); }
+  .thing::after { content: ''; position: absolute; top: -52px; left: calc(50% - 16px); width: 32px; height: 72px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 72' fill='none' stroke-linecap='round'%3E%3Cpath stroke='%23111' stroke-width='8' d='M4 22C2 6 27 3 27 18 27 30 16 32 16 44c0 6 0 8 0 20'/%3E%3Cpath stroke='%23c9b277' stroke-width='4.5' d='M4 22C2 6 27 3 27 18 27 30 16 32 16 44c0 6 0 8 0 20'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+  .out, .older { padding: 42px 22px 20px; background: radial-gradient(circle at 50% 18px, #17100b 0 5px, #8a6a34 6px 10px, transparent 11px), #f3ead0 url('/look/white.webp') 0 0 / 512px; clip-path: none; box-shadow: inset 0 0 0 2px rgb(23 16 11 / .5), inset 0 0 26px rgb(120 84 40 / .24), 0 12px 14px rgb(0 0 0 / .55); }
+  .older { background: radial-gradient(circle at 50% 18px, #17100b 0 5px, #8a6a34 6px 10px, transparent 11px), #dec48e url('/look/manila.webp') 0 0 / 512px; }
+  /* A kit bag, its neck pulled shut on the string it hangs by. */
+  .bagged { padding: 56px 24px 24px; border-radius: 12px 12px 26px 26px; background: linear-gradient(#5a100c, #5a100c) 0 42px / 100% 5px no-repeat, repeating-linear-gradient(90deg, rgb(50 34 12 / .5) 0 4px, transparent 4px 13px, rgb(255 244 210 / .3) 13px 16px, transparent 16px 22px) 0 0 / 100% 42px no-repeat, repeating-linear-gradient(0deg, rgb(255 250 230 / .14) 0 2px, transparent 2px 4px), repeating-linear-gradient(90deg, rgb(60 42 16 / .1) 0 2px, transparent 2px 4px), linear-gradient(90deg, rgb(60 42 16 / .3), transparent 12% 88%, rgb(60 42 16 / .34)), #c9b687; box-shadow: inset 0 -14px 18px rgb(60 42 16 / .24), 0 12px 14px rgb(0 0 0 / .55); }
+  .detail { display: block; margin-top: 8px; font-size: 20px; font-weight: 500; line-height: 1.4; color: #2a2117; }
+  .state { display: inline-block; margin-top: 14px; padding: 3px 12px 4px; border: 3px solid currentColor; font: 400 20px/1.2 var(--head); letter-spacing: .05em; text-transform: uppercase; color: #1c4a30; }
+  .bagged > .state { color: #4f0c08; }
+  .control { display: flex; align-items: center; gap: 14px; min-height: 56px; margin-top: 14px; padding-top: 12px; border-top: 2px dashed rgb(23 16 11 / .6); font-size: 20px; font-weight: 700; cursor: pointer; }
+  /* A switch that slides: to the right and green with a tick is out on the locker. */
+  .switch.switch { appearance: none; position: relative; flex: none; width: 66px; height: 36px; min-height: 0; margin: 0; padding: 0; border: 3px solid #17100b; border-radius: 0; background: #fffaec; cursor: pointer; }
+  .switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; background: repeating-linear-gradient(90deg, rgb(255 255 255 / .3) 0 2px, transparent 2px 6px), #4a3e30; transition: translate .14s; }
+  .switch.switch:checked { background: #1c5230; }
+  .switch:checked::before { background: repeating-linear-gradient(90deg, rgb(0 0 0 / .14) 0 2px, transparent 2px 6px), #fffaec; translate: 30px 0; }
+  .switch:checked::after { content: '✓'; content: '✓' / ''; position: absolute; top: 2px; left: 8px; color: #fffaec; font: 400 22px/26px var(--head); }
+  .rail > .slip { margin-top: 18px; }
+  .rail > :is(button, a) { margin-top: 16px; }
+
+  /* What became of the last change, held in sight at the foot of the screen. */
+  .sticky { position: sticky; bottom: 16px; z-index: 2; display: grid; justify-items: start; }
+  .saved.saved, .unsaved.unsaved { margin: 18px 0 0; padding: 12px 20px; border: 3px solid #17100b; background: #fff8e6; box-shadow: 0 8px 14px rgb(0 0 0 / .6); font-size: 20px; font-weight: 700; line-height: 1.4; }
+  .unsaved.unsaved { border-left: 14px solid #6b2a04; background: #ffe2bf; }
+
+  @media (max-width: 767px) {
+    .sticky { bottom: 84px; }
+    .page { gap: 28px; }
+    .stall { margin-inline: -2px; padding: 30px 12px 206px; border-inline-width: 9px; }
+    .stall::before { inset-inline: -15px; }
+    .stall::after, .page:not(:has(.stall))::after { height: 176px; background-size: auto 100px, 100% 36px, 14px 42px, 14px 42px; background-position: right 8px top, 0 93px, 7% 100%, 93% 100%; }
+    .stall::after { inset-inline: -14px; }
+    .tape { padding: 11px 26px 12px 20px; font-size: 32px; }
+    .card.card { padding: 22px 16px; }
+    .finishes { gap: 12px; }
+    .board { padding-inline: 32px; font-size: 25px; }
+    .pick.pick { padding-inline: 18px; }
+  }
+  /* A short window (a phone on its side, a page zoomed right in) keeps its few lines for the page. */
+  @media (max-height: 560px) {
+    .sticky { position: static; }
+    .page :is(a, button, input, select, [tabindex]) { scroll-margin-block: 24vh; }
+  }
+  @media (prefers-reduced-motion: reduce) { .switch::before { transition: none; } }
+  @media (forced-colors: active) {
+    .stall, .card.card, .thing, .swatch, .pick.pick, .slip.slip { border: 2px solid; }
+    .thing::before, .thing::after, .stall::before, .stall::after { content: none; }
+    .switch.switch { appearance: auto; }
+    .switch::before, .switch:checked::after { content: none; }
+    .swatch:has(input:checked) { border-width: 7px; }
+  }
+}
+/* On paper it is a plain list: what was earned, and what earned it. */
+@media print {
+  .page, .page :is(h1, h2, h3, p, li, span, label, legend) { background: none; color: #000; text-shadow: none; }
+  .page > * + *, .place > * + *, .stall > * + * { margin-top: 18px; }
+  .detail { display: block; }
+  .swatch, .control { display: flex; align-items: center; gap: 8px; }
+  .thing { margin-top: 10px; break-inside: avoid; }
+}

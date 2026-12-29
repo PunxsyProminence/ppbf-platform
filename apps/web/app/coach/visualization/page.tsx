@@ -9,6 +9,9 @@ import {
   VISUALIZATION_CONTENT_SOURCE,
 } from '@/src/lib/visualization/pf001Scenario';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import r from './RingCards.module.css';
 
 /**
  * VIZ-1: one coach-guided scripted shadowboxing visualization exposure.
@@ -48,6 +51,11 @@ const SCENARIO = PF001_RING_CUTTER;
 const SEGMENTS = buildGuidedSession(SCENARIO);
 
 export default function CoachVisualizationPage() {
+  // The page's own drawing in the new look: a stack of ring cards on an easel. One page, two drawings: the script, the
+  // moves and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('visualization') === 'new';
+  const hang = (old: string, card: string, paper = false) =>
+    newLook ? { className: card, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [started, setStarted] = useState(false);
   const segments = SEGMENTS;
   const [index, setIndex] = useState(0);
@@ -200,19 +208,19 @@ export default function CoachVisualizationPage() {
         className="min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]"
         data-surface="kiosk"
       >
-        <div className="mx-auto w-full max-w-3xl">
+        <div {...hang('mx-auto w-full max-w-3xl', r.room)}>
           {/* The one live region, mounted for the life of the page so a screen
               reader is listening before anything is said into it. */}
-          <p role="status" aria-live="polite" className="t-label text-[color:var(--bone-300)]">
+          <p role="status" aria-live="polite" {...hang('t-label text-[color:var(--bone-300)]', r.heard)}>
             {announcement}
           </p>
 
-          <header className="mb-[var(--s4)]">
+          <header {...hang('mb-[var(--s4)]', r.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>
               Guided Visualization
             </h1>
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', r.about)}>
               One scripted shadowboxing exposure, delivered one prompt at a time. You guide it; the
               athlete holds the opponent and the ring in their head and answers with movement.
               Nothing on this page is saved.
@@ -220,42 +228,41 @@ export default function CoachVisualizationPage() {
           </header>
 
           {!started ? (
-            <section className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]">
+            <section {...hang('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]', r.card, true)}>
               <h2
                 ref={promptRef}
                 tabIndex={-1}
-                className="t-command"
-                style={{ fontSize: 'var(--t-lg)' }}
+                {...(newLook ? { className: r.title } : { className: 't-command', style: { fontSize: 'var(--t-lg)' } })}
               >
                 Before you start
               </h2>
-              <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+              <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', r.say)}>
                 One guided exposure of this scenario, read in the source&apos;s own order. You
                 describe what the opponent does, leave the athlete a beat to see it, and ask the
                 authored question. There is no clock, and nothing here is marked or kept.
               </p>
 
-              <div className="mt-[var(--s4)] border-t border-[color:var(--brass-700)] pt-[var(--s4)]">
-                <p className="t-label text-[color:var(--bone-300)]">The visualization rules</p>
-                <ul className="mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]">
+              <div {...hang('mt-[var(--s4)] border-t border-[color:var(--brass-700)] pt-[var(--s4)]', r.rules)}>
+                <p {...hang('t-label text-[color:var(--bone-300)]', r.small)}>The visualization rules</p>
+                <ul {...hang('mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]', r.list)}>
                   {MANUAL_DELIVERY_RULES.visualizationRules.map((rule) => (
-                    <li key={rule} className="t-body">{rule}</li>
+                    <li key={rule} className={newLook ? undefined : 't-body'}>{rule}</li>
                   ))}
                 </ul>
               </div>
 
-              <button type="button" className="btn mt-[var(--s5)]" onClick={startSession}>
+              <button type="button" className={newLook ? `btn ${r.go}` : 'btn mt-[var(--s5)]'} onClick={startSession}>
                 Start the guided session
               </button>
             </section>
           ) : (
             <>
-              <section className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]">
-                <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
-                  <p className="t-label text-[color:var(--bone-300)]">
+              <section {...hang('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]', r.card, true)}>
+                <div {...hang('flex flex-wrap items-baseline justify-between gap-[var(--s3)]', r.band)}>
+                  <p {...hang('t-label text-[color:var(--bone-300)]', r.phase)}>
                     {segment.phase}
                   </p>
-                  <p className="t-label text-[color:var(--bone-300)]">
+                  <p {...hang('t-label text-[color:var(--bone-300)]', r.count)}>
                     Step {index + 1} of {segments.length}
                   </p>
                 </div>
@@ -264,38 +271,37 @@ export default function CoachVisualizationPage() {
                   ref={promptRef}
                   tabIndex={-1}
                   id="visualization-prompt"
-                  className="t-command mt-[var(--s3)]"
-                  style={{ fontSize: 'var(--t-lg)' }}
+                  {...(newLook ? { className: r.title } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-lg)' } })}
                 >
                   {segment.title}
                 </h2>
 
                 {paused && (
-                  <p className="t-label mt-[var(--s3)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-label mt-[var(--s3)] text-[color:var(--bone-300)]', r.held)}>
                     Paused. Rebuild the picture, then resume. The fight has not moved on.
                   </p>
                 )}
 
                 {segment.body.map((paragraph) => (
-                  <p key={paragraph} className="t-body mt-[var(--s3)] text-[color:var(--bone-100)]">
+                  <p key={paragraph} {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-100)]', r.say)}>
                     {paragraph}
                   </p>
                 ))}
 
                 {segment.items.length > 0 && segment.kind !== 'debrief' && (
-                  <ul className="mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]">
+                  <ul {...hang('mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]', r.list)}>
                     {segment.items.map((item) => (
-                      <li key={item} className="t-body">{item}</li>
+                      <li key={item} className={newLook ? undefined : 't-body'}>{item}</li>
                     ))}
                   </ul>
                 )}
 
                 {segment.note && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{segment.note}</p>
+                  <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', r.aside)}>{segment.note}</p>
                 )}
 
                 {segment.onRequest && (
-                  <div className="mt-[var(--s4)] border-t border-[color:var(--brass-700)] pt-[var(--s3)]">
+                  <div {...hang('mt-[var(--s4)] border-t border-[color:var(--brass-700)] pt-[var(--s3)]', r.request)}>
                     {revealed[segment.key] ? (
                       /*
                        * The coach resource, and the focus destination. Both
@@ -314,11 +320,11 @@ export default function CoachVisualizationPage() {
                         ref={resourceRef}
                         tabIndex={-1}
                         aria-labelledby={`resource-heading-${segment.key}`}
-                        className="rounded-[var(--r-md)] bg-[color:var(--leather-800)] p-[var(--s4)]"
+                        {...hang('rounded-[var(--r-md)] bg-[color:var(--leather-800)] p-[var(--s4)]', r.resource, true)}
                       >
                         <h3
                           id={`resource-heading-${segment.key}`}
-                          className="t-label text-[color:var(--brass-300)]"
+                          {...hang('t-label text-[color:var(--brass-300)]', r.resourceName)}
                         >
                           Coach resource — {segment.onRequest.label}
                         </h3>
@@ -330,46 +336,46 @@ export default function CoachVisualizationPage() {
                             exact moment the alternatives appeared -- the one
                             sentence that says the lettered answers are not the
                             only right ones. */}
-                        <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                        <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', r.aside)}>
                           {segment.onRequest.rule}
                         </p>
 
                         <p
                           id={`resource-rules-label-${segment.key}`}
-                          className="t-label mt-[var(--s4)] text-[color:var(--bone-300)]"
+                          {...hang('t-label mt-[var(--s4)] text-[color:var(--bone-300)]', r.small)}
                         >
                           How the manual says to use them — for you, not lines to read out
                         </p>
                         <ul
                           aria-labelledby={`resource-rules-label-${segment.key}`}
-                          className="mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]"
+                          {...hang('mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]', r.list)}
                         >
                           {segment.onRequest.ruleBullets.map((bullet) => (
-                            <li key={bullet} className="t-body">{bullet}</li>
+                            <li key={bullet} className={newLook ? undefined : 't-body'}>{bullet}</li>
                           ))}
                         </ul>
 
                         <p
                           id={`resource-options-label-${segment.key}`}
-                          className="t-label mt-[var(--s4)] text-[color:var(--bone-300)]"
+                          {...hang('t-label mt-[var(--s4)] text-[color:var(--bone-300)]', r.small)}
                         >
                           The authored response options
                         </p>
                         <ul
                           aria-labelledby={`resource-options-label-${segment.key}`}
-                          className="mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]"
+                          {...hang('mt-[var(--s3)] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-100)]', r.list)}
                         >
                           {segment.onRequest.items.map((item) => (
-                            <li key={item} className="t-body">{item}</li>
+                            <li key={item} className={newLook ? undefined : 't-body'}>{item}</li>
                           ))}
                         </ul>
                       </section>
                     ) : (
                       <>
-                        <p className="t-body text-[color:var(--bone-300)]">{segment.onRequest.rule}</p>
+                        <p {...hang('t-body text-[color:var(--bone-300)]', r.aside)}>{segment.onRequest.rule}</p>
                         <button
                           type="button"
-                          className="btn btn--ghost mt-[var(--s3)]"
+                          className={newLook ? 'btn btn--ghost' : 'btn btn--ghost mt-[var(--s3)]'}
                           onClick={() => revealOptions(segment.key)}
                         >
                           {segment.onRequest.label}
@@ -380,14 +386,14 @@ export default function CoachVisualizationPage() {
                 )}
 
                 {segment.kind === 'debrief' && (
-                  <div className="mt-[var(--s4)] space-y-[var(--s4)]">
-                    <p className="t-label text-[color:var(--bone-300)]">
+                  <div {...hang('mt-[var(--s4)] space-y-[var(--s4)]', r.answers)}>
+                    <p {...hang('t-label text-[color:var(--bone-300)]', r.small)}>
                       The athlete answers in their own words. What they say they saw is their report,
                       not proof of what happened — keep your own observation separate. None of this is
                       saved.
                     </p>
                     {segment.items.map((question, questionIndex) => (
-                      <div key={question} className="field">
+                      <div key={question} {...hang('field', r.answer)}>
                         {/* The authored question is prose, so it is a paragraph the
                             field points at rather than a label wrapping it. */}
                         <p id={`debrief-question-${questionIndex}`} className="t-body">
@@ -404,7 +410,7 @@ export default function CoachVisualizationPage() {
                         />
                       </div>
                     ))}
-                    <div className="field">
+                    <div {...hang('field', r.answer)}>
                       <p id="coach-observation-label" className="t-body">
                         Coach observation — what you saw, in your words
                       </p>
@@ -420,11 +426,11 @@ export default function CoachVisualizationPage() {
                 )}
 
                 {atEnd && (
-                  <div className="mt-[var(--s3)] space-y-[var(--s3)]">
-                    <p className="t-body text-[color:var(--bone-100)]">
+                  <div {...hang('mt-[var(--s3)] space-y-[var(--s3)]', r.answers)}>
+                    <p {...hang('t-body text-[color:var(--bone-100)]', r.say)}>
                       You reached the authored debrief, which is the end of this exposure.
                     </p>
-                    <p className="t-body text-[color:var(--bone-300)]">
+                    <p {...hang('t-body text-[color:var(--bone-300)]', r.aside)}>
                       That is all this screen knows. It does not say the athlete has learned to
                       visualize, that their technique improved, that anything transferred, or that
                       they are ready for anything else — and nothing here was recorded, so it is not
@@ -434,7 +440,7 @@ export default function CoachVisualizationPage() {
                 )}
               </section>
 
-              <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+              <div {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', r.turn)}>
                 {!atEnd && (
                   <button type="button" className="btn" onClick={next} disabled={paused}>
                     Next prompt
@@ -473,27 +479,27 @@ export default function CoachVisualizationPage() {
             </>
           )}
 
-          <aside className="mt-[var(--s5)] border-t border-[color:var(--brass-700)] pt-[var(--s4)] text-[color:var(--bone-300)]">
-            <p className="t-label">Scenario and source</p>
-            <p className="t-body mt-[var(--s2)]">
+          <aside {...hang('mt-[var(--s5)] border-t border-[color:var(--brass-700)] pt-[var(--s4)] text-[color:var(--bone-300)]', r.source, true)}>
+            <p {...hang('t-label', r.small)}>Scenario and source</p>
+            <p className={newLook ? undefined : 't-body mt-[var(--s2)]'}>
               {SCENARIO.id} · {SCENARIO.title} · {SCENARIO.opponentFamily} · {SCENARIO.difficulty} ·{' '}
               {SCENARIO.positionInFamily}
             </p>
-            <p className="t-body mt-[var(--s2)]">{SCENARIO.tacticalProblem}</p>
-            <p className="t-body mt-[var(--s2)]">
+            <p className={newLook ? undefined : 't-body mt-[var(--s2)]'}>{SCENARIO.tacticalProblem}</p>
+            <p className={newLook ? undefined : 't-body mt-[var(--s2)]'}>
               {VISUALIZATION_CONTENT_SOURCE.document} · {VISUALIZATION_CONTENT_SOURCE.version} ·{' '}
               {VISUALIZATION_CONTENT_SOURCE.dated}
             </p>
-            <p className="t-body mt-[var(--s2)]">
+            <p className={newLook ? undefined : 't-body mt-[var(--s2)]'}>
               Prerequisites are handled by you, in person: {SCENARIO.profile.prerequisiteSkills}
             </p>
-            <p className="t-body mt-[var(--s2)]">
+            <p className={newLook ? undefined : 't-body mt-[var(--s2)]'}>
               A refresh starts a new unsaved exposure. This surface writes nothing and assigns
               nothing — drills, assignments and completions stay where they are.
             </p>
           </aside>
 
-          <p className="mt-[var(--s5)]">
+          <p className={newLook ? undefined : 'mt-[var(--s5)]'}>
             <BackHome />
           </p>
         </div>
