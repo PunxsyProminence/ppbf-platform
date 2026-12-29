@@ -28,12 +28,12 @@
 //     recorded day) can be earlier than the first option's. When work began: on its start day, unless a session came
 //     before that day or the day came before the acceptance the work came from (7.2: "Starting the work is a separate
 //     act, later than accepting"); otherwise on a day not known, up to its first session, and not before that
-//     acceptance, unless a session came before it. A start day so contradicted is still a day the work may have begun.
-//     Its record's own day bounds nothing: route 10 records sessions already held, and every execution was started. So
-//     the order is not known with other work that may have begun, by a session or any start day, before this one's
-//     first session and did not surely begin before its known start (at any time, when it has none); or with other work
-//     with no known start, unless it was accepted after the first session (an acceptance on that day could have come
-//     first).
+//     acceptance, unless a session came before it. A start day only its acceptance contradicts is still a day the work
+//     may have begun; one after a session dates nothing, and places nothing. Its record's own day bounds nothing: route
+//     10 records sessions already held, and every execution was started. So the order is not known with other work that
+//     may have begun, by a session or any start day, before this one's first session and did not surely begin before
+//     its known start (at any time, when it has none); or with other work with no known start, unless it was accepted
+//     after the first session (an acceptance on that day could have come first).
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that was
 //     not delivered has no session days ("a planned session that did not happen has no day"); one that has them cannot
@@ -285,10 +285,13 @@ function targetReasons(input: EpisodeInput): TargetReason[] {
   return reasons;
 }
 
-/** The days that place a piece of work: its session days and its start day. */
-const placedDays = (execution: EpisodeExecution): string[] => (
-  [...execution.sessionDays, ...(execution.startDay === null ? [] : [execution.startDay])].sort()
-);
+/** The days that place a piece of work: its session days, and its start day unless a session came before it (then it
+ * began by that session, and the start day dates nothing). */
+const placedDays = (execution: EpisodeExecution): string[] => {
+  const start = execution.startDay;
+  const dated = start !== null && (firstOf(execution) ?? start) >= start;
+  return [...execution.sessionDays, ...(dated ? [start] : [])].sort();
+};
 
 /** The first of its session days, or null. */
 const firstOf = (execution: EpisodeExecution): string | null => [...execution.sessionDays].sort()[0] ?? null;
