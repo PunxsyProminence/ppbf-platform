@@ -710,9 +710,9 @@ describe('stop rules on drill detail: the drill\'s own and the gym\'s stored-onc
     // What both audiences' screens group by (DrillDetail.tsx): the labelled
     // row is the drill's own, and only the stored-once rule is for every drill.
     const expectedView = [
-      { ordinal: 1, text: 'Stop when chasing replaces positioning.', origin: 'drill', kind: 'intent_drift' },
-      { ordinal: 2, text: 'Stop when the glove stops meeting the punch.', origin: 'drill', kind: 'technique_degradation' },
-      { ordinal: 1, text: INJURY, origin: 'universal', kind: 'safety' },
+      { ordinal: 1, text: 'Stop when chasing replaces positioning.', origin: 'drill', kind: 'intent_drift', sharedReadiness: false },
+      { ordinal: 2, text: 'Stop when the glove stops meeting the punch.', origin: 'drill', kind: 'technique_degradation', sharedReadiness: false },
+      { ordinal: 1, text: INJURY, origin: 'universal', kind: 'safety', sharedReadiness: false },
     ];
     expect(fromCoachDrillDetail(coach).stopRules).toEqual(expectedView);
     expect(fromAthleteDrillDetail(athlete).stopRules).toEqual(expectedView);
