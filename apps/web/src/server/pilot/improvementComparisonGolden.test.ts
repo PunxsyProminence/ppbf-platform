@@ -105,6 +105,8 @@ interface Want {
   readonly leftOutForLimit?: readonly string[];
   readonly confirm?: readonly string[];
   readonly unreadable?: readonly string[];
+  /** What each band names on its own, by band key, before the bands are put together. */
+  readonly bandNamed?: Readonly<Record<string, string | null>>;
   /** Lows of the difference test, [option, against, low], in the first band that has the pair, worked out apart from this code (scipy's t), to 9 places. */
   readonly lows?: readonly (readonly [string, string, number])[];
 }
@@ -301,7 +303,8 @@ const CASES: GoldenCase[] = [
   {
     id: 'least-two-names-none', why: 'the same with a least of two: B is short, so A, the option tried more often, does not win by habit',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, before: [1, 2, 1, 2, 1], after: [5, 5, 5, 4, 5] }, { option: C, ...FLAT }, { option: C, ...FLAT }]),
-    standings: allClear(KA, KB, KC), values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS, want: { named: null, abstain: 'TOO_FEW_EPISODES' },
+    standings: allClear(KA, KB, KC), values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': null } },
   },
   {
     id: 'too-few-blocks-other-band', why: 'the short band would name A over C, but in the long band B, once, is short: nothing is named anywhere, so A does not win by habit',
@@ -310,7 +313,7 @@ const CASES: GoldenCase[] = [
       { option: A, ...FLAT, sessions: 10 }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 },
     ]),
     standings: allClear(KA, KB, KC), values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
-    want: { named: null, abstain: 'TOO_FEW_EPISODES' },
+    want: { named: null, abstain: 'TOO_FEW_EPISODES', bandNamed: { '0|0|0': KA, '1|0|0': null } },
   },
   {
     id: 'too-few-one-comparable', why: 'in the long band C, once, is short, but D is past a limit, so nothing there could be compared: A is named in the short band',
@@ -548,6 +551,7 @@ describe('comparison golden vectors', () => {
     if (want.leftOutForLimit) expect(got.bands.flatMap((b) => b.leftOutForLimit)).toEqual(want.leftOutForLimit);
     if (want.confirm) expect(got.confirm).toEqual(want.confirm);
     if (want.unreadable) expect(got.unreadable).toEqual(want.unreadable);
+    for (const [band, name] of Object.entries(want.bandNamed ?? {})) expect(got.bands.find((b) => b.band === band)?.named).toBe(name);
     for (const [x, y, low] of want.lows ?? []) {
       const found = got.bands.flatMap((b) => b.differences).find((d) => d.option === x && d.against === y);
       expect(found?.low).toBeCloseTo(low, 9);
