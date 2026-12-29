@@ -358,7 +358,7 @@ describe('the committed amateur + pro rows', () => {
   const trackIds = new Set(tracks.map((row) => row.track_id));
   const items = rows(ITEMS).filter((row) => templateIds.has(row.template_id));
 
-  it('are 99 templates, 734 items, 14 tracks, 16 blocks and 800 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
+  it('are 113 templates, 841 items, 14 tracks, 16 blocks and 856 block sessions, with blocks 8, 3, 3 and 2 per track', () => {
     // 81 templates since P1CONTENT-1 PR d and its batch 4 and 5 follow-up (15 new Phase 1 pages, 9 one-line pages rewritten);
     // 162 items as exported, 170 after PR a rewrote the Scenario B Friday (1 -> 9 steps), 320 with PR d's pages.
     // 407 after lane BT-1 replaced the 14 Block Templates pages' 20 typed steps with 107 linked steps (2026-12-17; App Overwatch's answer A on BT-1).
@@ -368,10 +368,12 @@ describe('the committed amateur + pro rows', () => {
     // and 625 after WORKOUTS-2 replaced the 7 Phase 1 Scenario A pages' 7 typed steps with 49.
     // 681 items after lane WORKOUTS-3 (2026-12-29) replaced the 7 Phase 3 camp-week pages' 19 typed steps with 75.
     // 734 items after lane WORKOUTS-4 (2026-12-29) replaced the 7 Phase 4 mid-camp pages' 14 typed steps with 67.
+    // 113 templates, 841 items and 856 block sessions after lane WORKOUTS-5 (2026-12-29) added First 90 Days weeks 5 to 12:
+    // 14 pages, 107 steps, and 28 plan rows in each of blocks 2 and 3 of trk_2e224d9fc9f63c, which had none.
     // 498 block sessions as exported, 745 after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
-    expect([templates.length, items.length, tracks.length]).toEqual([99, 734, 14]);
+    expect([templates.length, items.length, tracks.length]).toEqual([113, 841, 14]);
     const blocks = rows(BLOCKS).filter((row) => trackIds.has(row.track_id));
-    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 800]);
+    expect([blocks.length, rows(SESSIONS).filter((row) => trackIds.has(row.track_id)).length]).toEqual([16, 856]);
     const perTrack: Record<string, number> = {};
     for (const row of blocks) perTrack[row.track_id] = (perTrack[row.track_id] ?? 0) + 1;
     expect(perTrack).toEqual({ trk_2e224d9fc9f63c: 3, trk_89c3ba325a7e0d: 2, trk_a5e16184502c0f: 8, trk_eaa2ecb5091bff: 3 });
@@ -425,8 +427,15 @@ describe('the committed amateur + pro rows', () => {
     }
   });
 
-  it('hold lane WORKOUTS drafts on exactly these 28 intents, each INFERRED', () => {
+  it('hold lane WORKOUTS drafts on exactly these 28 intents and four fields of the 14 new pages, each INFERRED', () => {
     const own = allDrafted.filter(({ label }) => label.draft?.startsWith(WORKOUTS));
+    // Lane WORKOUTS-5 wrote these pages whole: First 90 Days weeks 5 to 8, then 9 to 12.
+    const added = [
+      'wtp_8d73089cbffe40', 'wtp_7b5ca4387d2337', 'wtp_780bd8e26a8410', 'wtp_de140e471eb5a4',
+      'wtp_dc039c192304f8', 'wtp_dc5dd23d5a0049', 'wtp_df6bc214c71bf4', 'wtp_74c5efd8087f6d',
+      'wtp_05c50a65c2eb91', 'wtp_7a25b80deaf1ad', 'wtp_e87b916182739e', 'wtp_7010aae52d458a',
+      'wtp_266f4dd4cdb8fa', 'wtp_703311c81d5b11',
+    ];
     expect(own.map(({ row, field }) => `${row.template_id} ${field}`).sort()).toEqual([
       'wtp_010bb6fbf7c731', 'wtp_08e72f7394aefe', 'wtp_1745f8a78ac098', 'wtp_5df3589b9085d2',
       'wtp_aa6e79d35d0ec7', 'wtp_c90799996823b7', 'wtp_e33a4f20bca215',
@@ -436,7 +445,8 @@ describe('the committed amateur + pro rows', () => {
       'wtp_7e4b1fcacf2a9b', 'wtp_cfa42f86002f98', 'wtp_f448464103ec0a',
       'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_15fd46693aae7e', 'wtp_23849b29f8592f',
       'wtp_588adc80b308df', 'wtp_6bd117a9ae1263', 'wtp_b52e6a56afea4b',
-    ].sort().map((id) => `${id} intent`));
+    ].map((id) => `${id} intent`)
+      .concat(added.flatMap((id) => ['difficulty', 'duration_minutes', 'intent', 'session_type'].map((field) => `${id} ${field}`))).sort());
     expect(own.every(({ label }) => label.status === 'INFERRED')).toBe(true);
   });
 
