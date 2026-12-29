@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Locator } from '@playwright/test';
 import { installPilotApi, signInAtTheBell } from './support/signIn';
 
 /* A coach, signed in, from the Bell to the decision they came to make.
@@ -1472,11 +1472,17 @@ test.describe('Coach journey', () => {
     await expect(inThisGym).toHaveValue('');
     await expect(clearFilters).toHaveCount(0);
 
+    const openFull = (card: Locator) => card.getByRole('button', { name: /^Full details and review/ }).click();
+
     /* 4. THE RETIRED ADOPTION: Restore, and nothing else. Before it, the jab
           drill is not among the drills this gym runs. */
     await expect(page.getByRole('button', { name: 'View instructions: Jab return' })).toHaveCount(0);
     await viewDrill('Jab return').click();
     const jab = page.getByRole('article', { name: 'Jab return' });
+    await expect(jab.getByText('Retired in this gym')).toBeVisible();
+    // The short card says where the drill stands and offers nothing to press; the full form has the actions.
+    await expect(jab.getByRole('button', { name: /^(Promote|Retire|Restore)$/ })).toHaveCount(0);
+    await openFull(jab);
     await expect(jab.getByText('Retired in this gym')).toBeVisible();
     // The discovery panel goes with the grid it narrows.
     await expect(search).toBeHidden();
@@ -1502,6 +1508,8 @@ test.describe('Coach journey', () => {
     await back.click();
     await viewDrill('Slip line').click();
     const slip = page.getByRole('article', { name: 'Slip line' });
+    // A new drill opens short again, whatever the last one was left on.
+    await openFull(slip);
     await expect(slip.getByText('Operational in this gym')).toBeVisible();
     await expect(slip.getByRole('button', { name: 'Retire' })).toBeVisible();
     await expect(slip.getByRole('button', { name: /^(Promote|Restore)$/ })).toHaveCount(0);
@@ -1510,6 +1518,7 @@ test.describe('Coach journey', () => {
     await back.click();
     await viewDrill('Rope skip').click();
     const rope = page.getByRole('article', { name: 'Rope skip' });
+    await openFull(rope);
     await expect(rope.getByRole('button', { name: 'Promote' })).toBeVisible();
     await expect(rope.getByText('Not ready to adopt')).toHaveCount(0);
     await expect(rope.getByRole('button', { name: /^(Retire|Restore)$/ })).toHaveCount(0);
@@ -1524,6 +1533,7 @@ test.describe('Coach journey', () => {
     await expect(table.getByRole('listitem')).toHaveCount(1);
     await table.getByRole('listitem').getByRole('button').click();
     const opened = page.getByRole('article', { name: 'Slip line' });
+    await openFull(opened);
     await expect(opened.getByRole('button', { name: 'Retire' })).toBeVisible();
     await expect(opened.getByRole('button', { name: /^(Promote|Restore)$/ })).toHaveCount(0);
 
