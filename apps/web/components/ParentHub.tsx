@@ -18,7 +18,8 @@ import GymWallModule from './GymWallModule';
 import ParentDigest from './ParentDigest';
 import ProfilePortrait from './ProfilePortrait';
 import { ParentSummaryPanel, HelpPanel, type ChildCount } from './RoleSummaryPanels';
-import FamilyChildPicker from './FamilyChildPicker';
+import FamilyFridge, { GymSays } from './FamilyFridge';
+import FamilyChildPicker, { familyChildLabel } from './FamilyChildPicker';
 import SentToYourAthlete from './SentToYourAthlete';
 import { cardPhotoUrl, type FightCardPayload } from './profileClient';
 import { cx } from './uiStyles';
@@ -29,6 +30,7 @@ import { apiBase } from '@/lib/apiBase';
 import { readChosenChild, rememberChosenChild } from '@/src/lib/chosenChild';
 import { formatGymDateNumeric, formatGymDateTimeShort, formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 import { earnedMilestoneKeys } from '@/src/shared/achievementPaths';
+import { useRoomLook } from './look/roomLook';
 import { useTabParam } from './useTabParam';
 
 type TabID = 'overview' | 'parent-floor' | 'home-assignments' | 'observations' | 'family-goals' | 'messages' | 'attendance' | 'progress' | 'resources' | 'shadow';
@@ -79,7 +81,7 @@ interface ParentMessage {
 }
 
 /** "Coach Rivera" when the server names the sender; the role word otherwise (F-120). */
-function senderLabel(message: ParentMessage): string {
+function senderLabel(message: Pick<ParentMessage, 'sender_name' | 'sender_role'>): string {
   const name = message.sender_name?.trim();
   // "Your coach" is the server's floor for a coach it cannot name
   // (deriveCoachDisplayName); "From Your coach" misreads, so the role word stands.
@@ -267,6 +269,7 @@ interface AttendanceEntry {
    kid actually has a place or is on the waitlist. */
 interface UpcomingSession {
   id: string;
+  startMs: number;
   date: string;
   title: string;
   location: string;
@@ -406,6 +409,8 @@ const PREVIOUS_CHILD_SEND_FAILED =
   'Something you submitted for the child you were on before did not go through. Go back to them and check.';
 
 export default function ParentHub() {
+  // The new look hangs the same parts on a fridge door (FamilyFridge.tsx); the reads and actions below serve both.
+  const fridge = useRoomLook('familyHome') === 'new';
   /* The open tab is kept in the address (`?tab=`), so "Back to Parent Hub"
      and the job bar's tab items open the tab, not Overview (app scrub FAM-06;
      lane AS4-4D4E). No value, or one the rail does not draw, opens Overview. */
@@ -1281,22 +1286,20 @@ export default function ParentHub() {
   // that name every child wait for it (countsByChild).
   const rosterAnswered = !childrenLoading && !childrenError;
   const weekBounds = messagesLoaded && activeChildId ? gymWeekBounds(floorClockMs) : null;
-  const activeChildTasks = messages.filter((message) => message.athlete_id === activeChildId && message.task !== null);
   const byDueDate = (a: ParentMessage, b: ParentMessage) =>
     (a.task?.due_date ?? '').localeCompare(b.task?.due_date ?? '');
-  const thisWeekTasks = weekBounds
-    ? activeChildTasks
+  const tasksInWeek = (bounds: { start: string; end: string } | null, of: (message: ParentMessage) => boolean) => {
+    const tasks = bounds ? messages.filter((message) => message.task !== null && of(message)) : [];
+    const thisWeek = tasks
       .filter((message) => {
         const due = message.task?.due_date;
-        return isCalendarDay(due) && due >= weekBounds.start && due <= weekBounds.end;
+        return bounds !== null && isCalendarDay(due) && due >= bounds.start && due <= bounds.end;
       })
-      .sort(byDueDate)
-    : [];
-  const earlierOpenTasks = weekBounds
-    ? activeChildTasks
+      .sort(byDueDate);
+    const earlier = tasks
       .filter((message) => {
         const due = message.task?.due_date ?? null;
-        const before = !isCalendarDay(due) || due < weekBounds.start;
+        const before = bounds !== null && (!isCalendarDay(due) || due < bounds.start);
         return before && (isOpenTask(message) || tasksTouched.has(message.note_id));
       })
       // Dated ones oldest first; undated after them.
@@ -1305,9 +1308,11 @@ export default function ParentHub() {
         const dueB = b.task?.due_date ?? null;
         if (dueA === null || dueB === null) return dueA === dueB ? 0 : dueA === null ? 1 : -1;
         return dueA.localeCompare(dueB);
-      })
-    : [];
-  const thisWeekDone = thisWeekTasks.filter((message) => !isOpenTask(message)).length;
+      });
+    return { thisWeek, earlier, done: thisWeek.filter((message) => !isOpenTask(message)).length };
+  };
+  const { thisWeek: thisWeekTasks, earlier: earlierOpenTasks, done: thisWeekDone } =
+    tasksInWeek(weekBounds, (message) => message.athlete_id === activeChildId);
   // Only the card that was read for the child now selected. See the note on
   // the childCard state for why the match happens here.
   const shownCard = childCard.athleteId === activeChildId ? childCard.card : null;
@@ -1374,6 +1379,7 @@ export default function ParentHub() {
     .sort((a, b) => startMs(a.klass as SchedulerFeedClass) - startMs(b.klass as SchedulerFeedClass))
     .map(({ registration, klass }) => ({
       id: registration.registration_id,
+      startMs: startMs(klass as SchedulerFeedClass),
       date: formatGymDateTimeShort((klass as SchedulerFeedClass).start_at) ?? (klass as SchedulerFeedClass).start_at,
       title: (klass as SchedulerFeedClass).title,
       location: (klass as SchedulerFeedClass).location,
@@ -1441,12 +1447,13 @@ export default function ParentHub() {
   /* One parent-support task on the Parent Floor: the coach's words, when it is
      due, and the same Done box the Messages tab carries, through the same
      handleTaskToggle -- the box shows what the server holds. */
-  function renderParentTask(message: ParentMessage) {
+  function renderParentTask(message: ParentMessage, whose?: string) {
     const task = message.task;
     if (!task) return null;
     const done = task.completed_at !== null;
     return (
       <li key={message.note_id} className="rounded-[var(--r-md)] border border-[color:rgba(0,0,0,.14)] bg-[var(--paper-2)] p-[var(--s4)]">
+        {whose ? <p className="t-label" id={`floor-whose-${message.note_id}`}>{whose}</p> : null}
         <p className="t-body" id={`floor-task-${message.note_id}`}>{message.note_text}</p>
         <p className="t-muted mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s2)]">
           <span>{`From ${senderLabel(message)} · ${task.due_date ? `Due ${isCalendarDay(task.due_date) ? formatDueDate(task.due_date) : task.due_date}` : 'No due date'}`}</span>
@@ -1458,7 +1465,7 @@ export default function ParentHub() {
               type="checkbox"
               className="h-[var(--s5)] w-[var(--s5)] accent-[var(--brass-600)]"
               checked={done}
-              aria-describedby={`floor-task-${message.note_id}`}
+              aria-describedby={`${whose ? `floor-whose-${message.note_id} ` : ''}floor-task-${message.note_id}`}
               disabled={taskBusy.has(message.note_id)}
               onChange={(event) => void handleTaskToggle(message.note_id, event.target.checked)}
             />
@@ -1472,6 +1479,147 @@ export default function ParentHub() {
     );
   }
 
+  /* WHO IS ON THE FLOOR NOW (lane W4-3, FN-2; Jason Q3.2 A): a line for each of the guardian's
+     own children who counts, by the hub's own label, read once when the page opens; nothing for
+     a child who does not (no mark is not absence). */
+  const floorLine = !childrenLoading && children.length > 0 ? (
+    <OnTheFloorFamilyLine reader="parent" childList={childLabels(children, []).map(({ id, label }) => ({ id, name: label }))} />
+  ) : null;
+
+  /* This hub asks for its own surface. 'parent_hub' draws what an
+     author addressed to guardians, and the read includes 'everywhere'
+     by definition, so gym-wide items still arrive; items placed on the
+     athlete or coach workspace still do not.
+     Labelled as posted for every family, so a guardian never takes it
+     for a message written to them; those are on the Messages tab
+     (#1542, FC-07; Q-1 A: announcements stay out of the message
+     history). */
+  const gymAnnouncements = (
+    <AnnouncementBanner
+      placement="parent_hub"
+      kind="notice"
+      heading="Gym announcements"
+      note="Posted for every family at the gym, not a message to you."
+      className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+    />
+  );
+
+  /* The chalkboard REPLACES the paper "From the Gym" card. Same rows,
+     same placement ('parent_hub', which reads 'everywhere' too), same
+     kind ('motivation'). What changed is that a line somebody wrote by
+     hand now looks like one. See Chalkboard.tsx. */
+  const chalkboard = <Chalkboard placement="parent_hub" />;
+
+  /* SAFETY FIRST (scrub FAM-02; AS-9 Q5 = A). The Safety & Consent
+     card is the first block of the Overview, above the coach's
+     digest, so on a phone it follows the tab row and the tiles
+     instead of sitting about tenth. Its count line is SH-3's
+     (#1969): pure aggregation of two guardian-facing surfaces,
+     non-alarming by default, naming a scope or outcome and never
+     staff detail. The film link that sat in this card moved to
+     the top of the Progress tab with the other record pages
+     (FAM-07). */
+  const safetyCard = (
+    <section className={fridge ? undefined : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'} data-testid="parent-safety-card">
+      {fridge ? <h2>Safety &amp; Consent</h2> : <h3 className="t-label">Safety &amp; Consent</h3>}
+      {safetySummary && safetySentences.length > 0 ? (
+        <p className="t-body mt-[var(--s2)]" data-testid="parent-safety-line">
+          {safetySentences.join(' ')} This is not a punishment — see the Safety page for details.
+        </p>
+      ) : safetySummary ? (
+        <p className="t-body mt-[var(--s2)]">Check your child&apos;s active training-hold and safety-gate status, and manage photo/video consent.</p>
+      ) : safetyFailed ? (
+        <p className="t-body mt-[var(--s2)]">Couldn&apos;t check right now. Use View Safety Status to see it.</p>
+      ) : (
+        <p className="working mt-[var(--s2)]">Checking safety status</p>
+      )}
+      <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2">
+        <Link href="/parent/safety" className="btn w-full">
+          View Safety Status
+        </Link>
+        <Link href="/parent/consent" className="btn btn--ghost w-full">
+          Manage Consent
+        </Link>
+      </div>
+    </section>
+  );
+
+  /* ROLE SUMMARY PANEL. Progress, Upcoming and Attendance are the
+     selected child's; Parent Floor tasks and New messages count across every
+     child. Each tile is Unavailable until the read it counts from has
+     answered, never 0: a derived 0 would tell a parent "nothing is
+     scheduled" or "nothing is due", which nobody verified. The two
+     all-children tiles name each child, so they also wait for the
+     children read: without it a child with nothing counted would be
+     missing from the line, or the line would be a bare 0. */
+  const summaryTiles = (
+    <ParentSummaryPanel
+      childProgress={progressText}
+      childLabel={activeChildId ? childLabels(children, messages).find((entry) => entry.id === activeChildId)?.label ?? null : null}
+      tasksDue={messagesLoaded && rosterAnswered ? countsByChild(children, messages, isOpenTask) : null}
+      upcomingEvents={activeUpcomingPlaces}
+      attendance={activeAttendanceTally}
+      unreadMessages={messagesLoaded && ownReadsLoaded && rosterAnswered && familyThreads.unseenByChild
+        ? countsByChild(children, messages, isNewToMe, familyThreads.unseenByChild)
+        : null}
+    />
+  );
+
+  /* What the fridge's notes say. The jobs are every child's, as the Parent Floor tasks tile counts them, so each
+     names its child unless the family is known to have one. The newest message is named and dated, never printed: a message
+     counts as opened on the Messages tab alone (FC-05). */
+  function renderFridge() {
+    const labels = new Map(childLabels(children, messages).map(({ id, label }) => [id, label]));
+    const familyWeek = messagesLoaded ? gymWeekBounds(floorClockMs) : null;
+    const jobs = tasksInWeek(familyWeek, () => true);
+    const linked = children.map((child) => ({ athlete_id: child.id, full_name: child.name }));
+    const whose = (athleteId: string) => {
+      const label = labels.get(athleteId);
+      // Two who would read the same are told apart as the picker tells them.
+      const child = [...labels.values()].filter((one) => one === label).length > 1
+        ? linked.find((one) => one.athlete_id === athleteId) : undefined;
+      return child ? familyChildLabel(child, linked) : label;
+    };
+    const oneChild = rosterAnswered && labels.size === 1;
+    const jobRow = (message: ParentMessage) => renderParentTask(message, oneChild ? undefined : whose(message.athlete_id));
+    // The gym writes in two places: notes to the family, and replies under what the family wrote. "None" needs both reads.
+    const threads = familyThreads.read;
+    const written = [
+      ...messages
+        .filter((message) => message.athlete_id === activeChildId)
+        .map((message) => ({ from: senderLabel(message), at: message.created_at, isNew: isNewToMe(message) })),
+      ...(threads.state === 'loaded' ? threads.items : [])
+        .filter((thread) => thread.athlete_id === activeChildId)
+        .flatMap((thread) => thread.posts.filter((post) => post.from === 'staff'))
+        .map((post) => ({ from: post.staff_name ? senderLabel({ sender_name: post.staff_name, sender_role: 'coach' }) : 'the gym', at: post.created_at, isNew: post.new_to_me && !familyThreads.seen.has(post.post_id) })),
+    ].sort((a, b) => orderingMs(Date.parse(b.at)) - orderingMs(Date.parse(a.at)) || 0);
+    const newest = written[0] ?? null;
+    return (
+      <FamilyFridge
+        safety={safetyCard}
+        chosen={activeChildId ? 'yes' : childrenLoading ? 'reading' : 'no'}
+        childLabel={activeChildId ? labels.get(activeChildId) ?? null : null}
+        schedule={schedulerFeedState}
+        next={activeUpcomingSessions.find((session) => session.startMs > floorClockMs) ?? null}
+        messages={messagesFailed || threads.state === 'failed' ? 'failed' : messagesLoaded && threads.state === 'loaded' ? 'loaded' : 'loading'}
+        tasks={messagesLoaded ? 'loaded' : messagesFailed ? 'failed' : 'loading'}
+        newest={newest && { ...newest, at: formatGymDateTimeShort(newest.at) ?? newest.at }}
+        jobs={familyWeek && {
+          line: jobs.thisWeek.length === 0
+            ? `Nothing from the gym is due this week (${formatDueDate(familyWeek.start)} to ${formatDueDate(familyWeek.end)}).`
+            : `${jobs.done} of ${jobs.thisWeek.length} done this week (${formatDueDate(familyWeek.start)} to ${formatDueDate(familyWeek.end)}).`,
+          notice: taskNotice?.text ?? null,
+          thisWeek: jobs.thisWeek.map(jobRow),
+          earlier: jobs.earlier.map(jobRow),
+        }}
+        card={shownCard ? <FightCard card={shownCard} /> : childCard.athleteId === activeChildId ? 'unread' : 'reading'}
+        progress={shownProgress ? progressText : null}
+        onPrint={() => rememberChosenChild(activeChildId)}
+        onOpen={setActiveTab}
+      />
+    );
+  }
+
   return (
     /* Family-facing surface — the warm canvas ground itself (Law 6), stated on
        the full-bleed wrapper so every component inside restates for cream. */
@@ -1480,7 +1628,7 @@ export default function ParentHub() {
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
           <div>
-            <p className="t-eyebrow">Parent Support Hub</p>
+            <p className="t-eyebrow">{fridge ? 'The fridge' : 'Parent Support Hub'}</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'clamp(var(--t-lg), 8vw, var(--t-2xl))' }}>Parent Hub</h1>
             <p className="t-body mt-[var(--s3)]">Support your child&apos;s boxing journey with at-home assignments, family goals, and coach communication.</p>
           </div>
@@ -1494,34 +1642,8 @@ export default function ParentHub() {
               restated in --t-xs chrome at the top of every role's dashboard. */}
         </div>
 
-        {/* WHO IS ON THE FLOOR NOW (lane W4-3, FN-2; Jason Q3.2 A): a line for each of the guardian's
-            own children who counts, by the hub's own label, read once when the page opens; nothing for
-            a child who does not (no mark is not absence). */}
-        {!childrenLoading && children.length > 0 ? (
-          <OnTheFloorFamilyLine reader="parent" childList={childLabels(children, []).map(({ id, label }) => ({ id, name: label }))} />
-        ) : null}
-
-        {/* This hub asks for its own surface. 'parent_hub' draws what an
-            author addressed to guardians, and the read includes 'everywhere'
-            by definition, so gym-wide items still arrive; items placed on the
-            athlete or coach workspace still do not.
-            Labelled as posted for every family, so a guardian never takes it
-            for a message written to them; those are on the Messages tab
-            (#1542, FC-07; Q-1 A: announcements stay out of the message
-            history). */}
-        <AnnouncementBanner
-          placement="parent_hub"
-          kind="notice"
-          heading="Gym announcements"
-          note="Posted for every family at the gym, not a message to you."
-          className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
-        />
-
-        {/* The chalkboard REPLACES the paper "From the Gym" card. Same rows,
-            same placement ('parent_hub', which reads 'everywhere' too), same
-            kind ('motivation'). What changed is that a line somebody wrote by
-            hand now looks like one. See Chalkboard.tsx. */}
-        <Chalkboard placement="parent_hub" />
+        {floorLine}
+        {fridge ? <GymSays>{gymAnnouncements}{chalkboard}</GymSays> : <>{gymAnnouncements}{chalkboard}</>}
 
         {/* The gym wall moved to the foot of this page for the same reason it
             moved on the athlete workspace: 421px of empty frames sat third from
@@ -1639,61 +1761,14 @@ export default function ParentHub() {
             The fixed "Family Commitment" card that sat here went with AS-9
             (scrub FAM-20): the same words on every tab pushed each tab's own
             content down. */}
-        {/* ROLE SUMMARY PANEL. Progress, Upcoming and Attendance are the
-            selected child's; Parent Floor tasks and New messages count across every
-            child. Each tile is Unavailable until the read it counts from has
-            answered, never 0: a derived 0 would tell a parent "nothing is
-            scheduled" or "nothing is due", which nobody verified. The two
-            all-children tiles name each child, so they also wait for the
-            children read: without it a child with nothing counted would be
-            missing from the line, or the line would be a bare 0. */}
-        <ParentSummaryPanel
-          childProgress={progressText}
-          childLabel={activeChildId ? childLabels(children, messages).find((entry) => entry.id === activeChildId)?.label ?? null : null}
-          tasksDue={messagesLoaded && rosterAnswered ? countsByChild(children, messages, isOpenTask) : null}
-          upcomingEvents={activeUpcomingPlaces}
-          attendance={activeAttendanceTally}
-          unreadMessages={messagesLoaded && ownReadsLoaded && rosterAnswered && familyThreads.unseenByChild
-            ? countsByChild(children, messages, isNewToMe, familyThreads.unseenByChild)
-            : null}
-        />
+        {fridge && activeTab === 'overview' ? null : summaryTiles}
 
         {/* TAB CONTENT */}
         <div className="space-y-6">
           {/* OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6 panel-settle">
-              {/* SAFETY FIRST (scrub FAM-02; AS-9 Q5 = A). The Safety & Consent
-                  card is the first block of the Overview, above the coach's
-                  digest, so on a phone it follows the tab row and the tiles
-                  instead of sitting about tenth. Its count line is SH-3's
-                  (#1969): pure aggregation of two guardian-facing surfaces,
-                  non-alarming by default, naming a scope or outcome and never
-                  staff detail. The film link that sat in this card moved to
-                  the top of the Progress tab with the other record pages
-                  (FAM-07). */}
-              <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]" data-testid="parent-safety-card">
-                <h3 className="t-label">Safety &amp; Consent</h3>
-                {safetySummary && safetySentences.length > 0 ? (
-                  <p className="t-body mt-[var(--s2)]" data-testid="parent-safety-line">
-                    {safetySentences.join(' ')} This is not a punishment — see the Safety page for details.
-                  </p>
-                ) : safetySummary ? (
-                  <p className="t-body mt-[var(--s2)]">Check your child&apos;s active training-hold and safety-gate status, and manage photo/video consent.</p>
-                ) : safetyFailed ? (
-                  <p className="t-body mt-[var(--s2)]">Couldn&apos;t check right now. Use View Safety Status to see it.</p>
-                ) : (
-                  <p className="working mt-[var(--s2)]">Checking safety status</p>
-                )}
-                <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2">
-                  <Link href="/parent/safety" className="btn w-full">
-                    View Safety Status
-                  </Link>
-                  <Link href="/parent/consent" className="btn btn--ghost w-full">
-                    Manage Consent
-                  </Link>
-                </div>
-              </section>
+              {fridge ? <>{renderFridge()}{summaryTiles}</> : safetyCard}
 
               {/* The coach's own words come next: the roadmap's "blind spot"
                   is the guardian who never sees the room. */}
@@ -1711,14 +1786,16 @@ export default function ParentHub() {
                   the Coaches, Open SHADOW Intel) went, and so did "SHADOW
                   Chat", which repeated the page's own SHADOW button (scrub
                   FAM-04, FAM-05; AS-9 Q3 = A). */}
-              <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]">
-                <h3 className="t-label">Quick Actions</h3>
-                <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2 lg:grid-cols-4">
-                  <Link href="/schedule" className="btn w-full">
-                    Open Schedule
-                  </Link>
-                </div>
-              </section>
+              {!fridge && (
+                <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]">
+                  <h3 className="t-label">Quick Actions</h3>
+                  <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2 lg:grid-cols-4">
+                    <Link href="/schedule" className="btn w-full">
+                      Open Schedule
+                    </Link>
+                  </div>
+                </section>
+              )}
 
               {/* The child's own card, on the family ground. Same component and
                   same materials the athlete sees on their own surface -- a
@@ -1729,7 +1806,7 @@ export default function ParentHub() {
                   the question a guardian actually has: who is with my child.
                   Both the portrait and the ring name on it have already been
                   through the visibility gate server-side. */}
-              {shownCard && <FightCard card={shownCard} />}
+              {!fridge && shownCard && <FightCard card={shownCard} />}
 
               {shownBodyMass && (
                 <div className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-body-mass">
@@ -1752,7 +1829,7 @@ export default function ParentHub() {
                   it renders anything -- a link is not an authorisation. The
                   child goes over in this tab's storage, not in the address
                   (#1596 item 2b; src/lib/chosenChild.ts). */}
-              {activeChildId && (
+              {!fridge && activeChildId && (
                 <div className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
                   <p className="t-label">For the fridge</p>
                   <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">

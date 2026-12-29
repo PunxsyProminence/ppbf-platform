@@ -1349,7 +1349,7 @@ describe('the reload after a successful add', () => {
  * all. It told you to go and do it somewhere else.
  */
 describe('the roster is a ruled register', () => {
-  test('renders as a .ledger table, not a list', async () => {
+  test('renders as a table, not a list', async () => {
     global.fetch = fetchMock({
       members: [guardianMember({ account_id: 'coach@example.com', login_email: 'coach@example.com', role: 'coach' })],
       roster: ROSTER,
@@ -1358,7 +1358,7 @@ describe('the roster is a ruled register', () => {
     const { container } = render(<PeopleConsolePage />);
 
     await screen.findByText('Coach, name not recorded');
-    const table = container.querySelector('table.ledger');
+    const table = container.querySelector('table');
     expect(table).not.toBeNull();
     expect(table?.querySelector('caption')?.textContent).toBe('Everyone in this gym');
     expect(screen.getByText('Coach, name not recorded').closest('tr')).not.toBeNull();

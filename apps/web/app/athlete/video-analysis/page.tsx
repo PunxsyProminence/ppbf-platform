@@ -4,9 +4,12 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import BackHome from '@/components/BackHome';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
 import { observationsForAthlete, reviewStateLine } from '@/components/shadowObservationsForAthlete';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymStamp } from '@/src/lib/gymTime';
+
+import s from './FilmRoom.module.css';
 
 // capabilityStatus constant available for future use in capability assessment framework
   // const capabilityStatus = 'PLANNED | FRONT-END PLACEHOLDER | NOT YET AUTOMATED | BACKEND REQUIRED | HUMAN REVIEW REQUIRED';
@@ -365,6 +368,16 @@ export default function AthleteVideoAnalysisPage() {
     item.source === 'film_study' ? item.label.trim() !== '' : observationsForAthlete([item]).length === 1,
   );
 
+  /* The new look is this same markup in other clothes: a back room with a television, a reel and a yellow pad. */
+  const rebuilt = useRoomLook('myFilm') === 'new';
+  const wear = (old: string, dressed: string) => (rebuilt ? dressed : old);
+  const headed = rebuilt ? undefined : { fontSize: 'var(--t-md)' };
+  const picture = activeVideo ? (
+    <video className={wear('mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]', s.picture)} src={activeVideo.url} controls>
+      <track kind="captions" />
+    </video>
+  ) : null;
+
   return (
     <RoleStandaloneView roleLabel="Athlete Workspace" routeLabel="/athlete/video-analysis" allowedRoles={['athlete']} showShellHeader={false} room="floor">
       {/* Athlete-facing floor surface: the ink ground and the floor room's
@@ -372,10 +385,10 @@ export default function AthleteVideoAnalysisPage() {
           sizing on every control the athlete taps is Law 5. This box used to
           re-declare room--floor on top of the shell's, which painted the wall
           twice -- one screen, one room. */}
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={wear('space-y-[var(--s5)]', s.room)}>
+        <header className={wear('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Film</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>My Film</h1>
+          <h1 className="t-command mt-[var(--s3)]" style={rebuilt ? undefined : { fontSize: 'var(--t-xl)' }}>My Film</h1>
           {/* The way back at the top, as My Progression and the Sparring Log
               have it (ATH-25); the link at the foot stays. */}
           <div className="mt-[var(--s3)]"><BackHome /></div>
@@ -385,26 +398,24 @@ export default function AthleteVideoAnalysisPage() {
         </header>
 
         {activeVideo ? (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.set)}>
             <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-              <h2 ref={playerTitleRef} tabIndex={-1} className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>{activeVideo.title}</h2>
+              <h2 ref={playerTitleRef} tabIndex={-1} className="t-command m-0" style={headed}>{activeVideo.title}</h2>
               <button onClick={closeVideo} className="btn btn--ghost min-h-[var(--tap)]">
                 Close
               </button>
             </div>
-            <video className="mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]" src={activeVideo.url} controls>
-              <track kind="captions" />
-            </video>
+            {rebuilt ? <div className={s.cabinet}>{picture}</div> : picture}
             {/* Read-only. What a coach wrote on this round, signed with the
                 coach's name and dated (OD-2026-10-06-025 ruling 1). */}
-            <section aria-labelledby="coach-notes-heading" className="mt-[var(--s4)]">
+            <section aria-labelledby="coach-notes-heading" className={wear('mt-[var(--s4)]', s.pad)} data-paper={rebuilt ? '' : undefined}>
               <h3 id="coach-notes-heading" className="t-label m-0">Coach notes</h3>
               {activeVideo.coachNotes.length === 0 ? (
                 <p className="t-muted mt-[var(--s2)]">No coach notes on this round.</p>
               ) : (
                 <ul className="mt-[var(--s2)] list-none space-y-[var(--s3)] p-0">
                   {activeVideo.coachNotes.map((note, index) => (
-                    <li key={index} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                    <li key={index} className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.note)}>
                       <p className="whitespace-pre-wrap text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-100)]">{note.text}</p>
                       <p className="t-muted mt-[var(--s2)]">
                         {[note.coach_name, formatGymStamp(note.noted_at)].filter(Boolean).join(' · ')}
@@ -416,9 +427,11 @@ export default function AthleteVideoAnalysisPage() {
             </section>
           </section>
         ) : null}
+        {/* Switched off until a round is chosen: a drawing, with nothing to say or press, and only where there is room for it. */}
+        {rebuilt && !activeVideo ? <div className={`${s.cabinet} ${s.dark}`} aria-hidden="true"><i className={s.glass} /></div> : null}
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 ref={roundsHeadingRef} tabIndex={-1} className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>Your rounds</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.reel)}>
+          <h2 ref={roundsHeadingRef} tabIndex={-1} className="t-command m-0" style={headed}>Your rounds</h2>
           {listError ? (
             <div className="alert alert--warning" role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
@@ -448,7 +461,7 @@ export default function AthleteVideoAnalysisPage() {
           ) : videos.length === 0 ? null : (
             <div className="mt-[var(--s4)] space-y-[var(--s3)]">
               {videos.map((v) => (
-                <div key={v.video_session_id} data-film-row={v.video_session_id} tabIndex={-1} className="mat-leather--raised flex items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]">
+                <div key={v.video_session_id} data-film-row={v.video_session_id} tabIndex={-1} className={wear('mat-leather--raised flex items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]', s.strip)}>
                   <div>
                     <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{v.title}</p>
                     <p className="t-muted mt-[var(--s1)]">{v.file_name} · {formatBytes(v.file_size_bytes)} · {v.status}</p>
@@ -490,8 +503,8 @@ export default function AthleteVideoAnalysisPage() {
           </button>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>What SHADOW noticed</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.sheet}`)}>
+          <h2 className="t-command m-0" style={headed}>What SHADOW noticed</h2>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             {observationError ? (
               <div className="alert alert--warning" role="alert">
@@ -534,7 +547,7 @@ export default function AthleteVideoAnalysisPage() {
           </div>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.sheet}`)}>
           <h2 className="t-label m-0">Automatic scoring — not built</h2>
           <div className="mt-[var(--s3)] grid gap-[var(--s3)] sm:grid-cols-2">
             {['Skill Recognition', 'Technique Scoring'].map((p) => (
@@ -546,7 +559,7 @@ export default function AthleteVideoAnalysisPage() {
           </div>
         </section>
 
-        <div className="flex flex-wrap gap-[var(--s4)]">
+        <div className={wear('flex flex-wrap gap-[var(--s4)]', s.foot)}>
           <Link href="/athlete/dashboard" className="btn btn--ghost min-h-[var(--tap)]">
             Back to your dashboard
           </Link>

@@ -1,11 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './SignUpBook.module.css';
 
 // Program memberships and scholarships (radar rows "Membership Tracking" and
 // "Scholarship Tracking"). A scholarship is a stored DISCOUNT on a real
@@ -190,8 +193,13 @@ async function errorFrom(response: Response, fallback: string): Promise<Error> {
   return new Error(err.error || `${fallback} (${response.status})`);
 }
 
+/** In the new look a table too wide for its sheet moves in a box of its own, and the fields under it stay put. */
+function Wide({ newLook, children }: { newLook: boolean; children: ReactNode }) {
+  return newLook ? <div className={s.wide}>{children}</div> : <>{children}</>;
+}
+
 // Keyed by athlete, so switching athletes starts from a clean read, form and error.
-function SupportRecords({ athleteId }: { athleteId: string }) {
+function SupportRecords({ newLook, athleteId }: { newLook: boolean; athleteId: string }) {
   const [rows, setRows] = useState<SupportRow[]>([]);
   const [load, setLoad] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [form, setForm] = useState({ support_kind: '', provided_on: '' });
@@ -267,6 +275,7 @@ function SupportRecords({ athleteId }: { athleteId: string }) {
       ) : rows.length === 0 ? (
         <p className="t-body mt-[var(--s3)]">No support recorded for this athlete.</p>
       ) : (
+        <Wide newLook={newLook}>
         <table className="ledger mt-[var(--s3)]">
           <caption className="text-left">Support provided</caption>
           <thead>
@@ -289,6 +298,7 @@ function SupportRecords({ athleteId }: { athleteId: string }) {
             ))}
           </tbody>
         </table>
+        </Wide>
       )}
 
       <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2">
@@ -313,7 +323,8 @@ function SupportRecords({ athleteId }: { athleteId: string }) {
   );
 }
 
-function SupportSection({ athletes, athletesLoad, onRetryAthletes, athleteId, onAthlete }: {
+function SupportSection({ newLook, athletes, athletesLoad, onRetryAthletes, athleteId, onAthlete }: {
+  newLook: boolean;
   athletes: AthleteOption[];
   athletesLoad: 'loading' | 'loaded' | 'unavailable';
   onRetryAthletes: () => void;
@@ -321,8 +332,11 @@ function SupportSection({ athletes, athletesLoad, onRetryAthletes, athleteId, on
   onAthlete: (athleteId: string) => void;
 }) {
   return (
-    <section className="mat-paper mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="support-heading">
-      <h2 id="support-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Support provided</h2>
+    <section
+      {...(newLook ? { className: `${s.sheet} ${s.support}`, 'data-paper': true } : { className: 'mat-paper mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]' })}
+      aria-labelledby="support-heading"
+    >
+      <h2 id="support-heading" className={newLook ? undefined : 't-command'} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>Support provided</h2>
       <div className="field mt-[var(--s3)]">
         <label className="t-label" htmlFor="support-athlete">Support for</label>
         <select id="support-athlete" className="select" value={athleteId} disabled={athletesLoad === 'loading'}
@@ -339,12 +353,14 @@ function SupportSection({ athletes, athletesLoad, onRetryAthletes, athleteId, on
             hint="Or open Support on a membership row." onCheckAgain={onRetryAthletes} />
         )}
       </div>
-      {athleteId && <SupportRecords key={athleteId} athleteId={athleteId} />}
+      {athleteId && <SupportRecords key={athleteId} newLook={newLook} athleteId={athleteId} />}
     </section>
   );
 }
 
 export default function MembershipsPage() {
+  // The new look (SignUpBook.module.css) is the same page in other clothes.
+  const newLook = useRoomLook('backOffice') === 'new';
   const [items, setItems] = useState<MembershipRow[]>([]);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   // Until the roster read comes back, an empty picker is not a gym with no athletes.
@@ -762,7 +778,11 @@ export default function MembershipsPage() {
   // or more, it stays where it was. One element, placed in one spot or the other.
   const programsFirst = programsLoad === 'loaded' && programs.length === 0;
   const programsCatalog = (
-    <section className={`mat-paper ${programsFirst ? 'mb-[var(--s5)]' : 'mt-[var(--s5)]'} overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]`}>
+    <section
+      {...(newLook
+        ? { className: `${s.sheet} ${s.programs}`, 'data-paper': true }
+        : { className: `mat-paper ${programsFirst ? 'mb-[var(--s5)]' : 'mt-[var(--s5)]'} overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]` })}
+    >
       {programsLoad === 'loading' ? (
         <div className="flex justify-center py-[var(--s5)]">
           <span className="working">Loading programs…</span>
@@ -778,6 +798,7 @@ export default function MembershipsPage() {
           <p className="empty-msg mx-auto">Create the first program to enroll athletes into it.</p>
         </div>
       ) : (
+        <Wide newLook={newLook}>
         <table className="ledger">
           <caption className="text-left">
             Programs
@@ -811,8 +832,9 @@ export default function MembershipsPage() {
             })}
           </tbody>
         </table>
+        </Wide>
       )}
-      <div className="mt-[var(--s4)] flex items-center gap-[var(--s2)]">
+      <div className={newLook ? s.create : 'mt-[var(--s4)] flex items-center gap-[var(--s2)]'}>
         <label className="t-label" htmlFor="program-create-name">Program name</label>
         <input id="program-create-name" className="input" value={catalogProgramName}
           onChange={(e) => setCatalogProgramName(e.target.value)} />
@@ -830,10 +852,10 @@ export default function MembershipsPage() {
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
-            <p className="t-eyebrow">Revenue</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Program Memberships</h1>
+        <div className={newLook ? s.room : 'mx-auto w-full max-w-4xl'}>
+          <header className={newLook ? undefined : 'mb-[var(--s5)]'}>
+            {newLook ? null : <p className="t-eyebrow">Revenue</p>}
+            <h1 className={newLook ? undefined : 't-command mt-[var(--s3)]'} style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Program Memberships</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Who is enrolled in what, with scholarships recorded as discounts — a full scholarship
               is 100%, never an athlete waved invisibly past the system. No billing happens here;
@@ -866,7 +888,7 @@ export default function MembershipsPage() {
                no /admin route. The design system's own guardian-portal screen
                is the pattern: .field / .input / .select / .btn on a paper
                panel. */
-            <section className="mat-paper mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
+            <section {...(newLook ? { className: `${s.sheet} ${s.form}`, 'data-paper': true } : { className: 'mat-paper mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]' })}>
               <div className="grid gap-[var(--s3)] md:grid-cols-2">
                 <div className="field">
                   <label className="t-label" htmlFor="membership-athlete">Athlete</label>
@@ -953,7 +975,7 @@ export default function MembershipsPage() {
           ) : (
             /* Enrollments are records, not cards: one ruled row each, on the
                sheet this office keeps its registers on. */
-            <section className="mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
+            <section {...(newLook ? { className: `${s.sheet} ${s.book}`, 'data-paper': true } : { className: 'mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]' })}>
               <table className="ledger">
                 <caption className="text-left">Program memberships</caption>
                 <thead>
@@ -1026,7 +1048,7 @@ export default function MembershipsPage() {
             </section>
           )}
 
-          <SupportSection athletes={supportAthletes} athletesLoad={athletesLoad} onRetryAthletes={retryAthletes}
+          <SupportSection newLook={newLook} athletes={supportAthletes} athletesLoad={athletesLoad} onRetryAthletes={retryAthletes}
             athleteId={supportAthleteId} onAthlete={setSupportAthleteId} />
 
           {programsFirst ? null : programsCatalog}
