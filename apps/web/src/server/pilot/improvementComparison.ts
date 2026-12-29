@@ -28,9 +28,10 @@
 // and the answer shown for an option (3.2) is the same under every order arm.
 //
 // Readings of the design kept here:
-//   * when two or more of a band's options are not out for a limit (section 6, "at least two options in a band could be
-//     compared") and one has an unconfirmed limit, no option is named anywhere (4.5: "No option is named");
-//   * a band where any option not out for a limit has fewer episodes than the least (4.3, "of each option in the band"),
+//   * when two or more of a band's options could be compared (section 6, "at least two options in a band could be
+//     compared": not out for a limit, with a standing that can be read) and one has an unconfirmed limit, no option is
+//     named anywhere (4.5: "No option is named");
+//   * a band where any option that could be compared has fewer episodes than the least (4.3, "of each option in the band"),
 //     and at least two could be compared, names nothing, and then no option is named anywhere, as with a limit, so the
 //     option tried more often cannot win by habit (section 8: "Familiar options must not win by habit"); when nothing is
 //     named for that reason the coach sees 4.5's "Not enough evidence to order these";
@@ -364,8 +365,8 @@ export function compareOptions(
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
       && (settings.size === 1 || standing(o.option)?.setting === 'shown_elsewhere');
     const beats = (x: BandOption, y: BandOption) => differences.some((d) => d.option === x.option && d.against === y.option && d.low > 0);
-    // A short band names nothing, so it cannot make the bands disagree; below, it also stops naming in every band, and
-    // so does a limit to confirm, which is read before the bands are put together.
+    // A short band, or one with fewer than two options to compare, names nothing, so it cannot make the bands disagree.
+    // Below, a short band also stops naming in every band (TOO_FEW_EPISODES), and so does any limit to confirm.
     const blocked = tooFewEpisodes.length > 0 || compared.length < 2;
     const winner = blocked ? undefined : compared.find((x) => canBeNamed(x) && compared.every((y) => y === x || beats(x, y)));
     return {

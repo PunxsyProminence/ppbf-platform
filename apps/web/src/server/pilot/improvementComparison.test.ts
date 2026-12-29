@@ -145,6 +145,27 @@ describe('the wider range', () => {
     expect(option0(c, KA).order).toEqual({ value: expect.closeTo(1.3, 12), variance: expect.closeTo(3.38 / 2 / 2, 12), df: 2 });
   });
 
+  it('gives an episode its own range from the scatter between episodes whole, m of 1, when that is the larger', () => {
+    // Between: (3.38 + 0) / 2 = 1.69 on two degrees. Simple: spread 8.4 / 32 x 0.4 = 0.105, the smaller.
+    const w1 = compareOptions(scatter, STANDINGS, VALUES, { ...ARMS, range: 'wider' }).episodes.find((e) => e.executionId === 'w1')!;
+    const half = tMultiple(2, 0.9) * 1.3;
+    expect([w1.low, w1.high]).toEqual([expect.closeTo(2.6 - half, 12), expect.closeTo(2.6 + half, 12)]);
+    const simple = compareOptions(scatter, STANDINGS, VALUES, ARMS).episodes.find((e) => e.executionId === 'w1')!;
+    const simpleHalf = tMultiple(32, 0.9) * Math.sqrt(0.2625 * 0.4);
+    expect([simple.low, simple.high]).toEqual([expect.closeTo(2.6 - simpleHalf, 12), expect.closeTo(2.6 + simpleHalf, 12)]);
+  });
+
+  it('gives an episode its range from the scatter of changes under every order arm', () => {
+    const twoSessions = episodes([
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 2 },
+      { option: B, before: LOW, after: LOW, sessions: 2 }, { option: B, before: LOW, after: LOW, sessions: 2 },
+    ]);
+    const wider = { ...ARMS, range: 'wider' } as const;
+    const plain = compareOptions(twoSessions, STANDINGS, VALUES, wider).episodes;
+    expect(compareOptions(twoSessions, STANDINGS, VALUES, { ...wider, order: 'per_session' }).episodes).toEqual(plain);
+    expect(compareOptions(twoSessions, STANDINGS, VALUES, { ...wider, order: 'pulled', pull: 2 }).episodes).toEqual(plain);
+  });
+
   it('keeps the simple figure when the scatter is the smaller', () => {
     const c = compareOptions(episodes([{ option: A, before: LOW, after: HIGH }, { option: A, before: LOW, after: HIGH }, { option: B, before: LOW, after: LOW }]),
       STANDINGS, VALUES, { ...ARMS, range: 'wider' });
@@ -164,10 +185,10 @@ describe('a bad value or arm is a caller\'s bug and throws', () => {
     ['least episodes 0', { minEpisodesPerOption: 0 }, {}], ['least episodes 1.5', { minEpisodesPerOption: 1.5 }, {}],
     ['edges not ascending', { bandEdges: { sessions: [3, 2], days: [], startingLevel: [] } }, {}],
     ['edges not numbers', { bandEdges: { sessions: [], days: [Number.NaN], startingLevel: [] } }, {}],
-    ['smallest change 0', { smallestChange: 0 }, {}],
+    ['smallest change 0', { smallestChange: 0 }, {}], ['smallest change infinite', { smallestChange: Number.POSITIVE_INFINITY }, {}],
     ['unknown order', {}, { order: 'average' as ComparisonArms['order'] }], ['unknown range', {}, { range: 'widest' as ComparisonArms['range'] }],
     ['pulled with no K0', {}, { order: 'pulled', pull: null }], ['pulled with K0 0', {}, { order: 'pulled', pull: 0 }],
-    ['pulled with K0 NaN', {}, { order: 'pulled', pull: Number.NaN }], ['K0 on per_session', {}, { order: 'per_session', pull: 1 }],
+    ['pulled with K0 NaN', {}, { order: 'pulled', pull: Number.NaN }], ['pulled with K0 infinite', {}, { order: 'pulled', pull: Number.POSITIVE_INFINITY }], ['K0 on per_session', {}, { order: 'per_session', pull: 1 }],
   ];
   it.each(bad)('%s', (_name, values, arms) => {
     expect(() => assertComparisonSetup({ ...VALUES, ...values }, { ...ARMS, ...arms })).toThrow(/^COMPARISON_SETUP_INVALID: /);

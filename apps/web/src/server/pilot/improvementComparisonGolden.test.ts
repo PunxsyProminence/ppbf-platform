@@ -113,6 +113,8 @@ interface Want {
   readonly comparedWith?: readonly string[];
   /** The options each band's named option was compared with, by band key. */
   readonly bandComparedWith?: Readonly<Record<string, readonly string[]>>;
+  /** The band keys, in the order given. */
+  readonly bandOrder?: readonly string[];
   /** Episodes' own answers, by execution id: only the ids given are checked. */
   readonly episodeAnswers?: Readonly<Record<string, Answer>>;
   /** Lows of the difference test, [option, against, low], in the first band that has the pair, worked out apart from this code (scipy's t), to 9 places. */
@@ -154,7 +156,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'ruling-c-abstains-on-one', why: 'ruling C abstains on one of A\'s episodes, so A\'s answer is not known',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...RISING }, { option: B, ...FLAT }]), standings: allClear(KA, KB), values: VALUES, arms: ARMS,
-    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'either_way' }, episodeAnswers: { w2: 'not_known' } },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'either_way' }, episodeAnswers: { w1: 'after_better', w2: 'not_known' } },
   },
   {
     id: 'spread-zero', why: 'every reading the same within its five: no spread, no range, nothing said',
@@ -346,6 +348,54 @@ const CASES: GoldenCase[] = [
     ]),
     standings: allClear(KA, KB, KC, KD), values: { ...twoBands([5, 20]), minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: null, abstain: 'BANDS_DISAGREE', bandNamed: { '0|0|0': null, '1|0|0': null, '2|0|0': null } },
+  },
+  {
+    id: 'not-known-still-beaten', why: 'B\'s answer is not known (its baseline was rising), but its change is as large as A\'s: A does not beat every other option, so nothing is named (4.3)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...RISING }, { option: C, ...FLAT }]), standings: allClear(KA, KB, KC), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'not_known', [KC]: 'either_way' } },
+  },
+  {
+    id: 'not-known-beaten', why: 'B\'s answer is not known and its change is 0: A beats it and C, and is named compared with both',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, before: [1, 2, 3, 4, 5], after: [3, 3, 3, 3, 3] }, { option: C, ...FLAT }]),
+    standings: allClear(KA, KB, KC), values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'not_known', [KC]: 'either_way' }, comparedWith: [KB, KC] },
+  },
+  {
+    id: 'standing-setting-no-limit', why: 'B\'s standing has a setting and no limit: a limit that cannot be read is never read as none (section 6)',
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
+  },
+  {
+    id: 'standing-limit-no-setting', why: 'B\'s standing has a limit and no setting: the setting is not taken as not known',
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'clear' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
+  },
+  {
+    id: 'worse-below-smallest-change', why: 'B\'s whole range is below minus the smallest change, so it is worse after, not little change (3.2: smaller, in both directions)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...HARMFUL }]), standings: allClear(KA, KB), values: { ...VALUES, smallestChange: 1 }, arms: ARMS,
+    want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'after_worse' } },
+  },
+  {
+    id: 'wider-pools-left-out', why: 'under the wider range, C\'s scatter counts though C is past a limit: the scatter is over all this athlete\'s options, so A\'s range is wide and nothing is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }, { option: C, ...FLAT }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: { ...ARMS, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC] },
+  },
+  {
+    id: 'bands-in-order-of-days', why: 'two bands on days, the longer work first: bands are listed by sessions, then days, then starting level',
+    episodes: episodes([{ option: A, ...STRONG, sessions: 2, days: 9 }, { option: B, ...FLAT, sessions: 2, days: 9 }, { option: A, ...STRONG }, { option: B, ...FLAT }]),
+    standings: allClear(KA, KB), values: { ...VALUES, bandEdges: { ...VALUES.bandEdges, days: [5] } }, arms: ARMS,
+    want: { named: KA, abstain: null, bandOrder: ['0|0|0', '0|1|0'] },
+  },
+  {
+    id: 'confirm-in-order', why: 'C to confirm in the short band and B in the long one: the list to confirm is sorted by option',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: C, ...FLAT },
+      { option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 10 },
+    ]),
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' }, [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } },
+    values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB, KC].sort() },
   },
   {
     id: 'too-few-band-names-nothing', why: 'the long band would name C over A, beside B, once, which is short: it names nothing, so the bands cannot disagree, and the reason is too few episodes',
@@ -601,6 +651,7 @@ describe('comparison golden vectors', () => {
     if (want.improvedAfter) expect(Object.fromEntries(got.episodes.map((e) => [e.executionId, e.improvedAfter]))).toEqual(want.improvedAfter);
     if (want.leftOutForLimit) expect(got.bands.flatMap((b) => b.leftOutForLimit)).toEqual(want.leftOutForLimit);
     if (want.confirm) expect(got.confirm).toEqual(want.confirm);
+    if (want.bandOrder) expect(got.bands.map((b) => b.band)).toEqual(want.bandOrder);
     if (want.unreadable) expect(got.unreadable).toEqual(want.unreadable);
     for (const [band, name] of Object.entries(want.bandNamed ?? {})) expect(got.bands.find((b) => b.band === band)?.named).toBe(name);
     for (const [band, keys] of Object.entries(want.comparable ?? {})) expect(got.bands.find((b) => b.band === band)?.comparable).toEqual(keys);
