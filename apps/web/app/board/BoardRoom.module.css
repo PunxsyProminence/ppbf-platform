@@ -6,7 +6,7 @@
    who sits in a seat. The stamps ("Suppressed", "Not your seat") are the house look's and are not touched. */
 
 @media screen {
-.room { max-width: 1480px; overflow-wrap: anywhere; }
+.room { max-width: 1480px; overflow-wrap: break-word; }
 .room#boardroom > * { margin-top: 0; }
 .room#boardroom > * + * { margin-top: 34px; }
 .room#boardroom > header { padding: 0; border: 0; }
@@ -57,4 +57,4 @@
   .room#boardroom > section:last-child { padding: 26px 10px 34px; border-width: 8px; border-radius: 26px; gap: 24px; }
 }
 /* Colours the reader's own: every part keeps an edge. */
-@media screen and (forced-colors: active) { .room#boardroom > :is(nav, section), .room#boardroom article { border: 2px solid; } }
+@media screen and (forced-colors: active) { .room#boardroom > :is(nav, section), .room#boardroom > section:last-child > article { border: 2px solid !important; } }
