@@ -13,6 +13,7 @@ import { apiBase } from '@/lib/apiBase';
 import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import { roleWords } from '@/src/shared/roleWords';
 import { isRefusalSurface } from "./buildingMap";
+import BarSlides from "./BarSlides";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
 import { canUseOperationsHub } from "./operationsAccess";
@@ -326,9 +327,12 @@ export default function GlobalRoleHeader() {
             signed in), which is what gives the corridor the width, and the group
             may wrap, so a long role name moves the corridor to a row of its own
             rather than clipping it. The caption is `hidden` on its own element,
-            which has no competing display class. PROPOSED. */}
+            which has no competing display class. PROPOSED.
+            2026-12-29: it steps off tablets and laptops too, for the same
+            reason. It was the 150px that broke an administrator's bar onto a
+            second row at 1280. */}
         <div className="flex flex-wrap items-center gap-[var(--s4)]">
-          <span className={`${EYEBROW} hidden sm:inline`}>Session active</span>
+          <span className={`${EYEBROW} hidden min-[1600px]:inline`}>Session active</span>
           {/* An engraved plate, not a painted one. This badge was
               .mat-brass--patina with ink type, which reads fine in a mockup and
               fails in pixels: patina is a mottled material, and its gradient
@@ -460,6 +464,7 @@ export default function GlobalRoleHeader() {
           Only on this full branch: a signed-out, /login or refusal screen
           gets no bar, and JobBar checks the same itself. */}
       <JobBar variant="rail" />
+      <BarSlides />
     </header>
   );
 }
