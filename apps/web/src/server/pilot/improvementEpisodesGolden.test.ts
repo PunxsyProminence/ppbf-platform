@@ -4,9 +4,10 @@
  *
  * The simulation (slice 3) will run a Python copy of improvementEpisodes.ts, and it must give the same answers. This suite
  * writes what the TypeScript gives for a fixed set of made-up records to research/sim/golden/improvement_episodes.json and
- * fails when the file no longer matches. Each case also carries the reasons a person wrote down for it before the run, so a
- * wrong answer cannot be written into the file without this suite failing. No Python copy exists yet: slice 3a adds it,
- * with its section in research/sim/README.md.
+ * fails when the file no longer matches. Each case also carries the reasons a person wrote down for it before the run, and
+ * the cases about which readings a phase takes also carry its days, sessions and change, so a wrong answer of those kinds
+ * cannot be written into the file without this suite failing. No Python copy exists yet: slice 3a adds it, with its section
+ * in research/sim/README.md.
  *
  * NO POLICY LIVES HERE. N and the after-time limit are chosen to land on an edge, not values anyone approved. Every
  * record is made up.
@@ -28,6 +29,7 @@ import {
   type EpisodeReading,
   type EpisodeReason,
   type EpisodeRules,
+  type EpisodesResult,
   type EpisodeTarget,
   type RecordedOption,
   type TargetReason,
@@ -69,6 +71,9 @@ const lighter = (lastN: number): EpisodeRules => ({ rule2: { version: 'lighter',
 
 type Want = Readonly<Record<string, readonly EpisodeReason[]>> | { readonly target: readonly TargetReason[] } | { readonly throws: string };
 
+/** Hand-written days (as day numbers) of each phase, the sessions counted and, where given, the change. */
+type Phases = Readonly<Record<string, { readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions: number; readonly change?: number }>>;
+
 interface GoldenCase {
   readonly id: string;
   readonly why: string;
@@ -76,12 +81,18 @@ interface GoldenCase {
   readonly rules: EpisodeRules;
   /** What was expected before the run: each execution's reasons, the target's, or the error. */
   readonly want: Want;
+  readonly phases?: Phases;
 }
+
+const FIVE_FIVE = { before: range(11, 15), after: range(23, 27) };
 
 const base = (over: Partial<EpisodeInput> = {}): EpisodeInput => ({ target: target(), readings: BASE_READINGS, executions: [work()], ...over });
 
 const CASES: GoldenCase[] = [
-  { id: 'strict-usable', why: 'five readings after the accept day, five after the last session', input: base(), rules: STRICT, want: { e1: [] } },
+  {
+    id: 'strict-usable', why: 'five readings after the accept day, five after the last session', input: base(), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
   {
     id: 'strict-reading-on-accept-day', why: 'a reading on the accept day is left out, so only four remain; the last five before the first session are still listed',
     input: base({ readings: energy([...range(10, 14), ...range(23, 27)]) }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
@@ -89,6 +100,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'strict-reading-between-sessions', why: 'a reading between the first and the last session is in neither phase',
     input: base({ readings: energy([...range(11, 15), 21, ...range(23, 27)], [2, 2, 3, 2, 3, 5, 4, 4, 3, 4, 5]) }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
   },
   {
     id: 'strict-reading-on-last-session-day', why: 'a reading on a stored session day is in neither phase, so only four after',
@@ -97,6 +109,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'two-sessions-one-day', why: 'two sessions on one day are counted as two',
     input: base({ executions: [work({ sessionDays: [D(22), D(20), D(20)] })] }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 3 } },
   },
   {
     id: 'hand-picked-no-acceptance', why: 'hand-picked work uses the day the option was recorded',
@@ -143,7 +156,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'strict-gap-trigger', why: 'a rule gap: the three days ending on the evaluation day raised it and are left out',
     input: base({ target: target({ trigger: { evaluationDay: D(16), firingSideDays: 3 } }), readings: energy([...range(11, 19), ...range(23, 27)]) }),
-    rules: STRICT, want: { e1: [] },
+    rules: STRICT, want: { e1: [] }, phases: { e1: { before: [12, 13, 17, 18, 19], after: range(23, 27), sessions: 2 } },
   },
   {
     id: 'strict-gap-trigger-too-few', why: 'the trigger days leave four before',
@@ -162,7 +175,14 @@ const CASES: GoldenCase[] = [
     id: 'after-limit-edge-out', why: 'the same reading with a limit of six is too late',
     input: base({ readings: energy([...range(11, 15), 23, 24, 25, 26, 29]) }), rules: { ...STRICT, afterWithinDays: 6 }, want: { e1: ['TOO_FEW_AFTER'] },
   },
-  { id: 'not-delivered', why: 'rule 1', input: base({ executions: [work({ adherence: 'not_delivered' })] }), rules: STRICT, want: { e1: ['NOT_DELIVERED'] } },
+  {
+    id: 'not-delivered', why: 'rule 1: not delivered, so no session days',
+    input: base({ executions: [work({ adherence: 'not_delivered', sessionDays: [] })] }), rules: STRICT, want: { e1: ['NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'not-delivered-with-session-days', why: 'session days are delivered sessions, so work not delivered that has them cannot be read',
+    input: base({ executions: [work({ adherence: 'not_delivered' })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
   { id: 'delivery-unknown', why: 'rule 1', input: base({ executions: [work({ adherence: 'unknown' })] }), rules: STRICT, want: { e1: ['NOT_DELIVERED'] } },
   { id: 'under-delivered', why: 'under-delivered is delivered', input: base({ executions: [work({ adherence: 'under_delivered' })] }), rules: STRICT, want: { e1: [] } },
   { id: 'no-option', why: 'rule 1', input: base({ executions: [work({ option: null })] }), rules: STRICT, want: { e1: ['OPTION_NOT_RECORDED'] } },
@@ -189,9 +209,9 @@ const CASES: GoldenCase[] = [
     want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_BEFORE'] },
   },
   {
-    id: 'other-work-not-delivered', why: 'work that was not delivered is not other work',
-    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', sessionDays: [D(24)] })] }), rules: STRICT,
-    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'TOO_FEW_AFTER'] },
+    id: 'other-work-not-delivered', why: 'work that was not delivered is not other work, and is not "not placed" either',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', sessionDays: [] })] }), rules: STRICT,
+    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
     id: 'other-work-unplaced', why: 'other work with no day cannot be shown to be outside the span',
@@ -250,17 +270,59 @@ const CASES: GoldenCase[] = [
   {
     id: 'behaviour-two-sessions-one-day', why: 'two behaviour readings on one day are two readings',
     input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 12, 12, 13, 14, 23, 23, 24, 25, 26], () => ['c1']) }),
-    rules: STRICT, want: { e1: [] },
+    rules: STRICT, want: { e1: [] }, phases: { e1: { before: [11, 12, 12, 13, 14], after: [23, 23, 24, 25, 26], sessions: 2 } },
+  },
+  {
+    id: 'behaviour-day-split-before', why: 'the fifth reading before is one of two on day 11, and which came first is not known',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 11, 12, 13, 14, 15, ...range(23, 27)], () => ['c1']) }),
+    rules: STRICT, want: { e1: ['DAY_SPLIT'] },
+  },
+  {
+    id: 'behaviour-day-split-after', why: 'the fifth reading after is one of two on day 27',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(11, 15), ...range(23, 27), 27], () => ['c1']) }),
+    rules: STRICT, want: { e1: ['DAY_SPLIT'] },
+  },
+  {
+    id: 'behaviour-day-whole-outside', why: 'two readings on day 10, the day before the five before, split nothing',
+    input: base({ target: target({ kind: 'behaviour', chosenDay: D(8), askDays: [D(8)] }), executions: [work({ recordedDay: D(9), acceptance: { option: A, day: D(9) } })],
+      readings: behaviour([10, 10, ...range(11, 15), ...range(23, 27)], () => ['c1']) }),
+    rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2 } },
   },
   {
     id: 'decrease', why: 'a behaviour better when it shows less: the change is turned round',
     input: base({ target: target({ kind: 'behaviour', better: 'decrease' }), readings: behaviour([...range(11, 15), ...range(23, 27)], () => ['c1']) }),
-    rules: STRICT, want: { e1: [] },
+    rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: -0.05 } },
   },
   {
     id: 'lighter-late-accept', why: 'lighter: readings before the accept day count; strict would leave two',
     input: base({ readings: energy([...range(5, 9), 18, 19, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(16) } })] }),
-    rules: lighter(2), want: { e1: [] },
+    rules: lighter(2), want: { e1: [] }, phases: { e1: { before: [5, 6, 7, 18, 19], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-day-split', why: 'lighter, N of 1: the last reading up to day 9 is one of two on day 9, and "before" holds the other',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(4, 9), 9, ...range(23, 27)], () => ['c1']),
+      executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: lighter(1), want: { e1: ['DAY_SPLIT'] },
+  },
+  {
+    id: 'lighter-day-whole', why: 'lighter, N of 2: both readings of day 9 go, and nothing is split',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(4, 9), 9, ...range(23, 27)], () => ['c1']),
+      executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: lighter(2), want: { e1: [] }, phases: { e1: { before: range(4, 8), after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-day-split-not-reached', why: 'lighter, N of 1: day 9 is split, but "before" is the five readings after it',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([8, 9, 9, ...range(11, 15), ...range(23, 27)], () => ['c1']),
+      executions: [work({ acceptance: { option: A, day: D(16) } })] }),
+    rules: lighter(1), want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2 } },
+  },
+  {
+    id: 'lighter-earlier-start-day-only', why: 'earlier work placed only by its start day makes this a second option, so the last N up to the ask go too',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', startDay: D(2), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
     id: 'lighter-accept-day-not-counted', why: 'lighter: the five readings between the chosen day and the accept day, the accept day included, all count',
@@ -326,6 +388,7 @@ const CASES: GoldenCase[] = [
       ],
     },
     rules: lighter(2), want: { e1: [], e2: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2 }, e2: { before: [37, 38, 41, 42, 43], after: range(46, 50), sessions: 1 } },
   },
   {
     id: 'lighter-second-no-ask', why: 'second work chosen through options with no ask before its first session has no day to count from',
@@ -404,6 +467,16 @@ describe('episode golden vectors', () => {
     } else {
       expect(got.state).toBe('read');
       expect(Object.fromEntries(got.episodes!.map((e) => [e.executionId, e.reasons]))).toEqual(c.want);
+    }
+  });
+
+  it.each(CASES.filter((c) => c.phases).map((c) => [c.id, c] as const))('%s takes the readings written down for it', (_id, c) => {
+    const result = run(c) as EpisodesResult;
+    for (const [id, want] of Object.entries(c.phases!)) {
+      const episode = result.episodes.find((e) => e.executionId === id)!;
+      const days = (side: readonly number[]) => side.map((i) => c.input.readings[i].day);
+      expect([days(episode.before), days(episode.after), episode.sessions]).toEqual([want.before.map(D), want.after.map(D), want.sessions]);
+      if (want.change !== undefined) expect(episode.change).toBeCloseTo(want.change, 12);
     }
   });
 
