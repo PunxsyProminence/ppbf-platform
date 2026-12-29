@@ -524,15 +524,30 @@ describe("today's schedule comes from the scheduler, and a failed read is not an
     expect(screen.queryByText(/No class is scheduled for you today/i)).toBeNull();
   });
 
-  test('a cancelled class stays listed and is marked cancelled', async () => {
+  // Until the class is over the board at the top of the page lists it too, so it is there twice in the morning and
+  // once in the evening. Wherever it is listed it says Cancelled beside it. The clock is held, so that the hour the
+  // suite runs at decides nothing.
+  test.each([
+    ['before it was to start', '2026-12-29T14:00:00Z', 2],
+    ['after it was to end', '2026-12-30T01:00:00Z', 1],
+  ])('a cancelled class stays listed and is marked cancelled, %s', async (_when, now, places) => {
     // Dropping it would leave a coach who remembers it on the calendar unable
     // to tell a cancellation from a class the read never returned.
-    await renderWorkspace({
-      scheduler: () => jsonResponse({ ok: true, classes: [classToday({ status: 'cancelled' })] }),
-    });
+    jest.useFakeTimers({ now: new Date(now), advanceTimers: true });
+    try {
+      await renderWorkspace({
+        scheduler: () => jsonResponse({ ok: true, classes: [classToday({ status: 'cancelled' })] }),
+      });
 
-    expect(screen.queryByText('Foundations Boxing')).not.toBeNull();
-    expect(screen.queryByText('Cancelled')).not.toBeNull();
+      const listed = screen.getAllByText('Foundations Boxing');
+      expect(listed).toHaveLength(places);
+      for (const title of listed) {
+        const row = title.closest('li, article, div') as HTMLElement;
+        expect(within(row).queryAllByText('Cancelled')).toHaveLength(1);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("a class on another day is not drawn under today's heading", async () => {
