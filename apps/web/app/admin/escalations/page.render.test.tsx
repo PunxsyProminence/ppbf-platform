@@ -642,6 +642,7 @@ describe('closing an escalation that fails or whose reply is lost (ADMINRECS-1, 
     await pressResolve();
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByText(/^Not resolved: Forbidden/)).toBeTruthy());
+    expect(document.activeElement).toBe(within(dialog).getByRole('textbox'));
     expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe(REASON);
     expect(h.gets.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('Escalation resolved.')).toBeNull();
