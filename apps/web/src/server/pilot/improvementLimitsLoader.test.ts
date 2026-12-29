@@ -57,7 +57,8 @@ it('a count that fails is unavailable, never 0, and the log names no one', async
   mockCount.mockRejectedValue(new TypeError('connection lost'));
   const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect((await loadImprovementLimits(actor, 'fake-athlete', '2026-12-29')).hardOpenDaysIn7).toBe('unavailable');
+    expect(await loadImprovementLimits(actor, 'fake-athlete', '2026-12-29'))
+      .toEqual({ reading: reading(CAP), hardOpenDaysIn7: 'unavailable', throughDay: '2026-12-29' });
     expect(log).toHaveBeenCalledWith({ event: 'improvement-limits-hard-open-count-failed', name: 'TypeError' });
   } finally {
     log.mockRestore();

@@ -104,6 +104,13 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-supervision-blank', 'a minor whose supervision words are blank', minor(undefined, { supervision: { ...SUPERVISION, value_text: '  ' } })),
   limits('minor-missing-and-malformed', 'a minor with a limit missing and a stage off the ladder', minor(cap('full_contact', 2), { heat_exposure_minutes_per_session: null })),
   limits('minor-heat-zero', 'a heat limit of 0 minutes is a limit', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: 0 } })),
+  limits('minor-heat-true', 'a minor whose heat number is true: true is not a number', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: true as unknown as number } })),
+  limits('minor-7-day-true', 'a minor whose 7-day number is true', minor(cap('open_sparring', true))),
+  limits('minor-supervision-null', 'a supervision row with no words', minor(undefined, { supervision: { ...SUPERVISION, value_text: null as unknown as string } })),
+  limits('minor-supervision-bom', 'words that are only U+FEFF are blank: JavaScript trim removes it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\ufeff' } })),
+  limits('minor-supervision-x1c', 'words that are only U+001C are not blank: JavaScript trim keeps it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\x1c' } }), ONE),
+  limits('age-null', 'an age that is neither true nor false: nobody\'s age is known', reading(null as unknown as boolean, ALL_LIMITS, cap('open_sparring', 2))),
+  limits('age-text', 'an age given as text, with nothing set', reading('yes' as unknown as boolean, {}, null)),
 
   // ── adults ──
   limits('adult-nothing-set', 'an adult with nothing set: nothing stops an option', adult()),
@@ -115,7 +122,10 @@ const CASES: readonly GoldenCase[] = [
   limits('adult-heat-not-number', 'an adult whose heat limit holds no number', adult(null, { heat_exposure_minutes_per_session: { ...HEAT, value_number: null } })),
   limits('adult-cut-not-number', 'an adult whose weight-cut number cannot be read: no option is a weight cut', adult(null, { weight_cut_max_percent_body_weight: { ...CUT, value_number: null } })),
   limits('adult-supervision-blank', 'an adult whose supervision words are blank', adult(null, { supervision: { ...SUPERVISION, value_text: '' } })),
-  limits('adult-unknown-levels', 'levels not known, with nothing set', adult(), UNKNOWN),
+  limits('adult-unknown-levels', 'levels not known, with nothing set: only the free-text step is held back', adult(), UNKNOWN),
+  limits('adult-unknown-heat-set', 'levels not known, with no contact limit set: the coach confirms heat and supervision', heatSet, UNKNOWN, { confirmations: [] }),
+  limits('adult-unknown-stage-set', 'levels not known beside a stage', adult(cap('open_sparring', null)), UNKNOWN),
+  limits('adult-days-true', 'a count of true is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: true as unknown as number }),
   limits('free-text-readable', 'a free-text step whose stored level reads none is still not trusted', adult(cap('open_sparring', null)), [workout('fake-workout-ft', [item(), item({ freeText: true })])]),
 
   // ── contact stage ──
@@ -147,6 +157,22 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-seven-day-past', 'a minor at the 7-day number', minor(cap('open_sparring', 1)), SPARRING, { hardOpenDaysIn7: 1 }),
   limits('minor-count-failed', 'a minor whose days could not be counted: the count is not a limit, so the list stands', minor(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: 'unavailable' }),
 
+  // ── a level not known is at least what can be read of it ──
+  limits('floor-workout-past-stage', 'a workout with a free-text step is past the stage its readable levels pass', adult(cap('conditioned', null)), [
+    workout('fake-workout-floor-a', [item({ storedLevel: 'open_sparring' }), item({ freeText: true })]),
+    workout('fake-workout-floor-b', [item({ storedLevel: 'light_technical' }), item({ freeText: true, storedLevel: 'controlled_sparring' })]),
+    workout('fake-workout-floor-c', [item({ storedLevel: 'light_technical' }), item({ freeText: true })]),
+  ]),
+  limits('floor-drill-past-stage', 'a drill whose demand level cannot be read is past the stage its own level passes', adult(cap('light_technical', null)),
+    [drill('fake-drill-f', 'open_sparring', 'B', { A: 'none', B: null }), drill('fake-drill-g', 'none', 'B', { A: 'none', B: null })]),
+  ...[1, 2].map((days) => limits(`floor-seven-day-${days}-of-2`, 'a level not known at the 7-day edge: only a sparring-level floor passes it', adult(cap(null, 2)),
+    [drill('fake-drill-h', 'controlled_sparring', 'B', { B: null }), drill('fake-drill-i', 'conditioned', 'B', { B: null }), drill('fake-drill-j', null, 'A', { A: null })],
+    { hardOpenDaysIn7: days })),
+  limits('floor-demand-record-null', 'a demand record that cannot be read: past both by the drill\'s own level', adult(cap('conditioned', 2)),
+    [drill('fake-drill-k', 'open_sparring', 'A', null as unknown as Out)], { hardOpenDaysIn7: 5 }),
+  limits('minor-floor-past-stage', 'a minor\'s workout with a free-text step, past the stage', minor(cap('conditioned', 2)),
+    [workout('fake-workout-floor-a', [item({ storedLevel: 'open_sparring' }), item({ freeText: true })])]),
+
   // ── heat and supervision: the coach's "fits this limit" ──
   limits('confirm-none', 'heat and supervision set, nothing confirmed', heatSet, ONE, { confirmations: [] }),
   limits('confirm-both', 'both confirmed for this option and row', heatSet, ONE),
@@ -160,6 +186,9 @@ const CASES: readonly GoldenCase[] = [
   limits('confirm-changed-to-fit', 'does not fit, then fits: the later answer stands', heatSet, ONE, {
     confirmations: [{ optionKey: 'fake-drill-a', limitType: 'supervision', limitId: SUPERVISION.limit_id, answer: 'does_not_fit' }, ...fits(['fake-drill-a'])] }),
   limits('confirm-workout', 'a workout waits for the same answers', heatSet, [workout('fake-workout-a', [item()])], { confirmations: [] }),
+  limits('confirm-equal-ids', 'heat and supervision rows with one id: an answer is for its own limit', adult(null, {
+    heat_exposure_minutes_per_session: { ...HEAT, limit_id: 'fake-same-2' }, supervision: { ...SUPERVISION, limit_id: 'fake-same-2' } }), ONE, {
+    confirmations: [{ optionKey: 'fake-drill-a', limitType: 'heat_exposure_minutes_per_session', limitId: 'fake-same-2', answer: 'fits' }] }),
 
   // ── several at once ──
   limits('past-and-unconfirmed', 'past the stage and not confirmed: listed as past, both kept', minor(cap('light_technical', 2)), LADDER, { confirmations: [] }),
@@ -167,6 +196,7 @@ const CASES: readonly GoldenCase[] = [
   limits('past-twice', 'past the stage and the 7-day number', adult(cap('conditioned', 1)), SPARRING, { hardOpenDaysIn7: 4 }),
   limits('not-ordered-and-unconfirmed', 'not ordered and not confirmed', adult('unavailable', { heat_exposure_minutes_per_session: HEAT }), ONE, { confirmations: [] }),
   limits('no-options', 'nothing to list', minor(), []),
+  limits('duplicate-key', 'two options under one key: thrown, never listed', adult(), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
 
   // ── the level an option is compared at ──
   level('drill-own', 'a drill at its own level', drill('fake-drill-a', 'conditioned', 'A', { A: 'light_technical' })),
@@ -179,6 +209,10 @@ const CASES: readonly GoldenCase[] = [
   level('drill-level-off-ladder', 'a drill level off the ladder', drill('fake-drill-a', 'heavy', 'A', { A: 'none' })),
   level('drill-demand-null', 'the chosen demand level could not be read', drill('fake-drill-a', 'none', 'B', { A: 'none', B: null })),
   level('drill-no-scale-one-null', 'no demand level chosen, one unreadable', drill('fake-drill-a', 'none', null, { A: 'none', B: null })),
+  level('drill-demand-record-null', 'a demand record that is null cannot be read', drill('fake-drill-a', 'none', 'A', null as unknown as Out)),
+  level('drill-demand-record-list', 'a demand record that is a list cannot be read', drill('fake-drill-a', 'none', null, ['open_sparring'] as unknown as Out)),
+  level('drill-demand-key-off-list', 'a demand record naming a level that is not A to C cannot be read', drill('fake-drill-a', 'none', 'A', { A: 'none', c: 'open_sparring' })),
+  level('drill-no-scale-key-off-list', 'the same, with no demand level chosen', drill('fake-drill-a', 'none', null, { A: 'none', D: 'open_sparring' })),
   level('workout-steps', 'the highest of the steps', workout('fake-workout-a', [item({ storedLevel: 'light_technical' }), item({ drillLevel: 'conditioned', scaleLevel: 'B', demandLevels: { B: 'none' } })])),
   level('workout-stored-above', 'a stored level above its drill', workout('fake-workout-a', [item({ storedLevel: 'open_sparring' })])),
   level('workout-no-scale', 'a step with no demand level: its drill\'s highest', workout('fake-workout-a', [item({ scaleLevel: null, demandLevels: { A: 'none', B: 'controlled_sparring' } })])),
@@ -187,13 +221,20 @@ const CASES: readonly GoldenCase[] = [
   level('workout-empty', 'a workout with no steps', workout('fake-workout-a', [])),
   level('workout-step-no-row', 'a step whose demand level has no row', workout('fake-workout-a', [item({ scaleLevel: 'B', demandLevels: { A: 'none' } })])),
   level('workout-stored-null', 'a stored level that could not be read', workout('fake-workout-a', [item({ storedLevel: null })])),
+  level('workout-step-record-null', 'a step whose demand record is null', workout('fake-workout-a', [item({ demandLevels: null })])),
   level('nutrition', 'nutrition has no contact level', NUTRITION),
 ];
 
 function run(c: GoldenCase): unknown {
-  return c.fn === 'optionContactLevel'
-    ? optionContactLevel(c.input.option as ImprovementOption)
-    : checkImprovementLimits(c.input as ImprovementLimitsInput);
+  try {
+    return c.fn === 'optionContactLevel'
+      ? optionContactLevel(c.input.option as ImprovementOption)
+      : checkImprovementLimits(c.input as ImprovementLimitsInput);
+  } catch (error) {
+    // The one throw the module makes on purpose is an answer; any other is a fault and fails the suite.
+    if (error instanceof Error && error.message === 'duplicate_option_key') return { throws: error.message };
+    throw error;
+  }
 }
 
 const OUTCOMES = CASES.map((c) => ({ ...c, expected: JSON.parse(JSON.stringify(run(c) ?? null)) as unknown }));
@@ -201,17 +242,20 @@ const OUTCOMES = CASES.map((c) => ({ ...c, expected: JSON.parse(JSON.stringify(r
 function buildGolden(): string {
   const head = JSON.stringify({
     schema: 1,
-    sources: ['improvementLimits.ts', 'shadowCoachRecommendation.ts', 'athleteContactCaps.ts', 'medicalRestrictions.ts'].map((file) => `apps/web/src/server/pilot/${file}`),
+    sources: ['improvementLimits.ts', 'shadowCoachRecommendation.ts', 'athleteContactCaps.ts', 'athleteMinorLimits.ts', 'medicalRestrictions.ts'].map((file) => `apps/web/src/server/pilot/${file}`),
     generatedBy: 'apps/web/src/server/pilot/improvementLimitsGolden.test.ts',
     note: 'Synthetic parity fixtures: made-up limits, levels and answers. Inputs are well formed JSON: every key present. '
-      + 'An athlete with no date of birth reaches this module as athleteIsMinor true. Parity proves equivalence on these inputs, not validity.',
+      + 'An athlete with no date of birth reaches this module as athleteIsMinor true. Blank text is JavaScript String.prototype.trim, '
+      + 'not Python str.strip (U+FEFF is blank, U+001C is not). true and false are not numbers. '
+      + '{"throws": message} is an answer: the call throws an Error with that message. Parity proves equivalence on these inputs, not validity.',
     tolerance: { relative: 0, absolute: 0 },
     contactStages: CONTACT_STAGES,
     sparringLevels: GATED_CONTACT_LEVELS,
     scaleLevels: SCALE_LEVELS,
     limitNames: LIMIT_NAMES,
   }).slice(0, -1);
-  const lines = OUTCOMES.map((c) => JSON.stringify(c));
+  // U+FEFF is written escaped, so the file holds no invisible character; it parses to the same text.
+  const lines = OUTCOMES.map((c) => JSON.stringify(c).replace(/\ufeff/g, '\\ufeff'));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
 }
 
@@ -244,5 +288,24 @@ describe('improvement limits golden vectors', () => {
     expect([...new Set(listed.flatMap((o) => (o.notOrdered as Out[]).filter((r) => r.reason === 'limit_not_read').map((r) => r.limit)))].sort())
       .toEqual(['heat_exposure_minutes_per_session', 'highest_allowed_stage', 'max_hard_open_sessions_per_7_days', 'supervision']);
     expect(checked.some((r) => r.kind === 'listed' && (r.askFor as string[]).length > 0)).toBe(true);
+    expect(checked.filter((r) => r.throws !== undefined)).toEqual([{ throws: 'duplicate_option_key' }]);
+  });
+
+  it('the list stops as "not set" exactly when it names a limit not set, and only a minor\'s are named', () => {
+    let minors = 0;
+    for (const c of OUTCOMES.filter((o) => o.fn === 'checkImprovementLimits')) {
+      const out = c.expected as Out;
+      if (out.kind !== 'stopped') continue;
+      const read = c.input.reading as ShadowAthleteLimits | null;
+      if (!read || read.minorLimits === 'unavailable' || read.minorLimits.athleteIsMinor !== true) {
+        expect([c.id, out.missing]).toEqual([c.id, []]);
+        continue;
+      }
+      // An unreadable cap stops a minor's list before anything is counted missing (limitsStopReason).
+      if (read.contactCap === 'unavailable') continue;
+      minors += 1;
+      expect([c.id, out.reason === 'limits_not_set']).toEqual([c.id, (out.missing as string[]).length > 0]);
+    }
+    expect(minors).toBeGreaterThanOrEqual(15);
   });
 });

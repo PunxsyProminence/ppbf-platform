@@ -15,7 +15,9 @@
  *    adult, the options it may touch are not ordered. limitsStopReason lets an adult's unreadable contact cap
  *    through; the check beside it here catches that, and a stored value that cannot be read, for anyone.
  *  - For a minor with no 7-day number, sparring-level options are not ordered, and the number is asked for.
- *  - Contact stage and the 7-day number are compared with the option's contact level. Heat minutes and
+ *  - Contact stage and the 7-day number are compared with the option's contact level. One not known is not
+ *    ordered where a contact limit applies (a workout with a free-text step: always), and is still past what the
+ *    levels that can be read pass. Heat minutes and
  *    supervision cannot be compared by code: each drill and workout waits for the coach's "fits this limit",
  *    given for that option and that limit row. Weight cut: no option is a weight cut, so nothing is compared.
  *
@@ -150,7 +152,11 @@ function highest(levels: readonly unknown[]): ContactStage | 'not_known' {
 
 /** The drill's level and its demand level's; with no demand level chosen, every one it has (the coach picks one later). */
 function drillParts(drill: DrillContact): unknown[] {
-  const demand: Record<string, unknown> = drill.demandLevels ?? {};
+  const record: unknown = drill.demandLevels;
+  // A record that is missing, or names a demand level that is not A to C, cannot be read: never "no demand levels".
+  if (typeof record !== 'object' || record === null || Array.isArray(record)
+    || Object.keys(record).some((scale) => !(SCALE_LEVELS as readonly string[]).includes(scale))) return [drill.drillLevel, undefined];
+  const demand = record as Record<string, unknown>;
   const own = (scale: string): unknown => (Object.prototype.hasOwnProperty.call(demand, scale) ? demand[scale] : undefined);
   if (drill.scaleLevel === null) {
     return [drill.drillLevel, ...SCALE_LEVELS.map(own).filter((level) => level !== undefined)];
@@ -171,6 +177,20 @@ export function optionContactLevel(option: ImprovementOption): ContactStage | 'n
   return highest(option.items.flatMap((item) => [item.storedLevel, ...drillParts(item)]));
 }
 
+/**
+ * For an option whose level is not known, the highest of the parts that can be read: it is at least there, so a
+ * limit that floor passes is passed (section 6, "listed ... with the limit it passes"). A part not read, or a
+ * free-text step's level that may be only the default, can only raise it.
+ */
+function knownFloor(option: ImprovementOption): ContactStage | null {
+  if (option.kind === 'nutrition') return null;
+  const parts = option.kind === 'drill'
+    ? drillParts(option)
+    : option.items.flatMap((item) => [item.storedLevel, ...drillParts(item)]);
+  const readable = parts.filter(onLadder);
+  return readable.length > 0 ? (highest(readable) as ContactStage) : null;
+}
+
 function isWholeFrom0(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
@@ -178,7 +198,7 @@ function isWholeFrom0(value: unknown): value is number {
 /** The limits this reading holds but cannot be read: a part that failed, or a stored value that is not one. */
 function unreadableLimits(reading: ShadowAthleteLimits): LimitName[] {
   const found: LimitName[] = [];
-  if (reading.minorLimits === 'unavailable') {
+  if (reading.minorLimits === 'unavailable' || typeof reading.minorLimits.athleteIsMinor !== 'boolean') {
     found.push(...MINOR_LIMIT_TYPES);
   } else {
     for (const type of MINOR_LIMIT_TYPES) {
@@ -204,7 +224,7 @@ function unreadableLimits(reading: ShadowAthleteLimits): LimitName[] {
 
 /** For a minor, the four coach-set limits that are not set: the same test limitsStopReason makes. */
 function missingLimits(reading: ShadowAthleteLimits): LimitName[] {
-  if (reading.minorLimits === 'unavailable' || !reading.minorLimits.athleteIsMinor) return [];
+  if (reading.minorLimits === 'unavailable' || reading.minorLimits.athleteIsMinor !== true) return [];
   const limits = reading.minorLimits.limits;
   const missing: LimitName[] = MINOR_LIMIT_TYPES.filter((type) => limits[type] === null);
   const cap = reading.contactCap;
@@ -229,20 +249,26 @@ function checkOption(
   input: ImprovementLimitsInput,
 ): OptionLimits {
   const level = optionContactLevel(option);
+  const at = level === 'not_known' ? knownFloor(option) : level;
   const pastLimits: PastLimit[] = [];
   const notOrdered: NotOrderedReason[] = [];
   const toConfirm: OptionLimits['toConfirm'] = [];
 
+  // A free-text step is never trusted (section 6). Any other level that is not known matters only where a contact
+  // limit applies: for an adult, a limit that is not set stops nothing.
+  const contactCap = reading.contactCap;
+  const contactLimitApplies = athleteIsMinor || contactCap === 'unavailable'
+    || (contactCap !== null && (contactCap.highest_allowed_stage !== null || contactCap.max_hard_open_sessions_per_7_days !== null));
   if (option.kind === 'workout' && option.items.some((item) => item.freeText !== false)) notOrdered.push({ reason: 'free_text_item' });
-  else if (level === 'not_known') notOrdered.push({ reason: 'contact_level_not_known' });
+  else if (level === 'not_known' && contactLimitApplies) notOrdered.push({ reason: 'contact_level_not_known' });
   for (const limit of unreadable) {
     if (mayTouch(limit, level)) notOrdered.push({ reason: 'limit_not_read', limit });
   }
 
-  const cap = reading.contactCap === 'unavailable' ? null : reading.contactCap;
+  const cap = contactCap === 'unavailable' ? null : contactCap;
   if (cap && !unreadable.includes('highest_allowed_stage') && cap.highest_allowed_stage !== null
-    && level !== null && level !== 'not_known' && contactStageRank(level) > contactStageRank(cap.highest_allowed_stage)) {
-    pastLimits.push({ limit: 'highest_allowed_stage', limitId: cap.cap_id, highestAllowedStage: cap.highest_allowed_stage, optionLevel: level });
+    && at !== null && contactStageRank(at) > contactStageRank(cap.highest_allowed_stage)) {
+    pastLimits.push({ limit: 'highest_allowed_stage', limitId: cap.cap_id, highestAllowedStage: cap.highest_allowed_stage, optionLevel: at });
   }
 
   const most = cap && !unreadable.includes('max_hard_open_sessions_per_7_days') ? cap.max_hard_open_sessions_per_7_days : null;
@@ -251,7 +277,7 @@ function checkOption(
       // "Would pass it": the option counted as one more hard or open day, as checkEntryAgainstCap counts an entry.
       const days = input.hardOpenDaysIn7;
       if (!isWholeFrom0(days)) notOrdered.push({ reason: 'hard_open_days_not_counted' });
-      else if (level !== 'not_known' && days + 1 > most) {
+      else if (at !== null && isGatedContactLevel(at) && days + 1 > most) {
         pastLimits.push({ limit: 'max_hard_open_sessions_per_7_days', limitId: cap.cap_id, most });
       }
     } else if (athleteIsMinor) {
@@ -280,6 +306,7 @@ function checkOption(
 /**
  * The limits for one list of options: stopped, with what is missing or unreadable, or each option's standing.
  * It orders nothing and names nothing; the comparison (slice 2) orders only options that are 'clear'.
+ * Throws 'duplicate_option_key' when two options share a key.
  */
 export function checkImprovementLimits(input: ImprovementLimitsInput): ImprovementLimitsResult {
   const { reading } = input;
@@ -287,10 +314,18 @@ export function checkImprovementLimits(input: ImprovementLimitsInput): Improveme
   if (!reading) return { kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: [] };
   const unreadable = unreadableLimits(reading);
   const missing = missingLimits(reading);
+  // An age that is not true or false says nobody's age, so none of the minor limits can be read (unreadableLimits).
+  const age = reading.minorLimits === 'unavailable' ? null : reading.minorLimits.athleteIsMinor;
+  if (typeof age !== 'boolean') return { kind: 'stopped', reason: 'limits_unavailable', missing, unreadable };
   if (stop) return { kind: 'stopped', reason: stop, missing, unreadable };
-  // limitsStopReason passed, so the minor limits were read and say who is a minor.
-  const athleteIsMinor = reading.minorLimits !== 'unavailable' && reading.minorLimits.athleteIsMinor;
+  const athleteIsMinor = age;
   if (athleteIsMinor && unreadable.length > 0) return { kind: 'stopped', reason: 'limits_unavailable', missing, unreadable };
+  // A confirmation is matched by key, so two options under one key would share the coach's answers.
+  const keys = new Set<string>();
+  for (const option of input.options) {
+    if (keys.has(option.key)) throw new Error('duplicate_option_key');
+    keys.add(option.key);
+  }
 
   const options = input.options.map((option) => checkOption(option, reading, athleteIsMinor, unreadable, input));
   const askFor: LimitName[] = options.some((o) => o.notOrdered.some((r) => r.reason === 'no_7_day_number'))

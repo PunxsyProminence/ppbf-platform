@@ -1,14 +1,17 @@
 /**
  * The rules of improvementLimits.ts, each stated as a test (SHADOW_IMPROVE_DESIGN.md section 6). The golden
- * suite pins every answer; this one says why, and holds the two facts a golden file cannot: that the list stop
- * is limitsStopReason's own, and that nothing in the app calls the module yet.
+ * suite pins every answer; this one says why, and holds the facts a golden file cannot: that the list stop is
+ * limitsStopReason's own, that a number JSON cannot hold is not a limit, and that nothing in the app calls the
+ * module yet.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { checkImprovementLimits, type ImprovementLimitsInput, type ImprovementOption, optionContactLevel } from './improvementLimits';
+import {
+  checkImprovementLimits, type ImprovementLimitsInput, type ImprovementOption, optionContactLevel, WHERE_LIMIT_IS_SET,
+} from './improvementLimits';
 import { limitsStopReason } from './shadowCoachRecommendation';
-import type { ShadowAthleteLimits } from './shadowContextBuilder';
+import { ATHLETE_LIMITS_PAGE, SPARRING_CAPS_PAGE, type ShadowAthleteLimits } from './shadowContextBuilder';
 
 jest.mock('./shadowCoachRecommendation', () => {
   const actual = jest.requireActual('./shadowCoachRecommendation');
@@ -76,6 +79,12 @@ describe('a limit that cannot be read is never read as "none"', () => {
     expect(check(reading)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['highest_allowed_stage'] });
   });
 
+  it.each([Infinity, -Infinity, NaN])('a heat number of %s, which JSON cannot hold, cannot be read', (value) => {
+    const reading: ShadowAthleteLimits = { ...minor, minorLimits: { athleteIsMinor: true, limits: {
+      heat_exposure_minutes_per_session: { ...HEAT, value_number: value }, weight_cut_max_percent_body_weight: CUT, supervision: SUPERVISION } } };
+    expect(check(reading)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['heat_exposure_minutes_per_session'] });
+  });
+
   it('a count that could not be taken is never 0', () => {
     const reading = { ...adult, contactCap: { ...CAP, highest_allowed_stage: 'open_sparring' as const, max_hard_open_sessions_per_7_days: 5 } };
     expect(status(check(reading, { hardOpenDaysIn7: 'unavailable' }))['d-controlled']).toBe('not_ordered');
@@ -119,6 +128,18 @@ describe('an option past a limit is listed, never dropped', () => {
   });
 });
 
+describe('where each limit is set', () => {
+  it('heat, weight cut and supervision on the athlete limits page; stage and the 7-day number on the sparring caps page', () => {
+    expect(WHERE_LIMIT_IS_SET).toEqual({
+      heat_exposure_minutes_per_session: ATHLETE_LIMITS_PAGE,
+      weight_cut_max_percent_body_weight: ATHLETE_LIMITS_PAGE,
+      supervision: ATHLETE_LIMITS_PAGE,
+      highest_allowed_stage: SPARRING_CAPS_PAGE,
+      max_hard_open_sessions_per_7_days: SPARRING_CAPS_PAGE,
+    });
+  });
+});
+
 describe('the level an option is compared at', () => {
   it('a drill at the higher of its own and its demand level\'s; a free-text step is not trusted', () => {
     expect(optionContactLevel({ key: 'x', kind: 'drill', drillLevel: 'none', scaleLevel: 'B', demandLevels: { A: 'none', B: 'conditioned' } })).toBe('conditioned');
@@ -127,22 +148,47 @@ describe('the level an option is compared at', () => {
   });
 });
 
-// The design's slice 1 is unwired: "Nothing in the app may call the new module yet". A text scan of the
-// non-test sources under apps/web, as shadowChainWiring.test.ts does; a caller added later turns this red on
-// purpose, in the slice that wires it.
+// The design's slice 1 is unwired: "Nothing in the app may call the new module yet". A text scan of every
+// non-test source under apps/web, its root files included, as shadowChainWiring.test.ts does; a caller added
+// later turns this red on purpose, in the slice that wires it.
 describe('nothing in the app calls it yet', () => {
   const WEB_ROOT = path.resolve(__dirname, '../../..');
-  const found: string[] = [];
-  const walk = (folder: string) => {
+  const SOURCE = /\.[cm]?[jt]sx?$/;
+  const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
+  // Any import or require of either file, with or without an extension, in any quote: 'x', "x", `x`.
+  const NAMED = /improvementLimits(Loader)?(\.[cm]?[jt]sx?)?['"`]/;
+  const walk = (folder: string, found: string[]) => {
     for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
-      const relative = `${folder}/${entry.name}`;
-      if (entry.isDirectory()) { if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative); continue; }
-      if (/\.(ts|tsx|mjs|js)$/.test(entry.name) && !/\.test\.(ts|tsx|mjs|js)$/.test(entry.name)
-        && /improvementLimits(Loader)?['"]/.test(fs.readFileSync(path.join(WEB_ROOT, relative), 'utf8'))) found.push(relative);
+      const relative = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) walk(relative, found);
+      } else if (SOURCE.test(entry.name) && !TEST.test(entry.name) && NAMED.test(fs.readFileSync(path.join(WEB_ROOT, relative), 'utf8'))) {
+        found.push(relative);
+      }
     }
+    return found;
   };
-  it('no non-test source imports the module or its loader', () => {
-    for (const root of ['app', 'src', 'components', 'lib', 'scripts']) if (fs.existsSync(path.join(WEB_ROOT, root))) walk(root);
+
+  it('the scan sees each way of naming the files', () => {
+    for (const text of ["from './improvementLimits'", 'from "../pilot/improvementLimitsLoader"', "require('./improvementLimits.js')",
+      'import(`./improvementLimitsLoader.ts`)']) expect([text, NAMED.test(text)]).toEqual([text, true]);
+    expect(NAMED.test("from './improvementLimitsGolden'")).toBe(false);
+  });
+
+  it('no non-test source under apps/web imports the module or its loader', () => {
+    const found = walk('', []);
     expect(found).toEqual([]);
+  });
+
+  it('the scan reaches the root files and the app folders', () => {
+    const seen = new Set<string>();
+    const all = (folder: string) => {
+      for (const entry of fs.readdirSync(path.join(WEB_ROOT, folder), { withFileTypes: true })) {
+        const relative = folder ? `${folder}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) { if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) all(relative); } else seen.add(relative);
+      }
+    };
+    all('');
+    expect(['instrumentation.ts', 'next.config.ts', 'src/server/pilot/improvementLimitsLoader.ts'].filter((file) => !seen.has(file))).toEqual([]);
   });
 });
