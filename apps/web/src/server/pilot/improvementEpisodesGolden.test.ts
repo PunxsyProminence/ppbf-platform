@@ -78,8 +78,15 @@ const lighter = (lastN: number): EpisodeRules => ({ rule2: { version: 'lighter',
 
 type Want = Readonly<Record<string, readonly EpisodeReason[]>> | { readonly target: readonly TargetReason[] } | { readonly throws: string };
 
-/** Hand-written days (as day numbers) of each phase, the sessions counted and, where given, the change. */
-type Phases = Readonly<Record<string, { readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions: number; readonly change?: number }>>;
+/**
+ * Hand-written days (as day numbers) of each phase, the sessions counted and, where given: the change, the days from
+ * the first session to the last, the last five days listed before the first session, and a starting level of null
+ * (with no change) where rule 3 clears it.
+ */
+type Phases = Readonly<Record<string, {
+  readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions: number; readonly change?: number;
+  readonly days?: number; readonly lastFive?: readonly number[]; readonly level?: null;
+}>>;
 
 interface GoldenCase {
   readonly id: string;
@@ -89,6 +96,8 @@ interface GoldenCase {
   /** What was expected before the run: each execution's reasons, the target's, or the error. */
   readonly want: Want;
   readonly phases?: Phases;
+  /** How many episodes rule 4 removed, written by hand. */
+  readonly removed?: number;
 }
 
 const FIVE_FIVE = { before: range(11, 15), after: range(23, 27) };
@@ -103,11 +112,17 @@ const timed = (before: readonly string[], after: readonly string[]): EpisodeInpu
 const CASES: GoldenCase[] = [
   {
     id: 'strict-usable', why: 'five readings after the accept day, five after the last session', input: base(), rules: STRICT, want: { e1: [] },
-    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6, days: 2, lastFive: range(11, 15) } },
   },
   {
     id: 'strict-reading-on-accept-day', why: 'a reading on the accept day is left out, so only four remain; the last five before the first session are still listed',
     input: base({ readings: energy([...range(10, 14), ...range(23, 27)]) }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: range(11, 14), after: range(23, 27), sessions: 2, lastFive: range(10, 14) } },
+  },
+  {
+    id: 'strict-reading-on-first-session-day', why: 'a reading on the first session day is in neither phase, and not among the last five listed before it',
+    input: base({ readings: energy([...range(11, 15), 20, ...range(23, 27)]) }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, lastFive: range(11, 15) } },
   },
   {
     id: 'strict-reading-between-sessions', why: 'a reading between the first and the last session is in neither phase',
@@ -121,7 +136,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'two-sessions-one-day', why: 'two sessions on one day are counted as two',
     input: base({ executions: [work({ sessionDays: [D(22), D(20), D(20)] })] }), rules: STRICT, want: { e1: [] },
-    phases: { e1: { ...FIVE_FIVE, sessions: 3 } },
+    phases: { e1: { ...FIVE_FIVE, sessions: 3, days: 2 } },
   },
   {
     id: 'hand-picked-no-acceptance', why: 'hand-picked work uses the day the option was recorded',
@@ -209,11 +224,14 @@ const CASES: GoldenCase[] = [
   { id: 'under-delivered', why: 'under-delivered is delivered', input: base({ executions: [work({ adherence: 'under_delivered' })] }), rules: STRICT, want: { e1: [] } },
   { id: 'no-option', why: 'rule 1', input: base({ executions: [work({ option: null })] }), rules: STRICT, want: { e1: ['OPTION_NOT_RECORDED'] } },
   { id: 'no-session-days', why: 'rule 1', input: base({ executions: [work({ sessionDays: [] })] }), rules: STRICT, want: { e1: ['NO_SESSION_DAYS'] } },
-  { id: 'confounded', why: 'the coach called it confounded', input: base({ executions: [work({ confounded: true })] }), rules: STRICT, want: { e1: ['CONFOUNDED'] } },
+  {
+    id: 'confounded', why: 'the coach called it confounded', input: base({ executions: [work({ confounded: true })] }), rules: STRICT, want: { e1: ['CONFOUNDED'] },
+    removed: 1,
+  },
   {
     id: 'other-work-in-span', why: 'other work on the target inside the span',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(24)] })] }), rules: STRICT,
-    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] }, removed: 1,
   },
   {
     id: 'other-work-on-span-end', why: 'other work on the day of the fifth reading after is inside the span',
@@ -223,7 +241,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'other-work-after-span', why: 'other work the day after the span is outside it',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(28)] })] }), rules: STRICT,
-    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] }, removed: 0,
   },
   {
     id: 'other-work-before-span', why: 'other work the day before the first reading before is outside it',
@@ -238,7 +256,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'other-work-unplaced', why: 'other work with no day cannot be shown to be outside the span',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', sessionDays: [] })] }), rules: STRICT,
-    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] }, removed: 1,
   },
   {
     id: 'other-work-start-day-only', why: 'other work started inside the span with no session yet',
@@ -280,6 +298,10 @@ const CASES: GoldenCase[] = [
       ],
     },
     rules: STRICT, want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
+    phases: {
+      e1: { before: range(11, 15), after: range(17, 21), sessions: 1, level: null },
+      e2: { before: range(18, 22), after: range(24, 28), sessions: 1, level: null },
+    },
   },
   {
     id: 'reading-not-shared', why: 'with one more reading between them, each has its own',
@@ -744,7 +766,9 @@ describe('episode golden vectors', () => {
   });
 
   it.each(CASES.map((c) => [c.id, c] as const))('%s gives the reasons written down for it', (_id, c) => {
-    const got = run(c) as { throws?: string; state?: string; reasons?: string[]; episodes?: { executionId: string; reasons: string[] }[] };
+    const got = run(c) as {
+      throws?: string; state?: string; reasons?: string[]; episodes?: { executionId: string; reasons: string[] }[]; removedByRule4?: number;
+    };
     if ('throws' in c.want) {
       expect(got).toEqual({ throws: c.want.throws });
     } else if ('target' in c.want) {
@@ -753,6 +777,7 @@ describe('episode golden vectors', () => {
     } else {
       expect(got.state).toBe('read');
       expect(Object.fromEntries(got.episodes!.map((e) => [e.executionId, e.reasons]))).toEqual(c.want);
+      if (c.removed !== undefined) expect(got.removedByRule4).toBe(c.removed);
     }
   });
 
@@ -763,6 +788,9 @@ describe('episode golden vectors', () => {
       const days = (side: readonly number[]) => side.map((i) => c.input.readings[i].day);
       expect([days(episode.before), days(episode.after), episode.sessions]).toEqual([want.before.map(D), want.after.map(D), want.sessions]);
       if (want.change !== undefined) expect(episode.change).toBeCloseTo(want.change, 12);
+      if (want.days !== undefined) expect(episode.daysFirstToLast).toBe(want.days);
+      if (want.lastFive !== undefined) expect(days(episode.lastFiveBeforeFirstSession)).toEqual(want.lastFive.map(D));
+      if (want.level === null) expect([episode.startingLevel, episode.change]).toEqual([null, null]);
     }
   });
 
