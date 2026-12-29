@@ -1823,9 +1823,10 @@ export default function SchedulerPage() {
 
   /* The stamps on a calendar page (new look): who of this viewer's own is on the class, and a full class. Read from
      the registrations and the class's status already on the page; none while those are out, could not be read
-     again, or on a cancelled class, which has its own mark. */
+     again, or on a class that is over or cancelled (a booking there does not say who came). A private session is
+     one athlete's, so "Full" says nothing on it. */
   const renderClassTags = (item: SchedulerClass) => {
-    if (refreshing || scheduleReadFailed || item.status === 'cancelled') return null;
+    if (scheduleReadFailed || !classIsUpcoming(item)) return null;
     const tags = isFamily
       ? registrations.filter((row) => row.class_id === item.class_id && row.status !== 'cancelled').map((row) => {
         const waiting = row.status === 'waitlisted';
@@ -1835,9 +1836,9 @@ export default function SchedulerPage() {
         return { key: row.registration_id, glyph: waiting ? '…' : '✓', words };
       })
       : [];
-    if (item.status === 'full') tags.push({ key: 'full', glyph: '●', words: 'Full' });
+    if (item.status === 'full' && !item.coaching_request_id) tags.push({ key: 'full', glyph: '●', words: 'Full' });
     return tags.length === 0 ? null : (
-      <div className={s.tags}>
+      <div className={refreshing ? `${s.tags} ${s.out}` : s.tags}>
         {tags.map((tag) => (
           <span key={tag.key} className="badge badge--filed"><i aria-hidden="true">{tag.glyph}</i>{tag.words}</span>
         ))}

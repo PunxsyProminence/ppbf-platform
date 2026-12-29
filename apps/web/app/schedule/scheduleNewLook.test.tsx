@@ -41,7 +41,7 @@ const booked = (id: string, class_id: string, athlete_id: string, status = 'regi
 });
 const FULL = {
   classes: CLASSES,
-  registrations: [booked('r1', 'noon', 'a1'), booked('r2', 'wed', 'a1', 'waitlisted'), booked('r3', 'off', 'a1')],
+  registrations: [booked('r1', 'noon', 'a1'), booked('r2', 'wed', 'a1', 'waitlisted'), booked('r3', 'off', 'a1'), booked('r6', 'gone', 'a1')],
   coaching_requests: [{ request_id: 'q1', athlete_id: 'a1', preferred_at: '2027-01-04T21:00:00Z', goals: 'Footwork', status: 'pending', can_withdraw: true, created_at: '2026-12-27T12:00:00Z' }],
   attendance: [{ attendance_id: 't1', class_id: 'gone', athlete_id: 'a1', status: 'present', method: 'override', checked_in_at: '2026-12-22T23:00:00Z' }],
 };
@@ -107,7 +107,7 @@ async function bothWays(answers: Server, then: () => Promise<void> = async () =>
 }
 const press = async (name: string | RegExp, nth = 0) => { fireEvent.click(screen.getAllByRole('button', { name })[nth]); await settle(); };
 const row = (title: string) => screen.getAllByText(title).map((one) => one.closest('[data-class-row]')).find(Boolean) as HTMLElement;
-const tags = (title: string) => [...row(title).querySelectorAll('.tags > .badge')].map((one) => one.lastChild?.textContent);
+const tags = (title: string) => [...row(title).querySelectorAll('.tags:not(.out) > .badge')].map((one) => one.lastChild?.textContent);
 
 beforeEach(() => {
   role = 'parent';
@@ -194,14 +194,17 @@ describe('the calendar', () => {
     expect(screen.getAllByRole('heading', { level: 4 }).map((one) => clean(one.querySelector('.sr-only')!.textContent))).toEqual(expect.arrayContaining(['Thursday, December 31, 2026', 'Tuesday, December 22, 2026']));
   });
 
-  it('stamps an athlete\'s own classes, and a full one by its status, and never a cancelled one', async () => {
+  it('stamps an athlete\'s own classes, and a full one by its status, and never one that is over or cancelled', async () => {
     role = 'athlete';
-    await open('new', { schedule: { ...FULL, classes: [...CLASSES, klass('packed', 'Packed', '2027-01-02T23:00:00Z', { registered_count: 16 })] } });
+    await open('new', { schedule: { ...FULL, classes: [...CLASSES, klass('packed', 'Packed', '2027-01-02T23:00:00Z', { registered_count: 16 }), klass('own', 'Private session', '2027-01-03T23:00:00Z', { status: 'full', coaching_request_id: 'q9' })],
+      registrations: [...FULL.registrations, booked('r7', 'own', 'a1')] } });
     expect(tags('Noon pads')).toEqual(["You're in"]);
     expect(tags('Late bag work')).toEqual([]);
     expect(tags('Youth boxing')).toEqual(['On the waitlist', 'Full']);
     expect(tags('Packed')).toEqual([]);
     expect(tags('Called off')).toEqual([]);
+    expect(tags('Last week')).toEqual([]);
+    expect(tags('Private session')).toEqual(["You're in"]);
   });
 
   it('names each child to a parent, and nobody to staff', async () => {

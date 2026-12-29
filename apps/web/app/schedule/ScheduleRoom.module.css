@@ -9,7 +9,8 @@
 .wall > h2 { font-size: 34px; }
 .wall > .days + * { margin-top: 38px; }
 .wall.wall > h3 { font-size: 24px; }
-/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot. */
+/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot (a date field, whose
+   parts the browser scrolls to by itself, may not). */
 .board :is(a, button, input, select, textarea, h2, h3) { scroll-margin-block: 280px 90px; }
 
 /* One page a day: the red binding with its two rings, and the edges of the pages still to come under it. */
@@ -28,6 +29,8 @@
 .row.row .name { font-size: 28px; line-height: 1.12; }
 .row form fieldset > div { gap: 12px 10px; }
 .tags { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+/* A re-read is out: the tags may be old, so they are not shown, and the rows under them do not jump. */
+.out { visibility: hidden; }
 .tags > span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 /* What is over, or was called off: a torn-off page, with the red gone out of it. */
@@ -42,8 +45,10 @@
 .slip > * + * { margin-top: 16px; }
 .slip.slip h3 { font-size: 28px; }
 .slip.slip div > p { line-height: 1.35; }
-.slip.slip div > p:first-child { font-size: 21px; }
-.slip button { margin: 0 10px 8px 0; }
+.slip.slip div > div > p:first-child { font-size: 21px; }
+.slip button { margin-right: 10px; margin-bottom: 8px; }
+.slip div > button { margin-top: 10px; }
+.slip div > :is(div, input) { min-width: 0; }
 .slips > .slip:nth-child(even)::before { left: 26px; }
 
 @media (min-width: 1200px) {
