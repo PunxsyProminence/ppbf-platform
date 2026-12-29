@@ -20,5 +20,7 @@
 .slip li { font-size: 18px; line-height: 1.4; }
 .slip li + li { padding-top: 10px; border-top: 2px solid rgb(23 16 11 / .3); }
 
-@media print { .room > header > h1 { font-size: 32px !important; } .envelope { padding-top: 26px; break-inside: avoid; } .envelope::before, .envelope::after { content: none; } }
+.room :is(a, button) { scroll-margin-block: 290px 90px; }
+
+@media print { .pair { grid-template-columns: 1fr 1fr; gap: 16px; } .slip { margin-top: 16px; padding-block: 10px; } .room > header > h1 { font-size: 32px !important; } .envelope { padding-top: 26px; break-inside: avoid; } .envelope::before, .envelope::after { content: none; } }
 @media (forced-colors: active) { .envelope, .slip { border: 2px solid; clip-path: none; } }

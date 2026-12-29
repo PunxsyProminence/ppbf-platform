@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
@@ -193,8 +193,13 @@ async function errorFrom(response: Response, fallback: string): Promise<Error> {
   return new Error(err.error || `${fallback} (${response.status})`);
 }
 
+/** In the new look a table too wide for its sheet moves in a box of its own, and the fields under it stay put. */
+function Wide({ newLook, children }: { newLook: boolean; children: ReactNode }) {
+  return newLook ? <div className={s.wide}>{children}</div> : <>{children}</>;
+}
+
 // Keyed by athlete, so switching athletes starts from a clean read, form and error.
-function SupportRecords({ athleteId }: { athleteId: string }) {
+function SupportRecords({ newLook, athleteId }: { newLook: boolean; athleteId: string }) {
   const [rows, setRows] = useState<SupportRow[]>([]);
   const [load, setLoad] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [form, setForm] = useState({ support_kind: '', provided_on: '' });
@@ -270,6 +275,7 @@ function SupportRecords({ athleteId }: { athleteId: string }) {
       ) : rows.length === 0 ? (
         <p className="t-body mt-[var(--s3)]">No support recorded for this athlete.</p>
       ) : (
+        <Wide newLook={newLook}>
         <table className="ledger mt-[var(--s3)]">
           <caption className="text-left">Support provided</caption>
           <thead>
@@ -292,6 +298,7 @@ function SupportRecords({ athleteId }: { athleteId: string }) {
             ))}
           </tbody>
         </table>
+        </Wide>
       )}
 
       <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2">
@@ -346,7 +353,7 @@ function SupportSection({ newLook, athletes, athletesLoad, onRetryAthletes, athl
             hint="Or open Support on a membership row." onCheckAgain={onRetryAthletes} />
         )}
       </div>
-      {athleteId && <SupportRecords key={athleteId} athleteId={athleteId} />}
+      {athleteId && <SupportRecords key={athleteId} newLook={newLook} athleteId={athleteId} />}
     </section>
   );
 }
@@ -791,6 +798,7 @@ export default function MembershipsPage() {
           <p className="empty-msg mx-auto">Create the first program to enroll athletes into it.</p>
         </div>
       ) : (
+        <Wide newLook={newLook}>
         <table className="ledger">
           <caption className="text-left">
             Programs
@@ -824,6 +832,7 @@ export default function MembershipsPage() {
             })}
           </tbody>
         </table>
+        </Wide>
       )}
       <div className={newLook ? s.create : 'mt-[var(--s4)] flex items-center gap-[var(--s2)]'}>
         <label className="t-label" htmlFor="program-create-name">Program name</label>

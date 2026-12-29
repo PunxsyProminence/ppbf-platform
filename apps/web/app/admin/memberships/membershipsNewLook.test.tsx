@@ -21,7 +21,7 @@ const row = (membership_id: string, athlete_id: string, athlete_name: string, st
 const ROWS = [row('m1', 'a1', 'Ace Example', 'active', 100), row('m2', 'a2', LONG, 'lapsed', 0), row('m3', 'a1', 'Ace Example', 'ended', 50)];
 const PROGRAMS = [{ program_id: 'p1', program_name: 'Youth Boxing', status: 'active', active_member_count: 1 }, { program_id: 'p2', program_name: 'Old Team', status: 'archived', active_member_count: 0 }];
 type Read = object[] | 'fails' | 'waiting';
-interface Server { rows?: Read; programs?: Read; athletes?: Read; support?: Read; write?: 'refused' | 'lost' | 'saved' }
+interface Server { rows?: Read; programs?: Read; athletes?: Read; support?: Read; write?: 'refused' | 'lost' | 'saved' | 'waiting' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
@@ -34,6 +34,7 @@ async function open(look: 'old' | 'new', server: Server) {
     asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     if (init?.method === 'POST' || init?.method === 'PATCH') {
+      if (server.write === 'waiting') return new Promise(() => {});
       if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (server.write === 'saved') return answer({ item: { ...ROWS[0], ...JSON.parse(String(init.body)) } });
       return answer({ error: 'That cannot be done.' }, 409);
@@ -65,8 +66,9 @@ function told(box: HTMLElement) {
   const offers = [...box.querySelectorAll('a, button, input, select')].map((one) => [
     one.tagName, one.id, one.getAttribute('aria-label') ?? one.textContent, one.getAttribute('href'), (one as HTMLInputElement).value, (one as HTMLInputElement).disabled,
   ].join('|'));
+  const named = [...box.querySelectorAll('[title], [aria-labelledby], [aria-describedby]')].map((one) => ['title', 'aria-labelledby', 'aria-describedby'].map((what) => one.getAttribute(what)).join('|'));
   const notices = [...box.querySelectorAll('.alert, .empty, [role="alert"], [role="status"]')].map((one) => `${one.className} ${one.getAttribute('role')} ${one.textContent}`);
-  return { words, offers, notices, asked: [...asked] };
+  return { words, offers, named, notices, asked: [...asked] };
 }
 async function bothWays(server: Server, then: () => Promise<void> = async () => {}) {
   const seen = [];
@@ -112,6 +114,16 @@ describe('says, offers and asks for what the old look does', () => {
   it('with an enrolment nobody is sure of, and Check again', async () => {
     const seen = await bothWays({ write: 'lost', rows: 'fails' }, async () => { await enroll(); await press('Check again', 0); });
     expect(seen.notices.join()).toContain('Not sure it was saved, and the list could not be read.');
+  });
+
+  it('with a program change that is refused', async () => {
+    const seen = await bothWays({ write: 'refused' }, () => press('Archive'));
+    expect(seen.notices).toContain('alert alert--warning alert ▲FailedThat cannot be done.');
+  });
+
+  it('with a row change on its way: pressed twice, sent once', async () => {
+    const seen = await bothWays({ write: 'waiting' }, async () => { await press('Mark lapsed'); await press('Mark lapsed'); });
+    expect(seen.asked.filter((one) => one.startsWith('PATCH'))).toHaveLength(1);
   });
 
   it.each(['refused', 'lost', 'saved'] as const)('with a row change that is %s', async (write) => {
