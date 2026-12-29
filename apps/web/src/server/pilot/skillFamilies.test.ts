@@ -188,9 +188,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
     expect(members).not.toContain('SK-RET-02');
   });
 
-  // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded eight head_movement drills into
-  // SKILL-01 (seven SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
-  it('covers twenty-three drills in the shipped library', () => {
+  // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded seven head_movement drills into
+  // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
+  it('covers twenty-two drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -202,7 +202,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(23);
+    expect(drills).toHaveLength(22);
   });
 });
 
@@ -231,15 +231,15 @@ describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', ()
     // A later PR that codes a head_movement drill another way updates this case.
     const { at, library, labelOf } = read();
     const headMovement = library.filter((r) => r[at('category')] === 'head_movement');
-    expect(headMovement.filter((r) => isS5Draft(labelOf(r)?.draft))).toHaveLength(25);
+    expect(headMovement.filter((r) => isS5Draft(labelOf(r)?.draft))).toHaveLength(20);
     expect(headMovement.filter((r) => r[at('skill_id')] !== '' && !isS5Draft(labelOf(r)?.draft)).map((r) => r[at('drill_id')])).toEqual([]);
   });
 
   it('each drill it coded carries a family code, labelled as an AI draft that names the code and drills that already use it', () => {
     const { at, library, labelOf } = read();
     const byId = new Map(library.map((r) => [r[at('drill_id')], r]));
-    // Every category's drafts: the first PR of slice 5 coded 25 of the 40 head_movement drills and
-    // left fifteen uncoded, and a later category's PR adds its own rows here.
+    // Every category's drafts: the first PR of slice 5 coded 20 of the 40 head_movement drills and
+    // left twenty uncoded, and a later category's PR adds its own rows here.
     const drafted = library.filter((r) => isS5Draft(labelOf(r)?.draft));
     expect(drafted.length).toBeGreaterThan(0);
 
