@@ -371,6 +371,7 @@ export default function AthleteVideoAnalysisPage() {
   /* The new look is this same markup in other clothes: a back room with a television, a reel and a yellow pad. */
   const rebuilt = useRoomLook('myFilm') === 'new';
   const wear = (old: string, dressed: string) => (rebuilt ? dressed : old);
+  const headed = rebuilt ? undefined : { fontSize: 'var(--t-md)' };
   const picture = activeVideo ? (
     <video className={wear('mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]', s.picture)} src={activeVideo.url} controls>
       <track kind="captions" />
@@ -387,7 +388,7 @@ export default function AthleteVideoAnalysisPage() {
       <div className={wear('space-y-[var(--s5)]', s.room)}>
         <header className={wear('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Film</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>My Film</h1>
+          <h1 className="t-command mt-[var(--s3)]" style={rebuilt ? undefined : { fontSize: 'var(--t-xl)' }}>My Film</h1>
           {/* The way back at the top, as My Progression and the Sparring Log
               have it (ATH-25); the link at the foot stays. */}
           <div className="mt-[var(--s3)]"><BackHome /></div>
@@ -399,7 +400,7 @@ export default function AthleteVideoAnalysisPage() {
         {activeVideo ? (
           <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.set)}>
             <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-              <h2 ref={playerTitleRef} tabIndex={-1} className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>{activeVideo.title}</h2>
+              <h2 ref={playerTitleRef} tabIndex={-1} className="t-command m-0" style={headed}>{activeVideo.title}</h2>
               <button onClick={closeVideo} className="btn btn--ghost min-h-[var(--tap)]">
                 Close
               </button>
@@ -430,7 +431,7 @@ export default function AthleteVideoAnalysisPage() {
         {rebuilt && !activeVideo ? <div className={`${s.cabinet} ${s.dark}`} aria-hidden="true"><i className={s.glass} /></div> : null}
 
         <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.reel)}>
-          <h2 ref={roundsHeadingRef} tabIndex={-1} className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>Your rounds</h2>
+          <h2 ref={roundsHeadingRef} tabIndex={-1} className="t-command m-0" style={headed}>Your rounds</h2>
           {listError ? (
             <div className="alert alert--warning" role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
@@ -503,7 +504,7 @@ export default function AthleteVideoAnalysisPage() {
         </section>
 
         <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.sheet}`)}>
-          <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>What SHADOW noticed</h2>
+          <h2 className="t-command m-0" style={headed}>What SHADOW noticed</h2>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             {observationError ? (
               <div className="alert alert--warning" role="alert">
