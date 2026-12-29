@@ -255,6 +255,64 @@ describe('the baseline window', () => {
     expect(engineRuns).toHaveBeenCalledTimes(2);
   });
 
+  describe('the strictest answer is kept, whichever day gives it', () => {
+    // The last session is of day 28, or of day 31 by as many readings: its window opens on day -56 or on day -53.
+    const tied = session(28, 6).filter((row) => ['athlete-1/28/0', 'athlete-1/28/1'].includes(row.episode_id))
+      .map((row) => (row.episode_id === 'athlete-1/28/1' ? { ...row, observed_at: at(31) } : row));
+    const base = [...PAIR, ...[-30, 0, 4, 7, 11, 14, 18, 21, 25].flatMap((day) => session(day, 6)), ...tied, ...CLEAR];
+    /** Sessions of another athlete that one coach coded alone: with enough of them in the window the pair does not count. */
+    const alone = (day: number, many: number) => Array.from({ length: many }, (_, each) => session(day, 3, {
+      athlete_id: 'athlete-3', session_key: `alone/${day}/${each}`,
+    }).filter((row) => row.observer_account_id === 'coach-a').map((row) => ({
+      ...row, observation_id: `alone/${each}/${row.observation_id}`, episode_id: `alone/${each}/${row.episode_id}`,
+    }))).flat();
+    const only = (gymReadings: StoredBehaviourReading[], over: Partial<LessonRecord> = {}) => judged({ gymReadings, ...over })[0];
+
+    test('the control: it stands on both', () => {
+      expect(looked({ gymReadings: base }).watch).toMatchObject({ standing: 'standing', decision: { label: 'improved_after' } });
+      expect(watches).toHaveBeenCalledTimes(2);
+    });
+
+    test('no look on one day', () => {
+      expect(only([...base, ...alone(-55, 160)])).toMatchObject({ state: 'no_look', reasons: ['NO_LOOK_YET'] });
+    });
+
+    test('taken back on one day', () => {
+      // Day -55 was milder, so on that window the faults of days 53 and 56 are back inside the baseline range.
+      const rows = [...base, ...session(-55, 4), ...session(53, 4), ...session(56, 4)];
+      expect(looked({ gymReadings: rows, reviewPoint: dayEnd(57) }).watch).toMatchObject({ standing: 'taken_back' });
+    });
+
+    test('refused on one day', () => {
+      // A saved take-back names every baseline reading but day -55's as not counting: only the window that holds that day has a baseline.
+      const rows = [...base, ...session(-55, 6)];
+      const restedOn = rows.filter((row) => row.athlete_id === 'athlete-1' && String(row.observed_at) < at(32) && row.session_key !== 'athlete-1/-55')
+        .map((row) => ({ observationId: row.observation_id, sessionId: row.session_key, counted: false }));
+      const saved = { rule: 'FAULTS_IN_A_ROW' as const, week: null, at: at(56), sessionId: 'gone', restedOn };
+      expect(looked({ gymReadings: rows, reviewPoint: dayEnd(57), savedTakeBacks: new Map([['lesson-1', [saved]]]) }).watch)
+        .toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'] });
+      expect(watches.mock.results.map(({ value }) => value.state).sort()).toEqual(['refused', 'watched']);
+    });
+
+    test('the ways to look double with each uncertain lesson, and past 64 of them no lesson of the record is answered', () => {
+      const lessons = (many: number) => Array.from({ length: many }, (_, each) => lesson({ executionId: `lesson-${each + 1}` }));
+      const six = judged({ gymReadings: base, executions: lessons(6) });
+      expect(six.every((each) => each.state === 'looked')).toBe(true);
+      expect(watches).toHaveBeenCalledTimes(6 * 64);
+      watches.mockClear();
+      // One reads why it had no look of its own; one names no behaviour and is no lesson to answer.
+      const others = [lesson({ executionId: 'no-start', startedAt: null }), lesson({ executionId: 'unnamed', behaviourKey: null })];
+      expect(judged({ gymReadings: base, executions: [...lessons(7), ...others] })).toEqual([
+        ...lessons(7).map(({ executionId }) => ({ state: 'no_look', executionId, reasons: ['TOO_MANY_POSSIBLE_LOOKS'] })),
+        { state: 'no_look', executionId: 'no-start', reasons: ['NO_ACTUAL_START'] },
+      ]);
+      expect(watches).not.toHaveBeenCalled();
+      // It is not the number of lessons: with every date right, more of them are one way.
+      expect(judged({ executions: lessons(9) }).every((each) => each.state === 'looked')).toBe(true);
+      expect(watches).toHaveBeenCalledTimes(9);
+    });
+  });
+
   test('a session after the lesson with one chance dated before the window can still block: it is not left out', () => {
     // Day 42 shows the fault again, and a sixth session makes up for the point it loses.
     const more = session(52, 0);

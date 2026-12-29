@@ -64,7 +64,7 @@ export interface LessonRecord {
 
 export type JudgedLesson =
   /** Not looked at. It stays open, so it stops the stronger labels of the lessons after it (design section 8c). */
-  | { readonly state: 'no_look'; readonly executionId: string; readonly reasons: readonly (LedgerGap | 'NO_SESSION_BEFORE_LESSON' | 'NO_LOOK_YET')[] }
+  | { readonly state: 'no_look'; readonly executionId: string; readonly reasons: readonly (LedgerGap | 'NO_SESSION_BEFORE_LESSON' | 'NO_LOOK_YET' | 'TOO_MANY_POSSIBLE_LOOKS')[] }
   | {
     /** `review_missing`: the look is made, and no coach had reviewed the lesson by the review point. */
     readonly state: 'looked' | 'review_missing';
@@ -76,6 +76,13 @@ export type JudgedLesson =
 export type LessonJudgement =
   | { readonly state: 'not_judged'; readonly reason: 'NO_LESSON_BAR_IN_FORCE' | 'LESSON_BAR_REFUSED' | 'BETTER_IS_NOT_LESS_OFTEN'; readonly details: readonly string[] }
   | { readonly state: 'judged'; readonly lessons: readonly JudgedLesson[] };
+
+/**
+ * The most ways of looking at one record's lessons that are tried. They double with each lesson whose last session may have been
+ * held on two days, so without a limit one record could hold up the night. It bounds the work and is no measure of a lesson:
+ * past it none of the record's lessons is answered, which is stricter than any answer.
+ */
+const MOST_WAYS = 64;
 
 /** The gym's calibration bar in force; null when there is none, or none that can be read: then no coach counts. */
 function calibrationBar(policies: readonly LearningPolicyRow[]): ObserverCalibrationBar | null {
@@ -273,10 +280,17 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   };
   // Every way to take one look of each lesson: one way, unless a wrong date leaves a lesson with more. An earlier lesson bears on a
   // later one by what it showed and by when it closed, so a label stands only when every way gives it (R3155-C06).
+  const named = record.executions.filter((execution) => execution.behaviourKey !== null);
+  if ([...looks.values()].reduce((count, each) => count * each.length, 1) > MOST_WAYS) {
+    return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(named.map((execution) => {
+      const [first] = looks.get(execution)!;
+      return Object.freeze({ ...(first.state === 'no_look' ? first : none('TOO_MANY_POSSIBLE_LOOKS')), executionId: execution.executionId });
+    })) });
+  }
   const ways = record.executions.reduce<readonly ReadonlyMap<LessonExecution, Look>[]>((all, execution) => (
     all.flatMap((way) => looks.get(execution)!.map((look) => new Map([...way, [execution, look]])))
   ), [new Map()]);
-  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => (
+  const lessons = named.map((execution) => (
     ways.map((way) => answer(execution, way)).reduce((left, right) => (leniencyOf(right) < leniencyOf(left) ? right : left))
   ));
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
