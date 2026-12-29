@@ -10,9 +10,9 @@ import type { BehaviourObservation } from './patterns/types';
 //
 // EVERY LIST OF READINGS HERE is one athlete's admitted readings of one behaviour (patterns/evidence.ts), counting or not:
 // a change in who counts must move neither the window nor the number of sessions. Days are the gym's, as patterns/tiers.ts
-// counts them. A session's day, and its place in the order, are those of its first reading (inference/drift.ts). One reading
-// dated early must not take a session out of a count, so it is after the tier when any reading of it is, and in every week it has
-// a reading in.
+// counts them. A session's place in the order is that of its first reading (inference/drift.ts). The baseline window is counted
+// from the day most of the last session's readings are on, under every day that leaves open. One reading dated early must not
+// take a session out of a count, so it is after the tier when any reading of it is, and in every week it has a reading in.
 
 /** The tested limits, each with where it comes from. A lesson outside one abstains; no value here is a verdict's. */
 export const LESSON_TESTED_RANGE = Object.freeze({
@@ -78,6 +78,8 @@ function sessionsOf(readings: readonly CodedReading[]): readonly CodedSession[] 
 }
 
 export interface LessonBaselineWindow {
+  /** The gym day the last session is taken to have been held on. */
+  readonly lastDay: number;
   /** The gym's midnight that begins the window, as lessonLabelStep.ts and patterns/lessonCalibration.ts are given it. */
   readonly baselineFrom: string;
   /** The whole sessions in it. One with a reading before it, or at or after the lesson's start, is in neither phase. */
@@ -85,33 +87,53 @@ export interface LessonBaselineWindow {
 }
 
 /**
- * The days a session may have been held on: the one most of its readings are on, or each of them when several have as many. A
- * session that also has a reading the day before ran past midnight, and is of that day.
+ * The days a session may have been held on: the one most of its readings are on, or each of them when several have as many. With
+ * a reading the day before as well it ran past midnight or has a wrong date, and the readings alone do not say which, so it may
+ * be of either day.
  */
 function possibleDaysOf({ days }: CodedSession): readonly number[] {
   const most = Math.max(...days.values());
-  return [...days].flatMap(([day, readings]) => (readings === most ? [days.has(day - 1) ? day - 1 : day] : []));
+  return [...new Set([...days].flatMap(([day, readings]) => (readings === most ? [day, ...(days.has(day - 1) ? [day - 1] : [])] : [])))];
 }
+
+const whollyBefore = (sessions: readonly CodedSession[], start: number): readonly CodedSession[] => sessions.filter((session) => session.last < start);
+/** Whichever days are right, the last of these sessions was held no earlier than this. */
+const earliestLastDay = (sessions: readonly CodedSession[]): number => Math.max(...sessions.map((session) => Math.min(...possibleDaysOf(session))));
 
 /**
  * Every session in the 84 gym days counted back from the last session wholly before the lesson, and no older one. None when
- * no session is. It is counted from that session, never from the lesson's start, which can be days later. When a wrong date
- * leaves the day of the last session uncertain there is a window for each day it may be, the latest first: whoever judges the
- * lesson must take the strictest answer (R3155-C06).
+ * no session is. It is counted from that session, never from the lesson's start, which can be days later. When the day of the
+ * last session is uncertain there is a window for each day it may be, the latest first: whoever judges the lesson must take the
+ * strictest answer (R3155-C06).
  */
 export function lessonBaselineWindows(readings: readonly CodedReading[], startedAt: string): readonly LessonBaselineWindow[] {
-  const start = instant(startedAt);
-  const before = sessionsOf(readings).filter((session) => session.last < start);
-  const possible = before.map(possibleDaysOf);
-  // Whichever days are right, the last session was held no earlier than this.
-  const earliest = Math.max(...possible.map((days) => Math.min(...days)));
-  return [...new Set(possible.flat())].filter((day) => day >= earliest).sort((left, right) => right - left).map((day) => {
-    const from = beginningOf(day - LESSON_TESTED_RANGE.baselineDays);
+  const before = whollyBefore(sessionsOf(readings), instant(startedAt));
+  const earliest = earliestLastDay(before);
+  return [...new Set(before.flatMap(possibleDaysOf))].filter((day) => day >= earliest).sort((left, right) => right - left).map((lastDay) => {
+    const from = beginningOf(lastDay - LESSON_TESTED_RANGE.baselineDays);
     return Object.freeze({
+      lastDay,
       baselineFrom: iso(from),
       sessionIds: new Set(before.filter((session) => session.first >= from).map((session) => session.sessionId)),
     });
   });
+}
+
+/**
+ * Every way the `lastDay` of several lessons can fall together, one day for each start given. A session was held on one day, so
+ * one that is the last before several lessons is taken to be of the same day for all of them. Null past `most` ways.
+ */
+export function lastDaysTogether(readings: readonly CodedReading[], starts: readonly string[], most: number): readonly (readonly number[])[] | null {
+  const sessions = sessionsOf(readings);
+  const before = starts.map((startedAt) => new Set(whollyBefore(sessions, instant(startedAt))));
+  let ways: readonly (readonly number[])[] = [before.map((each) => earliestLastDay([...each]))];
+  for (const session of sessions) {
+    // A session's earliest day moves no lesson past where it is already, so the ways only grow and the count can stop here.
+    const next = possibleDaysOf(session).flatMap((held) => ways.map((way) => way.map((day, index) => (before[index].has(session) ? Math.max(day, held) : day))));
+    ways = [...new Map(next.map((way) => [way.join(), way])).values()];
+    if (ways.length > most) return null;
+  }
+  return ways;
 }
 
 export interface LessonLook {

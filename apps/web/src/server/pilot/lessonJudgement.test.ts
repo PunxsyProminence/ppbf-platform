@@ -247,6 +247,20 @@ describe('the baseline window', () => {
     expect(answers).toEqual([[['BASELINE_SHORTER_THAN_TESTED'], 'no_label'], [['BASELINE_SHORTER_THAN_TESTED'], 'no_label']]);
   });
 
+  test('nor does one dated the day before: two days in a row are no proof of a session past midnight (R3155-C06)', () => {
+    // Eight sessions rightly dated. The one on day -57 is outside the 84 days of day 28 and inside those of day 27.
+    const baseline = [-57, 0, 4, 8, 12, 16, 20, 24].flatMap((day) => session(day, 6));
+    const last = session(28, 6).filter((row) => ['athlete-1/28/0', 'athlete-1/28/1'].includes(row.episode_id));
+    const clear = [35, 39, 42, 46, 49].flatMap((day) => session(day, 0));
+    const over = { executions: [lesson({ review: at(49, '20:00:00') })], firstEstablishedCutoff: dayEnd(24) };
+    const misdated = last.map((row) => (row.episode_id === 'athlete-1/28/1' ? { ...row, observed_at: at(27) } : row));
+    for (const rows of [last, misdated]) {
+      const { look, watch } = looked({ ...over, gymReadings: [...PAIR, ...baseline, ...rows, ...clear] });
+      expect(look.evaluation.blockers).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
+      expect(watch).toMatchObject({ standing: 'no_label' });
+    }
+  });
+
   test('a label stands when the lesson gets it on every day the last session may have been held on, and at most one more judging a day is run', () => {
     // Nothing is coded near the window's start, so it is the same baseline from either day.
     const gymReadings = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31' || ['athlete-1/31/0', 'athlete-1/31/1'].includes(row.episode_id))
@@ -294,22 +308,51 @@ describe('the baseline window', () => {
       expect(watches.mock.results.map(({ value }) => value.state).sort()).toEqual(['refused', 'watched']);
     });
 
-    test('the ways to look double with each uncertain lesson, and past 64 of them no lesson of the record is answered', () => {
-      const lessons = (many: number) => Array.from({ length: many }, (_, each) => lesson({ executionId: `lesson-${each + 1}` }));
-      const six = judged({ gymReadings: base, executions: lessons(6) });
-      expect(six.every((each) => each.state === 'looked')).toBe(true);
-      expect(watches).toHaveBeenCalledTimes(6 * 64);
+    test('a session that several lessons share is one doubt, and one not delivered is none to the lessons after it (R3155-C07)', () => {
+      const undelivered = (many: number) => Array.from({ length: many }, (_, each) => lesson({ executionId: `missed-${each}`, startedAt: at(27), endedAt: at(27, '18:30:00'), adherence: 'not_delivered' }));
+      // The session of day 24 may be the last before those, or the one of day 21; the lesson's own is that of day 31.
+      const rows = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/24' || ['athlete-1/24/0', 'athlete-1/24/1'].includes(row.episode_id))
+        .map((row) => (row.episode_id === 'athlete-1/24/1' ? { ...row, observed_at: at(-20) } : row)), ...CLEAR];
+      for (const many of [0, 6, 7, 9]) {
+        watches.mockClear();
+        const found = judged({ gymReadings: rows, executions: [...undelivered(many), lesson()] });
+        expect(found.at(-1)).toMatchObject({ executionId: 'lesson-1', watch: { standing: 'standing', decision: { label: 'improved_after' } } });
+        // The doubt is there: each of the others is asked about under both of its days, and the lesson once.
+        expect(watches).toHaveBeenCalledTimes(many * 2 + 1);
+      }
+      // Seven delivered at once on the same doubt: two days, not 128 ways.
       watches.mockClear();
-      // One reads why it had no look of its own; one names no behaviour and is no lesson to answer.
-      const others = [lesson({ executionId: 'no-start', startedAt: null }), lesson({ executionId: 'unnamed', behaviourKey: null })];
-      expect(judged({ gymReadings: base, executions: [...lessons(7), ...others] })).toEqual([
-        ...lessons(7).map(({ executionId }) => ({ state: 'no_look', executionId, reasons: ['TOO_MANY_POSSIBLE_LOOKS'] })),
-        { state: 'no_look', executionId: 'no-start', reasons: ['NO_ACTUAL_START'] },
+      expect(judged({ gymReadings: base, executions: Array.from({ length: 7 }, (_, each) => lesson({ executionId: `lesson-${each}` })) }).every((each) => each.state === 'looked')).toBe(true);
+      expect(watches).toHaveBeenCalledTimes(14);
+    });
+
+    test('another lesson given earlier bears on this one only by when it closed', () => {
+      const next = lesson({ executionId: 'lesson-2', protocolId: 'protocol-2', startedAt: at(50), endedAt: at(50, '18:30:00'), review: null });
+      const later = [52, 56, 59, 63, 66].flatMap((day) => session(day, 0));
+      const answer = (rows: StoredBehaviourReading[]) => {
+        watches.mockClear();
+        const { watch } = looked({ gymReadings: [...rows, ...later], executions: [lesson(), next], reviewPoint: dayEnd(67) }, 'lesson-2');
+        const asked = watches.mock.calls.filter(([input]) => input.executionId === 'lesson-2').length;
+        return [asked, watch.state === 'watched' && watch.decision.openAlongside];
+      };
+      // Closed at the same look on both of its days, and then on one of them never looked at, so never closed.
+      expect(answer(base)).toEqual([1, []]);
+      expect(answer([...base, ...alone(-55, 160)])).toEqual([2, ['lesson-1']]);
+    });
+
+    test('the ways double with each uncertain session, and past 64 of them the lesson is not answered, and only that one', () => {
+      // The same lesson seven times, each after a session of its own that may have been held on either of two days.
+      const lessons = Array.from({ length: 7 }, (_, each) => lesson({ executionId: `lesson-${each + 1}`, startedAt: at(31 + 4 * each), endedAt: at(31 + 4 * each, '18:30:00'), review: null }));
+      const own = lessons.flatMap((_, each) => session(30 + 4 * each, 3).map((row) => (Number(row.episode_id.split('/')[2]) < 3 ? { ...row, observed_at: plus(String(row.observed_at), -24 * 60) } : row)));
+      const rows = [...PAIR, ...[0, 3, 7, 10, 14, 17, 21, 24].flatMap((day) => session(day, 6)), ...own, ...[57, 60, 64, 67, 71].flatMap((day) => session(day, 0))];
+      const last = { startedAt: at(56), endedAt: at(56, '18:30:00'), review: null };
+      const executions = [...lessons, lesson({ executionId: 'another', protocolId: 'protocol-2', ...last }), lesson({ executionId: 'no-start', startedAt: null, adherence: 'not_delivered' })];
+      const found = judged({ gymReadings: rows, executions, reviewPoint: dayEnd(72) });
+      expect(found.map((each) => (each.state === 'no_look' ? each.reasons : each.state))).toEqual([
+        ...Array.from({ length: 6 }, () => 'review_missing'), ['TOO_MANY_POSSIBLE_LOOKS'], 'review_missing', ['NO_ACTUAL_START'],
       ]);
-      expect(watches).not.toHaveBeenCalled();
-      // It is not the number of lessons: with every date right, more of them are one way.
-      expect(judged({ executions: lessons(9) }).every((each) => each.state === 'looked')).toBe(true);
-      expect(watches).toHaveBeenCalledTimes(9);
+      const asked = (executionId: string) => watches.mock.calls.filter(([input]) => input.executionId === executionId).length;
+      expect(lessons.map(({ executionId }) => asked(executionId))).toEqual([2, 4, 8, 16, 32, 64, 0]);
     });
   });
 
@@ -522,7 +565,7 @@ describe('the lessons beside it', () => {
     }
   });
 
-  test('a lesson after an uncertain one is asked about beside each of its looks, and keeps the strictest answer', () => {
+  test('the same lesson given after an uncertain one is asked about beside each of its looks, and keeps the strictest answer', () => {
     // The first lesson's last session may have been held on day 31 or on day 28. The two looks of it come out alike here, so the
     // label step's answer for the second lesson is written: a label beside one of them only.
     const [late, early] = [31, 28].map((day) => at(day - 84, '00:00:00'));
@@ -540,8 +583,8 @@ describe('the lessons beside it', () => {
           const label = from === labelled ? 'improved_after' as const : null;
           return { ...answer, standing: label ? 'standing' : 'no_label', decision: { ...answer.decision, label } };
         });
-        const found = judged({ gymReadings, executions: [lesson(), second({ review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
-        expect(seen).toEqual([late, early]);
+        const found = judged({ gymReadings, executions: [lesson(), second({ protocolId: 'protocol-1', review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
+        expect([...seen].sort()).toEqual([early, late]);
         expect(found[1]).toMatchObject({ watch: { standing: 'no_label' } });
       }
     } finally {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
-  busiestWeek, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type CodedReading,
+  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type CodedReading,
 } from './lessonTestedRange';
 import { patternWindowPhase } from './patterns/tiers';
 
@@ -108,11 +108,39 @@ describe('the baseline window', () => {
     expect(from(at(98), at(100), at(102))).toHaveLength(3);
   });
 
-  test('a session past midnight is of the day it began', () => {
-    const readings = [...on(16), ...session('last', at(100, '23:50:00'), at(101, '00:20:00'))];
-    expect(inWindow(readings, at(101))).toEqual(['day-16', 'last']);
-    // Whichever side of it most of the readings are on.
-    for (const more of [at(100, '23:55:00'), at(101, '00:10:00')]) expect(inWindow([...readings, ...session('last', more)], at(101))).toEqual(['day-16', 'last']);
+  test('a session with readings on two days in a row ran past midnight or has a wrong date: both days are given (R3155-C06)', () => {
+    const from = (...times: string[]) => lessonBaselineWindows([...on(16), ...session('last', ...times)], at(103)).map(({ lastDay, baselineFrom }) => [lastDay - Date.parse('2026-01-01') / 86_400_000, baselineFrom]);
+    const both = from(at(100), at(101));
+    expect(both.map(([, window]) => window)).toEqual([at(17, '00:00:00'), at(16, '00:00:00')]);
+    expect(Number(both[0][0]) - Number(both[1][0])).toBe(1);
+    // As late at night as it may be: the readings alone do not show that it ran on.
+    expect(from(at(100, '23:50:00'), at(101, '00:20:00'))).toEqual(both);
+    // Most of them on the second day may be a late start; most of them on the first leave one day, wherever the other one is.
+    expect(from(at(100, '23:50:00'), at(101, '00:10:00'), at(101, '00:20:00'))).toEqual(both);
+    expect(from(at(100), at(100, '18:10:00'), at(101))).toEqual([both[1]]);
+  });
+
+  describe('the days several lessons are judged on together', () => {
+    const day0 = lessonBaselineWindows(on(0), at(1))[0].lastDay;
+    const together = (readings: readonly CodedReading[], starts: string[], most = 64) => (
+      lastDaysTogether(readings, starts, most)?.map((way) => way.map((day) => day - day0)).sort((left, right) => left.join().localeCompare(right.join())) ?? null
+    );
+    const tied = (id: string, ...days: number[]) => session(id, ...days.map((day) => at(day)));
+
+    test('a session two lessons share is of one day for both, and two sessions are of any of theirs', () => {
+      expect(together(on(1, 5), [at(6), at(7)])).toEqual([[5, 5]]);
+      expect(together(tied('one', 2, 5), [at(6), at(7)])).toEqual([[2, 2], [5, 5]]);
+      expect(together([...tied('one', 12, 15), ...tied('two', 22, 25)], [at(16), at(26)])).toEqual([[12, 22], [12, 25], [15, 22], [15, 25]]);
+      // A doubt over before the last session, or not wholly before a lesson, is none of that lesson's.
+      expect(together([...tied('one', 2, 5), ...on(8)], [at(9)])).toEqual([[8]]);
+      expect(together([...on(1), ...tied('one', 2, 5)], [at(3), at(6)])).toEqual([[1, 2], [1, 5]]);
+    });
+
+    test('past the most it is given it says so', () => {
+      const readings = [...tied('one', 12, 15), ...tied('two', 22, 25)];
+      expect(together(readings, [at(16), at(26)], 4)).toHaveLength(4);
+      expect(together(readings, [at(16), at(26)], 3)).toBeNull();
+    });
   });
 
   test('no session wholly before the lesson, no window', () => {

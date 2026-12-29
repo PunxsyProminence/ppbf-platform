@@ -134,7 +134,7 @@ function endOf(lesson: LessonForLabel): number {
  * record writes an end (interventionExecutions.ts closeExecution), so one with none is taken as still being delivered. A
  * record corrected to closed without one stays open here until its end is added.
  */
-function closesAt(lesson: LessonForLabel): number {
+export function closesAt(lesson: LessonForLabel): number {
   const closes = Math.max(lookOf(lesson), endOf(lesson));
   return Number.isNaN(closes) || lookOutOfDate(lesson) ? Number.POSITIVE_INFINITY : closes;
 }

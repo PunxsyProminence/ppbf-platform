@@ -1,10 +1,10 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { barFor, LESSON_LABELS, lessonBarInForce, type LearningPolicyRow, type ObserverCalibrationBar } from './learningPolicies';
-import { watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
+import { closesAt, watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
 import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
-  busiestWeek, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type LessonBaselineWindow,
+  busiestWeek, lastDaysTogether, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionsSinceTier, type LessonBaselineWindow,
 } from './lessonTestedRange';
 import { admitObservations } from './patterns/evidence';
 import type { LedgerGap } from './patterns/fromLedger';
@@ -78,10 +78,9 @@ export type LessonJudgement =
   | { readonly state: 'judged'; readonly lessons: readonly JudgedLesson[] };
 
 /**
- * The most ways of looking at one record's lessons that are tried. They double with each lesson whose last session may have been
- * held on two days, so without a limit one record could hold up the night. Each lesson is asked about under every way, so the
- * work still grows with the lessons. The limit is no measure of a lesson: past it none of the record's lessons is answered,
- * which is stricter than any answer.
+ * The most ways the uncertain days behind one lesson's answer are tried in. They double with each session that may have been held
+ * on two days, so without a limit one record could hold up the night. It is a safety stop and no measure of the lesson: past it
+ * the lesson is not answered, which is stricter than any answer.
  */
 const MOST_WAYS = 64;
 
@@ -113,10 +112,9 @@ function oncePerState<T>(stateAt: (asOf: string) => string, ask: (asOf: string) 
  * How much an answer lets the lesson have: its label if it stands, then the label earned, then how few reasons speak
  * against it and against the lessons it could rest on.
  */
-function leniencyOf(lesson: JudgedLesson): number {
-  if (lesson.state === 'no_look') return -2;
-  if (lesson.watch.state === 'refused') return -1;
-  const { standing, decision } = lesson.watch;
+function leniencyOf(watch: LessonLabelWatch): number {
+  if (watch.state === 'refused') return -1;
+  const { standing, decision } = watch;
   const rank = decision.label === null ? 0 : LESSON_LABELS.indexOf(decision.label) + 1;
   const against = [...decision.standings, ...decision.notCounted].reduce((count, { reasons }) => count + reasons.length, 0);
   return (standing === 'standing' ? rank * 10 : 0) + rank + 1 / (1 + against);
@@ -242,57 +240,68 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     };
   };
 
-  type Look = ReturnType<typeof lookUnder>;
-  /** One look for each day the last session before the lesson may have been held on: one, unless a wrong date leaves that open. */
+  type Look = ReturnType<typeof lookUnder> & { readonly lastDay: number | null };
+  /** One look for each day the last session before the lesson may have been held on: one, unless the record leaves that open. */
   const looksAt = (execution: LessonExecution): readonly [Look, ...Look[]] => {
     const { intervention, gaps } = execution.inputs;
-    if (!intervention) return [none(...gaps)];
-    const [first, ...others] = lessonBaselineWindows(coded, intervention.startedAt).map((window) => lookUnder(window, intervention, execution));
-    return first ? [first, ...others] : [none('NO_SESSION_BEFORE_LESSON')];
+    if (!intervention) return [{ ...none(...gaps), lastDay: null }];
+    const [first, ...others] = lessonBaselineWindows(coded, intervention.startedAt)
+      .map((window): Look => ({ ...lookUnder(window, intervention, execution), lastDay: window.lastDay }));
+    return first ? [first, ...others] : [{ ...none('NO_SESSION_BEFORE_LESSON'), lastDay: null }];
   };
   const looks = new Map(record.executions.map((execution) => [execution, looksAt(execution)]));
   // The replaced ones too: a saved take-back can name one, and its revision keeps that verdict.
   const readings = record.gymReadings.filter((row) => row.athlete_id === athleteId).map(observationFromStored);
+  /** An execution as the label step reads it, with one of its looks. */
+  const forLabel = (each: LessonExecution, found: Look): LessonForLabel => ({
+    organizationId, athleteId, behaviourKey: each.behaviourKey ?? behaviourKey, executionId: each.executionId, protocolId: each.protocolId,
+    startedAt: each.startedAt, endedAt: each.endedAt, adherence: each.adherence, behaviourUnknown: each.behaviourKey === null,
+    look: found.state === 'no_look' ? null : found.look,
+  });
 
-  /** One lesson's answer, with one look of its own and one of each lesson beside it. */
-  const answer = (execution: LessonExecution, lookOf: ReadonlyMap<LessonExecution, Look>): JudgedLesson => {
-    const { executionId } = execution;
-    const own = lookOf.get(execution)!;
-    if (own.state === 'no_look') return Object.freeze({ ...own, executionId });
-    const lessons = record.executions.map((each): LessonForLabel => {
-      const found = lookOf.get(each)!;
-      return {
-        organizationId, athleteId, behaviourKey: each.behaviourKey ?? behaviourKey, executionId: each.executionId, protocolId: each.protocolId,
-        startedAt: each.startedAt, endedAt: each.endedAt, adherence: each.adherence, behaviourUnknown: each.behaviourKey === null,
-        look: found.state === 'no_look' ? null : found.look,
-      };
-    });
-    const counting = new Map(record.executions.flatMap((each) => {
-      const found = lookOf.get(each)!;
-      return found.state === 'no_look' ? [] : [[each.executionId, found.counting] as const];
-    }));
-    return Object.freeze({
-      state: own.state, executionId, look: own.look,
-      watch: watchLessonLabel({
-        ...scope, improvementDirection, policies, executionId, lessons, asOf: reviewPoint,
-        readings, counting, savedTakeBacks: record.savedTakeBacks, visitDays: record.visitDays,
-      }),
-    });
+  /**
+   * Whether the doubt about one lesson's look can change the label of another. Only a delivered one that began earlier can: one
+   * that began later is open to the lesson from its start whatever its look, and one not delivered is no lesson to the label
+   * step. An earlier one bears on it by what it showed, when it is the same lesson given before, and otherwise by when it
+   * closed. (What is said of the others in `notCounted` is then of one of their looks.)
+   */
+  const bearsOn = (lesson: LessonExecution, other: LessonExecution): boolean => {
+    if (other.adherence === 'not_delivered' || !(Date.parse(other.startedAt ?? '') < Date.parse(lesson.startedAt ?? ''))) return false;
+    return (lesson.protocolId !== null && other.protocolId === lesson.protocolId)
+      || new Set(looks.get(other)!.map((look) => closesAt(forLabel(other, look)))).size > 1;
   };
-  // Every way to take one look of each lesson: one way, unless a wrong date leaves a lesson with more. An earlier lesson bears on a
-  // later one by what it showed and by when it closed, so a label stands only when every way gives it (R3155-C06).
-  const named = record.executions.filter((execution) => execution.behaviourKey !== null);
-  if ([...looks.values()].reduce((count, each) => count * each.length, 1) > MOST_WAYS) {
-    return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(named.map((execution) => {
-      const [first] = looks.get(execution)!;
-      return Object.freeze({ ...(first.state === 'no_look' ? first : none('TOO_MANY_POSSIBLE_LOOKS')), executionId: execution.executionId });
-    })) });
-  }
-  const ways = record.executions.reduce<readonly ReadonlyMap<LessonExecution, Look>[]>((all, execution) => (
-    all.flatMap((way) => looks.get(execution)!.map((look) => new Map([...way, [execution, look]])))
-  ), [new Map()]);
-  const lessons = named.map((execution) => (
-    ways.map((way) => answer(execution, way)).reduce((left, right) => (leniencyOf(right) < leniencyOf(left) ? right : left))
-  ));
+
+  /** One lesson's answer: under every day its last session may have been of, and beside every look of the others that bears on it, the strictest. */
+  const answer = (execution: LessonExecution): JudgedLesson => {
+    const { executionId } = execution;
+    const own = looks.get(execution)!;
+    // No look on one of its days: a label would not stand on every day, whatever the others show.
+    const without = own.find((look) => look.state === 'no_look');
+    if (without?.state === 'no_look') return Object.freeze({ state: without.state, reasons: without.reasons, executionId });
+    const uncertain = record.executions.filter((each) => looks.get(each)!.length > 1 && (each === execution || bearsOn(execution, each)));
+    const ways = uncertain.length === 0 ? [[]] : lastDaysTogether(coded, uncertain.map((each) => each.startedAt!), MOST_WAYS);
+    if (ways === null) return Object.freeze({ ...none('TOO_MANY_POSSIBLE_LOOKS'), executionId });
+    const answers = ways.flatMap((way) => {
+      const lookOf = (each: LessonExecution): Look => {
+        const [first, ...others] = looks.get(each)!;
+        return others.find(({ lastDay }) => lastDay === way[uncertain.indexOf(each)]) ?? first;
+      };
+      const mine = lookOf(execution);
+      return mine.state === 'no_look' ? [] : [{
+        state: mine.state, executionId, look: mine.look,
+        watch: watchLessonLabel({
+          ...scope, improvementDirection, policies, executionId, asOf: reviewPoint, readings,
+          lessons: record.executions.map((each) => forLabel(each, lookOf(each))),
+          counting: new Map(record.executions.flatMap((each) => {
+            const found = lookOf(each);
+            return found.state === 'no_look' ? [] : [[each.executionId, found.counting] as const];
+          })),
+          savedTakeBacks: record.savedTakeBacks, visitDays: record.visitDays,
+        }),
+      }];
+    });
+    return Object.freeze(answers.reduce((left, right) => (leniencyOf(right.watch) < leniencyOf(left.watch) ? right : left)));
+  };
+  const lessons = record.executions.filter((execution) => execution.behaviourKey !== null).map(answer);
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
 }
