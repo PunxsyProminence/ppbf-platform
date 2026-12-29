@@ -152,6 +152,16 @@ const CASES: GoldenCase[] = [
     input: base({ executions: [work({ acceptance: null, recordedDay: D(12) })] }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
   },
   {
+    id: 'hand-picked-accepted-later-other-option', why: 'an acceptance of another option on day 12, after the recorded day 10: the work is hand-picked and uses its recorded day',
+    input: base({ executions: [work({ acceptance: { option: B, day: D(12) } })] }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  {
+    id: 'lighter-hand-picked-accepted-later-other-option', why: 'the same under the lighter rule: the last two up to the recorded day 10 are none, and the accept day 12 is not read',
+    input: base({ executions: [work({ acceptance: { option: B, day: D(12) } })] }), rules: lighter(2), want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  {
     id: 'hand-picked-other-kind', why: 'an acceptance of another kind is not the recorded option',
     input: base({ executions: [work({ acceptance: { option: { ...A, kind: 'workout' }, day: D(5) }, recordedDay: D(12) })] }), rules: STRICT,
     want: { e1: ['TOO_FEW_BEFORE'] },
@@ -258,9 +268,39 @@ const CASES: GoldenCase[] = [
     want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_AFTER'] }, removed: 1,
   },
   {
-    id: 'other-work-no-start-recorded-after-span', why: 'the same work recorded on day 29, after the span: its record dates it after the span',
+    id: 'other-work-no-start-recorded-after-span', why: 'the same work recorded on day 29, after the span: a record can be written after the sessions it records (route 10), so it may still fall in the span',
     input: base({ executions: [work(), work({ id: 'other', acceptance: null, recordedDay: D(29), sessionDays: [D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
+    id: 'other-work-no-start-recorded-after-its-session', why: 'other work recorded on day 30 with sessions on days 28 and 30: the record came after a session, so it dates nothing',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: null, recordedDay: D(30), sessionDays: [D(28), D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
+    id: 'other-work-no-start-accepted-after-span', why: 'other work chosen through Show options and accepted on day 29: starting the work is later than accepting (7.2), so it began after the span',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(29) }, recordedDay: D(29), sessionDays: [D(30)] })] }), rules: STRICT,
     want: { e1: [], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 0,
+  },
+  {
+    id: 'other-work-no-start-accepted-on-span-end', why: 'the same work accepted on day 27, the last day of the span, and recorded on day 29: it may have started that day',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(27) }, recordedDay: D(29), sessionDays: [D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
+    id: 'other-work-no-start-accepted-in-span-recorded-after', why: 'the same work accepted on day 12, in the span, and recorded on day 30: its acceptance, not its record, bounds its start',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: B, day: D(12) }, recordedDay: D(30), sessionDays: [D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
+    id: 'other-work-no-start-hand-picked-accepted-after-span', why: 'other work accepted on day 29 for another option than the one recorded: it is hand-picked, and its recorded day 29 dates nothing',
+    input: base({ executions: [work(), work({ id: 'other', option: B, acceptance: { option: A, day: D(29) }, recordedDay: D(29), sessionDays: [D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] }, removed: 1,
+  },
+  {
+    id: 'other-work-no-start-no-days', why: 'other work with no start day, no recorded day and no acceptance, and a session on day 30: nothing dates it',
+    input: base({ executions: [work(), work({ id: 'other', acceptance: null, recordedDay: null, sessionDays: [D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] }, removed: 1,
   },
   {
     id: 'other-work-no-start-recorded-on-span-end', why: 'the same work recorded on day 27, the last day of the span: a day cannot say which came first, so it may fall in it',
@@ -655,13 +695,22 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: range(8, 12), after: range(23, 27), sessions: 2 } },
   },
   {
-    id: 'lighter-later-work-recorded-after-span', why: 'the same work recorded on day 30, after the span: it is later and outside the span',
+    id: 'lighter-later-work-recorded-after-span', why: 'the same work recorded on day 30, after the span: its record dates it after the first session, so it is later, but a record can be written after its sessions, so it may still fall in the span',
     input: base({
       target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
       executions: [work({ acceptance: null, startDay: D(20) }), work({ id: 'other', option: B, acceptance: null, recordedDay: D(30), sessionDays: [D(40)] })],
     }),
-    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_AFTER'] },
-    phases: { e1: { before: range(8, 12), after: range(23, 27), sessions: 2, change: -1 } },
+    rules: lighter(2), want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['TOO_FEW_AFTER'] },
+    phases: { e1: { before: range(8, 12), after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-earlier-sessions-no-start-day', why: 'this work has no start day; other work with no start day held sessions on days 3 and 4, recorded on day 21: it began before this one\'s first session, so the order is not known and both sets go',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null }), work({ id: 'other', option: B, acceptance: null, recordedDay: D(21), sessionDays: [D(3), D(4)] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
   },
   {
     id: 'lighter-last-n-past-the-first-reading', why: 'lighter, N of 3, with only two readings up to the ask on day 7: both go, so before is short',

@@ -25,17 +25,19 @@
 //     makes this a second option. Where the order is not known, the readings either reading would leave out are all
 //     left out, since the second option's anchor (its ask, or its recorded day) can be earlier than the first
 //     option's. Work with no start day began on a day not known, up to its first session. So the order is not known
-//     with other work that began before this one's first session, unless this one began earlier on its start day; or
-//     with other work with no start day, unless its record (recorded or accept day, the earlier) dates it after the
-//     first session ("Asking again later never changes a past episode"; a record on that day could have come first).
-//     A record's days never make work earlier.
+//     with other work that began before this one's first session and not before its start day (at any time, when it
+//     has none); or with other work with no start day, unless its record (recorded or accept day, the earlier) dates
+//     it after the first session ("Asking again later never changes a past episode"; a record on that day could have
+//     come first). For work that may have sessions, rule 4 then decides. A record's days never make work earlier.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred.
 //   * Rule 4: other work on the target filling any day of the span, or that cannot be placed, removes it. Work that
 //     was not delivered has no session days ("a planned session that did not happen has no day"); one that has them
 //     cannot be read. It falls in the span only by its start day, and with none it is not other work. Work that cannot
 //     be placed removes it too: work that may have sessions it does not store, begun before the span; and work with
-//     no start day whose sessions are after the span, unless its record dates it after the span. The number removed
-//     counts the episodes whose two phases were complete, where rule 4 was read.
+//     no start day whose sessions are after the span, unless it was chosen through "Show options" and accepted after
+//     the span. Starting the work is later than accepting (7.2), but a record can be written after the sessions it
+//     records (route 10), and a hand-picked option's recorded day is only "normally the day the work starts" (section
+//     5). The number removed counts the episodes whose two phases were complete, where rule 4 was read.
 //   * Rule 5: for coach-observed readings, the same coaches before and after (seriesObserverBlockers), and the same
 //     time of day (TIMING-4, OD-2026-12-27-005, the reading of the approved bar's requireSameObserversAndTiming; App
 //     Overwatch, #3005 comment 8189560774). The rule is copied from lessons.ts seriesTimingBlockers: every reading in
@@ -282,6 +284,12 @@ const placedDays = (execution: EpisodeExecution): string[] => (
   [...execution.sessionDays, ...(execution.startDay === null ? [] : [execution.startDay])].sort()
 );
 
+/** The day work chosen through "Show options" was accepted: its start is later (7.2). Hand-picked work has none. */
+const acceptedDay = (execution: EpisodeExecution): string | null => (
+  execution.option !== null && execution.acceptance !== null && sameOption(execution.acceptance.option, execution.option)
+    ? execution.acceptance.day : null
+);
+
 /** The earlier of the days its option was recorded and accepted, or null. */
 const recordDay = (execution: EpisodeExecution): string | null => (
   [execution.recordedDay, execution.acceptance?.day ?? null].filter((day) => day !== null).sort()[0] ?? null
@@ -356,7 +364,7 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   if (option === null || execution.recordedDay === null) reasons.push('OPTION_NOT_RECORDED');
   if (!(DELIVERED_ADHERENCE as readonly string[]).includes(execution.adherence)) reasons.push('NOT_DELIVERED');
   const sessionDays = [...execution.sessionDays].sort();
-  const chosenThroughOptions = option !== null && execution.acceptance !== null && sameOption(execution.acceptance.option, option);
+  const chosenThroughOptions = acceptedDay(execution) !== null;
   const empty = {
     executionId: execution.id,
     option,
@@ -413,11 +421,11 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
     const days = placedDays(other);
     const mayHaveSessions = other.adherence !== 'not_delivered';
     if (!mayHaveSessions && days.length === 0) continue;
-    const dated = recordDay(other);
+    const accepted = acceptedDay(other);
     if (days.length === 0) reasons.push('OTHER_WORK_NOT_PLACED');
     else if (days[0] <= spanEnd && days[days.length - 1] >= spanStart) reasons.push('OTHER_WORK_IN_SPAN');
     else if ((mayHaveSessions && other.sessionDays.length === 0 && days[0] < spanStart)
-      || (other.startDay === null && days[0] > spanEnd && (dated === null || dated <= spanEnd))) reasons.push('OTHER_WORK_NOT_PLACED');
+      || (other.startDay === null && days[0] > spanEnd && (accepted === null || accepted <= spanEnd))) reasons.push('OTHER_WORK_NOT_PLACED');
   }
   // Rule 5 on a split day would read whichever of its readings the input order put in the phase.
   if (target.kind === 'behaviour' && !daySplit) {

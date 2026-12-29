@@ -68,6 +68,21 @@ describe('the phases', () => {
     expect(daysOf(episodes[1].before, days)).toEqual([37, 38, 41, 42, 43]);
   });
 
+  it('gives every field of an episode, worked by hand', () => {
+    const days = [...range(11, 15), ...range(23, 27)];
+    const result = buildEpisodes(input(days, [1, 2, 3, 2, 2, 4, 5, 4, 4, 3], [work(), work({ id: 'e2', acceptance: null, startDay: D(40), sessionDays: [D(40)] })]), STRICT);
+    expect(result.better).toBe('increase');
+    expect(result.episodes[0]).toEqual({
+      executionId: 'e1', option: A, chosenThroughOptions: true, usable: true, reasons: [], sessions: 2,
+      firstSessionDay: D(20), lastSessionDay: D(22), daysFirstToLast: 2,
+      lastFiveBeforeFirstSession: [0, 1, 2, 3, 4], before: [0, 1, 2, 3, 4], after: [5, 6, 7, 8, 9],
+      beforeValues: [1, 2, 3, 2, 2], afterValues: [4, 5, 4, 4, 3], spanStart: D(11), spanEnd: D(27), startingLevel: 2, change: 2,
+    });
+    expect([result.episodes[1].executionId, result.episodes[1].chosenThroughOptions]).toEqual(['e2', false]);
+    const unreadable = buildEpisodes({ ...input(days, [], [work()]), target: { ...input(days, [], []).target, kind: 'speed' as 'energy' } }, STRICT);
+    expect([unreadable.state, unreadable.better]).toEqual(['unreadable', null]);
+  });
+
   it('an unusable episode carries no starting level and no change', () => {
     const days = [...range(11, 15), ...range(23, 27)];
     const [episode] = buildEpisodes(input(days, [], [work({ confounded: true })]), STRICT).episodes;
