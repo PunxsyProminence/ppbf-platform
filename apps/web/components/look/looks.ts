@@ -46,6 +46,8 @@ export const LOOK_FOR_EVERYBODY = {
   frontDesk: 'new',
   safetyDesk: 'new',
   schedule: 'new',
+  goodWork: 'old',
+  coachCards: 'old',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
