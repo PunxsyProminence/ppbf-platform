@@ -88,7 +88,7 @@ function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
 }
 
 const card = (title: string | RegExp) => {
-  const found = screen.getAllByText(title).map((node) => node.closest('div[class*="mat-leather--raised"]')).find(Boolean);
+  const found = screen.getAllByText(title).map((node) => node.closest('[data-class-row]')).find(Boolean);
   if (!found) throw new Error(`no class card for ${String(title)}`);
   return found as HTMLElement;
 };

@@ -8,8 +8,11 @@ import CoachMilestoneMarker from '@/components/CoachMilestoneMarker';
 import CoachRecognitionPad, { type RosterAthlete } from '@/components/CoachRecognitionPad';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import SentRecognitions from '@/components/SentRecognitions';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
+
+import s from './AwardsCorner.module.css';
 
 /**
  * THE ROOM WHERE A COACH SAYS SOMETHING GOOD.
@@ -24,6 +27,8 @@ import BackHome from '@/components/BackHome';
  * one request per visit rather than one per panel.
  */
 function CoachRecognitionRoom() {
+  // The new look (AwardsCorner.module.css) dresses the same panels from here; none of them knows of it.
+  const newLook = useRoomLook('goodWork') === 'new';
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   // Bumped by each send, so the read-back below shows what was just sent.
@@ -63,8 +68,8 @@ function CoachRecognitionRoom() {
      to mark. */
   return (
     <main data-surface="kiosk" className="room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div id={newLook ? s.awards : undefined} className={newLook ? s.corner : 'mx-auto max-w-5xl'}>
+        <header className={newLook ? s.top : 'border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
           <p className="t-eyebrow">Coach</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Recognition</h1>
           <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
@@ -75,7 +80,7 @@ function CoachRecognitionRoom() {
           <BackHome className="btn btn--ghost mt-[var(--s4)] min-h-[var(--tap)]" />
         </header>
 
-        <div className="mt-[var(--s6)] space-y-[var(--s6)]">
+        <div className={newLook ? s.wall : 'mt-[var(--s6)] space-y-[var(--s6)]'}>
           <CoachRecognitionPad onSent={() => setSentCount((count) => count + 1)} />
           <SentRecognitions roster={roster} rosterState={rosterState} reloadKey={sentCount} />
           <CoachMilestoneMarker roster={roster} />

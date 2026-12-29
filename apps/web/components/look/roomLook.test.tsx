@@ -7,11 +7,11 @@ import { act, render, screen } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 
-import { LOOK_FOR_EVERYBODY, type LookRoom, useRoomLook } from './roomLook';
+import { LOOK_FOR_EVERYBODY, type LookRoom, type RoomLook, useRoomLook } from './roomLook';
 import RoomSwitch from './RoomSwitch';
 
 /** Any room that is not on yet, so that turning one on changes one line here: the list below. */
-const off = (Object.keys(LOOK_FOR_EVERYBODY) as LookRoom[]).filter((one) => LOOK_FOR_EVERYBODY[one] === 'old').at(-1);
+const off = (Object.entries(LOOK_FOR_EVERYBODY) as [LookRoom, RoomLook][]).filter(([, look]) => look === 'old').map(([one]) => one).at(-1);
 let room: LookRoom = 'drills';
 function Room() {
   return <p>{useRoomLook(room)}</p>;
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 it('shows everybody the new look in each finished room, and the old one everywhere else', () => {
-  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills', 'coachHome', 'classTimer', 'athleteCorner', 'checkIn', 'familyHome', 'frontWindow', 'signIn', 'frontDesk', 'safetyDesk']);
+  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills', 'coachHome', 'classTimer', 'athleteCorner', 'checkIn', 'familyHome', 'frontWindow', 'signIn', 'frontDesk', 'safetyDesk', 'schedule', 'gearStore', 'donate', 'myCard', 'wallNames', 'officeHome', 'myFilm', 'bookshelf', 'coachPlans', 'athleteBook', 'goodWork', 'coachCards', 'backOffice', 'boardRoom', 'gymSetup']);
   expect(load('/coach/drills')).toBe('new');
 });
 

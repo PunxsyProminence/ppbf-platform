@@ -1,6 +1,7 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { LESSON_LABELS, type LessonLabel } from './learningPolicies';
 import { isEffectRuleRegression, lessonLabelText, type ConvertedLessonPolicies, type LessonLabelRules } from './lessonPolicyConverter';
+import type { LessonRangeBlocker, LessonRecordBlocker } from './lessonTestedRange';
 import { collapseToEpisodes } from './patterns/episodes';
 import { admitObservations } from './patterns/evidence';
 import { buildSessionRateSeries } from './patterns/inference/drift';
@@ -11,7 +12,7 @@ import type { BehaviourObservation, InterventionAdherence } from './patterns/typ
 // SHADOW lesson labels (build item 12's label step; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md section 8).
 // Pure: no database, no clock, no number of its own. From the engine's results and the converted bar's label rules,
 // decideLessonLabel says which label one lesson may carry, or none and why, and watchLessonLabel whether it still stands,
-// which follow-ups held, and whether a re-check is due. Nothing in production calls either yet
+// which follow-ups held, and whether a re-check is due. lessonJudgement.ts asks, for lessonEvaluator.ts, which nothing calls yet
 // (shadowChainWiring.test.ts), and no row carries a label.
 //
 // THE CALLER (the evaluator) hands in every current execution of this behaviour for this athlete, undelivered ones
@@ -36,9 +37,15 @@ export interface LessonForLabel {
   readonly startedAt: string | null;
   readonly endedAt: string | null;
   readonly adherence: InterventionAdherence;
+  /**
+   * True when its protocol names no behaviour, so it may have been a lesson on this one (F11, #3005 comment 8149339760). While it
+   * was open at any time from another lesson's start on, that lesson reads it as one with no known start.
+   */
+  readonly behaviourUnknown?: boolean;
   /** Null until the engine has judged it, whatever the engine said. */
   readonly look: {
-    readonly evaluation: AthleteLessonEvaluation;
+    /** The engine's result, with every tested limit the lesson is outside, and a record that contradicts itself, among its blockers (lessonTestedRange.ts). */
+    readonly evaluation: Omit<AthleteLessonEvaluation, 'blockers'> & { readonly blockers: readonly (LessonReasonCode | LessonRangeBlocker | LessonRecordBlocker)[] };
     /**
      * The start of the baseline window the look was given (SHADOW_LESSON_BAR_V2.md section 9: 84 gym days back from the last
      * session before the lesson, whether or not that one counts, so a change in who counts never moves it). It is the
@@ -71,6 +78,8 @@ export type LessonLabelReason =
   | 'ANOTHER_LESSON'
   | 'NOT_EARLIER'
   | 'TOO_FEW_DEMONSTRATIONS'
+  | LessonRangeBlocker
+  | LessonRecordBlocker
   | LessonReasonCode;
 
 export interface LessonLabelStanding {
@@ -126,16 +135,25 @@ function endOf(lesson: LessonForLabel): number {
  * record writes an end (interventionExecutions.ts closeExecution), so one with none is taken as still being delivered. A
  * record corrected to closed without one stays open here until its end is added.
  */
-function closesAt(lesson: LessonForLabel): number {
+export function closesAt(lesson: LessonForLabel): number {
   const closes = Math.max(lookOf(lesson), endOf(lesson));
   return Number.isNaN(closes) || lookOutOfDate(lesson) ? Number.POSITIVE_INFINITY : closes;
+}
+
+/**
+ * Whether nobody can say when another lesson began, as far as this one goes. Asked of each lesson by itself: an execution that
+ * names no behaviour and ended before this lesson began is nothing to it, and may still have overlapped an earlier one.
+ */
+function startUnknownTo(lesson: LessonForLabel, other: LessonForLabel): boolean {
+  if (other === lesson || other.adherence === 'not_delivered') return false;
+  return other.behaviourUnknown === true ? !(endOf(other) < timeOf(lesson.startedAt)) : Number.isNaN(timeOf(other.startedAt));
 }
 
 /** Call B: the other lessons open at any time from this one's start to its look. One recorded as not delivered is no lesson. */
 function openAlongside(lesson: LessonForLabel, lessons: readonly LessonForLabel[]): readonly LessonForLabel[] {
   const until = lesson.look ? lookOf(lesson) : Number.POSITIVE_INFINITY;
   return lessons.filter((other) => (
-    other !== lesson && other.adherence !== 'not_delivered'
+    other !== lesson && other.adherence !== 'not_delivered' && other.behaviourUnknown !== true
     && timeOf(other.startedAt) <= until && closesAt(other) > timeOf(lesson.startedAt)
   ));
 }
@@ -210,9 +228,7 @@ export function decideLessonLabel(input: LessonLabelInput): LessonLabelDecision 
     if (of.look.patternEstablishedWhenBegun !== true || !of.look.patternSnapshotId) reasons.push('PATTERN_NOT_STANDING');
     if (needs.staggered) {
       if (openAlongside(of, lessons).length > 0) reasons.push('OTHER_LESSON_OPEN');
-      if (lessons.some((other) => other !== of && other.adherence !== 'not_delivered' && Number.isNaN(timeOf(other.startedAt)))) {
-        reasons.push('OTHER_LESSON_START_UNKNOWN');
-      }
+      if (lessons.some((other) => startUnknownTo(of, other))) reasons.push('OTHER_LESSON_START_UNKNOWN');
     }
     const probe = needs.delayedProbe ? probeFailure(of, policies.labelRules.delayedProbe) : null;
     if (probe) reasons.push(probe);
@@ -290,7 +306,7 @@ export interface LessonTakeBack {
 type WatchRefusal =
   | 'TIME_NOT_AFTER_LOOK'
   | 'LOOK_READINGS_NOT_COUNTED' // a reading a look compared is gone, revised since, or no longer counts
-  | 'LOOK_OUT_OF_DATE' // a look compared part of a session that began before its baseline window
+  | 'LOOK_OUT_OF_DATE' // a look compared part of a session that began before its baseline window, or that was under way at the lesson's start
   | 'NO_BASELINE_SESSION_COUNTS' // no whole session is left in the window with a chance that counts, so there is no range
   | 'SAVED_TAKE_BACK_UNREADABLE';
 
@@ -386,11 +402,15 @@ export function watchLessonLabel(input: LessonLabelInput & {
     return [...before, ...after].every(({ observationId }) => present.has(observationId) && input.counting.get(executionId)?.has(observationId));
   })) return refuse('LOOK_READINGS_NOT_COUNTED');
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
-  // A session across the window's start is no part of the baseline below, so a look that compared the rest of it used another one.
+  // A session across the window's start is no part of the baseline below, so a look that compared the rest of it used another
+  // one. A session across the lesson's start is in neither series (D25), so a look that compared part of it was made without the rest.
   if (decision.behind.some(({ executionId }) => {
-    const look = lessons.find((each) => each.executionId === executionId)?.look;
-    const begunBefore = new Set(admitted.filter((reading) => at(reading) < timeOf(look?.baselineFrom ?? null)).map((reading) => reading.sessionId));
-    return look?.evaluation.compared?.before.some(({ sessionId }) => begunBefore.has(sessionId));
+    const { look = null, startedAt = null } = lessons.find((each) => each.executionId === executionId) ?? {};
+    const { before = [], after = [] } = look?.evaluation.compared ?? {};
+    const begunBefore = (time: string | null) => new Set(admitted.filter((reading) => at(reading) < timeOf(time)).map((reading) => reading.sessionId));
+    const [beforeWindow, beforeStart] = [begunBefore(look?.baselineFrom ?? null), begunBefore(startedAt)];
+    const sinceStart = new Set(admitted.filter((reading) => at(reading) >= timeOf(startedAt)).map((reading) => reading.sessionId));
+    return before.some(({ sessionId }) => beforeWindow.has(sessionId) || sinceStart.has(sessionId)) || after.some(({ sessionId }) => beforeStart.has(sessionId));
   })) return refuse('LOOK_OUT_OF_DATE');
   const byReadingId = new Map(input.readings.map((reading) => [reading.observationId, reading]));
 
@@ -398,8 +418,9 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const [begun, look, ended] = [timeOf(lesson.startedAt), lookOf(lesson), endOf(lesson)];
     // Call L: from when another lesson could be behind what is seen. An earlier one already closed at the look ends nothing.
     const takeOvers = lessons.filter((other) => other !== lesson && other.adherence !== 'not_delivered').map((other) => {
+      if (startUnknownTo(lesson, other)) return Number.NEGATIVE_INFINITY;
+      if (other.behaviourUnknown === true) return Number.POSITIVE_INFINITY;
       const start = timeOf(other.startedAt);
-      if (Number.isNaN(start)) return Number.NEGATIVE_INFINITY;
       if (start >= begun) return start;
       return closesAt(other) > look ? begun : Number.POSITIVE_INFINITY;
     });
