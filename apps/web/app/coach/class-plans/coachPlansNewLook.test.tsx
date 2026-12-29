@@ -7,6 +7,8 @@
 // from one server, and whatever the old one says or offers the new one must too, in the same order. The one thing left
 // out is the small "Coach Workspace" line.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -94,7 +96,6 @@ async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server) 
 
 const clean = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 function told(box: HTMLElement) {
-  box.querySelector('style')?.remove(); // The new look's scroll padding: not words.
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const words: string[] = [];
   while (walker.nextNode()) { const text = clean(walker.currentNode.textContent); if (text) words.push(text); }
@@ -253,5 +254,38 @@ describe('Workout Templates says, offers and asks for what the old look does', (
     const picker = screen.getByLabelText('Athlete');
     await pick('Find a template', 'circuit');
     expect(screen.getByLabelText('Athlete')).toBe(picker);
+  });
+});
+
+describe('the keyboard, and the app\'s bars', () => {
+  const scrolled = jest.fn();
+  beforeEach(() => { scrolled.mockClear(); Element.prototype.scrollIntoView = function moved(this: Element, how?: unknown) { scrolled(this, how); }; });
+  afterEach(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+
+  it('says nothing of the whole page, which would be taken off Page Down', () => {
+    for (const file of ['page.tsx', 'PlansRoom.module.css', '../workout-templates/page.tsx', '../workout-templates/TemplatesRoom.module.css']) {
+      const text = readFileSync(path.join(__dirname, file), 'utf8');
+      expect(text).not.toContain('scroll-padding');
+      if (file.endsWith('.css')) expect(text).toMatch(/scroll-margin-block: min\(280px, 60vh\) min\(110px, 20vh\);/);
+    }
+  });
+
+  it.each([['new', 1], ['old', 0]] as const)('in the %s look, Tab onto a date or a box of several lines clears the bars, and no other key or field does', async (look, times) => {
+    await open(look, ClassPlansPage, PLANS);
+    await press('Open plan'); await press('Start an athlete on this plan');
+    const date = screen.getByLabelText('First day of the first block');
+    fireEvent.keyUp(date, { key: '1' });
+    fireEvent.keyUp(screen.getByLabelText('Which athlete'), { key: 'Tab' });
+    expect(scrolled).not.toHaveBeenCalled();
+    fireEvent.keyUp(date, { key: 'Tab' });
+    expect(scrolled).toHaveBeenCalledTimes(times);
+    if (times) expect(scrolled).toHaveBeenCalledWith(date, { block: 'nearest' });
+
+    await open(look, WorkoutTemplatesPage, PADS);
+    await press('Open template'); await press('Edit: Fundamentals');
+    scrolled.mockClear();
+    const words = document.querySelector('textarea')!;
+    fireEvent.keyUp(words, { key: 'Tab' });
+    expect(scrolled).toHaveBeenCalledTimes(times);
   });
 });
