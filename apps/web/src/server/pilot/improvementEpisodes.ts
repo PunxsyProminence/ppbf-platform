@@ -32,12 +32,13 @@
 //     ask, or its recorded day) can be earlier than the first option's. When work began: on its start day, unless a
 //     session came before that day or the day came before the acceptance the work came from (7.2: "Starting the work is
 //     a separate act, later than accepting"); otherwise on a day not known, up to its first session, and not before
-//     that acceptance, unless a session came before it. A start day only its acceptance contradicts is still a day the
-//     work may have begun; one after a session dates nothing, and places nothing. Its record's own day bounds nothing:
-//     route 10 records sessions already held, and every execution was started. So the order is not known with other
-//     work that may have begun, by a session or a start day it places, before this one's first session and did not
-//     surely begin before its known start (at any time, when it has none); or with other work with no known start,
-//     unless it was accepted after the first session (an acceptance on that day could have come first).
+//     that acceptance, unless a session came before it or on its day (a day cannot say which came first). A start day
+//     only its acceptance contradicts is still a day the work may have begun; one after a session dates nothing, and
+//     places nothing. Its record's own day bounds nothing: route 10 records sessions already held, and every execution
+//     was started. So the order is not known with other work that may have begun, by a session or a start day it
+//     places, by this one's known start (before its first session, when it has none) and did not surely begin before
+//     it; or with other work with no known start, unless it was accepted after this one's known start (after its first
+//     session, when it has none; an acceptance on that day could have come first).
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred. An episode
 //     unusable for another reason uses no reading, so a later episode's own rule 2, an ask before its first session
 //     included, can change whether an earlier one is usable, as later work can through rule 4.
@@ -316,7 +317,8 @@ const knownStart = (execution: EpisodeExecution): string | null => {
  */
 const acceptedBefore = (execution: EpisodeExecution): string | null => {
   const day = execution.acceptance?.day ?? null;
-  return day !== null && (firstOf(execution) ?? day) >= day ? day : null;
+  const first = firstOf(execution);
+  return day !== null && (first === null || first > day) ? day : null;
 };
 
 /** True when cutting `indexes` before position `at` puts readings of one day on both sides. */
@@ -361,9 +363,9 @@ function leftOut(
     && (knownStart(other) ?? firstOf(other) ?? mine) < mine);
   const unsure = !earlier && others.some((other) => {
     const began = placedDays(other)[0] ?? null;
-    if (began !== null && began < firstSessionDay) return true;
+    if (began !== null && (mine === null ? began < firstSessionDay : began <= mine)) return true;
     const bound = acceptedBefore(other);
-    return knownStart(other) === null && (bound === null || bound <= firstSessionDay);
+    return knownStart(other) === null && (bound === null || bound <= (mine ?? firstSessionDay));
   });
   const n = rules.rule2.lastN;
   const lastN = (anchor: string | null): Set<number> | null => {
