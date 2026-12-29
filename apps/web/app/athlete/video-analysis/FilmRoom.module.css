@@ -38,7 +38,7 @@
 .foot { display: flex; flex-wrap: wrap; gap: 16px; }
 
 /* The app's bar is two or three rows deep on a phone. */
-@media (max-width: 719px) { .room :is(a, button, h2, [data-film-row]) { scroll-margin-top: 175px; } }
+@media (max-width: 719px) { .room :is(a, button, h2, [data-film-row]) { scroll-margin-top: 200px; } }
 @media (min-width: 720px) { .room { padding: 48px 28px 40px; } .cabinet { padding: 16px 16px 84px; } .cabinet::after { bottom: 14px; } .sheet { padding: 28px; } }
 @media (min-width: 1000px) {
   /* The set and the sheets stand on the left; the reel hangs down the right, as long as it is. */
