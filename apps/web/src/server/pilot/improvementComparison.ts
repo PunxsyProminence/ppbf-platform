@@ -161,6 +161,7 @@ export interface Band {
   /** Each ordered pair of comparable options with a spread. An option is named only if every one of its lows is above 0. */
   readonly differences: readonly Difference[];
   readonly tooFewEpisodes: readonly string[];
+  /** Options out of the comparison: past a limit, or not ordered because slice 1 could not check one. */
   readonly leftOutForLimit: readonly string[];
   readonly unconfirmed: readonly string[];
   /** The option this band names, or null; null in every band when the comparison names nothing. */
