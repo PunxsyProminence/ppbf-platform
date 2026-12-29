@@ -1,0 +1,51 @@
+/* GOOD WORK: the awards corner, on the house look's red curtain. The pad for a good word is a framed certificate, what
+   was already said is a strip of slips beside it, and the other three panels are cards with a ribbon. Drawn here; no
+   photograph, no logo.
+
+   The panels belong to components other pages may draw, so nothing here is written into them: each is found by the
+   name it already carries, and #awards is what lets this sheet outrank the house look's paper. The ribbons are all one
+   ribbon: nobody is first in this room. */
+
+.corner { --t-sm: var(--t-md); max-width: 1480px; margin: 0 auto; }
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 30px; align-items: end; }
+.top > * { grid-column: 1; margin: 0; }
+.top > a { grid-column: 2; grid-row: 1 / span 2; }
+
+.wall { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 44px 34px; align-items: start; margin-top: 34px; }
+.wall > section { min-width: 0; overflow-wrap: anywhere; }
+
+/* The frame: gilt moulding, a dark slip, a cream mount and the printed rule inside it. */
+.corner#awards [aria-label='Send recognition'] { padding: 46px 42px 40px; border: 0; background: linear-gradient(#a3211a, #a3211a) 20px 20px / calc(100% - 40px) 3px no-repeat, linear-gradient(#a3211a, #a3211a) 20px calc(100% - 20px) / calc(100% - 40px) 3px no-repeat, linear-gradient(#a3211a, #a3211a) 20px 20px / 3px calc(100% - 40px) no-repeat, linear-gradient(#a3211a, #a3211a) calc(100% - 20px) 20px / 3px calc(100% - 40px) no-repeat, #f6f0df url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 4px #17100b, 0 0 0 9px #7d6126, 0 0 0 17px #c9a04a, 0 0 0 21px #6d5320, 0 24px 26px 14px rgb(0 0 0 / .55); margin: 21px; }
+.wall [aria-label='Send recognition'] > header { text-align: center; }
+.wall [aria-label='Send recognition'] > header > h2 { font-size: clamp(30px, 3.4vw, 44px); }
+.wall [aria-label='Send recognition'] > header > p { margin-inline: auto; }
+/* The sentences are pressed, and look it. */
+.corner#awards [aria-label='Send recognition'] button[title], .corner#awards [aria-label='Mark a milestone'] > div button { border: 3px solid #17100b; border-radius: 0; background: #fffaec; box-shadow: 0 4px 0 #17100b; color: #17120e; }
+.corner#awards [aria-label='Send recognition'] button[title]:hover, .corner#awards [aria-label='Mark a milestone'] > div button:hover { background: #ffe9ad; }
+.corner#awards [aria-label='Send recognition'] button[title]:disabled, .corner#awards [aria-label='Mark a milestone'] > div button:disabled { border-style: dashed; background: #cbbfa2; box-shadow: none; }
+
+/* What was said: a strip of slips on a dark board. The words around them stand on the board's own label. */
+.corner#awards [aria-labelledby='sent-recognition-heading'] { margin: 21px 0; padding: 30px 26px; border: 0; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 0 0 10px #2a170b, 0 0 0 12px #8a5a30, 0 18px 22px 8px rgb(0 0 0 / .5); }
+.corner#awards [aria-labelledby='sent-recognition-heading'] li { padding: 14px 16px 12px 26px; border: 0; border-radius: 0; background: linear-gradient(90deg, #a3211a 0 8px, transparent 8px), #fffaec; box-shadow: 0 3px 5px rgb(0 0 0 / .4); }
+.corner#awards [aria-labelledby='sent-recognition-heading'] li + li { margin-top: 14px; }
+
+/* The three cards, each hung by the same ribbon. */
+.corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing']) { position: relative; padding: 32px 28px 30px 118px; border: 0; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 3px 0 #b9ab85, 0 14px 20px rgb(0 0 0 / .6); }
+.corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing'])::before { content: ''; position: absolute; top: 74px; left: 30px; width: 58px; height: 92px; background: linear-gradient(90deg, #7a1510 0 24px, transparent 24px 34px, #a3211a 34px); clip-path: polygon(0 0, 100% 0, 100% 100%, 79% 84%, 59% 100%, 50% 0, 41% 100%, 21% 84%, 0 100%); }
+.corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing'])::after { content: ''; position: absolute; top: 24px; left: 18px; width: 82px; height: 82px; border-radius: 50%; background: radial-gradient(circle, #f0d68c 0 17px, #8b6a24 18px 20px, #a3211a 21px 30px, transparent 31px), repeating-conic-gradient(#c5362c 0 9deg, #7a1510 9deg 18deg); box-shadow: 0 4px 5px rgb(0 0 0 / .5); }
+.corner#awards [aria-label='Mark a milestone'] { grid-column: 1 / -1; }
+.wall [aria-label='Did it on their own'] > div, .wall [aria-label='Mentorship pairing'] > div:first-of-type { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.wall [aria-label='Did it on their own'] > div > div:last-child { grid-column: 1 / -1; }
+
+@media (max-width: 1099px) {
+  .wall { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+}
+@media (max-width: 620px) {
+  .top { grid-template-columns: minmax(0, 1fr); }
+  .top > a { grid-area: auto; justify-self: start; }
+  .corner#awards [aria-label='Send recognition'] { margin: 14px 8px; padding: 34px 22px 32px; background-position: 9px 9px, 9px calc(100% - 9px), 9px 9px, calc(100% - 9px) 9px, 0 0; background-size: calc(100% - 18px) 3px, calc(100% - 18px) 3px, 3px calc(100% - 18px), 3px calc(100% - 18px), 512px; box-shadow: 0 0 0 3px #17100b, 0 0 0 9px #c9a04a, 0 0 0 11px #6d5320, 0 16px 16px 8px rgb(0 0 0 / .5); }
+  .corner#awards [aria-labelledby='sent-recognition-heading'] { margin: 10px; padding: 24px 16px; }
+  .corner#awards :is([aria-label='Mark a milestone'], [aria-label='Did it on their own'], [aria-label='Mentorship pairing']) { padding: 134px 18px 24px; }
+}
+/* Colours the reader's own: every card keeps an edge. */
+@media (forced-colors: active) { .corner#awards .wall > section { border: 2px solid; } }
