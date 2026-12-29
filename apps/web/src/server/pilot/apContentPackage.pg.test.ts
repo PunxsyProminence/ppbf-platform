@@ -280,7 +280,7 @@ describe('the amateur and pro content added to a gym that has everything before 
     expect(result.counts['drill-library']?.unchanged).toBe(rowsOf(committed['drill-library/seed_drill_library.csv']).length);
   });
 
-  it('loads it: 14 tracks, 16 blocks, 800 block sessions, 99 templates, 559 items, every Backbone field kept, and plans nothing more', async () => {
+  it('loads it: 14 tracks, 16 blocks, 800 block sessions, 99 templates, 583 items, every Backbone field kept, and plans nothing more', async () => {
     await applyCommitted(ORG, admin, committed);
     const counts = await observer.query<{ tracks: string; blocks: string; sessions: string; templates: string; items: string }>(
       `select (select count(*) from pilot.training_tracks where organization_id = $1 and track_id = any($2::text[])) as tracks,
@@ -295,7 +295,8 @@ describe('the amateur and pro content added to a gym that has everything before 
     // 745 block sessions after PR b rebuilt blocks 2 and 3 of trk_eaa2ecb5091bff from the day map (455 rows -> 702).
     // 99 templates, 559 items and 800 block sessions after lane CAMP-1 (2026-12-17; App Overwatch's answer A on CAMP-1): 18 new camp pages
     // (152 steps), the bout-day page's 9 steps rewritten, and trk_a5e16184502c0f's one plan row replaced with 56.
-    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '800', templates: '99', items: '559' });
+    // 583 items after lane WORKOUTS-1 (2026-12-28) linked every step of the 7 First 90 Days pages.
+    expect(counts.rows[0]).toEqual({ tracks: '14', blocks: '16', sessions: '800', templates: '99', items: '583' });
 
     const files = new Map(rowsOf(committed[TRACKS_CSV]).filter(ofApTrack).map((row) => [row.track_id, JSON.parse(row.details || '{}')]));
     const stored = await observer.query<{ track_id: string; details: unknown }>(
