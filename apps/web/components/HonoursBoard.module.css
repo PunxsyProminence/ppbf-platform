@@ -14,7 +14,7 @@
 .head > p:last-child { max-width: 64ch; margin: 16px auto 0; }
 .head.head .gym { margin: 0 0 8px; font: 400 24px/1.2 var(--head); letter-spacing: .12em; text-transform: uppercase; }
 
-.tally { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); margin-bottom: 0; border-block: 2px solid #7d6126; }
+.tally { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0; border-block: 2px solid #7d6126; }
 .tally > div { padding: 16px 12px; text-align: center; }
 .tally > div + div { border-left: 2px solid #7d6126; }
 .tally dd { margin: 2px 0 0; font: 400 40px/1.1 var(--head); }
@@ -41,6 +41,7 @@
   .hall { padding-inline: 6px; }
   .frame { padding: 18px 14px; }
   .board { padding: 26px 14px; outline-width: 5px; }
+  .tally { grid-template-columns: minmax(0, 1fr); }
   .tally > div + div { border-top: 2px solid #7d6126; border-left: 0; }
   .names b { font-size: 26px; }
 }
