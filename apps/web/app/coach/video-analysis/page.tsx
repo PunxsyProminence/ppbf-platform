@@ -13,7 +13,10 @@ import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import PoseDraftMake, { type MakeOutcome } from '@/components/PoseDraftMake';
 import PoseDraftReader, { type PoseDraftList, type PoseDraftRow } from '@/components/PoseDraftReader';
+import { useRoomLook } from '@/components/look/roomLook';
 import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+
+import s from './BackRoom.module.css';
 
 interface VideoSession {
   video_session_id: string;
@@ -293,7 +296,42 @@ async function openVideoRefusal(response: Response): Promise<string> {
   }
 }
 
+/** The projector the room is lit by: a drawing, with nothing to say or press. */
+function Projector() {
+  const reel = (x: number, y: number, r: number) => (
+    <g transform={`translate(${x} ${y})`}>
+      <circle r={r} fill="#8d8f8a" stroke="#0d0a07" strokeWidth="4" />
+      <circle r={r * 0.86} fill="#2a1a10" />
+      <circle r={r * 0.56} fill="#8d8f8a" />
+      {[0, 72, 144, 216, 288].map((turn) => <circle key={turn} r={r * 0.15} cy={-r * 0.35} fill="#17100b" transform={`rotate(${turn})`} />)}
+      <circle r={r * 0.12} fill="#e3bb56" />
+    </g>
+  );
+  return (
+    <svg className={s.projector} viewBox="0 0 230 190" aria-hidden="true" focusable="false">
+      <path d="M96 78 74 104M196 84l-8 24" stroke="#2a1a10" strokeWidth="6" />
+      <path d="m92 74 24 34M160 80l-10 28" stroke="#5d615c" strokeWidth="13" />
+      <path d="M70 150h140l12 26H58z" fill="#17100b" />
+      <path d="M66 100h146v54H66z" fill="#3f4a42" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M68 102h142v8H68z" fill="#76857a" />
+      <path d="M150 120h48M150 129h48M150 138h48" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M78 116h56v30H78z" fill="#2a332d" stroke="#0d0a07" strokeWidth="3" />
+      <path d="M30 116h38v28H30z" fill="#a7aaa4" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M16 110h16v40H16z" fill="#c99b3c" stroke="#0d0a07" strokeWidth="4" />
+      <circle cx="106" cy="131" r="8" fill="#e3bb56" stroke="#0d0a07" strokeWidth="3" />
+      {reel(80, 46, 38)}
+      {reel(174, 52, 46)}
+    </svg>
+  );
+}
+
 export default function CoachVideoAnalysisPage() {
+  /* The new look is this same markup in other clothes: a dark back room with a projector and its screen, a cutting
+     table with the footage in cans, and a clipboard with what waits for a verdict. */
+  const rebuilt = useRoomLook('filmRoom') === 'new';
+  const wear = (old: string, dressed: string) => (rebuilt ? dressed : old);
+  const small = rebuilt ? undefined : 't-eyebrow';
+  const paper = rebuilt ? '' : undefined;
   const session = usePilotSession();
   const [videos, setVideos] = useState<VideoSession[]>([]);
   const [videoError, setVideoError] = useState('');
@@ -1186,8 +1224,9 @@ export default function CoachVideoAnalysisPage() {
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/video-analysis" allowedRoles={['coach', 'admin']} showShellHeader={false} room="floor">
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={wear('space-y-[var(--s5)]', s.room)}>
+        <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', activeVideo ? `${s.top} ${s.lit}` : s.top)}>
+          {rebuilt ? <Projector /> : null}
           <p className="t-eyebrow">Video Analysis</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Video Analysis</h1>
           <ClusterNav cluster="film" />
@@ -1200,26 +1239,32 @@ export default function CoachVideoAnalysisPage() {
         </header>
 
         {activeVideo ? (
-          <section className="frame">
-            <div className="rivet rivet--tl" />
-            <div className="rivet rivet--tr" />
-            <div className="rivet rivet--bl" />
-            <div className="rivet rivet--br" />
-            <div className="frame-in mat-leather p-[var(--s4)]">
-              <div className="flex items-center justify-between gap-[var(--s3)]">
-                <h2 className="t-eyebrow">{activeVideo.title}</h2>
+          <section className={wear('frame', s.screen)}>
+            {rebuilt ? null : (
+              <>
+                <div className="rivet rivet--tl" />
+                <div className="rivet rivet--tr" />
+                <div className="rivet rivet--bl" />
+                <div className="rivet rivet--br" />
+              </>
+            )}
+            <div className={wear('frame-in mat-leather p-[var(--s4)]', s.pulled)}>
+              <div className={wear('flex items-center justify-between gap-[var(--s3)]', s.roller)} data-paper={paper}>
+                <h2 className={small}>{activeVideo.title}</h2>
                 <button onClick={() => setActiveVideo(null)} className="btn btn--ghost">Close</button>
               </div>
-              <video className="mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]" src={activeVideo.url} controls>
+              <video className={wear('mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]', s.picture)} src={activeVideo.url} controls>
                 <track kind="captions" />
               </video>
             </div>
           </section>
         ) : null}
+        {/* The screen with nothing on it: a drawing, with nothing to say or press, and only where there is room for it. */}
+        {rebuilt && !activeVideo ? <div className={`${s.screen} ${s.blank}`} aria-hidden="true"><i /></div> : null}
 
-        <div className="grid gap-[var(--s5)] lg:grid-cols-2">
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">Upload Session Footage</h2>
+        <div className={wear('grid gap-[var(--s5)] lg:grid-cols-2', s.beside)}>
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.ticket)} data-paper={paper}>
+            <h2 className={small}>Upload Session Footage</h2>
             {/* Recording is a LINK, not a button that opens a recorder here.
                 Permissions-Policy is a per-response header and this document
                 is served with camera=(), so no control on this page could ever
@@ -1240,7 +1285,7 @@ export default function CoachVideoAnalysisPage() {
               <a href="/coach/video-analysis/capture" className="btn">Record for Film Study</a>
             </p>
             <p className="t-body mt-[var(--s3)]">
-              <a href="/teach-shadow/capture" className="underline">
+              <a href="/teach-shadow/capture" className={wear('underline', s.other)}>
                 Recording an example to teach Shadow instead?
               </a>
             </p>
@@ -1275,13 +1320,13 @@ export default function CoachVideoAnalysisPage() {
             </form>
           </section>
 
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">SHADOW Observation Stream</h2>
-            <div className="mt-[var(--s3)] space-y-[var(--s3)] max-h-72 overflow-y-auto">
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.tape)} data-paper={paper}>
+            <h2 className={small}>SHADOW Observation Stream</h2>
+            <div className={wear('mt-[var(--s3)] space-y-[var(--s3)] max-h-72 overflow-y-auto', s.printed)}>
               {observationError ? <p className="text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{observationError}</p> : null}
               {!observationError && observations.length === 0 ? <p className="t-muted text-[color:var(--bone-300)]">No observations available.</p> : null}
               {observations.slice(0, 8).map((item) => (
-                <div key={item.id} className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+                <div key={item.id} className={wear('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]', s.said)}>
                   <p className="text-[length:var(--t-xs)] font-semibold text-[color:var(--bone-200)]">{item.label}</p>
                   <p className="text-[length:var(--t-xs)] text-[color:var(--bone-300)]">Source: {item.source} · {item.review_state}</p>
                 </div>
@@ -1290,18 +1335,19 @@ export default function CoachVideoAnalysisPage() {
           </section>
         </div>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 ref={footageHeadingRef} tabIndex={-1} className="t-eyebrow">Session footage</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.table)}>
+          <h2 ref={footageHeadingRef} tabIndex={-1} className={small}>Session footage</h2>
           {videoError ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{videoError}</p> : null}
           {!videoError && videos.length === 0 ? (
             <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">No videos uploaded yet.</p>
           ) : (
-            <div ref={footageListRef} className="mt-[var(--s3)] space-y-[var(--s3)]">
+            <div ref={footageListRef} className={wear('mt-[var(--s3)] space-y-[var(--s3)]', s.cans)}>
               {videos.map((v) => (
-                <div key={v.video_session_id} data-row-key={v.video_session_id} tabIndex={-1} className="mat-leather--raised flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
+                <div key={v.video_session_id} data-row-key={v.video_session_id} tabIndex={-1} data-paper={paper}
+                  className={wear('mat-leather--raised flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]', v.status === 'quarantined' ? `${s.can} ${s.sealed}` : v.status === 'ready' ? `${s.can} ${s.open}` : s.can)}>
                   <div>
                     <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{v.title}</p>
+                      <p className={wear('text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]', s.name)}>{v.title}</p>
                       {v.status === 'quarantined' ? (
                         <span className="badge badge--restricted"><i>▲</i>Held for review</span>
                       ) : v.status === 'ready' ? (
@@ -1342,7 +1388,7 @@ export default function CoachVideoAnalysisPage() {
                       </p>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-[var(--s3)]">
+                  <div className={wear('flex shrink-0 items-center gap-[var(--s3)]', s.presses)}>
                     {canRelease(v) ? (
                       <>
                         <button onClick={() => { void previewForRelease(v.video_session_id, v.title); }} disabled={previewingVideoId === v.video_session_id} className="btn btn--ghost disabled:opacity-50">
@@ -1408,13 +1454,13 @@ export default function CoachVideoAnalysisPage() {
             coaches already gave -- nothing here is a benchmark borrowed from
             somebody else's gym, and nothing here says anything about an
             athlete. It measures the model. */}
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.slip)} data-paper={paper}>
           {/* Named for what is actually measured. "How often this model is
               right" would be a correctness claim, and no verdict in this table
               establishes correctness -- a coach can accept a wrong proposal or
               reject a right one. Agreement is what was recorded, so agreement
               is what the heading says. */}
-          <h2 className="t-eyebrow">How Often Coaches Accept This Model</h2>
+          <h2 className={small}>How Often Coaches Accept This Model</h2>
           {validationError ? (
             <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{validationError}</p>
           ) : validation === null ? (
@@ -1434,7 +1480,7 @@ export default function CoachVideoAnalysisPage() {
                   {validation.byDeployment.map((d) => (
                     <li
                       key={d.modelDeployment}
-                      className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]"
+                      className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]', s.line)}
                     >
                       <p className="t-data text-[color:var(--bone-300)]">{d.modelDeployment}</p>
                       <p className="mt-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]">
@@ -1471,8 +1517,8 @@ export default function CoachVideoAnalysisPage() {
           />
         ) : null}
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 className="t-eyebrow">Film Study Review Queue</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.clipboard)}>
+          <h2 className={small}>Film Study Review Queue</h2>
           <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
             A vision observation about an athlete never touches their record on its own -- it lands here first, and
             only a human verdict settles it.
@@ -1496,9 +1542,9 @@ export default function CoachVideoAnalysisPage() {
               No Film Study observations awaiting review for athletes you can see.
             </p>
           ) : (
-            <div className="mt-[var(--s3)] space-y-[var(--s3)]">
+            <div className={wear('mt-[var(--s3)] space-y-[var(--s3)]', s.forms)}>
               {proposals.map((p) => (
-                <div key={p.proposal_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
+                <div key={p.proposal_id} data-paper={paper} className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]', s.form)}>
                   <p className="t-data text-[color:var(--bone-300)]">
                     {p.origin === 'coach_reported'
                       ? `Athlete: ${athleteLabel(p.athlete_id)} · reported by a coach — the model did not propose this`
@@ -1612,15 +1658,15 @@ export default function CoachVideoAnalysisPage() {
 
         {/* The notes a coach accepted, readable again (23C-F4). The coach's
             wording where one was carried forward, else the original. */}
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="accepted-film-study-heading">
-          <h2 id="accepted-film-study-heading" className="t-eyebrow">Accepted Film Study notes</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.spike)} aria-labelledby="accepted-film-study-heading">
+          <h2 id="accepted-film-study-heading" className={small}>Accepted Film Study notes</h2>
           {poseDraftNote}
           {proposalsError || proposalsUnread || notesHeldBack ? null : acceptedProposals.length === 0 ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No accepted notes yet for athletes you can see.</p>
           ) : (
-            <ul className="mt-[var(--s3)] list-none space-y-[var(--s3)] p-0">
+            <ul className={wear('mt-[var(--s3)] list-none space-y-[var(--s3)] p-0', s.needle)}>
               {acceptedProposals.map((p) => (
-                <li key={p.proposal_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
+                <li key={p.proposal_id} data-paper={paper} className={wear('mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]', s.kept)}>
                   <p className="t-data text-[color:var(--bone-300)]">
                     Athlete: {athleteLabel(p.athlete_id)}
                     {videos.find((v) => v.video_session_id === p.video_session_id)?.title
@@ -1637,8 +1683,8 @@ export default function CoachVideoAnalysisPage() {
           )}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-          <h2 className="t-eyebrow">Record Something The Model Missed</h2>
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.card)} data-paper={paper}>
+          <h2 className={small}>Record Something The Model Missed</h2>
           <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
             The queue above only ever shows what Film Study proposed, so it cannot see what Film Study failed to
             say. If you watched a clip and the model said nothing about something that mattered, record it here.
@@ -1713,7 +1759,7 @@ export default function CoachVideoAnalysisPage() {
           </div>
         </section>
 
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div className={wear('flex flex-wrap gap-[var(--s3)]', s.foot)}>
           <BackHome />
           <OperationsLink className="btn btn--ghost">
             Operations
