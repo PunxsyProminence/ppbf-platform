@@ -78,8 +78,15 @@ const lighter = (lastN: number): EpisodeRules => ({ rule2: { version: 'lighter',
 
 type Want = Readonly<Record<string, readonly EpisodeReason[]>> | { readonly target: readonly TargetReason[] } | { readonly throws: string };
 
-/** Hand-written days (as day numbers) of each phase, the sessions counted and, where given, the change. */
-type Phases = Readonly<Record<string, { readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions: number; readonly change?: number }>>;
+/**
+ * Hand-written days (as day numbers) of each phase, the sessions counted and, where given: the change, the days from
+ * the first session to the last, the last five days listed before the first session, and a starting level of null
+ * (with no change) where rule 3 clears it.
+ */
+type Phases = Readonly<Record<string, {
+  readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions: number; readonly change?: number;
+  readonly days?: number; readonly lastFive?: readonly number[]; readonly level?: null;
+}>>;
 
 interface GoldenCase {
   readonly id: string;
@@ -89,6 +96,8 @@ interface GoldenCase {
   /** What was expected before the run: each execution's reasons, the target's, or the error. */
   readonly want: Want;
   readonly phases?: Phases;
+  /** How many episodes rule 4 removed, written by hand. */
+  readonly removed?: number;
 }
 
 const FIVE_FIVE = { before: range(11, 15), after: range(23, 27) };
@@ -103,11 +112,17 @@ const timed = (before: readonly string[], after: readonly string[]): EpisodeInpu
 const CASES: GoldenCase[] = [
   {
     id: 'strict-usable', why: 'five readings after the accept day, five after the last session', input: base(), rules: STRICT, want: { e1: [] },
-    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6, days: 2, lastFive: range(11, 15) } },
   },
   {
     id: 'strict-reading-on-accept-day', why: 'a reading on the accept day is left out, so only four remain; the last five before the first session are still listed',
     input: base({ readings: energy([...range(10, 14), ...range(23, 27)]) }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: range(11, 14), after: range(23, 27), sessions: 2, lastFive: range(10, 14) } },
+  },
+  {
+    id: 'strict-reading-on-first-session-day', why: 'a reading on the first session day is in neither phase, and not among the last five listed before it',
+    input: base({ readings: energy([...range(11, 15), 20, ...range(23, 27)]) }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, lastFive: range(11, 15) } },
   },
   {
     id: 'strict-reading-between-sessions', why: 'a reading between the first and the last session is in neither phase',
@@ -121,7 +136,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'two-sessions-one-day', why: 'two sessions on one day are counted as two',
     input: base({ executions: [work({ sessionDays: [D(22), D(20), D(20)] })] }), rules: STRICT, want: { e1: [] },
-    phases: { e1: { ...FIVE_FIVE, sessions: 3 } },
+    phases: { e1: { ...FIVE_FIVE, sessions: 3, days: 2 } },
   },
   {
     id: 'hand-picked-no-acceptance', why: 'hand-picked work uses the day the option was recorded',
@@ -209,11 +224,14 @@ const CASES: GoldenCase[] = [
   { id: 'under-delivered', why: 'under-delivered is delivered', input: base({ executions: [work({ adherence: 'under_delivered' })] }), rules: STRICT, want: { e1: [] } },
   { id: 'no-option', why: 'rule 1', input: base({ executions: [work({ option: null })] }), rules: STRICT, want: { e1: ['OPTION_NOT_RECORDED'] } },
   { id: 'no-session-days', why: 'rule 1', input: base({ executions: [work({ sessionDays: [] })] }), rules: STRICT, want: { e1: ['NO_SESSION_DAYS'] } },
-  { id: 'confounded', why: 'the coach called it confounded', input: base({ executions: [work({ confounded: true })] }), rules: STRICT, want: { e1: ['CONFOUNDED'] } },
+  {
+    id: 'confounded', why: 'the coach called it confounded', input: base({ executions: [work({ confounded: true })] }), rules: STRICT, want: { e1: ['CONFOUNDED'] },
+    removed: 1,
+  },
   {
     id: 'other-work-in-span', why: 'other work on the target inside the span',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(24)] })] }), rules: STRICT,
-    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] }, removed: 1,
   },
   {
     id: 'other-work-on-span-end', why: 'other work on the day of the fifth reading after is inside the span',
@@ -223,7 +241,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'other-work-after-span', why: 'other work the day after the span is outside it',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(28)] })] }), rules: STRICT,
-    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
+    want: { e1: [], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] }, removed: 0,
   },
   {
     id: 'other-work-before-span', why: 'other work the day before the first reading before is outside it',
@@ -238,7 +256,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'other-work-unplaced', why: 'other work with no day cannot be shown to be outside the span',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', sessionDays: [] })] }), rules: STRICT,
-    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    want: { e1: ['OTHER_WORK_NOT_PLACED'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] }, removed: 1,
   },
   {
     id: 'other-work-start-day-only', why: 'other work started inside the span with no session yet',
@@ -260,6 +278,11 @@ const CASES: GoldenCase[] = [
     input: base({ executions: [work({ sessionDays: [], confounded: true })] }), rules: STRICT, want: { e1: ['NO_SESSION_DAYS', 'CONFOUNDED'] },
   },
   {
+    id: 'other-work-covers-span', why: 'other work with sessions on days 5 and 30 covers the whole span',
+    input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(5), D(30)] })] }), rules: STRICT,
+    want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] },
+  },
+  {
     id: 'other-work-start-day-before-sessions', why: 'other work started on day 25, inside the span, with its one session on day 30: it covers days 25 to 30',
     input: base({ executions: [work(), work({ id: 'other', option: null, acceptance: null, startDay: D(25), sessionDays: [D(30)] })] }), rules: STRICT,
     want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_AFTER'] },
@@ -275,6 +298,10 @@ const CASES: GoldenCase[] = [
       ],
     },
     rules: STRICT, want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
+    phases: {
+      e1: { before: range(11, 15), after: range(17, 21), sessions: 1, level: null },
+      e2: { before: range(18, 22), after: range(24, 28), sessions: 1, level: null },
+    },
   },
   {
     id: 'reading-not-shared', why: 'with one more reading between them, each has its own',
@@ -428,7 +455,7 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
-    id: 'lighter-earlier-not-delivered-no-day', why: 'an option never delivered and never started cannot be placed, so on a gap the second option\'s last N go too',
+    id: 'lighter-earlier-not-delivered-no-day', why: 'an option never delivered and never started, recorded before the first session, may have come first, so on a gap the second option\'s last N go too',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', recordedDay: D(2), sessionDays: [] })],
@@ -436,7 +463,7 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
-    id: 'lighter-earlier-no-day-at-all', why: 'other work with no day of any kind cannot be shown to be later, so this one is a second option',
+    id: 'lighter-earlier-no-day-at-all', why: 'other work with no day of any kind may have come first, so on a gap the second option\'s last N go too',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', recordedDay: null, sessionDays: [] })],
@@ -444,12 +471,89 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
-    id: 'lighter-later-not-delivered-no-day', why: 'the same recorded after the first session: the record does not place work, so the last N still go',
+    id: 'lighter-later-not-delivered-no-day', why: 'the same recorded after the first session: asking again later never changes a past episode, so this is the first option, and only the trigger day goes',
     input: base({
       target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
       executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', recordedDay: D(30), sessionDays: [] })],
     }),
+    rules: lighter(2), want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-unplaced-unknown-work', why: 'unplaced work of unknown delivery may have come first: on a gap the second option\'s last N go, and before is short',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', recordedDay: null, sessionDays: [] })],
+    }),
     rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'lighter-dated-unplaced-hand-picked', why: 'the same unplaced work recorded on day 2: a record\'s day does not make work earlier, so both sets still go',
+    input: base({
+      target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null }), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', recordedDay: D(2), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [6, 7, 8, 11, 12], after: range(23, 27), sessions: 2, change: -1 } },
+  },
+  {
+    id: 'lighter-accepted-before-recorded-after', why: 'unplaced work accepted on day 5 and recorded on day 30: its earliest day is before the first session, so it may have come first',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: { option: B, day: D(5) }, adherence: 'not_delivered', recordedDay: D(30), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'lighter-own-start-day-first', why: 'this work started on day 5, before the other work\'s session on day 6, so the order is not known and both sets go: the low point of days 13 and 14, before the ask, is not in before',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(14)] }),
+      readings: energy([...range(7, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [
+        work({ acceptance: null, recordedDay: D(4), startDay: D(5) }),
+        work({ id: 'other', option: B, acceptance: null, recordedDay: D(6), sessionDays: [D(6)] }),
+      ],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: range(8, 12), after: range(23, 27), sessions: 2, change: -1 } },
+  },
+  {
+    id: 'lighter-start-day-earlier-hand-picked', why: 'other work started on day 3 came first, so this hand-picked work is a second option: the last two up to its recorded day 10 go, and the readings at the ask on day 14 stay (4.4)',
+    input: base({
+      target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null }), work({ id: 'other', option: null, acceptance: null, adherence: 'unknown', startDay: D(3), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: [], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
+    phases: { e1: { before: [8, 11, 12, 13, 14], after: range(23, 27), sessions: 2, change: 0.2 } },
+  },
+  {
+    id: 'lighter-earliest-day-hand-picked', why: 'other work with sessions on days 3 and 30 began on day 3, so this is a second option, though the work runs through the span',
+    input: base({
+      target: target({ askDays: [D(9), D(14)] }), readings: energy([...range(5, 14), ...range(23, 27)], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ acceptance: null }), work({ id: 'other', option: null, acceptance: null, sessionDays: [D(3), D(30)] })],
+    }),
+    rules: lighter(2), want: { e1: ['OTHER_WORK_IN_SPAN'], other: ['OPTION_NOT_RECORDED', 'TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] },
+    phases: { e1: { before: [8, 11, 12, 13, 14], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-unsure-both-sets', why: 'this work started on day 5 and the other on day 6, before the first session: the last two up to the ask on day 14 and up to the recorded day 10 all go',
+    input: base({
+      target: target({ chosenDay: D(2), askDays: [D(14)] }), readings: energy([...range(7, 14), ...range(23, 27)]),
+      executions: [
+        work({ acceptance: null, recordedDay: D(10), startDay: D(5) }),
+        work({ id: 'other', option: B, acceptance: null, recordedDay: D(6), sessionDays: [D(6)] }),
+      ],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [7, 8, 11, 12], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'lighter-unsure-no-ask', why: 'chosen through options with no ask, beside unplaced work: as a possible second option it has no ask to count from',
+    input: base({
+      target: target({ askDays: [] }), readings: energy([...range(5, 14), ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', recordedDay: null, sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['NO_START_DAY'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
     id: 'lighter-unplaced-hand-picked', why: 'hand-picked, with unplaced work beside it: the last two up to the ask on day 14 and the last two up to the recorded day 10 all go, so the low point of days 13 and 14 is not in before',
@@ -618,6 +722,43 @@ const CASES: GoldenCase[] = [
     id: 'bad-session-day', why: 'a session day that is not a day',
     input: base({ executions: [work({ sessionDays: ['2026-04-31'] })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
   },
+  { id: 'bad-start-day', why: 'a start day that is not a day', input: base({ executions: [work({ startDay: '2026-04-31' })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  { id: 'bad-recorded-day', why: 'a recorded day that is not a day', input: base({ executions: [work({ recordedDay: 'day 10' })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  {
+    id: 'bad-accept-day', why: 'an accept day that is not a day',
+    input: base({ executions: [work({ acceptance: { option: A, day: '2026-02-30' } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  {
+    id: 'confounded-missing', why: 'whether other work confounds it is not recorded',
+    input: base({ executions: [work({ confounded: undefined as unknown as boolean })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  { id: 'version-zero', why: 'versions start at 1', input: base({ executions: [work({ option: { ...A, version: 0 } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  {
+    id: 'demand-level-blank', why: 'a demand level of blanks names none',
+    input: base({ executions: [work({ option: { ...A, demandLevel: '  ' } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  { id: 'execution-null', why: 'an execution that is not a record', input: base({ executions: [null as unknown as EpisodeExecution] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  {
+    id: 'executions-not-a-list', why: 'the executions are not a list',
+    input: base({ executions: null as unknown as EpisodeExecution[] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] },
+  },
+  { id: 'bad-ask-day', why: 'an ask day that is not a day', input: base({ target: target({ askDays: [D(9), '2026-13-01'] }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  {
+    id: 'bad-evaluation-day', why: 'a trigger whose day is not a day',
+    input: base({ target: target({ trigger: { evaluationDay: 'soon', firingSideDays: 1 } }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] },
+  },
+  { id: 'target-null', why: 'no target record', input: base({ target: null as unknown as EpisodeTarget }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  {
+    id: 'behaviour-share-below-zero', why: 'a share is 0 to 1',
+    input: base({ target: target({ kind: 'behaviour' }), readings: [{ day: D(11), value: -0.5, observers: ['c1'] }] }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
+  {
+    id: 'observer-not-text', why: 'a coach is named by text',
+    input: base({ target: target({ kind: 'behaviour' }), readings: [{ day: D(11), value: 0.5, observers: [3 as unknown as string] }] }), rules: STRICT,
+    want: { target: ['UNREADABLE_READING'] },
+  },
+  { id: 'reading-null', why: 'a reading that is not a record', input: base({ readings: [null as unknown as EpisodeReading] }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  { id: 'readings-not-a-list', why: 'the readings are not a list', input: base({ readings: null as unknown as EpisodeReading[] }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
   { id: 'rules-bad-version', why: 'a rule value is a caller\'s bug', input: base(), rules: { rule2: { version: 'loose' }, afterWithinDays: null } as unknown as EpisodeRules, want: { throws: 'EPISODE_RULES_INVALID' } },
   { id: 'rules-bad-n', why: 'N is a whole number', input: base(), rules: lighter(1.5), want: { throws: 'EPISODE_RULES_INVALID' } },
   { id: 'rules-bad-after-limit', why: 'the after-time limit is at least one day', input: base(), rules: { ...STRICT, afterWithinDays: 0 }, want: { throws: 'EPISODE_RULES_INVALID' } },
@@ -655,7 +796,9 @@ describe('episode golden vectors', () => {
   });
 
   it.each(CASES.map((c) => [c.id, c] as const))('%s gives the reasons written down for it', (_id, c) => {
-    const got = run(c) as { throws?: string; state?: string; reasons?: string[]; episodes?: { executionId: string; reasons: string[] }[] };
+    const got = run(c) as {
+      throws?: string; state?: string; reasons?: string[]; episodes?: { executionId: string; reasons: string[] }[]; removedByRule4?: number;
+    };
     if ('throws' in c.want) {
       expect(got).toEqual({ throws: c.want.throws });
     } else if ('target' in c.want) {
@@ -664,6 +807,7 @@ describe('episode golden vectors', () => {
     } else {
       expect(got.state).toBe('read');
       expect(Object.fromEntries(got.episodes!.map((e) => [e.executionId, e.reasons]))).toEqual(c.want);
+      if (c.removed !== undefined) expect(got.removedByRule4).toBe(c.removed);
     }
   });
 
@@ -674,6 +818,9 @@ describe('episode golden vectors', () => {
       const days = (side: readonly number[]) => side.map((i) => c.input.readings[i].day);
       expect([days(episode.before), days(episode.after), episode.sessions]).toEqual([want.before.map(D), want.after.map(D), want.sessions]);
       if (want.change !== undefined) expect(episode.change).toBeCloseTo(want.change, 12);
+      if (want.days !== undefined) expect(episode.daysFirstToLast).toBe(want.days);
+      if (want.lastFive !== undefined) expect(days(episode.lastFiveBeforeFirstSession)).toEqual(want.lastFive.map(D));
+      if (want.level === null) expect([episode.startingLevel, episode.change]).toEqual([null, null]);
     }
   });
 
