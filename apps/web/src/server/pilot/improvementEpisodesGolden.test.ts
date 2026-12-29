@@ -346,22 +346,34 @@ const CASES: GoldenCase[] = [
     rules: lighter(2), want: { e1: [] }, phases: { e1: { before: [5, 6, 7, 18, 19], after: range(23, 27), sessions: 2 } },
   },
   {
-    id: 'lighter-day-split', why: 'lighter, N of 1: the last reading up to day 9 is one of two on day 9, and "before" holds the other',
+    id: 'lighter-day-whole-left-out', why: 'lighter, N of 1: the last reading up to day 9 is one of two on day 9, so the whole day goes and nothing is split',
     input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(4, 9), 9, ...range(23, 27)], () => ['c1']),
       executions: [work({ acceptance: { option: A, day: D(16) } })] }),
-    rules: lighter(1), want: { e1: ['DAY_SPLIT'] },
+    rules: lighter(1), want: { e1: [] }, phases: { e1: { before: range(4, 8), after: range(23, 27), sessions: 2 } },
   },
   {
-    id: 'lighter-day-whole', why: 'lighter, N of 2: both readings of day 9 go, and nothing is split',
-    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(4, 9), 9, ...range(23, 27)], () => ['c1']),
+    id: 'lighter-day-whole-too-few', why: 'lighter, N of 1: the whole of day 9 goes, which leaves four before',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(5, 9), 9, ...range(23, 27)], () => ['c1']),
       executions: [work({ acceptance: { option: A, day: D(16) } })] }),
-    rules: lighter(2), want: { e1: [] }, phases: { e1: { before: range(4, 8), after: range(23, 27), sessions: 2 } },
+    rules: lighter(1), want: { e1: ['TOO_FEW_BEFORE'] },
   },
   {
-    id: 'lighter-day-split-not-reached', why: 'lighter, N of 1: day 9 is split, but "before" is the five readings after it',
-    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([8, 9, 9, ...range(11, 15), ...range(23, 27)], () => ['c1']),
-      executions: [work({ acceptance: { option: A, day: D(16) } })] }),
-    rules: lighter(1), want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2 } },
+    id: 'lighter-recorded-after-first-session', why: 'lighter: hand-picked work recorded after its first session leaves out the last N before that session, so recording late gains nothing',
+    input: base({ target: target({ askDays: [] }), readings: energy([...range(5, 9), ...range(23, 27)]), executions: [work({ acceptance: null, recordedDay: D(25) })] }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'lighter-recorded-before-first-session', why: 'the same record with the option recorded the day after the chosen day',
+    input: base({ target: target({ askDays: [] }), readings: energy([...range(5, 9), ...range(23, 27)]), executions: [work({ acceptance: null, recordedDay: D(10) })] }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'lighter-earlier-not-delivered', why: 'an earlier option that was never delivered is still an earlier option, so this one is a second option and loses the last N',
+    input: base({
+      target: target({ trigger: { evaluationDay: D(9), firingSideDays: 1 } }), readings: energy([6, 7, 8, 9, 11, 12, ...range(23, 27)]),
+      executions: [work(), work({ id: 'other', option: null, acceptance: null, adherence: 'not_delivered', startDay: D(2), sessionDays: [] })],
+    }),
+    rules: lighter(2), want: { e1: ['TOO_FEW_BEFORE'], other: ['OPTION_NOT_RECORDED', 'NOT_DELIVERED', 'NO_SESSION_DAYS'] },
   },
   {
     id: 'lighter-earlier-start-day-only', why: 'earlier work placed only by its start day makes this a second option, so the last N up to the ask go too',
