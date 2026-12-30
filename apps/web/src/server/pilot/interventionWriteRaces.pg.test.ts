@@ -1343,7 +1343,9 @@ describe('the option and the session days, saved by two coaches at once (slice 9
       action: 'close', execution_id: executionId, outcome: 'completed', adherence: 'not_delivered',
       deviations: '', stop_change_reason: '', notes: 'the class ran out of time',
     })));
-    // The delivery first: the close waits for the record, then sees its day and is refused in words.
+    // The delivery first: the close waits for the record, then is refused in words and the day stands. The
+    // table's check alone would word it the same; that the writer refuses before it writes is shown in the
+    // slice 9 suite ("before anything is written"), and the second half needs the close's row lock.
     const first = await startInClass();
     const loaded = await rowVersionOf(first);
     const held = heldBefore(DELIVERY_WRITES, () => recordDelivery(first, loaded, { delivered_session_days: ['2026-09-02'] }));
