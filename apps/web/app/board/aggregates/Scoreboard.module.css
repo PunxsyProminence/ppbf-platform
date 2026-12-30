@@ -1,0 +1,49 @@
+/* PROGRAM AGGREGATES: the totals on an old ballpark scoreboard, painted tin in a timber frame. A counted figure is a number
+   plate hung in its slot. A suppressed one is a slot with the shutter down and the stamp on a tag across it, so nobody
+   takes it for a number or for nothing. "None recorded", "Not read" and a figure still on its way are an open slot with
+   those words in it. No plate says anything the page does not. A DESK ROOM. Drawn here; no photograph, no logo. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1480px; margin: 0 auto; padding: 28px clamp(10px, 3vw, 40px) 60px; }
+.room a { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 30px 26px; }
+.slot { min-width: 0; overflow-wrap: anywhere; }
+
+@media screen {
+  .top { display: grid; justify-items: start; gap: 14px; }
+  .top > p { max-width: 900px; font-size: 19px; line-height: 1.5; }
+
+  /* What the three kinds of figure mean: a card tacked up beside the board. */
+  .key { max-width: 980px; padding: 24px 28px 26px; border-top: 9px solid #5a1410; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 18px rgb(0 0 0 / .6); color: #17120e; text-shadow: none; }
+  .key h2 { font-size: 26px; }
+  .key ul { display: grid; gap: 10px; margin: 14px 0 0; padding-left: 24px; list-style: square; font-size: 18px; line-height: 1.5; }
+
+  /* The board. */
+  .board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; min-width: 0; padding: 30px 32px 38px; border: 16px solid; border-color: #7d5230 #5b3820 #3c2312 #6a4424; background: radial-gradient(circle at 12px 12px, #0d1a13 0 4px, transparent 5px), radial-gradient(circle at calc(100% - 12px) 12px, #0d1a13 0 4px, transparent 5px), linear-gradient(rgb(255 255 255 / .05), transparent 30%, rgb(0 0 0 / .28)), repeating-linear-gradient(180deg, transparent 0 116px, rgb(0 0 0 / .13) 116px 119px), #21402f; box-shadow: inset 0 0 0 3px #0d1a13, 0 0 0 3px #1d1008, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .head { display: grid; gap: 10px; }
+  .name.name { font-size: clamp(30px, 3.4vw, 46px); }
+  .head > .says { max-width: 920px; font-size: 18px; line-height: 1.5; }
+  .head > .read { font-size: 18px; font-weight: 700; }
+  .head > .failed { display: flex; gap: 12px; justify-self: start; max-width: 100%; padding: 14px 18px; border: 3px solid #17100b; border-left: 14px solid #6b2a04; background: #fbf6e8; font-size: 19px; font-weight: 700; }
+  .row + .row { padding-top: 30px; border-top: 5px solid #0d1a13; }
+
+  /* A slot: its name painted over it, the opening, and what stands behind the figure painted under it. */
+  .slot { display: grid; grid-template-rows: auto auto 1fr; gap: 12px; }
+  .label.label { align-self: end; font-size: 22px; }
+  .slot > .open, .slot > .shut { display: grid; place-items: center; min-height: 148px; margin: 0; padding: 14px; border: 5px solid; border-color: #0a130e #16281e #2f5a42 #16281e; }
+  .slot > .open { background: linear-gradient(#050a07, #101b15); }
+  .slot > .shut { background: repeating-linear-gradient(180deg, #7d7f78 0 3px, #5b5d57 3px 13px, #2f312d 13px 17px); }
+  .number { position: relative; display: block; min-width: 118px; max-width: 100%; padding: 14px 20px 8px; border: 3px solid #17100b; background: linear-gradient(#fffaec, #e2d6b6); box-shadow: 0 8px 10px rgb(0 0 0 / .7); color: #17100b; font: 400 72px/1.05 var(--head); text-align: center; }
+  .number::before, .number::after { content: ''; position: absolute; top: -15px; left: 24px; width: 9px; height: 24px; border: 3px solid #c9c4b4; border-bottom-color: transparent; border-radius: 6px 6px 0 0; }
+  .number::after { left: auto; right: 24px; }
+  .words { font: 400 27px/1.2 var(--head); letter-spacing: .02em; text-align: center; }
+  .tag { display: block; max-width: 100%; padding: 12px 14px; border: 2px solid #17100b; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 7px 9px rgb(0 0 0 / .6); text-align: center; rotate: -2deg; }
+  .slot > .note { margin: 0; font-size: 17px; line-height: 1.45; }
+
+  @media (max-width: 620px) {
+    .board { margin-inline: -4px; padding: 22px 16px 28px; border-width: 10px; }
+    .key { padding: 20px 18px 22px; }
+    .slot > .open, .slot > .shut { min-height: 124px; }
+  }
+}
+@media (forced-colors: active) { .board, .key, .number, .tag { border: 2px solid; } }
+@media print { .slot { break-inside: avoid; padding: 8px; border: 1px solid #000; } .board { margin-top: 18px; } }
