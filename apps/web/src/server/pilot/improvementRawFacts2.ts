@@ -146,7 +146,7 @@ export interface SaveFacts {
 
 /** What differs between the two saves, besides the tiers. Each list is report ids, sorted. */
 export interface SaveDifference {
-  /** Admitted before, not after: a report revised, replaced or no longer this athlete's. A report that only aged stays. */
+  /** Admitted before, not after: a report revised, replaced, de-identified or no longer this athlete's. A report that only aged stays. */
   readonly reportsLeft: readonly string[];
   /** Admitted after, not before. */
   readonly reportsJoined: readonly string[];
