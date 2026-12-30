@@ -114,6 +114,17 @@ describe('gym-local date formatting', () => {
     expect(formatGymDay(new Date('2026-01-12T18:00:00Z'))).toBe('January 12, 2026');
   });
 
+  test('a calendar date in the numeric form is the day it says, not the day before', () => {
+    // A DATE column arrives as 'YYYY-MM-DD'. Read as midnight UTC and moved to the gym's zone, a grant due on March 1 was
+    // printed as due on February 28.
+    expect(formatGymDateNumeric('2026-03-01')).toBe('3/1/2026');
+    expect(formatGymDateNumeric('2026-12-01')).toBe('12/1/2026');
+    expect(formatGymDateNumeric('2026-01-01')).toBe('1/1/2026');
+    // An instant is still named by the day it was at the gym.
+    expect(formatGymDateNumeric('2026-03-01T02:30:00Z')).toBe('2/28/2026');
+    expect(formatGymDateNumeric('2026-13-45')).toBeNull();
+  });
+
   test('the new formatters also refuse unusable input', () => {
     for (const input of [null, undefined, '', 'not-a-date']) {
       expect(formatGymDateNumeric(input)).toBeNull();

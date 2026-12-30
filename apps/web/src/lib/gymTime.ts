@@ -148,8 +148,17 @@ export function formatGymDayShort(value: string | null | undefined): string | nu
  * "3/8/2026" -- the numeric form, for dense tables. Replaces a bare
  * `toLocaleDateString()`, which took both the locale AND the zone from the
  * viewer's device.
+ *
+ * A calendar date ('2026-03-08', what a DATE column arrives as) is already a
+ * day and is never converted: see formatGymDay. Converted, it printed the day
+ * before, on grant due dates, competitions and floor-hour sessions.
  */
 export function formatGymDateNumeric(value: GymTimeInput): string | null {
+  if (typeof value === 'string' && DATE_ONLY.test(value)) {
+    const day = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(day.getTime())) return null;
+    return day.toLocaleDateString(GYM_LOCALE, { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC' });
+  }
   const parsed = parse(value);
   if (!parsed) return null;
   return parsed.toLocaleDateString(GYM_LOCALE, {
