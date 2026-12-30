@@ -22,7 +22,7 @@
 .ropes > i:nth-child(2) { background: repeating-linear-gradient(62deg, rgb(0 0 0 / .3) 0 2px, transparent 3px 11px), linear-gradient(#fffaf0, #d9ceb4 45%, #7d725c); }
 .ropes > i:nth-child(3) { background: repeating-linear-gradient(62deg, rgb(0 0 0 / .34) 0 2px, transparent 3px 11px), linear-gradient(#6e93bb, #2c4f78 45%, #14263c); }
 .pad { position: relative; grid-area: pad; display: grid; place-content: center; width: min(210px, 44vw); min-height: 200px; padding: 16px 14px; border-radius: 16px; background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 22% 76%, rgb(0 0 0 / .55)), var(--red), #8f1e16; box-shadow: 0 12px 16px rgb(0 0 0 / .65), inset 0 0 0 5px rgb(40 6 4 / .55), inset 0 3px 2px rgb(255 190 170 / .35); font: 400 clamp(34px, 9vw, 50px)/1.02 var(--head); text-transform: uppercase; color: #fff4d9; text-shadow: 0 3px 3px rgb(0 0 0 / .8); }
-.who, .when { position: relative; max-width: 100%; padding: 14px 30px 16px; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#d8cba6 0 0) center / calc(100% - 26px) calc(100% - 14px) no-repeat; font: 700 clamp(22px, 3.4vw, 32px)/1.05 var(--marker); color: #17100b; text-shadow: none; filter: drop-shadow(0 4px 4px rgb(0 0 0 / .6)); }
+.who, .when { position: relative; max-width: 100%; padding: 14px 30px 16px; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; font: 700 clamp(22px, 3.4vw, 32px)/1.05 var(--marker); color: #17100b; text-shadow: none; filter: drop-shadow(0 4px 4px rgb(0 0 0 / .6)); }
 .who { grid-area: who; rotate: -2.4deg; }
 .when { grid-area: when; rotate: 2deg; }
 .where { grid-area: where; font-size: 20px; }
