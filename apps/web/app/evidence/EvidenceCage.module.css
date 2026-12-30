@@ -17,7 +17,7 @@
 
   .failed.failed { min-width: 0; padding: 18px 20px; border: 3px solid #17100b; border-left: 16px solid #6b2a04; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 16px rgb(0 0 0 / .6); font: 600 20px/1.4 var(--font-body); }
   .failed > p:last-child { margin-top: 8px; font-size: 20px; }
-  .top > p:first-child { font-size: 18px; }
+  .top > p:first-child { font-size: 19.5px; }
   .about { margin: 12px 0 0; font: 800 20px/1.35 var(--font-body); }
   .slip.slip { justify-self: start; max-width: 760px; margin: 0; padding: 16px 20px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .6); font: 400 20px/1.45 var(--typed); }
 
