@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 
-import { isGymTabletMarked } from '@/src/lib/gymTabletMark';
+import { isGymTabletMarked, subscribeGymTabletMark } from '@/src/lib/gymTabletMark';
 
 /** How far down a page is read before the bar goes, and how little back up brings it again. */
 const DOWN = 24;
@@ -31,7 +31,9 @@ const HELD = "a > .badge, [data-unread], [role='alert']";
  * And it never stands over what the keyboard is on: if it comes back over that, the
  * page moves the rest of the way, so the control is under it and not behind it.
  *
- * It never goes from a gym tablet, where a person must find Logout standing up,
+ * It never goes from a gym tablet, where a person must find Logout standing up
+ * (`data-gym-tablet` on the root element, for the style sheet, which lets the bar
+ * of any other low window go),
  * from under an open menu, or while it says that a sign-out did not happen.
  * Only in the new look. Draws nothing.
  */
@@ -87,11 +89,19 @@ export default function BarSlides() {
       }
     };
 
+    const tablet = () => {
+      // Marked while the bar was away: it comes back, and stays.
+      if (root.toggleAttribute('data-gym-tablet', isGymTabletMarked())) show();
+    };
+    tablet();
+    const unmark = subscribeGymTabletMark(tablet);
     window.addEventListener('scroll', moved, { passive: true });
     bar.addEventListener('focusin', show);
     document.addEventListener('focusin', focused);
     return () => {
       window.removeEventListener('scroll', moved);
+      unmark();
+      root.removeAttribute('data-gym-tablet');
       bar.removeEventListener('focusin', show);
       document.removeEventListener('focusin', focused);
       show();
