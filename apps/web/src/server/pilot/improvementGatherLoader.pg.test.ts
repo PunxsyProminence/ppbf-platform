@@ -477,8 +477,9 @@ describe("one gym's list", () => {
     expect(result.notes).toEqual(expect.arrayContaining([{ note: 'newer_version_level_not_on_drill', lineage: 'slip', version: 2, demandLevel: 'B' }]));
   });
 
-  // Point 2 of ruling 1 (8231072103 on #3212): asked of an older version, the current one is read, and listed at the
-  // same next level as its own row.
+  // Point 2 of ruling 1 (8231072103 on #3212): asked of an older version, the current one is listed at the same next
+  // level as its own row. jab v2 is also read as t-jab's issued step, so the lineage read itself is held by the slip
+  // case above, not by this one.
   test('a harder option than an older version whose current one has the next level: both listed, the current as newer_version', async () => {
     const result = listed((await traced(() => loader.loadImprovementGather(coachA, MINOR, {
       ...USUAL, harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' },
@@ -543,8 +544,9 @@ describe('the reads', () => {
     expect(['drill_scale_levels', 'drill_stop_rules', 'drill_cues', 'drill_secondary_skills'].map(batched)).toEqual([1, 1, 1, 1]);
   });
 
-  // The failure is PostgreSQL's own, inside the loader's one snapshot: under its savepoint it does not end the snapshot,
-  // so the reads after it still run (D-05).
+  // The loader's own label read (through query; the issue rule's go through queryOne, below). The failure is
+  // PostgreSQL's own, inside the loader's one snapshot: under its savepoint it does not end the snapshot, so the reads
+  // after it still run (D-05).
   test('a label read that fails gives "not checked" marks, never "not a draft", and the list is still given', async () => {
     jest.restoreAllMocks();
     const real = pilotDb.query;
@@ -578,6 +580,21 @@ describe('the reads', () => {
     } finally {
       await sql('delete from pilot.drills where organization_id = $1 and drill_id = $2', [GYM_A, 'g-jab-2']);
     }
+  });
+
+  // The issue rule's label read (getDrillWithDetail, for t-jab's and t-slip's steps on an older version) catches its
+  // own failure with no savepoint. Inside the snapshot that ends the transaction: the list is refused, never given
+  // with a version it was not read with. The next list, on a fresh transaction, is given (Codex 5103396395).
+  test("a failed label read inside the issue rule refuses the list, and the next list is given", async () => {
+    jest.restoreAllMocks();
+    const realOne = pilotDb.queryOne;
+    jest.spyOn(pilotDb, 'queryOne').mockImplementation(((text: string, params?: unknown[]) => (text.includes('from pilot.content_record_labels')
+      ? realOne('select 1 / 0', []) : realOne(text, params))) as never);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(loader.loadImprovementGather(coachA, MINOR, USUAL)).rejects.toMatchObject({ code: '25P02' });
+    expect(log.mock.calls).toEqual(expect.arrayContaining([[expect.objectContaining({ event: 'drill-field-drafts-read-failed', code: '22012' })]]));
+    jest.restoreAllMocks();
+    expect(listed(await loader.loadImprovementGather(coachA, MINOR, USUAL)).options.length).toBeGreaterThan(0);
   });
 
   // Change 10, as the PR names it: after slice 1's limit reads, a list of N workouts takes 14 + 2N reads, one more when
@@ -635,8 +652,10 @@ describe('one read of the versions', () => {
     // NO_LIMITS's list would stop; MINOR's limits are all set, so judged on them it would be given.
     jest.spyOn(limitsLoader, 'loadImprovementLimits').mockImplementation((who, _athleteId, today) => realLimits(who, MINOR, today));
     const texts: string[] = [];
-    const realQuery = pilotDb.query;
-    jest.spyOn(pilotDb, 'query').mockImplementation(((text: string, params?: unknown[]) => { texts.push(text); return realQuery(text, params); }) as never);
+    for (const name of ['query', 'queryOne'] as const) {
+      const real = pilotDb[name];
+      jest.spyOn(pilotDb, name).mockImplementation(((text: string, params?: unknown[]) => { texts.push(text); return real(text, params); }) as never);
+    }
     await expect(loader.loadImprovementGather(coachA, NO_LIMITS, USUAL)).rejects.toThrow('limits_not_this_athlete');
     expect(texts.filter((text) => GATHER_TABLES.test(text))).toEqual([]);
   });
