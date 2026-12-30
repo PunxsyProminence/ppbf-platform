@@ -10,6 +10,9 @@
 .said { max-width: none; }
 .said p { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
 
+/* A phone on its side: the app's bar goes with the page there, and the one at its foot stays. */
+@media (max-height: 560px) { .marking.marking :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .said) { scroll-margin-block: 12px 72px; } }
+
 @media screen {
   /* The head is laid across, not in halves, so that the clip starts higher up. */
   .marking > header { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 34px 36px 46px; }
@@ -131,10 +134,10 @@
   }
   /* The tally, turned: a line for each count and a column for each fighter, so that it fits a phone. */
   @media (max-width: 719px) {
-    .tally table { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(8, auto); grid-auto-flow: column; }
+    .tally table { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(8, auto); grid-auto-flow: column; }
     .tally :is(thead, tbody) { display: contents; }
     .tally tr { display: grid; grid-row: span 8; grid-template-rows: subgrid; }
-    .tally :is(th, td), .tally thead :is(th, td) { padding: 6px 8px 6px 0; border-bottom: 2px solid rgb(23 16 11 / .34); }
+    .tally :is(th, td), .tally thead :is(th, td) { padding: 4px 8px 4px 0; border-bottom: 2px solid rgb(23 16 11 / .34); }
   }
   @media (max-width: 619px) {
     .marking > header { padding: 26px 22px 40px; }
@@ -144,9 +147,26 @@
     .marking > header > div > div::after { top: -12px; height: 25px; }
     .marking > .carton { padding: 16px 14px 18px; }
     .presses button { padding-inline: 11px; }
-    .moment ol button { padding-inline: 8px; }
-    .near.near, .points.points, .moment.moment, .form.form { padding-inline: 14px; }
-    .mark { padding-inline: 18px; margin-inline: -8px; }
+    .moment ol button { padding-inline: 6px; }
+    .marking.marking { gap: 22px; }
+    .bed { padding-bottom: 17px; }
+    .near.near, .points.points, .moment.moment, .form.form { padding: 12px 14px 16px; }
+    /* The scrap that holds a sheet stays clear of the heading under it. */
+    .near.near::before, .points.points::before, .moment.moment::before, .form.form::before { top: -20px; height: 27px; }
+    .head, .points > div:first-child, .moment > div:first-child { gap: 5px 14px; }
+    .near .head h2, .points.points h2, .moment.moment h2, .form.form h2 { font-size: 27px; }
+    .mark { padding: 7px 18px 9px; margin-inline: -8px; }
+    .mark > .what { font-size: 25px; }
+    .mark p { line-height: 1.32; }
+    .does { margin-top: 5px; }
+    .two { gap: 9px; }
+    .marking label { margin-bottom: 1px; }
+    .timed { gap: 5px; }
+    .timed label { margin-bottom: -2px; }
+    .more { margin-top: 8px; }
+    /* A point's three buttons on one line, so that a marked point is no taller than one that is not. */
+    .moment > ol > li { padding-inline: 8px; }
+    .moment > ol > li:has([aria-pressed='true']) { padding-inline: 3px 7px; }
     .points > ul > li { padding-inline: 10px; }
   }
 }

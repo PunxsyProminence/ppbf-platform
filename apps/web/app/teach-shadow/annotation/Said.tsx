@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 
+import { bringIntoSight } from '../capture/useWordInSight';
+
 /**
  * WHERE A PRESS WAS MADE ON THE MARKING BENCH, so that what the server says about it can stand there. The page is long:
  * the clip, what was seen, the points of a moment, the form and the sealing each fill a screen, and a refusal at the head
@@ -12,7 +14,8 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
  * `form:` the event being written, by which form it is; `seal` the submitting.
  */
 export type Place = 'top' | 'clip' | 'pass' | 'form' | 'seal' | `${'event' | 'points' | 'moment' | 'row' | 'form'}:${string}`;
-export interface Word { readonly text: string; readonly at: Place }
+/** `notKnown`: no answer came to what was asked, so it was neither done nor refused as far as anybody can tell. */
+export interface Word { readonly text: string; readonly at: Place; readonly notKnown?: boolean }
 
 const NOTHING: Word = { text: '', at: 'top' };
 
@@ -27,6 +30,7 @@ export function useSaid() {
   const [refusal, sayRefusal] = useReducer((_: Word, next: Word) => next, NOTHING);
   const [notice, sayNotice] = useReducer((_: Word, next: Word) => next, NOTHING);
   const setRefusal = useCallback((text: string) => sayRefusal({ text, at: pressed.current }), []);
+  const sayNotKnown = useCallback((text: string) => sayRefusal({ text, at: pressed.current, notKnown: true }), []);
   const setNotice = useCallback((text: string) => sayNotice({ text, at: pressed.current }), []);
   const from = useCallback((place: Place) => { pressed.current = place; moved.current = false; }, []);
   /** Whether the person is still where they pressed: no wheel, finger, key or press since. */
@@ -37,18 +41,14 @@ export function useSaid() {
     for (const sign of signs) window.addEventListener(sign, on, { capture: true, passive: true });
     return () => { for (const sign of signs) window.removeEventListener(sign, on, { capture: true }); };
   }, []);
-  return { refusal, setRefusal, notice, setNotice, from, stayed };
+  return { refusal, setRefusal, sayNotKnown, notice, setNotice, from, stayed };
 }
 
 /** The words themselves: the same two notices the page has always drawn. */
-export function Said({ refusal, notice, stayed, className }: { readonly refusal: string; readonly notice: string; readonly stayed: () => boolean; readonly className?: string }) {
+export function Said({ refusal, notKnown = false, notice, stayed, className }: { readonly refusal: string; readonly notKnown?: boolean; readonly notice: string; readonly stayed: () => boolean; readonly className?: string }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const one = box.current;
-    if (!one || !(refusal || notice) || !stayed()) return;
-    const at = one.getBoundingClientRect();
-    const bar = document.querySelector('header[data-session-bar]')?.getBoundingClientRect().bottom ?? 0;
-    if (at.top < Math.max(0, bar) || at.bottom > window.innerHeight) one.scrollIntoView?.({ block: 'nearest' });
+    if ((refusal || notice) && stayed()) bringIntoSight(box.current);
   }, [refusal, notice, stayed]);
   if (!refusal && !notice) return null;
   return (
@@ -56,7 +56,7 @@ export function Said({ refusal, notice, stayed, className }: { readonly refusal:
       {refusal ? (
         <div className="alert alert--warning" role="alert">
           <div className="alert-body">
-            <p className="alert-title">Refused</p>
+            <p className="alert-title">{notKnown ? 'Attention' : 'Refused'}</p>
             <p className="t-body">{refusal}</p>
           </div>
         </div>

@@ -25,6 +25,7 @@ const mockSession = { role: 'coach', displayName: 'Coach Sample' };
 
 const C = '/api/pilot/calibration';
 const T = '/api/pilot/teach-shadow';
+/** A promise is an answer that comes when the test lets it. */
 type Answer = object | 'waits' | 'lost' | { status: number; body: object };
 type Server = Record<string, Answer | Answer[]>;
 const no = (error: string, status = 409): Answer => ({ status, body: { error } });
@@ -61,15 +62,18 @@ async function open(look: 'old' | 'new', server: Server) {
     const method = init?.method ?? 'GET';
     asked.push(`${method} ${url} ${String(init?.body ?? '')}`);
     const at = url.split('?')[0];
-    const key = `${method} ${at}` in server ? `${method} ${at}` : at;
+    const key = [`${method} ${url}`, `${method} ${at}`].find((one) => one in server) ?? at;
     const given = server[key];
     if (given === undefined) throw new Error(`nobody answers ${method} ${url}`);
     const turn = turns[key] ?? 0; turns[key] = turn + 1;
     const how = Array.isArray(given) ? given[Math.min(turn, given.length - 1)] : given;
     if (how === 'waits') return new Promise(() => {});
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
-    const { status, body } = 'body' in (how as object) && 'status' in (how as object) ? how as { status: number; body: object } : { status: 200, body: how as object };
-    return Promise.resolve({ ok: status < 400, status, headers: { get: () => null }, json: async () => body });
+    const as = (one: object) => {
+      const { status, body } = 'body' in one && 'status' in one ? one as { status: number; body: object } : { status: 200, body: one };
+      return { ok: status < 400, status, headers: { get: () => null }, json: async () => body };
+    };
+    return how instanceof Promise ? how.then(as) : Promise.resolve(as(how as object));
   }) as unknown as typeof fetch;
   const { container } = render(<ClipAnnotationPage />);
   await settle();
@@ -83,18 +87,25 @@ const row = (code: string) => screen.getByTestId('body-point-list').querySelecto
 const notVisible = async (code: string) => { fireEvent.click(within(row(code)).getByRole('button', { name: 'Not visible' })); await settle(); };
 
 /** Every word with the kind of part it stands in, every control with its state, and every message, as a reader has them. */
+const partOf = (one: Element | null) => (one?.closest('[data-testid="body-point-moment-panel"]') ? 1 : one?.closest('section')?.querySelector('#draft-actor') ? 2 : 0);
+const byPart = <Item,>(items: [number, Item][]) => [0, 1, 2].map((part) => items.filter(([at]) => at === part).map(([, item]) => item));
 function told(box: HTMLElement) {
   const words: string[] = [];
+  const parts: [number, string][] = [];
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
-  const offers = [...box.querySelectorAll('a, button, input, select, option, summary')].map((one) => [
+  while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) {
+    words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
+    if (!walker.currentNode.parentElement?.closest('[role="alert"], [role="status"]')) parts.push([partOf(walker.currentNode.parentElement), words[words.length - 1]]);
+  }
+  const offers = byPart([...box.querySelectorAll('a, button, input, select, option, summary')].map((one): [number, string] => [partOf(one), [
     one.tagName, one.id, one.getAttribute('aria-label') ?? one.textContent, one.getAttribute('href'), one.getAttribute('aria-pressed'), one.getAttribute('min'), one.getAttribute('max'), (one as HTMLInputElement).value, (one as HTMLInputElement).disabled,
-  ].join('|'));
+  ].join('|')]));
   const says = [...box.querySelectorAll('[role="alert"], [role="status"], [role="alertdialog"]')].map((one) => `${one.getAttribute('role')} ${one.textContent}`).sort();
-  const labels = [...box.querySelectorAll('label')].map((one) => [one.textContent, one.getAttribute('for')]);
-  const lists = [...box.querySelectorAll('ul, ol, table')].map((one) => [one.tagName, one.querySelectorAll('li, tr').length]);
-  // A message may stand elsewhere on the bench; every other word is in the order it was.
-  const order = words.filter((one) => !says.some((said) => said.includes(one.slice(one.indexOf(' ') + 1))));
+  const labels = byPart([...box.querySelectorAll('label')].map((one): [number, string] => [partOf(one), `${one.textContent} ${one.getAttribute('for')}`]));
+  const lists = byPart([...box.querySelectorAll('ul, ol, table')].map((one): [number, string] => [partOf(one), `${one.tagName} ${one.querySelectorAll('li, tr').length}`]));
+  // A message may stand elsewhere on the bench, and the open moment and the form lie nearer the clip there: apart from
+  // that, every word and control is in the order it was, on the page, in the moment and in the form.
+  const order = byPart(parts);
   return { words: [...words].sort(), order, offers, says, labels, lists, asked: [...asked], gates: [...new Set(mockGates)] };
 }
 /** Words with no ground of their own under them: the wall is a dark mat with pale lines, and nothing is read off it. */
@@ -135,7 +146,7 @@ describe('says, offers and asks for what the old look does', () => {
     expect(seen.asked.map((one) => one.split('?')[0].trim())).toEqual([`GET ${T}/labelling-mode`, `GET ${C}/projects`, `GET ${C}/clips`, `GET ${C}/annotation-set`, `GET ${T}/footage/v-1/stream`, `GET ${C}/body-points`, `GET ${C}/body-points`]);
     expect(seen.says.join('\n')).toMatch(/alertdialog This punch holds body-point marks4 points on 2 moments, and its stance type\./);
     expect(seen.words).toEqual(expect.arrayContaining(['H2 New punch', 'BUTTON Yes, remove it and its ', 'BUTTON Placing', 'BUTTON Mark contact at playhead', 'P  still to mark · listed under Body points']));
-    expect(seen.offers.length).toBeGreaterThan(150);
+    expect(seen.offers.map((one) => one.length > 40)).toEqual([true, true, true]);
   });
   it.each([
     ['studies on their way', { ...OPEN, [`${C}/projects`]: 'waits' }, () => {}, /Study and clip/],
@@ -166,7 +177,7 @@ describe('says, offers and asks for what the old look does', () => {
     const seen = await bothWays({ ...OPEN, [`${T}/labelling-mode`]: { mode: 'labelling', display_name, ends_at: '2026-12-30T12:37:00.000Z', picker: [] } }, then);
     expect(seen.words).toContain(says);
     expect(seen.gates).toEqual([]);
-    expect(seen.offers.filter((one) => one.startsWith('A|')).map((one) => one.split('|')[3])).toEqual(['/teach-shadow/labelling']);
+    expect(seen.offers.flat().filter((one) => one.startsWith('A|')).map((one) => one.split('|')[3])).toEqual(['/teach-shadow/labelling']);
   });
   it('a point marked, a moment opened, removed and closed, a side and a stance picked, an event saved and removed, and the sealing', async () => {
     const server: Server = {
@@ -258,5 +269,134 @@ describe('a word stands where the press it answers was made', () => {
     await settle();
     expect(screen.getByText('No such event.')).toBeTruthy();
     expect(into).not.toHaveBeenCalled();
+  });
+});
+
+/** An answer held back until it is let go. */
+function held(answer: object) {
+  let letGo = () => {};
+  const comes = new Promise<object>((done) => { letGo = () => done(answer); });
+  return { comes, now: async () => { letGo(); await settle(); } };
+}
+const SET_2 = { ...SET, annotation_set_id: 's-2', calibration_clip_id: 'c-2' };
+const CLIP_2 = { ...CLIP, calibration_clip_id: 'c-2', clip_code: 'C-02', video_session_id: 'v-2' };
+const TWO: Server = {
+  ...OPEN, [`GET ${C}/annotation-set?calibration_clip_id=c-2`]: { project: PROJECT, clip: CLIP_2, set: SET_2, events: [] }, [`${T}/footage/v-2/stream`]: { stream_url: 'https://blob.example/b' },
+  [`GET ${C}/body-points?annotation_set_id=s-2`]: { ...BODY, moments: [], stance_labels: [], missing: [] },
+};
+const shut = (one: HTMLElement) => (one as HTMLSelectElement).disabled;
+
+describe.each(['old', 'new'] as const)('two clips, one after the other, in the %s look', (look) => {
+  it('while a save is out no other clip can be picked and no other form begun, so its answer lands where it was asked', async () => {
+    const save = held({ ok: true });
+    await open(look, { ...TWO, [`POST ${C}/events`]: save.comes });
+    await openClip();
+    const doors = () => [screen.getByLabelText('Calibration project'), screen.getByLabelText('Clip'), ...['Add punch', 'Add defense', 'Add received punch'].map((name) => screen.getByRole('button', { name }))];
+    expect(doors().map(shut)).toEqual([false, false, false, false, false]);
+    await press('Add defense'); await press('Save event');
+    expect(doors().map(shut)).toEqual([true, true, true, true, true]);
+    await save.now();
+    expect(screen.getByText('Event recorded.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /^Clip C-01/ })).toBeTruthy();
+    expect(doors().map(shut)).toEqual([false, false, false, false, false]);
+  });
+});
+
+describe.each(['old', 'new'] as const)('an answer that comes late, or never, in the %s look', (look) => {
+  const film = () => screen.queryByTestId('calibration-player')?.getAttribute('src') ?? null;
+  it('a video link asked for one clip is dropped once another is picked', async () => {
+    const first = held({ stream_url: 'https://blob.example/a' }); const second = held({ stream_url: 'https://blob.example/b' });
+    await open(look, { ...TWO, [`${T}/footage/v-1/stream`]: first.comes, [`${T}/footage/v-2/stream`]: second.comes });
+    await openClip(); await pick('Clip', 'c-2');
+    await first.now();
+    expect(screen.getByRole('heading', { name: /^Clip C-02/ })).toBeTruthy();
+    expect(film()).toBeNull();
+    await second.now();
+    expect(film()).toBe('https://blob.example/b');
+    // And the first clip's marks are not read over the second's.
+    expect(asked.filter((one) => one.includes('/body-points')).map((one) => one.split('=')[1].trim())).toEqual(['s-2']);
+  });
+  it('so are a refusal of that link, a clip that was slow to open, and a clip of a study that was left', async () => {
+    const link = held({ status: 404, body: { error: 'Not found.' } });
+    await open(look, { ...TWO, [`${T}/footage/v-1/stream`]: link.comes });
+    await openClip(); await pick('Clip', 'c-2'); await link.now();
+    expect([film(), screen.queryByText('Not found.')]).toEqual(['https://blob.example/b', null]);
+
+    const slow = held(work(SET));
+    await open(look, { ...TWO, [`GET ${C}/annotation-set?calibration_clip_id=c-1`]: slow.comes });
+    await openClip(); await pick('Clip', 'c-2'); await slow.now();
+    expect(screen.getByRole('heading', { name: /^Clip C-02/ })).toBeTruthy();
+    expect(film()).toBe('https://blob.example/b');
+
+    const left = held(work(SET));
+    await open(look, { ...TWO, [`GET ${C}/annotation-set?calibration_clip_id=c-1`]: left.comes });
+    await openClip(); await pick('Calibration project', ''); await left.now();
+    expect(screen.queryByRole('heading', { name: /^Clip C-/ })).toBeNull();
+  });
+  it('a moment opened on the clip before does not wind the film of this one', async () => {
+    const marks = held(BODY);
+    let reads = 0;
+    const server = { ...TWO, get [`GET ${C}/body-points?annotation_set_id=s-1`]() { reads += 1; return reads === 1 ? BODY : marks.comes; } } as Server;
+    await open(look, server);
+    await openClip(); await press('Mark end'); await pick('Clip', 'c-2');
+    await marks.now();
+    expect(screen.getByTestId('playhead').textContent).toContain('Playhead 0:04.000');
+    expect(screen.queryByTestId('body-point-moment-panel')).toBeNull();
+  });
+
+  const again = ' The clip has been read again.';
+  it.each([
+    ['an event', { [`POST ${C}/events`]: 'lost' }, async () => { await openClip(); await press('Add defense'); await pick('Defense type', 'slip'); await press('Save event'); }, `It is not known whether the defense at 0:04.000 was saved.${again} Look for it in the list before you save it again.`],
+    ['a removal', { [`DELETE ${C}/events`]: 'lost' }, async () => { await openClip(); await press('Delete', 2); }, `It is not known whether the defense at 0:07.000 was removed.${again}`],
+    ['a point', { [`PUT ${C}/body-points/points`]: 'lost' }, async () => { await markStart(); await notVisible('neck'); }, 'It is not known whether that was saved. The marks have been read again.'],
+    ['a stance', { [`PUT ${C}/body-points/stance`]: 'lost' }, async () => { await openClip(); await pick('Stance type (once per event)', 'unknown', 1); }, 'It is not known whether that was saved. The marks have been read again.'],
+    ['a submission', { [`${C}/annotation-set/submit`]: 'lost', [`${C}/body-points`]: { ...BODY, missing: [] } }, async () => { await openClip(); await press('Submit annotation set'); await press(/^Yes, submit/); }, `It is not known whether this set was submitted.${again}`],
+    ['an opening', { [`POST ${C}/annotation-set`]: 'lost', [`GET ${C}/annotation-set`]: work(null, []) }, async () => { await openClip(); await press('Open my annotation set'); }, `It is not known whether your annotation set was opened.${again}`],
+  ] as [string, Server, () => Promise<void>, string][])('%s that got no answer is said to be not known, never refused, and what the server holds is read again', async (what, server, then, words) => {
+    await open(look, { ...OPEN, ...server });
+    await then();
+    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual([`Attention${words}`]);
+    expect(asked[asked.length - 1]).toMatch(/^GET /);
+    expect(screen.queryByText(/^Event (recorded|removed)\.$/)).toBeNull();
+    if (what === 'an event') expect((screen.getByLabelText('Defense type') as HTMLSelectElement).value).toBe('slip');
+    if (look === 'new' && what === 'a point') expect(row('neck').textContent).toContain('It is not known');
+  });
+  it('and when that cannot be read either, it says so; a save that worked stays said', async () => {
+    const down: Server = { ...OPEN, [`GET ${C}/annotation-set`]: [work(SET), 'lost'], [`POST ${C}/events`]: 'lost' };
+    const save = async () => { await openClip(); await press('Add defense'); await press('Save event'); };
+    await open(look, down); await save();
+    expect(screen.getByRole('alert').textContent).toBe('AttentionIt is not known whether the defense at 0:04.000 was saved. This screen could not read the clip again.');
+    await open(look, { ...down, [`POST ${C}/events`]: { ok: true } }); await save();
+    expect(screen.getByText('Event recorded.')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('AttentionThis screen could not read the clip again.');
+  });
+});
+
+describe('near the clip', () => {
+  it('an open moment and the form lie straight under what was seen, and the page and the keyboard go to an opened moment', async () => {
+    await open('new', OPEN);
+    await openClip();
+    jest.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: -400, bottom: -300, left: 0, right: 0, width: 0, height: 100, x: 0, y: -400, toJSON: () => ({}) });
+    await press('Mark start');
+    const head = screen.getByRole('heading', { name: /^Marking Fighter 1, start moment/ });
+    expect(document.activeElement).toBe(head);
+    expect(into).toHaveBeenLastCalledWith(head.textContent);
+    await press('Add punch');
+    const sections = [...document.querySelectorAll('.room > section')].map((one) => one.querySelector('h2')?.textContent?.replace(/ \(.*/, ''));
+    expect(sections).toEqual(['Study and clip', 'Clip C-01 · 0:04.000 to 0:10.000', 'What you saw', 'Marking Fighter 1, start moment', 'New punch', 'Body points', 'Submit']);
+    // Not for somebody who has scrolled on since.
+    into.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark end' })); fireEvent.wheel(window); await settle();
+    expect(screen.getByRole('heading', { name: /^Marking Fighter 1, end moment/ })).toBeTruthy();
+    expect(into).not.toHaveBeenCalled();
+  });
+  it('a word behind the bar at a phone\'s foot is not in sight', async () => {
+    await open('new', { ...OPEN, [`${C}/events`]: no('No such event.') });
+    await openClip();
+    const low = (bottom: number) => jest.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: bottom - 90, bottom, left: 0, right: 0, width: 0, height: 90, x: 0, y: 0, toJSON: () => ({}) });
+    low(window.innerHeight - 80); await press('Delete', 2);
+    expect(into).not.toHaveBeenCalled();
+    low(window.innerHeight - 40); await press('Delete', 2);
+    expect(into).toHaveBeenCalledTimes(1);
   });
 });

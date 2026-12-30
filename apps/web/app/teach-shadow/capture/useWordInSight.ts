@@ -1,14 +1,23 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+
+/** As tall as the bar fixed to a phone's foot, and a little over: what lies behind it is not in sight. */
+const FOOT = 72;
+
+/** Brings a part of the page into sight if it is not: whole, under the app's bar and over the one at a phone's foot. */
+export function bringIntoSight(one: Element | null) {
+  if (!one) return;
+  const at = one.getBoundingClientRect();
+  const bar = document.querySelector('header[data-session-bar]')?.getBoundingClientRect().bottom ?? 0;
+  if (at.top < Math.max(0, bar) || at.bottom > window.innerHeight - FOOT) one.scrollIntoView?.({ block: 'nearest' });
+}
 
 /**
- * For what the camera page says went wrong: hang the ref on it, and it is brought into sight as it is said, for somebody
- * who is still where they pressed. Not for somebody who has scrolled, touched or typed since, who may have a thumb over
- * another button by then; and not when it is in sight already.
+ * Whether somebody is still where they pressed: they have not scrolled, touched or typed since, and so do not have a
+ * thumb over another button by now. The page moves by itself for nobody else, and not for somebody who pressed nothing.
  */
-export function useWordInSight<Part extends HTMLElement>(says: string | false) {
-  const part = useRef<Part>(null);
+export function useStayed() {
   const moved = useRef(true);
   useEffect(() => {
     const went = () => { moved.current = true; };
@@ -21,12 +30,14 @@ export function useWordInSight<Part extends HTMLElement>(says: string | false) {
       window.removeEventListener('click', pressed, { capture: true });
     };
   }, []);
+  return useCallback(() => !moved.current, []);
+}
+
+/** For a part that can come to be off the screen: hang the ref on it, and it is brought into sight when `says` comes on or changes. */
+export function useInSight<Part extends HTMLElement>(says: string | boolean, stayed: () => boolean) {
+  const part = useRef<Part>(null);
   useEffect(() => {
-    const one = part.current;
-    if (!says || !one || moved.current) return;
-    const at = one.getBoundingClientRect();
-    const bar = document.querySelector('header[data-session-bar]')?.getBoundingClientRect().bottom ?? 0;
-    if (at.top < Math.max(0, bar) || at.bottom > window.innerHeight) one.scrollIntoView?.({ block: 'nearest' });
-  }, [says]);
+    if (says && stayed()) bringIntoSight(part.current);
+  }, [says, stayed]);
   return part;
 }

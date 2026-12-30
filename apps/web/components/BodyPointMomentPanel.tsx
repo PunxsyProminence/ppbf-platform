@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import {
   BODY_POINT_PLACEMENT_NOTES,
@@ -71,8 +71,8 @@ export interface BodyPointMomentPanelProps {
   onSetGuard: (guardType: string) => void;
   onGoToMoment: () => void;
   onClose: () => void;
-  /** What the sheet and its heading wear in the page's new look; absent, they look as they always have. */
-  wear?: { sheet: string | undefined; name: string | undefined };
+  /** What the sheet and its heading wear in the page's new look, where the page also goes to the heading; absent, they look as they always have. */
+  wear?: { sheet: string | undefined; name: string | undefined; head: Ref<HTMLHeadingElement> };
   /** What the page has to say about a press here: drawn with the point it is about, or (`code` null) under the lead side and the guard. */
   said?: (code: string | null) => ReactNode;
 }
@@ -119,7 +119,7 @@ export default function BodyPointMomentPanel({
   return (
     <section className={wear ? wear.sheet : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]'} data-paper={wear ? true : undefined} data-testid="body-point-moment-panel">
       <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-        <h2 className={wear ? wear.name : 't-eyebrow'}>
+        <h2 ref={wear?.head} tabIndex={wear ? -1 : undefined} className={wear ? wear.name : 't-eyebrow'}>
           Marking {actorTrack ? `${actorTrack}, ` : ''}{label(moment.moment_slot)} moment ({label(moment.moment_kind)} at{' '}
           {formatMediaOffset(moment.observation_ms)})
         </h2>

@@ -24,7 +24,7 @@ import { Laid, Pulled, useBench } from '../bench';
 import s from '../TapeBench.module.css';
 import t from './CameraBench.module.css';
 import TakeMarksPanel, { type TakeMarksWire } from './TakeMarksPanel';
-import { useWordInSight } from './useWordInSight';
+import { useInSight, useStayed } from './useWordInSight';
 
 /*
  * TEACH SHADOW: the capture surface.
@@ -633,7 +633,10 @@ export default function TeachShadowCapturePage() {
     }
   }
 
-  const wrongRef = useWordInSight<HTMLDivElement>(newLook && errorMessage);
+  const stayed = useStayed();
+  const wrongRef = useInSight<HTMLDivElement>(newLook && errorMessage, stayed);
+  // The plate that says it is recording stands over Stop, and pushes it down as the recording begins.
+  const stopRef = useInSight<HTMLButtonElement>(newLook && phase === 'recording', stayed);
   const take = session?.current_take ?? null;
   /*
    * NEXT TAKE AND FINISH WAIT FOR A HELD FILE OF THE OPEN TAKE (FILMCAP-1,
@@ -981,7 +984,7 @@ export default function TeachShadowCapturePage() {
 
                 <div {...lay('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', `${t.presses} ${t.shutter}`)}>
                   {phase === 'recording' ? (
-                    <button type="button" className="btn" onClick={stop}>Stop</button>
+                    <button ref={stopRef} type="button" className="btn" onClick={stop}>Stop</button>
                   ) : (
                     <button
                       type="button"

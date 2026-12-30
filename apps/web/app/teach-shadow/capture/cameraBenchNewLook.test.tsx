@@ -157,6 +157,20 @@ describe('a recording that runs', () => {
     expect(screen.getByRole('button', { name: 'Uploading…' })).toBeTruthy();
     expect(plate(box)).toEqual([null, false]);
   });
+  it('brings Stop into sight as it begins, for its plate pushes Stop down, and not for somebody who has moved on', async () => {
+    let letIn: (stream: object) => void = () => {};
+    camera = () => new Promise((done) => { letIn = done; });
+    const start = async (then: () => void) => { await press('Record Example for Shadow'); then(); await act(async () => { letIn({ getTracks: () => [{ stop: () => {} }] }); }); await settle(); };
+    await open('new', IN());
+    jest.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 2000, bottom: 2068, left: 0, right: 0, width: 0, height: 68, x: 0, y: 2000, toJSON: () => ({}) });
+    await start(() => {});
+    expect(into.mock.calls).toEqual([['Stop']]);
+    into.mockClear();
+    await open('new', IN());
+    await start(() => { fireEvent.wheel(window); });
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    expect(into).not.toHaveBeenCalled();
+  });
   it('is dark on its pale plate: the house sheet inks a paragraph by --ink, and on the bench\'s black top that is a pale one', () => {
     const plated = readFileSync(join(__dirname, 'CameraBench.module.css'), 'utf8').match(/\.rolling \{([^}]*)\}/)?.[1] ?? '';
     expect(plated).toMatch(/background: #fff8e6; --ink: #8f1810; color: #8f1810;/);
