@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FocusEvent } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import Link from 'next/link';
@@ -53,6 +53,20 @@ const THE_READ = 'the read';
 const PAPER_OF_BAND: Record<string, string> = {
   current: s.current, expiring_soon: s.ending, expired: s.over, submitted: s.waiting, revoked: s.refused,
 };
+
+/**
+ * A day field reached going backwards has the keyboard on its own little calendar, and is then not :focus-visible itself,
+ * so the bar that slides back does not make way for it (components/BarSlides.tsx). The page moves it out from under.
+ */
+function clearOfTheBar({ currentTarget: field }: FocusEvent<HTMLInputElement>) {
+  window.requestAnimationFrame(() => {
+    const bar = document.querySelector('header[data-session-bar]');
+    if (!bar || field.matches(':focus-visible') || window.getComputedStyle(bar).position !== 'sticky') return;
+    const under = bar.getBoundingClientRect().bottom + 12;
+    const { top, bottom } = field.getBoundingClientRect();
+    if (bottom > 0 && top < under) window.scrollBy(0, top - under);
+  });
+}
 
 /** `inSight`: it lies under the buttons of a paper anywhere down the counter, so it is brought into sight as it is said. */
 function Failed({ message, inSight = false }: { readonly message: string; readonly inSight?: boolean }) {
@@ -294,6 +308,7 @@ export default function AdminCredentialsPage() {
                   type="date"
                   className="input"
                   readOnly={newLook && busy}
+                  onFocus={newLook ? clearOfTheBar : undefined}
                   value={form.issued_on}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, issued_on: e.target.value } }))}
                 />
@@ -306,6 +321,7 @@ export default function AdminCredentialsPage() {
                   className="input"
                   placeholder={suggestedExpiry}
                   readOnly={newLook && busy}
+                  onFocus={newLook ? clearOfTheBar : undefined}
                   value={form.expires_on}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, expires_on: e.target.value } }))}
                 />
