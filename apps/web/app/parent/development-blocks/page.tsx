@@ -5,7 +5,9 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import BackHome from '@/components/BackHome';
 import DevelopmentBlockPlanView, { type PlanBlock } from '@/components/DevelopmentBlockPlanView';
 import FamilyChildPicker, { openingChild } from '@/components/FamilyChildPicker';
+import s from '@/components/PlanCalendar.module.css';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 
 /*
@@ -31,6 +33,9 @@ interface LinkedChild {
 }
 
 export default function ParentDevelopmentBlocksPage() {
+  const newLook = useRoomLook('myBlocks') === 'new';
+  const hang = (old: string, drawn: string, paper = false) =>
+    newLook ? { className: drawn, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [children, setChildren] = useState<LinkedChild[]>([]);
   const [childrenState, setChildrenState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [activeChildId, setActiveChildId] = useState('');
@@ -123,11 +128,11 @@ export default function ParentDevelopmentBlocksPage() {
       allowedRoles={['parent']}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', s.room)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Parent Hub</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Their Development Plan</h1>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Their Development Plan</h1>
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', 't-body')}>
             What your child&apos;s coach is working on with them over a stretch of weeks, in the
             coach&apos;s own words. You see exactly what your child sees. Nothing here is a score or
             a ranking, and nothing on this page can be changed from it — if something reads wrong,
@@ -143,18 +148,18 @@ export default function ParentDevelopmentBlocksPage() {
           linked={children}
           activeId={activeChildId || null}
           onChoose={selectChild}
-          className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+          className={newLook ? `mat-paper p-[var(--s4)] ${s.who}` : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'}
         />
 
         {/* Loading, failed, or nobody linked: the lines this panel always
             carried. With children loaded there is nothing to say here. */}
         {childrenState === 'loaded' && children.length > 0 ? null : (
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          {childrenState === 'loading' && <p className="t-muted">Loading...</p>}
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', childrenState === 'unavailable' ? `${s.slip} ${s.unread}` : s.slip, true)} data-own={newLook || undefined}>
+          {childrenState === 'loading' && <p className={newLook ? undefined : 't-muted'}>Loading...</p>}
 
           {childrenState === 'unavailable' && (
-            <div className="rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
-              <p className="m-0 text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+            <div className={newLook ? undefined : 'rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]'}>
+              <p className={newLook ? undefined : 'm-0 text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]'}>
                 Your linked children could not be loaded. This is not a statement that you have
                 none — reload and try again.
               </p>
@@ -162,7 +167,7 @@ export default function ParentDevelopmentBlocksPage() {
           )}
 
           {childrenState === 'loaded' && children.length === 0 && (
-            <p className="t-body text-[color:var(--bone-300)]">
+            <p className={newLook ? undefined : 't-body text-[color:var(--bone-300)]'}>
               No child is linked to this account yet. The gym&apos;s administrator sets that link up.
             </p>
           )}
@@ -170,13 +175,14 @@ export default function ParentDevelopmentBlocksPage() {
         )}
 
         {activeChildId && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-            <h2 className="t-eyebrow">Blocks{activeChildName ? ` for ${activeChildName}` : ''}</h2>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', s.plan)} data-own={newLook || undefined}>
+            <h2 {...hang('t-eyebrow', s.tape)}>Blocks{activeChildName ? ` for ${activeChildName}` : ''}</h2>
             <DevelopmentBlockPlanView
               blocks={blocks}
               state={state}
               subjectLabel="their plan"
               emptyMessage="No development plan has been written yet. That is normal — a coach writes one when they are planning a stretch of weeks, not for every session."
+              calendar={newLook ? { name: activeChildName } : undefined}
             />
           </section>
         )}
@@ -184,7 +190,7 @@ export default function ParentDevelopmentBlocksPage() {
         {/* The one back link (FAM-18), at the foot on the family ground as on
             the film and progress pages. In the leather header above it was ink
             on dark. */}
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div {...hang('flex flex-wrap gap-[var(--s3)]', s.doors)}>
           <BackHome />
         </div>
       </div>
