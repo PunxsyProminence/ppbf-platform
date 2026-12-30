@@ -1533,4 +1533,24 @@ test.describe('Coach journey', () => {
     expect(patched).toHaveLength(1);
     expect(drillReads.filter((query) => query.includes('include_retired'))).toEqual([]);
   });
+
+  test('in a low window the top bar goes with the page, but never from a gym tablet: the next person must find Logout', async ({ page }) => {
+    await installPilotApi(page, { session: { role: 'coach' }, routes: { '/api/pilot/athletes/list': { ok: true, items: [ROSA] } } });
+    await page.setViewportSize({ width: 1024, height: 500 });
+    const logout = page.getByRole('button', { name: 'Logout' });
+    const readDown = async () => {
+      await page.goto('/coach/environment/intake-router?look=new');
+      await expect(logout).toBeInViewport();
+      await page.evaluate(() => window.scrollTo(0, 1200));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
+    };
+
+    await readDown();
+    await expect(logout).not.toBeInViewport();
+
+    // The mark an administrator sets on the tablet itself (src/lib/gymTabletMark.ts).
+    await page.evaluate(() => window.localStorage.setItem('ppbf.device.gymTablet', '1'));
+    await readDown();
+    await expect(logout).toBeInViewport({ ratio: 1 });
+  });
 });

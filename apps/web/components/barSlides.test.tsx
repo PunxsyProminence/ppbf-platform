@@ -127,6 +127,22 @@ it('stays on a gym tablet, where Logout has to be found by somebody walking up',
   expect(away()).toBe(false);
 });
 
+it('tells the style sheet that this is a gym tablet, so a low window does not let the bar go either', () => {
+  const drawn = page();
+  expect(root.hasAttribute('data-gym-tablet')).toBe(false);
+  setGymTabletMark(true);
+  expect(root.hasAttribute('data-gym-tablet')).toBe(true);
+  setGymTabletMark(false);
+  expect(root.hasAttribute('data-gym-tablet')).toBe(false);
+  // Marked while the bar was away: it comes back.
+  scrollTo(600);
+  expect(away()).toBe(true);
+  setGymTabletMark(true);
+  expect(away()).toBe(false);
+  drawn.unmount();
+  expect(root.hasAttribute('data-gym-tablet')).toBe(false);
+});
+
 it('does nothing in the old look, and leaves nothing behind when the bar is gone', () => {
   delete root.dataset.look;
   const old = page();
