@@ -82,6 +82,10 @@ const limits = (id: string, covers: string, read: ShadowAthleteLimits | null, op
 });
 const level = (id: string, covers: string, option: ImprovementOption): GoldenCase => ({ id, fn: 'optionContactLevel', covers, input: { option } });
 const heatSet = adult(null, { heat_exposure_minutes_per_session: HEAT, supervision: SUPERVISION });
+/** The same reading with one key left out (not set to null): what the case is about. */
+const leaveOut = <T extends object>(record: T, key: string): T => Object.fromEntries(Object.entries(record).filter(([k]) => k !== key)) as T;
+const withRows = (read: ShadowAthleteLimits, rows: unknown): ShadowAthleteLimits =>
+  ({ ...read, minorLimits: { ...(read.minorLimits as MinorLimits), limits: rows as MinorLimits['limits'] } });
 const ONE = [drill('fake-drill-a', 'light_technical'), NUTRITION];
 
 const CASES: readonly GoldenCase[] = [
@@ -111,6 +115,12 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-supervision-x1c', 'words that are only U+001C are not blank: JavaScript trim keeps it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\x1c' } }), ONE),
   limits('age-null', 'an age that is neither true nor false: nobody\'s age is known', reading(null as unknown as boolean, ALL_LIMITS, cap('open_sparring', 2))),
   limits('age-text', 'an age given as text, with nothing set', reading('yes' as unknown as boolean, {}, null)),
+  limits('minor-row-left-out', 'a minor whose supervision row is left out of the reading (key absent): unreadable, not "not set"',
+    withRows(minor(), leaveOut(ALL_LIMITS, 'supervision'))),
+  limits('minor-row-no-id', 'a minor whose heat row has no id (key absent) to match a confirmation to',
+    minor(undefined, { heat_exposure_minutes_per_session: leaveOut(HEAT, 'limit_id') as typeof HEAT })),
+  limits('minor-no-row-record', 'a minor whose limit rows are left out entirely (key absent)', withRows(minor(), undefined)),
+  limits('adult-no-row-record', 'an adult whose limit rows are left out entirely (key absent): read as limits that failed', withRows(adult(), undefined)),
 
   // ── adults ──
   limits('adult-nothing-set', 'an adult with nothing set: nothing stops an option', adult()),
@@ -122,6 +132,7 @@ const CASES: readonly GoldenCase[] = [
   limits('adult-heat-not-number', 'an adult whose heat limit holds no number', adult(null, { heat_exposure_minutes_per_session: { ...HEAT, value_number: null } })),
   limits('adult-cut-not-number', 'an adult whose weight-cut number cannot be read: no option is a weight cut', adult(null, { weight_cut_max_percent_body_weight: { ...CUT, value_number: null } })),
   limits('adult-supervision-blank', 'an adult whose supervision words are blank', adult(null, { supervision: { ...SUPERVISION, value_text: '' } })),
+  limits('adult-row-left-out', 'an adult whose heat row is left out (key absent): what it may touch is not ordered', withRows(adult(), leaveOut(NO_LIMITS, 'heat_exposure_minutes_per_session'))),
   limits('adult-unknown-levels', 'levels not known, with nothing set: only the free-text step is held back', adult(), UNKNOWN),
   limits('adult-unknown-heat-set', 'levels not known, with no contact limit set: the coach confirms heat and supervision', heatSet, UNKNOWN, { confirmations: [] }),
   limits('adult-unknown-stage-set', 'levels not known beside a stage', adult(cap('open_sparring', null)), UNKNOWN),
@@ -198,6 +209,7 @@ const CASES: readonly GoldenCase[] = [
   limits('past-twice', 'past the stage and the 7-day number', adult(cap('conditioned', 1)), SPARRING, { hardOpenDaysIn7: 4 }),
   limits('not-ordered-and-unconfirmed', 'not ordered and not confirmed', adult('unavailable', { heat_exposure_minutes_per_session: HEAT }), ONE, { confirmations: [] }),
   limits('no-options', 'nothing to list', minor(), []),
+  limits('minor-step-null', 'a minor\'s workout with a step that is null: not known, so not ordered', minor(), [workout('fake-workout-null-step', [item(), null as unknown as WorkoutItemContact])]),
   limits('duplicate-key', 'two options under one key: thrown, never listed', adult(), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
   limits('duplicate-key-stopped', 'two options under one key on a list that stops: the stop comes first', minor(null), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
 
@@ -228,6 +240,8 @@ const CASES: readonly GoldenCase[] = [
   level('workout-step-no-row', 'a step whose demand level has no row', workout('fake-workout-a', [item({ scaleLevel: 'B', demandLevels: { A: 'none' } })])),
   level('workout-stored-null', 'a stored level that could not be read', workout('fake-workout-a', [item({ storedLevel: null })])),
   level('workout-step-record-null', 'a step whose demand record is null', workout('fake-workout-a', [item({ demandLevels: null })])),
+  level('workout-step-null', 'a step that is null cannot be read', workout('fake-workout-a', [item(), null as unknown as WorkoutItemContact])),
+  level('workout-steps-not-a-list', 'steps that are not a list cannot be read', { key: 'fake-workout-a', kind: 'workout', items: null } as unknown as ImprovementOption),
   level('nutrition', 'nutrition has no contact level', NUTRITION),
 ];
 
@@ -250,7 +264,8 @@ function buildGolden(): string {
     schema: 1,
     sources: ['improvementLimits.ts', 'shadowCoachRecommendation.ts', 'athleteContactCaps.ts', 'athleteMinorLimits.ts', 'medicalRestrictions.ts'].map((file) => `apps/web/src/server/pilot/${file}`),
     generatedBy: 'apps/web/src/server/pilot/improvementLimitsGolden.test.ts',
-    note: 'Synthetic parity fixtures: made-up limits, levels and answers. Inputs are well formed JSON: every key present. '
+    note: 'Synthetic parity fixtures: made-up limits, levels and answers. Inputs are JSON with every key present, except where a case '
+      + 'says a key is left out (key absent). Undefined values and holes in a list cannot be written in JSON; improvementLimits.test.ts holds them. '
       + 'An athlete with no date of birth reaches this module as athleteIsMinor true. Blank text is JavaScript String.prototype.trim, '
       + 'not Python str.strip (U+FEFF is blank, U+001C is not). true and false are not numbers. '
       + '{"throws": message} is an answer: the call throws an Error with that message. Parity proves equivalence on these inputs, not validity.',

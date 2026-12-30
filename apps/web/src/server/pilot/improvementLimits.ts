@@ -159,22 +159,34 @@ function drillParts(drill: DrillContact): unknown[] {
   const demand = record as Record<string, unknown>;
   const own = (scale: string): unknown => (Object.prototype.hasOwnProperty.call(demand, scale) ? demand[scale] : undefined);
   if (drill.scaleLevel === null) {
-    return [drill.drillLevel, ...SCALE_LEVELS.map(own).filter((level) => level !== undefined)];
+    // Every demand level the record holds, by key: a key whose value cannot be read (undefined too) is kept, never dropped.
+    return [drill.drillLevel, ...SCALE_LEVELS.filter((scale) => Object.prototype.hasOwnProperty.call(demand, scale)).map(own)];
   }
   // A demand level named with no row behind it cannot be read.
   return [drill.drillLevel, (SCALE_LEVELS as readonly string[]).includes(drill.scaleLevel) ? own(drill.scaleLevel) : undefined];
 }
 
 /**
+ * A workout's steps, every place in the list visited. A step that is missing (a hole, or not an object) is null:
+ * it cannot be read. A list that is not a list is one step that cannot be read.
+ */
+function workoutSteps(option: Extract<ImprovementOption, { kind: 'workout' }>): Array<WorkoutItemContact | null> {
+  const items: unknown = option.items;
+  if (!Array.isArray(items)) return [null];
+  return Array.from(items, (item: unknown) => (typeof item === 'object' && item !== null ? (item as WorkoutItemContact) : null));
+}
+
+/**
  * The contact level the limits compare an option at (section 6): a drill at the higher of its own and its
  * demand level's; a workout at the highest across its steps, each the higher of its stored, drill and demand
- * level. A workout with a free-text step, or with no steps, is not known. Null for nutrition.
+ * level. A workout with a free-text step, a step that cannot be read, or no steps, is not known. Null for nutrition.
  */
 export function optionContactLevel(option: ImprovementOption): ContactStage | 'not_known' | null {
   if (option.kind === 'nutrition') return null;
   if (option.kind === 'drill') return highest(drillParts(option));
-  if (option.items.length === 0 || option.items.some((item) => item.freeText !== false)) return 'not_known';
-  return highest(option.items.flatMap((item) => [item.storedLevel, ...drillParts(item)]));
+  const steps = workoutSteps(option);
+  if (steps.length === 0 || steps.some((step) => step === null || step.freeText !== false)) return 'not_known';
+  return highest((steps as WorkoutItemContact[]).flatMap((step) => [step.storedLevel, ...drillParts(step)]));
 }
 
 /**
@@ -186,7 +198,7 @@ function knownFloor(option: ImprovementOption): ContactStage | null {
   if (option.kind === 'nutrition') return null;
   const parts = option.kind === 'drill'
     ? drillParts(option)
-    : option.items.flatMap((item) => [item.storedLevel, ...drillParts(item)]);
+    : workoutSteps(option).flatMap((step) => (step === null ? [] : [step.storedLevel, ...drillParts(step)]));
   const readable = parts.filter(onLadder);
   return readable.length > 0 ? (highest(readable) as ContactStage) : null;
 }
@@ -195,18 +207,26 @@ function isWholeFrom0(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
+function hasRowRecord(minorLimits: Exclude<ShadowAthleteLimits['minorLimits'], 'unavailable'>): boolean {
+  const rows: unknown = minorLimits.limits;
+  return typeof rows === 'object' && rows !== null;
+}
+
 /** The limits this reading holds but cannot be read: a part that failed, or a stored value that is not one. */
 function unreadableLimits(reading: ShadowAthleteLimits): LimitName[] {
   const found: LimitName[] = [];
-  if (reading.minorLimits === 'unavailable' || typeof reading.minorLimits.athleteIsMinor !== 'boolean') {
+  if (reading.minorLimits === 'unavailable' || typeof reading.minorLimits.athleteIsMinor !== 'boolean' || !hasRowRecord(reading.minorLimits)) {
     found.push(...MINOR_LIMIT_TYPES);
   } else {
     for (const type of MINOR_LIMIT_TYPES) {
-      const row = reading.minorLimits.limits[type];
+      const row: unknown = reading.minorLimits.limits[type];
       if (row === null) continue;
-      const readable = type === 'supervision'
-        ? typeof row.value_text === 'string' && row.value_text.trim() !== ''
-        : typeof row.value_number === 'number' && Number.isFinite(row.value_number) && row.value_number >= 0;
+      // An omitted row, or one with no id to match a confirmation to, cannot be read.
+      if (typeof row !== 'object') { found.push(type); continue; }
+      const { limit_id: id, value_text: text, value_number: number } = row as Record<string, unknown>;
+      const readable = typeof id === 'string' && id !== '' && (type === 'supervision'
+        ? typeof text === 'string' && text.trim() !== ''
+        : typeof number === 'number' && Number.isFinite(number) && number >= 0);
       if (!readable) found.push(type);
     }
   }
@@ -259,7 +279,7 @@ function checkOption(
   const contactCap = reading.contactCap;
   const contactLimitApplies = athleteIsMinor || contactCap === 'unavailable'
     || (contactCap !== null && (contactCap.highest_allowed_stage !== null || contactCap.max_hard_open_sessions_per_7_days !== null));
-  if (option.kind === 'workout' && option.items.some((item) => item.freeText !== false)) notOrdered.push({ reason: 'free_text_item' });
+  if (option.kind === 'workout' && workoutSteps(option).some((step) => step !== null && step.freeText !== false)) notOrdered.push({ reason: 'free_text_item' });
   else if (level === 'not_known' && contactLimitApplies) notOrdered.push({ reason: 'contact_level_not_known' });
   for (const limit of unreadable) {
     if (mayTouch(limit, level)) notOrdered.push({ reason: 'limit_not_read', limit });
@@ -310,6 +330,11 @@ function checkOption(
  */
 export function checkImprovementLimits(input: ImprovementLimitsInput): ImprovementLimitsResult {
   const { reading } = input;
+  // Minor limits read with no record of rows are read as minor limits that failed ('unavailable'), which stops the list
+  // for anyone; limitsStopReason indexes the record, so it is not asked.
+  if (reading && reading.minorLimits !== 'unavailable' && !hasRowRecord(reading.minorLimits)) {
+    return { kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: unreadableLimits(reading) };
+  }
   const stop = limitsStopReason(reading);
   if (!reading) return { kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: [] };
   const unreadable = unreadableLimits(reading);

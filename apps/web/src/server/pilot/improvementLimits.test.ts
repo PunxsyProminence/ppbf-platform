@@ -128,6 +128,66 @@ describe('an option past a limit is listed, never dropped', () => {
   });
 });
 
+// Review R3188 (App Overwatch, #3188 comment 8224185253): input JSON cannot carry, so no golden case can hold it.
+describe('what cannot be read stays unread, never "none" and never a throw', () => {
+  const unpicked = (demandLevels: Record<string, unknown>): ImprovementOption =>
+    ({ key: 'd-unpicked', kind: 'drill', drillLevel: 'none', scaleLevel: null, demandLevels } as never);
+  const STEP = { storedLevel: 'none', freeText: false, drillLevel: 'none', scaleLevel: 'A', demandLevels: { A: 'none' } };
+  const workout = (items: unknown, key = 'w'): ImprovementOption => ({ key, kind: 'workout', items } as never);
+  const fitsFor = (key: string) => [
+    { optionKey: key, limitType: 'heat_exposure_minutes_per_session' as const, limitId: HEAT.limit_id, answer: 'fits' as const },
+    { optionKey: key, limitType: 'supervision' as const, limitId: SUPERVISION.limit_id, answer: 'fits' as const }];
+  const only = (reading: ShadowAthleteLimits | null, option: ImprovementOption) =>
+    listed(checkImprovementLimits({ reading, hardOpenDaysIn7: 0, options: [option], confirmations: fitsFor(option.key) })).options[0];
+
+  it('R3188-01: with no demand level chosen, a demand level held as undefined is not known, as null is', () => {
+    expect(optionContactLevel(unpicked({ A: 'none' }))).toBe('none');
+    expect(optionContactLevel(unpicked({ A: 'none', B: null }))).toBe('not_known');
+    expect(optionContactLevel(unpicked({ A: 'none', B: undefined }))).toBe('not_known');
+    expect(only(minor, unpicked({ A: 'none' })).status).toBe('clear');
+    expect(only(minor, unpicked({ A: 'none', B: undefined }))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
+  });
+
+  it('R3188-02: a hole in a workout\'s steps, or a step that is not one, is a step that cannot be read', () => {
+    const holed = [STEP, , ];
+    expect(optionContactLevel(workout([STEP]))).toBe('none');
+    for (const items of [holed, [STEP, undefined], [STEP, null], [STEP, 'step'], null, undefined]) {
+      expect([items, optionContactLevel(workout(items))]).toEqual([items, 'not_known']);
+    }
+    expect(only(minor, workout([STEP])).status).toBe('clear');
+    expect(only(minor, workout(holed))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
+    expect(only(minor, workout([STEP, undefined]))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
+    // The steps that can be read still count: an open-sparring step beside a hole passes a conditioned stage.
+    expect(only(minor, workout([{ ...STEP, storedLevel: 'open_sparring' }, , ]))).toMatchObject({
+      status: 'past_limit', pastLimits: [{ limit: 'highest_allowed_stage', optionLevel: 'open_sparring' }] });
+  });
+
+  it('a limit row left out of the reading cannot be read: a minor\'s list stops naming it, and an adult\'s holds back what it may touch', () => {
+    const noSupervision = { heat_exposure_minutes_per_session: HEAT, weight_cut_max_percent_body_weight: CUT };
+    const leftOut = { ...minor, minorLimits: { athleteIsMinor: true, limits: noSupervision } } as never as ShadowAthleteLimits;
+    expect(check(leftOut)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['supervision'] });
+    const adultLeftOut = { ...adult, minorLimits: { athleteIsMinor: false, limits: { weight_cut_max_percent_body_weight: null, supervision: null } } } as never as ShadowAthleteLimits;
+    expect(only(adultLeftOut, OPTIONS[0])).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'limit_not_read', limit: 'heat_exposure_minutes_per_session' }] });
+  });
+
+  it('a row with no id cannot be read, so a confirmation with no id never matches it', () => {
+    const noId = { ...HEAT, limit_id: undefined } as never;
+    const reading = { ...adult, minorLimits: { athleteIsMinor: false, limits: { ...NONE, heat_exposure_minutes_per_session: noId } } } as ShadowAthleteLimits;
+    const confirmed = [{ optionKey: 'd-none', limitType: 'heat_exposure_minutes_per_session' as const, limitId: undefined as never, answer: 'fits' as const }];
+    expect(listed(checkImprovementLimits({ reading, hardOpenDaysIn7: 0, options: [OPTIONS[0]], confirmations: confirmed })).options[0])
+      .toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'limit_not_read', limit: 'heat_exposure_minutes_per_session' }] });
+    expect(check({ ...minor, minorLimits: { athleteIsMinor: true, limits: { heat_exposure_minutes_per_session: noId, weight_cut_max_percent_body_weight: CUT, supervision: SUPERVISION } } }))
+      .toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['heat_exposure_minutes_per_session'] });
+  });
+
+  it.each([true, false])('minor limits with no record of rows (minor: %s) stop the list as unreadable, before limitsStopReason could throw on them', (isMinor) => {
+    const reading = { ...minor, minorLimits: { athleteIsMinor: isMinor, limits: undefined } } as never as ShadowAthleteLimits;
+    expect(check(reading)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [],
+      unreadable: ['heat_exposure_minutes_per_session', 'weight_cut_max_percent_body_weight', 'supervision'] });
+    expect(mockStop).not.toHaveBeenCalled();
+  });
+});
+
 describe('where each limit is set', () => {
   it('heat, weight cut and supervision on the athlete limits page; stage and the 7-day number on the sparring caps page', () => {
     expect(WHERE_LIMIT_IS_SET).toEqual({
