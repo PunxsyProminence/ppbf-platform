@@ -424,8 +424,12 @@ function AdjudicationDesk() {
         setFields([]);
         setNotes('');
         // Re-read, so the settled list below shows the decision that was just
-        // made rather than the page's own optimistic idea of it.
-        await load();
+        // made rather than the page's own optimistic idea of it. The decision
+        // is on the record whatever comes of that: a read that fails now is
+        // said where reads are, never as "Not recorded" under this one.
+        await load().catch((error: unknown) => {
+          setErrorMessage(error instanceof Error ? error.message : 'This clip could not be loaded.');
+        });
       }
     } catch (error) {
       setSubmitError(
@@ -851,6 +855,15 @@ function AdjudicationDesk() {
   );
 }
 
+/**
+ * One clip, and one pair of readings, at a time: another address starts the page over. Nothing of the clip before stays
+ * on it while the next is read, nor a decision begun on it.
+ */
+function DeskAtThisAddress() {
+  const at = useSearchParams();
+  return <AdjudicationDesk key={['calibration_clip_id', 'set_a', 'set_b'].map((one) => at.get(one) ?? '').join(' ')} />;
+}
+
 export default function CalibrationAdjudicationPage() {
   return (
     // useSearchParams needs a Suspense boundary to prerender -- the same
@@ -868,7 +881,7 @@ export default function CalibrationAdjudicationPage() {
           </main>
         )}
       >
-        <AdjudicationDesk />
+        <DeskAtThisAddress />
       </Suspense>
     </RoleSessionGate>
   );

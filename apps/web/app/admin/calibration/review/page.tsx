@@ -413,6 +413,15 @@ function CalibrationReviewTable() {
   );
 }
 
+/**
+ * One clip, and one pair of readings, at a time: another address starts the page over. Nothing of the clip before stays
+ * on it while the next is read.
+ */
+function ReviewAtThisAddress() {
+  const at = useSearchParams();
+  return <CalibrationReviewTable key={['calibration_clip_id', 'set_a', 'set_b'].map((one) => at.get(one) ?? '').join(' ')} />;
+}
+
 export default function CalibrationReviewPage() {
   return (
     // useSearchParams needs a Suspense boundary to prerender -- the same
@@ -425,7 +434,7 @@ export default function CalibrationReviewPage() {
           </main>
         )}
       >
-        <CalibrationReviewTable />
+        <ReviewAtThisAddress />
       </Suspense>
     </RoleSessionGate>
   );
