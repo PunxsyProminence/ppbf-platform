@@ -104,12 +104,14 @@ export default function EvidenceReviewPage() {
   const queue: ReviewQueue = !loading && 'queue' in result ? result.queue : EMPTY_QUEUE;
   const loadError = !loading && 'error' in result ? result.error : '';
   const [actionError, setActionError] = useState('');
-  // What the button that failed was on: in the new look the page goes up to the message, away from that button.
+  // The record a decision was refused on: in the new look the page goes up to the message, away from its buttons. Set
+  // with the refusal and not with the press, since another record can be pressed before the answer comes. Empty when the
+  // decision was saved and only the list could not be read again: a name there would say that the decision failed.
   const [actionAbout, setActionAbout] = useState('');
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (newLook && actionError) errorRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [newLook, actionError]);
+  }, [newLook, actionError, actionAbout]);
   // A failed first read and a failed review action are different facts. When
   // the read failed the page does not know what the library holds, so the
   // empty sentences below must not speak; a failed action says nothing about
@@ -161,7 +163,7 @@ export default function EvidenceReviewPage() {
     const actingShelf = shelf;
     setBusyKey(key);
     setActionError('');
-    setActionAbout(name);
+    let saved = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/evidence/review`, {
         method: 'PATCH',
@@ -173,10 +175,12 @@ export default function EvidenceReviewPage() {
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error ?? 'Evidence review failed.');
       }
+      saved = true;
       const refreshed = await fetchQueue();
       if (seq === readSeq.current) setResult({ shelf: actingShelf, queue: refreshed });
     } catch (updateError) {
       setActionError(updateError instanceof Error ? updateError.message : 'Evidence review failed.');
+      setActionAbout(saved ? '' : name);
     } finally {
       setBusyKey('');
     }

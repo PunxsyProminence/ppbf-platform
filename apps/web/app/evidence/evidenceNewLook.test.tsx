@@ -37,12 +37,15 @@ const QUEUE = {
 };
 interface Server { role?: string; list?: object | 'fails' | 'lost' | 'waiting'; write?: 'saved' | 'refused' | 'no reason' | 'lost' | 'waiting'; then?: 'fails' }
 let asked: string[] = [];
+/** The decisions still out (a server that is 'waiting'), oldest first: each is answered when the test says so. */
+let out: ((how: 'saved' | 'refused') => void)[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', server: Server) {
   cleanup();
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
   asked = [];
+  out = [];
   mockGates.length = 0;
   let reads = 0;
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
@@ -54,7 +57,7 @@ async function open(look: 'old' | 'new', server: Server) {
     const write = init?.method === 'PATCH';
     if (!write) reads += 1;
     const how = write ? server.write ?? 'saved' : (reads > 1 && server.then) || (server.list ?? QUEUE);
-    if (how === 'waiting') return new Promise(() => {});
+    if (how === 'waiting') return new Promise((resolve) => { if (write) out.push((as) => resolve(as === 'saved' ? answer({ ok: true }) : answer({ error: `${JSON.parse(String(init?.body)).entityId} cannot be done.` }, 409))); });
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     if (how === 'fails' || how === 'no reason') return answer({}, 500);
     if (how === 'refused') return answer({ error: 'That cannot be done.' }, 409);
@@ -65,8 +68,10 @@ async function open(look: 'old' | 'new', server: Server) {
   return container;
 }
 const press = async (name: string, nth = 0) => { fireEvent.click(screen.getAllByRole('button', { name })[nth]); await settle(); };
+const answer = async (how: 'saved' | 'refused') => { await act(async () => { out.shift()?.(how); }); await settle(); };
 
-/** Every word with the kind of part it stands in, every control and every notice. What only the new look adds is left out by its name. */
+/** Every word with the kind of part it stands in, every control and every notice. The one thing only the new look says, the
+ *  name of what a decision failed on, stands apart under `about`: null when the page says none. */
 function told(box: HTMLElement) {
   const words: string[] = [];
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
@@ -75,8 +80,8 @@ function told(box: HTMLElement) {
     if (walker.currentNode.textContent?.trim() && !on?.classList.contains('about')) words.push(`${on?.tagName} ${walker.currentNode.textContent}`);
   }
   const offers = [...box.querySelectorAll('a, button, input, select, textarea')].map((one) => [one.tagName, one.textContent, one.getAttribute('href'), one.getAttribute('aria-pressed'), (one as HTMLButtonElement).disabled].join('|'));
-  const notices = [...box.querySelectorAll('.badge, .stamp, .working, [role="alert"], [aria-busy]')].map((one) => `${one.tagName} ${one.className.includes('badge') ? one.className : ''} ${one.querySelector('.about') ? 'alert' : one.textContent}`);
-  return { words, offers, notices, asked: [...asked], gates: [...mockGates] };
+  const notices = [...box.querySelectorAll('.badge, .stamp, .working, [role="alert"], [aria-busy]')].map((one) => `${one.tagName} ${one.className.includes('badge') ? one.className : ''} ${[...one.childNodes].filter((part) => !(part as HTMLElement).classList?.contains('about')).map((part) => part.textContent).join('')}`);
+  return { words, offers, notices, about: box.querySelector('.about')?.textContent ?? null, asked: [...asked], gates: [...mockGates] };
 }
 async function bothWays(server: Server, then: () => Promise<void> | void = () => {}) {
   const seen = [];
@@ -86,9 +91,8 @@ async function bothWays(server: Server, then: () => Promise<void> | void = () =>
     await then();
     seen.push(told(box));
   }
-  // The name of what an action failed on is the one thing the new page adds, so that notice is compared by its words above.
-  const notices = (list: string[]) => list.filter((one) => !/^DIV /.test(one));
-  expect({ ...seen[1], notices: notices(seen[1].notices) }).toEqual({ ...seen[0], notices: notices(seen[0].notices) });
+  expect(seen[0].about).toBeNull();
+  expect({ ...seen[1], about: null }).toEqual(seen[0]);
   expect(seen[1].gates.length).toBeGreaterThan(0);
   for (const gate of seen[1].gates) expect(gate).toEqual(['admin', 'platform_owner']);
   return seen[1];
@@ -134,13 +138,15 @@ describe('says, offers and asks for what the old look does', () => {
   });
 
   it.each([
-    ['refused', {}, 'P That cannot be done.'],
-    ['no reason', {}, 'P Evidence review failed.'],
-    ['lost', {}, 'P Failed to fetch'],
-    ['saved', { then: 'fails' }, 'P Unable to load the evidence review queue.'],
-  ] as const)('with a decision that is %s', async (write, more, says) => {
+    ['refused', {}, 'P That cannot be done.', 'Document good'],
+    ['no reason', {}, 'P Evidence review failed.', 'Document good'],
+    ['lost', {}, 'P Failed to fetch', 'Document good'],
+    // The decision itself went through, so nothing is named: a name there reads as if that record had failed.
+    ['saved', { then: 'fails' }, 'P Unable to load the evidence review queue.', null],
+  ] as const)('with a decision that is %s', async (write, more, says, about) => {
     const seen = await bothWays({ write, ...more }, () => press('Approve + verify', 4));
     expect(seen.words).toContain(says);
+    expect(seen.about).toBe(about);
     // The list that was read stays.
     expect(seen.words).toContain('H3 Document good');
   });
@@ -168,5 +174,17 @@ describe('the cage', () => {
     expect(looked).toHaveBeenCalledTimes(1);
     expect(looked.mock.instances[0]).toBe(screen.getByRole('alert'));
     expect(box.querySelector('.about')?.textContent).toBe('Document broken');
+  });
+
+  it.each([['first', 'Source waits', 'waits cannot be done.'], ['second', 'Source good', 'good cannot be done.']] as const)('names the record that was refused, not the one pressed last, when two decisions are out and the %s is refused', async (which, name, says) => {
+    const box = await open('new', { write: 'waiting' });
+    await press('Approve + verify', 0);
+    await press('Reject', 1);
+    expect(asked.filter((one) => one.startsWith('PATCH'))).toHaveLength(2);
+    if (which === 'second') await answer('saved');
+    await answer('refused');
+    expect(box.querySelector('.about')?.textContent).toBe(name);
+    expect(screen.getByRole('alert').textContent).toContain(says);
+    if (which === 'first') { await answer('saved'); expect(box.querySelector('.about')?.textContent).toBe(name); }
   });
 });
