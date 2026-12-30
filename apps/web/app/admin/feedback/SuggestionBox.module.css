@@ -1,5 +1,5 @@
-/* FEEDBACK TRIAGE: the old tin suggestion box on the wall. The gym's words are on its front. It stays locked until the
-   list has been read, so one that could not be read never looks like an empty one; then the lid is up and every slip out
+/* FEEDBACK TRIAGE: the old tin suggestion box on the wall. The gym's words are on its front. It stays shut until the
+   list has been read, and locked when it could not be, so that never looks like an empty one; then the lid is up and every slip out
    of it lies unfolded under it, whole and in the order it came, with the office's work ticket stapled to its side. A slip
    that needs a person has a heavy frame and stands before all the others. What is done with is on the spike.
    The box is kept low, so what needs a person stands no further down the screen than it did. A DESK ROOM: an
@@ -32,7 +32,7 @@
       linear-gradient(#dfe1da, #7d8482 6px, transparent 7px),
       linear-gradient(#3b5872, #2b4560 60%, #16273a);
     clip-path: polygon(3% 0, 97% 0, 99% calc(100% - 22px), 100% calc(100% - 20px), 100% 100%, 0 100%, 0 calc(100% - 20px), 1% calc(100% - 22px)); }
-  .box[data-lid='shut']::before {
+  .box:is([data-lid='shut'], [data-lid='waiting'])::before {
     background:
       linear-gradient(#0b1118 0 0) 0 100% / 100% 4px no-repeat,
       radial-gradient(ellipse 50% 50%, #000 0 88%, #b98a3c 90% 97%, transparent) 50% calc(100% - 16px) / min(300px, 56%) 20px no-repeat,
@@ -41,6 +41,7 @@
   /* The hasp and the padlock: through it while the box is shut, hanging open from the staple when it is not. */
   .box::after { content: ''; position: absolute; top: -11px; right: 14px; width: 76px; height: 97px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-14 0 92 118'%3E%3Cpath d='M18 12h36v30H18z' fill='%230b1118'/%3E%3Cpath d='M21 15h30v24H21z' fill='%239aa09d'/%3E%3Cpath d='M21 15h30v4H21z' fill='%23e2e4dd'/%3E%3Ccircle cx='26' cy='24' r='2.6' fill='%232b3944'/%3E%3Ccircle cx='46' cy='24' r='2.6' fill='%232b3944'/%3E%3Cpath d='M29 27h14v10H29z' fill='%230b1118'/%3E%3Cg transform='rotate(14 36 34)'%3E%3Cpath d='M22 74V48a14 14 0 0 1 28 0v8' fill='none' stroke='%230b1118' stroke-width='11'/%3E%3Cpath d='M22 74V48a14 14 0 0 1 28 0v8' fill='none' stroke='%23c9cdc8' stroke-width='6'/%3E%3Cpath d='M12 68h48v38H12z' fill='%230b1118'/%3E%3Cpath d='M15 71h42v32H15z' fill='%23a87a2e'/%3E%3Cpath d='M15 71h42v7H15z' fill='%23e3bd6a'/%3E%3Cpath d='M15 96h42v7H15z' fill='%236f4c17'/%3E%3Ccircle cx='36' cy='84' r='4.4' fill='%230b1118'/%3E%3Cpath d='M34 85h4v11h-4z' fill='%230b1118'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(4px 7px 4px rgb(0 0 0 / .55)); }
   .box[data-lid='shut']::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-14 0 92 118'%3E%3Cpath d='M20 0h32v46H20z' fill='%230b1118'/%3E%3Cpath d='M23 2h26v41H23z' fill='%239aa09d'/%3E%3Cpath d='M23 2h4v41h-4z' fill='%23e2e4dd'/%3E%3Cpath d='M29 25h14v12H29z' fill='%230b1118'/%3E%3Cpath d='M22 70V44a14 14 0 0 1 28 0v26' fill='none' stroke='%230b1118' stroke-width='11'/%3E%3Cpath d='M22 70V44a14 14 0 0 1 28 0v26' fill='none' stroke='%23c9cdc8' stroke-width='6'/%3E%3Cpath d='M12 62h48v42H12z' fill='%230b1118'/%3E%3Cpath d='M15 65h42v36H15z' fill='%23a87a2e'/%3E%3Cpath d='M15 65h42v7H15z' fill='%23e3bd6a'/%3E%3Cpath d='M15 94h42v7H15z' fill='%236f4c17'/%3E%3Ccircle cx='36' cy='80' r='4.4' fill='%230b1118'/%3E%3Cpath d='M34 81h4v11h-4z' fill='%230b1118'/%3E%3C/svg%3E"); }
+  .box[data-lid='waiting']::after { content: none; }
   .box.box > p:first-child { margin: 0; color: #ffd98c; letter-spacing: .02em; text-transform: none; font: 800 19px/1.2 var(--font-body); text-shadow: 0 2px 2px #0b1118; }
   /* The name, on an enamel plate screwed to the front. */
   .nameplate { max-width: calc(100% - 84px); margin: 5px; padding: 8px 38px 7px; border: 4px solid #17100b; background: radial-gradient(circle at 17px 50%, #d9d6cc 0 3px, #0c0704 4px 6px, transparent 7px), radial-gradient(circle at calc(100% - 17px) 50%, #d9d6cc 0 3px, #0c0704 4px 6px, transparent 7px), linear-gradient(rgb(255 255 255 / .3), transparent 45%), #efe5cc; box-shadow: 0 0 0 3px #efe5cc, 0 0 0 5px #17100b, 0 9px 10px rgb(0 0 0 / .5); color: #17120e; font: 400 clamp(30px, 4vw, 46px)/1.05 var(--head); letter-spacing: .01em; text-transform: uppercase; }
@@ -118,19 +119,29 @@
     .plain.worked { grid-template-rows: auto auto 1fr; }
   }
   @media (max-width: 620px) {
-    .room { gap: 13px; padding-top: 4px; }
-    .box { --up: 28px; padding: 6px 12px 9px; gap: 0; }
+    /* What a child wrote starts no further down a phone than it ever did: the room's word is on the lid, the card is as
+       wide as the box, and the slip's own tags are set close. */
+    .room { gap: 8px; padding: 0 8px 60px; }
+    .box { --up: 28px; padding: 3px 5px 5px; gap: 0; }
+    .box.box > p:first-child { position: absolute; bottom: calc(100% + 4px); left: 20px; font-size: 18px; }
     .box::before { background-size: 100% 4px, 100% 12px, 100% 3px, 74% 0, auto, auto; background-position: 0 100%, 0 100%, 0 calc(100% - 12px), 0 0, 0 0, 0 0; clip-path: polygon(3% 0, 97% 0, 99% calc(100% - 14px), 100% calc(100% - 12px), 100% 100%, 0 100%, 0 calc(100% - 12px), 1% calc(100% - 14px)); }
-    .box[data-lid='shut']::before { background-size: 100% 4px, min(180px, 56%) 14px, auto; background-position: 0 100%, 50% calc(100% - 10px), 0 0; clip-path: polygon(3% 0, 97% 0, 100% 100%, 0 100%); }
+    .box:is([data-lid='shut'], [data-lid='waiting'])::before { background-size: 100% 4px, min(180px, 56%) 14px, auto; background-position: 0 100%, 50% calc(100% - 10px), 0 0; clip-path: polygon(3% 0, 97% 0, 100% 100%, 0 100%); }
     .box::after { right: -4px; width: 62px; height: 79px; }
-    .nameplate { max-width: calc(100% - 60px); margin: 5px; padding: 4px 25px 3px; background-position: -8px 0, 8px 0, 0 0, 0 0; font-size: 28px; }
-    .card { padding: 6px 10px 5px; font: 500 17.5px/1.32 var(--font-body); }
-    .today { padding: 6px 13px 8px; border-width: 6px; border-left-width: 14px; }
-    .today > p { font-size: 17.5px; line-height: 1.35; }
+    .nameplate { max-width: calc(100% - 64px); margin: 5px 5px 6px 9px; padding: 4px 25px 3px; background-position: -8px 0, 8px 0, 0 0, 0 0; font-size: 28px; }
+    .card { justify-self: stretch; margin: 2px -5px 0; padding: 4px 7px; font: 500 17px/1.26 var(--font-body); }
+    .today { padding: 4px 8px 6px; border-width: 5px; border-left-width: 13px; }
+    .today.today > h2 { font-size: 25px; line-height: 1.1; }
+    .today > p { font-size: 17px; line-height: 1.29; }
     .slips { gap: 30px; }
-    .slip { padding: 30px 15px 20px; }
+    .slip { row-gap: 10px; padding: 30px 15px 20px; }
+    .slip > .ticket { margin-top: 6px; }
     .person { padding: 0 15px 20px; border-width: 6px; border-left-width: 14px; }
-    .flag { margin-inline: -15px; padding: 11px 12px; }
+    .flag { margin: 0 -15px; padding: 5px 8px; }
+    .flag > span { font-size: 19px; }
+    .facts { gap: 7px 8px; }
+    .fact { padding-block: 1px; }
+    .facts, .facts .when { font-size: 18px; }
+    .facts > :last-child { padding-block: 2px; font-size: 18px; }
     .ticket { margin-inline: -5px; padding-inline: 14px; }
     .words { padding-left: 12px; font-size: 21.5px; }
     .spiked { padding-top: 62px; }

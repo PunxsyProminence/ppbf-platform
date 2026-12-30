@@ -70,6 +70,14 @@ export default function QuotesPage() {
   // moment, so a quote stored with several is only rewritten when they change it.
   const [shownChanged, setShownChanged] = useState(false);
   const inFlight = useRef(false);
+  // What a press could not do is said above the form, and the press can be far down the list: in the new look the notice
+  // is brought into sight. Counted, and done in an effect, so it is on the page before it is looked for, each time it is said.
+  const notice = useRef<HTMLDivElement>(null);
+  const [failuresSaid, setFailuresSaid] = useState(0);
+  const sayFailure = (words: string) => { setErrorMessage(words); setFailuresSaid((said) => said + 1); };
+  useEffect(() => {
+    if (newLook && failuresSaid > 0) notice.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, failuresSaid]);
   // A coach adds quotes; only the gym admin edits or switches one off (the route
   // refuses a coach's PATCH). Hide the two controls rather than offer a dead button.
   const isCoach = useSyncExternalStore(
@@ -119,7 +127,7 @@ export default function QuotesPage() {
         throw new Error(err.error || `${failure} (${response.status})`);
       }
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : failure);
+      sayFailure(error instanceof Error ? error.message : failure);
       inFlight.current = false;
       setBusy(false);
       return false;
@@ -129,7 +137,7 @@ export default function QuotesPage() {
       await reload();
       setErrorMessage(null);
     } catch {
-      setErrorMessage('Saved, but the list could not be refreshed. Reload the page.');
+      sayFailure('Saved, but the list could not be refreshed. Reload the page.');
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -139,7 +147,7 @@ export default function QuotesPage() {
 
   const handleSave = async () => {
     if (!form.quote_text.trim()) {
-      setErrorMessage('A quote needs its words.');
+      sayFailure('A quote needs its words.');
       return;
     }
     const fields = {
@@ -193,7 +201,7 @@ export default function QuotesPage() {
           </header>
 
           {errorMessage && (
-            <div className={newLook ? `alert alert--warning ${s.failed}` : 'alert alert--warning'} role="alert">
+            <div ref={notice} className={newLook ? `alert alert--warning ${s.failed}` : 'alert alert--warning'} role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">Failed</p>

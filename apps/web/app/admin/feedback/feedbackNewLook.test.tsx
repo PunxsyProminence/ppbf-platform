@@ -107,7 +107,6 @@ describe('says, offers and asks for what the old look does', () => {
     ['none that needs a person', { reads: [queue(OPEN.slice(2), [])] }, 'H2 Bugs, frustrations and ideas'],
     ['only closed ones', { reads: [queue([])] }, 'P No open reports.'],
     ['nothing sent yet', { reads: [queue([], [])] }, 'P Nobody has sent anything yet.'],
-    ['the list on its way', { reads: ['waiting'] }, 'H1 Feedback Triage'],
     ['a list that failed', { reads: ['fails'] }, 'P Unable to load submissions.'],
     ['a list that was refused', { reads: ['refused'] }, 'P That cannot be done.'],
     ['a list that never came', { reads: ['lost'] }, 'P Unable to load submissions.'],
@@ -120,6 +119,19 @@ describe('says, offers and asks for what the old look does', () => {
     // The same people, and nobody else, whatever it is drawn on.
     expect(seen.letsIn).toEqual({ allowedRoles: ['admin', 'platform_owner'] });
     if (server.reads?.some((one) => typeof one === 'string')) expect(seen.words.join()).not.toMatch(/Nobody has sent|No open reports/);
+  });
+
+  // The one place the new look says more than the old, which says nothing at all here: a shut box says something by itself.
+  it('with the list on its way: the same, and that it is loading', async () => {
+    const [old, tin] = [told(await open('old', { reads: ['waiting'] })), told(await open('new', { reads: ['waiting'] }))];
+    expect(old.words).toContain('H1 Feedback Triage');
+    expect(tin.words.filter((one) => one !== 'P Loading…')).toEqual(old.words);
+    expect(tin.words).toHaveLength(old.words.length + 1);
+    expect(tin.marks).toEqual([...old.marks, ' status Loading…']);
+    expect({ ...tin, words: [], marks: [] }).toEqual({ ...old, words: [], marks: [] });
+    expect(tin.asked).toEqual(['POST /api/pilot/feedback/list include {"queue":true,"limit":100}']);
+    expect(tin.letsIn).toEqual({ allowedRoles: ['admin', 'platform_owner'] });
+    expect(tin.words.join()).not.toMatch(/Nobody has sent|No open reports/);
   });
 
   it('with "Show closed" pressed, and more of them than it shows', async () => {
@@ -174,9 +186,18 @@ describe('the box and its slips', () => {
   const lid = (box: HTMLElement) => box.querySelector('header')?.getAttribute('data-lid');
   const first = (box: HTMLElement) => [...box.querySelectorAll('article')].map((one) => one.className.split(' ').slice(1).join(' '));
 
-  it('is locked until a list has come out of it, and stays locked when none could be read', async () => {
-    expect(lid(await open('new', { reads: ['waiting'] }))).toBe('shut');
-    for (const how of ['fails', 'lost', 'refused'] as const) expect(lid(await open('new', { reads: [how] }))).toBe('shut');
+  const css = readFileSync(path.join(__dirname, 'SuggestionBox.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\("[^"]*"\)/g, '');
+
+  it('is shut until a list has come out of it, and locked only when none could be read', async () => {
+    expect(lid(await open('new', { reads: ['waiting'] }))).toBe('waiting');
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    // No lock while there is no answer: a lock is how a refusal looks.
+    expect(css).toMatch(/\.box\[data-lid='waiting'\]::after \{ content: none; \}/);
+    expect(css).toMatch(/\.box:is\(\[data-lid='shut'\], \[data-lid='waiting'\]\)::before \{\s*background:/);
+    for (const how of ['fails', 'lost', 'refused'] as const) {
+      expect(lid(await open('new', { reads: [how] }))).toBe('shut');
+      expect(screen.queryByText('Loading…')).toBeNull();
+    }
     expect(lid(await open('new', {}))).toBe('up');
     expect(lid(await open('new', { reads: [queue([], [])] }))).toBe('up');
   });
@@ -202,7 +223,21 @@ describe('the box and its slips', () => {
   });
 
   it('hides nothing by its stylesheet: no slip is shut away, cut off or laid over another', () => {
-    const css = readFileSync(path.join(__dirname, 'SuggestionBox.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\("[^"]*"\)/g, '');
     expect(css).not.toMatch(/display:\s*none|visibility:|opacity:|overflow:|max-height:|line-clamp|text-overflow|position:\s*(?:fixed|sticky)|(?<![-\w])margin[\w-]*:[^;]*-\d{3}/);
+  });
+
+  it('spends little on a phone before what a child wrote, so the words start no lower than they did in the old look', () => {
+    const phone = css.slice(css.indexOf('@media (max-width: 620px)'));
+    /** The top and the bottom of a padding, or one length, in pixels. */
+    const px = (rule: string, what: string, sides = 1) => {
+      const [top, side = top, bottom = top] = phone.match(new RegExp(`\\n {4}${rule} \\{[^}]*?(?<![-\\w])${what}: ([^;]+);`))![1].split(' ').map(parseFloat);
+      return sides === 2 ? top + bottom : sides === 0 ? side : top;
+    };
+    const air = px('\\.room', 'padding') + px('\\.box', '--up') + px('\\.box', 'padding', 2) + 2 * px('\\.room', 'gap')
+      + px('\\.today', 'padding', 2) + px('\\.flag', 'padding', 2) + 2 * px('\\.slip', 'row-gap');
+    // Measured at 320 to 620 wide: with 92 the words start at or above where the old look has them; with 144 they were 111 below.
+    expect(air).toBeLessThanOrEqual(92);
+    // The room's word stands on the lid, not on a line of its own.
+    expect(phone).toMatch(/\.box\.box > p:first-child \{ position: absolute;/);
   });
 });

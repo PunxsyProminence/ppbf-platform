@@ -6,6 +6,8 @@
 // marks, notices and requests, in the same order, for the same people. page.test.tsx holds what the page promises and
 // runs on the new look. In the new one a line that is on is a poster and one that is off is the type in its tray.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -163,5 +165,30 @@ describe('the shop', () => {
     await open('new', {});
     await press(/^Edit:/);
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a change that is refused', { write: 'refused' }, /^Switch off:/, '▲FailedThat cannot be done.'],
+    ['a change that is saved, with a list that is not read again', { reads: [{ quotes: QUOTES }, 'fails'] }, /^Switch off:/, '▲FailedSaved, but the list could not be refreshed. Reload the page.'],
+    ['a quote with no words', {}, 'Add quote', '▲FailedA quote needs its words.'],
+  ] as [string, Server, string | RegExp, string][])('brings what went wrong into sight, each time it is said: %s', async (_what, server, button, says) => {
+    // At once, and never on a later frame: a frame can come before the notice is on the page, and then nothing moved.
+    const seen: string[] = [];
+    Element.prototype.scrollIntoView = function look(this: Element) { seen.push(`${this.getAttribute('role')} ${this.textContent}`); };
+    await open('new', server);
+    expect(seen).toEqual([]);
+    await press(button);
+    await press(button);
+    expect(seen).toEqual([`alert ${says}`, `alert ${says}`]);
+    await open('old', server);
+    await press(button);
+    expect(screen.getByRole('alert').textContent).toBe(says);
+    expect(seen).toHaveLength(2);
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it('keeps that notice clear of the bars', () => {
+    const css = readFileSync(path.join(__dirname, 'PrintShop.module.css'), 'utf8');
+    expect(css).toMatch(/\.room :is\([^)]*\.failed\) \{ scroll-margin-block: min\(280px, 60vh\)/);
   });
 });

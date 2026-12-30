@@ -422,9 +422,10 @@ export default function FeedbackTriagePage() {
     [notes, allRows],
   );
 
-  // The box on the wall stays locked until a list has come out of it, so one that could not be read is never taken for
-  // an empty one. Slips from the last list that could be read keep it open, with the failure said on its front.
-  const lidUp = isLoaded && (!errorMessage || allRows.length > 0);
+  // The box on the wall stays shut until a list has come out of it, and is locked when one could not be read, so that is
+  // never taken for an empty one. Until there is an answer it has no lock on it: nothing has been refused yet. Slips from
+  // the last list that could be read keep it open, with the failure said on its front.
+  const lid = !isLoaded ? 'waiting' : !errorMessage || allRows.length > 0 ? 'up' : 'shut';
 
   const statusNow = (submissionId: string): TriageStatus | null =>
     [...itemsRef.current, ...closedRef.current].find((item) => item.submission_id === submissionId)?.triage_status ?? null;
@@ -549,7 +550,7 @@ export default function FeedbackTriagePage() {
           {newLook ? null : <i aria-hidden="true" className="lamp lamp--green right-[max(8%,73px)]" />}
           <header
             {...draw('mat-wood space-y-[var(--s3)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.box)}
-            {...(newLook ? { 'data-own': true, 'data-lid': lidUp ? 'up' : 'shut' } : {})}
+            {...(newLook ? { 'data-own': true, 'data-lid': lid } : {})}
           >
             <p className="t-eyebrow text-[color:var(--brass-200)]">Safety</p>
             <h1 {...draw('t-gothic text-[color:var(--bone-100)]', s.nameplate)} style={newLook ? undefined : { fontSize: 'var(--t-2xl)' }}>Feedback Triage</h1>
@@ -574,6 +575,9 @@ export default function FeedbackTriagePage() {
               </div>
             ) : null}
           </header>
+
+          {/* The old look says nothing while the list is on its way; here a shut box would say it for us, wrongly. */}
+          {newLook && !isLoaded ? <p role="status" className={s.slate} data-paper>Loading…</p> : null}
 
           {notesNotSent.map(([id, text]) => (
             <div key={id} role="status" className={newLook ? 'alert alert--warning' : 'alert alert--warning mt-[var(--s5)]'}>
