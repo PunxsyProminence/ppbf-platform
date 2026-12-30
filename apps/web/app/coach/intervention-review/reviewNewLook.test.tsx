@@ -128,6 +128,15 @@ describe('says, offers and asks for what the old look does', () => {
   });
 });
 
+it.each([['Linking…', linking], ['Recording…', reviewing], ['Removing…', removing]] as const)('says %s of the button that was pressed, and of no other, in both looks', async (says, go) => {
+  const seen = await bothWays({ write: 'waiting' }, async () => {
+    // Another form stands open beside it.
+    await press(go === removing ? 'Review outcome' : 'Remove link');
+    await go();
+  });
+  expect(seen.words.filter((one) => one.endsWith('ing…'))).toEqual([`BUTTON ${says}`]);
+});
+
 describe('the laced cuff', () => {
   const alert = () => screen.getByRole('alert');
   const lacing = (box: HTMLElement) => [...box.querySelectorAll('.cuff')].map((one) => [...one.querySelectorAll('.chain > div')].map((row) => ['laced', 'bare', 'tied', 'loose'].filter((how) => row.classList.contains(how)).join()));
@@ -139,6 +148,13 @@ describe('the laced cuff', () => {
       ['bare', 'bare', 'bare', 'bare', 'loose', 'bare'],
       ['bare', 'laced', 'laced', 'bare', 'tied'],
     ]);
+  });
+
+  it('leaves the eyelets empty for a record that is not there any more, whatever the server thinks of it', async () => {
+    const gone = link(5, { source_admissible: true, source_record: null });
+    const box = await open('new', { chain: [{ execution: work(1), decision_text: null, evidence: [gone], review: null }, { execution: work(2), decision_text: null, evidence: [gone, link(6)], review: null }] });
+    expect(screen.getAllByText(/the record is not available/)).toHaveLength(2);
+    expect(lacing(box).map((rows) => rows[3])).toEqual(['bare', 'laced']);
   });
 
   it('never ties a different knot for a good verdict, a bad one or one that could not tell', async () => {
@@ -166,6 +182,29 @@ describe('the laced cuff', () => {
       if (server.rereadFails) await reviewing();
       expect(alert().previousElementSibling).toBe(box.querySelector('.top'));
     }
+  });
+
+  it('opens a form fresh, with nothing on it that was said about the one before: that is over the page and says whose it was', async () => {
+    for (const [go, again, form] of [[linking, () => press('Link evidence', 1), '.writing'], [reviewing, () => press('Review outcome'), '.writing'], [removing, () => press('Remove link'), '.taking']] as const) {
+      const box = await open('new', { write: 'refused' });
+      await go();
+      expect(alert().closest(form)).not.toBeNull();
+      await press('Cancel');
+      await again();
+      expect(box.querySelector(form)).not.toBeNull();
+      expect(alert().closest('.cuff')).toBeNull();
+      expect(alert().previousElementSibling).toBe(box.querySelector('.top'));
+      expect(alert().textContent).toContain(go === removing ? 'Hands home 1 (v2) · Jordan P.' : `Hands home 2 (v2) · ${LONG}`);
+    }
+  });
+
+  it('says the same refusal anew the second time, so that a screen reader does too', async () => {
+    await open('new', { write: 'refused' });
+    await reviewing();
+    const first = alert().querySelector('.alert-msg');
+    await press('Record review');
+    expect(alert().querySelector('.alert-msg')).not.toBe(first);
+    expect(alert().querySelector('.alert-msg')?.textContent).toBe(first?.textContent);
   });
 
   it('brings what went wrong into sight once it is on the page', async () => {

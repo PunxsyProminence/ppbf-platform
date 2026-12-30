@@ -91,9 +91,10 @@ function clearOfTheFoot({ currentTarget: box }: FocusEvent<HTMLTextAreaElement>)
   });
 }
 
-/** The tool roll in the new look: strapped up while there is nothing to say about what is in it, open once it was read. */
-function Roll({ on, shut, children }: { on: boolean; shut: boolean; children: ReactNode }) {
-  return on ? <div className={shut ? `${s.roll} ${s.shut}` : s.roll}>{children}</div> : <>{children}</>;
+/** The tool roll in the new look: strapped up, with why on its tag, until what is in it was read. */
+function Roll({ on, shut, children }: { on: boolean; shut: string | null; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return <div className={shut ? `${s.roll} ${s.shut}` : s.roll}>{shut && <p data-paper="">{shut}</p>}{children}</div>;
 }
 
 export default function InterventionProtocolsPage() {
@@ -103,20 +104,27 @@ export default function InterventionProtocolsPage() {
   const [protocols, setProtocols] = useState<ProtocolRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  // Where the new look says it: 'form' and a protocol's id are beside what was pressed, null is over the page.
+  // Whether the list was ever read: until then nobody can say that there is none.
+  const [listRead, setListRead] = useState(false);
+  // Where the new look says it: on the sheet that was filed or in a protocol's pocket, by a key for each; null is over
+  // the page, and there it says whose it was.
   const [failedAt, setFailedAt] = useState<string | null>(null);
+  const [failedAbout, setFailedAbout] = useState('');
   const [failuresSaid, setFailuresSaid] = useState(0);
   const failureRef = useRef<HTMLDivElement>(null);
-  const fail = useCallback((words: string, at: string | null = null) => {
+  const fail = useCallback((words: string, at: string | null = null, about = '') => {
     setErrorMessage(words);
     setFailedAt(at);
+    setFailedAbout(about);
     setFailuresSaid((said) => said + 1);
   }, []);
   // Brings it into sight, clear of the bars. In an effect, so the notice is on the page before it is looked for.
   useEffect(() => {
     if (roll && failuresSaid > 0) failureRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [roll, failuresSaid]);
-  const [busy, setBusy] = useState(false);
+  // What is on its way: 'filing', or the id of the protocol being retired.
+  const [sending, setSending] = useState<string | null>(null);
+  const busy = sending !== null;
   const [form, setForm] = useState(EMPTY_FORM);
   const [athleteId, setAthleteId] = useState('');
   const [behaviourKey, setBehaviourKey] = useState('');
@@ -138,6 +146,7 @@ export default function InterventionProtocolsPage() {
     if (!response.ok) throw new Error('Unable to load protocols.');
     const payload = (await response.json()) as { items?: ProtocolRow[] };
     setProtocols(payload.items ?? []);
+    setListRead(true);
   }, []);
 
   useEffect(() => {
@@ -179,7 +188,11 @@ export default function InterventionProtocolsPage() {
     ? behaviours?.find((name) => name.behaviour_key === key)?.label ?? key.replaceAll('_', ' ')
     : 'not named');
 
+  /** What was said on the sheet was about what it held: once that is something else it is said over the page. */
+  const sheetIsAnother = () => setFailedAt((at) => (at?.startsWith('sheet') ? null : at));
+
   const clearForm = () => {
+    sheetIsAnother();
     setRevising(null);
     setForm(EMPTY_FORM);
     setAthleteId('');
@@ -188,6 +201,7 @@ export default function InterventionProtocolsPage() {
   };
 
   const startRevising = (protocol: ProtocolRow) => {
+    sheetIsAnother();
     setRevising(protocol);
     setForm({
       title: protocol.title,
@@ -209,18 +223,23 @@ export default function InterventionProtocolsPage() {
     document.getElementById('proto-form')?.scrollIntoView?.({ block: 'start' });
   };
 
+  /** The sheet as it stands: whose protocol it is, and which one it revises. */
+  const sheet = `sheet ${athleteId} ${revising?.protocol_id ?? ''}`;
+
   const handleCreate = async () => {
+    const about = [form.title.trim(), athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name ?? revising?.athlete_name ?? 'org-general']
+      .filter(Boolean).join(' · ');
     const intendedExposure: Record<string, number> = {};
     for (const [dimension, raw] of Object.entries(exposure)) {
       if (raw.trim() === '') continue;
       const amount = Number(raw);
       if (!Number.isFinite(amount) || amount <= 0) {
-        fail(`${dimension.replaceAll('_', ' ')} must be a positive number.`, 'form');
+        fail(`${dimension.replaceAll('_', ' ')} must be a positive number.`, sheet, about);
         return;
       }
       intendedExposure[dimension] = amount;
     }
-    setBusy(true);
+    setSending('filing');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, {
         method: revising ? 'PATCH' : 'POST',
@@ -250,22 +269,27 @@ export default function InterventionProtocolsPage() {
       // so a reload that fails cannot leave the superseded version on screen.
       const filed = ((await response.json().catch(() => ({}))) as { item?: ProtocolRow }).item;
       const replaced = revising?.protocol_id;
-      clearForm();
+      // Only what was sent is cleared: what was typed while it was on its way was not filed, and stays.
+      setRevising(null);
+      setForm((now) => Object.fromEntries(Object.entries(now).map(([key, value]) => [key, value === form[key as keyof typeof form] ? '' : value])) as typeof EMPTY_FORM);
+      setAthleteId((now) => (now === athleteId ? '' : now));
+      setBehaviourKey((now) => (now === behaviourKey ? '' : now));
+      setExposure((now) => Object.fromEntries(Object.entries(now).filter(([dimension, amount]) => amount !== exposure[dimension])));
       if (replaced && filed?.protocol_id) {
         setProtocols((rows) => rows.map((shown) => (shown.protocol_id === replaced ? filed : shown)));
       }
       setErrorMessage(null);
       await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      fail(error instanceof Error ? error.message : `Unable to file the ${revising ? 'revision' : 'protocol'}.`, 'form');
+      fail(error instanceof Error ? error.message : `Unable to file the ${revising ? 'revision' : 'protocol'}.`, sheet, about);
     } finally {
-      setBusy(false);
+      setSending(null);
     }
   };
 
   const handleRetire = async (protocolId: string) => {
     let retired = false;
-    setBusy(true);
+    setSending(protocolId);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, {
         method: 'PATCH',
@@ -286,7 +310,7 @@ export default function InterventionProtocolsPage() {
       // Beside the button only when the retiring itself failed, not the read after it.
       fail(error instanceof Error ? error.message : 'Unable to retire the protocol.', retired ? null : protocolId);
     } finally {
-      setBusy(false);
+      setSending(null);
     }
   };
 
@@ -300,18 +324,19 @@ export default function InterventionProtocolsPage() {
     </div>
   );
 
+  // A pocket that is no longer in the roll says nothing: what was to be said there is said over the page.
+  const saidAt = roll && (failedAt === sheet || protocols.some((protocol) => protocol.protocol_id === failedAt)) ? failedAt : null;
   const failure = errorMessage && (
     <div ref={failureRef} className="alert alert--warning" role="alert">
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
         <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
-        <p className="alert-msg">{errorMessage}</p>
+        {roll && saidAt === null && failedAbout && <p className="alert-msg">{failedAbout}</p>}
+        {/* Written anew each time it is said, so that a screen reader says the same refusal twice. */}
+        <p key={failuresSaid} className="alert-msg">{errorMessage}</p>
       </div>
     </div>
   );
-  // A pocket that is no longer in the roll says nothing: what was to be said there is said over the page.
-  const saidAt = roll && (failedAt === 'form' || protocols.some((protocol) => protocol.protocol_id === failedAt)) ? failedAt : null;
-
   const tabs = (protocol: ProtocolRow) => (
     <>
       {protocol.status === 'active' && (
@@ -361,7 +386,7 @@ export default function InterventionProtocolsPage() {
               <div className="field md:col-span-2">
                 <label className="t-label" htmlFor="proto-athlete">Athlete (leave unset for an org-general protocol)</label>
                 <select id="proto-athlete" className="select" value={athleteId} disabled={revising !== null}
-                  onChange={(e) => setAthleteId(e.target.value)}>
+                  onChange={(e) => { sheetIsAnother(); setAthleteId(e.target.value); }}>
                   <option value="">Org-general</option>
                   {/* The revised protocol's athlete is shown even when the roster did not load them. */}
                   {revising?.athlete_id && !athletes.some((athlete) => athlete.athlete_id === revising.athlete_id) && (
@@ -420,18 +445,18 @@ export default function InterventionProtocolsPage() {
 
             <div className={roll ? s.file : 'mt-[var(--s4)] flex flex-wrap gap-[var(--s2)]'}>
               <button type="button" className="btn" disabled={busy} onClick={() => void handleCreate()}>
-                {busy ? 'Filing…' : revising ? 'File revision' : 'File protocol'}
+                {sending === 'filing' ? 'Filing…' : revising ? 'File revision' : 'File protocol'}
               </button>
               {revising && (
                 <button type="button" className="btn btn--ghost" disabled={busy} onClick={clearForm}>Cancel</button>
               )}
-              {saidAt === 'form' && failure}
+              {saidAt === sheet && failure}
             </div>
           </section>
 
-          <Roll on={roll} shut={!loaded || (protocols.length === 0 && errorMessage !== null)}>
+          <Roll on={roll} shut={!loaded ? 'Loading…' : listRead ? null : 'Unable to load protocols.'}>
             {loaded && (
-              protocols.length === 0 && !errorMessage ? (
+              protocols.length === 0 && !errorMessage && listRead ? (
                 <div data-paper={roll ? '' : undefined} className={roll ? s.none : 'mat-leather rounded-[var(--r-lg)]'}>
                   <div className="empty">
                     <div className="empty-title">No protocols on record</div>

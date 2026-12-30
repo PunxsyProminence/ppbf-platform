@@ -130,22 +130,29 @@ export default function InterventionExecutionsPage() {
   const [executions, setExecutions] = useState<ExecutionRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // What is on its way: 'start', 'close' or 'correct'.
+  const [sending, setSending] = useState<string | null>(null);
+  const busy = sending !== null;
   const [notice, setNotice] = useState<string | null>(null);
-  // Where the new look says each: 'start' and a run's id are beside what was pressed, null is over the page.
+  // Where the new look says each: under a start or on a run's form, by a key for each; null is over the page, and there
+  // it says whose it was.
   const [failedAt, setFailedAt] = useState<string | null>(null);
+  const [failedAbout, setFailedAbout] = useState('');
   const [noticeAt, setNoticeAt] = useState<string | null>(null);
+  const [noticeAbout, setNoticeAbout] = useState('');
   const [said, setSaid] = useState(0);
   const failureRef = useRef<HTMLDivElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
-  const fail = useCallback((words: string, at: string | null = null) => {
+  const fail = useCallback((words: string, at: string | null = null, about = '') => {
     setErrorMessage(words);
     setFailedAt(at);
+    setFailedAbout(about);
     setSaid((count) => count + 1);
   }, []);
-  const tell = (words: string, at: string | null = null) => {
+  const tell = (words: string, at: string | null = null, about = '') => {
     setNotice(words);
     setNoticeAt(at);
+    setNoticeAbout(about);
     setSaid((count) => count + 1);
   };
   // Brings it into sight, clear of the bars. In an effect, so it is on the page before it is looked for.
@@ -263,7 +270,12 @@ export default function InterventionExecutionsPage() {
   // Only the chosen athlete's protocols and the org-general ones (25B-F2).
   const pickableProtocols = protocols.filter((p) => p.athlete_id === null || p.athlete_id === athleteId);
 
+  /** Whose start the form holds. What was said about one is said over the page once it holds another. */
+  const startOf = `start ${athleteId} ${protocolId}`;
+  const startIsAnother = () => setFailedAt((at) => (at?.startsWith('start') ? null : at));
+
   const chooseAthlete = (next: string) => {
+    startIsAnother();
     setNotice(null);
     setAthleteId(next);
     // A decision is one athlete's.
@@ -274,16 +286,19 @@ export default function InterventionExecutionsPage() {
   };
 
   const handleStart = async () => {
+    const wanted = protocols.find((p) => p.protocol_id === protocolId);
+    const about = [athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name, wanted && `${wanted.title} (v${wanted.version})`]
+      .filter(Boolean).join(' · ');
     if (!athleteId || !protocolId) {
-      fail('Pick an athlete and a protocol first.', 'start');
+      fail('Pick an athlete and a protocol first.', startOf, about);
       return;
     }
     if (start.when === 'earlier' && !start.earlier) {
-      fail('Say when it started, or pick another answer for when.', 'start');
+      fail('Say when it started, or pick another answer for when.', startOf, about);
       return;
     }
     setNotice(null);
-    setBusy(true);
+    setSending('start');
     // One key per athlete-and-protocol pair, so switching away and back
     // before the start is confirmed keeps the same request.
     const pair = `${athleteId}|${protocolId}`;
@@ -337,9 +352,9 @@ export default function InterventionExecutionsPage() {
       await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '')
         .catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      fail(error instanceof Error ? error.message : 'Unable to start the execution.', 'start');
+      fail(error instanceof Error ? error.message : 'Unable to start the execution.', startOf, about);
     } finally {
-      setBusy(false);
+      setSending(null);
     }
   };
 
@@ -374,7 +389,17 @@ export default function InterventionExecutionsPage() {
   // refused instead of being overwritten by what this form still holds.
   const [factsVersion, setFactsVersion] = useState<string | undefined>(undefined);
 
+  /** A form opens with nothing on it that was said about the one before: that is said over the page. */
+  const openFresh = () => {
+    setFailedAt((at) => (at?.startsWith('start') ? at : null));
+    setNoticeAt(null);
+  };
+  /** The form that is open, and whose it is. */
+  const open = closing ? `close ${closing}` : correcting ? `correct ${correcting}` : null;
+  const whose = (row: ExecutionRow) => `${row.protocol_title ?? row.protocol_id} (v${row.protocol_version}) · ${row.athlete_name ?? row.athlete_id}`;
+
   const startClosing = (row: ExecutionRow) => {
+    openFresh();
     setCorrecting(null);
     setClosing(row.execution_id);
     setFactsVersion(row.row_version);
@@ -382,6 +407,7 @@ export default function InterventionExecutionsPage() {
   };
 
   const startCorrecting = (row: ExecutionRow) => {
+    openFresh();
     setClosing(null);
     setCorrecting(row.execution_id);
     setFactsVersion(row.row_version);
@@ -389,13 +415,13 @@ export default function InterventionExecutionsPage() {
   };
 
   /** The exposure fields as numbers, or null (with the reason shown) when one is not a positive number. */
-  const readExposure = (): Record<string, number> | null => {
+  const readExposure = (row: ExecutionRow): Record<string, number> | null => {
     const actualExposure: Record<string, number> = {};
     for (const [dimension, raw] of Object.entries(closeExposure)) {
       if (raw.trim() === '') continue;
       const amount = Number(raw);
       if (!Number.isFinite(amount) || amount <= 0) {
-        fail(`${dimension.replaceAll('_', ' ')} must be a positive number.`, closing ?? correcting);
+        fail(`${dimension.replaceAll('_', ' ')} must be a positive number.`, open, whose(row));
         return null;
       }
       actualExposure[dimension] = amount;
@@ -411,22 +437,22 @@ export default function InterventionExecutionsPage() {
   const handleCorrect = async (row: ExecutionRow) => {
     const reason = correctionReason.trim();
     if (!reason) {
-      fail('Say what was wrong with the record before correcting it.', row.execution_id);
+      fail('Say what was wrong with the record before correcting it.', open, whose(row));
       return;
     }
     const closed = row.status !== 'in_progress';
     if (closed && closeForm.outcome === 'stopped' && !closeForm.stop_change_reason.trim()) {
-      fail('A stopped execution needs its stop/change reason.', row.execution_id);
+      fail('A stopped execution needs its stop/change reason.', open, whose(row));
       return;
     }
     if (closeForm.recordedStart && !closeForm.started) {
-      fail('A recorded start time can be changed, not removed.', row.execution_id);
+      fail('A recorded start time can be changed, not removed.', open, whose(row));
       return;
     }
-    const actualExposure = readExposure();
+    const actualExposure = readExposure(row);
     if (!actualExposure) return;
     setNotice(null);
-    setBusy(true);
+    setSending('correct');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
         method: 'PATCH',
@@ -466,9 +492,9 @@ export default function InterventionExecutionsPage() {
       setErrorMessage(null);
       await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      fail(error instanceof Error ? error.message : 'Unable to correct the execution.', row.execution_id);
+      fail(error instanceof Error ? error.message : 'Unable to correct the execution.', open, whose(row));
     } finally {
-      setBusy(false);
+      setSending(null);
     }
   };
 
@@ -477,15 +503,18 @@ export default function InterventionExecutionsPage() {
       .then(() => setErrorMessage(null))
       // A close that was refused stays "not saved" through a failed Retry:
       // only a write that went through may be called Saved.
-      .catch(() => setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED)));
+      .catch(() => {
+        setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED));
+        setSaid((count) => count + 1);
+      });
   };
 
   const handleClose = async (row: ExecutionRow) => {
     const executionId = row.execution_id;
-    const actualExposure = readExposure();
+    const actualExposure = readExposure(row);
     if (!actualExposure) return;
     setNotice(null);
-    setBusy(true);
+    setSending('close');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
         method: 'PATCH',
@@ -515,7 +544,7 @@ export default function InterventionExecutionsPage() {
           // The form stays open until the run has been read again.
           const fresh = await reload().then((applied) => applied, () => false);
           if (!fresh) {
-            fail(CLOSE_NOT_SAVED, executionId);
+            fail(CLOSE_NOT_SAVED, open, whose(row));
             return;
           }
           // The form and what the coach typed stay: a refused close-out is
@@ -523,12 +552,12 @@ export default function InterventionExecutionsPage() {
           const now = lastRowsRef.current.find((r) => r.execution_id === executionId);
           if (now && now.status !== 'in_progress') {
             setErrorMessage(null);
-            tell(ALREADY_CLOSED, executionId);
+            tell(ALREADY_CLOSED, open, whose(row));
           } else {
             // The form keeps the version it opened on, on purpose: saving it
             // again would overwrite what changed. So say what to do.
             fail('Your close-out was not saved: the run changed after you opened this form. '
-              + 'What you typed is still below. Copy it, press Cancel, then open Close out again to see the run as it stands.', executionId);
+              + 'What you typed is still below. Copy it, press Cancel, then open Close out again to see the run as it stands.', open, whose(row));
           }
           return;
         }
@@ -544,9 +573,9 @@ export default function InterventionExecutionsPage() {
       setErrorMessage(null);
       await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      fail(error instanceof Error ? error.message : 'Unable to close the execution.', executionId);
+      fail(error instanceof Error ? error.message : 'Unable to close the execution.', open, whose(row));
     } finally {
-      setBusy(false);
+      setSending(null);
     }
   };
 
@@ -560,9 +589,15 @@ export default function InterventionExecutionsPage() {
     return <span className="badge badge--restricted"><i aria-hidden="true">△</i>{row.adherence.replaceAll('_', ' ')}</span>;
   };
 
+  // What is about a form on a slip stands on it while that form is open. Once it is shut it is said over the page, as in the old look.
+  const shown = executions.some((row) => row.execution_id === (closing ?? correcting));
+  const placeOf = (at: string | null) => (slips && (at === startOf || (shown && at === open)) ? at : null);
+  const failureHere = (at: string | null) => placeOf(failedAt) === at;
+  const noticeHere = (at: string | null) => placeOf(noticeAt) === at;
   const news = notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
     <div ref={noticeRef} className="alert alert--info" role="status">
       <div className="alert-body">
+        {slips && noticeHere(null) && noticeAbout && <p className="alert-msg">{noticeAbout}</p>}
         <p className="alert-msg">{notice}</p>
       </div>
     </div>
@@ -572,19 +607,15 @@ export default function InterventionExecutionsPage() {
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
         <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
-        <p className="alert-msg">{errorMessage}</p>
+        {slips && failureHere(null) && failedAbout && <p className="alert-msg">{failedAbout}</p>}
+        {/* Written anew each time it is said, so that a screen reader says the same refusal twice. Not the whole notice: the keyboard may be on its Retry. */}
+        <p key={said} className="alert-msg">{errorMessage}</p>
         {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
         )}
       </div>
     </div>
   );
-  // What is about a form on a slip stands on it while that form is open. Once it is shut it is said over the page, as in the old look.
-  const open = closing ?? correcting;
-  const placeOf = (at: string | null) => (slips && at && (at === 'start' || (at === open && executions.some((row) => row.execution_id === at))) ? at : null);
-  const failureHere = (at: string | null) => placeOf(failedAt) === at;
-  const noticeHere = (at: string | null) => placeOf(noticeAt) === at;
-
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
@@ -620,7 +651,7 @@ export default function InterventionExecutionsPage() {
               <div className="field">
                 <label className="t-label" htmlFor="exec-protocol">Protocol</label>
                 <select id="exec-protocol" className="select" value={protocolId}
-                  onChange={(e) => setProtocolId(e.target.value)}>
+                  onChange={(e) => { startIsAnother(); setProtocolId(e.target.value); }}>
                   <option value="">Select a protocol…</option>
                   {pickableProtocols.map((protocol) => (
                     <option key={protocol.protocol_id} value={protocol.protocol_id}>
@@ -633,9 +664,9 @@ export default function InterventionExecutionsPage() {
             </div>
             <div className={slips ? s.go : 'mt-[var(--s4)]'}>
               <button type="button" className="btn" disabled={busy} onClick={() => void handleStart()}>
-                {busy ? 'Starting…' : 'Start execution'}
+                {sending === 'start' ? 'Starting…' : 'Start execution'}
               </button>
-              {failureHere('start') && failure}
+              {failureHere(startOf) && failure}
             </div>
           </section>
 
@@ -747,8 +778,8 @@ export default function InterventionExecutionsPage() {
 
                       {(closing === row.execution_id || correcting === row.execution_id) && (
                         <div className={slips ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
-                          {noticeHere(row.execution_id) && news}
-                          {failureHere(row.execution_id) && failure}
+                          {noticeHere(open) && news}
+                          {failureHere(open) && failure}
                           {correcting === row.execution_id && (
                             <div className={slips ? 'field' : 'field mb-[var(--s2)]'}>
                               <label className="t-label" htmlFor={`correct-reason-${row.execution_id}`}>What was wrong? (required)</label>
@@ -838,12 +869,12 @@ export default function InterventionExecutionsPage() {
                             {correcting === row.execution_id ? (
                               <button type="button" className="btn" disabled={busy}
                                 onClick={() => void handleCorrect(row)}>
-                                {busy ? 'Recording…' : 'Record correction'}
+                                {sending === 'correct' ? 'Recording…' : 'Record correction'}
                               </button>
                             ) : (
                               <button type="button" className="btn" disabled={busy}
                                 onClick={() => void handleClose(row)}>
-                                {busy ? 'Recording…' : 'Record close-out'}
+                                {sending === 'close' ? 'Recording…' : 'Record close-out'}
                               </button>
                             )}
                             <button type="button" className="btn btn--ghost" disabled={busy}

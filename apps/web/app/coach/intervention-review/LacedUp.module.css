@@ -7,6 +7,8 @@
 .room { --t-xs: 18px; --t-sm: 18.5px; --lacing: 104px; --hide: linear-gradient(rgb(96 26 16 / .55), rgb(48 12 8 / .72)), url('/look/wall-dark.webp') center / cover; --sewn: repeating-linear-gradient(0deg, #e3c48d 0 9px, transparent 9px 15px); position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1240px; margin: 0 auto; padding: 58px clamp(14px, 3vw, 40px) 40px; background: linear-gradient(rgb(18 12 7 / .5), rgb(18 12 7 / .62)), #3a3c30 url('/look/wall-canvas.webp') center / cover; box-shadow: inset 0 0 0 3px #120a05, 0 26px 30px rgb(0 0 0 / .6); }
 .room > * { min-width: 0; }
 .room :is(a, button, input, select, textarea, [tabindex], [role='alert']) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+/* The word for a state, as big as the words beside it. */
+.room span:has(> i) { max-width: 100%; font-size: 16px; white-space: normal; }
 /* The bottom rope, over the apron. */
 .room::before { content: ''; position: absolute; inset: 14px -8px auto; height: 26px; background: linear-gradient(90deg, transparent 0 calc(50% - 60px), #e9ddc0 calc(50% - 60px) calc(50% + 60px), transparent calc(50% + 60px)) 0 0 / 460px 100%, linear-gradient(#e2675a, #a3211a 34%, #7a1510 62%, #3d0a08); background-blend-mode: soft-light, normal; box-shadow: 0 12px 12px rgb(0 0 0 / .55); }
 
@@ -57,7 +59,7 @@
 .cuff :is(input, select, textarea) { width: 100%; font-size: 19px; }
 .cuff select { padding-inline: 12px 4px; text-overflow: ellipsis; }
 .cuff textarea { min-height: 84px; line-height: 1.35; resize: vertical; field-sizing: content; max-height: 60vh; }
-.answers p { margin-top: 7px; line-height: 1.4; }
+.answers p { margin-top: 7px; font-size: 17.5px; line-height: 1.4; }
 
 .none { background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 14px 20px rgb(0 0 0 / .55); }
 .back { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
@@ -84,9 +86,17 @@
   .answers { grid-template-columns: minmax(0, 1fr); }
   .acts > button { flex: 1 1 auto; justify-content: center; }
 }
-@media (max-width: 400px) {
-  .cuff :is(input, select, textarea) { font-size: 17px; }
-  .cuff select { padding-inline: 9px 2px; }
+/* On a phone what is being written lies on a sheet right across the cuff, below the lace, so that a long name shows as much of itself as it can. */
+@media (max-width: 480px) {
+  .room { margin-inline: -14px; }
+  .room::before { inset-inline: -4px; }
+  .writing { position: relative; margin-inline: calc(-1 * var(--lacing) - 9px) -15px; padding: 18px 10px 20px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 2px #120a05, 0 6px 10px rgb(0 0 0 / .5); }
+  .room { --lacing: 36px; }
+  .chain > div::before { width: 31px; background-size: 31px 31px; }
+  .chain > :is(.tied, .loose)::before { background-size: 31px 47px; }
+  .taking { margin-inline: -21px; padding: 14px 8px 12px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; border: 2px solid #17100b; }
+  .cuff :is(input, select, textarea) { padding-inline: 9px; font-size: 16px; }
+  .cuff select { padding-right: 2px; }
 }
 
 @media print {

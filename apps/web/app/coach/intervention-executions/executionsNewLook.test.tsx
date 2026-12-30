@@ -33,9 +33,11 @@ const RUNS = [
   run(4, { status: 'completed', athlete_name: null, protocol_title: null, planned_exposure: {}, created_at: 'not a time' }),
 ];
 type Read = object[] | 'fails' | 'waiting';
-type Write = 'saved' | 'refused' | 'waiting' | 'replayed' | 'reused' | 'changed';
+type Write = 'saved' | 'refused' | 'waiting' | 'late' | 'replayed' | 'reused' | 'changed';
 interface Server { runs?: Read; protocols?: Read; decisions?: Read; write?: Write; reread?: Read; arrives?: string }
 let asked: string[] = [];
+/** Lets a write that is `late` be refused at last. */
+let answerNow = () => {};
 const settle = () => act(async () => { for (let i = 0; i < 40; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', server: Server) {
@@ -49,6 +51,7 @@ async function open(look: 'old' | 'new', server: Server) {
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     const read = (what: Read, key = 'items') => (what === 'waiting' ? new Promise(() => {}) : what === 'fails' ? answer({}, 500) : answer({ [key]: what }));
     if (init?.method) {
+      if (server.write === 'late') return new Promise((resolve) => { answerNow = () => resolve({ ok: false, status: 409, json: async () => ({ error: 'Not while it is in use.' }) }); });
       if (server.write === 'waiting') return new Promise(() => {});
       if (server.write === 'refused') return answer({ error: 'Not while it is in use.' }, 409);
       if (server.write === 'reused') return answer({ code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' }, 409);
@@ -137,6 +140,13 @@ describe('says, offers and asks for what the old look does', () => {
   });
 });
 
+describe('in both looks', () => {
+  it.each([['a start', start, 'Starting…'], ['a close-out', close, 'Recording…'], ['a correction', correct, 'Recording…']] as const)('says of the button that was pressed for %s that it is at work, and of no other', async (_, go, says) => {
+    const seen = await bothWays({ write: 'waiting' }, async () => { if (go === start) await press('Close out'); await go(); });
+    expect(seen.words.filter((one) => one.endsWith('ing…'))).toEqual([`BUTTON ${says}`]);
+  });
+});
+
 describe('the duplicate book', () => {
   const alert = () => screen.getByRole('alert');
 
@@ -175,6 +185,55 @@ describe('the duplicate book', () => {
     }
   });
 
+  const overThePage = (box: HTMLElement, what = alert()) => {
+    expect(what.closest('.book, .slip')).toBeNull();
+    expect(what.nextElementSibling).toBe(box.querySelector('.book'));
+  };
+
+  it('never leaves the refusal of one start under the button for another: it goes over the page and says whose it was', async () => {
+    for (const change of [() => type('exec-athlete', 'ath-3'), () => type('exec-protocol', '')]) {
+      const box = await open('new', { write: 'refused' });
+      await start();
+      expect(alert().closest('.book')).not.toBeNull();
+      await change();
+      overThePage(box);
+      expect(alert().textContent).toContain('Not while it is in use.');
+      expect(alert().textContent).toContain('Jordan P. · Hands home (v2)');
+      // Picked again, it is a start nobody has tried yet.
+      await type('exec-athlete', 'ath-1');
+      await type('exec-protocol', 'p-1');
+      overThePage(box);
+    }
+  });
+
+  it('says a refusal that comes after somebody else was picked over the page', async () => {
+    const box = await open('new', { write: 'late' });
+    await start();
+    await type('exec-athlete', 'ath-3');
+    answerNow();
+    await settle();
+    overThePage(box);
+    expect(alert().textContent).toContain('Jordan P. · Hands home (v2)');
+  });
+
+  it('opens a form fresh, with nothing on it that was said about the one before', async () => {
+    for (const again of [() => press('Close out'), () => press('Correct record')]) {
+      const box = await open('new', { write: 'changed' });
+      await close();
+      expect(alert().closest('.writing')).not.toBeNull();
+      await press('Cancel');
+      await again();
+      expect(box.querySelector('.writing')).not.toBeNull();
+      overThePage(box);
+      expect(alert().textContent).toContain('Hands home 1 (v2) · Jordan P.');
+    }
+    const box = await open('new', { write: 'changed', reread: SHUT });
+    await close();
+    await press('Correct record', 0);
+    overThePage(box, screen.getByRole('status'));
+    expect(screen.getByRole('status').textContent).toContain('Hands home 1 (v2) · Jordan P.');
+  });
+
   it('says that a run was closed already over what was typed, and that a start was in already over the page', async () => {
     const box = await open('new', { write: 'changed', reread: SHUT });
     await close();
@@ -182,6 +241,22 @@ describe('the duplicate book', () => {
     const again = await open('new', { write: 'replayed' });
     await start();
     expect(screen.getByRole('status').nextElementSibling).toBe(again.querySelector('.book'));
+  });
+
+  it('says the same refusal anew the second time, so that a screen reader does too, and leaves the keyboard on Retry', async () => {
+    await open('new', { write: 'refused' });
+    await start();
+    const first = alert().querySelector('.alert-msg');
+    await press('Start execution');
+    expect(alert().querySelector('.alert-msg')).not.toBe(first);
+    expect(alert().querySelector('.alert-msg')?.textContent).toBe(first?.textContent);
+    await open('new', { reread: 'fails' });
+    await start();
+    const [retry, words] = [screen.getByRole('button', { name: 'Retry' }), alert().querySelector('.alert-msg')];
+    retry.focus();
+    await press('Retry');
+    expect(alert().querySelector('.alert-msg')).not.toBe(words);
+    expect(document.activeElement).toBe(retry);
   });
 
   it('brings what was said into sight once it is on the page', async () => {

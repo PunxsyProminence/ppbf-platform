@@ -30,8 +30,10 @@ const PROTOCOLS = [
   protocol(4, { status: 'retired', behaviour_key: 'gone' }),
 ];
 type Read = object[] | 'fails' | 'waiting';
-interface Server { protocols?: Read; roster?: Read; names?: Read; versions?: Read; write?: 'saved' | 'refused' | 'waiting'; rereadFails?: true }
+interface Server { protocols?: Read; roster?: Read; names?: Read; versions?: Read; write?: 'saved' | 'refused' | 'waiting' | 'late'; rereadFails?: true; rereadWaits?: true }
 let asked: string[] = [];
+/** Lets a write that is `late` be kept, or refused, at last. */
+let answerNow: (kept: boolean) => void = () => {};
 const settle = () => act(async () => { for (let i = 0; i < 30; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', server: Server) {
@@ -43,8 +45,10 @@ async function open(look: 'old' | 'new', server: Server) {
     asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     const read = (what: Read, key = 'items') => (what === 'waiting' ? new Promise(() => {}) : what === 'fails' ? answer({}, 500) : answer({ [key]: what }));
+    if (init?.method && server.write === 'late') return new Promise((resolve) => { answerNow = (kept) => resolve({ ok: kept, status: kept ? 200 : 409, json: async () => (kept ? { item: {} } : { error: 'Not while it is in use.' }) }); });
     if (init?.method) return server.write === 'waiting' ? new Promise(() => {}) : server.write === 'refused' ? answer({ error: 'Not while it is in use.' }, 409) : answer({ item: init.method === 'POST' ? {} : protocol(9, { title: 'As the server has it' }) });
     if (url.includes('lineage_id')) return read(server.versions ?? [protocol(20, { status: 'superseded', title: 'Hands' }), protocol(2, { version: 2, supersedes_protocol_id: 'p-20' })]);
+    if (server.rereadWaits && asked.some((one) => one.startsWith('POST'))) return new Promise(() => {});
     if (server.rereadFails && asked.some((one) => /^(POST|PATCH)/.test(one))) return read('fails');
     if (url.endsWith('/intervention-protocols')) return read(server.protocols ?? PROTOCOLS);
     if (url.endsWith('/athletes/list')) return read(server.roster ?? [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }, { athlete_id: 'ath-3', full_name: LONG }]);
@@ -63,11 +67,12 @@ const fill = () => { type('proto-title', 'Slip outside'); type('proto-target_pro
 function told(box: HTMLElement) {
   const words: string[] = [];
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
+  while (walker.nextNode()) if (walker.currentNode.textContent?.trim() && !walker.currentNode.parentElement?.matches('.shut > p')) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
   const offers = [...box.querySelectorAll('a, button, input, select, textarea')].map((one) => [
     one.tagName, one.id, one.textContent, one.getAttribute('href'), one.getAttribute('inputmode'), one.getAttribute('aria-describedby'), (one as HTMLInputElement).value, (one as HTMLInputElement).disabled, box.querySelector(`label[for="${one.id}"]`)?.textContent,
   ].join('|'));
   const notices = [...box.querySelectorAll('.alert, .badge, .empty, [role]')].map((one) => `${one.getAttribute('role')} ${one.className} ${one.textContent}`);
+  // Not here: why the roll is strapped up, which the old look has no roll to say it on.
   // What stands elsewhere in the new look: the buttons of a protocol under its card, and what went wrong beside what was pressed.
   return { words: words.sort(), offers, notices: notices.sort(), asked: [...asked] };
 }
@@ -123,6 +128,35 @@ describe('says, offers and asks for what the old look does', () => {
   });
 });
 
+describe('in both looks', () => {
+  it('keeps the words typed while a filing is on its way, and clears what was sent', async () => {
+    const seen = await bothWays({ write: 'late' }, async () => {
+      fill();
+      await press('File protocol');
+      type('proto-hypothesis', 'typed since');
+      type('proto-title', 'Another one');
+      type('exposure-minutes', '9');
+      answerNow(true);
+      await settle();
+    });
+    const held = (id: string) => seen.offers.find((one) => one.split('|')[1] === id)?.split('|')[6];
+    expect(['proto-title', 'proto-target_problem', 'proto-hypothesis', 'proto-athlete', 'proto-behaviour', 'exposure-rounds', 'exposure-minutes'].map(held)).toEqual(['Another one', '', 'typed since', '', '', '', '9']);
+  });
+
+  it('says of the button that was pressed that it is at work, and of no other', async () => {
+    const seen = await bothWays({ write: 'waiting' }, () => press('Retire'));
+    expect(seen.words).toContain('BUTTON File protocol');
+    expect(seen.words).not.toContain('BUTTON Filing…');
+  });
+
+  it('never says that there is none when the list was never read, also not between a filing that is kept and the next read', async () => {
+    const seen = await bothWays({ protocols: 'fails', rereadWaits: true }, async () => { fill(); await press('File protocol'); });
+    expect(seen.asked.filter((one) => one.startsWith('GET /api/pilot/coach/intervention-protocols'))).toHaveLength(2);
+    expect(seen.notices).toEqual([]);
+    expect(seen.words).not.toContain('DIV No protocols on record');
+  });
+});
+
 describe('the tool roll', () => {
   const alerts = () => screen.getAllByRole('alert');
 
@@ -135,15 +169,25 @@ describe('the tool roll', () => {
     expect(pockets[2].textContent).toContain(LONG);
   });
 
-  it.each([['on its way', 'waiting'], ['not read', 'fails']] as const)('stays strapped up, with no word of an empty one, while it is %s', async (_, protocols) => {
+  it.each([['on its way', 'waiting', 'Loading…'], ['not read', 'fails', 'Unable to load protocols.']] as const)('stays strapped up, and says why on itself, while it is %s', async (_, protocols, says) => {
     const box = await open('new', { protocols });
-    expect(box.querySelector('.shut')).not.toBeNull();
+    expect(box.querySelector('.shut')?.textContent).toBe(says);
+    // A refusal of the form takes nothing away from that.
+    type('exposure-rounds', '-2');
+    await press('File protocol');
+    expect(box.querySelector('.shut')?.textContent).toBe(says);
     expect(screen.queryByText('No protocols on record')).toBeNull();
     expect(box.querySelectorAll('.pocket')).toHaveLength(0);
   });
 
   it('lies open when it was read, also with nothing in it', async () => {
-    expect((await open('new', { protocols: [] })).querySelector('.shut')).toBeNull();
+    const box = await open('new', { protocols: [] });
+    expect(box.querySelector('.shut')).toBeNull();
+    // An empty roll that was read is not strapped up again by a refusal of the form.
+    type('exposure-rounds', '-2');
+    await press('File protocol');
+    expect(alerts()).toHaveLength(1);
+    expect(box.querySelector('.shut')).toBeNull();
     expect((await open('new', {})).querySelector('.shut')).toBeNull();
   });
 
@@ -160,6 +204,48 @@ describe('the tool roll', () => {
       if (button) await press(button);
       expect(alerts()[0].nextElementSibling).toBe(box.querySelector('.card'));
     }
+  });
+
+  it('never leaves the refusal of one filing on the sheet for another: it goes over the page and says whose it was', async () => {
+    const overThePage = (box: HTMLElement) => {
+      expect(alerts()[0].closest('.card')).toBeNull();
+      expect(alerts()[0].nextElementSibling).toBe(box.querySelector('.card'));
+      expect(alerts()[0].textContent).toContain('Not while it is in use.');
+    };
+    for (const change of [() => type('proto-athlete', 'ath-3'), () => press('Revise')]) {
+      const box = await open('new', { write: 'refused' });
+      fill();
+      await press('File protocol');
+      expect(alerts()[0].closest('.card')).not.toBeNull();
+      await change();
+      overThePage(box);
+      expect(alerts()[0].textContent).toContain('Slip outside · Jordan P.');
+    }
+    let box = await open('new', { write: 'refused' });
+    await press('Revise');
+    await press('File revision');
+    expect(alerts()[0].closest('.card')).not.toBeNull();
+    await press('Cancel');
+    overThePage(box);
+    expect(alerts()[0].textContent).toContain('Hands home 1 · Jordan P.');
+    // The athlete changed while it was on its way.
+    box = await open('new', { write: 'late' });
+    fill();
+    await press('File protocol');
+    type('proto-athlete', 'ath-3');
+    answerNow(false);
+    await settle();
+    overThePage(box);
+    expect(alerts()[0].textContent).toContain('Slip outside · Jordan P.');
+  });
+
+  it('says the same refusal anew the second time, so that a screen reader does too', async () => {
+    await open('new', { write: 'refused' });
+    await press('Retire', 1);
+    const [first, words] = [alerts()[0].querySelector('.alert-msg'), alerts()[0].textContent];
+    await press('Retire', 1);
+    expect(alerts()[0].textContent).toBe(words);
+    expect(alerts()[0].querySelector('.alert-msg')).not.toBe(first);
   });
 
   it('brings what went wrong into sight once it is on the page', async () => {

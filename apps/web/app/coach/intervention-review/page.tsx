@@ -178,20 +178,25 @@ export default function InterventionReviewPage() {
   const [items, setItems] = useState<ChainItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  // Which form the new look says it on, by what the form is for and whose it is; null is over the page.
+  // Which form the new look says it on, by what the form is for and whose it is; null is over the page, and there it says
+  // whose it was.
   const [failedAt, setFailedAt] = useState<string | null>(null);
+  const [failedAbout, setFailedAbout] = useState('');
   const [failuresSaid, setFailuresSaid] = useState(0);
   const failureRef = useRef<HTMLDivElement>(null);
-  const fail = useCallback((words: string, at: string | null = null) => {
+  const fail = useCallback((words: string, at: string | null = null, about = '') => {
     setErrorMessage(words);
     setFailedAt(at);
+    setFailedAbout(about);
     setFailuresSaid((said) => said + 1);
   }, []);
   // Brings it into sight, clear of the bars. In an effect, so the notice is on the page before it is looked for.
   useEffect(() => {
     if (cuff && failuresSaid > 0) failureRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [cuff, failuresSaid]);
-  const [busy, setBusy] = useState(false);
+  // What is on its way: the form it was sent from, as for `failedAt`.
+  const [sending, setSending] = useState<string | null>(null);
+  const busy = sending !== null;
   const [linkingFor, setLinkingFor] = useState<string | null>(null);
   const [linkForm, setLinkForm] = useState(EMPTY_LINK_FORM);
   const [eligible, setEligible] = useState<EligibleList | null>(null);
@@ -252,15 +257,25 @@ export default function InterventionReviewPage() {
     if (ask === eligibleAsk.current) setEligible(answer);
   };
 
+  /** A form opens with nothing on it that was said about the one before: that is said over the page. */
+  const openFresh = (form: string) => setFailedAt((at) => (at === form ? null : at));
+
+  /** Whose work a form is about. */
+  const whose = (id: string) => {
+    const mine = items.find((entry) => entry.execution.execution_id === id || entry.evidence.some((link) => link.link_id === id))?.execution;
+    return mine ? `${mine.protocol_title ?? mine.protocol_id} (v${mine.protocol_version}) · ${mine.athlete_name ?? mine.athlete_id}` : '';
+  };
+
   /** Resolves null when the write failed; otherwise what the server answered,
    * and whether the list was read again after it. */
   const send = async (
     method: 'POST' | 'PATCH',
     body: Record<string, unknown>,
     failure: string,
-    at: string,
+    form: 'link' | 'review' | 'remove',
+    id: string,
   ): Promise<{ item?: unknown; refreshed: boolean } | null> => {
-    setBusy(true);
+    setSending(`${form} ${id}`);
     let answered: { item?: unknown } = {};
     let refreshed = false;
     try {
@@ -276,8 +291,8 @@ export default function InterventionReviewPage() {
       }
       answered = (await response.json().catch(() => ({}))) as { item?: unknown };
     } catch (error) {
-      fail(error instanceof Error ? error.message : failure, at);
-      setBusy(false);
+      fail(error instanceof Error ? error.message : failure, `${form} ${id}`, whose(id));
+      setSending(null);
       return null;
     }
     // The write is done from here on. A reload that fails is reported as
@@ -290,12 +305,12 @@ export default function InterventionReviewPage() {
     } catch {
       fail(NOT_REFRESHED);
     } finally {
-      setBusy(false);
+      setSending(null);
     }
     return { ...answered, refreshed };
   };
 
-  const post = (body: Record<string, unknown>, failure: string, at: string) => send('POST', body, failure, at);
+  const post = (body: Record<string, unknown>, failure: string, form: 'link' | 'review', id: string) => send('POST', body, failure, form, id);
 
   // Unlinking strikes the association only. The link stays on the record,
   // stamped with the reason; the attempt, assessment or film note it pointed
@@ -303,14 +318,14 @@ export default function InterventionReviewPage() {
   const handleRemove = async (linkId: string) => {
     const reason = removeReason.trim();
     if (!reason) {
-      fail('Say why this link no longer counts before removing it.', `remove ${linkId}`);
+      fail('Say why this link no longer counts before removing it.', `remove ${linkId}`, whose(linkId));
       return;
     }
     const ok = await send('PATCH', {
       action: 'remove_evidence',
       link_id: linkId,
       removed_reason: reason,
-    }, 'Unable to remove the link.', `remove ${linkId}`);
+    }, 'Unable to remove the link.', 'remove', linkId);
     if (ok) {
       // Stamped here as the server stamped it, so the link reads removed even
       // when the reload did not come back. After a good reload it already
@@ -328,14 +343,14 @@ export default function InterventionReviewPage() {
 
   const handleLink = async (executionId: string) => {
     if (!linkForm.source_id.trim()) {
-      fail('Choose the record to link.', `link ${executionId}`);
+      fail('Choose the record to link.', `link ${executionId}`, whose(executionId));
       return;
     }
     const ok = await post({
       action: 'link_evidence',
       execution_id: executionId,
       ...linkForm,
-    }, 'Unable to link evidence.', `link ${executionId}`);
+    }, 'Unable to link evidence.', 'link', executionId);
     if (ok) {
       setLinkingFor(null);
       setLinkForm(EMPTY_LINK_FORM);
@@ -348,7 +363,7 @@ export default function InterventionReviewPage() {
       execution_id: executionId,
       expected_review_id: reviewingOver,
       ...reviewForm,
-    }, 'Unable to record the review.', `review ${executionId}`);
+    }, 'Unable to record the review.', 'review', executionId);
     if (ok) {
       // When the reload did not come back, the verdict is shown as the server
       // recorded it, so it stands on screen and the next review from this
@@ -432,15 +447,6 @@ export default function InterventionReviewPage() {
     );
   };
 
-  const failure = errorMessage && (
-    <div ref={failureRef} className="alert alert--warning" role="alert">
-      <span className="alert-icon" aria-hidden="true">▲</span>
-      <div className="alert-body">
-        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
-        <p className="alert-msg">{errorMessage}</p>
-      </div>
-    </div>
-  );
   // On its form while that form is open; once it is shut it is said over the page, as in the old look.
   const forms = items.flatMap(({ execution, evidence }) => [
     linkingFor === execution.execution_id && `link ${execution.execution_id}`,
@@ -448,6 +454,17 @@ export default function InterventionReviewPage() {
     ...evidence.map((link) => link.status === 'active' && link.link_id === removingLink && `remove ${link.link_id}`),
   ]);
   const saidAt = cuff && failedAt && forms.includes(failedAt) ? failedAt : null;
+  const failure = errorMessage && (
+    <div ref={failureRef} className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
+        {cuff && saidAt === null && failedAbout && <p className="alert-msg">{failedAbout}</p>}
+        {/* Written anew each time it is said, so that a screen reader says the same refusal twice. */}
+        <p key={failuresSaid} className="alert-msg">{errorMessage}</p>
+      </div>
+    </div>
+  );
   /** A row of the chain: laced where something was recorded, its eyelets empty where nothing was. */
   const row = (recorded: boolean, more = '') => (cuff ? `${recorded ? s.laced : s.bare}${more && ` ${more}`}` : undefined);
 
@@ -513,7 +530,7 @@ export default function InterventionReviewPage() {
                           {execution.stop_change_reason ? ` — stopped: ${execution.stop_change_reason}` : ''}
                         </dd>
                       </div>
-                      <div className={row(evidence.some((link) => link.status === 'active' && link.source_admissible !== false), s.shown)}>
+                      <div className={row(evidence.some((link) => link.status === 'active' && link.source_admissible !== false && link.source_record), s.shown)}>
                         <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>What happened (evidence)</dt>
                         <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
                           {evidence.length === 0 ? 'No evidence linked yet.' : (
@@ -538,7 +555,7 @@ export default function InterventionReviewPage() {
                                     <>
                                       {' '}
                                       <button type="button" className="btn btn--ghost" disabled={busy}
-                                        onClick={() => { setRemovingLink(link.link_id); setRemoveReason(''); }}>
+                                        onClick={() => { openFresh(`remove ${link.link_id}`); setRemovingLink(link.link_id); setRemoveReason(''); }}>
                                         Remove link
                                       </button>
                                     </>
@@ -553,7 +570,7 @@ export default function InterventionReviewPage() {
                                       </div>
                                       <button type="button" className="btn" disabled={busy}
                                         onClick={() => void handleRemove(link.link_id)}>
-                                        {busy ? 'Removing…' : 'Remove it'}
+                                        {sending === `remove ${link.link_id}` ? 'Removing…' : 'Remove it'}
                                       </button>
                                       <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setRemovingLink(null)}>Cancel</button>
                                     </div>
@@ -603,13 +620,14 @@ export default function InterventionReviewPage() {
                     <div className={cuff ? s.acts : 'mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]'}>
                       {linkingFor !== execution.execution_id && (
                         <button type="button" className="btn btn--ghost" disabled={busy}
-                          onClick={() => { setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); void loadEligible(execution.execution_id); }}>
+                          onClick={() => { openFresh(`link ${execution.execution_id}`); setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); void loadEligible(execution.execution_id); }}>
                           Link evidence
                         </button>
                       )}
                       {(execution.status === 'completed' || execution.status === 'stopped') && reviewingFor !== execution.execution_id && (
                         <button type="button" className="btn btn--ghost" disabled={busy}
                           onClick={() => {
+                            openFresh(`review ${execution.execution_id}`);
                             setReviewingFor(execution.execution_id);
                             setReviewForm(EMPTY_REVIEW_FORM);
                             setReviewingOver(review?.review_id ?? null);
@@ -638,7 +656,7 @@ export default function InterventionReviewPage() {
                         <div className={cuff ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                           <button type="button" className="btn" disabled={busy}
                             onClick={() => void handleLink(execution.execution_id)}>
-                            {busy ? 'Linking…' : 'Link it'}
+                            {sending === `link ${execution.execution_id}` ? 'Linking…' : 'Link it'}
                           </button>
                           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setLinkingFor(null); setLinkForm(EMPTY_LINK_FORM); }}>Cancel</button>
                         </div>
@@ -669,7 +687,7 @@ export default function InterventionReviewPage() {
                         <div className={cuff ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                           <button type="button" className="btn" disabled={busy}
                             onClick={() => void handleReview(execution.execution_id)}>
-                            {busy ? 'Recording…' : 'Record review'}
+                            {sending === `review ${execution.execution_id}` ? 'Recording…' : 'Record review'}
                           </button>
                           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setReviewingFor(null); setReviewForm(EMPTY_REVIEW_FORM); }}>Cancel</button>
                         </div>
