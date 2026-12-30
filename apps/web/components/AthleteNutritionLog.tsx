@@ -248,7 +248,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
   }
   if (read.state === 'failed') {
     return (
-      <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s3)]`}>
+      <div data-kept="" className={`${PANEL_RAISED_CLASS} space-y-[var(--s3)]`}>
         <h3 className="t-label">{NUTRITION_CARD_TITLE}</h3>
         <p className="t-data" role="status">{LOAD_FAILED_LINE}</p>
         {/* The accessible name says WHICH read: the workspace has other "Try again" buttons on the same page. */}
@@ -409,7 +409,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
   );
 
   return (
-    <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`} data-testid="nutrition-log-card">
+    <div data-kept="" className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`} data-testid="nutrition-log-card">
       <h3 className="t-label">{NUTRITION_CARD_TITLE}</h3>
       <div className="space-y-[var(--s4)]">
         <h4 className="t-label">{FOOD_LOG_HEADING}</h4>

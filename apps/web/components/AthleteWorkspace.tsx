@@ -4774,7 +4774,7 @@ export default function AthleteWorkspace() {
 
                 {/* Pain/Injury Card. My Corner's "Report pain or soreness"
                     brings the athlete here (to the location picker). */}
-                <div id="athlete-pain-report" className={PANEL_RAISED}>
+                <div data-kept="" id="athlete-pain-report" className={PANEL_RAISED}>
                   <h3 className="t-label mb-[var(--s4)]">Pain/Soreness Report</h3>
                   <div className="space-y-[var(--s4)]">
                     {/* THIS WAS A TICKBOX, AND TICKING IT DID NOTHING.
@@ -5137,7 +5137,7 @@ export default function AthleteWorkspace() {
           {/* ATHLETE FLOOR -- gated on today's check-in, and only this. */}
           {activeTab === 'athlete-floor' && floorLockedPendingCheckIn && (
             <div className="space-y-6 panel-settle">
-              <div className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
+              <div data-kept="" className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
                 <h3 className="t-label">How I feel today, first</h3>
                 <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
                   Your work for today opens once you have said how you feel. It takes a few
@@ -5292,7 +5292,7 @@ export default function AthleteWorkspace() {
               </button>
 
               {showGoalForm && (
-                <div className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
+                <div data-kept="" className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
                   <h3 className="t-label">Create SMART Goal</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
                     <input
@@ -5556,14 +5556,14 @@ export default function AthleteWorkspace() {
           {/* The athlete's private cycle card (OD-2026-10-17-023 item 4): only
               the athlete's own route feeds it, and nothing else shows it. */}
           {activeTab === 'bio-checkin' && !tabletArrival && (
-            <div className={PANEL}>
+            <div data-kept="" className={PANEL}>
               <AthleteCyclePanel />
             </div>
           )}
           {/* The adult athlete's own photo and video consent (OD-2026-10-08-015):
               only the athlete's own route feeds it. */}
           {activeTab === 'my-dashboard' && (
-            <div className={PANEL}>
+            <div data-kept="" className={PANEL}>
               <AthleteMediaConsentPanel />
             </div>
           )}
@@ -5902,11 +5902,11 @@ export default function AthleteWorkspace() {
               </div>
 
               {/* A scope note, not a caution state — plain leather, no rung. */}
-              <div className={PANEL}>
+              <div data-kept="" className={PANEL}>
                 <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]"><strong>Note:</strong> SHADOW cannot answer questions about other athletes, board operations, financial data, or provide medical/legal advice.</p>
               </div>
 
-              <div className={PANEL}>
+              <div data-kept="" className={PANEL}>
                 <h3 className="t-label">What SHADOW Has Noticed</h3>
                 {shadowObservationError ? (
                   <div className="alert alert--warning" role="alert">
@@ -6028,7 +6028,7 @@ export default function AthleteWorkspace() {
         {/* PAIN MODAL */}
         {showPainModal && selectedPainLocation && aboveTheHeader(
           <div className="fixed inset-0 bg-[var(--hide-950)]/80 backdrop-blur-sm flex items-start justify-center overflow-y-auto z-[60] p-[var(--s4)] text-[color:var(--bone-200)] font-sans">
-            <div className="mat-leather--raised w-full max-w-md space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
+            <div data-kept="" className="mat-leather--raised w-full max-w-md space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
               <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Soreness Details: {selectedPainLocation}</h3>
               <div className="space-y-[var(--s4)]">
                 <div className="field">

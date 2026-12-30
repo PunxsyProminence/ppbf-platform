@@ -22,7 +22,15 @@ export const HANG = 20;
  * therefore in a corner piece, whole; dirt, damp, a long tear and thumbs may be drawn out.
  */
 export interface Nine { readonly across: number; readonly down: number; readonly wide: number; readonly tall: number }
-export const SHEET: Nine = { across: 232, down: 62, wide: 704, tall: 194 };
+/**
+ * Two sizes of a sheet's picture, with the same marks in the same places: a corner piece must
+ * fit twice across and twice down the thing it is laid on and what hangs over, or a browser
+ * shrinks the pieces but not the 20px they hang over, and a tear floats beside its sheet.
+ */
+export const WIDE: Nine = { across: 232, down: 50, wide: 704, tall: 170 };
+export const NARROW: Nine = { across: 84, down: 50, wide: 268, tall: 170 };
+/** How far a corner mark may go down a side, or along an edge before it is drawn out. */
+const REACH = WIDE.down - HANG - 1;
 type Point = [number, number];
 const GAP = '#120b07';
 const TEA = '#5a3512';
@@ -83,10 +91,10 @@ function edgeMark(what: string, size: number, random: Random, out: number, room:
     case 'rip': case 'bite': {
       const long = Math.min(room, (what === 'bite' ? 48 : [0, 46, 92, 150][size]) * (0.75 + random() * 0.5)); const deep = what === 'bite' ? BAND - 1 : 6 + size * 1.2;
       const turn = what === 'bite' ? 0.45 : 0.3 + random() * 0.45; const low: Point = [-long / 2 + long * turn, deep];
-      const line = [...ragged(random, [-long / 2, -0.5], low, 0.22).slice(0, -1), ...ragged(random, low, [long / 2, -0.5], what === 'bite' ? 0.3 : 0.55)].map(([x, y]): Point => [x, Math.min(BAND - 2.6, y)]);
+      const line = [...ragged(random, [-long / 2, -0.5], low, 0.22).slice(0, -1), ...ragged(random, low, [long / 2, -0.5], what === 'bite' ? 0.3 : 0.55)].map(([x, y]): Point => [x, Math.min(BAND - 3.6, y)]);
       return torn(random, line, [[long / 2, -out], [-long / 2, -out]], [0, 1]) + (what === 'rip' ? fill(sliver(ragged(random, [low[0], deep - 1], [low[0] + 13, BAND - 1], 0.4, 2), 1.2, random, 0.7), GAP, 0.8) : '');
     }
-    case 'mend': return by(0, -0.8, tape(random, 24, 30, 'c', 90 + (random() - 0.5) * 12));
+    case 'mend': return by(0, -1.4, tape(random, 21, 30, 'c', 90 + (random() - 0.5) * 12));
     case 'duct': return by(0, -0.4, tape(random, Math.min(room, 70 + size * 34 + random() * 36), 22, 'd', (random() - 0.5) * 2));
     default: return '';
   }
@@ -95,9 +103,9 @@ function edgeMark(what: string, size: number, random: Random, out: number, room:
 /** In a corner, with the sheet to the right of it and below. */
 function cornerMark(what: string, size: number, random: Random, dye: readonly [string, string]): string {
   switch (what) {
-    case 'tape': return by(2, 2, tape(random, 60 + random() * 12, 20, size > 1 ? 'd' : 'c', -45 + (random() - 0.5) * 12));
+    case 'tape': return by(6.5, 6.5, tape(random, 44 + random() * 8, 18, size > 1 ? 'd' : 'c', -45 + (random() - 0.5) * 10));
     case 'crease': {
-      const far = 15 + size * 4 + random() * 6; const line = ragged(random, [far, 0], [0, far * (0.8 + random() * 0.4)], 0.16, 3);
+      const far = 15 + size * 4 + random() * 6; const line = ragged(random, [far, 0], [0, Math.min(REACH, far * (0.8 + random() * 0.4))], 0.16, 3);
       let light = sliver(line, 1.5, random, 0.8); let dark = sliver(line, 1.1, random, 0.8);
       // Later on it is creased wherever it was held.
       for (let i = 1; i < size * 2; i += 1) {
@@ -107,16 +115,18 @@ function cornerMark(what: string, size: number, random: Random, dye: readonly [s
       return fill(path([...line, [0, 0]]), '#2a1808', 0.1) + by(0.7, 0.8, fill(light, '#fffdf2', 0.7)) + fill(dark, '#2a1808', 0.48);
     }
     case 'ear': {
-      const far = 16 + size * 3 + random() * 5; const tip = 4 + size * 2;
+      const far = Math.min(REACH, 16 + size * 3 + random() * 5); const tip = 4 + size * 2;
       return `<path d='M${at2(far)} 0L0 ${at2(far)}L0 0z' fill='url(#b)'/>${fill(path([...ragged(random, [tip + 1, -1], [-1, tip], 0.3, 3), [-0.8, -0.8]]), GAP)}${by(0.8, 0.8, fill(sliver([[far, 0], [far * 0.5, far * 0.5], [0, far]], 1.3, random, 0.9), '#fffdf2', 0.6))}`;
     }
     case 'corner': {
-      const across = 15 + size * 6 + random() * 10; const down = 14 + size * 5 + random() * 9;
-      return torn(random, ragged(random, [across, -0.5], [-0.5, down], 0.34, 4), [[-0.8, -0.8]], [0.7, 0.7]);
+      const across = 14 + size * 5 + random() * 8; const down = Math.min(REACH - 2, 13 + size * 5 + random() * 7);
+      // Cut across, and never as far in as the corner of what is written.
+      const line = ragged(random, [across, -0.5], [-0.5, down], 0.34, 4).map(([x, y]): Point => { const in_ = x + y; return x > 4 && y > 4 && in_ > 26 ? [(x * 26) / in_, (y * 26) / in_] : [x, y]; });
+      return torn(random, line, [[-0.8, -0.8]], [0.7, 0.7]);
     }
     case 'soak': {
       const height = heights(random);
-      const ground = survey(130, 110, 2.8, (x, y) => (height(x / 26, y / 26) - 0.5) * 0.9 + 0.5 - Math.min(x, y) / 14 - Math.max(x, y) / 150);
+      const ground = survey(78, REACH, 2.4, (x, y) => (height(x / 26, y / 26) - 0.5) * 0.9 + 0.5 - Math.min(x, y) / 14 - x / 150 - Math.pow(y / REACH, 6) * 0.5);
       return `<path d='${outline(ground, 0, 7)}' fill='${TEA}' fill-opacity='.17' stroke='${TEA}' stroke-opacity='.45'/>${fill(outline(ground, 0.12, 7), TEA, 0.18)}`;
     }
     case 'blood': return dripped(random, size, dye);
@@ -129,7 +139,7 @@ function dripped(random: Random, size: number, [rim, middle]: readonly [string, 
   let round = ''; let inner = '';
   for (let i = 0; i < 7 + size * 5; i += 1) {
     const big = i < size + 1 ? 1.8 + random() * (0.6 + size * 0.6) : 0.5 + random() * 0.7; const far = 8 + random() * random() * (46 + size * 14); const near = big + 1 + random() * (BAND - 2 - big * 2);
-    const [x, y] = random() < 0.62 ? [far, near] : [near * 0.8, far]; const turn = random() * 6;
+    const [x, y] = random() < 0.62 ? [Math.min(far, 74), near] : [near * 0.8, Math.min(far, REACH - 3 - random() * 12)]; const turn = random() * 6;
     const edge = (r: number) => path(Array.from({ length: big > 1.2 ? 12 : 6 }, (_, k, all = big > 1.2 ? 12 : 6): Point => { const a = (k / all) * 6.283; const wide = r * (1 + 0.16 * Math.sin(a * 2 + turn) + 0.1 * Math.sin(a * 3 + turn * 2)); return [x + Math.cos(a) * wide, y + Math.sin(a) * wide]; }));
     round += edge(big); if (big > 1.7) inner += edge(big * 0.7);
   }
@@ -150,21 +160,21 @@ const corner = ({ wide, tall }: Nine, which: number, past: number, ink: string) 
  * One of the ways a sheet is worn. Every mark is on two of them, or three if it is small,
  * never on all: what is torn on one is whole on the next. A corner takes one mark; the next goes round to the next.
  */
-export function sheet(marks: readonly Landed[], way: number, ways: number, dye: readonly [string, string], randomFor: (words: string) => Random): string {
-  const { across, wide, tall } = SHEET; const run = across - HANG; const between = wide - across * 2;
+export function sheet(marks: readonly Landed[], way: number, ways: number, dye: readonly [string, string], randomFor: (words: string) => Random, piece: Nine = WIDE): string {
+  const { across, wide, tall } = piece; const run = across - HANG; const between = wide - across * 2;
   let ink = ''; let over = ''; let turn = way; let edge = way * 3; let drawnOut = way; let ripped: ((mark: string) => string) | null = null;
   marks.forEach(({ what, size }, i) => {
     const random = randomFor(`${way}/${i}/${what}`);
     if (what === 'grime' && size > 1) {
       // Brown with handling all round, on every sheet: thin here, and to the full depth of the margin there.
-      ink += `<g transform='translate(${HANG} ${HANG})'>${ring(edging(random, { ...SHEET, wide: SHEET.wide - HANG * 2, tall: SHEET.tall - HANG * 2 }, BAND - 1, 1), '#2a1606', 0.2 + size * 0.05)}</g>`;
+      ink += `<g transform='translate(${HANG} ${HANG})'>${ring(edging(random, { ...piece, wide: wide - HANG * 2, tall: tall - HANG * 2 }, BAND - 1, 1), '#2a1606', 0.2 + size * 0.05)}</g>`;
       return;
     }
     const mine = (i * 3 + way * 2) % ways;
     if (mine > (size === 1 && what !== 'rip' && what !== 'corner' ? 2 : 1) && !(what === 'mend' && ripped)) return;
     if (isCorner(what, size)) {
       // Tape only across the two corners where it leans the same way: from two sheets side by side it would point like an arrow.
-      const one = corner(SHEET, what === 'tape' ? (way % 2 ? 0 : 3) : (turn += what === 'blood' || what === 'soak' ? 0 : 1) % 4, HANG, cornerMark(what, size, random, dye));
+      const one = corner(piece, what === 'tape' ? (way % 2 ? 0 : 3) : (turn += what === 'blood' || what === 'soak' ? 0 : 1) % 4, HANG, cornerMark(what, size, random, dye));
       if (what === 'tape') over += one; else ink += one;
       return;
     }
@@ -176,7 +186,7 @@ export function sheet(marks: readonly Landed[], way: number, ways: number, dye: 
     // Along the top or the foot: beside one of the corners, or drawn out between them.
     const foot = what === 'grime' ? true : what === 'ring' ? false : (edge += 1) % 2 === 0;
     const long = LOOSE_SHAPE.has(what) && (what === 'grime' || (drawnOut += 1) % 3 === 0);
-    const half = what === 'mend' ? 16 : what === 'ring' ? 34 : [0, 40, 70, 92][size];
+    const half = Math.min(run * 0.38, what === 'mend' ? 16 : what === 'ring' ? 34 : [0, 40, 70, 92][size]);
     const x = long ? wide / 2 + (random() - 0.5) * 30 : what === 'ring' || (edge >> 1) % 2 ? HANG + 26 + half * 0.6 + random() * Math.max(0, run - 32 - half * 1.6) : wide - HANG - 26 - half * 0.6 - random() * Math.max(0, run - 32 - half * 1.6);
     const middle = long ? x : x < wide / 2 ? Math.min(x, across - half) : Math.max(x, wide - across + half);
     const place = (one: string) => `<g transform='${foot ? `matrix(1 0 0 -1 ${at2(middle)} ${tall - HANG})` : `translate(${at2(middle)} ${HANG})`}'>${one}</g>`;
@@ -217,11 +227,11 @@ function rubbed(random: Random, from: number, to: number, deep: number, middle: 
  * down to steel, in a thin line at a corner where a hand comes down, and a little longer each
  * time. A border picture takes the place of a border, so it draws the button's own frame first.
  */
-export const BUTTON: Nine = { across: 44, down: 24, wide: 100, tall: 56 };
+export const BUTTON: Nine = { across: 38, down: 20, wide: 88, tall: 48 };
 export function button(marks: readonly Landed[], way: number, randomFor: (words: string) => Random): string {
   if (marks.length === 0) return '';
   return `<path d='M1.5 1.5h${BUTTON.wide - 3}v${BUTTON.tall - 3}h-${BUTTON.wide - 3}z' fill='none' stroke='#17100b' stroke-width='3'/>${marks.map(({ what, size }, i) => {
-    const random = randomFor(`${way}/${i}/button`); const long = 9 + size * 6 + random() * 8; const high = 7 + size * 3 + random() * 4;
+    const random = randomFor(`${way}/${i}/button`); const long = Math.min(37, 9 + size * 6 + random() * 8); const high = Math.min(19, 7 + size * 3 + random() * 4);
     // Round the corner: out along the top, back along the inside of it, and down the side.
     const round = (along: number, down: number, deep: number) => path([[0, 0], [along, 0], ...rubbed(random, deep, along, deep, 0.05).reverse(), ...rubbed(random, deep, down, deep * 0.9, 0.05).map(([y, x]): Point => [x, y]), [0, down]]);
     return corner(BUTTON, [0, 3, 1, 2][(i + way) % 4], 0, fill(round(long, high, 2.4), what === 'rust' ? '#8a5433' : '#8f887b', 0.9) + fill(round(long * 0.6, high * 0.55, 1.1), what === 'rust' ? '#b9805a' : '#cfc6b3', 0.75));
@@ -229,13 +239,13 @@ export function button(marks: readonly Landed[], way: number, randomFor: (words:
 }
 
 /** A leather door plate: its dye rubbed off along the edges. Never at its corners, which are round. */
-export const HIDE: Nine = { across: 140, down: 40, wide: 300, tall: 90 };
+export const HIDE: Nine = { across: 82, down: 40, wide: 200, tall: 100 };
 export function hide(marks: readonly Landed[], way: number, share: number, randomFor: (words: string) => Random, round = 7): string {
   const end = late(share); const random = randomFor(`${way}/hide`);
   const all = end ? ring(edging(random, HIDE, 6 + end * 11, round), '#a87c50', 0.3 + end * 0.32) + ring(edging(random, HIDE, 3 + end * 6, round), '#d3ab7c', 0.2 + end * 0.3) : '';
   return all + marks.map(({ what, size }, i) => {
     if (what === 'tape' && (i + way) % 2) return '';
-    const random = randomFor(`${way}/${i}/hide`); const half = Math.min(56, 16 + size * 16); const x = 24 + half + random() * Math.max(0, 114 - half * 2);
+    const random = randomFor(`${way}/${i}/hide`); const half = Math.min(28, 10 + size * 8); const x = 22 + half + random() * Math.max(0, 58 - half * 2);
     return corner(HIDE, (i + way * 2) % 4, 0, fill(path([...rubbed(random, x - half, x + half, 2.6 + size, 0.5), [x + half, 0], [x - half, 0]]), '#a87c50', 0.55) + fill(path([...rubbed(random, x - half * 0.7, x + half * 0.6, 1.2 + size * 0.5, 0.4), [x, 0]]), '#d3ab7c', 0.45));
   }).join('');
 }
@@ -244,14 +254,14 @@ export function hide(marks: readonly Landed[], way: number, share: number, rando
 const tenths = (share: number) => Math.round(share * 10) / 10;
 
 /** The wooden frame of a chalkboard, `thick` px of it: knocks where the varnish is gone, and chalk dust that has settled along the foot of the slate. */
-export const FRAME: Nine = { across: 150, down: 40, wide: 340, tall: 100 };
+export const FRAME: Nine = { across: 110, down: 40, wide: 280, tall: 100 };
 export function frame(share: number, thick: number, randomFor: (words: string) => Random): string {
   const much = tenths(share); if (much === 0) return '';
   const random = randomFor(`frame/${thick}`); const { wide, tall } = FRAME;
   let ink = `<path d='M${thick} ${tall - thick - 12}h${wide - thick * 2}v12h-${wide - thick * 2}z' fill='url(#k)'/>`;
   for (let i = 0; i < 8; i += 1) {
     // Every one is thought up, so the ones that have landed stay where they are.
-    const x = 16 + random() * 112; const which = random() < 0.62 ? 2 + (i % 2) : i % 2; const long = 5 + random() * 11;
+    const x = 17 + random() * 76; const which = random() < 0.62 ? 2 + (i % 2) : i % 2; const long = 5 + random() * 11;
     const one = path([...rubbed(random, x - long, x + long, Math.min(thick * 0.55, 2.5 + random() * 4), 0.3 + random() * 0.4), [x + long, 0], [x - long, 0]]);
     if (i < much * 8) ink += corner(FRAME, which, 0, by(0.6, 1, fill(one, '#1c0f06', 0.6)) + fill(one, '#b58b5a', 0.8));
   }
@@ -287,7 +297,7 @@ export function tag(share: number, way: number): string {
 }
 
 /** A card in a frame of its own, or bound along one side: thumbed and soft at the corners, inside the frame. */
-export const CARD: Nine = { across: 130, down: 34, wide: 380, tall: 118 };
+export const CARD: Nine = { across: 100, down: 34, wide: 320, tall: 118 };
 export function card(marks: readonly Landed[], randomFor: (words: string) => Random): string {
   let bent = 0;
   return marks.filter(({ what, size }) => what === 'grime' || (what === 'thumb' && size < 3) || what === 'crease').map(({ what, size }, i) => {

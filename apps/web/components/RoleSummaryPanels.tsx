@@ -304,7 +304,7 @@ export function CoachSummaryPanel({
 
   if (activeAthletes === 0) {
     return (
-      <div className="mb-[var(--s6)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] mat-leather p-[var(--s5)]">
+      <div data-kept="" className="mb-[var(--s6)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] mat-leather p-[var(--s5)]">
         <p className="t-label">Your floor</p>
         <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
           Nobody is assigned to you yet. Injuries, reviews and assignments start counting here the
@@ -325,7 +325,7 @@ export function CoachSummaryPanel({
       </div>
 
       {/* Injury Flags */}
-      <div className={injuriesFlagged
+      <div data-kept="" className={injuriesFlagged
         ? 'rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] bg-[color-mix(in_srgb,var(--restricted)_16%,transparent)] p-[var(--s4)]'
         : KPI_TILE}
       >

@@ -295,7 +295,7 @@ export default function CoachPassbookPage() {
               ]}
               left={(
                 <>
-            <section className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+            <section data-kept="" className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
               <h2 id="passbook-athlete-name" className={newLook ? s.name : 't-command text-[length:var(--t-lg)]'}>{book.athlete.full_name}</h2>
               <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                 {book.athlete.weight_class || 'No weight class recorded'} · {humanize(book.athlete.gym_status)}

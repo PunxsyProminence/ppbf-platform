@@ -15,9 +15,11 @@ import path from 'node:path';
 import { LOOK_KEY } from './looks';
 import { ROOMS } from './roomOf';
 import WallWear from './WallWear';
-import { beside, buttons, post, rope, sheets, wall, WAYS } from './wear/compose';
+import { beside, buttons, PLACES, post, rope, sheets, wall } from './wear/compose';
 import { landed, MARKS, MOCKUP, staysClean } from './wear/marks';
-import { FREE, OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, OWN_STEEL, places, rules } from './wear/rules';
+import { HANG, NARROW, WIDE } from './wear/paper';
+import { rules } from './wear/rules';
+import { fitOf, OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, OWN_STEEL, WAYS } from './wear/stamp';
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
 const at = usePathname as unknown as jest.Mock;
@@ -95,10 +97,50 @@ describe('the share', () => {
 
 /** Every mark in a picture, one by one. */
 const pieces = (picture: string) => (picture === 'none' ? [] : decodeURIComponent(picture.slice(picture.indexOf(',') + 1)).replace(/<defs>.*?<\/defs>/, '').split(/(?=<svg x=)/).slice(1).map((one) => one.replace(/<\/svg>"\)$/, '')));
+/** The marks in a picture of nine pieces: whatever stands on its own in it. */
+function marksIn(picture: string): string[] {
+  if (picture === 'none') return [];
+  const ink = decodeURIComponent(picture.slice(picture.indexOf(',') + 1, picture.lastIndexOf('</svg>'))).replace(/^<svg[^>]*>/, '').replace(/<defs>.*?<\/defs>/, '');
+  const found: string[] = []; let depth = 0; let start = 0;
+  for (const tag of ink.matchAll(/<(\/?)(\w+)[^>]*?(\/?)>/g)) {
+    if (tag[1]) depth -= 1;
+    if (depth === 0 && !tag[1]) start = tag.index;
+    if (!tag[1] && !tag[3]) depth += 1;
+    if (depth === 0) found.push(ink.slice(start, tag.index + tag[0].length));
+  }
+  return found;
+}
+type Point = [number, number];
+/** Every point a picture is drawn through, where it comes to lie in the picture. */
+function pointsIn(picture: string): Point[] {
+  const found: Point[] = []; const held: number[][] = [[1, 0, 0, 1, 0, 0]];
+  const into = ([a, b, c, d, e, f]: number[], [g, h, i, j, k, l]: number[]) => [a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f];
+  const body = decodeURIComponent(picture).replace(/<defs>.*?<\/defs>/, '');
+  for (const [tag, shut, name, , closed] of body.matchAll(/<(\/?)(g|path)([^>]*?)(\/?)>/g)) {
+    if (shut) { held.pop(); continue; }
+    let at = held[held.length - 1];
+    for (const [, how, numbers] of (tag.match(/transform='([^']*)'/)?.[1] ?? '').matchAll(/(\w+)\(([^)]*)\)/g)) {
+      const n = numbers.trim().split(/[\s,]+/).map(Number); const turn = (n[0] * Math.PI) / 180;
+      at = into(at, how === 'matrix' ? n : how === 'translate' ? [1, 0, 0, 1, n[0], n[1] ?? 0] : how === 'scale' ? [n[0], 0, 0, n[1] ?? n[0], 0, 0] : [Math.cos(turn), Math.sin(turn), -Math.sin(turn), Math.cos(turn), 0, 0]);
+    }
+    if (name === 'g') { if (!closed) held.push(at); continue; }
+    let x = 0; let y = 0; let does = ''; const words = tag.match(/ d='([^']*)'/)?.[1].match(/[a-zA-Z]|-?\d*\.?\d+/g) ?? [];
+    for (let i = 0; i < words.length;) {
+      if (/[a-zA-Z]/.test(words[i])) { does = words[i]; i += 1; if (/z/i.test(does)) continue; }
+      const take = (n: number) => words.slice(i, (i += n)).map(Number);
+      const from = does === does.toLowerCase() ? [x, y] : [0, 0];
+      if (/h/i.test(does)) x = from[0] + take(1)[0];
+      else if (/v/i.test(does)) y = from[1] + take(1)[0];
+      else { const n = take(/a/i.test(does) ? 7 : 2); x = from[0] + n[n.length - 2]; y = from[1] + n[n.length - 1]; }
+      found.push([at[0] * x + at[2] * y + at[4], at[1] * x + at[3] * y + at[5]]);
+    }
+  }
+  return found;
+}
 /** How much is drawn in one: its shapes. */
 const shapes = (picture: string) => picture.split('<path ').length - 1;
 /** Everything that hangs in a room but its wall. */
-const hung = (share: number, room: 'floor' | 'corner') => { const { hides, frames, brass, steel, pad, tags, card } = beside(share, room); return [...sheets(share, room), ...buttons(share, room), ...hides, ...Object.values(frames), brass, steel, pad, ...tags, card, post(share), rope(share, 0)]; };
+const hung = (share: number, room: 'floor' | 'corner') => { const { hides, frames, brass, steel, pad, tags, card } = beside(share, room); return [...sheets(share, room).flatMap(({ wide, narrow }) => [wide, narrow]), ...buttons(share, room), ...hides, ...Object.values(frames), brass, steel, pad, ...tags, card, post(share), rope(share, 0)]; };
 const hundred = Array.from({ length: 101 }, (_, i) => i / 100);
 
 describe('the marks', () => {
@@ -148,28 +190,85 @@ describe('the marks', () => {
     expect(all.reduce((sum, one) => sum + one)).toBeGreaterThan(half.reduce((sum, one) => sum + one) * 1.3);
   });
 
-  it('are other ones on each sheet beside another: seven ways, and no two torn alike', () => {
-    const worn = sheets(1, 'floor');
-    expect(worn).toHaveLength(WAYS);
-    expect(new Set(worn).size).toBe(WAYS);
-    // What is torn is drawn in the dark of the wall behind it: no such shape is on two of them.
-    const tears = worn.flatMap((one) => [...decodeURIComponent(one).matchAll(/fill='#120b07'[^>]*d='([^']+)'/g)].map(([, d]) => d));
-    expect(tears.length).toBeGreaterThan(WAYS * 2);
-    expect(new Set(tears).size).toBe(tears.length);
+  it.each(['wide', 'narrow'] as const)('stay where they landed on a %s sheet, whatever lands later', (size) => {
+    for (let way = 0; way < WAYS; way += 1) {
+      let before: string[] = [];
+      for (const [time] of MARKS.filter(([, on]) => on === 'paper')) {
+        const now = marksIn(sheets(time, 'floor')[way][size]);
+        // Each that was there is there now, just as it was; and nothing is taken away to make room.
+        expect([way, time, before.filter((one) => !now.includes(one)).length]).toEqual([way, time, 0]);
+        expect(now.length).toBeGreaterThanOrEqual(before.length);
+        before = now;
+      }
+      expect(before.length).toBeGreaterThan(8);
+    }
   });
 
-  it.each([
-    ['side by side in one box', (n: number) => Array.from({ length: n }, () => '<i class="sheet"></i>').join('')],
-    ['each in a box of its own', (n: number) => Array.from({ length: n }, () => '<div><i class="sheet"></i></div>').join('')],
-    ['each in a box in a box', (n: number) => Array.from({ length: n }, () => '<section><div><i class="sheet"></i></div></section>').join('')],
-  ])('are dealt out so that neighbours differ, %s', (_how, page) => {
-    document.body.innerHTML = `<main><div>${page(16)}</div></main>`;
-    const dealt = [...document.querySelectorAll('.sheet')].map((one) => Array.from({ length: WAYS }, (_, way) => way).filter((way) => one.matches(`:is(${places(way)})`)));
-    document.body.innerHTML = '';
-    expect(dealt).toHaveLength(16);
-    expect(dealt.every((ways) => ways.length === 1)).toBe(true);
-    // Not its neighbour's, and not the one's under it in rows of two to six.
-    dealt.forEach(([way], i) => { for (const apart of [1, 2, 3, 4, 5, 6]) if (i >= apart) expect([i, apart, dealt[i - apart][0] === way]).toEqual([i, apart, false]); });
+  it('stay where they landed on buttons and ropes', () => {
+    let before: string[][] = [[], [], [], []];
+    for (const share of [0.1, 0.25, 0.4, 0.6, 0.75, 0.85, 1]) {
+      const now = [...buttons(share, 'corner').map(marksIn), pieces(rope(share, 1))];
+      now.forEach((marks, i) => expect([share, i, before[i].filter((one) => !marks.includes(one))]).toEqual([share, i, []]));
+      before = now;
+    }
+    expect(before.every((marks) => marks.length > 2)).toBe(true);
+  });
+
+  it('are other ones on each way a sheet is worn, and no two are torn alike', () => {
+    const all = sheets(1, 'floor');
+    expect(all).toHaveLength(WAYS);
+    for (const worn of [all.map(({ wide }) => wide), all.map(({ narrow }) => narrow)]) {
+      expect(new Set(worn).size).toBe(WAYS);
+      // What is torn is drawn in the dark of the wall behind it: no such shape is on two of them.
+      const tears = worn.flatMap((one) => [...decodeURIComponent(one).matchAll(/fill='#120b07'[^>]*d='([^']+)'/g)].map(([, d]) => d));
+      expect(tears.length).toBeGreaterThan(WAYS * 2);
+      expect(new Set(tears).size).toBe(tears.length);
+    }
+  });
+
+  it('keep to the margin of a sheet, where no word begins', () => {
+    // In px, and written out here: a word begins 13px in on the narrowest margin there is, and a corner is cut off before the first of them.
+    for (const [size, { wide, tall }] of [['wide', WIDE], ['narrow', NARROW]] as const) {
+      for (const [way, one] of sheets(1, 'floor').entries()) {
+        const points = pointsIn(one[size]);
+        expect(points.length).toBeGreaterThan(500);
+        const deep = points.map(([x, y]) => [Math.min(x, wide - x) - HANG, Math.min(y, tall - y) - HANG]).filter(([x, y]) => Math.min(x, y) > 13.5 && x + y > 34);
+        expect([size, way, deep]).toEqual([size, way, []]);
+        // And none is cut off by the edge of the picture: 20px is as far as tape hangs over.
+        expect([size, way, points.filter(([x, y]) => x < -0.5 || y < -0.5 || x > wide + 0.5 || y > tall + 0.5)]).toEqual([size, way, []]);
+      }
+    }
+  });
+
+  it('lie on the sheet and not beside it, whatever its size', () => {
+    // A browser shrinks the corners of a border picture that do not fit, and not how far it hangs over: this is how far that puts a tear outside its sheet.
+    const beside = (width: number, height: number) => {
+      const fit = fitOf(width, height); if (fit === '') return 0;
+      const { across, down } = fit === 'wide' ? WIDE : NARROW;
+      return HANG * (1 - Math.min(1, (width + HANG * 2) / (across * 2), (height + HANG * 2) / (down * 2)));
+    };
+    const off: [number, number, number][] = [];
+    for (let width = 40; width <= 1500; width += 1) for (const height of [20, 50, 59, 60, 62, 76, 84, 91, 140, 900]) if (beside(width, height) > 0) off.push([width, height, beside(width, height)]);
+    expect(off).toEqual([]);
+    // A phone's sheets, and the small tiles on a desk, are worn too.
+    expect([fitOf(323, 90), fitOf(155, 91), fitOf(227, 91), fitOf(1186, 92)]).toEqual(['narrow', 'narrow', 'narrow', 'wide']);
+    for (const { wide, narrow } of sheets(1, 'floor')) {
+      expect(wide.endsWith(` ${WIDE.down} ${WIDE.across} / ${WIDE.down}px ${WIDE.across}px`)).toBe(true);
+      expect(narrow.endsWith(` ${NARROW.down} ${NARROW.across} / ${NARROW.down}px ${NARROW.across}px`)).toBe(true);
+    }
+  });
+
+  it('leave two thirds of every rope a rope, at any width', () => {
+    for (const which of [0, 1, 2]) {
+      const tapes = [...rope(1, which).matchAll(/<svg x='([\d.]+)%25' y='-4' width='([\d.]+)%25'/g)].map(([, x, wide]): Point => [Number(x), Number(x) + Number(wide)]);
+      expect(tapes.length).toBeGreaterThan(8);
+      // In every stretch of it, so that a pad over the middle does not leave the taped ends alone.
+      for (let place = 0; place < PLACES; place += 1) {
+        const [from, to] = [(place * 100) / PLACES, ((place + 1) * 100) / PLACES];
+        const on = Array.from({ length: 400 }, (_, i) => from + ((to - from) * (i + 0.5)) / 400).filter((at) => tapes.some(([a, b]) => at >= a && at <= b)).length / 400;
+        expect(on).toBeLessThanOrEqual(1 / 3);
+      }
+    }
   });
 
   it('lie in other places in every room, and in the same places every time', () => {
@@ -186,15 +285,6 @@ describe('the marks', () => {
     expect([...all.matchAll(/url\(([^)]{0,30})/g)].map(([, one]) => one).filter((one) => !/^(?:#|"data:image)/.test(one))).toEqual([]);
   });
 });
-
-/** The parts and cards that are kept up wherever they stand, and in how many places each says so. */
-const KEPT: [file: string, marks: number][] = [
-  ['components/RefusalStamp.tsx', 2], ['components/SafetyAttentionBadge.tsx', 2], ['components/MedicalRestrictionNotice.tsx', 2], ['components/MedicalRestrictionsPanel.tsx', 1], ['components/TrainingHoldBanner.tsx', 2],
-  ['components/PastTrainingHolds.tsx', 1], ['components/PainReportsPanel.tsx', 1], ['components/PainNoteReader.tsx', 2], ['components/MyInjuries.tsx', 1], ['components/ReturnPlanBlock.tsx', 1], ['components/AthletePhysicalsPanel.tsx', 1],
-  ['components/SparringIncidentsPanel.tsx', 1], ['components/SparringSymptomCheck.tsx', 1], ['components/SessionContactLevels.tsx', 3], ['components/MinorLimitsPanel.tsx', 1], ['components/AthleteMediaConsentPanel.tsx', 1], ['components/UsabMembershipPanel.tsx', 1],
-  // The Morning check on the gym office, with its slips and Open Safety Review; the Safety & Consent card on the family home; what needs a coach; how an athlete feels.
-  ['components/GymOfficeSafetyStrip.tsx', 1], ['components/ParentHub.tsx', 1], ['components/CoachNeedsYouStrip.tsx', 1], ['components/CoachHomeBoard.tsx', 1], ['components/RoleSummaryPanels.tsx', 1], ['app/shadow/scout/page.tsx', 1],
-];
 
 /** Every page that is kept clean. A page that joins or leaves this list does so on purpose. */
 const CLEAN = [
@@ -222,52 +312,10 @@ describe('where wear never goes', () => {
   });
 });
 
-describe('what is kept up on a page that wears', () => {
-  /** A sheet with this in it, or this itself: whether wear may be laid on it. */
-  const mayWear = (inside: string, on = '<div class="mat-paper" id="it">') => {
-    document.body.innerHTML = `<main>${on}${inside}</div></main>`;
-    const may = document.getElementById('it')!.matches(`#it${FREE}`);
-    document.body.innerHTML = '';
-    return may;
-  };
-
-  it('is not an ordinary sheet', () => {
-    for (const plain of ['', '<h2>Class tonight</h2><a href="/schedule">Open Schedule</a>', '<span class="badge badge--filed">Filed</span>', '<span class="badge badge--cleared">Done</span>']) expect([plain, mayWear(plain)]).toEqual([plain, true]);
-  });
-
-  it.each([
-    ['a part that says so', '<section data-kept=""></section>'],
-    ['the medical stop', '<span class="badge badge--locked">Not cleared</span>'],
-    ['a restriction', '<span class="badge badge--restricted">Restricted</span>'],
-    ['a warning', '<div class="alert alert--warning"></div>'],
-    ['a critical notice', '<div class="alert alert--critical"></div>'],
-    ['words in the colour of a warning', '<p class="text-[color:var(--restricted-ink)]">Not saved</p>'],
-    ...['/parent/safety', '/parent/consent', '/admin/waiver-status', '/coach/medical-restrictions', '/coach/injuries', '/coach/sparring-caps', '/admin/compliance-center', '/admin/escalations', '/coach/athlete-limits', '/coach/credentials'].map((to): [string, string] => [`a way to ${to}`, `<a class="btn" href="${to}">Open</a>`]),
-  ])('is a sheet with %s on it', (_what, inside) => expect(mayWear(inside)).toBe(false));
-
-  it.each([
-    ['a notice', '<div class="alert mat-paper" id="it">'], ['something that is called out', '<div role="alert" class="mat-paper" id="it">'], ['a tag', '<div class="badge" id="it">'], ['a stamp', '<div class="stamp" id="it">'],
-    ['a plate', '<div class="plaque" id="it">'], ['an unread flag', '<div data-unread="" id="it">'], ['a sheet inside a part that is kept', '<section data-kept=""><div class="mat-paper" id="it">'], ['a sheet inside a notice', '<div class="alert"><div class="mat-paper" id="it">'],
-    ['a sheet that leads to safety', '<a href="/coach/athlete-safety" class="tile" id="it">'],
-  ])('is %s', (_what, on) => expect(mayWear('', on)).toBe(false));
-
-  it.each(KEPT)('is %s, in the markup of each', (file, marks) => {
-    // The part or the card is about nothing else: it says so on the outside of every form it takes.
-    expect(read(file).match(/\bdata-kept=""/g)).toHaveLength(marks);
-  });
-
-  it('is every part whose name says what it is about', () => {
-    const names = (readdirSync(path.join(WEB, 'components')) as string[]).filter((file) => /^(?!.*\.test\.).*\.tsx$/.test(file) && /Safety|Medical|Consent|Waiver|Injur|Pain(?!t)|Refusal|TrainingHold|Physicals|Sparring(?!Report)|ReturnPlan|MinorLimits|ContactLevels/.test(file));
-    expect(names.length).toBeGreaterThan(12);
-    const known = KEPT.map(([file]) => path.basename(file));
-    expect(names.filter((name) => !known.includes(name))).toEqual([]);
-  });
-});
-
 describe('the sheet it is written in', () => {
   const nine = (name: string) => `url("data:${name}") 4 4 / 4px 4px`;
   const css = rules({
-    share: 0.5, wall: 'url("data:w")', sheets: Array.from({ length: WAYS }, (_, i) => nine(`s${i}`)), buttons: [nine('b')], ropes: ['url("data:r")'], post: undefined,
+    share: 0.5, wall: 'url("data:w")', sheets: Array.from({ length: WAYS }, (_, i) => ({ wide: nine(`s${i}`), narrow: nine(`n${i}`) })), buttons: [nine('b')], ropes: ['url("data:r")'], post: undefined,
     beside: { hides: ['none', nine('h')], frames: { 8: nine('f8'), 14: nine('f14') }, brass: nine('m'), steel: nine('i'), pad: nine('p'), tags: [nine('t')], card: nine('c') },
   });
   const each = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.replace('@media screen and (forced-colors: none)', '').trim(), says }));
@@ -293,14 +341,15 @@ describe('the sheet it is written in', () => {
     expect(read('app/house-look.css')).toMatch(/--mark: var\(--paper-mark\); --under-stamp: none;/);
   });
 
-  it('names no tag, stamp, notice, field or photo but to leave it out', () => {
-    const named = css.replaceAll(FREE, '').replaceAll(FREE.slice(0, FREE.indexOf(':not(:has(')), '').replace(/:has\(\[data-kept\][^{]*?\) \*\)/g, '');
-    expect(named).not.toMatch(/\.(?:badge|stamp|alert|plaque|input|select|textarea|photo|frame-in)|video|img|data-refusal/);
+  it('names no tag, stamp, notice, field or photo, and asks no sheet what it holds', () => {
+    expect(css).not.toMatch(/\.(?:badge|stamp|alert|plaque|input|select|textarea|photo|frame-in)|video|img|data-refusal|data-kept/);
+    // `:has()` in a rule is asked again of every sheet whenever anything is put on the page.
+    expect(css).not.toContain(':has(');
   });
 
-  it('leaves a button that is picked, busy, off or dangerous its own plain ground', () => {
+  it('leaves a button that is picked, busy or off its own plain frame', () => {
     const button = each.find(({ says }) => says.includes('data:b'))?.on ?? '';
-    for (const state of ['.btn--danger', ':disabled', "[aria-disabled='true']", "[aria-busy='true']", "[aria-pressed='true']", '[aria-current]', "[aria-selected='true']"]) expect(button).toContain(state);
+    for (const state of [':disabled', "[aria-disabled='true']", "[aria-busy='true']", "[aria-pressed='true']", '[aria-current]', "[aria-selected='true']"]) expect(button).toContain(state);
   });
 
   it('still fits the house look: a sheet there has one strip for a border, and --stock first on its ground', () => {

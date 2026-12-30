@@ -2,7 +2,8 @@ import type { HouseRoom } from '../roomOf';
 import { afresh, by, postMark, POST, SHADES, soot, spilt, STUFF, taped, texture, wallMark } from './draw';
 import { randomOf } from './field';
 import { MARKS } from './marks';
-import { BRASS, brass, BUTTON, button, CARD, card, CHALK, FRAME, frame, HIDE, hide, type Landed, type Nine, PAPER_SHADES, SHEET, sheet, STEEL, steel, TAG, tag, TARNISH } from './paper';
+import { BRASS, brass, BUTTON, button, CARD, card, CHALK, FRAME, frame, HIDE, hide, type Landed, type Nine, NARROW, PAPER_SHADES, sheet, STEEL, steel, TAG, tag, TARNISH, WIDE } from './paper';
+import { BUTTONS, WAYS } from './stamp';
 
 /** Written as a picture a style sheet can point at. Nothing is fetched for it: the picture is in the address. */
 const picture = (ink: string, defs = '', style = '', wide = '100%', tall = '100%') => `url("data:image/svg+xml,${`<svg xmlns='http://www.w3.org/2000/svg' width='${wide}' height='${tall}'>${style && `<style>${style}</style>`}${defs && `<defs>${defs}</defs>`}${ink}</svg>`.replaceAll('%', '%25').replaceAll('#', '%23')}")`;
@@ -38,7 +39,7 @@ export function wall(share: number, room: HouseRoom): string {
     // How far along and down, in hundredths of the screen, and how far off that point the middle of the mark is.
     let x = right ? 100 : 0; let y = 18 + random() * 74; let off = (right ? -1 : 1) * (random() * 46 - 6); let hold: 'middle' | 'top' | 'foot' = 'middle';
     const pale = what === 'patch' || what === 'duct' || what === 'hole';
-    const cracks = what === 'crack' && STUFF[room]?.kind !== 'wood' && STUFF[room]?.kind !== 'cloth';
+    const cracks = what === 'crack' && !['wood', 'soft', 'cloth'].includes(STUFF[room]?.kind ?? '');
     if ('post' in mark) off = right ? -13 : 13;
     else if (what === 'low') { x = size > 3 ? (room === 'cabinet' ? 100 : 50) : 12 + random() * 76; y = 100; off = 0; hold = 'foot'; }
     else if (what === 'high' || what === 'leak') { x = what === 'leak' ? (right ? 93 : 7) : 40 + random() * 45; y = 0; off = 0; hold = 'top'; }
@@ -56,7 +57,7 @@ export function wall(share: number, room: HouseRoom): string {
     else if (!pale && pick > 0.62) { x = 10 + random() * 80; y = 17 + random() * 12; off = 0; }
     const dark = Math.min(0.5, Math.hypot(x / 100 - lampX, (y / 100 - lampY) * 0.9) * 0.5);
     const own = STUFF[room] ?? POST;
-    const drawn = 'post' in mark ? postMark(what, size, own.kind === 'wood' ? POST : own, random, 26, dark, right ? 'right' : 'left') : wallMark(what, size, room, random, dark);
+    const drawn = 'post' in mark ? postMark(what, size, own.kind === 'wood' || own.kind === 'soft' ? POST : own, random, 26, dark, right ? 'right' : 'left') : wallMark(what, size, room, random, dark);
     if (room === 'cabinet' && what === 'patch' && size > 3) off = drawn.wide / 2;
     // Words begin at the left: what is pale keeps to the first 40px there.
     if (pale && !right && size < 4) off = 12 + random() * 26 - drawn.wide / 2;
@@ -79,23 +80,27 @@ export function post(share: number): string {
     return `<svg x='50%' y='${(10 + random() * 78).toFixed(0)}%' overflow='visible'>${by(-drawn.wide / 2, -drawn.tall / 2, drawn.ink)}</svg>`;
   }).join(''), SHADES + theTexture());
 }
+/** A rope is taped where it wears: in eight places along it, each no more than a third of its stretch, so at any width at most a third of a rope is tape. A place that is taped again has the new tape over the old. */
+export const PLACES = 8;
 export function rope(share: number, which: number): string {
-  const wraps = soFar(share, 'post').filter((one) => one.what === 'tape').flatMap(({ size, index }) => Array.from({ length: size > 2 ? size + 1 : size }, (_, k) => ({ size, words: `rope/${which}/${index}/${k}` })));
-  if (wraps.length === 0) return 'none';
+  const tapes = soFar(share, 'post').filter((one) => one.what === 'tape').flatMap(({ size, index }) => Array.from({ length: size > 1 ? 2 : 1 }, (_, k) => ({ size, words: `rope/${which}/${index}/${k}` })));
+  if (tapes.length === 0) return 'none';
   afresh();
-  return picture(wraps.map(({ size, words }) => {
-    const random = randomOf(words); const drawn = taped(random, 26 + random() * 14 * size, 20, size > 1 ? 'duct' : 'cloth', (random() - 0.5) * 8);
-    return `<svg x='${(4 + random() * 92).toFixed(1)}%' overflow='visible'>${by(-drawn.wide / 2, -4, drawn.ink)}</svg>`;
+  const stretch = 100 / PLACES;
+  return picture(tapes.map(({ size, words }, i) => {
+    // Round the places by threes, from another one on each rope. How far along its stretch is the place's own, so tape comes to lie on tape.
+    const place = (i * 3 + which * 2) % PLACES; const random = randomOf(words); const near = randomOf(`rope/${which}/${place}`)();
+    const wide = stretch * Math.min(0.32, 0.12 + size * 0.05 + random() * 0.05); const middle = place * stretch + stretch * (0.17 + near * 0.66);
+    const drawn = taped(random, 60, 20, size > 1 ? 'duct' : 'cloth', 0);
+    return `<svg x='${(middle - wide / 2).toFixed(2)}%' y='-4' width='${wide.toFixed(2)}%' height='${Math.round(drawn.tall)}' viewBox='0 0 ${Math.round(drawn.wide)} ${Math.round(drawn.tall)}' preserveAspectRatio='none'>${drawn.ink}</svg>`;
   }).join(''));
 }
 
-/** How many ways a sheet can be worn. Seven, so that what stands side by side, or under each other in rows of any usual length, is never the same one (rules.ts deals them out). */
-export const WAYS = 7;
-export function sheets(share: number, room: HouseRoom): string[] {
+/** Each way a sheet can be worn, for a wide one and a narrow one. */
+export function sheets(share: number, room: HouseRoom): { readonly wide: string; readonly narrow: string }[] {
   const marks = soFar(share, 'paper');
-  return Array.from({ length: WAYS }, (_, way) => nine(sheet(marks, way, WAYS, spilt(room), (words) => randomOf(`${room}/${words}`)), SHEET, PAPER_SHADES));
+  return Array.from({ length: WAYS }, (_, way) => { const one = (piece: Nine) => nine(sheet(marks, way, WAYS, spilt(room), (words) => randomOf(`${room}/${words}`), piece), piece, PAPER_SHADES); return { wide: one(WIDE), narrow: one(NARROW) }; });
 }
-export const BUTTONS = 3;
 export function buttons(share: number, room: HouseRoom): string[] {
   const marks = soFar(share, 'button');
   return Array.from({ length: BUTTONS }, (_, way) => nine(button(marks, way, (words) => randomOf(`${room}/${words}`)), BUTTON));

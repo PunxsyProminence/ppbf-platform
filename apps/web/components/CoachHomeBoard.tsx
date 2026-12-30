@@ -358,7 +358,7 @@ export default function CoachHomeBoard({ floor, counts }: CoachHomeBoardProps) {
       <nav className={s.doors} data-own aria-label="On the floor">
         <Link className={s.door} href="/coach/floor-groups"><DoorFace drawn="ring" name="Groups" words="Split the room" /></Link>
         <Link className={s.door} href="/coach/test-day"><DoorFace drawn="watch" name="Test day" words="Stopwatch and tape" /></Link>
-        <button type="button" ref={readingsDoor} className={s.door} aria-expanded={readingsOpen} onClick={() => setReadingsOpen(!readingsOpen)}>
+        <button data-kept="" type="button" ref={readingsDoor} className={s.door} aria-expanded={readingsOpen} onClick={() => setReadingsOpen(!readingsOpen)}>
           <DoorFace drawn="book" name="How they feel" words={board.readings.words} />
         </button>
       </nav>

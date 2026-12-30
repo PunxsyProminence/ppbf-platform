@@ -325,7 +325,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   const unanswered = draft ? draft.chances.filter((each) => each.mine === null) : [];
 
   return (
-    <section data-surface="kiosk" aria-labelledby={headingId} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+    <section data-kept="" data-surface="kiosk" aria-labelledby={headingId} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
       <h2 id={headingId} className="t-eyebrow">Pose drafts</h2>
       {list.kind === 'refused' ? <p className={TEXT}>{list.words}</p> : null}
       {list.kind === 'unreadable' ? <Retry words="Pose drafts could not be read." label="Read pose drafts again" onClick={onChanged} /> : null}

@@ -1,4 +1,5 @@
 import { type HouseRoom, roomOf } from '../roomOf';
+import { ABOUT_SAFETY } from './kept';
 
 /**
  * THE WEAR OF A PROGRAM, mark by mark, in the order they land: at what share of
@@ -140,10 +141,9 @@ export const landed = (share: number): number => MARKS.filter(([at]) => share > 
  * look neglected. The TV and the print sheets ('plain', and /print) draw themselves,
  * and a sign-in page is the first thing a family sees. By the words of the
  * address, so that a new page about one of these is clean without a line here. A card
- * about one of them on another page is kept clean by rules.ts, by the same words.
+ * about one of them on another page is kept clean by kept.ts, by the same words and more.
  */
 const CLEAN_ROOMS: ReadonlySet<HouseRoom> = new Set<HouseRoom>(['clinic', 'safety', 'plain']);
-export const ABOUT_SAFETY = ['safety', 'consent', 'waiver', 'medical', 'medicine', 'injur', 'physical', 'clearance', 'sparring', 'contact', 'escalation', 'compliance', 'credential', 'limits'] as const;
 const CLEAN_WORDS = new RegExp(`${ABOUT_SAFETY.join('|')}|privacy|policy|deletion|sign-in|^/(?:login|auth|activate|change-pin|print)(?:/|$)`);
 
 export const staysClean = (pathname: string | null): boolean => CLEAN_ROOMS.has(roomOf(pathname)) || CLEAN_WORDS.test(pathname ?? '');

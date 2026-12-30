@@ -190,7 +190,7 @@ export default function CoachIntelligencePage() {
           ) : (
             <div {...as(s.reads, 'space-y-[var(--s4)]')}>
               {digest.open_safety_escalations.length > 0 && (
-                <section {...as(s.side, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
+                <section data-kept="" {...as(s.side, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
                   <h2 {...as(s.pad, 't-command')} style={size('md')}>Open safety escalations</h2>
                   <ul {...as(s.rope, 'mt-[var(--s3)] space-y-[var(--s2)]')}>
                     {digest.open_safety_escalations.map((item) => (
@@ -226,7 +226,7 @@ export default function CoachIntelligencePage() {
               )}
 
               {digest.expiring_holds.length > 0 && (
-                <section {...as(s.side, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
+                <section data-kept="" {...as(s.side, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
                   <h2 {...as(s.pad, 't-command')} style={size('md')}>Holds expiring within 14 days</h2>
                   <ul {...as(s.rope, 'mt-[var(--s3)] space-y-[var(--s2)]')}>
                     {digest.expiring_holds.map((item) => (
