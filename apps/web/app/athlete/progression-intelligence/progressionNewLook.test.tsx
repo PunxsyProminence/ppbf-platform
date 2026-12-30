@@ -6,7 +6,7 @@
 // requests, in the same order. The new one hangs each drill a coach set as a heavy bag.
 
 import type { ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { LOOK_KEY } from '@/components/look/looks';
 
@@ -173,7 +173,12 @@ describe('says, offers and asks for what the old look does', () => {
     expect(seen.words).toContain(says);
     expect(seen.words).toContain('P Reading the drill does not log your work. When you have done it, go back to your assigned work and use Log completion.');
     expect(seen.putAway).toBe(2);
-    const back = await same({ instruction }, async () => { await press('Open drill: Jab and home'); await press('Back to your assigned work'); });
+    const back = await same({ instruction }, async () => { 
+      await press('Open drill: Jab and home');
+      await press('Back to your assigned work');
+      // The way back is a frame later, in both looks: to the button that opened it.
+      await waitFor(() => expect(document.activeElement?.id).toBe('assignment-open-one'));
+    });
     expect(back.putAway).toBe(0);
   });
 

@@ -14,6 +14,7 @@ import { formatGymDateShort } from '@/src/lib/gymTime';
 import { orderAssignedWork, readDatedIssuedWorkouts, type DatedIssuedWorkout } from '@/src/lib/issuedWorkouts';
 import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
+import { useTabInSight } from '@/components/look/useTabInSight';
 
 import s from './BagRow.module.css';
 
@@ -398,6 +399,8 @@ export default function AthleteProgressionIntelligencePage() {
   const newLook = useRoomLook('myPath') === 'new';
   const hang = hangIn(newLook);
   const sized = sizedIn(newLook);
+  const room = useRef<HTMLDivElement | null>(null);
+  useTabInSight(room, newLook);
   const [athleteId, setAthleteId] = useState<string | null>(null);
   const [gaps, setGaps] = useState<ProgressionGap[]>([]);
   const [assignments, setAssignments] = useState<DrillAssignment[]>([]);
@@ -766,7 +769,7 @@ export default function AthleteProgressionIntelligencePage() {
 
   return (
     <RoleStandaloneView roleLabel="Athlete Workspace" routeLabel="/athlete/progression-intelligence" allowedRoles={['athlete']} showShellHeader={false} room="floor">
-      <div {...hang('max-w-5xl mx-auto', s.room)}>
+      <div {...hang('max-w-5xl mx-auto', s.room)} ref={room}>
         {/* A leather panel behind the heading block: the floor room's photograph
             is brightest right here (the ceiling lamp), and light type straight
             on it could not be read (UI walk U-11). */}
