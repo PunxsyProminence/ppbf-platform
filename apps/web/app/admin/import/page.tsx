@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -8,6 +8,9 @@ import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleS
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './MailRoom.module.css';
 
 /**
  * Loading a gym's roster from a spreadsheet.
@@ -60,6 +63,17 @@ function RosterImportConsole() {
   // reads it: from the session store, deciding a link and nothing else.
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
   const canExport = session?.role === 'admin';
+  // In the new look this is the goods-in hatch of the mail room (MailRoom.module.css): the same words, controls and requests.
+  const newLook = useRoomLook('paperwork') === 'new';
+  const hang = (old: string, made?: string, paper = false) =>
+    newLook ? { className: made, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const door = newLook ? 'btn btn--ghost' : 'inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-4 text-xs font-bold uppercase tracking-[0.12em]';
+
+  // What the server said is brought into sight: under a long pasted roster it would land off a phone's screen.
+  const answer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (newLook && (result || errorMessage)) answer.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, result, errorMessage]);
 
   async function send(commit: boolean) {
     setIsBusy(true);
@@ -106,12 +120,12 @@ function RosterImportConsole() {
 
   return (
     <main className="min-h-screen bg-[var(--canvas-tan)] px-4 py-8 text-[var(--black)]">
-      <div className="mx-auto max-w-4xl">
-        <p className="text-[length:var(--t-xs)] font-mono uppercase tracking-[0.3em] text-[color:var(--brass-800)]">
+      <div {...hang('mx-auto max-w-4xl', s.room)}>
+        <p {...hang('text-[length:var(--t-xs)] font-mono uppercase tracking-[0.3em] text-[color:var(--brass-800)]', `t-eyebrow ${s.over}`)}>
           Roster
         </p>
-        <h1 className="mt-2 font-display text-3xl font-black tracking-tight">Load a Roster</h1>
-        <p className="mt-2 text-sm leading-6 text-[var(--gray-dark)]">
+        <h1 {...hang('mt-2 font-display text-3xl font-black tracking-tight')}>Load a Roster</h1>
+        <p {...hang('mt-2 text-sm leading-6 text-[var(--gray-dark)]', s.says)}>
           Paste a spreadsheet or choose a file. Nothing is written until you have seen what it would
           do and pressed Add. An athlete already on the roster is never overwritten, and nobody gets
           a sign-in from this screen &mdash; PINs are issued afterwards.
@@ -122,12 +136,12 @@ function RosterImportConsole() {
           </span>
         </p>
 
-        <div className="mt-4 flex flex-wrap gap-3">
-          <BackHome className="inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-4 text-xs font-bold uppercase tracking-[0.12em]" />
+        <div {...hang('mt-4 flex flex-wrap gap-3', s.doors)}>
+          <BackHome className={door} />
           {canExport ? (
             <Link
               href="/admin/export"
-              className="inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-4 text-xs font-bold uppercase tracking-[0.12em]"
+              className={door}
             >
               Export the roster first
             </Link>
@@ -137,14 +151,14 @@ function RosterImportConsole() {
           <RoleLink
             href="/admin/people?tab=add-athlete"
             roles={['admin', 'platform_owner']}
-            className="inline-flex min-h-[44px] items-center border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-4 text-xs font-bold uppercase tracking-[0.12em]"
+            className={door}
           >
             Gym Office
           </RoleLink>
         </div>
 
-        <section className="mt-6 border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-4">
-          <label className="block text-[length:var(--t-xs)] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
+        <section {...hang('mt-6 border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-4', s.hatch)}>
+          <label {...hang('block text-[length:var(--t-xs)] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]', s.parcel, true)}>
             Choose a CSV file
             <input
               type="file"
@@ -154,30 +168,32 @@ function RosterImportConsole() {
                 const file = event.target.files?.[0];
                 if (file) void readFile(file);
               }}
-              className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-2 text-sm normal-case tracking-normal"
+              {...hang('mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-2 text-sm normal-case tracking-normal')}
             />
           </label>
 
-          <label className="mt-4 block text-[length:var(--t-xs)] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
+          <label {...hang('mt-4 block text-[length:var(--t-xs)] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]', s.waybill, true)}>
             Or paste it here
             <textarea
               aria-label="Roster CSV"
               value={csv}
+              // The browser brings only the line with the caret into sight, which can stop under the top bar.
+              onFocus={newLook ? (event) => event.currentTarget.scrollIntoView?.({ block: 'nearest' }) : undefined}
               onChange={(event) => {
                 setCsv(event.target.value);
                 setResult(null);
               }}
               placeholder={'Athlete ID,Full name,Date of birth,Weight class,Gym status,Coach account ID\nath-001,A Name,2012-03-14,lightweight,training,coach-001'}
-              className="mt-1 h-40 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 py-2 font-mono text-xs normal-case tracking-normal"
+              {...hang('mt-1 h-40 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-3 py-2 font-mono text-xs normal-case tracking-normal')}
             />
           </label>
 
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div {...hang('mt-4 flex flex-wrap gap-3', s.counter)}>
             <button
               type="button"
               disabled={csv.trim() === '' || isBusy}
               onClick={() => { void send(false); }}
-              className="min-h-[44px] border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-4 text-xs font-black uppercase tracking-[0.12em] disabled:cursor-not-allowed disabled:opacity-50"
+              {...hang('min-h-[44px] border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-4 text-xs font-black uppercase tracking-[0.12em] disabled:cursor-not-allowed disabled:opacity-50', 'btn btn--ghost')}
             >
               {isBusy ? 'Checking...' : 'Check this file'}
             </button>
@@ -188,71 +204,74 @@ function RosterImportConsole() {
               // that writes a file nobody has read.
               disabled={!previewed || result.counts.create === 0 || isBusy}
               onClick={() => { void send(true); }}
-              className="min-h-[44px] border-2 border-[var(--black)] bg-[color:var(--brass-800)] px-4 text-xs font-black uppercase tracking-[0.12em] text-[var(--white)] disabled:cursor-not-allowed disabled:opacity-50"
+              {...hang('min-h-[44px] border-2 border-[var(--black)] bg-[color:var(--brass-800)] px-4 text-xs font-black uppercase tracking-[0.12em] text-[var(--white)] disabled:cursor-not-allowed disabled:opacity-50', 'btn')}
             >
               {previewed ? `Add ${result.counts.create} athlete${result.counts.create === 1 ? '' : 's'}` : 'Add athletes'}
             </button>
           </div>
 
           {errorMessage ? (
-            <p className="mt-3 border-l-4 border-[color:var(--rust-500)] bg-[var(--canvas-tan)] px-3 py-2 text-sm leading-6">
+            <p ref={answer as RefObject<HTMLParagraphElement>} {...hang('mt-3 border-l-4 border-[color:var(--rust-500)] bg-[var(--canvas-tan)] px-3 py-2 text-sm leading-6', s.refused, true)}>
               {errorMessage}
             </p>
           ) : null}
         </section>
 
         {result ? (
-          <section className="mt-6">
-            <h2 className="font-display text-xl font-black tracking-tight">
+          /* Only a plan, or done: never the same paper. A plan is pencilled on dashed flimsies; what was loaded is a
+             parcel for each athlete added, under a green plate. */
+          <section {...hang('mt-6', `${s.sorted} ${result.committed ? s.done : s.plan}`)} data-own={newLook || undefined}>
+            <h2 {...hang('font-display text-xl font-black tracking-tight')}>
               {result.committed ? 'What was loaded' : 'What this would do'}
             </h2>
 
-            <div className="mt-3 flex flex-wrap gap-3 text-sm">
-              <span className="border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-3 py-2">
+            <div ref={answer as RefObject<HTMLDivElement>} {...hang('mt-3 flex flex-wrap gap-3 text-sm', s.holes)}>
+              <span {...hang('border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-3 py-2')}>
                 {result.committed ? 'Added' : 'To add'}: <strong>{result.counts.create}</strong>
               </span>
-              <span className="border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-3 py-2">
+              <span {...hang('border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-3 py-2')}>
                 Already on the roster: <strong>{result.counts.skip_exists}</strong>
               </span>
-              <span className="border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-3 py-2">
+              <span {...hang('border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] px-3 py-2')}>
                 {result.committed ? 'Not added' : 'Cannot be added'}: <strong>{result.counts.reject}</strong>
               </span>
             </div>
 
             {result.committed && result.counts.reject > 0 ? (
-              <p className="mt-3 border-l-4 border-[color:var(--rust-500)] bg-[var(--canvas-tan-light)] px-3 py-2 text-sm leading-6">
+              <p {...hang('mt-3 border-l-4 border-[color:var(--rust-500)] bg-[var(--canvas-tan-light)] px-3 py-2 text-sm leading-6', s.refused)}>
                 The rest of the file was loaded. Fix the rows below and load the file again &mdash;
                 the athletes already added will be reported as already on the roster rather than
                 duplicated.
               </p>
             ) : null}
 
-            <ul className="mt-4 grid gap-2">
+            <ul {...hang('mt-4 grid gap-2', s.rows)}>
               {result.rows.map((row) => (
                 <li
                   key={`${row.line}-${row.athlete_id}`}
-                  className="border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-3 text-sm"
+                  {...hang('border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-3 text-sm', `${s.row} ${s[row.outcome]}`)}
                 >
-                  <div className="flex flex-wrap items-center gap-2 text-[length:var(--t-xs)] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
-                    <span className="border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-1 text-[var(--black)]">
+                  <div {...hang('flex flex-wrap items-center gap-2 text-[length:var(--t-xs)] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]')}>
+                    <span {...hang('border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-1 text-[var(--black)]')}>
                       Row {row.line}
                     </span>
                     <span
-                      className={
+                      {...hang(
                         row.outcome === 'reject'
                           ? 'border-2 border-[color:var(--rust-500)] bg-[var(--canvas-tan)] px-2 py-1 text-[color:var(--rust-500)]'
-                          : 'border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-1 text-[var(--black)]'
-                      }
+                          : 'border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-1 text-[var(--black)]',
+                        s.mark,
+                      )}
                     >
                       {(result.committed ? COMMITTED_LABEL : OUTCOME_LABEL)[row.outcome]}
                     </span>
                   </div>
-                  <p className="mt-2 leading-6">
+                  <p {...hang('mt-2 leading-6')}>
                     <strong>{row.full_name || '(no name)'}</strong>
                     {row.athlete_id ? ` · ${row.athlete_id}` : ''}
                   </p>
                   {row.reason ? (
-                    <p className="mt-1 leading-6 text-[var(--gray-dark)]">{row.reason}</p>
+                    <p {...hang('mt-1 leading-6 text-[var(--gray-dark)]')}>{row.reason}</p>
                   ) : null}
                 </li>
               ))}

@@ -1,0 +1,152 @@
+/* THE MAIL ROOM: where whole sets of records come in and go out. A DESK ROOM: the office works here sitting down.
+   - Load a roster (page.tsx) is the goods-in hatch: a sash pushed up over a counter, a parcel whose label takes the file,
+     the waybill beside it, and three pigeonholes for what was counted. A PLAN AND WHAT WAS LOADED ARE NEVER ON THE SAME
+     PAPER: a plan is dashed flimsies; an athlete who was added is a tied parcel under a green plate.
+   - Export (../export) is the wrapping bench: a roll of brown paper on its cutter, the packing list, and the labels
+     that say what is left out and what to mind. No parcel stands there until a file has been handed over.
+   - Data quality (../data-quality) is the rack of letters held: one old label pasted over another.
+   Drawn here; no photograph, no logo, no figure or reading that the page does not have. Buttons, fields, tags and
+   notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1320px; margin: 0 auto; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, textarea) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
+.bench { padding: 32px clamp(14px, 3vw, 40px) 48px; }
+.top { display: grid; gap: 14px; }
+.doors { display: flex; flex-wrap: wrap; gap: 16px; }
+.row, .letter, .handed, .refused { overflow-wrap: anywhere; }
+
+@media screen {
+  .over.over, .top.top > p:first-child { margin: 0; font-size: 19px; line-height: 1.2; }
+  .over { margin-bottom: -28px; }
+  .says.says { max-width: 860px; font-size: 18.5px; line-height: 1.5; }
+  .room > .says { margin-top: -20px; }
+
+  /* ------------------------------------------------------------ goods in */
+  /* The hatch: a timber frame round a dark opening, its sash pushed up out of the way. */
+  .hatch { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; padding: 116px 30px 0; border: 20px solid; border-color: #7d5230 #5b3820 #422716 #6a4424; border-bottom: 0; background: radial-gradient(ellipse 70% 60% at 50% 46%, rgb(255 208 128 / .42), transparent), linear-gradient(#2e2015, #150d07); box-shadow: inset 0 0 0 3px #1d1008, inset 0 40px 40px rgb(0 0 0 / .7), 0 0 0 3px #1d1008, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .hatch::before { content: ''; position: absolute; inset: 0 0 auto; height: 84px; border-bottom: 3px solid #1d1008; background: radial-gradient(ellipse 46px 8px at 50% 50%, #f1d58c 0 40%, #8d6a26 90%, transparent) 22% 78px / 92px 16px no-repeat, radial-gradient(ellipse 46px 8px at 50% 50%, #f1d58c 0 40%, #8d6a26 90%, transparent) 78% 78px / 92px 16px no-repeat, linear-gradient(#8a5c37, #5b3820 60%, #3a2213) 0 100% / 100% 30px no-repeat, linear-gradient(90deg, #3a2213, #7d5230 50%, #3a2213) 33.3% 0 / 12px 100% no-repeat, linear-gradient(90deg, #3a2213, #7d5230 50%, #3a2213) 66.6% 0 / 12px 100% no-repeat, linear-gradient(112deg, transparent 8%, rgb(255 255 255 / .2) 8% 15%, transparent 15% 19%, rgb(255 255 255 / .12) 19% 22%, transparent 22% 62%, rgb(255 255 255 / .16) 62% 70%, transparent 70%), linear-gradient(#5d6f66, #39463f); background-position: 22% 63px, 78% 63px, 0 100%, 33.3% 0, 66.6% 0, 0 0, 0 0; box-shadow: 0 9px 14px rgb(0 0 0 / .7); }
+
+  /* The parcel is drawn behind its label, and the label behind the words, so nothing crosses what is read. */
+  .parcel { position: relative; isolation: isolate; align-self: end; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 34px 34px 40px; padding: 18px 18px 20px; font: 400 22px/1.2 var(--head); letter-spacing: .02em; }
+  .parcel::before { content: ''; position: absolute; inset: -34px -34px -40px; z-index: -1; background: linear-gradient(90deg, transparent calc(50% - 4px), #efe3c4 calc(50% - 4px) calc(50% - 1px), #8a7a58 calc(50% - 1px) calc(50% + 2px), transparent calc(50% + 2px)), linear-gradient(transparent calc(50% - 4px), #efe3c4 calc(50% - 4px) calc(50% - 1px), #8a7a58 calc(50% - 1px) calc(50% + 2px), transparent calc(50% + 2px)), linear-gradient(100deg, rgb(255 240 210 / .3), transparent 30% 72%, rgb(60 30 6 / .4)), #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px rgb(60 34 10 / .5), inset 0 -16px 22px rgb(60 30 6 / .35), 0 6px 14px rgb(0 0 0 / .7); }
+  .parcel::after { content: ''; position: absolute; inset: 0; z-index: -1; border: 4px solid #a3211a; outline: 5px solid #f6f2e6; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 5px #f6f2e6, 0 6px 10px 5px rgb(0 0 0 / .35); }
+  .parcel > input { width: 100%; min-height: 56px; padding: 5px; border: 3px solid #17100b; background: #fffaec; color: #17120e; font: 700 17px/1.3 var(--font-body); letter-spacing: 0; cursor: pointer; }
+  .parcel > input::file-selector-button { min-height: 44px; margin-right: 12px; padding: 0 14px; border: 0; background: #17100b; color: #fff4d9; font: 400 18px/1 var(--head); letter-spacing: .02em; cursor: pointer; }
+
+  /* The waybill, torn off its pad. */
+  .waybill { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 26px 22px 28px; background: radial-gradient(circle at 50% 0, #1d130b 0 5px, transparent 6px) 0 0 / 20px 12px repeat-x, #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .24), 0 8px 14px rgb(0 0 0 / .6); font: 400 22px/1.2 var(--head); letter-spacing: .02em; }
+  .waybill.waybill > textarea { width: 100%; height: min(270px, 33vh); min-height: 120px; padding: 12px 14px; resize: vertical; font: 400 17px/1.45 var(--typed); letter-spacing: 0; }
+
+  /* The counter the two buttons stand on. */
+  .counter { position: relative; display: flex; flex-wrap: wrap; gap: 18px; margin: -34px -56px 0; padding: 30px 56px 26px; background: linear-gradient(rgb(255 236 200 / .5), transparent 12px), linear-gradient(transparent calc(100% - 12px), rgb(20 10 4 / .7)), linear-gradient(rgb(30 16 6 / .1), rgb(30 16 6 / .3)), #6a4424 url('/class-board/wood-wall.webp') center / 900px; box-shadow: 0 0 0 3px #1d1008, 0 12px 16px rgb(0 0 0 / .6); }
+  .counter > button { min-height: 58px; font-size: 22px; }
+  .refused.refused { margin: 0; padding: 14px 18px; border: 3px solid #17100b; border-left: 14px solid #6b2a04; background: #ffe2bf; color: #17120e; font-size: 18.5px; font-weight: 600; line-height: 1.45; text-shadow: none; }
+  .hatch > .refused { margin-bottom: 30px; }
+
+  /* What came of it. */
+  .sorted { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; color: #17120e; }
+  .sorted > h2 { justify-self: start; margin: 0; padding: 12px 26px 11px; font: 400 30px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+  .plan > h2 { border: 4px dashed #574937; background: #e9dfc6 url('/look/news.webp') 0 0 / 512px; }
+  .done > h2 { border: 4px solid #0c2616; outline: 3px solid #dcefd9; background: #1c5230; color: #fff8e6; }
+
+  /* Three pigeonholes. */
+  .holes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px 14px 18px; border: 3px solid #1d1008; background: linear-gradient(rgb(30 16 6 / .1), rgb(30 16 6 / .36)), #6a4424 url('/class-board/wood-wall.webp') center / 900px; box-shadow: 0 12px 18px rgb(0 0 0 / .6); }
+  .holes > span { display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; gap: 6px; padding: 26px 18px 10px; border: 3px solid #1d1008; background: linear-gradient(#0e0804, #2a1b10 18px, rgb(42 27 16 / 0) 19px), #f3eee0 url('/look/white.webp') 0 0 / 512px; font: 800 18px/1.25 var(--font-body); }
+  .holes strong { font: 400 46px/1.05 var(--head); }
+
+  /* A row of the file: a slip of flimsy while it is only a plan. */
+  .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 20px; margin: 0; padding: 0; list-style: none; }
+  .row { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-width: 0; padding: 18px 20px 18px; border: 3px solid #17100b; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; font: 600 18px/1.4 var(--font-body); }
+  .row > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font: 400 18px/1.2 var(--typed); }
+  .row > p { margin: 0; }
+  .row strong { font: 400 23px/1.2 var(--head); letter-spacing: .01em; }
+  .plan .row { border: 3px dashed #574937; background: #e9dfc6 url('/look/news.webp') 0 0 / 512px; }
+  .mark { padding: 4px 10px; border: 2px dashed currentColor; background: #f6f2e6; font: 400 18px/1.2 var(--head); letter-spacing: .03em; }
+  .create .mark { color: #1c5230; }
+  .reject .mark { background: #ffe2bf; color: #6b2a04; }
+  .row.reject { border-left: 14px solid #6b2a04; }
+  .done .mark { border-style: solid; }
+  .done .create .mark { border-color: #1c5230; background: #1c5230; color: #fff8e6; }
+  /* ... and a parcel once the athlete is on the roster. */
+  .done .create { padding: 34px 34px 36px; border: 0; background: none; }
+  .done .create::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, transparent 48px, #efe3c4 48px 51px, #8a7a58 51px 54px, transparent 54px), linear-gradient(transparent calc(50% - 3px), #efe3c4 calc(50% - 3px) 50%, #8a7a58 50% calc(50% + 3px), transparent calc(50% + 3px)), linear-gradient(100deg, rgb(255 240 210 / .3), transparent 30% 72%, rgb(60 30 6 / .35)), #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px rgb(60 34 10 / .5), 0 10px 14px rgb(0 0 0 / .6); }
+  .done .create::after { content: ''; position: absolute; inset: 16px; z-index: -1; border: 3px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
+
+  /* ----------------------------------------------------------- goods out */
+  /* A roll of brown paper on an iron stand, and the cutter under it. */
+  .roll { position: relative; padding: 116px 26px 0; }
+  .roll::before { content: ''; position: absolute; inset: 0 0 auto; height: 96px; background: linear-gradient(90deg, #4b4640, #17120e) 0 0 / 22px 100% no-repeat, linear-gradient(90deg, #17120e, #4b4640) 100% 0 / 22px 100% no-repeat, linear-gradient(rgb(255 244 220 / .55), rgb(255 244 220 / .1) 26%, transparent 44%, rgb(50 26 6 / .75)) 26px 6px / calc(100% - 52px) 84px no-repeat, url('/look/kraft.webp') 26px 6px / 512px, #c49e6a; background-clip: border-box; clip-path: polygon(0 0, 22px 0, 22px 6px, calc(100% - 22px) 6px, calc(100% - 22px) 0, 100% 0, 100% 100%, calc(100% - 22px) 100%, calc(100% - 22px) 90px, 22px 90px, 22px 100%, 0 100%); }
+  .roll::after { content: ''; position: absolute; z-index: 1; top: 96px; inset-inline: 0; height: 30px; background: linear-gradient(135deg, #8f8b80 25%, transparent 26%) 0 100% / 14px 14px repeat-x, linear-gradient(225deg, #8f8b80 25%, transparent 26%) 0 100% / 14px 14px repeat-x, linear-gradient(#f0f1e8, #a9ad9d 40%, #6a6f60) 0 0 / 100% 17px no-repeat; filter: drop-shadow(0 4px 3px rgb(0 0 0 / .6)); }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-height: 230px; align-content: start; padding: 48px 30px 40px; background: linear-gradient(rgb(50 26 6 / .4), transparent 40px), #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: 0 16px 20px rgb(0 0 0 / .6); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), 93% 100%, 84% calc(100% - 6px), 71% 100%, 60% calc(100% - 8px), 46% calc(100% - 1px), 33% calc(100% - 9px), 21% calc(100% - 2px), 9% calc(100% - 8px), 0 100%); }
+  .wrap > button { width: 100%; min-height: 64px; font-size: 25px; }
+  .handed.handed { margin: 0; padding: 20px; border: 4px solid #1c5230; outline: 5px solid #f6f2e6; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; font-size: 19px; font-weight: 600; line-height: 1.45; }
+  .wrap > :is(.handed, .refused) { margin: 5px; }
+  .handed > span { font: 400 20px/1.35 var(--typed); }
+
+  .packing, .left, .care { padding: 26px 28px 30px; font-size: 18.5px; line-height: 1.5; }
+  .room.room :is(.packing, .left, .care) :is(p, li) { font-size: 18px; line-height: 1.5; }
+  .packing > ul, .left > ul, .care > ul { margin: 0; padding: 0; list-style: none; }
+  :is(.packing, .left, .care) > h2 { padding-bottom: 10px; border-bottom: 4px solid #17100b; font-size: 27px; }
+  /* The packing list, typed on the shipping form. */
+  .packing { background: radial-gradient(circle at 50% 0, #17100b 0 5px, transparent 6px) 0 0 / 20px 12px repeat-x, linear-gradient(90deg, transparent 13px, rgb(163 33 26 / .6) 13px 15px, transparent 15px), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .22), 0 12px 18px rgb(0 0 0 / .6); }
+  .packing > p { margin: 14px 0 6px; }
+  .packing > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); column-gap: 26px; }
+  .room.room .packing li { padding: 9px 0 6px; border-bottom: 2px solid rgb(23 16 11 / .4); font: 400 18px/1.35 var(--typed); overflow-wrap: anywhere; }
+  .left { border: 3px solid #17100b; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 10px 14px rgb(0 0 0 / .55); }
+  .left li, .care li { padding-top: 14px; }
+  .room.room :is(.left, .care) li > span { font: 400 20px/1 var(--typed); }
+  /* The gummed label nobody misses. */
+  .care { border: 10px solid #a3211a; outline: 5px solid #f6f2e6; outline-offset: -1px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 18px 5px rgb(0 0 0 / .5); }
+  .care > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); column-gap: 32px; }
+
+  /* ---------------------------------------------------------- held letters */
+  .shelves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .shelves > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .shelves h2 { font-size: 28px; }
+  .rack { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 18px; margin: 0; padding: 18px 18px 0; border: 14px solid; border-color: #7d5230 #5b3820 #422716 #6a4424; background: linear-gradient(#120b06, #2e2015); box-shadow: inset 0 0 0 3px #1d1008, inset 0 20px 26px rgb(0 0 0 / .7), 0 0 0 3px #1d1008, 0 14px 20px rgb(0 0 0 / .6); list-style: none; }
+  /* The flap is folded over at the head, and the shelf's lip is in front of the foot. */
+  .letter { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-width: 0; padding: 66px 26px 46px; background: linear-gradient(#8a5c37, #5b3820 60%, #3a2213) 0 100% / 100% 24px no-repeat, linear-gradient(to top right, transparent calc(50% - 1.5px), rgb(60 34 10 / .7) 50%, rgb(255 246 220 / .45) calc(50% + 1.5px)) 0 0 / 50% 46px no-repeat, linear-gradient(to top left, transparent calc(50% - 1.5px), rgb(60 34 10 / .7) 50%, rgb(255 246 220 / .45) calc(50% + 1.5px)) 100% 0 / 50% 46px no-repeat, #ddd0ac url('/look/bone.webp') 0 0 / 512px; }
+  .hidden { background: linear-gradient(#8a5c37, #5b3820 60%, #3a2213) 0 100% / 100% 24px no-repeat, linear-gradient(to top right, transparent calc(50% - 1.5px), rgb(60 34 10 / .7) 50%, rgb(255 246 220 / .45) calc(50% + 1.5px)) 0 0 / 50% 46px no-repeat, linear-gradient(to top left, transparent calc(50% - 1.5px), rgb(60 34 10 / .7) 50%, rgb(255 246 220 / .45) calc(50% + 1.5px)) 100% 0 / 50% 46px no-repeat, #dec48e url('/look/manila.webp') 0 0 / 512px; }
+  .address { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 16px 18px; }
+  .address::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #cbbd98 url('/look/news.webp') 0 0 / 512px; box-shadow: 0 0 0 2px rgb(60 34 10 / .6); translate: 7px -9px; rotate: 1.6deg; }
+  .address::after { content: ''; position: absolute; inset: 0; z-index: -1; border: 3px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 4px 6px rgb(0 0 0 / .35); }
+  .address > span { min-width: 0; overflow-wrap: anywhere; }
+  .address > span:first-child { flex: 1 1 100%; font: 400 21px/1.3 var(--typed); }
+  .room.room .letter > p, .address > span:last-child { font-size: 17.5px; line-height: 1.4; }
+  .sorting { justify-self: start; padding: 18px 26px; border: 3px solid #17100b; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .5); font: 400 20px/1.3 var(--typed); }
+  .sorting > span { font-size: 17px; }
+
+  @media (min-width: 1000px) {
+    .hatch { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+    .hatch > :is(.counter, .refused) { grid-column: 1 / -1; }
+    .bench { grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); align-items: start; }
+    .bench > :is(.top, .care, .doors) { grid-column: 1 / -1; }
+    .bench > .packing { grid-column: 2; grid-row: 2 / span 2; }
+  }
+  @media (max-width: 620px) {
+    .hatch { gap: 24px; margin-inline: -6px; padding: 92px 14px 0; border-width: 11px; border-bottom: 0; }
+    .hatch::before { height: 66px; background-position: 14% 45px, 86% 45px, 0 100%, 33.3% 0, 66.6% 0, 0 0, 0 0; }
+    .parcel { margin: 20px 16px 26px; padding: 14px 12px 16px; }
+    .parcel::before { inset: -20px -16px -26px; }
+    .waybill { padding-inline: 14px; }
+    .counter { margin: -24px -31px 0; padding-inline: 31px; }
+    .counter > button { flex: 1 1 100%; }
+    .holes { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; }
+    .holes > span { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 14px 16px 8px; background: linear-gradient(#0e0804, #2a1b10 7px, rgb(42 27 16 / 0) 8px), #f3eee0 url('/look/white.webp') 0 0 / 512px; }
+    .holes strong { font-size: 34px; }
+    .sorted > h2 { padding-inline: 18px; font-size: 26px; }
+    .row { padding-inline: 16px; }
+    .done .create { padding: 28px 26px 30px; }
+    .done .create::after { inset: 12px; }
+    .roll { margin-inline: -4px; padding-inline: 14px; }
+    .wrap { padding-inline: 16px; }
+    .wrap > button { font-size: 22px; }
+    .packing, .left, .care { padding-inline: 20px; }
+    .rack { padding: 12px 10px 0; border-width: 9px; }
+    .letter { padding-inline: 16px; }
+  }
+}
+@media (forced-colors: active) { .hatch, .parcel, .waybill, .holes, .wrap, .packing, .left, .letter, .address { border: 2px solid; } }
+/* On paper: plain sheets, each kept whole. */
+@media print { .room { display: block; } .room > * + *, .shelves > section + section { margin-top: 20px; } .row > div, .address { display: flex; flex-wrap: wrap; gap: 4px 14px; } .parcel, .waybill { display: block; } .waybill > textarea { display: block; width: 100%; } .row, .letter { margin-top: 10px; padding: 8px 10px; border: 1px solid #000; break-inside: avoid; } .plan .row { border-style: dashed; } .holes > span { display: block; } .packing > ul { columns: 2; } }
