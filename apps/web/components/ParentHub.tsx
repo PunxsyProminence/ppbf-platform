@@ -19,6 +19,7 @@ import ParentDigest from './ParentDigest';
 import ProfilePortrait from './ProfilePortrait';
 import { ParentSummaryPanel, HelpPanel, type ChildCount } from './RoleSummaryPanels';
 import FamilyFridge, { GymSays } from './FamilyFridge';
+import s from './FamilyFridge.module.css';
 import FamilyChildPicker, { familyChildLabel } from './FamilyChildPicker';
 import SentToYourAthlete from './SentToYourAthlete';
 import { cardPhotoUrl, type FightCardPayload } from './profileClient';
@@ -1552,7 +1553,7 @@ export default function ParentHub() {
      all-children tiles name each child, so they also wait for the
      children read: without it a child with nothing counted would be
      missing from the line, or the line would be a bare 0. */
-  const summaryTiles = (
+  const tiles = (
     <ParentSummaryPanel
       childProgress={progressText}
       childLabel={activeChildId ? childLabels(children, messages).find((entry) => entry.id === activeChildId)?.label ?? null : null}
@@ -1564,6 +1565,7 @@ export default function ParentHub() {
         : null}
     />
   );
+  const summaryTiles = fridge ? <div className={s.tiles}>{tiles}</div> : tiles;
 
   /* What the fridge's notes say. The jobs are every child's, as the Parent Floor tasks tile counts them, so each
      names its child unless the family is known to have one. The newest message is named and dated, never printed: a message
@@ -1623,7 +1625,12 @@ export default function ParentHub() {
   return (
     /* Family-facing surface — the warm canvas ground itself (Law 6), stated on
        the full-bleed wrapper so every component inside restates for cream. */
-    <div className="ge-family on-canvas min-h-screen rounded-[var(--r-lg)] font-sans text-[color:var(--hide-900)]">
+    /* In the new look every word and control here is the size the gym floor's are (data-surface="kiosk", Law 5):
+       a parent reads it on a phone at arm's length. */
+    <div
+      className={cx('ge-family on-canvas min-h-screen rounded-[var(--r-lg)] font-sans text-[color:var(--hide-900)]', fridge && s.home)}
+      data-surface={fridge ? 'kiosk' : undefined}
+    >
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">

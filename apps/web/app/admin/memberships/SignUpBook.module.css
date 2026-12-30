@@ -13,6 +13,9 @@
 /* The house look's letters are finer than an office form can be. */
 .sheet.sheet :is(label, p) { font-size: 17px; line-height: 1.35; }
 .sheet.sheet h2 { font-size: 27px; }
+.sheet:not(.book) :is(input, select) { font-size: 18px; }
+.sheet td > span { font-size: 16px; line-height: 1.2; }
+.sheet td > span > i { font-size: 1em; }
 .sheet select { min-width: 104px; }
 .sheet th { border-bottom: 4px solid #17100b; }
 

@@ -1951,7 +1951,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                         </label>
                         <div className="space-y-2">
                           <p className="text-[length:var(--t-xs)] font-mono uppercase tracking-[0.1em] text-[color:var(--brass-300)]">{capability.capabilityId}</p>
-                          <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{capability.name}</h3>
+                          <h3 className="t-command" style={desk ? undefined : { fontSize: 'var(--t-md)' }}>{capability.name}</h3>
                           <p className="t-muted">Last updated: {formatDateLabel(capability.updatedAt)}</p>
                           <p className="t-body">Category: {capability.group}</p>
                           <p className="t-body">Roles: {capability.assignedRoles.length > 0 ? capability.assignedRoles.join(', ') : 'Unassigned'}</p>

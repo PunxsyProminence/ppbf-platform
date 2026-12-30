@@ -3,12 +3,18 @@
    No photograph, no logo. Buttons, fields, tags and notices are the house look's, except inside `data-own`. */
 
 .top { max-width: 1480px; margin: 0 auto; padding: 28px 24px 0; }
+.top p { font-size: 19.2px; line-height: 1.45; }
 .word { max-width: 1480px; margin: 0 auto; padding: 14px 24px 0; font-size: 19.2px; line-height: 1.5; }
 .refused { width: min(1432px, 100% - 48px); margin: 18px auto 0; font-size: 19.2px; }
 .refused.refused { display: grid; gap: 10px; }
 .refused > p { margin: 0; }
 
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); grid-template-rows: auto auto 1fr; gap: 28px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 24px; }
+.desk { --t-xs: 17px; --t-sm: 18px; }
+/* What the sheets on this desk say: written small elsewhere, one size here. */
+.desk :is(p, label, legend) { font-size: 19.2px; line-height: 1.4; }
+.desk :is(p + span, span > span) { font-size: 19.2px; line-height: 1.3; }
+.desk button > span { font-size: 1em; }
 .desk > * { min-width: 0; grid-column: 1; }
 .desk[data-wide] > * { grid-column: 1 / -1; }
 .desk > .piles { grid-column: 1 / -1; grid-row: 1; }
@@ -45,6 +51,8 @@
 .chat { padding: 20px 22px; }
 .owed { padding: 24px; }
 .line { display: flex; flex-wrap: wrap; gap: 2px 16px; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid rgb(23 16 11 / .42); overflow-wrap: anywhere; }
+.desk :is(select, input, textarea) { font-size: 19.2px; }
+.desk .line > p:first-child { font-size: 21px; line-height: 1.25; }
 .line:last-child { border-bottom: 0; }
 
 /* Slips on a spike: the nail comes through the top of each. */
