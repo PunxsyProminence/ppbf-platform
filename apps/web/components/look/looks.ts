@@ -122,6 +122,18 @@ export const LOOK_FOR_EVERYBODY = {
   simulator: 'new',
   auditTrail: 'new',
   researchDesk: 'new',
+  cornerWork: 'new',
+  portraits: 'new',
+  learningRules: 'new',
+  calibrationDesk: 'new',
+  decisionLoop: 'new',
+  teachShadow: 'new',
+  teachCut: 'new',
+  labellingTablet: 'new',
+  labelAgreement: 'new',
+  trainingExport: 'new',
+  ringCorner: 'new',
+  wireDesk: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
