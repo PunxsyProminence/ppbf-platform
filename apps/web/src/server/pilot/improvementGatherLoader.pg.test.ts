@@ -7,7 +7,10 @@
 //   - the usual list, an option past a limit, an uncoded library, energy and a harder option;
 //   - each workout step names the drill version an issue would use (change 5), the newest one when it is ready and
 //     the gym's own older drill when it is not;
-//   - each drill's detail equals getDrillWithDetail's, read once for the whole set (change 10), never cut short.
+//   - each drill's detail equals getDrillWithDetail's, read once for the whole set (change 10), never cut short;
+//   - one read of the versions: a level another connection adds while the list is read is not in it; limits that are
+//     not this athlete's are refused; each gym drill row comes with its own id (App Overwatch's ruling 2 on #3212, D-05,
+//     and point 5 of its ruling 1).
 //
 // Spins up the disposable local-only embedded Postgres the other suites use. It NEVER connects to production or staging.
 
@@ -470,6 +473,18 @@ describe("one gym's list", () => {
     expect(option(result, 'drill', 'slip', 1, 'B')).toMatchObject({
       reasons: [{ via: 'next_demand_level' }], currentVersion: 2, drill: { gym: 'runs_this_version', skillCode: { primaryMark: 'draft' } },
     });
+    // slip v2 has no levels: no newer row, and a note says so.
+    expect(result.notes).toEqual(expect.arrayContaining([{ note: 'newer_version_level_not_on_drill', lineage: 'slip', version: 2, demandLevel: 'B' }]));
+  });
+
+  // Point 2 of ruling 1 (8231072103 on #3212): asked of an older version, the current one is read, and listed at the
+  // same next level as its own row.
+  test('a harder option than an older version whose current one has the next level: both listed, the current as newer_version', async () => {
+    const result = listed((await traced(() => loader.loadImprovementGather(coachA, MINOR, {
+      ...USUAL, harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' },
+    }))).result);
+    expect(option(result, 'drill', 'jab', 1, 'B')?.reasons).toEqual([{ via: 'next_demand_level' }]);
+    expect(option(result, 'drill', 'jab', 2, 'B')?.reasons).toEqual([{ via: 'newer_version' }]);
   });
 
   test('energy has no skill code: nothing from the library is listed, and the list says so', async () => {
@@ -528,16 +543,41 @@ describe('the reads', () => {
     expect(['drill_scale_levels', 'drill_stop_rules', 'drill_cues', 'drill_secondary_skills'].map(batched)).toEqual([1, 1, 1, 1]);
   });
 
+  // The failure is PostgreSQL's own, inside the loader's one snapshot: under its savepoint it does not end the snapshot,
+  // so the reads after it still run (D-05).
   test('a label read that fails gives "not checked" marks, never "not a draft", and the list is still given', async () => {
     jest.restoreAllMocks();
     const real = pilotDb.query;
     jest.spyOn(pilotDb, 'query').mockImplementation(((text: string, params?: unknown[]) => (text.includes('from pilot.content_record_labels')
-      ? Promise.reject(Object.assign(new Error('made-up failure'), { code: '57014' })) : real(text, params))) as never);
+      ? real('select 1 / 0', []) : real(text, params))) as never);
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     const result = listed(await loader.loadImprovementGather(coachA, MINOR, USUAL));
     const jab = option(result, 'drill', 'jab', 2, 'B');
-    expect(jab?.drill).toMatchObject({ skillCode: { primaryMark: 'not_checked' }, levelMark: { mark: 'not_checked' } });
-    expect(log.mock.calls).toEqual([[{ event: 'improvement-gather-field-drafts-read-failed', code: '57014' }]]);
+    expect(jab?.drill).toMatchObject({ skillCode: { primaryMark: 'not_checked' }, levelMarks: [{ level: 'B', mark: 'not_checked' }] });
+    expect(log.mock.calls).toEqual([[{ event: 'improvement-gather-field-drafts-read-failed', code: '22012' }]]);
+    // The gym's drills are read after the labels: their standing is there, so the snapshot went on.
+    expect(jab?.drill?.gym).toBe('runs_another_version');
+  });
+
+  // Point 5 of ruling 1 (8231072103 on #3212): the module settles two live gym rows on one version by id, so each row
+  // comes with its own. g-jab-2 is a successor of g-jab on the same library version, for this test only. One root per
+  // version is all pilot_drills_one_reference_per_org allows; a successor carries the root's pointer, and adopting a
+  // change makes the root inactive, but nothing in the schema stops both being active.
+  test('every gym drill row of the lineages read comes with its own id, two live rows on one version included', async () => {
+    await sql(
+      `insert into pilot.drills (organization_id, drill_id, lineage_id, version, supersedes_drill_id, name, category, focus, difficulty, active, cues, reference_drill_id)
+       values ($1, 'g-jab-2', 'g-jab', 2, 'g-jab', 'g-jab-2', 'technical', 'focus', 'intermediate', true, '{}', 'jab-v1')`,
+      [GYM_A],
+    );
+    try {
+      const { input } = await traced(() => loader.loadImprovementGather(coachA, MINOR, USUAL));
+      expect(input?.gymDrills.map((g) => [g.drill_id, g.reference_lineage_id, g.reference_version, g.active, g.cues])).toEqual([
+        ['g-jab', 'jab', 1, true, ['Hands home after the punch']], ['g-jab-2', 'jab', 1, true, []],
+        ['g-slip', 'slip', 1, true, ['Hands home after the punch']],
+      ]);
+    } finally {
+      await sql('delete from pilot.drills where organization_id = $1 and drill_id = $2', [GYM_A, 'g-jab-2']);
+    }
   });
 
   // Change 10, as the PR names it: after slice 1's limit reads, a list of N workouts takes 14 + 2N reads, one more when
@@ -551,5 +591,53 @@ describe('the reads', () => {
     expect(a.gatheringReads.length).toBe(14 + 2 * 3 + 1 + 2 * (1 + 7));
     const energy = await traced(() => loader.loadImprovementGather(coachA, MINOR, { target: { kind: 'energy' }, harderThan: null }));
     expect(energy.gatheringReads.length).toBe(1);
+  });
+});
+
+// App Overwatch's ruling 2 (8233317809 on #3212), D-05: all rows from one read of the versions, and limits that are
+// this athlete's.
+describe('one read of the versions', () => {
+  test('a level another connection adds after the first library read is not in the list; a read after the list sees it', async () => {
+    jest.restoreAllMocks();
+    const real = pilotDb.query;
+    let added = false;
+    jest.spyOn(pilotDb, 'query').mockImplementation((async (text: string, params?: unknown[]) => {
+      if (!added && text.includes('from pilot.drill_easier_links')) {
+        added = true;
+        await sql(
+          `insert into pilot.drill_scale_levels (organization_id, scale_id, drill_id, scale_level, is_starting_point, demand_description, contact_level)
+           values ($1, 'scl_slip_mid_B', 'slip', 'B', true, 'Level B.', 'light_technical')`,
+          [GYM_A],
+        );
+      }
+      return real(text, params);
+    }) as never);
+    const inputs: GatherInput[] = [];
+    const realGather = gather.gatherImprovementOptions;
+    jest.spyOn(gather, 'gatherImprovementOptions').mockImplementation((input) => { inputs.push(input); return realGather(input); });
+    try {
+      const result = listed(await loader.loadImprovementGather(coachA, MINOR, USUAL));
+      expect(added).toBe(true);
+      expect(inputs[0]?.drills.find((d) => d.drill_id === 'slip')?.scale_levels).toEqual([]);
+      expect(option(result, 'drill', 'slip', 2, null)).toBeDefined();
+      expect(option(result, 'drill', 'slip', 2, 'B')).toBeUndefined();
+      // Positive control: the level was there to be seen by a read that is not in the snapshot.
+      expect((await library.getDrillWithDetail(GYM_A, 'slip'))?.scale_levels.map((level) => level.scale_level)).toEqual(['B']);
+    } finally {
+      await sql('delete from pilot.drill_scale_levels where organization_id = $1 and scale_id = $2', [GYM_A, 'scl_slip_mid_B']);
+    }
+  });
+
+  test("limits that are another athlete's are refused before any library row is read", async () => {
+    jest.restoreAllMocks();
+    const limitsLoader = await import('./improvementLimitsLoader');
+    const realLimits = limitsLoader.loadImprovementLimits;
+    // NO_LIMITS's list would stop; MINOR's limits are all set, so judged on them it would be given.
+    jest.spyOn(limitsLoader, 'loadImprovementLimits').mockImplementation((who, _athleteId, today) => realLimits(who, MINOR, today));
+    const texts: string[] = [];
+    const realQuery = pilotDb.query;
+    jest.spyOn(pilotDb, 'query').mockImplementation(((text: string, params?: unknown[]) => { texts.push(text); return realQuery(text, params); }) as never);
+    await expect(loader.loadImprovementGather(coachA, NO_LIMITS, USUAL)).rejects.toThrow('limits_not_this_athlete');
+    expect(texts.filter((text) => GATHER_TABLES.test(text))).toEqual([]);
   });
 });

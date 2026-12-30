@@ -14,12 +14,19 @@
  * issue would name it, the gym's own drills of those lineages, and the count of current drills with no code. Each
  * table is read once for the whole set of drill versions (change 10), and nothing is cut short.
  *
+ * ONE READ OF THE VERSIONS (App Overwatch's ruling 2, 8233317809 on #3212, D-05). Every library row is read in one
+ * REPEATABLE READ, read-only snapshot, one statement at a time, so a version published or retired while the list is
+ * read cannot pair a step, link or level with a version it was not read with. A read that fails inside the snapshot
+ * ends it, and the next read throws; the label read alone runs under a savepoint, so its failure gives "not checked"
+ * marks and the list is still given. The limits are read first, outside it, and must be this athlete's: the pure
+ * module has no athlete id to compare them with.
+ *
  * EARLIER WORK IS NOT READ YET. Slice 9 records which option a piece of work was, and PR 2b reads it. Until then a
  * behaviour's earlier work is "not read yet", and energy's "cannot be identified" (GO, PR 2b).
  */
 import type { ActorIdentity } from './access';
 import { gymToday } from './competenceCohorts';
-import { query, queryOne } from './db';
+import { query, queryOne, readOnClient, withTransaction } from './db';
 import { type DrillLibraryRow, drillFieldDrafts, listDrillLibrary } from './drillLibraryV3';
 import { NotFoundError } from './errors';
 import {
@@ -47,16 +54,24 @@ export async function loadImprovementGather(
   today: string = gymToday(),
 ): Promise<GatherResult> {
   const read = await loadImprovementLimits(actor, athleteId, today);
+  if (read.reading !== null && read.reading.athleteId !== athleteId) throw new Error('limits_not_this_athlete');
   const limits = { reading: read.reading, hardOpenDaysIn7: read.hardOpenDaysIn7 };
   const gate = limitsGate(limits);
   if (gate.kind === 'stopped') return gate;
-  const org = actor.organizationId;
+  const input = await withTransaction(async (client) => {
+    await client.query('set transaction isolation level repeatable read, read only');
+    return readOnClient(client, () => readLibrary(actor.organizationId, request, limits));
+  });
+  return gatherImprovementOptions(input);
+}
 
+/** Every library row the list needs, in the caller's one snapshot. */
+async function readLibrary(org: string, request: ImprovementGatherRequest, limits: GatherInput['limits']): Promise<GatherInput> {
   const base = { harderThan: request.harderThan, limits, uncodedDrills: await countUncodedDrills(org) };
   if (request.target.kind === 'energy') {
-    return gatherImprovementOptions({
+    return {
       ...base, target: { kind: 'energy' }, drills: [], gymDrills: [], easierLinks: [], templates: [], earlierWork: { state: 'cannot_be_identified' },
-    });
+    };
   }
   const { behaviourKey } = request.target;
   const key = await queryOne<{ skill_id: string }>(
@@ -91,11 +106,12 @@ export async function loadImprovementGather(
 
   const templates = await templatesOn(org, new Set([...rows.values()].map((row) => row.lineage_id)), rows);
   const lineages = [...new Set([...rows.values()].map((row) => row.lineage_id))];
-  const [drills, gymDrills] = await Promise.all([withDetail(org, [...rows.values()]), gymDrillsOf(org, lineages)]);
-  return gatherImprovementOptions({
+  const drills = await withDetail(org, [...rows.values()]);
+  const gymDrills = await gymDrillsOf(org, lineages);
+  return {
     ...base, target: { kind: 'behaviour', behaviourKey, skillId: key.skill_id }, drills, gymDrills, easierLinks, templates,
     earlierWork: { state: 'not_read_yet' },
-  });
+  };
 }
 
 /** Current drills (listDrillLibrary's terms) with no primary code and no secondary one: no target can match them. */
@@ -159,7 +175,7 @@ async function templatesOn(org: string, lineages: Set<string>, rows: Map<string,
 
 async function gymDrillsOf(org: string, lineages: string[]): Promise<GatherGymDrill[]> {
   return query<GatherGymDrill>(
-    `select l.lineage_id as reference_lineage_id, l.version as reference_version, g.active, g.cues
+    `select g.drill_id, l.lineage_id as reference_lineage_id, l.version as reference_version, g.active, g.cues
        from pilot.drills g
        join pilot.drill_library l on l.organization_id = g.organization_id and l.drill_id = g.reference_drill_id
       where g.organization_id = $1 and l.lineage_id = any($2::text[])
@@ -177,7 +193,7 @@ async function gymDrillsOf(org: string, lineages: string[]): Promise<GatherGymDr
 async function withDetail(org: string, drills: DrillRow[]): Promise<GatherDrill[]> {
   const ids = drills.map((drill) => drill.drill_id);
   const of = <T extends { drill_id: string }>(list: T[], id: string) => list.filter((row) => row.drill_id === id);
-  const [scales, stops, universal, cues, secondary, labels] = await Promise.all([
+  const [scales, stops, universal, cues, secondary] = await Promise.all([
     query<{ drill_id: string; scale_level: string; contact_level: string; authoring_state: string }>(
       `select drill_id, scale_level, contact_level, authoring_state from pilot.drill_scale_levels
         where organization_id = $1 and drill_id = any($2::text[]) order by drill_id, scale_level`,
@@ -202,8 +218,8 @@ async function withDetail(org: string, drills: DrillRow[]): Promise<GatherDrill[
         where organization_id = $1 and drill_id = any($2::text[]) order by drill_id, skill_id`,
       [org, ids],
     ),
-    fieldLabels(org, drills),
   ]);
+  const labels = await fieldLabels(org, drills);
   return drills.map((drill) => {
     const levels = of(scales, drill.drill_id).map(({ scale_level, contact_level, authoring_state }) => ({ scale_level, contact_level, authoring_state }));
     const label = labels.state === 'read' ? labels.rows.get(JSON.stringify([drill.lineage_id, drill.version])) : undefined;
@@ -224,16 +240,20 @@ async function withDetail(org: string, drills: DrillRow[]): Promise<GatherDrill[
 
 type Labels = { state: 'read'; rows: Map<string, unknown> } | { state: 'no_table' } | { state: 'not_checked' };
 
+/** Under a savepoint, so a failed label read leaves the snapshot the other reads share. */
 async function fieldLabels(org: string, drills: DrillRow[]): Promise<Labels> {
   try {
+    await query('savepoint gather_labels');
     const found = await query<{ target_lineage_id: string; target_version: number; field_labels: unknown }>(
       `select target_lineage_id, target_version, field_labels from pilot.content_record_labels
         where organization_id = $1 and target_kind = 'drill'
           and (target_lineage_id, target_version) in (select * from unnest($2::text[], $3::int[]))`,
       [org, drills.map((drill) => drill.lineage_id), drills.map((drill) => drill.version)],
     );
+    await query('release savepoint gather_labels');
     return { state: 'read', rows: new Map(found.map((row) => [JSON.stringify([row.target_lineage_id, row.target_version]), row.field_labels ?? null])) };
   } catch (error) {
+    await query('rollback to savepoint gather_labels').catch(() => undefined);
     const code = (error as { code?: unknown } | null)?.code;
     if (code === '42P01') return { state: 'no_table' };
     console.error({ event: 'improvement-gather-field-drafts-read-failed', ...(typeof code === 'string' ? { code } : {}) });
