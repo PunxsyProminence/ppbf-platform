@@ -310,8 +310,8 @@ function onlyMisses(tier: PatternTier, after: SaveFacts, diff: SaveDifference): 
   const { shortfalls } = after.evaluation.standings[tier];
   const moved = [diff.reportsLeft, diff.newlyDisputed, diff.newlyUncountedDissent, diff.newlyHeldForRulingConflict, diff.newlyUnverified,
     diff.noLongerDisputed, diff.noLongerUncountedDissent, diff.noLongerHeldForRulingConflict, diff.noLongerUnverified];
-  return shortfalls.length === 1 && shortfalls[0] === 'lapsed'
-    && after.evaluation.withheld.length === 0 && after.evaluation.heldForRulingConflictObservationIds.length === 0
+  // The tier was met before, so nothing was held then: a report held after is in newlyHeldForRulingConflict.
+  return shortfalls.length === 1 && shortfalls[0] === 'lapsed' && after.evaluation.withheld.length === 0
     && diff.reportsJoined.length > 0 && moved.every((ids) => ids.length === 0)
     && !diff.patternBarChanged && !diff.calibrationBarChanged && !diff.algorithmChanged;
 }
