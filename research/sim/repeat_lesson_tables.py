@@ -2,9 +2,9 @@
 
     python -I research/sim/repeat_lesson_tables.py
 
-Kept apart from repeat_lesson.py, whose hash the runs record. Every file is read through the runner's own check
-(``repeat_lesson.load``): committed, its registered seed and cells, each once and in full, from the code selection.json names.
-The selection and the confirmations are worked out again and must be the same.
+Kept apart from repeat_lesson.py, whose hash the runs record. Every file must be committed as it stands. A run file is read through
+the runner's own check (``repeat_lesson.load``): its registered seed and cells, each once and in full, from the code selection.json
+names. The selection and the confirmations are worked out again and must be the same.
 """
 
 from __future__ import annotations
@@ -58,11 +58,20 @@ def false_rate(record: dict, rule: str, label: str) -> float:
     return tally[label]["false"] / tally["taught"] if tally["taught"] else 0.0
 
 
+def bound(false: int, taught: int) -> float:
+    return wilson(false, taught, run.NormalDist().inv_cdf(1 - run.LIMIT))[1]
+
+
+def highest_bound(records: list, rule: str) -> float:
+    """Over every cell and both deciding labels. A small cell can have a higher one than the cell with the highest rate."""
+    return max(bound(r["tally"][rule][label]["false"], r["tally"][rule]["taught"]) for r in records for label in (LIKELY, REPLICATED))
+
+
 def worst(records: list, rule: str, label: str) -> tuple:
     """(false, taught, rate, one-sided 95% bound, the record) of the cell with the highest rate."""
     top = max(records, key=lambda record: false_rate(record, rule, label))
     false, taught = top["tally"][rule][label]["false"], top["tally"][rule]["taught"]
-    return false, taught, false / taught, wilson(false, taught, run.NormalDist().inv_cdf(1 - run.LIMIT))[1], top
+    return false, taught, false / taught, bound(false, taught), top
 
 
 def over(records: list, rule: str, label: str) -> list:
@@ -86,9 +95,15 @@ def median_week(records: list, rule: str, label: str) -> str:
     return "" if text == "never" else f" (week {text.split('**')[1]})"
 
 
+def saved(file: str) -> dict:
+    """The selection or a confirmation: no run file, so the caller works it out again."""
+    runner.item8c.require_committed(f"{runner.WHERE}/{file}")
+    return json.loads((runner.OUT / file).read_text(encoding="utf-8"))
+
+
 def read() -> tuple:
     """Every file, checked: (args, the exploration, the hold-out, both by option and delay)."""
-    chosen = json.loads((runner.OUT / "selection.json").read_text(encoding="utf-8"))
+    chosen = saved("selection.json")
     args = argparse.Namespace(out=runner.OUT, tiny=False, pins={"code": chosen["code"]})
     if chosen != runner.selected(args):
         raise SystemExit("selection.json is not what the exploration files say.")
@@ -102,7 +117,7 @@ def read() -> tuple:
         if pick is None:
             continue
         held[int(option), int(pick)] = records = all_parts("holdout", int(option), int(pick))
-        said = json.loads((runner.OUT / f"confirmation_option{option}.json").read_text(encoding="utf-8"))
+        said = saved(f"confirmation_option{option}.json")
         found = json.loads(json.dumps(run.judge(records)))
         if said != {"code": chosen["code"], "delay": int(pick), "result": said["result"], **found} or (
                 said["result"] == "confirmed") != (found["as_built"]["result"] == "holds"):
@@ -139,11 +154,11 @@ def build() -> str:
             *table(("option", "delay", "run", "one-fault rule", "result", "deciding cells", "cells at the cap", f"worst cell, `{LIKELY}`",
                     f"worst cell, `{REPLICATED}`", *(f"mean reach, `{label}`" for label in LABELS)), rows)]
 
-    rows = [(option, delay, split, word, label, f"{false} of {taught} = {pct(rate)}", pct(bound), f"{len(over(cells, rule, label))} of {len(cells)}",
+    rows = [(option, delay, split, word, label, f"{false} of {taught} = {pct(rate)}", pct(upper), f"{len(over(cells, rule, label))} of {len(cells)}",
              named(top["cell"]))
             for option, delay, split, records in runs for cells in [[r for r in records if r["cell"]["works"] != "all"]]
             for rule, word in RULES.items() for label in LABELS
-            for false, taught, rate, bound, top in [worst(cells, rule, label)] if false]
+            for false, taught, rate, upper, top in [worst(cells, rule, label)] if false]
     out += ["## 2. The cell with the most false labels, by name", "",
             f"`{IMPROVED}` is not a deciding label: its false rates are shown because the one-fault rule guards it too. A row is left out "
             "when no cell had a false one.", "",
@@ -226,10 +241,11 @@ def build() -> str:
             none, works = ([r for r in records if r["cell"]["works"] == word] for word in WORKS)
             tops = [worst(none, "as_built", label) for label in LABELS]
             rows.append((o, name, len(none), min(r["tally"]["as_built"]["taught"] for r in none),
-                         *(f"{false} of {taught} = {pct(rate)}; bound {pct(bound)}; {len(over(none, 'as_built', label))}"
-                           for label, (false, taught, rate, bound, _) in list(zip(LABELS, tops))[1:]),
+                         *(f"{false} of {taught} = {pct(rate)}; bound {pct(upper)}; {len(over(none, 'as_built', label))}"
+                           for label, (false, taught, rate, upper, _) in list(zip(LABELS, tops))[1:]),
                          *(pct(mean(reach(r, rule, label) for r in works)) for label in (LIKELY, REPLICATED) for rule in RULES),
-                         sum(len(over(none, "one_fault_off", label)) for label in (LIKELY, REPLICATED))))
+                         sum(len(over(none, "one_fault_off", label)) for label in (LIKELY, REPLICATED)),
+                         " / ".join(pct(highest_bound(none, rule)) for rule in RULES)))
             if name != "nothing":
                 for rule, word in RULES.items():
                     found = over(none, rule, IMPROVED)
@@ -242,7 +258,8 @@ def build() -> str:
             "number of cells over 5%. Reach over the cells where every lesson works, whose shares after the lesson are 0.1 and 0.5 only, so "
             "compare it with the row \"nothing\" (the same cells of the main run), not with table 1.", "",
             *table(("option", "changed", "cells", "fewest taught in a cell", f"false `{LIKELY}`", f"false `{REPLICATED}`",
-                    f"reach `{LIKELY}`, as built", "off", f"reach `{REPLICATED}`, as built", "off", "cells over 5% with the rule off, both labels"), rows),
+                    f"reach `{LIKELY}`, as built", "off", f"reach `{REPLICATED}`, as built", "off", "cells over 5% with the rule off, both labels",
+                    "highest bound of any cell, both labels: as built / off"), rows),
             f"### False `{IMPROVED}` in the same runs", "", "Not a deciding label. Cells over 5% of athletes taught, by story, and the highest one.", "",
             *table(("option", "changed", "one-fault rule", "cells over 5%", "by story", "highest", "cell"), over_rows)]
     return "\n".join(out)
