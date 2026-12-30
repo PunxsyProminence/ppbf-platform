@@ -65,11 +65,20 @@
 //   * the setting standing comes per piece of work, keyed by execution id, as slice 6's settingStanding makes it
 //     (#3187), and is reduced per option in each band (App Overwatch, #3005 comment 8224226694, answer A):
 //     shown_elsewhere only when every one of the option's usable episodes in that band is, practice_only only when
-//     every one is, and not_known for anything else, a mix included. Section 5's guard reads that mark in each band
-//     ("An option marked 'in practice only', or whose settings are not known, cannot be named, unless every compared
-//     option is the same"), so one episode's mark never lifts another's (as in 8191315834). Limits stay per option.
-//     Slice 6 gives not_known for work whose setting is context:session, on either side (8224442011); nothing here
-//     changes for it;
+//     every one is, and not_known for anything else, a mix included. Limits stay per option. Slice 6 gives not_known
+//     for work whose setting is context:session, on either side (8224442011); nothing here changes for it;
+//   * section 5's guard ("An option marked 'in practice only', or whose settings are not known, cannot be named,
+//     unless every compared option is the same") lets an option be named only when its mark in the band is
+//     shown_elsewhere, or when every usable episode of every compared option in the band has one and the same
+//     standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633, in place of 8224226694 there);
+//   * bands disagree (4.3, two bands that "would name different options") when their leaders differ. A band's leader
+//     is the option it would name from its numbers alone, before the practice-only guard and before ruling C's
+//     abstention; a short band, or one with fewer than two options to compare, has none. So what is not known can
+//     stop a name but never make one (8228030633). It can still make one when a known word becomes not_known in
+//     place, which slice 3b measures;
+//   * an option still to confirm has no difference to or from it (section 6, "An option is not compared or named until
+//     its uncheckable limits are confirmed"), and stays comparable, so the coach is asked about it (8228030633);
+//   * confidence above 0.999 is refused: a numerical bound, not a policy (MAX_CONFIDENCE);
 //   * energy gets no setting standing (8191315834), so the caller passes not_known for each piece of work and the
 //     practice-only guard does nothing; a setting standing with no standing that can be read cannot be read.
 
@@ -178,7 +187,11 @@ export interface Band {
   readonly options: readonly BandOption[];
   /** Every option not out for a limit, with its limit and every setting standing behind its usable episodes read. */
   readonly comparable: readonly string[];
-  /** Each ordered pair of comparable options with a spread. An option is named only if every one of its lows is above 0. */
+  /**
+   * Each ordered pair of comparable options with a spread, none to or from an option still to confirm (section 6: "An
+   * option is not compared or named until its uncheckable limits are confirmed"). An option is named only if every one
+   * of its lows is above 0.
+   */
   readonly differences: readonly Difference[];
   readonly tooFewEpisodes: readonly string[];
   /** Options out of the comparison: past a limit, or not ordered because slice 1 could not check one. */
@@ -254,10 +267,17 @@ export function tMultiple(df: number, confidence: number): number {
 const ascending = (edges: unknown): boolean => Array.isArray(edges)
   && edges.every((edge, i) => Number.isFinite(edge) && (i === 0 || edge > edges[i - 1]));
 
+/**
+ * The highest confidence taken: a numerical bound, not a policy (App Overwatch, #3191 comment 8228030633). From 0.5 up
+ * to it the t multiple is within 1e-7 of the exact figure (measured on a 0.0001 grid at 1 to 200 degrees of freedom);
+ * above it betaQuantile's stop at an absolute 1e-12 makes the range too narrow, by up to 3.6e-6 at 0.9999 and df 1.
+ */
+const MAX_CONFIDENCE = 0.999;
+
 /** A bad value or arm is a caller's bug, not an abstention. */
 export function assertComparisonSetup(values: ComparisonValues, arms: ComparisonArms): void {
   const fail = (what: string): never => { throw new TypeError(`COMPARISON_SETUP_INVALID: ${what}`); };
-  if (!(values.confidence > 0 && values.confidence < 1)) fail('confidence must be strictly between 0 and 1.');
+  if (!(values.confidence > 0 && values.confidence <= MAX_CONFIDENCE)) fail(`confidence must be above 0 and at most ${MAX_CONFIDENCE}.`);
   if (!(Number.isFinite(values.allowance) && values.allowance >= 1)) fail('allowance must be at least 1.');
   if (!(Number.isInteger(values.minEpisodesPerOption) && values.minEpisodesPerOption >= 1)) fail('minEpisodesPerOption must be a whole number, at least 1.');
   const edges = values.bandEdges;
@@ -369,8 +389,9 @@ export function compareOptions(
     const [x, y] = [a.split('|').map(Number), b.split('|').map(Number)];
     return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
   });
-  const bands: Band[] = bandKeys.map((band) => {
+  const built = bandKeys.map((band): { band: Band; leader: string | null } => {
     const members = ofKind.filter((r) => bandKey(r) === band);
+    const fromNumbers = new Map<string, Answer>();
     const keys = [...new Set(members.map((r) => r.key))].sort();
     const options: BandOption[] = keys.map((key) => {
       const group = members.filter((r) => r.key === key);
@@ -390,28 +411,36 @@ export function compareOptions(
       const setting = marks.includes(null) ? null
         : marks.every((mark) => mark === 'shown_elsewhere') ? 'shown_elsewhere'
           : marks.every((mark) => mark === 'practice_only') ? 'practice_only' : 'not_known';
+      fromNumbers.set(key, answerOf(shown, notKnown(group).filter((reason) => reason !== 'RULING_C_ABSTAINED'), values).answer);
       return { option: key, episodes: m, setting, change, order, ...answerOf(shown, notKnown(group), values) };
     });
     const out = keys.filter((key) => OUT.some((limit) => limit === limitRead(key)));
     const compared = options.filter((o) => !out.includes(o.option) && limitOf(o.option) !== null);
     const unconfirmed = compared.length >= 2 ? compared.filter((o) => limitOf(o.option) === 'confirm_first').map((o) => o.option) : [];
     const tooFewEpisodes = compared.filter((o) => o.episodes < values.minEpisodesPerOption).map((o) => o.option);
-    const differences: Difference[] = compared.flatMap((x) => compared.flatMap((y) => {
+    const ordered = compared.filter((o) => !unconfirmed.includes(o.option));
+    const differences: Difference[] = ordered.flatMap((x) => ordered.flatMap((y) => {
       if (y === x || x.order === null || y.order === null) return [];
       const value = x.order.value - y.order.value;
       const df = Math.min(x.order.df, y.order.df);
       const half = tMultiple(df, values.confidence) * Math.sqrt(x.order.variance + y.order.variance);
       return [{ option: x.option, against: y.option, value, low: value - half, high: value + half, df }];
     }));
-    const marks = new Set(compared.map((o) => o.setting));
+    // Section 5's "unless every compared option is the same": every usable episode of every compared option in the band
+    // has one standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633).
+    const words = new Set(members.filter((r) => compared.some((o) => o.option === r.key)).map((r) => settingOf(r.episode.executionId)));
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
-      && (marks.size === 1 || o.setting === 'shown_elsewhere');
+      && (words.size === 1 || o.setting === 'shown_elsewhere');
     const beats = (x: BandOption, y: BandOption) => differences.some((d) => d.option === x.option && d.against === y.option && d.low > 0);
     // A short band, or one with fewer than two options to compare, names nothing, so it cannot make the bands disagree.
     // Below, a short band also stops naming in every band (TOO_FEW_EPISODES), and so does any limit to confirm.
     const blocked = tooFewEpisodes.length > 0 || compared.length < 2;
-    const winner = blocked ? undefined : compared.find((x) => canBeNamed(x) && compared.every((y) => y === x || beats(x, y)));
-    return {
+    const leads = (x: BandOption) => compared.every((y) => y === x || beats(x, y));
+    const winner = blocked ? undefined : compared.find((x) => canBeNamed(x) && leads(x));
+    // What the band would name from its numbers alone, before the practice-only guard and ruling C's abstention. Bands
+    // whose leaders differ disagree, so what is not known can stop a name but never make one (8228030633).
+    const leader = blocked ? undefined : compared.find((x) => x.order !== null && fromNumbers.get(x.option) === 'after_better' && leads(x));
+    return { leader: leader?.option ?? null, band: {
       band,
       options,
       comparable: compared.map((o) => o.option),
@@ -421,8 +450,9 @@ export function compareOptions(
       unconfirmed,
       named: winner?.option ?? null,
       comparedWith: winner ? compared.filter((o) => o !== winner).map((o) => o.option) : [],
-    };
+    } };
   });
+  const bands = built.map((b) => b.band);
 
   const confirm = [...new Set(bands.flatMap((b) => b.unconfirmed))].sort();
   const named = [...new Set(bands.flatMap((b) => (b.named === null ? [] : [b.named])))];
@@ -431,7 +461,8 @@ export function compareOptions(
   else if (new Set(ofKind.map((r) => r.key)).size < 2) abstain = 'FEWER_THAN_TWO_OPTIONS';
   else if (!bands.some((b) => b.options.length >= 2)) abstain = 'DIFFERENT_CONDITIONS';
   else if (confirm.length > 0) abstain = 'CONFIRM_LIMITS';
-  else if (named.length > 1) abstain = 'BANDS_DISAGREE';
+  // A band's named option is always its leader, so leaders that agree name at most one option.
+  else if (new Set(built.flatMap((b) => (b.leader === null ? [] : [b.leader]))).size > 1) abstain = 'BANDS_DISAGREE';
   else if (bands.some((b) => b.comparable.length >= 2 && b.tooFewEpisodes.length > 0)) abstain = 'TOO_FEW_EPISODES';
   else if (named.length === 0) abstain = 'NO_CLEAR_DIFFERENCE';
   return {

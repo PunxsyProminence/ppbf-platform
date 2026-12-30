@@ -18,6 +18,20 @@ import {
 import { buildEpisodes, type EpisodeExecution, type EpisodesResult, type RecordedOption } from './improvementEpisodes';
 import type { DualCriterionRule, SingleCaseDesignPolicy } from './patterns/inference/singleCase';
 
+// Ruling C as it is, except on a baseline a test names: there it abstains, so a test can make ruling C abstain on one
+// piece of work and keep every number the same. Nothing else in this file names one.
+const mockAbstainOn = new WeakSet<readonly number[]>();
+jest.mock('./patterns/inference/singleCase', () => {
+  const actual = jest.requireActual<typeof import('./patterns/inference/singleCase')>('./patterns/inference/singleCase');
+  return {
+    ...actual,
+    assessRulingC: (...args: Parameters<typeof actual.assessRulingC>) => {
+      const got = actual.assessRulingC(...args);
+      return mockAbstainOn.has(args[0].baseline) ? { ...got, verdict: 'insufficient_evidence' } : got;
+    },
+  };
+});
+
 const POLICY: SingleCaseDesignPolicy = {
   policyVersion: 'unit-fixture', ratifiedByAccountId: 'fixture-account', ratifiedAt: '2026-01-01T00:00:00Z',
   minimumBaselineObservations: 5, minimumTreatmentObservations: 5, minimumNonoverlap: 0.8, maximumBaselineTrend: 0.5, significanceLevel: 0.05,
@@ -261,6 +275,7 @@ describe('the wider range', () => {
 describe('a bad value or arm is a caller\'s bug and throws', () => {
   const bad: [string, Partial<ComparisonValues>, Partial<ComparisonArms>][] = [
     ['confidence 0', { confidence: 0 }, {}], ['confidence 1', { confidence: 1 }, {}], ['confidence NaN', { confidence: Number.NaN }, {}],
+    ['confidence above 0.999', { confidence: 0.9991 }, {}], ['confidence 0.9999', { confidence: 0.9999 }, {}],
     ['allowance below 1', { allowance: 0.99 }, {}], ['allowance infinite', { allowance: Number.POSITIVE_INFINITY }, {}],
     ['least episodes 0', { minEpisodesPerOption: 0 }, {}], ['least episodes 1.5', { minEpisodesPerOption: 1.5 }, {}],
     ['edges not ascending', { bandEdges: { sessions: [3, 2], days: [], startingLevel: [] } }, {}],
@@ -285,9 +300,112 @@ describe('a bad value or arm is a caller\'s bug and throws', () => {
     expect(() => assertComparisonSetup({ ...VALUES, episodeBar: { singleCasePolicy: { ...POLICY, significanceLevel: 2 }, dualCriterionRule: RULE } }, ARMS)).toThrow();
   });
 
+  it('takes a confidence of 0.999, where the t multiple is within 1e-7 of the exact figure', () => {
+    expect(() => assertComparisonSetup({ ...VALUES, confidence: 0.999 }, ARMS)).not.toThrow();
+    // One degree of freedom: t = cot(pi (1 - confidence) / 2), here cot(pi / 2000); the published table gives 636.619.
+    expect(Math.abs(tMultiple(1, 0.999) / 636.6192487687196 - 1)).toBeLessThan(1e-7);
+  });
+
   it('the t multiple refuses what it cannot compute', () => {
     expect(() => tMultiple(0, 0.9)).toThrow(RangeError);
     expect(() => tMultiple(4, 1)).toThrow(RangeError);
+  });
+});
+
+describe('an option still to confirm', () => {
+  it('has no difference to or from it, and stays comparable and asked (section 6; 8228030633)', () => {
+    const C = option('drill-c');
+    const three = episodes([{ option: A, before: LOW, after: HIGH }, { option: B, before: LOW, after: LOW }, { option: C, before: LOW, after: LOW }]);
+    const c = compareOptions(three, { ...STANDINGS, [KB]: { limit: 'confirm_first' }, [optionKey(C)]: CLEAR }, VALUES, ARMS);
+    expect(c.abstain).toBe('CONFIRM_LIMITS');
+    expect(c.bands[0].comparable).toEqual([KA, KB, optionKey(C)]);
+    expect(c.bands[0].unconfirmed).toEqual([KB]);
+    expect(c.bands[0].differences.map((d) => [d.option, d.against])).toEqual([[KA, optionKey(C)], [optionKey(C), KA]]);
+  });
+});
+
+describe('what is not known can stop a name, never make one (8228030633)', () => {
+  const C = option('drill-c');
+  const OPTIONS = [A, B, C];
+  const WORDS = ['shown_elsewhere', 'practice_only', 'not_known'] as const;
+  /** A small seeded generator, so a failure can be run again. */
+  function random(seed: number) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  /**
+   * Two or three options, with an effect for each option and number of sessions, so that bands can disagree; two to
+   * six pieces of work, one to three sessions each; and one piece more on an option that already has one with as many
+   * sessions, so in the same band.
+   */
+  function draw(next: () => number) {
+    const pick = <T>(from: readonly T[]): T => from[Math.floor(next() * from.length)];
+    const options = OPTIONS.slice(0, 2 + Math.floor(next() * 2));
+    const effects = new Map<string, number>();
+    const effect = (o: RecordedOption, sessions: number) => {
+      const at = `${optionKey(o)}|${sessions}`;
+      if (!effects.has(at)) effects.set(at, Math.floor(next() * 3));
+      return effects.get(at)!;
+    };
+    const work = (o: RecordedOption, sessions = 1 + Math.floor(next() * 3)) => ({
+      option: o, sessions,
+      before: Array.from({ length: 5 }, () => 2 + Math.floor(next() * 2)),
+      after: Array.from({ length: 5 }, () => Math.min(5, 2 + effect(o, sessions) + Math.floor(next() * 2))),
+    });
+    const works = Array.from({ length: 2 + Math.floor(next() * 5) }, () => work(pick(options)));
+    const beside = pick(works);
+    const word = new Map(options.map((o) => [optionKey(o), pick(WORDS)]));
+    const order = pick(['difference', 'per_session', 'pulled'] as const);
+    return {
+      works, word, extra: work(beside.option, beside.sessions),
+      values: { ...VALUES, confidence: pick([0.8, 0.9]), bandEdges: { ...VALUES.bandEdges, sessions: pick([[], [2], [3]]) } },
+      arms: { order, pull: order === 'pulled' ? pick([1, 3]) : null, range: pick(['simple', 'wider'] as const) },
+    };
+  }
+  const standings = Object.fromEntries(OPTIONS.map((o) => [optionKey(o), CLEAR]));
+  const settingsOf = (result: EpisodesResult, wordOf: (id: string, key: string) => (typeof WORDS)[number]) => Object.fromEntries(
+    result.episodes.map((e) => [e.executionId, { standing: wordOf(e.executionId, optionKey(e.option!)) }]));
+
+  // Beside the option's own pieces in that band, an added piece not known makes its mark not known and the band a mix.
+  // Alone there, it would be a known word become not known in place, which can still name one (slice 3b measures it).
+  it('a piece of work added beside the option\'s own in a band names nothing its own word would not', () => {
+    const next = random(21);
+    let named = 0;
+    for (let i = 0; i < 800; i += 1) {
+      const d = draw(next);
+      const result = episodes([...d.works, d.extra]);
+      const extraId = `w${d.works.length + 1}`;
+      const own = compareKind(result, standings, settingsOf(result, (_id, key) => d.word.get(key)!), d.values, d.arms, 'drill');
+      const doubt = compareKind(result, standings, settingsOf(result, (id, key) => (id === extraId ? 'not_known' : d.word.get(key)!)), d.values, d.arms, 'drill');
+      if (own.named !== null) named += 1;
+      if (doubt.named !== null) expect([i, doubt.named]).toEqual([i, own.named]);
+    }
+    expect(named).toBeGreaterThan(100);
+  });
+
+  it('ruling C abstaining on one piece of work, with every number the same, never names an option', () => {
+    const next = random(42);
+    let named = 0;
+    for (let i = 0; i < 800; i += 1) {
+      const d = draw(next);
+      const result = episodes([...d.works, d.extra]);
+      const settings = settingsOf(result, (_id, key) => d.word.get(key)!);
+      const plain = compareKind(result, standings, settings, d.values, d.arms, 'drill');
+      const piece = result.episodes[Math.floor(next() * result.episodes.length)];
+      mockAbstainOn.add(piece.beforeValues);
+      const abstained = compareKind(result, standings, settings, d.values, d.arms, 'drill');
+      mockAbstainOn.delete(piece.beforeValues);
+      expect(abstained.episodes.find((e) => e.executionId === piece.executionId)?.rulingC).toBe('insufficient_evidence');
+      if (plain.named !== null) named += 1;
+      if (abstained.named !== null) expect([i, abstained.named]).toEqual([i, plain.named]);
+    }
+    expect(named).toBeGreaterThan(100);
   });
 });
 

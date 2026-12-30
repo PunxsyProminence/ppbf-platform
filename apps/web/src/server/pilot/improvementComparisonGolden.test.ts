@@ -160,6 +160,10 @@ const SCATTER = episodes([
   { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5] }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] },
   { option: B, ...FLAT }, { option: B, ...FLAT },
 ]);
+/** A leads the short band and B the long one, each by a whole range, with any pieces of work added to the long band. */
+const crossed = (...more: Work[]) => episodes([
+  { option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, ...more,
+]);
 const twoBands = (edges: number[]): ComparisonValues => ({ ...VALUES, bandEdges: { ...VALUES.bandEdges, sessions: edges } });
 /** A against B, once each: A from [2, 3, 2, 3, 2] to `after`, B with no change. Spread (3.6 + A's after scatter) / 16. */
 const nearZero = (after: number[]) => episodes([{ option: A, before: [2, 3, 2, 3, 2], after }, { option: B, ...FLAT }]);
@@ -351,9 +355,9 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'practice_only', [KB]: 'shown_elsewhere' } } },
   },
   {
-    id: 'setting-mix-all-same', why: 'A\'s mix is not known, and so is B: every compared option is the same, so the guard does not apply and A is named',
+    id: 'setting-mix-all-same', why: 'A\'s mix is not known, and so is B, but their pieces of work are not all one standing: a mix is never the same, so A is not named (App Overwatch, #3191 comment 8228030633)',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'practice_only' }, w3: { standing: 'not_known' } }, values: VALUES, arms: ARMS,
-    want: { named: KA, abstain: null, bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'not_known' } } },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'not_known' } } },
   },
   {
     id: 'setting-mix-not-known', why: 'A\'s two pieces of work were seen elsewhere and not known: that mix is not known too, so A is not named over B, seen elsewhere',
@@ -373,6 +377,39 @@ const CASES: GoldenCase[] = [
       named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null },
       bandSettings: { '0|0|0': { [KA]: 'shown_elsewhere', [KB]: 'shown_elsewhere' }, '1|0|0': { [KA]: 'practice_only', [KB]: 'shown_elsewhere' } },
     },
+  },
+  {
+    id: 'bands-disagree-fifth-elsewhere', why: 'A leads the short band, and B the long one, where B has a second piece of work, seen elsewhere: the bands disagree',
+    episodes: crossed({ option: B, ...STRONG, sessions: 10 }), standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE' },
+  },
+  {
+    id: 'bands-disagree-fifth-not-known', why: 'the same with B\'s second long piece not known: B cannot be named in the long band, but it still leads there by its numbers, so the bands still disagree and A is not named (8228030633)',
+    episodes: crossed({ option: B, ...STRONG, sessions: 10 }), standings: allClear(KA, KB),
+    settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'shown_elsewhere' }, w4: { standing: 'shown_elsewhere' }, w5: { standing: 'not_known' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', bandSettings: { '1|0|0': { [KA]: 'shown_elsewhere', [KB]: 'not_known' } } },
+  },
+  {
+    id: 'bands-disagree-long-not-known', why: 'B\'s one long piece is not known: B leads the long band by its numbers, so the bands disagree, though B cannot be named there',
+    episodes: crossed(), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'shown_elsewhere' }, w4: { standing: 'not_known' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE' },
+  },
+  {
+    id: 'bands-disagree-long-practice', why: 'B\'s one long piece was seen only in practice: B still leads the long band by its numbers, so the bands disagree',
+    episodes: crossed(), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'shown_elsewhere' }, w4: { standing: 'practice_only' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE' },
+  },
+  {
+    id: 'bands-disagree-long-ruling-c', why: 'ruling C abstains on B\'s long piece, its baseline already rising: B is not known there but leads by its numbers, before ruling C\'s abstention, so the bands disagree',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...RISING, sessions: 10 }]),
+    standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', episodeAnswers: { w4: 'not_known' } },
+  },
+  {
+    id: 'practice-and-not-known-three', why: 'three options: A and C seen only in practice, B not known. The pieces of work are not all one standing, so A, practice-only, is not named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }]), standings: allClear(KA, KB, KC),
+    settings: { w1: { standing: 'practice_only' }, w2: { standing: 'not_known' }, w3: { standing: 'practice_only' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'practice_only', [KB]: 'not_known', [KC]: 'practice_only' } } },
   },
   {
     id: 'too-few-episodes', why: 'at least two episodes each: B has one, so the band names nothing',
@@ -785,6 +822,61 @@ const CASES: GoldenCase[] = [
     id: 'pulled-wider', why: '(e) with the wider range: B\'s four changes are all 1.0, so the scatter is zero and the simple figure stands; still no difference',
     episodes: PULL, standings: allClear(KA, KB), values: VALUES, arms: { order: 'pulled', pull: 2, range: 'wider' },
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
+    id: 'difference-low-exactly-zero', why: 'named-clear with an allowance of 5.467869499324458: the low of A less B is exactly 0, which is not above zero, so nothing is named (R3191-01)',
+    episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, allowance: 5.467869499324458 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' }, lows: [[KA, KB, 0]] },
+  },
+  {
+    id: 'high-exactly-zero', why: 'A falls by 2 against no change, with an allowance of 10.935738998648915: A\'s high is exactly 0, which is not below zero, so A is either way, not worse after (R3191-04)',
+    episodes: episodes([{ option: A, ...HARMFUL }, { option: B, ...FLAT }]), standings: allClear(KA, KB), values: { ...VALUES, allowance: 10.935738998648915 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
+  },
+  {
+    id: 'little-change-high-on-edge', why: 'named-clear with the smallest change at A\'s own high, 2.604791846283622: A\'s range is not inside it, so A is higher after and named; B is little change (R3191-04)',
+    episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, smallestChange: 2.604791846283622 }, arms: ARMS,
+    want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'little_change' } },
+  },
+  {
+    id: 'per-session-allowance', why: '(d) with an allowance of 2: near-zero-above\'s low falls below zero once the allowance is in the order figure, so nothing is named',
+    episodes: nearZero([2, 3, 4, 4, 5]), standings: allClear(KA, KB), values: { ...VALUES, allowance: 2 }, arms: { ...ARMS, order: 'per_session' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' } },
+  },
+  {
+    id: 'pulled-allowance', why: '(e), K0 of 1, with an allowance of 2: near-zero-above\'s low falls below zero once the allowance is in the order figure, so nothing is named',
+    episodes: nearZero([2, 3, 4, 4, 5]), standings: allClear(KA, KB), values: { ...VALUES, allowance: 2 }, arms: { ...ARMS, order: 'pulled', pull: 1 },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'after_better', [KB]: 'either_way' } },
+  },
+  {
+    id: 'least-counted-in-band', why: 'a least of two: B has one episode in the short band and one in the long, so the short band is short, though B has two in all (4.3, "of each option in the band")',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...STRONG }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB),
+    values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'TOO_FEW_EPISODES' },
+  },
+  {
+    id: 'pull-counts-band-only', why: '(e), K0 of 3, allowance 8: A is once in the short band and three times in the long; its short-band average is pulled with m = 1, so the low of A less B is below zero',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, ...Array.from({ length: 3 }, () => ({ option: A, ...STRONG, sessions: 10 }))]), standings: allClear(KA, KB),
+    values: { ...twoBands([5]), allowance: 8 }, arms: { ...ARMS, order: 'pulled', pull: 3 },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'days-first-to-last', why: 'A two days and B one day from first to last session, with an edge at three days: both are in the lower band, and A is named',
+    episodes: episodes([{ option: A, ...STRONG, days: 2 }, { option: B, ...FLAT, days: 1 }]), standings: allClear(KA, KB),
+    values: { ...VALUES, bandEdges: { ...VALUES.bandEdges, days: [3] } }, arms: ARMS,
+    want: { named: KA, abstain: null, episodeBands: { w1: '0|0|0', w2: '0|0|0' } },
+  },
+  {
+    id: 'ruling-c-in-its-own-band', why: 'ruling C abstains on A\'s long-band episode only: A is not known in the long band, and is still named from the short band (4.3, "in the same band")',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...RISING, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
+    standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null }, episodeAnswers: { w1: 'after_better', w3: 'not_known' } },
+  },
+  {
+    id: 'unreadable-before-confirm', why: 'C has no standing and B a limit to confirm: the missing input is the reason given, and B is still listed to confirm',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [KB], unreadable: [KC] },
   },
   {
     id: 'unreadable', why: 'an unreadable target is not known',
