@@ -1,0 +1,22 @@
+/* /DASHBOARD: the short stop on the way to your own room. The timekeeper's bell on its board, and under it the card that
+   says to wait. When the check did not come back the bell hangs still and the card says so, with the two ways on. Drawn
+   here; no photograph, no logo. Buttons and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: calc(100vh - 70px); padding: 32px 16px; }
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+
+@media screen {
+  .board { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; width: 100%; max-width: 600px; padding: 30px 26px 32px; border: 4px solid #1d1008; background: radial-gradient(circle at 16px 16px, #c9c4b4 0 4px, #0c0704 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 16px) 16px, #c9c4b4 0 4px, #0c0704 5px 6px, transparent 7px), linear-gradient(rgb(18 10 4 / .12), rgb(18 10 4 / .42)), #5c3817 url('/class-board/wood-wall.webp') center / 800px; box-shadow: inset 0 3px 0 rgb(255 226 170 / .28), 0 22px 28px rgb(0 0 0 / .7); text-shadow: none; }
+  .bell { display: block; width: 210px; height: 190px; transform-origin: 50% 16%; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 210 190'%3E%3Cg stroke='%2317100b' stroke-width='3'%3E%3Cpath d='M96 4h18v32H96z' fill='%238c897d'/%3E%3Ccircle cx='105' cy='106' r='76' fill='%23a8782a'/%3E%3Ccircle cx='100' cy='99' r='66' fill='%23c9983f' stroke='none'/%3E%3Ccircle cx='93' cy='90' r='50' fill='%23dcb552' stroke='none'/%3E%3Cellipse cx='76' cy='70' rx='24' ry='17' fill='%23f6e2a0' stroke='none' transform='rotate(-38 76 70)'/%3E%3Ccircle cx='105' cy='106' r='52' fill='none' stroke='%2371490f' stroke-width='2'/%3E%3Ccircle cx='105' cy='106' r='15' fill='%236f716c'/%3E%3Cpath d='M98 106h14M105 99v14' stroke-width='2.5'/%3E%3Cpath d='M164 176l22-58 9 3-20 59z' fill='%238c897d'/%3E%3Ccircle cx='186' cy='112' r='13' fill='%232b2622'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(0 10px 8px rgb(0 0 0 / .6)); }
+  .card { width: 100%; margin-top: 22px; padding: 24px 26px 30px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 12px 16px rgb(0 0 0 / .6); text-align: center; }
+  .card > p:first-child, .stopped p { margin: 0; font-size: 20px; }
+  .says { margin: 14px auto 0; max-width: 440px; font: 400 21px/1.45 var(--typed); }
+  .stopped { display: grid; justify-items: center; gap: 18px; margin-top: 26px; }
+  @media (max-width: 480px) { .board { padding: 26px 12px 16px; } .card { padding-inline: 16px; } }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .bell { animation: struck 2.4s ease-in-out infinite; }
+  .still { animation: none; }
+}
+@keyframes struck { 0%, 40%, 100% { rotate: 0deg; } 8% { rotate: 1.6deg; } 16% { rotate: -1.4deg; } 24% { rotate: .9deg; } 32% { rotate: -.5deg; } }
+@media (forced-colors: active) { .board, .card { border: 2px solid; } }

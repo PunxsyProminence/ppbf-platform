@@ -1,0 +1,61 @@
+/* CHALKBOARD: four slates in oak sashes, hung on cords over pulleys as a schoolroom's were, each with its name on the top
+   rail and a trough for the chalk along the foot. It is read from across the room, so the chalk is larger than the board's
+   own everywhere it hangs, and what the board could not read is written as large as anything else on it. The board itself
+   is components/Chalkboard.tsx, as on the dashboards; the rules below touch it only inside a sash of this page. Drawn
+   here; no photograph, no logo. Buttons and fields are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; max-width: 1560px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button, input, textarea) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 56px 48px; }
+.sash { min-width: 0; overflow-wrap: anywhere; }
+
+@media screen {
+  .top > p:first-child { font-size: 20px; }
+  .says { max-width: 900px; margin-top: 12px; font-size: 21px; line-height: 1.45; }
+
+  /* A sash: oak all round, a cord down each side of it, and the wheel each cord runs over. */
+  .sash {
+    position: relative; display: grid; grid-template-rows: auto auto 1fr; padding: 30px 50px 50px; border: 3px solid #1d1008; text-shadow: none;
+    background:
+      radial-gradient(circle at 25px 25px, #17100b 0 4px, #d9b24e 5px 7px, #6b4a18 8px 14px, #1d1008 15px 17px, transparent 18px),
+      radial-gradient(circle at calc(100% - 25px) 25px, #17100b 0 4px, #d9b24e 5px 7px, #6b4a18 8px 14px, #1d1008 15px 17px, transparent 18px),
+      repeating-linear-gradient(8deg, #e9dcb9 0 4px, #a08b5c 4px 7px) 22px 26px / 7px 100% no-repeat,
+      repeating-linear-gradient(8deg, #e9dcb9 0 4px, #a08b5c 4px 7px) calc(100% - 22px) 26px / 7px 100% no-repeat,
+      linear-gradient(90deg, #2c180a 0 3px, transparent 3px 38px, #2c180a 38px 42px, transparent 42px calc(100% - 42px), #2c180a calc(100% - 42px) calc(100% - 38px), transparent calc(100% - 38px) calc(100% - 3px), #2c180a calc(100% - 3px)),
+      repeating-linear-gradient(91deg, rgb(40 20 6 / .22) 0 2px, transparent 2px 9px), linear-gradient(#7d5026, #5c3817);
+    box-shadow: inset 0 3px 0 rgb(255 226 170 / .3), 0 20px 24px rgb(0 0 0 / .65);
+  }
+  .name.name { --ink: #17120e; justify-self: start; max-width: 100%; margin: 0; padding: 8px 20px 9px; border: 3px solid #17100b; background: linear-gradient(#fffaec, #e9dfc4); box-shadow: 0 5px 8px rgb(0 0 0 / .5); font: 400 30px/1.12 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+  .who.who { --ink: #fff4d9; margin: 14px 0 18px; font: 600 20px/1.4 var(--font-body); }
+
+  /* The slate, and the chalk on it. */
+  .slate.slate { min-width: 0; gap: 22px; margin: 0; padding: 30px 28px 26px; border: 0; border-radius: 0; box-shadow: inset 0 0 0 4px #17100b, inset 0 0 70px rgb(0 0 0 / .6); }
+  .slate > h2 { font-size: 24px; letter-spacing: .06em; }
+  .slate > div:first-of-type { flex: 1 0 auto; min-height: 210px; gap: 16px; }
+  .slate > div:first-of-type > p { font-size: 28px; }
+  .slate > div:first-of-type > p:first-child { font-size: clamp(38px, 3.5vw, 60px); line-height: 1.12; }
+  /* A saying fills in for a line that is not there, and the board says so in words no smaller across the room. */
+  .slate:is([data-state='loading'], [data-state='unreadable']) > div:first-of-type > p:last-child { align-self: start; padding: 6px 16px 8px; border: 3px solid; color: #fff4d9; font-size: 36px; line-height: 1.15; }
+  .slate > p, .slate > div:last-of-type:not(:first-of-type) p { font-size: 20px; line-height: 1.45; letter-spacing: 0; }
+  .slate :is(textarea, input) { padding: 8px 14px; font-size: 32px; }
+  .slate textarea { field-sizing: content; min-height: 140px; }
+
+  /* The trough: a stick or two of chalk, and the felt. */
+  .sash::after {
+    content: ''; position: absolute; inset: auto 34px 16px; height: 30px; border: 3px solid #1d1008;
+    background: linear-gradient(#f4f0e4, #c9c4b4) 26px 8px / 74px 9px no-repeat, linear-gradient(#f2d98f, #c39f4a) 112px 9px / 42px 8px no-repeat, linear-gradient(#8a5a2e 0 7px, #1b1b1d 7px) calc(100% - 26px) 3px / 96px 18px no-repeat, linear-gradient(#3c2312, #8a5a2e 70%, #5c3817);
+    box-shadow: 0 8px 10px rgb(0 0 0 / .5);
+  }
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  @media (max-width: 620px) {
+    .sash { margin-inline: -6px; padding: 26px 12px 54px; background: repeating-linear-gradient(91deg, rgb(40 20 6 / .22) 0 2px, transparent 2px 9px), linear-gradient(#7d5026, #5c3817); }
+    .name.name { font-size: 26px; }
+    .slate.slate { padding: 24px 16px 20px; }
+    .slate > div:first-of-type > p:first-child { font-size: 36px; }
+    .slate :is(textarea, input) { font-size: 28px; }
+    .sash::after { inset-inline: 10px; }
+  }
+}
+@media (forced-colors: active) { .sash, .name.name, .slate.slate { border: 2px solid; } }
+@media print { .sash { break-inside: avoid; margin-top: 18px; } }

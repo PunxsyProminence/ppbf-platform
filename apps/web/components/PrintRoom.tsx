@@ -14,6 +14,9 @@ import {
 import { apiBase } from '@/lib/apiBase';
 import { readChosenChild } from '@/src/lib/chosenChild';
 import BackHome from './BackHome';
+import { useRoomLook } from './look/roomLook';
+
+import s from './ProofPress.module.css';
 
 /**
  * /print — the paper the platform makes.
@@ -77,6 +80,10 @@ function athleteIdFromQuery(): string | null {
 }
 
 export default function PrintRoom() {
+  // The new look is a proof press: the words are locked up in a chase and the two sheets lie on its bed. It is drawn on a
+  // screen only, and round the sheets, never on them: what the printer gets is the same page either way.
+  const newLook = useRoomLook('printRoom') === 'new';
+  const lay = (old: string, press: string) => (newLook ? `${old} ${press}` : old);
   const [card, setCard] = useState<FightCardPayload | null>(null);
   const [awards, setAwards] = useState<MilestoneAwardRow[]>([]);
   const [completedSessions, setCompletedSessions] = useState(0);
@@ -185,27 +192,27 @@ export default function PrintRoom() {
   const chosenAward = chosen ? awards.find((row) => row.milestone_key === chosen.key) ?? null : null;
 
   return (
-    <main className="print-room on-canvas min-h-screen">
+    <main className={lay('print-room on-canvas min-h-screen', s.room)} data-look={newLook ? 'new' : undefined}>
       {/* Screen only. Buttons and nav are display:none in the design system's
           print rules, and this bar is marked as well so it cannot survive by
           accident if that ever changes. */}
-      <div className="print-room-bar screen-only">
+      <div className={lay('print-room-bar screen-only', s.chase)}>
         <div>
-          <p className="t-eyebrow">Something to take home</p>
-          <h1 className="print-room-title">Print</h1>
-          <p className="t-body">
+          <p className={newLook ? s.slug : 't-eyebrow'}>Something to take home</p>
+          <h1 className={newLook ? s.type : 'print-room-title'}>Print</h1>
+          <p className={newLook ? s.slug : 't-body'}>
             Two sheets: the member card, and a certificate for one thing they did. Letter paper. Print it, or save
             it as a PDF from the same dialog.
           </p>
-          <div className="mt-[var(--s3)]"><BackHome /></div>
+          <div className={newLook ? s.home : 'mt-[var(--s3)]'}>{newLook ? <BackHome className={s.back} /> : <BackHome />}</div>
         </div>
 
-        <div className="print-room-controls">
+        <div className={lay('print-room-controls', s.feed)}>
           {earned.length > 1 && (
-            <label className="print-room-pick">
-              <span className="t-label">Which one</span>
+            <label className={lay('print-room-pick', s.pick)}>
+              <span className={newLook ? undefined : 't-label'}>Which one</span>
               <select
-                className="input"
+                className={newLook ? s.which : 'input'}
                 value={chosen?.key ?? ''}
                 onChange={(event) => setChosenKey(event.target.value)}
               >
@@ -219,7 +226,7 @@ export default function PrintRoom() {
           )}
           <button
             type="button"
-            className="btn"
+            className={newLook ? s.lever : 'btn'}
             disabled={state !== 'ready'}
             onClick={() => {
               if (typeof window !== 'undefined') window.print();
@@ -231,26 +238,26 @@ export default function PrintRoom() {
       </div>
 
       {state === 'loading' && (
-        <p className="print-room-status screen-only" role="status">
+        <p className={lay('print-room-status screen-only', s.slip)} role="status">
           Getting the details...
         </p>
       )}
 
       {state === 'denied' && (
-        <p className="print-room-status screen-only" role="alert">
+        <p className={lay('print-room-status screen-only', `${s.slip} ${s.stop}`)} role="alert">
           There is nothing here to print for that person. If you were expecting a card, you may not be the one who
           can print it — ask a coach.
         </p>
       )}
 
       {state === 'failed' && (
-        <p className="print-room-status screen-only" role="alert">
+        <p className={lay('print-room-status screen-only', `${s.slip} ${s.stop}`)} role="alert">
           That did not load, so nothing has been printed. Reload and try again.
         </p>
       )}
 
       {state === 'ready' && card && (
-        <div className="print-stack">
+        <div className={lay('print-stack', s.bed)}>
           <PrintableFightCard card={card} />
 
           {awardsFailed ? (

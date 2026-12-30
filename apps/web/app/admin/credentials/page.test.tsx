@@ -4,6 +4,8 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
 import AdminCredentialsPage from './page';
 
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -40,6 +42,7 @@ function mockFetch(capturePosts?: unknown[], rows = [SUBMITTED_ROW, EXPIRED_ROW]
 }
 
 afterEach(() => {
+  window.localStorage.clear();
   jest.restoreAllMocks();
 });
 
@@ -57,8 +60,10 @@ test('separates rows needing attention from everything else, and flags expired c
 });
 
 /* Lane U1, SC2-3 (OW25-48 A): expired, revoked and expiring soon share the
-   warning rung, so the band's word is the alert's title. */
+   warning rung, so the band's word is the alert's title. On the counter (the new look) a flagged paper leads with the same
+   sign and word, and none is on the critical rung: credentialsNewLook.test.tsx. */
 test('a flagged row is on the warning rung and names its band as the alert title', async () => {
+  wearTheOldLook();
   global.fetch = mockFetch();
 
   await act(async () => {

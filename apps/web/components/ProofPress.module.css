@@ -1,0 +1,77 @@
+/* /PRINT: the proof press. The page's words are locked up in a steel chase, wood type and slugs of lead between strips of
+   wood, and the two sheets lie on the press's bed under the ink roller, held by the grippers. Everything here is for a
+   screen, and stands round the sheets and never on them: nothing in this file reaches paper. Drawn here; no photograph,
+   no logo. The page says data-look="new", so the house look leaves its parts and the sheets alone. */
+
+@media screen {
+  .room.room { padding: 26px clamp(10px, 3vw, 40px) 90px; background: none; color: #fff4d9; font-family: var(--font-body); }
+  .room.room::before, .room.room::after { content: none; }
+  .room :is(a, button, select) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+
+  /* The chase: a steel frame, planed at the corners, packed with wood. */
+  .chase.chase {
+    position: relative; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 34px 46px; align-items: end; max-width: 1320px; margin: 0 auto; padding: 32px 36px 40px;
+    border: 18px solid; border-color: #a3a59f #6f716c #53554f #8a8c86;
+    background: linear-gradient(rgb(20 11 4 / .42), rgb(20 11 4 / .6)), repeating-linear-gradient(90deg, #7a5130 0 116px, #24150a 116px 119px, #684222 119px 203px, #24150a 203px 206px);
+    box-shadow: inset 0 0 0 3px #1b1c1a, inset 0 14px 22px rgb(0 0 0 / .55), 0 0 0 3px #1b1c1a, 0 20px 26px rgb(0 0 0 / .65);
+  }
+  .chase > div { min-width: 0; }
+  /* The quoins: two wedges that lock it, on the lower rail. */
+  .chase::after { content: ''; position: absolute; right: 9%; bottom: -16px; width: 116px; height: 14px; background: linear-gradient(98deg, #e0c47c 0 48%, #1b1c1a 48% 51%, #c9a552 51%); box-shadow: 0 0 0 2px #1b1c1a; }
+
+  /* Lead is pale, and what is read off it is black. */
+  .slug.slug { width: fit-content; max-width: 100%; margin: 0; padding: 9px 17px 10px; background: linear-gradient(#d9d6cb, #bebbaf); box-shadow: inset 0 2px 0 #f2f0e6, inset 0 -3px 0 #8c897d, 0 3px 0 #1b1c1a; color: #17120e; font: 600 20px/1.45 var(--font-body); }
+  .type.type {
+    width: fit-content; max-width: 100%; margin: 14px 0 16px; padding: 4px 30px 10px; border: 3px solid #24150a; color: #17100b;
+    background: repeating-linear-gradient(177deg, rgb(110 66 24 / .28) 0 1px, transparent 1px 7px), linear-gradient(#e6c390, #cf9f62); box-shadow: inset 0 4px 0 #f6dfb6, inset 0 -7px 0 #a57638, 0 5px 0 #1b1c1a;
+    font: 400 clamp(58px, 9vw, 118px)/1.12 var(--slab); letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 2px 0 rgb(255 244 217 / .5);
+  }
+  .home { margin-top: 20px; }
+  .back.back { display: inline-flex; align-items: center; min-height: 55px; padding: 8px 20px; border: 3px solid #17100b; background: #fff8e6; box-shadow: 0 5px 0 #17100b; color: #17120e; font: 400 20px/1.2 var(--head); letter-spacing: .02em; text-decoration: none; text-transform: uppercase; }
+  .back.back:hover { background: #17100b; color: #fff4d9; }
+
+  /* The feed board, and the lever that pulls a sheet. */
+  .feed.feed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: stretch; }
+  .pick.pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; color: #fff4d9; font: 800 20px/1.2 var(--font-body); }
+  .which.which { width: 100%; min-width: 0; min-height: 60px; padding: 10px 12px; border: 3px solid #17100b; border-radius: 0; background-color: #fffaec; color: #17120e; color-scheme: light; font: 600 20px/1.3 var(--font-body); }
+  .lever.lever {
+    position: relative; min-height: 88px; padding: 14px 24px 14px 92px; border: 4px solid #17100b; border-radius: 0; background: #a3211a; box-shadow: inset 0 3px 0 rgb(255 226 200 / .3), 0 9px 0 #17100b; color: #fff8e6;
+    font: 400 32px/1.1 var(--head); letter-spacing: .03em; text-align: left; text-transform: uppercase; cursor: pointer;
+  }
+  .lever::before { content: ''; position: absolute; left: 20px; top: 50%; width: 58px; height: 58px; translate: 0 -50%; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 58 58'%3E%3Cg stroke='%2317100b' stroke-width='2.5'%3E%3Cpath d='M9 44L37 12l7 6-28 32z' fill='%23d9d6cb'/%3E%3Ccircle cx='13' cy='46' r='9' fill='%238c897d'/%3E%3Ccircle cx='13' cy='46' r='3' fill='%2317100b'/%3E%3Ccircle cx='42' cy='14' r='11' fill='%23241c16'/%3E%3C/g%3E%3Ccircle cx='38' cy='10' r='3' fill='%23a09a8e'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .lever.lever:hover:not(:disabled) { filter: brightness(1.1); }
+  .lever.lever:active:not(:disabled) { translate: 0 6px; box-shadow: 0 3px 0 #17100b; }
+  .lever.lever:disabled { border-style: dashed; background: #cbbfa2; box-shadow: none; color: #2a2117; cursor: default; opacity: 1; }
+  .lever:disabled::before { opacity: .45; }
+
+  /* A word from the press while there is no sheet on it. */
+  .slip.slip { max-width: 760px; margin: 46px auto 0; padding: 22px 26px; border: 3px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 18px rgb(0 0 0 / .6); color: #17120e; font: 400 22px/1.45 var(--typed); }
+  .stop.stop { border-left: 16px solid #6b2a04; }
+
+  /* The bed. The sheets on it are the paper: their own sizes, their own type (the small sizes are set back to the paper's). */
+  .bed.bed {
+    --t-xs: 11.8px; --t-sm: 15px;
+    position: relative; flex-flow: row wrap; align-items: stretch; justify-content: center; gap: 52px 40px; max-width: 1440px; margin: 52px auto 0; padding: 96px 36px 60px; border: 4px solid #1b1c1a;
+    background: linear-gradient(90deg, rgb(255 255 255 / .1), transparent 12% 88%, rgb(0 0 0 / .3)), repeating-linear-gradient(90deg, #5a5d5b 0 2px, #525553 2px 5px); box-shadow: inset 0 0 40px rgb(0 0 0 / .6), 0 20px 26px rgb(0 0 0 / .65); overflow-wrap: break-word;
+  }
+  .bed::before { content: ''; position: absolute; inset: 14px -8px auto; height: 44px; background: linear-gradient(90deg, #8a8c86 0 26px, #1b1c1a 26px 30px, transparent 30px calc(100% - 30px), #1b1c1a calc(100% - 30px) calc(100% - 26px), #8a8c86 calc(100% - 26px)), linear-gradient(#0a0807, #4a4540 26%, #15110e 52%, #050403); box-shadow: 0 10px 12px rgb(0 0 0 / .6); }
+  .bed > article { position: relative; min-width: 0; box-shadow: 0 14px 20px rgb(0 0 0 / .6); }
+  .bed > article::before, .bed > article::after { content: ''; position: absolute; top: -18px; left: 16%; width: 40px; height: 34px; border: 2px solid #1b1c1a; background: radial-gradient(circle at 50% 10px, #1b1c1a 0 4px, transparent 5px), linear-gradient(90deg, #d9d6cb, #8c897d); }
+  .bed > article::after { left: auto; right: 16%; }
+
+  @media (max-width: 1439px) { .bed.bed { max-width: 780px; } }
+  @media (max-width: 900px) {
+    .chase.chase { grid-template-columns: minmax(0, 1fr); padding: 24px 20px 34px; border-width: 13px; }
+    .chase::after { bottom: -12px; height: 10px; }
+  }
+  @media (max-width: 620px) {
+    .room.room { padding-inline: 8px; }
+    .chase.chase { padding: 20px 12px 30px; border-width: 10px; }
+    .type.type { padding-inline: 18px; }
+    .lever.lever { padding-left: 82px; font-size: 28px; }
+    .bed.bed { padding: 90px 10px 34px; }
+    .bed::before { inset-inline: -4px; }
+  }
+}
+@media screen and (forced-colors: active) { .chase.chase, .slug.slug, .slip.slip, .bed.bed { border: 2px solid; } }
+@media screen and (prefers-reduced-motion: reduce) { .lever.lever { translate: none; } }

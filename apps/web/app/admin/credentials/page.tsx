@@ -1,11 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import Link from 'next/link';
 import BackHome from '@/components/BackHome';
 import { gymDayIso } from '@/src/lib/gymTime';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './StampCounter.module.css';
 
 // Admin verification queue for staff credentials. This is also where
 // "alerts" live -- there is no cron in this codebase (trainingHolds.ts's
@@ -43,13 +46,48 @@ function addMonths(dateStr: string, months: number): string {
 // The gym's day: the UTC day is tomorrow after 8 PM gym time (UXB-30).
 const today = () => gymDayIso(new Date()) ?? new Date().toISOString().slice(0, 10);
 
+/** Where a failed read of the whole queue is said, beside what is said of one paper by its own key. */
+const THE_READ = 'the read';
+
+/** What each standing does to the paper it is stamped on. Only a paper this page calls current is ever drawn as good. */
+const PAPER_OF_BAND: Record<string, string> = {
+  current: s.current, expiring_soon: s.ending, expired: s.over, submitted: s.waiting, revoked: s.refused,
+};
+
+/** `inSight`: it lies under the buttons of a paper anywhere down the counter, so it is brought into sight as it is said. */
+function Failed({ message, inSight = false }: { readonly message: string; readonly inSight?: boolean }) {
+  const said = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (inSight) said.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [inSight, message]);
+  return (
+    <div ref={said} className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">Failed</p>
+        <p className="alert-msg">{message}</p>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminCredentialsPage() {
+  // One page, two drawings. In the new look the queue is the office counter where papers are stamped in: each record is a
+  // paper on it. The read, the two requests, the refusals and the words are the same lines below.
+  const newLook = useRoomLook('stampCounter') === 'new';
+  const lay = (old: string, counter: string, paper = false) =>
+    newLook ? { className: counter, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [items, setItems] = useState<QueueRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  // By paper: two can be on their way at once, and neither lets go of the other's buttons.
+  const [busyRows, setBusyRows] = useState<Record<string, 'verify' | 'reject'>>({});
+  const newestRead = useRef(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Which paper each refusal is about: several can be open at once, and on the counter a refusal lies on its own.
+  const [refusals, setRefusals] = useState<Record<string, string>>({});
+  const saidRef = useRef<HTMLDivElement | null>(null);
   const [verifyForms, setVerifyForms] = useState<Record<string, { issued_on: string; expires_on: string; note: string }>>({});
   const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
 
@@ -57,12 +95,40 @@ export default function AdminCredentialsPage() {
     `${row.person_account_id}::${row.clearance_type_id}`;
 
   const reload = useCallback(async (signal?: AbortSignal) => {
+    const thisRead = (newestRead.current += 1);
     const response = await fetch(`${apiBase()}/api/pilot/admin/credentials`, { credentials: 'include', signal });
     if (!response.ok) throw new Error('Unable to load the credential queue.');
     const payload = (await response.json()) as { items?: QueueRow[] };
+    // An older answer that comes in after a newer one would put a paper back where it was.
+    if (thisRead !== newestRead.current) return;
     setItems(payload.items ?? []);
     setLoadFailed(false);
+    setRefusals((all) => { const next = { ...all }; delete next[THE_READ]; return next; });
   }, []);
+
+  const say = (key: string, message: string | null) => {
+    setErrorMessage(message);
+    setRefusals((all) => {
+      const next = { ...all };
+      if (message === null) delete next[key];
+      else next[key] = message;
+      return next;
+    });
+  };
+  const couldNotRead = (error: unknown) => {
+    say(THE_READ, error instanceof Error ? error.message : 'Unable to load the credential queue.');
+    setLoadFailed(true);
+  };
+  /** After a paper was recorded. A read that fails now says so for the queue: the paper stays recorded. */
+  const readAgain = async () => {
+    const thisRead = newestRead.current + 1;
+    try {
+      await reload();
+    } catch (error) {
+      if (thisRead === newestRead.current) couldNotRead(error);
+    }
+  };
+  const letGo = (key: string) => setBusyRows((all) => { const next = { ...all }; delete next[key]; return next; });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -72,15 +138,21 @@ export default function AdminCredentialsPage() {
         if (!controller.signal.aborted) setLoading(false);
       } catch (error) {
         if (controller.signal.aborted) return;
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load the credential queue.');
-        setLoadFailed(true);
+        couldNotRead(error);
         setLoading(false);
       }
     })();
     return () => controller.abort();
-  }, [reload]);
+  }, [reload]); // eslint-disable-line react-hooks/exhaustive-deps -- couldNotRead only sets state
 
-  const post = async (body: Record<string, unknown>, failure: string) => {
+  // What was recorded is said at the head of the counter, and the paper it is about has moved: bring the word into sight,
+  // but never pull the page from under somebody who is typing.
+  useEffect(() => {
+    if (!newLook || !notice || document.activeElement?.matches('input')) return;
+    saidRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, notice]);
+
+  const post = async (key: string, body: Record<string, unknown>, failure: string) => {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/credentials`, {
         method: 'POST',
@@ -92,10 +164,10 @@ export default function AdminCredentialsPage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `${failure} (${response.status})`);
       }
-      setErrorMessage(null);
+      say(key, null);
       return true;
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : failure);
+      say(key, error instanceof Error ? error.message : failure);
       return false;
     }
   };
@@ -104,11 +176,11 @@ export default function AdminCredentialsPage() {
     const key = rowKey(row);
     const form = verifyForms[key] ?? { issued_on: today(), expires_on: '', note: '' };
     if (!form.issued_on) {
-      setErrorMessage('Verifying needs the date you confirmed this clearance was issued.');
+      say(key, 'Verifying needs the date you confirmed this clearance was issued.');
       return;
     }
-    setBusyKey(key);
-    const ok = await post({
+    setBusyRows((all) => ({ ...all, [key]: 'verify' }));
+    const ok = await post(key, {
       action: 'verify',
       person_account_id: row.person_account_id,
       clearance_type_id: row.clearance_type_id,
@@ -119,20 +191,20 @@ export default function AdminCredentialsPage() {
     if (ok) {
       setNotice(`${row.person_display_name}'s ${row.clearance_name} is now current.`);
       setVerifyForms((f) => { const next = { ...f }; delete next[key]; return next; });
-      await reload();
+      await readAgain();
     }
-    setBusyKey(null);
+    letGo(key);
   };
 
   const handleReject = async (row: QueueRow) => {
     const key = rowKey(row);
     const note = rejectNotes[key]?.trim();
     if (!note) {
-      setErrorMessage('A rejection needs a note so the person knows what to fix.');
+      say(key, 'A rejection needs a note so the person knows what to fix.');
       return;
     }
-    setBusyKey(key);
-    const ok = await post({
+    setBusyRows((all) => ({ ...all, [key]: 'reject' }));
+    const ok = await post(key, {
       action: 'reject',
       person_account_id: row.person_account_id,
       clearance_type_id: row.clearance_type_id,
@@ -141,9 +213,9 @@ export default function AdminCredentialsPage() {
     if (ok) {
       setNotice(`${row.person_display_name}'s ${row.clearance_name} was sent back for resubmission.`);
       setRejectNotes((f) => { const next = { ...f }; delete next[key]; return next; });
-      await reload();
+      await readAgain();
     }
-    setBusyKey(null);
+    letGo(key);
   };
 
   const alertRowClass = (band: string) =>
@@ -157,9 +229,13 @@ export default function AdminCredentialsPage() {
   const needsAttention = items.filter((row) => ['submitted', 'expired', 'expiring_soon', 'revoked'].includes(row.band));
   const others = items.filter((row) => !['submitted', 'expired', 'expiring_soon', 'revoked'].includes(row.band));
 
+  // On the counter only the read's own failure stands at the head: a refused paper has its refusal on it.
+  const headError = newLook ? refusals[THE_READ] : errorMessage;
+
   const renderRow = (row: QueueRow) => {
     const key = rowKey(row);
-    const busy = busyKey === key;
+    const busy = busyRows[key] !== undefined;
+    const verifying = newLook ? busyRows[key] === 'verify' : busy;
     const isReviewable = row.status === 'submitted' || row.band === 'expired' || row.band === 'expiring_soon';
     const form = verifyForms[key] ?? { issued_on: today(), expires_on: '', note: '' };
     const suggestedExpiry = form.issued_on && row.validity_months
@@ -175,26 +251,26 @@ export default function AdminCredentialsPage() {
          "paper forms" is this room's Feel line, and .mat-paper restates the
          t-* inks for the light ground. The flagged bands keep the alert
          chassis they had; only the ordinary rows move to paper. */
-      <li key={key} className={wrapperClass ? `${wrapperClass} mb-[var(--s3)]` : 'mat-paper mb-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]'}>
-        {wrapperClass && <span className="alert-icon" aria-hidden="true">{row.band === 'expiring_soon' ? '!' : '▲'}</span>}
-        <div className={wrapperClass ? 'alert-body' : ''}>
+      <li key={key} {...lay(wrapperClass ? `${wrapperClass} mb-[var(--s3)]` : 'mat-paper mb-[var(--s3)] rounded-[var(--r-lg)] p-[var(--s5)]', `${s.paper} ${PAPER_OF_BAND[row.band] ?? s.none}`, true)}>
+        {wrapperClass && <span className={newLook ? s.glyph : 'alert-icon'} aria-hidden="true">{row.band === 'expiring_soon' ? '!' : '▲'}</span>}
+        <div className={newLook ? s.sheet : wrapperClass ? 'alert-body' : ''}>
           {/* All three flagged bands share the warning rung (none is a medical
               stop, OW25-48 A), so the band's own word leads the card. */}
-          {wrapperClass && <p className="alert-title">{bandLabel[row.band] ?? row.band}</p>}
-          <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-            <span className="t-body font-semibold">{row.person_display_name}</span>
+          {wrapperClass && <p className={newLook ? s.mark : 'alert-title'}>{bandLabel[row.band] ?? row.band}</p>}
+          <div {...lay('flex flex-wrap items-baseline gap-[var(--s3)]', s.head)}>
+            <span {...lay('t-body font-semibold', s.person)}>{row.person_display_name}</span>
             {/* .t-data pins bone-200, a dark-ground ink; .t-label is restated
                 for paper and is the same mono record voice at label size. */}
             <span className="t-label">{row.person_role}</span>
-            <span className="t-body font-semibold">{row.clearance_name}</span>
-            <span className="badge badge--filed"><i aria-hidden="true">▣</i>{bandLabel[row.band] ?? row.band}</span>
+            <span {...lay('t-body font-semibold', s.what)}>{row.clearance_name}</span>
+            <span className={newLook && row.band === 'current' ? 'badge badge--cleared' : 'badge badge--filed'}><i aria-hidden="true">▣</i>{bandLabel[row.band] ?? row.band}</span>
           </div>
-          <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+          <p className="t-body mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>
             {row.issuing_authority}
             {row.expires_on ? ` — ${row.band === 'expired' ? 'expired' : 'expires'} ${row.expires_on}` : ''}
           </p>
           {row.verification_note && (
-            <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Note: {row.verification_note}</p>
+            <p className="t-body mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>Note: {row.verification_note}</p>
           )}
           {row.has_document && (
             <p className="mt-[var(--s2)]">
@@ -210,13 +286,14 @@ export default function AdminCredentialsPage() {
           )}
 
           {isReviewable && (
-            <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-3">
+            <div {...lay('mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-3', s.dates)}>
               <div className="field">
                 <label className="t-label" htmlFor={`issued-${key}`}>Issued on</label>
                 <input
                   id={`issued-${key}`}
                   type="date"
                   className="input"
+                  readOnly={newLook && busy}
                   value={form.issued_on}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, issued_on: e.target.value } }))}
                 />
@@ -228,6 +305,7 @@ export default function AdminCredentialsPage() {
                   type="date"
                   className="input"
                   placeholder={suggestedExpiry}
+                  readOnly={newLook && busy}
                   value={form.expires_on}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, expires_on: e.target.value } }))}
                 />
@@ -237,6 +315,7 @@ export default function AdminCredentialsPage() {
                 <input
                   id={`note-${key}`}
                   className="input"
+                  readOnly={newLook && busy}
                   value={form.note}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, note: e.target.value } }))}
                 />
@@ -245,13 +324,14 @@ export default function AdminCredentialsPage() {
           )}
 
           {isReviewable && (
-            <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
+            <div {...lay('mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]', s.press)}>
               <button type="button" className="btn" disabled={busy} onClick={() => void handleVerify(row)}>
-                {busy ? 'Verifying…' : 'Verify'}
+                {verifying ? 'Verifying…' : 'Verify'}
               </button>
               <input
                 className="input"
                 placeholder="Reason for rejecting (required)"
+                readOnly={newLook && busy}
                 value={rejectNotes[key] ?? ''}
                 onChange={(e) => setRejectNotes((f) => ({ ...f, [key]: e.target.value }))}
               />
@@ -260,6 +340,7 @@ export default function AdminCredentialsPage() {
               </button>
             </div>
           )}
+          {newLook && refusals[key] ? <Failed message={refusals[key]} inSight /> : null}
         </div>
       </li>
     );
@@ -268,10 +349,10 @@ export default function AdminCredentialsPage() {
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...lay('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...lay('mb-[var(--s5)]', s.window)}>
             <p className="t-eyebrow">Front Office</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Staff Credentials</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Staff Credentials</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Review submitted documents and confirm issue/expiry dates. Verifying is the only thing that
               moves a submission to &ldquo;current&rdquo; -- an upload never does that on its own. Expired
@@ -280,18 +361,10 @@ export default function AdminCredentialsPage() {
             </p>
           </header>
 
-          {errorMessage && (
-            <div className="alert alert--warning" role="alert">
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                <p className="alert-title">Failed</p>
-                <p className="alert-msg">{errorMessage}</p>
-              </div>
-            </div>
-          )}
+          {headError && <Failed message={headError} />}
 
           {notice && (
-            <div className="alert alert--success" role="status">
+            <div ref={saidRef} className="alert alert--success" role="status">
               <span className="alert-icon" aria-hidden="true">✓</span>
               <div className="alert-body">
                 <p className="alert-title">Recorded</p>
@@ -301,33 +374,33 @@ export default function AdminCredentialsPage() {
           )}
 
           {loading ? (
-            <div className="flex justify-center py-[var(--s6)]">
-              <span className="working">Loading the credential queue...</span>
+            <div {...lay('flex justify-center py-[var(--s6)]', s.word, true)}>
+              <span className={newLook ? undefined : 'working'}>Loading the credential queue...</span>
             </div>
           ) : loadFailed ? (
             /* A failed read is not an empty queue: say it could not be read. */
-            <p className="empty-msg">The credential queue could not be loaded, so this is not a list of what is on file.</p>
+            <p {...lay('empty-msg', `${s.word} ${s.unread}`, true)}>The credential queue could not be loaded, so this is not a list of what is on file.</p>
           ) : items.length === 0 ? (
-            <p className="empty-msg">No staff credential records yet.</p>
+            <p {...lay('empty-msg', s.word, true)}>No staff credential records yet.</p>
           ) : (
             <>
-              <h2 className="t-label mb-[var(--s3)]">Needs attention</h2>
+              <h2 {...lay('t-label mb-[var(--s3)]', s.plate)}>Needs attention</h2>
               {needsAttention.length === 0 ? (
-                <p className="t-body mb-[var(--s4)]">Nothing needs review right now.</p>
+                <p {...lay('t-body mb-[var(--s4)]', s.word, true)}>Nothing needs review right now.</p>
               ) : (
-                <ul className="mb-[var(--s5)]">{needsAttention.map(renderRow)}</ul>
+                <ul {...lay('mb-[var(--s5)]', s.counter)}>{needsAttention.map(renderRow)}</ul>
               )}
 
               {others.length > 0 && (
                 <>
-                  <h2 className="t-label mb-[var(--s3)]">Everything else</h2>
-                  <ul>{others.map(renderRow)}</ul>
+                  <h2 {...lay('t-label mb-[var(--s3)]', s.plate)}>Everything else</h2>
+                  <ul className={newLook ? s.tray : undefined}>{others.map(renderRow)}</ul>
                 </>
               )}
             </>
           )}
 
-          <div className="mt-[var(--s5)] flex flex-wrap gap-[var(--s3)]">
+          <div {...lay('mt-[var(--s5)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             {/* Who covers which athlete is set there (lane AS-10, OFF-17). */}
             <Link href="/admin/coach-coverage" className="btn btn--ghost">Coach Coverage</Link>
             <BackHome />
