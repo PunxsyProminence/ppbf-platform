@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -8,6 +8,7 @@ import { getRoleSessionSnapshot } from '@/components/roleSession';
 import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 
+import { useCodeInSight } from '../codeInSight';
 import s from '../KeyBoard.module.css';
 
 interface AthletePinItem {
@@ -39,10 +40,12 @@ type IssuedCode = { code: string; expiresAt: string | null; athleteName: string 
 /** How an athlete's key hangs, beside the words that say it: whole, taped over, not cut yet, or only the hook. */
 const KEYS: Record<string, string> = { Active: s.cut, Inactive: s.taped, 'No PIN': s.uncut, 'No account': s.bare };
 
-/** The list is drawn again after every press at the bench: the board slides back to the athlete who is picked. The page itself never moves. */
+/** The board slides back to the athlete who is picked, unless they are in sight on it already. The page itself never moves. */
 function toThePicked(list: HTMLUListElement | null) {
   const picked = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
-  if (list && picked) list.scrollTop = picked.offsetTop - list.offsetTop - 12;
+  if (!list || !picked) return;
+  const top = picked.offsetTop - list.offsetTop;
+  if (top < list.scrollTop || top + picked.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - 12;
 }
 
 function PinManagementPageContent() {
@@ -62,6 +65,12 @@ function PinManagementPageContent() {
   const [createError, setCreateError] = useState('');
   const [createSuccess, setCreateSuccess] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
+  const [issuedRef, codeRef] = useCodeInSight(newLook, issued, saving);
+  // The list is drawn again after every press at the bench, and the board can be slid away from the athlete who is picked:
+  // it goes back to them each time, and whenever the bench is touched, because the first slip there does not name them.
+  const board = useRef<HTMLUListElement | null>(null);
+  const hungUp = useCallback((list: HTMLUListElement | null) => { board.current = list; toThePicked(list); }, []);
+  const whoIsPicked = newLook ? () => toThePicked(board.current) : undefined;
 
   const selectedItem = useMemo(
     () => items.find((item) => item.athlete_id === selectedAthleteId) ?? null,
@@ -244,7 +253,7 @@ function PinManagementPageContent() {
             {loading ? (
               <p {...hang('t-body mt-[var(--s4)]', s.note, { 'data-paper': true })}>Loading athletes...</p>
             ) : (
-              <ul {...hang('mt-[var(--s3)] space-y-[var(--s2)]', `${s.hooks} ${s.within}`, { 'data-own': true })} ref={newLook ? toThePicked : undefined}>
+              <ul {...hang('mt-[var(--s3)] space-y-[var(--s2)]', `${s.hooks} ${s.within}`, { 'data-own': true })} ref={newLook ? hungUp : undefined}>
                 {items.map((item) => {
                   const selected = selectedAthleteId === item.athlete_id;
                   const statusLabel = !item.account_id
@@ -299,7 +308,7 @@ function PinManagementPageContent() {
             </div>
           </section>
 
-          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.bench, { 'data-paper': true })}>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.bench, { 'data-paper': true })} onFocus={whoIsPicked} onPointerDown={whoIsPicked}>
             <h2 {...hang('t-eyebrow', s.head)}>PIN Action</h2>
             <form {...hang('mt-[var(--s3)] space-y-[var(--s3)] border-b border-[color:var(--hide-600)] pb-[var(--s4)]', `${s.slip} ${s.torn}`)} onSubmit={submitCreateAccount}>
               <h3 className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Create Athlete Account</h3>
@@ -386,12 +395,13 @@ function PinManagementPageContent() {
                   announcement is the only way they learn it is on screen. */}
               {issued && (
                 <div
+                  ref={issuedRef}
                   role="status"
                   aria-live="polite"
                   {...hang('mat-leather--raised rounded-[var(--r-md)] border border-[color:var(--brass-400)] p-[var(--s4)]', s.issued)}
                 >
                   <p {...hang('t-eyebrow', s.done)}>One-time code for {issued.athleteName}</p>
-                  <p {...hang('t-data mt-[var(--s3)] select-all break-all text-[color:var(--bone-100)]', `${s.fob} ${s.code} select-all`, { 'data-own': true })} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>
+                  <p ref={codeRef} {...hang('t-data mt-[var(--s3)] select-all break-all text-[color:var(--bone-100)]', `${s.fob} ${s.code} select-all`, { 'data-own': true })} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>
                     {issued.code}
                   </p>
                   <p {...hang('t-body mt-[var(--s3)]', s.once)}>

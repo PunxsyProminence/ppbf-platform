@@ -11,6 +11,7 @@ import { DEFAULT_ACTIVATION_TTL_HOURS } from '@/src/server/pilot/activationPolic
 import { formatGymStamp } from '@/src/lib/gymTime';
 import { STAFF_LIST_NAME_FLOOR } from '@/src/shared/staffListNames';
 
+import { useCodeInSight } from '../codeInSight';
 import s from '../KeyBoard.module.css';
 
 interface OutstandingActivationCodeItem {
@@ -48,6 +49,7 @@ function ActivationCodesConsoleContent() {
   const [issuedCode, setIssuedCode] = useState<IssuedCodeState | null>(null);
   const [issueError, setIssueError] = useState('');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [issuedRef, codeRef] = useCodeInSight(newLook, issuedCode, issuing);
 
   /**
    * Puts the one-time code on the clipboard.
@@ -288,6 +290,7 @@ function ActivationCodesConsoleContent() {
                    it is unrecoverable, because the code is shown once and the
                    plaintext is never stored. */
                 <div
+                  ref={issuedRef}
                   role="status"
                   aria-live="polite"
                   {...hang('rounded-[var(--r-md)] border border-[color:var(--cleared)] bg-[color-mix(in_srgb,var(--cleared)_16%,var(--hide-950))] p-[var(--s4)] space-y-[var(--s2)]', s.issued)}
@@ -298,7 +301,7 @@ function ActivationCodesConsoleContent() {
                   <p {...hang('t-data text-[color:var(--bone-300)]', s.line)}>Account: {issuedCode.account_id}</p>
                   <div {...hang('rounded-[var(--r-sm)] border border-[color:rgba(255,255,255,.2)] bg-[var(--hide-950)] p-[var(--s3)] text-center', s.fob, { 'data-own': true })}>
                     <p {...hang('t-label text-[color:var(--brass-500)]', s.etched)}>Activation Code</p>
-                    <p {...hang('mt-[var(--s1)] font-mono text-[length:var(--t-lg)] font-bold tracking-widest text-[color:var(--bone-100)]', s.code)}>
+                    <p ref={codeRef} {...hang('mt-[var(--s1)] font-mono text-[length:var(--t-lg)] font-bold tracking-widest text-[color:var(--bone-100)]', s.code)}>
                       {issuedCode.activation_code}
                     </p>
                   </div>

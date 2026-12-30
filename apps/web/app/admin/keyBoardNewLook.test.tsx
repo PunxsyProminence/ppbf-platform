@@ -6,6 +6,8 @@
 // server, two drawings, the same words, controls, notices and requests, in the same order. Both hand out a way to sign
 // in, so what a code is shown in, and how often, is held here too.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -27,10 +29,12 @@ const codes = [
 const athlete = (athlete_id: string, full_name: string, account_id: string | null, account_active: boolean | null, has_pin: boolean) => ({ athlete_id, full_name, account_id, account_active, has_pin, account_updated_at: null });
 const athletes = [athlete('a1', 'Ace Example', 'ring-1', true, true), athlete('a2', 'Bo Example', 'ring-2', false, true), athlete('a3', 'Cruz Example', 'ring-3', true, false), athlete('a4', 'Dee Example', null, null, false)];
 
-type Read = object[] | 'fails' | 'lost' | 'waiting';
+type Read = object[] | 'fails' | 'lost' | 'waiting' | 'later';
 type Write = 'saved' | 'no code' | 'no date' | 'refused' | 'unsaid' | 'lost' | 'waiting';
 interface Server { list?: Read; again?: Read; write?: Write }
 let asked: string[] = [];
+/** Lets a list that comes 'later' arrive. */
+let arrive = () => {};
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server = {}) {
@@ -55,6 +59,7 @@ async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server =
     }
     const rows = (wrote ? server.again : undefined) ?? server.list ?? (ofCodes ? codes : athletes);
     if (rows === 'waiting') return new Promise(() => {});
+    if (rows === 'later') return new Promise((done) => { arrive = () => done(answer({ ok: true, [ofCodes ? 'codes' : 'items']: ofCodes ? codes : athletes })); });
     if (rows === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     if (rows === 'fails') return answer({ error: 'The list is out of reach.' }, 500);
     return answer({ ok: true, [ofCodes ? 'codes' : 'items']: rows });
@@ -270,5 +275,96 @@ describe('the board', () => {
     const box = await open('new', ResetSignInPage);
     await send(box, 1);
     expect(screen.getByText(CODE).className).toContain('select-all');
+  });
+
+  describe.each([['Activation Codes', ActivationCodesPage, 0], ['Reset Athlete Sign-In', ResetSignInPage, 1]] as const)('%s, with a code that comes off the screen', (_what, Page, form) => {
+    let brought: string[] = [];
+    // What was brought into sight, and whether the list beside it was being read again just then.
+    beforeEach(() => {
+      brought = [];
+      Element.prototype.scrollIntoView = function into(this: Element, how?: boolean | ScrollIntoViewOptions) {
+        const loading = /Loading (activation codes|athletes)\.\.\./.test(document.body.textContent ?? '');
+        brought.push(`${this.textContent === CODE || this.textContent === NEXT ? this.textContent : this.getAttribute('role')} ${JSON.stringify(how)}${loading ? ' while the list is read' : ''}`);
+      };
+    });
+    afterEach(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+    const issue = async (box: HTMLElement) => { if (form === 0) fill('Athlete Account ID', 'ring-9'); await send(box, form); };
+    const NEAREST = '{"block":"nearest"}';
+
+    it('brings the code into sight when it is on the page, and again when the list beside it is back', async () => {
+      const box = await open('new', Page, { again: 'later' });
+      expect(brought).toEqual([]);
+      await issue(box);
+      expect(brought).toEqual([`status ${NEAREST} while the list is read`, `${CODE} ${NEAREST} while the list is read`]);
+      brought = [];
+      await act(async () => arrive());
+      await settle();
+      expect(brought).toEqual([`status ${NEAREST}`, `${CODE} ${NEAREST}`]);
+      brought = [];
+      await issue(box);
+      await act(async () => arrive());
+      await settle();
+      expect(brought.at(-1)).toBe(`${NEXT} ${NEAREST}`);
+      expect(brought.join()).not.toContain(CODE);
+    });
+
+    it('moves nothing when none came, nor in the old look', async () => {
+      await issue(await open('new', Page, { write: 'refused' }));
+      await issue(await open('old', Page));
+      expect(screen.getByText(CODE)).toBeTruthy();
+      expect(brought).toEqual([]);
+    });
+  });
+
+  it('keeps the code clear of the bars when it is brought into sight, and on one line', () => {
+    const css = readFileSync(path.join(__dirname, 'KeyBoard.module.css'), 'utf8');
+    const margins = css.match(/[^{}]*\{ scroll-margin-block:[^}]*\}/g)!.filter((rule) => rule.includes('button, input'));
+    expect(margins).toHaveLength(3);
+    for (const rule of margins) expect(rule).toMatch(/:is\([^)]*\.issued, \.code\)/);
+    expect(css).toMatch(/\n {2}\.code \{[^}]*white-space: nowrap;/);
+    expect(css).not.toMatch(/\.code[^{}]*\{ overflow-wrap/);
+  });
+
+  describe('slides back to the athlete who is picked', () => {
+    // A board 400 high that slides, with a plate every 170 on it, hung 1000 down the page.
+    const sizes: [keyof HTMLElement, (one: HTMLElement) => number][] = [
+      ['offsetTop', (one) => 1000 + (one.matches('main li > button') ? 12 + 170 * [...document.querySelectorAll('main li > button')].indexOf(one) : 0)],
+      ['offsetHeight', () => 150],
+      ['clientHeight', () => 400],
+    ];
+    const was = sizes.map(([name]) => [name, [HTMLElement.prototype, Element.prototype].find((one) => Object.getOwnPropertyDescriptor(one, name))!] as const).map(([name, on]) => [name, on, Object.getOwnPropertyDescriptor(on, name)!] as const);
+    beforeEach(() => { for (const [name, size] of sizes) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get(this: HTMLElement) { return size(this); } }); });
+    afterEach(() => { for (const [name, on, how] of was) { delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]; Object.defineProperty(on, name, how); } });
+    const board = () => document.querySelector('main ul') as HTMLElement;
+
+    it.each([
+      ['a field of the bench is entered', () => fireEvent.focusIn(screen.getByLabelText('New Account ID'))],
+      ['a button of the bench is entered', () => fireEvent.focusIn(screen.getByRole('button', { name: 'Create Athlete Account' }))],
+      ['the words of the slip are pressed', () => fireEvent.pointerDown(screen.getByText(/^Creates a pending account/))],
+    ] as const)('when %s', async (_how, touch) => {
+      await open('new', ResetSignInPage);
+      await press(/Dee Example/);
+      board().scrollTop = 0;
+      touch();
+      expect(board().scrollTop).toBe(510);
+      // Below the picked one, too; and not at all while they are in sight.
+      board().scrollTop = 900;
+      touch();
+      expect(board().scrollTop).toBe(510);
+      board().scrollTop = 400;
+      touch();
+      expect(board().scrollTop).toBe(400);
+    });
+
+    it('when the list is drawn again after a press at the bench', async () => {
+      const box = await open('new', ResetSignInPage, { again: 'later' });
+      await press(/Dee Example/);
+      fill('New Account ID', 'ring-4');
+      await send(box, 0);
+      expect(board()).toBeNull();
+      await act(async () => arrive());
+      await settle();
+      expect(board().scrollTop).toBe(510);
+    });
   });
 });
