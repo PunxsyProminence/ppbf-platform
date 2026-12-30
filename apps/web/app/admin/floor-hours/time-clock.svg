@@ -15,7 +15,6 @@
     <g stroke-width="8"><path d="M132 62v17M132 181v17M64 130h17M183 130h17"/></g>
     <g stroke-width="5"><path d="M166 71l-7 12.2M98 189l7-12.2M191 96l-12.2 7M73 164l12.2-7M191 164l-12.2-7M73 96l12.2 7M166 189l-7-12.2M98 71l7 12.2"/></g>
   </g>
-  <path d="M128 142l-3-44 7-22 7 22-3 44z" fill="#17100b"/>
   <circle cx="132" cy="130" r="9" fill="#17100b"/><circle cx="132" cy="130" r="3.5" fill="#c49339"/>
   <path d="M84 84a68 68 0 0 1 60-20" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="7" stroke-linecap="round"/>
   <g>
