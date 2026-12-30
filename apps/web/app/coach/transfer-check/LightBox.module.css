@@ -1,0 +1,69 @@
+/* TRANSFER CHECK: a light box. Pick an athlete on the label and the glass comes on; each measure lies on it as one card
+   with two windows cut in it, side by side: what was made in practice, under a heavy bag, and what was made live, under
+   the ropes. A side nobody has tried is an empty window, so "0 of 0" is not taken for a miss. The bag and the ropes are
+   signs for the two sides and count nothing. Drawn here; no photograph, no logo. Fields, tags, notices and buttons are
+   the house look's. */
+
+.room { width: 100%; max-width: 1240px; margin: 0 auto; }
+.room :is(a, button, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.card, .slip, .session { overflow-wrap: anywhere; }
+
+@media screen {
+  .top { margin-bottom: 30px; }
+  .top > h1 { margin-top: 8px; }
+  .top > p:last-child { max-width: 72ch; margin-top: 14px; font-size: 20px; line-height: 1.5; }
+  .notice.notice { max-width: 900px; margin-bottom: 24px; }
+
+  /* The box: hammered steel, screwed at the corners, a paper label in its holder. */
+  .box { position: relative; padding: 24px 26px 30px; border: 4px solid #12160f; border-radius: 8px; background: radial-gradient(circle at 15px 15px, #d9d6cc 0 4px, #12160f 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 15px) 15px, #d9d6cc 0 4px, #12160f 5px 6px, transparent 7px), radial-gradient(circle at 15px calc(100% - 15px), #d9d6cc 0 4px, #12160f 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 15px) calc(100% - 15px), #d9d6cc 0 4px, #12160f 5px 6px, transparent 7px), linear-gradient(100deg, rgb(255 255 255 / .16), transparent 30% 74%, rgb(0 0 0 / .34)), #4d5355 url('/look/wall-steelwall.webp') center / 900px; background-blend-mode: normal, normal, normal, normal, normal, multiply; box-shadow: inset 0 3px 0 rgb(255 255 255 / .24), 0 20px 26px rgb(0 0 0 / .7); text-shadow: none; }
+  .label { max-width: 520px; margin: 0 0 22px 10px; padding: 12px 18px 16px; border: 5px solid #c3c6b8; border-bottom-color: #8b8f80; border-radius: 4px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 2px #12160f, 0 5px 7px rgb(0 0 0 / .5); color: #17120e; }
+  .label label { font-size: 20px; font-weight: 800; }
+  .label select { width: 100%; min-width: 0; font-size: 20px; text-overflow: ellipsis; }
+
+  /* The glass: dark until somebody is picked, and dark again when what was asked for could not be read. */
+  .glass { display: grid; align-items: start; min-height: 190px; padding: 26px 24px; border: 6px solid #12160f; border-radius: 3px; background: linear-gradient(115deg, rgb(255 255 255 / .1) 0 16%, transparent 16% 60%, rgb(255 255 255 / .05) 60% 68%, transparent 68%), #2b2d2a; box-shadow: inset 0 6px 16px rgb(0 0 0 / .8); }
+  .glass[data-lit='true'] { background: repeating-linear-gradient(rgb(255 255 255 / .8) 0 26px, rgb(236 222 172 / .5) 60px 74px, rgb(255 255 255 / .8) 108px 120px), #f4e8bd; box-shadow: inset 0 0 44px rgb(170 120 30 / .55), 0 0 46px rgb(255 236 170 / .34); }
+
+  /* A card with its two windows. */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr)); gap: 24px; margin: 0; padding: 0; list-style: none; }
+  .card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 14px; min-width: 0; padding: 16px 18px 18px; border: 2px solid #000; background: linear-gradient(rgb(255 255 255 / .07), transparent 60px), #211c17; box-shadow: 0 10px 14px rgb(60 40 10 / .55); color: #fff4d9; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .measure { min-width: 0; color: #fff4d9; font: 400 28px/1.15 var(--head); letter-spacing: .02em; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr); align-items: stretch; }
+  .practice, .live { display: grid; align-items: end; min-width: 0; min-height: 172px; padding: 106px 10px 14px; border: 2px solid #000; background: var(--sign) center 0 / auto 100px no-repeat, radial-gradient(ellipse at 50% 34%, #fffef6, #f7ecc4 75%, #e6d49a); box-shadow: 0 0 18px rgb(255 240 190 / .34); color: #17120e; font: 400 24px/1.25 var(--typed); text-align: center; }
+  .pair b { display: block; font-size: 27px; font-weight: 400; }
+  .practice { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 100'%3E%3Cg fill='none' stroke='%2317120e' stroke-width='3'%3E%3Cpath d='M60 0v18M60 18 47 31M60 18l13 13' stroke-dasharray='5 2'/%3E%3C/g%3E%3Cpath d='M44 32q16-6 32 0v58q-16 8-32 0z' fill='%2317120e'/%3E%3Cpath d='M44 46q16 6 32 0M44 74q16 6 32 0' fill='none' stroke='%23f7ecc4' stroke-width='2.5'/%3E%3C/svg%3E"); }
+  .live { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 100'%3E%3Cg fill='none' stroke='%2317120e' stroke-width='5'%3E%3Cpath d='M10 40 110 28l100 12M10 59l100-9 100 9M10 78l100-6 100 6'/%3E%3C/g%3E%3Cpath d='M102 14h16v78h-16z' fill='%2317120e'/%3E%3Cpath d='M97 22h26v12H97zM97 44h26v12H97zM97 66h26v12H97z' fill='%2317120e' stroke='%23f7ecc4' stroke-width='2'/%3E%3C/svg%3E"); }
+  .hinge { display: grid; place-items: center; font-size: 26px; font-weight: 800; }
+  /* Nothing tried on this side: a window with nothing in it. */
+  .untried { border: 3px dashed #f0e2c0; background: repeating-linear-gradient(135deg, rgb(255 244 217 / .1) 0 3px, transparent 3px 13px); box-shadow: none; color: #fff4d9; }
+  .copy { margin: 0; color: #fff4d9; font-size: 20px; line-height: 1.45; }
+
+  /* What is said where the cards would lie. */
+  .slip { display: grid; justify-items: center; padding: 26px 18px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(60 40 10 / .5); color: #17120e; }
+  .slip > div { width: 100%; }
+
+  /* The start and the end of a session: a sheet of its own under the box. */
+  .session { margin-top: 34px; padding: 22px 26px 26px; }
+  .session > section { margin: 0; }
+  .session.session h2 { color: #17120e; font: 400 30px/1.15 var(--head); text-transform: uppercase; }
+
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 34px; }
+
+  @media (max-width: 620px) {
+    .box { margin-inline: -8px; padding: 20px 10px 22px; }
+    .label { margin: 4px 4px 16px; padding-inline: 12px; }
+    .glass { padding: 16px 10px; border-width: 4px; }
+    .card { padding: 14px 10px 16px; }
+    .practice, .live { padding-inline: 4px; font-size: clamp(19.2px, 5.9vw, 24px); }
+    .pair b { font-size: clamp(19.2px, 5.2vw, 27px); }
+    .session { margin-inline: -8px; padding: 20px 14px 22px; }
+  }
+}
+@media (forced-colors: active) { .box, .glass, .card, .slip { border: 2px solid; } }
+@media print {
+  .label { border: 0; }
+  .card { margin-top: 12px; padding: 8px 0; border-top: 1px solid #000; break-inside: avoid; list-style: none; }
+  .measure, .pair { font-weight: 700; }
+  .measure { margin-left: 10px; }
+}
