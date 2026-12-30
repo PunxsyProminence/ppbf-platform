@@ -27,7 +27,7 @@
 .room#stand > .notices > * { max-width: 100%; margin: 0; padding: 14px 20px; border: 4px solid #17100b; border-left-width: 16px; border-radius: 0; background: #fff8e6; box-shadow: 0 10px 16px rgb(0 0 0 / .5); color: #17120e; font-weight: 700; text-shadow: none; }
 .room#stand > .notices > div { border-color: #6b2a04; background: #ffe2bf; }
 .room#stand > .notices > div > p { color: #4d1d02; }
-.room#stand > .notices:has(> [role='status']):not(:has(> div)) { position: sticky; z-index: 6; top: calc(var(--bar) + 8px); }
+.room#stand > .notices:has(> [role='status']):not(:has(> div)) { position: sticky; z-index: 6; top: calc(var(--bar-now, var(--bar)) + 8px); }
 .room#stand > .notices > [role='status'] { background: #dcefd9; }
 @media (max-height: 560px) { .room#stand > .notices:has(> [role='status']):not(:has(> div)) { position: relative; top: 0; } }
 
