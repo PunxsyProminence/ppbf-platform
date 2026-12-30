@@ -18,6 +18,8 @@ const BAR = '00000000-0000-4000-8000-0000000000b1';
 const CALIBRATION = '00000000-0000-4000-8000-0000000000c1';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const REPORTS = [id(1), id(2), id(3)];
+/** The reports before, and one new chance since. */
+const NEW = [...REPORTS, id(4)];
 
 /** The work's sessions are 2026-05-04 to 2026-05-10, so the start is the end of 05-03 and the end the end of 05-10 (EDT). */
 const START = '2026-05-04T03:59:59.999999Z';
@@ -79,7 +81,7 @@ function move(saves: StoredPatternSave[], extra: Partial<Input> = {}, direction:
     athleteId: ATHLETE,
     behaviourKey: BEHAVIOUR,
     behaviour: { organizationId: ORG, behaviourKey: BEHAVIOUR, improvementDirection: direction },
-    work: { organizationId: ORG, athleteId: ATHLETE, sessionDays: ['2026-05-04', '2026-05-07', '2026-05-10'] },
+    work: { organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, sessionDays: ['2026-05-04', '2026-05-07', '2026-05-10'] },
     saves,
     asOf: AS_OF,
     ...extra,
@@ -111,7 +113,8 @@ describe('the four moves, as plain facts with a side', () => {
       },
       changes: [{ tier: 'pattern', change: 'reached', side: 'wanted', lostBecause: null }],
       difference: {
-        reportsLeft: [], newlyDisputed: [], newlyUncountedDissent: [], newlyHeldForRulingConflict: [], newlyUnverified: [],
+        reportsLeft: [], reportsJoined: [], newlyDisputed: [], newlyUncountedDissent: [], newlyHeldForRulingConflict: [], newlyUnverified: [],
+        noLongerDisputed: [], noLongerUncountedDissent: [], noLongerHeldForRulingConflict: [], noLongerUnverified: [],
         patternBarChanged: false, calibrationBarChanged: false, algorithmChanged: false,
       },
     });
@@ -123,7 +126,7 @@ describe('the four moves, as plain facts with a side', () => {
   });
 
   test('a tier lost: the wanted side for decrease, the other side for increase', () => {
-    const saves = [save(1, START, evaluation(UP_TO.established)), save(2, END, evaluation({ established: ['lapsed'] }))];
+    const saves = [save(1, START, evaluation(UP_TO.established)), save(2, END, evaluation({ established: ['lapsed'] }), { admittedObservationIds: NEW })];
     expect(changesOf(move(saves, {}, 'decrease'))).toEqual([['established', 'lost', 'wanted', 'latest_chances_misses']]);
     expect(changesOf(move(saves, {}, 'increase'))).toEqual([['established', 'lost', 'other', 'latest_chances_misses']]);
   });
@@ -142,10 +145,10 @@ describe('the four moves, as plain facts with a side', () => {
 
 describe('a loss is put down to misses only when nothing else in the saves can explain it (item 6)', () => {
   const lost = (afterValue: LadderEvaluation, afterExtra: Partial<StoredPatternSave> = {}, beforeValue = evaluation(UP_TO.established)) => (
-    stated(move([save(1, START, beforeValue), save(2, END, afterValue, afterExtra)], {}, 'decrease')).changes
+    stated(move([save(1, START, beforeValue), save(2, END, afterValue, { admittedObservationIds: NEW, ...afterExtra })], {}, 'decrease')).changes
       .find((c) => c.tier === 'established')?.lostBecause);
 
-  test('its one shortfall after is lapsed, and nothing else changed', () => {
+  test('its one shortfall after is lapsed, a new report is admitted, and nothing else changed', () => {
     expect(lost(evaluation({ established: ['lapsed'] }))).toBe('latest_chances_misses');
   });
 
@@ -163,14 +166,22 @@ describe('a loss is put down to misses only when nothing else in the saves can e
     ['another calibration bar', evaluation({ established: ['lapsed'] }), { calibrationPolicyId: id(901) }],
     ['another calibration bar version', evaluation({ established: ['lapsed'] }), { calibrationPolicyVersion: 2 }],
     ['another engine', evaluation({ established: ['lapsed'] }), { algorithmVersion: 'tiers@5+def' }],
+    ['no report newly admitted, so no new chance', evaluation({ established: ['lapsed'] }), { admittedObservationIds: REPORTS }],
   ])('%s: no longer met', (_label, afterValue, afterExtra) => {
     expect(lost(afterValue, afterExtra)).toBe('no_longer_met');
   });
 
-  test('a list that already held the report before is no change, and a new report admitted after is none either', () => {
+  test('a list that already held the report before is no change', () => {
     const listed = { unverifiedObservationIds: [id(3)], disputedObservationIds: [id(1)] };
-    expect(lost(evaluation({ established: ['lapsed'] }, listed), { admittedObservationIds: [...REPORTS, id(4)] }, evaluation(UP_TO.established, listed)))
-      .toBe('latest_chances_misses');
+    expect(lost(evaluation({ established: ['lapsed'] }, listed), {}, evaluation(UP_TO.established, listed))).toBe('latest_chances_misses');
+  });
+
+  test.each<[string, Partial<LadderEvaluation>]>([
+    ['unverified (its coach pair calibrated since, so an old miss may count; outside review HIGH 1)', { unverifiedObservationIds: [id(3)] }],
+    ['disputed', { disputedObservationIds: [id(1)] }],
+    ['an uncounted dissent', { uncountedDissentObservationIds: [id(2)] }],
+  ])('a report no longer %s: no longer met', (_label, listed) => {
+    expect(lost(evaluation({ established: ['lapsed'] }), {}, evaluation(UP_TO.established, listed))).toBe('no_longer_met');
   });
 
   test('the difference lists what moved, sorted', () => {
@@ -181,9 +192,15 @@ describe('a loss is put down to misses only when nothing else in the saves can e
       }),
     ]));
     expect(result.difference).toEqual({
-      reportsLeft: [], newlyDisputed: [], newlyUncountedDissent: [], newlyHeldForRulingConflict: [id(2)], newlyUnverified: [id(1), id(3)],
-      patternBarChanged: false, calibrationBarChanged: true, algorithmChanged: false,
+      reportsLeft: [], reportsJoined: [id(5)], newlyDisputed: [], newlyUncountedDissent: [], newlyHeldForRulingConflict: [id(2)],
+      newlyUnverified: [id(1), id(3)], noLongerDisputed: [], noLongerUncountedDissent: [], noLongerHeldForRulingConflict: [],
+      noLongerUnverified: [], patternBarChanged: false, calibrationBarChanged: true, algorithmChanged: false,
     });
+    const back = stated(move([
+      save(1, START, evaluation(UP_TO.none, { disputedObservationIds: [id(2), id(1)], uncountedDissentObservationIds: [id(3)] })),
+      save(2, END, evaluation(UP_TO.none), { admittedObservationIds: [id(1), id(2)] }),
+    ])).difference;
+    expect([back.reportsLeft, back.noLongerDisputed, back.noLongerUncountedDissent]).toEqual([[id(3)], [id(1), id(2)], [id(3)]]);
     expect(result.before.calibrationBar).toBeNull();
   });
 });
@@ -227,13 +244,13 @@ describe('which saves are read (item 4)', () => {
 
   test('session days are read in day order, not as given', () => {
     const saves = [save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern))];
-    const work = { organizationId: ORG, athleteId: ATHLETE, sessionDays: ['2026-05-10', '2026-05-04', '2026-05-07'] };
+    const work = { organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, sessionDays: ['2026-05-10', '2026-05-04', '2026-05-07'] };
     expect(move(saves, { work }).state).toBe('stated');
   });
 
   test('the ends of days follow the gym clock across the spring change: EST before it, EDT after', () => {
     // Sessions on 2026-03-08 (the change) and 03-09: the start is the end of 03-07 (EST), the end the end of 03-09 (EDT).
-    const work = { organizationId: ORG, athleteId: ATHLETE, sessionDays: ['2026-03-08', '2026-03-09'] };
+    const work = { organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, sessionDays: ['2026-03-08', '2026-03-09'] };
     const saves = [save(1, '2026-03-08T04:59:59.999999Z', evaluation(UP_TO.none)), save(2, '2026-03-10T03:59:59.999999Z', evaluation(UP_TO.emerging))];
     expect(move(saves, { work }).state).toBe('stated');
     expect(move([save(1, '2026-03-08T03:59:59.999999Z', evaluation(UP_TO.none)), saves[1]], { work }))
@@ -252,7 +269,7 @@ describe('named answers when nothing can be stated', () => {
   });
 
   test('no delivered session day', () => {
-    expect(move(both, { work: { organizationId: ORG, athleteId: ATHLETE, sessionDays: [] } }))
+    expect(move(both, { work: { organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, sessionDays: [] } }))
       .toEqual({ state: 'not_stated', reasons: ['NO_SESSION_DAYS'], before: null, after: null });
   });
 
@@ -286,11 +303,14 @@ describe('refused by name, the whole answer (item 9)', () => {
       .toEqual([['save', id(103), 'OTHER_GYM'], ['save', id(103), 'OTHER_ATHLETE'], ['save', id(103), 'OTHER_BEHAVIOUR']]);
   });
 
-  test('a behaviour or a work of another gym, behaviour or athlete', () => {
+  test('a behaviour or a work of another gym, athlete or behaviour', () => {
     expect(refusals(move(ok, {
       behaviour: { organizationId: 'org-x', behaviourKey: 'b-x', improvementDirection: 'increase' },
-      work: { organizationId: 'org-x', athleteId: 'athlete-x', sessionDays: ['2026-05-04'] },
-    }))).toEqual([['behaviour', null, 'OTHER_GYM'], ['behaviour', null, 'OTHER_BEHAVIOUR'], ['work', null, 'OTHER_GYM'], ['work', null, 'OTHER_ATHLETE']]);
+      work: { organizationId: 'org-x', athleteId: 'athlete-x', behaviourKey: 'b-x', sessionDays: ['2026-05-04'] },
+    }))).toEqual([
+      ['behaviour', null, 'OTHER_GYM'], ['behaviour', null, 'OTHER_BEHAVIOUR'],
+      ['work', null, 'OTHER_GYM'], ['work', null, 'OTHER_ATHLETE'], ['work', null, 'OTHER_BEHAVIOUR'],
+    ]);
   });
 
   test('a lesson row', () => {
@@ -313,6 +333,10 @@ describe('refused by name, the whole answer (item 9)', () => {
     ['a bar version that is not a whole number', { policyVersion: 1.5 }],
     ['an admitted id that is not text', { admittedObservationIds: [id(1), 7 as unknown as string] }],
     ['no snapshot id', { snapshotId: '' }],
+    ['a tier met with a shortfall', { evaluation: { ...evaluation(UP_TO.none), standings: { ...evaluation(UP_TO.none).standings, emerging: { met: true, shortfalls: ['lapsed'] } } }, tier: 'emerging' }],
+    ['a tier not met with no shortfall and nothing withheld or held', { evaluation: { ...evaluation(UP_TO.pattern), standings: { ...evaluation(UP_TO.pattern).standings, pattern: { met: false, shortfalls: [] } } }, tier: 'emerging' }],
+    ['a cutoff in Postgres\'s own text form (the loader writes ISO text)', { evidenceCutoff: '2026-05-09 03:59:59.999999+00' }],
+    ['a save date as a Date object', { createdAt: new Date('2026-05-09T07:00:00Z') as unknown as string }],
   ])('a save that cannot be read: %s', (_label, extra) => {
     const [reason] = (refusals(move([ok[0], save(2, END, evaluation(UP_TO.none), extra)])) as unknown[][]).map((r) => r[2]);
     expect(reason).toBe('UNREADABLE_SAVE');
@@ -325,8 +349,15 @@ describe('refused by name, the whole answer (item 9)', () => {
 
   test('an unreadable direction or session day, listed with every other refusal', () => {
     expect(refusals(move([...ok, save(3, END, evaluation(UP_TO.none), { policyKind: 'athlete_lesson' })], {
-      work: { organizationId: ORG, athleteId: ATHLETE, sessionDays: ['2026-05-04', '2026-02-30'] },
+      work: { organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, sessionDays: ['2026-05-04', '2026-02-30'] },
     }, 'up'))).toEqual([['behaviour', null, 'UNREADABLE_DIRECTION'], ['save', id(103), 'NOT_A_PATTERN_SAVE'], ['work', null, 'UNREADABLE_SESSION_DAY']]);
+  });
+
+  test('a session day with no review point is unreadable, not thrown', () => {
+    for (const sessionDays of [['0001-01-01'], ['9999-12-31'], ['0001-01-01', '2026-05-04']]) {
+      const result = move(ok, { work: { organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, sessionDays } });
+      expect(result.state === 'refused' && result.refusals.map((r) => r.reason)).toEqual(['UNREADABLE_SESSION_DAY']);
+    }
   });
 
   test('a subject or asOf that cannot be read throws', () => {

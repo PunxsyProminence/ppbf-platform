@@ -65,13 +65,15 @@ function save(sequence: number, cutoff: string, shortfalls: Record<PatternTier, 
 }
 
 const LAPSED = { ...reached('established'), established: ['lapsed'] as TierShortfall[] };
+/** The reports before, and one new chance since. */
+const NEW = { admittedObservationIds: [id(1), id(2), id(3), id(4)] };
 
 const input = (saves: StoredPatternSave[], direction: string | null = 'increase', extra: Partial<Input> = {}): Input => ({
   organizationId: 'org-g',
   athleteId: 'athlete-g',
   behaviourKey: 'behaviour-g',
   behaviour: { organizationId: 'org-g', behaviourKey: 'behaviour-g', improvementDirection: direction },
-  work: { organizationId: 'org-g', athleteId: 'athlete-g', sessionDays: ['2026-05-04', '2026-05-08'] },
+  work: { organizationId: 'org-g', athleteId: 'athlete-g', behaviourKey: 'behaviour-g', sessionDays: ['2026-05-04', '2026-05-08'] },
   saves,
   asOf: '2026-05-20T12:00:00.000Z',
   ...extra,
@@ -82,20 +84,24 @@ const CASES: readonly GoldenCase[] = [
     input: input([save(1, START, reached('emerging')), save(2, END, reached('pattern'))]) },
   { id: 'decrease-reached', covers: 'stated: a decrease tier reached, on the other side',
     input: input([save(1, START, reached(null)), save(2, END, reached('emerging'))], 'decrease') },
-  { id: 'decrease-lost-misses', covers: 'stated: a decrease tier lost, its one shortfall lapsed and nothing else changed: the latest chances were misses',
-    input: input([save(1, START, reached('established')), save(2, END, LAPSED)], 'decrease') },
+  { id: 'decrease-lost-misses', covers: 'stated: a decrease tier lost, its one shortfall lapsed, a new report and nothing else changed: the latest chances were misses',
+    input: input([save(1, START, reached('established')), save(2, END, LAPSED, {}, NEW)], 'decrease') },
   { id: 'increase-lost-misses', covers: 'stated: an increase tier lost the same way, on the other side',
-    input: input([save(1, START, reached('established')), save(2, END, LAPSED)]) },
+    input: input([save(1, START, reached('established')), save(2, END, LAPSED, {}, NEW)]) },
+  { id: 'lost-no-new-report', covers: 'stated: lapsed, but no report newly admitted, so no new chance: no longer met',
+    input: input([save(1, START, reached('established')), save(2, END, LAPSED)], 'decrease') },
   { id: 'lost-unverified', covers: 'stated: lapsed, but a report is newly unverified (a coach pair that stopped counting): no longer met',
-    input: input([save(1, START, reached('established')), save(2, END, LAPSED, { unverifiedObservationIds: [id(2)] })], 'decrease') },
-  { id: 'lost-aged', covers: 'stated: lapsed, but an admitted report left the set (aged or replaced evidence): no longer met',
+    input: input([save(1, START, reached('established')), save(2, END, LAPSED, { unverifiedObservationIds: [id(2)] }, NEW)], 'decrease') },
+  { id: 'lost-calibrated', covers: 'stated: lapsed, but a report is no longer unverified (its pair calibrated, so an old miss may count): no longer met',
+    input: input([save(1, START, reached('established'), { unverifiedObservationIds: [id(3)] }), save(2, END, LAPSED, {}, NEW)], 'decrease') },
+  { id: 'lost-report-left', covers: 'stated: lapsed, but an admitted report left the set (revised or no longer this athlete\'s): no longer met',
     input: input([save(1, START, reached('established')), save(2, END, LAPSED, {}, { admittedObservationIds: [id(2), id(3), id(4)] })], 'decrease') },
   { id: 'lost-withheld', covers: 'stated: lapsed, but a withheld code stops every tier: each no longer met',
-    input: input([save(1, START, reached('established')), save(2, END, LAPSED, { withheld: ['VIDEO_CONTRADICTS_OBSERVER'] })], 'decrease') },
+    input: input([save(1, START, reached('established')), save(2, END, LAPSED, { withheld: ['VIDEO_CONTRADICTS_OBSERVER'] }, NEW)], 'decrease') },
   { id: 'lost-other-shortfall', covers: 'stated: lost on the observers shortfall: no longer met',
-    input: input([save(1, START, reached('established')), save(2, END, { ...reached('established'), established: ['observers'] })], 'decrease') },
+    input: input([save(1, START, reached('established')), save(2, END, { ...reached('established'), established: ['observers'] }, {}, NEW)], 'decrease') },
   { id: 'lost-new-bar', covers: 'stated: lapsed under a new calibration bar version: no longer met',
-    input: input([save(1, START, reached('established')), save(2, END, LAPSED, {}, { calibrationPolicyVersion: 2 })], 'decrease') },
+    input: input([save(1, START, reached('established')), save(2, END, LAPSED, {}, { ...NEW, calibrationPolicyVersion: 2 })], 'decrease') },
   { id: 'same-standing', covers: 'stated: the same standing in both saves, no change',
     input: input([save(1, START, reached('pattern')), save(2, END, reached('pattern'))]) },
   { id: 'latest-of-each-side', covers: 'stated: a save during the work is on neither side; the later write of one cutoff is read',
@@ -103,7 +109,7 @@ const CASES: readonly GoldenCase[] = [
   { id: 'no-direction', covers: 'NO_DIRECTION: nothing is said, the saves included',
     input: input([save(1, START, reached('emerging')), save(2, END, reached('pattern'))], null) },
   { id: 'no-session-days', covers: 'NO_SESSION_DAYS: the work has no delivered session',
-    input: input([save(1, START, reached('emerging'))], 'increase', { work: { organizationId: 'org-g', athleteId: 'athlete-g', sessionDays: [] } }) },
+    input: input([save(1, START, reached('emerging'))], 'increase', { work: { organizationId: 'org-g', athleteId: 'athlete-g', behaviourKey: 'behaviour-g', sessionDays: [] } }) },
   { id: 'no-stored-tier', covers: 'NO_STORED_TIER: no save at all, its own answer and never "no change"',
     input: input([]) },
   { id: 'no-stored-tier-yet', covers: 'NO_STORED_TIER: the only save was made after asOf',
@@ -114,9 +120,9 @@ const CASES: readonly GoldenCase[] = [
     input: input([save(2, END, reached('pattern'))]) },
   { id: 'no-save-since', covers: 'NO_SAVE_SINCE_WORK, with the save before; a save during the work is not one',
     input: input([save(1, START, reached('pattern')), save(2, DURING, reached('established'))]) },
-  { id: 'other-rows', covers: 'refused: a save of another gym, athlete and behaviour, and a work of another athlete',
+  { id: 'other-rows', covers: 'refused: a save of another gym, athlete and behaviour, and a work of another athlete and behaviour',
     input: input([save(1, START, reached(null), {}, { organizationId: 'org-x', athleteId: 'athlete-x', behaviourKey: 'behaviour-x' })], 'increase', {
-      work: { organizationId: 'org-g', athleteId: 'athlete-x', sessionDays: ['2026-05-04'] },
+      work: { organizationId: 'org-g', athleteId: 'athlete-x', behaviourKey: 'behaviour-x', sessionDays: ['2026-05-04'] },
       behaviour: { organizationId: 'org-x', behaviourKey: 'behaviour-x', improvementDirection: 'increase' },
     }) },
   { id: 'lesson-row', covers: 'refused: a lesson row',
@@ -126,7 +132,7 @@ const CASES: readonly GoldenCase[] = [
   { id: 'duplicate-save', covers: 'refused: two rows with one sequence',
     input: input([save(1, START, reached(null)), save(1, END, reached(null), {}, { snapshotId: id(199) })]) },
   { id: 'unreadable-direction-day', covers: 'refused: a direction word not stored, and a session day not on the calendar',
-    input: input([save(1, START, reached(null))], 'up', { work: { organizationId: 'org-g', athleteId: 'athlete-g', sessionDays: ['2026-02-30'] } }) },
+    input: input([save(1, START, reached(null))], 'up', { work: { organizationId: 'org-g', athleteId: 'athlete-g', behaviourKey: 'behaviour-g', sessionDays: ['2026-02-30'] } }) },
 ];
 
 const OUTCOMES = CASES.map((c) => ({ ...c, expected: tierMove(c.input) }));
@@ -140,8 +146,9 @@ function buildGolden(): string {
       + 'day (America/New_York) before the first session day, the end the end of the last; a save before shows the '
       + 'start only when its cutoff is that instant. The latest save is the greatest cutoff, then the greatest '
       + 'ladderSequence, of those made and cut off by asOf. A loss is latest_chances_misses only when its one '
-      + 'shortfall after is lapsed and nothing else in the saves differs. Parity proves equivalence on these inputs, '
-      + 'not validity.',
+      + 'shortfall after is lapsed, a report is newly admitted, and nothing else in the saves differs: no report '
+      + 'gone, none into or out of a list, nothing withheld or held, the same bars and engine. Parity proves '
+      + 'equivalence on these inputs, not validity.',
     reasons: TIER_MOVE_REASONS,
     refusals: TIER_REFUSALS,
   }).slice(0, -1);

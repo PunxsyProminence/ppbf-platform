@@ -27,10 +27,18 @@
  *     one lost) or the other. Neither side is called improvement. No change is
  *     "the same standing", which is a fact too.
  *   - A LOSS IS PUT DOWN TO MISSES ONLY WHEN NOTHING ELSE IN THE SAVES CAN
- *     EXPLAIN IT (item 6): its one shortfall after is `lapsed`, nothing is
- *     withheld or held, no report newly disputed, uncounted or unverified, no
- *     admitted report gone, and the same pattern bar, calibration bar and
- *     engine. Else the tier is `no_longer_met`, beside what the saves show.
+ *     EXPLAIN IT (item 6): its one shortfall after is `lapsed`; nothing is
+ *     withheld or held; at least one report is newly admitted, so there are
+ *     new chances; no admitted report has gone; no report has moved into or
+ *     out of the disputed, uncounted, held or unverified lists (a report
+ *     leaves the unverified list when its coach pair is calibrated, from
+ *     other athletes' reports the save does not keep, and an old miss can
+ *     then count); and the pattern bar, calibration bar and engine are the
+ *     same. Else the tier is `no_longer_met`, beside what the saves show.
+ *   - AGING IS NOT VISIBLE HERE. A report that only aged stays admitted (the
+ *     engine's currency filter runs after admission, tiers.ts), and no report
+ *     time is stored, so a tier lost to old evidence is `no_longer_met` with
+ *     its shortfalls, never named as aged.
  *
  * THE TIER'S OWN FACTS ARE THE STORED ONES: the tier, each tier's met flag and
  * shortfall codes, the withheld codes, the flags and the listed report ids,
@@ -55,7 +63,11 @@ import {
 import { PATTERN_TIERS, type PatternTier } from './learningPolicies';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
 
-/** One row of pilot.knowledge_ladder_snapshots: the writer's columns, and the three the database sets. */
+/**
+ * One row of pilot.knowledge_ladder_snapshots: the writer's columns, and the three the database sets. `evidenceCutoff`
+ * and `createdAt` are ISO text with a zone (`T`, then `Z` or `+HH:MM`). node-postgres gives a timestamptz as a Date, which
+ * the loader writes as text (toISOString, or to_char as the writer's clock read does); Postgres's own text form is refused.
+ */
 export type StoredPatternSave = Pick<LadderSnapshotRow,
   | 'organizationId' | 'athleteId' | 'behaviourKey' | 'policyKind' | 'policyId' | 'policyVersion' | 'calibrationPolicyId'
   | 'calibrationPolicyVersion' | 'evidenceCutoff' | 'algorithmVersion' | 'admittedObservationIds' | 'tier' | 'evaluation'> & {
@@ -73,10 +85,14 @@ export interface BehaviourDirection {
   readonly improvementDirection: string | null;
 }
 
-/** The work: its delivered session days (interventionExecutions.ts executionDeliveryFacts), with whose they are. */
+/**
+ * The work: its delivered session days (interventionExecutions.ts executionDeliveryFacts), with whose they are and the
+ * behaviour it was for. An execution row stores no behaviour key, so the caller names the one the work's target is.
+ */
 export interface WorkSessionDays {
   readonly organizationId: string;
   readonly athleteId: string;
+  readonly behaviourKey: string;
   readonly sessionDays: readonly string[];
 }
 
@@ -130,13 +146,20 @@ export interface SaveFacts {
 
 /** What differs between the two saves, besides the tiers. Each list is report ids, sorted. */
 export interface SaveDifference {
-  /** Admitted before, not after: aged, replaced or revised evidence looks like this. */
+  /** Admitted before, not after: a report revised, replaced or no longer this athlete's. A report that only aged stays. */
   readonly reportsLeft: readonly string[];
+  /** Admitted after, not before. */
+  readonly reportsJoined: readonly string[];
   /** In that list after, not before. A coach pair that stopped counting moves reports to the unverified list. */
   readonly newlyDisputed: readonly string[];
   readonly newlyUncountedDissent: readonly string[];
   readonly newlyHeldForRulingConflict: readonly string[];
   readonly newlyUnverified: readonly string[];
+  /** In that list before, not after: a pair calibrated since, a dispute settled, or a report aged out of the engine's count. */
+  readonly noLongerDisputed: readonly string[];
+  readonly noLongerUncountedDissent: readonly string[];
+  readonly noLongerHeldForRulingConflict: readonly string[];
+  readonly noLongerUnverified: readonly string[];
   readonly patternBarChanged: boolean;
   readonly calibrationBarChanged: boolean;
   readonly algorithmChanged: boolean;
@@ -184,12 +207,11 @@ const instantMs = (value: unknown): number | null => (
 const sorted = (ids: readonly string[]): readonly string[] => Object.freeze([...ids].sort());
 const minus = (left: readonly string[], right: readonly string[]): readonly string[] => sorted(left.filter((id) => !right.includes(id)));
 
-/** The end (last millisecond, gym clock) of a gym day, as the writer stores it as a review point. */
-function endOfDay(day: string): number {
+/** The end (last millisecond, gym clock) of a gym day, as the writer stores it as a review point; null for a day it has none. */
+function endOfDay(day: string): number | null {
   const noon = parseInstantAsGymTime(`${day}T12:00:00`);
   const point = noon ? lastClosedReviewPoint(addGymDays(noon, 1)) : null;
-  if (!point || point.reviewDate !== day) throw new TypeError(`No review point for ${day}.`);
-  return Date.parse(point.asOf);
+  return point && point.reviewDate === day ? Date.parse(point.asOf) : null;
 }
 
 /** The highest tier the standings meet, as tiers.ts sets `tier`. */
@@ -233,7 +255,11 @@ function readSave(save: StoredPatternSave): ReadSave | TierRefusalReason {
     throw error;
   }
   const evaluation = freezeEvaluation(save.evaluation);
-  if (highestMet(evaluation) !== save.tier) return 'UNREADABLE_SAVE';
+  const blocked = evaluation.withheld.length > 0 || evaluation.heldForRulingConflictObservationIds.length > 0;
+  if (highestMet(evaluation) !== save.tier
+    || PATTERN_TIERS.some((tier) => evaluation.standings[tier].met !== (evaluation.standings[tier].shortfalls.length === 0 && !blocked))) {
+    return 'UNREADABLE_SAVE';
+  }
   return {
     facts: Object.freeze({
       snapshotId: save.snapshotId,
@@ -255,16 +281,23 @@ function readSave(save: StoredPatternSave): ReadSave | TierRefusalReason {
 const latest = (saves: readonly ReadSave[]): ReadSave | null => saves.reduce<ReadSave | null>((best, save) => (
   best === null || save.cutoffMs > best.cutoffMs || (save.cutoffMs === best.cutoffMs && save.sequence > best.sequence) ? save : best), null);
 
+type ListKey = 'disputedObservationIds' | 'uncountedDissentObservationIds' | 'heldForRulingConflictObservationIds' | 'unverifiedObservationIds';
+
 function difference(before: ReadSave, after: ReadSave): SaveDifference {
   const [was, now] = [before.facts, after.facts];
-  const newly = (key: 'disputedObservationIds' | 'uncountedDissentObservationIds' | 'heldForRulingConflictObservationIds'
-    | 'unverifiedObservationIds') => minus(now.evaluation[key], was.evaluation[key]);
+  const newly = (key: ListKey) => minus(now.evaluation[key], was.evaluation[key]);
+  const gone = (key: ListKey) => minus(was.evaluation[key], now.evaluation[key]);
   return Object.freeze({
     reportsLeft: minus(before.admitted, after.admitted),
+    reportsJoined: minus(after.admitted, before.admitted),
     newlyDisputed: newly('disputedObservationIds'),
     newlyUncountedDissent: newly('uncountedDissentObservationIds'),
     newlyHeldForRulingConflict: newly('heldForRulingConflictObservationIds'),
     newlyUnverified: newly('unverifiedObservationIds'),
+    noLongerDisputed: gone('disputedObservationIds'),
+    noLongerUncountedDissent: gone('uncountedDissentObservationIds'),
+    noLongerHeldForRulingConflict: gone('heldForRulingConflictObservationIds'),
+    noLongerUnverified: gone('unverifiedObservationIds'),
     patternBarChanged: was.patternBar.policyId !== now.patternBar.policyId || was.patternBar.policyVersion !== now.patternBar.policyVersion,
     calibrationBarChanged: was.calibrationBar?.policyId !== now.calibrationBar?.policyId
       || was.calibrationBar?.policyVersion !== now.calibrationBar?.policyVersion,
@@ -275,10 +308,12 @@ function difference(before: ReadSave, after: ReadSave): SaveDifference {
 /** Item 6: misses, only when the lost tier's one shortfall is `lapsed` and nothing else in the saves can explain the loss. */
 function onlyMisses(tier: PatternTier, after: SaveFacts, diff: SaveDifference): boolean {
   const { shortfalls } = after.evaluation.standings[tier];
+  const moved = [diff.reportsLeft, diff.newlyDisputed, diff.newlyUncountedDissent, diff.newlyHeldForRulingConflict, diff.newlyUnverified,
+    diff.noLongerDisputed, diff.noLongerUncountedDissent, diff.noLongerHeldForRulingConflict, diff.noLongerUnverified];
   return shortfalls.length === 1 && shortfalls[0] === 'lapsed'
     && after.evaluation.withheld.length === 0 && after.evaluation.heldForRulingConflictObservationIds.length === 0
-    && diff.reportsLeft.length === 0 && diff.newlyDisputed.length === 0 && diff.newlyUncountedDissent.length === 0
-    && diff.newlyUnverified.length === 0 && !diff.patternBarChanged && !diff.calibrationBarChanged && !diff.algorithmChanged;
+    && diff.reportsJoined.length > 0 && moved.every((ids) => ids.length === 0)
+    && !diff.patternBarChanged && !diff.calibrationBarChanged && !diff.algorithmChanged;
 }
 
 /**
@@ -311,7 +346,12 @@ export function tierMove(input: {
   if (stored !== null && direction === null) refuse('behaviour', null, 'UNREADABLE_DIRECTION');
   if (work.organizationId !== input.organizationId) refuse('work', null, 'OTHER_GYM');
   if (work.athleteId !== input.athleteId) refuse('work', null, 'OTHER_ATHLETE');
-  if (!Array.isArray(work.sessionDays) || !work.sessionDays.every(isDay)) refuse('work', null, 'UNREADABLE_SESSION_DAY');
+  if (work.behaviourKey !== input.behaviourKey) refuse('work', null, 'OTHER_BEHAVIOUR');
+  // The start is the end of the gym day before the first session, the end the end of the last; a day with no review point is unreadable.
+  const days = Array.isArray(work.sessionDays) && work.sessionDays.every(isDay) ? [...work.sessionDays].sort() : null;
+  const start = days && days.length > 0 ? endOfDay(daysBefore(days[0], 1)) : null;
+  const end = days && days.length > 0 ? endOfDay(days[days.length - 1]) : null;
+  if (days === null || (days.length > 0 && (start === null || end === null))) refuse('work', null, 'UNREADABLE_SESSION_DAY');
 
   const read: ReadSave[] = [];
   const ids = new Set<unknown>();
@@ -339,13 +379,11 @@ export function tierMove(input: {
     state: 'not_stated' as const, reasons: Object.freeze(reasons), before: before?.facts ?? null, after: after?.facts ?? null,
   });
   if (direction === null) return notStated(['NO_DIRECTION']);
-  if (work.sessionDays.length === 0) return notStated(['NO_SESSION_DAYS']);
+  // The days were checked above, so only a work with no session day at all reaches this with no start or end.
+  if (start === null || end === null) return notStated(['NO_SESSION_DAYS']);
   const visible = read.filter((save) => save.savedMs <= asOfMs && save.cutoffMs <= asOfMs);
   if (visible.length === 0) return notStated(['NO_STORED_TIER']);
 
-  const days = [...work.sessionDays].sort();
-  const start = endOfDay(daysBefore(days[0], 1));
-  const end = endOfDay(days[days.length - 1]);
   const before = latest(visible.filter((save) => save.cutoffMs <= start));
   const after = latest(visible.filter((save) => save.cutoffMs >= end));
   const reasons: TierMoveReason[] = [];
