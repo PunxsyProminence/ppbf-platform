@@ -52,37 +52,79 @@ function grit(random: Random, wide: number, tall: number, count: number, most: n
  */
 export const TILE = 240;
 export function texture(random: Random): string {
-  const height = heights(random); const fine = heights(random);
-  const [coarse, close] = ([[8, height, 6], [16, fine, 5]] as const).map(([scale, of, step]) => survey(TILE, TILE, step, (x, y) => of((x * scale) / TILE, (y * scale) / TILE)));
-  const tile = [0.44, 0.49, 0.54, 0.59, 0.64, 0.69].map((level) => fill(outline(coarse, level, 6), '#0a0503', 0.11)).join('')
-    + fill(outline(close, 0.6, 6), '#0a0503', 0.18) + fill(outline(close, 0.34, 6), '#0a0503', 0.06) + fill(outline(close, 0.68, 6), '#e8d3ad', 0.12)
-    + fill(grit(random, TILE, TILE, 460, 2.4), '#080402', 0.5) + fill(grit(random, TILE, TILE, 300, 1.7), '#e8d3ad', 0.2);
+  const height = heights(random); const ground = survey(TILE, TILE, 6, (x, y) => height((x * 8) / TILE, (y * 8) / TILE));
+  const tile = [0.44, 0.51, 0.58, 0.65].map((level) => fill(outline(ground, level, 6), '#0a0503', 0.16)).join('') + fill(outline(ground, 0.7, 5), '#e8d3ad', 0.1)
+    + fill(grit(random, TILE, TILE, 200, 2.6), '#080402', 0.5) + fill(grit(random, TILE, TILE, 120, 1.8), '#e8d3ad', 0.2);
   const turned = [[17, 1, 1], [104, 1.2, 0.9], [201, 0.8, 1.1]].map(([turn, sx, sy], i) => `<pattern id='x${i}' href='#x' patternTransform='rotate(${turn})scale(${sx} ${sy})'/>`).join('');
-  return `<pattern id='x' width='${TILE}' height='${TILE}' patternUnits='userSpaceOnUse'>${tile}</pattern>${turned}<pattern id='xa' href='#x' patternTransform='scale(3.4 .5)'/><pattern id='xd' href='#x' patternTransform='scale(.5 3.4)'/>`;
+  return `<pattern id='x' width='${TILE}' height='${TILE}' patternUnits='userSpaceOnUse'>${tile}</pattern>${turned}`;
+}
+
+interface Way { readonly step?: number; readonly rough?: number; readonly deep?: number; readonly dark?: number }
+/**
+ * Where a skin has come off: its edge catches the light below and throws a shade
+ * above, what was under it goes from thin to bare, and the wall's own joints still show
+ * through. `dark` is how far the place is from the room's lamp.
+ */
+function flaked(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, { step = 3, rough = 26, deep = 0.2, dark = 0.2 }: Way = {}): string {
+  // Its edge is ragged at small sizes too: a skin breaks off in bits.
+  const height = heights(random, 0.68);
+  const ground = survey(wide, tall, step, (x, y) => (height(x / rough, y / rough) - 0.5) * 1.15 + lean(x / wide, y / tall));
+  const skin = outline(ground);
+  if (!skin) return '';
+  const id = name(); const box = `width='${wide}' height='${tall}'`; const use = `<use href='#${id}'`;
+  return `<defs><path id='${id}' d='${skin}'/><clipPath id='${id}c'>${use}/></clipPath></defs>`
+    + `${use} y='1.3' x='.7' fill='${stuff.lip}' opacity='${Math.max(0.1, 0.5 - dark * 0.6).toFixed(2)}'/>${use} x='-.7' y='-1' fill='#060302' opacity='.5'/>`
+    + `<g clip-path='url(#${id}c)'>${use} fill='#140b06' opacity='.8'/>${use} fill='${stuff.under}' opacity='.8'/>${fill(outline(ground, deep * 0.45, 7), stuff.deep, 0.34)}${fill(outline(ground, deep, 7), stuff.deep, 0.4)}`
+    + `<rect ${box} fill='url(#x${Math.floor(random() * 3)})'/><rect ${box} fill='#0c0603' opacity='${dark.toFixed(2)}'/>`
+    + `${use} x='-1' y='-1.6' fill='none' stroke='#050201' stroke-width='9' opacity='.15'/>${use} x='-.6' y='-1.2' fill='none' stroke='#050201' stroke-width='3.4' opacity='.4'/></g>`;
 }
 
 /**
- * Where a skin has come off: its edge catches the light below and throws a shade
- * above, what was under it goes from thin to bare, and the wall's own joints and
- * grain still show through. `dark` is how far the place is from the room's lamp.
+ * Where a board has splintered: it goes along the grain, never round. Long thin strips lie
+ * beside each other the way the planks run, each with two straight sides and a point at
+ * both ends, and between them are the slits they left when they lifted.
  */
-export function flaked(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, { step = 3, rough = 26, deep = 0.2, dark = 0.2, seen = 0.8, thin = false }: { step?: number; rough?: number; deep?: number; dark?: number; seen?: number; thin?: boolean } = {}): string {
-  // Its edge is ragged at small sizes too: a skin breaks off in bits.
-  const height = heights(random, 0.68);
-  const wood = stuff.kind === 'wood' && stuff.grain;
-  const [sx, sy] = stuff.grain === 'across' ? [rough * 4.6, rough * 0.4] : stuff.grain === 'down' ? [rough * 0.4, rough * 4.6] : [rough, rough];
-  const ground = survey(wide, tall, step, (x, y) => (height(x / sx, y / sy) - 0.5) * 1.15 + lean(x / wide, y / tall));
-  const skin = outline(ground, 0, thin ? 12 : 5);
-  if (!skin) return '';
-  const id = name();
-  const levels = [0.35, 0.65, 1].map((part) => fill(outline(ground, deep * part, 7), stuff.deep, wood ? 0.15 : thin ? 0.2 : 0.3)).join('');
-  const box = `width='${wide}' height='${tall}'`; const use = `<use href='#${id}'`;
-  return `<defs><path id='${id}' d='${skin}'/><clipPath id='${id}c'>${use}/></clipPath></defs>`
-    + `${use} y='1.3' x='.7' fill='${stuff.lip}' opacity='${Math.max(0.1, (wood ? 0.34 : 0.5) - dark * 0.6).toFixed(2)}'/>${thin ? '' : `${use} x='-.7' y='-1' fill='#060302' opacity='${wood ? 0.3 : 0.5}'/>`}`
-    + `<g clip-path='url(#${id}c)'>${use} fill='#140b06' opacity='${wood ? 0.45 : 0.8}'/>${use} fill='${stuff.under}' opacity='${(wood ? seen * 0.78 : seen).toFixed(2)}'/>${levels}`
-    + (thin ? `${use} x='-.4' y='-.6' fill='none' stroke='#1a0f08' stroke-width='1.3' opacity='.6'/></g>` : `<rect ${box} fill='url(#x${stuff.grain ? stuff.grain[0] : Math.floor(random() * 3)})'/><rect ${box} fill='#0c0603' opacity='${(dark * (wood ? 0.65 : 1)).toFixed(2)}'/>`
-    + `${use} x='-1' y='-1.6' fill='none' stroke='#050201' stroke-width='9' opacity='${wood ? 0.07 : 0.15}'/>${use} x='-.6' y='-1.2' fill='none' stroke='#050201' stroke-width='3.4' opacity='${wood ? 0.18 : 0.4}'/></g>`);
+function strips(random: Random, wide: number, tall: number, down: boolean, lean: Lean, run: number, thick: number): { all: string; some: string; few: string; grain: string; slits: string } {
+  const height = heights(random, 0.6); const long = down ? tall : wide; const across = down ? wide : tall;
+  const at = (u: number, v: number): Point => (down ? [v, u] : [u, v]);
+  const out = { all: '', some: '', few: '', grain: '', slits: '' };
+  for (let v = 0.5; v < across - 1;) {
+    const high = Math.min(across - v, 1.6 + random() * random() * thick); const jog = (random() - 0.5) * 0.2;
+    let from = -1;
+    for (let u = 0; u <= long; u += 6) {
+      const [x, y] = at(u / long, (v + high / 2) / across);
+      const on = u < long && lean(x, y) + jog + (height(u / run, v / 13) - 0.5) * 1.05 > 0;
+      if (on && from < 0) from = u + random() * 5;
+      if (on || from < 0) continue;
+      const to = u - random() * 5; const length = to - from;
+      if (length > 9 + high * 3) {
+        const one = Math.min(length * 0.4, 2 + random() * random() * 26); const two = Math.min(length * 0.4, 2 + random() * random() * 26);
+        // Nothing that grew is quite straight.
+        const bend = (random() - 0.5) * 1.6; const half = (from + to) / 2;
+        const d = path([at(from, v + high * random()), at(from + one, v), at(half, v + bend), at(to - two, v + 0.2), at(to, v + high * random()), at(to - two * 0.8, v + high), at(half, v + high + bend * 0.8), at(from + one * 0.7, v + high)]);
+        out.all += d;
+        const tone = random();
+        if (tone < 0.4) out.some += d; else if (tone > 0.76) out.few += d;
+        if (high > 2.6) { const [gx, gy] = at(from + one, v + high * (0.35 + random() * 0.3)); out.grain += `M${gx.toFixed(1)} ${gy.toFixed(1)}${down ? 'v' : 'h'}${Math.max(2, length - one - two).toFixed(0)}`; }
+        if (length > 40 && random() < 0.3) { const start = from + length * random() * 0.4; const end = start + length * (0.25 + random() * 0.4); out.slits += path([at(start, v), at((start + end) / 2, v - 0.7 - random()), at(end, v), at((start + end) / 2, v + 0.6 + random() * 0.7)]); }
+      }
+      from = -1;
+    }
+    v += high + (random() < 0.12 ? 1.5 + random() * 3 : 0);
+  }
+  return out;
 }
+function splintered(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, dark: number, run = 70, thick = 7): string {
+  const down = stuff.grain === 'down'; const { all, some, few, grain, slits } = strips(random, wide, tall, down, lean, run, thick);
+  if (!all) return '';
+  const light = 1 - dark * 0.75;
+  return by(down ? 0.9 : 0, down ? 0 : 0.9, fill(all, stuff.lip, 0.2 * light)) + by(down ? -0.9 : 0, down ? 0 : -0.9, fill(all, '#060302', 0.42)) + fill(all, '#1a0f07', 0.5) + fill(all, stuff.under, 0.5 * light)
+    + fill(some, stuff.deep, 0.34) + fill(few, stuff.lip, 0.14 * light) + `<path d='${grain}' stroke='${stuff.deep}' stroke-width='.8' opacity='.6'/>` + fill(slits, '#070302', 0.85);
+}
+/** Down to what is under it, the way this wall comes apart. */
+export const bare = (random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, way: Way = {}): string => (stuff.grain
+  ? splintered(random, wide, tall, stuff, lean, way.dark ?? 0.2, Math.max(16, Math.min(90, (stuff.grain === 'down' ? tall : wide) / 4)), Math.max(4, Math.min(9, (stuff.grain === 'down' ? wide : tall) / 9)))
+  : flaked(random, wide, tall, stuff, lean, way));
 
 /** One arm of a crack and what branches off it, as spines with a width. */
 interface Arm { readonly spine: Point[]; readonly thick: number }
@@ -90,7 +132,7 @@ function spread(random: Random, x: number, y: number, way: number, long: number,
   const spine: Point[] = [[x, y]];
   let swing = 0;
   for (let gone = 0; gone < long;) {
-    const step = 3 + random() * 9;
+    const step = 4 + random() * 10;
     swing = swing * 0.5 + (random() - 0.5) * 1.15 * straight;
     const heading = way + swing + (random() < 0.12 ? (random() - 0.5) * 1.7 * straight : 0);
     x += Math.cos(heading) * step; y += Math.sin(heading) * step; gone += step;
@@ -123,7 +165,7 @@ export function dragged(random: Random, wide: number, tall: number, colour: stri
     const off = (random() + random() + random() - 1.5) * tall * 0.34;
     const start = random() * random() * 0.8; const end = Math.min(0.99, start + 0.05 + random() * random() * 0.7);
     const spine: Point[] = [];
-    for (let at = start; at < end; at += 0.035) spine.push([at * wide, tall / 2 + off * (0.6 + at * 0.6) + (Math.sin(at * 2.6 + 0.3) - 0.7) * bow + (random() - 0.5) * 0.9]);
+    for (let at = start; at < end; at += 0.055) spine.push([at * wide, tall / 2 + off * (0.6 + at * 0.6) + (Math.sin(at * 2.6 + 0.3) - 0.7) * bow + (random() - 0.5) * 0.9]);
     if (spine.length < 3) continue;
     const d = sliver(spine, 0.4 + random() * random() * random() * thick * 2, random);
     if (random() < 0.4) hard += d; else soft += d;
@@ -135,9 +177,9 @@ export function dragged(random: Random, wide: number, tall: number, colour: stri
 export function soaked(random: Random, wide: number, tall: number, colour: string, lean: Lean, seen: number, rough = 34, step = 3): string {
   const height = heights(random);
   const ground = survey(wide, tall, step, (x, y) => (height(x / rough, y / rough) - 0.5) * 0.62 + lean(x / wide, y / tall));
-  return [0, 0.03, 0.08, 0.15, 0.24].map((in_, i) => {
+  return [0, 0.05, 0.14].map((in_, i) => {
     const d = outline(ground, in_, 9);
-    return d && `<path fill='${colour}' fill-opacity='${(seen * 0.2).toFixed(2)}'${i === 0 || i === 2 ? ` stroke='${colour}' stroke-opacity='${(seen * (i ? 0.22 : 0.42)).toFixed(2)}'` : ''} d='${d}'/>`;
+    return d && `<path fill='${colour}' fill-opacity='${(seen * 0.3).toFixed(2)}'${i === 0 || i === 2 ? ` stroke='${colour}' stroke-opacity='${(seen * (i ? 0.22 : 0.42)).toFixed(2)}'` : ''} d='${d}'/>`;
   }).join('');
 }
 
@@ -179,8 +221,8 @@ export function bled(random: Random, wide: number, tall: number, drops: number, 
 /** Where a boot slid along it: black rubber, thick where it caught and streaked out to nothing. */
 function trodden(random: Random, wide: number, tall: number): string {
   const height = heights(random, 0.62);
-  const ground = survey(wide, tall, 1.6, (x, y) => (height(x / 88, y / 7.5) - 0.5) * 1.5 + 0.3 - Math.pow(Math.max(0, x / wide - 0.12), 0.8) * 0.62 - Math.pow(Math.max(0, 0.14 - x / wide) * 7, 2) * 0.5 - Math.pow((y / tall - 0.5) * 2, 2) * 0.62);
-  return [0, 0.12, 0.26].map((level) => fill(outline(ground, level, 6), '#080504', 0.3)).join('') + dragged(random, wide, tall * 0.8, '#080504', 34, 0, 2.4, 0.4);
+  const ground = survey(wide, tall, 2, (x, y) => (height(x / 88, y / 7.5) - 0.5) * 1.5 + 0.3 - Math.pow(Math.max(0, x / wide - 0.12), 0.8) * 0.62 - Math.pow(Math.max(0, 0.14 - x / wide) * 7, 2) * 0.5 - Math.pow((y / tall - 0.5) * 2, 2) * 0.62);
+  return [0, 0.12, 0.26].map((level) => fill(outline(ground, level, 6), '#080504', 0.3)).join('') + dragged(random, wide, tall * 0.8, '#080504', 24, 0, 2.6, 0.4);
 }
 
 /** A strip of tape: torn at both ends, a dull shine along it, dirt at its edges. */
@@ -194,8 +236,8 @@ export function taped(random: Random, long: number, high: number, tone: 'duct' |
   let creases = '';
   for (let i = 0; i < 1 + long / 46; i += 1) { const x = 8 + random() * (long - 16); const from = random() * high * 0.6; creases += sliver([[x, from], [x + (random() - 0.5) * 6, from + high * 0.2], [x + (random() - 0.5) * 10, Math.min(high, from + high * (0.3 + random() * 0.5))]], 1.3, random, 0.2); }
   const height = heights(random);
-  const dirt = survey(long, high, 2, (x, y) => height(x / 24, y / 16) - 0.58 + Math.pow(Math.abs(y / high - 0.5) * 2, 4) * 0.2 + Math.pow(Math.abs(x / long - 0.5) * 2, 8) * 0.12);
-  const grime = [0, 0.05, 0.1].map((level) => fill(outline(dirt, level), '#140c06', 0.11)).join('');
+  const dirt = survey(long, high, 2.8, (x, y) => height(x / 24, y / 16) - 0.58 + Math.pow(Math.abs(y / high - 0.5) * 2, 4) * 0.2 + Math.pow(Math.abs(x / long - 0.5) * 2, 8) * 0.12);
+  const grime = [0, 0.08].map((level) => fill(outline(dirt, level), '#140c06', 0.16)).join('');
   const ink = `<defs><linearGradient id='${id}' x2='0' y2='1'><stop stop-color='${edge}'/><stop offset='.07' stop-color='${body}'/><stop offset='.22' stop-color='${shine}'/><stop offset='.36' stop-color='${body}'/><stop offset='.93' stop-color='${body}'/><stop offset='1' stop-color='${edge}'/></linearGradient><clipPath id='${id}c'><path d='${strip}'/></clipPath></defs>`
     + by(shade * 0.5, shade, fill(strip, '#050302', 0.5)) + `<path d='${strip}' fill='url(#${id})'/>`
     + `<g clip-path='url(#${id}c)'><path d='${threads}' stroke='#0c0a08' stroke-width='.5' opacity='.26'/>${by(0.8, 0, fill(creases, '#d8d2c0', 0.16))}${fill(creases, '#0a0806', 0.4)}${grime}</g>`;
@@ -217,17 +259,21 @@ export const SHADES = [['rust', '#6a2c10'], ['damp', '#120903']].map(([id, colou
 
 /** Gone right through: the dark behind it, and what the edge is made of. */
 function broken(random: Random, wide: number, tall: number, stuff: Stuff, dark: number): string {
-  const height = heights(random, 0.66);
-  const [sx, sy] = stuff.grain === 'across' ? [64, 11] : stuff.grain === 'down' ? [11, 64] : [24, 24];
-  const through = outline(survey(wide, tall, 2.2, (x, y) => height(x / sx, y / sy) - 0.3 - (Math.pow((x / wide - 0.5) * 2, 2) + Math.pow((y / tall - 0.5) * 2, 2)) * 1.05), 0, 9);
+  if (stuff.grain) {
+    // Boards stove in: raw ends all round, and the dark between them.
+    const down = stuff.grain === 'down'; const gone = strips(random, wide, tall, down, blob(0.3, 1.25), 60, 9).all;
+    return splintered(random, wide, tall, stuff, blob(0.52, 0.8), dark, 60, 7) + by(down ? 1.4 : 0, down ? 0 : 1.6, fill(gone, stuff.lip, 0.5 - dark * 0.4)) + fill(gone, '#040201');
+  }
+  const height = heights(random, 0.68); const rough = 24;
+  const through = outline(survey(wide, tall, 2.6, (x, y) => height(x / rough, y / rough) - 0.3 - (Math.pow((x / wide - 0.5) * 2, 2) + Math.pow((y / tall - 0.5) * 2, 2)) * 1.05), 0, 9);
   const id = name();
-  // Laths behind plaster, a stud behind boards.
-  let behind = '';
-  if (stuff.kind === 'hard') for (let y = 6; y < tall; y += 23) behind += `M0 ${(y + random() * 4).toFixed(1)}l${wide} ${((random() - 0.5) * 6).toFixed(1)}v10l-${wide} ${((random() - 0.5) * 3).toFixed(1)}z`;
-  else behind = `M${(wide * 0.52).toFixed(0)} 0h30l4 ${tall}h-36z`;
-  let arms = '';
-  if (stuff.kind === 'hard') for (let i = 0; i < 6; i += 1) { const a = i + random(); arms += cracked(random, stuff, [wide * (0.5 + Math.cos(a) * 0.3), tall * (0.5 + Math.sin(a) * 0.3)], a, wide * (0.12 + random() * 0.22), 1.6, dark); }
-  return arms + flaked(random, wide, tall, stuff, blob(0.34, 0.95), { rough: 20, step: 2.4, deep: 0.3, dark })
+  // Laths behind plaster, a stud behind a sheet.
+  let behind = ''; let arms = '';
+  if (stuff.kind === 'hard') {
+    for (let y = 6; y < tall; y += 23) behind += `M0 ${(y + random() * 4).toFixed(1)}l${wide} ${((random() - 0.5) * 6).toFixed(1)}v10l-${wide} ${((random() - 0.5) * 3).toFixed(1)}z`;
+    for (let i = 0; i < 5; i += 1) { const a = i * 1.2 + random(); arms += cracked(random, stuff, [wide * (0.5 + Math.cos(a) * 0.3), tall * (0.5 + Math.sin(a) * 0.3)], a, wide * (0.12 + random() * 0.22), 1.6, dark); }
+  } else behind = `M${(wide * 0.52).toFixed(0)} 0h30l4 ${tall}h-36z`;
+  return arms + flaked(random, wide, tall, stuff, blob(0.34, 0.95), { rough: 20, step: 2.8, deep: 0.3, dark })
     + `<defs><path id='${id}' d='${through}'/><clipPath id='${id}c'><use href='#${id}'/></clipPath></defs><use href='#${id}' x='.9' y='1.7' fill='${stuff.lip}' opacity='${(0.75 - dark * 0.6).toFixed(2)}'/><use href='#${id}' fill='#040201'/>`
     + `<g clip-path='url(#${id}c)'>${by(0, 8, fill(behind, '#2a1a0e', 0.8 - dark * 0.5))}<use href='#${id}' y='5' fill='none' stroke='#030201' stroke-width='16' opacity='.5'/><use href='#${id}' y='3' fill='none' stroke='#030201' stroke-width='7' opacity='.6'/></g>`;
 }
@@ -236,36 +282,37 @@ function broken(random: Random, wide: number, tall: number, stuff: Stuff, dark: 
 /** `dark` is how far the place is from the lamp: 0 under it, about .5 in the far corner. */
 export function wallMark(what: string, size: number, room: HouseRoom, random: Random, dark: number): Drawing {
   const stuff = STUFF[room] ?? BLOCK;
-  const stretch = stuff.grain === 'across' ? [1.6, 0.62] : stuff.grain === 'down' ? [0.62, 1.6] : [1, 1];
+  const stretch = stuff.grain === 'across' ? [1.5, 0.5] : stuff.grain === 'down' ? [0.5, 1.5] : [1, 1];
   const patch = (w: number, h: number, much: number, rough: number, step: number): Drawing => {
     const wide = Math.round(w * stretch[0]); const tall = Math.round(h * stretch[1]);
     const rust = stuff.kind === 'steel' ? by(wide * 0.2, tall * 0.6, ran(random, wide * 0.6, tall * 0.7, 'rust', 0.8)) : '';
-    return { wide, tall, ink: rust + flaked(random, wide, tall, stuff, blob(much), { rough, step, dark }) };
+    return { wide, tall, ink: rust + bare(random, wide, tall, stuff, blob(much), { rough, step, dark }) };
   };
   switch (what) {
     case 'chip': return patch(40 + size * 14, 36 + size * 12, 0.2, 15, 1.8);
-    case 'patch': return patch([0, 140, 230, 340, 520][size], [0, 112, 180, 280, 400][size], 0.2 + size * 0.02, [0, 28, 36, 46, 58][size], size > 2 ? 3.4 : 2.6);
+    case 'patch': return patch([0, 140, 230, 340, stuff.grain ? 380 : 520][size], [0, 112, 180, 280, stuff.grain ? 300 : 400][size], 0.2 + size * 0.02, [0, 28, 36, 46, 58][size], size > 2 ? 5.2 : 3.4);
     case 'low': case 'high': {
-      const wide = [0, 280, 500, 820][size]; const tall = (what === 'high' ? 90 : 0) + [0, 74, 128, 190][size];
+      // Boards wear at their ends and where they are knocked; plaster comes down in sheets.
+      const wide = [0, 280, 500, 820][size] * (stuff.grain ? 0.62 : 1); const tall = ((what === 'high' ? 90 : 0) + [0, 74, 128, 190][size]) * (stuff.grain ? 0.6 : 1);
       const lean: Lean = (x, y) => (what === 'low' ? y : 1 - y) * 0.75 - 0.36 - Math.pow(Math.abs(x - 0.5) * 2, 4) * 0.5;
-      return { wide, tall, ink: flaked(random, wide, tall, stuff, lean, { rough: 26 + size * 8, step: size > 1 ? 3.4 : 2.6, deep: 0.3, dark }) };
+      return { wide, tall, ink: bare(random, wide, tall, stuff, lean, { rough: 26 + size * 8, step: size > 1 ? 5 : 3.4, deep: 0.3, dark }) };
     }
-    case 'side': return { wide: 200, tall: 640, ink: flaked(random, 200, 640, stuff, (x, y) => (1 - x) * 0.72 - 0.34 - Math.pow(Math.abs(y - 0.5) * 2, 4) * 0.5, { rough: 50, step: 3.4, deep: 0.3, dark }) };
+    case 'side': return stuff.grain ? patch(260, 220, 0.24, 40, 3) : { wide: 200, tall: 640, ink: bare(random, 200, 640, stuff, (x, y) => (1 - x) * 0.72 - 0.34 - Math.pow(Math.abs(y - 0.5) * 2, 4) * 0.5, { rough: 50, step: 5, deep: 0.3, dark }) };
     case 'scuff': case 'scrape': {
       const black = what === 'scuff' || stuff.kind === 'cloth';
       const wide = what === 'scuff' ? 96 : 130 + size * 90; const tall = what === 'scuff' ? 34 : 30 + size * 8; const turn = (random() - 0.5) * (what === 'scuff' ? 60 : 28);
-      const ink = dragged(random, wide, tall, '#070403', 30 + size * 16, black ? 10 : 4, black ? 3.6 : 1.8, black ? 0.5 : 0.62) + (black ? '' : by(0.7, 1.1, dragged(random, wide, tall, stuff.lip, 14 + size * 8, 4, 1.4, 0.4 - dark * 0.4)));
+      const ink = dragged(random, wide, tall, '#070403', 24 + size * 12, black ? 10 : 4, black ? 3.6 : 1.8, black ? 0.5 : 0.62) + (black ? '' : by(0.7, 1.1, dragged(random, wide, tall, stuff.lip, 12 + size * 6, 4, 1.4, 0.4 - dark * 0.4)));
       const high = Math.ceil(tall + Math.abs(Math.sin((turn * Math.PI) / 180)) * wide + 8);
       return { wide, tall: high, ink: `<g transform='rotate(${turn.toFixed(1)} ${wide / 2} ${high / 2})translate(0 ${(high - tall) / 2})'>${ink}</g>` };
     }
     case 'nail': {
       const wide = 34 + size * 10; const tall = 60 + size * 40; const x = wide / 2;
-      return { wide, tall, ink: by(0, 11, ran(random, wide * 0.7, tall - 14, stuff.kind === 'steel' ? 'rust' : 'damp', 1)) + by(x - 13, 0, flaked(random, 26, 24, stuff, blob(0.24), { rough: 11, step: 1.5, dark }))
+      return { wide, tall, ink: by(0, 11, ran(random, wide * 0.7, tall - 14, stuff.kind === 'steel' ? 'rust' : 'damp', 1)) + by(x - 13, 0, bare(random, 26, 24, stuff, blob(0.24), { rough: 11, step: 1.5, dark }))
         + fill(path(Array.from({ length: 11 }, (_, i): Point => [x + Math.cos(i * 0.571) * 3 * (0.8 + random() * 0.4), 11 + Math.sin(i * 0.571) * 2.8 * (0.8 + random() * 0.4)])), '#040201') };
     }
     case 'crack': {
       const long = [0, 200, 290, 460, 760][size]; const thick = [0, 1.5, 2.1, 2.8, 3.4][size];
-      if (stuff.kind === 'cloth') return { wide: long * 0.8, tall: 70, ink: dragged(random, long * 0.8, 60, '#060302', 46, 9, 3.2, 0.55) };
+      if (stuff.kind === 'cloth') return { wide: long * 0.8, tall: 70, ink: dragged(random, long * 0.8, 60, '#060302', 36, 9, 3.2, 0.55) };
       if (stuff.kind === 'wood') {
         // Boards split the way they grew: long, close to straight, one beside another.
         const across = stuff.grain !== 'down'; const wide = across ? long : 40; const tall = across ? 40 : long; let ink = '';
@@ -278,7 +325,7 @@ export function wallMark(what: string, size: number, room: HouseRoom, random: Ra
     case 'leak': {
       const columns = heights(random);
       const lean: Lean = (x, y) => 0.42 - y * (0.45 + columns(x * 5, 3) * 1.2) - Math.pow(Math.abs(x - 0.5) * 2, 3) * 0.5;
-      return { wide: 240, tall: 420, ink: soaked(random, 240, 420, '#190c05', lean, 1, 46, 3.6) + by(30, 60, ran(random, 180, 340, 'damp', 0.6)) };
+      return { wide: 240, tall: 420, ink: soaked(random, 240, 420, '#190c05', lean, 1, 46, 6) + by(30, 60, ran(random, 180, 340, 'damp', 0.6)) };
     }
     case 'blood': { const wide = 70 + size * 44; const tall = 64 + size * 40; return { wide, tall, ink: bled(random, wide, tall, 2 + size * 2, 3 + size * 1.5, stuff.kind !== 'cloth', spilt(room)) }; }
     case 'boot': {
@@ -303,6 +350,6 @@ export function postMark(what: string, size: number, stuff: Stuff, random: Rando
   const tall = what === 'chip' ? 60 : 120 + size * 130;
   const much = what === 'chip' ? 0.12 : 0.02 + size * 0.05;
   const across: Lean = side === 'both' ? (x) => Math.abs(x - 0.4) * 0.12 : (x) => Math.pow(side === 'left' ? x : 1 - x, 2) * 0.62 - 0.09;
-  return { wide, tall, ink: flaked(random, wide, tall, stuff, (x, y) => much - Math.pow(Math.abs(y - 0.5) * 2, 3) * 0.4 - across(x, y), { rough: 16, step: 1.8, deep: 0.3, dark }) };
+  return { wide, tall, ink: bare(random, wide, tall, stuff, (x, y) => much - Math.pow(Math.abs(y - 0.5) * 2, 3) * 0.4 - across(x, y), { rough: 16, step: 1.8, deep: 0.3, dark }) };
 }
 export const POST: Stuff = { ...PLANK, grain: 'down' };

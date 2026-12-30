@@ -387,7 +387,7 @@ function ScoutReportView() {
                     caption="Reviewed Score"
                     percent={scoreboard.effectiveness.avgRecommendationScore}
                   />
-                  <div className="stat">
+                  <div className="stat" data-kept="">
                     <span className="stat-label">Human Escalations</span>
                     <span {...hang('stat-val', `stat-val ${s.reading}`, false)}>{scoreboard.safety.escalationsToHuman}</span>
                   </div>

@@ -286,7 +286,7 @@ export default function CoachHomeBoard({ floor, counts }: CoachHomeBoardProps) {
     <section aria-label="The floor" className={s.room}>
       {/* First on the page at every width: who needs the coach, above what is planned. */}
       <div className={s.first} data-own>
-        <a className={`${s.door} ${s.needs}`} href="#coach-needs-you-heading"><DoorFace drawn="letter" name={W.needsYou} words={needs.words} n={needs.n} /></a>
+        <a className={`${s.door} ${s.needs}`} href="#coach-needs-you-heading" data-kept=""><DoorFace drawn="letter" name={W.needsYou} words={needs.words} n={needs.n} /></a>
       </div>
 
       <div className={s.go} data-own>

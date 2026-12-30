@@ -18,27 +18,50 @@ export function randomOf(words: string): Random {
   };
 }
 
-const lattice = Float32Array.from({ length: 4096 }, randomOf('lattice'));
-/** Heights between 0 and 1, rough at every size: the more `rough`, the more the small ones count. They come round again every `round` steps, so a tile of them has no seam. */
-export function heights(random: Random, rough = 0.54, round = 8): (x: number, y: number) => number {
-  // One field of numbers for all of them; each begins somewhere else in it.
-  const at = Math.floor(random() * 4096); const whole = 1 + rough + rough * rough + rough * rough * rough;
-  return (x, y) => {
-    let sum = 0; let share = 1;
-    for (let size = 1; size < 16; size *= 2) {
-      const px = x * size; const py = y * size; const mask = round * size - 1; const salt = size * 57 + at;
-      const left = Math.floor(px); const top = Math.floor(py);
-      let across = px - left; let down = py - top;
-      across *= across * (3 - 2 * across); down *= down * (3 - 2 * down);
-      const row = (top & mask) * 67 + salt; const below = ((top + 1) & mask) * 67 + salt;
-      const one = (left & mask) * 129; const other = ((left + 1) & mask) * 129;
-      const a = lattice[(row ^ one) & 4095]; const b = lattice[(row ^ other) & 4095];
-      const c = lattice[(below ^ one) & 4095]; const d = lattice[(below ^ other) & 4095];
-      const high = a + (b - a) * across;
-      sum += (high + (c + (d - c) * across - high) * down) * share;
-      share *= rough;
+/** A square of heights that comes round again at its edges: `ROUND` steps wide, `FINE` readings to a step. Worked out once, and every mark reads from somewhere else in it. */
+const ROUND = 8;
+const FINE = 8;
+const SIDE = ROUND * FINE;
+const smooth = (t: number) => t * t * (3 - 2 * t);
+let sizes: Float32Array[] | null = null;
+/** The square at four sizes, each twice as fine as the one before, so that how much the small ones count can be said later. */
+function octaves(): Float32Array[] {
+  if (sizes) return sizes;
+  const random = randomOf('lattice');
+  sizes = [1, 2, 4, 8].map((times) => {
+    const across = ROUND * times; const each = SIDE / across; const mask = across - 1;
+    const corner = Float32Array.from({ length: across * across }, random);
+    const part = Float32Array.from({ length: each }, (_, i) => smooth(i / each));
+    const all = new Float32Array(SIDE * SIDE);
+    for (let j = 0; j < SIDE; j += 1) {
+      const row = Math.floor(j / each); const down = part[j % each]; const top = row * across; const below = ((row + 1) & mask) * across;
+      for (let i = 0; i < SIDE; i += 1) {
+        const left = Math.floor(i / each); const right = (left + 1) & mask; const over = part[i % each];
+        const high = corner[top + left] + (corner[top + right] - corner[top + left]) * over;
+        const low = corner[below + left] + (corner[below + right] - corner[below + left]) * over;
+        all[j * SIDE + i] = high + (low - high) * down;
+      }
     }
-    return sum / whole;
+    return all;
+  });
+  return sizes;
+}
+const mixed = new Map<number, Float32Array>();
+/** Heights between 0 and 1, rough at every size: the more `rough`, the more the small ones count. They come round again every 8 steps, so a tile of them has no seam. */
+export function heights(random: Random, rough = 0.54): (x: number, y: number) => number {
+  let all = mixed.get(rough);
+  if (!all) {
+    const [one, two, three, four] = octaves(); const whole = 1 + rough + rough ** 2 + rough ** 3;
+    all = one.map((high, i) => (high + two[i] * rough + three[i] * rough ** 2 + four[i] * rough ** 3) / whole);
+    mixed.set(rough, all);
+  }
+  const from = all; const startX = random() * SIDE + SIDE * 64; const startY = random() * SIDE + SIDE * 64; const mask = SIDE - 1;
+  return (x, y) => {
+    const px = x * FINE + startX; const py = y * FINE + startY;
+    const left = px | 0; const top = py | 0; const over = px - left;
+    const row = (top & mask) * SIDE; const below = ((top + 1) & mask) * SIDE; const i = left & mask; const next = (left + 1) & mask;
+    const high = from[row + i] + (from[row + next] - from[row + i]) * over;
+    return high + (from[below + i] + (from[below + next] - from[below + i]) * over - high) * (py - top);
   };
 }
 
@@ -57,33 +80,39 @@ export function path(points: readonly (readonly [number, number])[], open = fals
   return open ? steps : `${steps}z`;
 }
 
-/** Heights read off once on a grid of `step`, to be cut at as many levels as a mark needs. */
-export interface Ground { readonly wide: number; readonly rows: number; readonly step: number; readonly grid: Float32Array }
+/** Heights read off once on a grid of `step`, to be cut at as many levels as a mark needs. ONE AT A TIME: the grid is the same piece of memory for all of them, and holds until the next survey. */
+export interface Ground { readonly wide: number; readonly rows: number; readonly step: number }
+let grid = new Float32Array(0);
 export function survey(width: number, height: number, step: number, over: (x: number, y: number) => number): Ground {
-  const columns = Math.ceil(width / step) + 1; const rows = Math.ceil(height / step) + 1; const wide = columns + 2;
-  const grid = new Float32Array(wide * (rows + 2)).fill(-9);
+  const columns = Math.ceil(width / step) + 1; const rows = Math.ceil(height / step) + 1; const wide = columns + 2; const size = wide * (rows + 2);
+  if (grid.length < size) grid = new Float32Array(size);
+  grid.fill(-9, 0, size);
   for (let j = 0; j < rows; j += 1) for (let i = 0; i < columns; i += 1) grid[(j + 1) * wide + i + 1] = over(i * step, j * step);
-  return { wide, rows, step, grid };
+  return { wide, rows, step };
 }
 
+/** Room to work in, kept from one outline to the next: a wall is hundreds of them. `next` is -1 wherever no line is being followed. */
+let next = new Int32Array(0); let placeX = new Int32Array(0); let placeY = new Int32Array(0);
 /** The outline of everywhere the ground is over `level`, islands and holes with it. Whatever is smaller than `least` points is dust, and left out. */
-export function outline({ wide, rows, step, grid }: Ground, level = 0, least = 5): string {
-  // Each side of a cell that the line crosses, from where it comes in to where it goes out.
-  const next = new Int32Array(grid.length * 2).fill(-1);
-  const x = new Float32Array(next.length); const y = new Float32Array(next.length);
-  const starts: number[] = [];
-  const between = (from: number, to: number) => (from < -8 ? 0.96 : to < -8 ? 0.04 : Math.min(0.96, Math.max(0.04, (from - level) / (from - to))));
+export function outline({ wide, rows, step }: Ground, level = 0, least = 5): string {
+  if (next.length < grid.length * 2) { next = new Int32Array(grid.length * 2).fill(-1); placeX = new Int32Array(next.length); placeY = new Int32Array(next.length); }
+  // Each side of a cell that the line crosses, from where it comes in to where it goes out, in tenths.
+  const starts: number[] = []; const tenth = step * 10;
   const place = (cell: number, side: number): number => {
-    const i = cell % wide; const j = (cell - i) / wide;
     const at = side === 0 ? cell * 2 : side === 1 ? (cell + 1) * 2 + 1 : side === 2 ? (cell + wide) * 2 : cell * 2 + 1;
-    const lying = side % 2 === 0;
-    const first = side === 1 ? cell + 1 : side === 2 ? cell + wide : cell; const part = between(grid[first], grid[lying ? first + 1 : first + wide]);
-    x[at] = (i - 1 + (lying ? part : side === 1 ? 1 : 0)) * step; y[at] = (j - 1 + (lying ? (side === 2 ? 1 : 0) : part)) * step;
+    const first = at >> 1; const lying = (at & 1) === 0; const from = grid[first]; const to = grid[lying ? first + 1 : first + wide];
+    const part = from < -8 ? 0.96 : to < -8 ? 0.04 : Math.min(0.96, Math.max(0.04, (from - level) / (from - to)));
+    const i = first % wide; const j = (first - i) / wide;
+    placeX[at] = Math.round((i - 1 + (lying ? part : 0)) * tenth); placeY[at] = Math.round((j - 1 + (lying ? 0 : part)) * tenth);
     return at;
   };
   for (let j = 0; j < rows + 1; j += 1) {
-    for (let cell = j * wide; cell < (j + 1) * wide - 1; cell += 1) {
-      const kind = (grid[cell] > level ? 1 : 0) | (grid[cell + 1] > level ? 2 : 0) | (grid[cell + wide + 1] > level ? 4 : 0) | (grid[cell + wide] > level ? 8 : 0);
+    const end = (j + 1) * wide - 1;
+    let left = (grid[j * wide] > level ? 1 : 0) | (grid[(j + 1) * wide] > level ? 8 : 0);
+    for (let cell = j * wide; cell < end; cell += 1) {
+      const right = (grid[cell + 1] > level ? 2 : 0) | (grid[cell + wide + 1] > level ? 4 : 0);
+      const kind = left | right;
+      left = (right & 2 ? 1 : 0) | (right & 4 ? 8 : 0);
       if (kind === 0 || kind === 15) continue;
       for (let s = 0; s < 4; s += 1) {
         if ((kind & (1 << s)) || !(kind & (1 << ((s + 1) & 3)))) continue;
@@ -97,9 +126,13 @@ export function outline({ wide, rows, step, grid }: Ground, level = 0, least = 5
   let drawn = '';
   for (const start of starts) {
     if (next[start] < 0) continue;
-    const loop: (readonly [number, number])[] = [];
-    for (let at = start; next[at] >= 0;) { loop.push([x[at], y[at]]); const to = next[at]; next[at] = -1; at = to; }
-    if (loop.length >= least) drawn += path(loop);
+    let steps = ''; let count = 0; let atX = 0; let atY = 0;
+    for (let at = start; next[at] >= 0;) {
+      const byX = placeX[at] - atX; const byY = placeY[at] - atY; atX += byX; atY += byY;
+      steps += (count === 0 ? 'M' : count === 1 ? 'l' : byX < 0 ? '' : ' ') + short(byX) + (byY < 0 ? '' : ' ') + short(byY);
+      count += 1; const to = next[at]; next[at] = -1; at = to;
+    }
+    if (count >= least) drawn += `${steps}z`;
   }
   return drawn;
 }

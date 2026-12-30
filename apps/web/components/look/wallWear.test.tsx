@@ -15,9 +15,9 @@ import path from 'node:path';
 import { LOOK_KEY } from './looks';
 import { ROOMS } from './roomOf';
 import WallWear from './WallWear';
-import { boards, buttons, post, rope, sheets, wall } from './wear/compose';
+import { beside, buttons, post, rope, sheets, wall, WAYS } from './wear/compose';
 import { landed, MARKS, staysClean } from './wear/marks';
-import { OWN_SHEETS, rules } from './wear/rules';
+import { FREE, OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, places, rules } from './wear/rules';
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
 const at = usePathname as unknown as jest.Mock;
@@ -95,6 +95,10 @@ describe('the share', () => {
 
 /** Every mark in a picture, one by one. */
 const pieces = (picture: string) => (picture === 'none' ? [] : decodeURIComponent(picture.slice(picture.indexOf(',') + 1)).replace(/<defs>.*?<\/defs>/, '').split(/(?=<svg x=)/).slice(1).map((one) => one.replace(/<\/svg>"\)$/, '')));
+/** How much is drawn in one: its shapes. */
+const shapes = (picture: string) => picture.split('<path ').length - 1;
+/** Everything that hangs in a room but its wall. */
+const hung = (share: number, room: 'floor' | 'corner') => { const { hides, frames, brass, tags, card } = beside(share, room); return [...sheets(share, room), ...buttons(share, room), ...hides, ...Object.values(frames), brass, ...tags, card, post(share), rope(share, 0)]; };
 const hundred = Array.from({ length: 101 }, (_, i) => i / 100);
 
 describe('the marks', () => {
@@ -123,13 +127,36 @@ describe('the marks', () => {
     }
   });
 
-  it('are on sheets, buttons, leather, posts and ropes too, more and more of them', () => {
-    const count = (share: number) => [...sheets(share, 'floor'), ...buttons(share, 'floor'), ...boards(share, 'floor'), post(share), rope(share, 0)].map((one) => pieces(one).length);
-    const [few, half, all] = [0.2, 0.5, 1].map(count);
-    few.forEach((one, i) => { expect(half[i]).toBeGreaterThanOrEqual(one); expect(all[i]).toBeGreaterThan(half[i]); });
-    expect(count(0).every((one) => one === 0)).toBe(true);
-    // Sheets beside each other are not copies.
-    expect(new Set(sheets(1, 'floor')).size).toBe(5);
+  it('are on sheets, buttons, leather, boards, brass, tags, posts and ropes too, and never fewer', () => {
+    const [none, few, half, all] = [0, 0.2, 0.5, 1].map((share) => hung(share, 'floor').map(shapes));
+    expect(all.length).toBeGreaterThan(18);
+    expect(none.every((one) => one === 0)).toBe(true);
+    all.forEach((one, i) => { expect(half[i]).toBeGreaterThanOrEqual(few[i]); expect(one).toBeGreaterThanOrEqual(half[i]); expect(one).toBeGreaterThan(0); });
+    expect(all.reduce((sum, one) => sum + one)).toBeGreaterThan(half.reduce((sum, one) => sum + one) * 1.3);
+  });
+
+  it('are other ones on each sheet beside another: seven ways, and no two torn alike', () => {
+    const worn = sheets(1, 'floor');
+    expect(worn).toHaveLength(WAYS);
+    expect(new Set(worn).size).toBe(WAYS);
+    // What is torn is drawn in the dark of the wall behind it: no such shape is on two of them.
+    const tears = worn.flatMap((one) => [...decodeURIComponent(one).matchAll(/fill='#120b07'[^>]*d='([^']+)'/g)].map(([, d]) => d));
+    expect(tears.length).toBeGreaterThan(WAYS * 2);
+    expect(new Set(tears).size).toBe(tears.length);
+  });
+
+  it.each([
+    ['side by side in one box', (n: number) => Array.from({ length: n }, () => '<i class="sheet"></i>').join('')],
+    ['each in a box of its own', (n: number) => Array.from({ length: n }, () => '<div><i class="sheet"></i></div>').join('')],
+    ['each in a box in a box', (n: number) => Array.from({ length: n }, () => '<section><div><i class="sheet"></i></div></section>').join('')],
+  ])('are dealt out so that neighbours differ, %s', (_how, page) => {
+    document.body.innerHTML = `<main><div>${page(16)}</div></main>`;
+    const dealt = [...document.querySelectorAll('.sheet')].map((one) => Array.from({ length: WAYS }, (_, way) => way).filter((way) => one.matches(`:is(${places(way)})`)));
+    document.body.innerHTML = '';
+    expect(dealt).toHaveLength(16);
+    expect(dealt.every((ways) => ways.length === 1)).toBe(true);
+    // Not its neighbour's, and not the one's under it in rows of two to six.
+    dealt.forEach(([way], i) => { for (const apart of [1, 2, 3, 4, 5, 6]) if (i >= apart) expect([i, apart, dealt[i - apart][0] === way]).toEqual([i, apart, false]); });
   });
 
   it('lie in other places in every room, and in the same places every time', () => {
@@ -140,12 +167,21 @@ describe('the marks', () => {
   });
 
   it('say nothing: no letter, no number and no picture from anywhere is in one', () => {
-    const all = decodeURIComponent([wall(1, 'floor'), wall(1, 'corner'), ...sheets(1, 'floor'), ...buttons(1, 'floor'), ...boards(1, 'floor'), post(1), rope(1, 0)].join(''));
+    const all = [wall(1, 'floor'), wall(1, 'corner'), ...hung(1, 'floor'), ...hung(1, 'corner')].map((one) => decodeURIComponent(one)).join('');
     expect(all.length).toBeGreaterThan(100_000);
     expect(all).not.toMatch(/<(?:text|tspan|image|foreignObject|script|animate|filter|a)\b|NaN|undefined|Infinity/);
     expect([...all.matchAll(/url\(([^)]{0,30})/g)].map(([, one]) => one).filter((one) => !/^(?:#|"data:image)/.test(one))).toEqual([]);
   });
 });
+
+/** The parts and cards that are kept up wherever they stand, and in how many places each says so. */
+const KEPT: [file: string, marks: number][] = [
+  ['components/RefusalStamp.tsx', 2], ['components/SafetyAttentionBadge.tsx', 2], ['components/MedicalRestrictionNotice.tsx', 2], ['components/MedicalRestrictionsPanel.tsx', 1], ['components/TrainingHoldBanner.tsx', 2],
+  ['components/PastTrainingHolds.tsx', 1], ['components/PainReportsPanel.tsx', 1], ['components/PainNoteReader.tsx', 2], ['components/MyInjuries.tsx', 1], ['components/ReturnPlanBlock.tsx', 1], ['components/AthletePhysicalsPanel.tsx', 1],
+  ['components/SparringIncidentsPanel.tsx', 1], ['components/SparringSymptomCheck.tsx', 1], ['components/SessionContactLevels.tsx', 3], ['components/MinorLimitsPanel.tsx', 1], ['components/AthleteMediaConsentPanel.tsx', 1], ['components/UsabMembershipPanel.tsx', 1],
+  // The Morning check on the gym office, with its slips and Open Safety Review; the Safety & Consent card on the family home; what needs a coach; how an athlete feels.
+  ['components/GymOfficeSafetyStrip.tsx', 1], ['components/ParentHub.tsx', 1], ['components/CoachNeedsYouStrip.tsx', 1], ['components/CoachHomeBoard.tsx', 1], ['components/RoleSummaryPanels.tsx', 1], ['app/shadow/scout/page.tsx', 1],
+];
 
 /** Every page that is kept clean. A page that joins or leaves this list does so on purpose. */
 const CLEAN = [
@@ -173,16 +209,66 @@ describe('where wear never goes', () => {
   });
 });
 
+describe('what is kept up on a page that wears', () => {
+  /** A sheet with this in it, or this itself: whether wear may be laid on it. */
+  const mayWear = (inside: string, on = '<div class="mat-paper" id="it">') => {
+    document.body.innerHTML = `<main>${on}${inside}</div></main>`;
+    const may = document.getElementById('it')!.matches(`#it${FREE}`);
+    document.body.innerHTML = '';
+    return may;
+  };
+
+  it('is not an ordinary sheet', () => {
+    for (const plain of ['', '<h2>Class tonight</h2><a href="/schedule">Open Schedule</a>', '<span class="badge badge--filed">Filed</span>', '<span class="badge badge--cleared">Done</span>']) expect([plain, mayWear(plain)]).toEqual([plain, true]);
+  });
+
+  it.each([
+    ['a part that says so', '<section data-kept=""></section>'],
+    ['the medical stop', '<span class="badge badge--locked">Not cleared</span>'],
+    ['a restriction', '<span class="badge badge--restricted">Restricted</span>'],
+    ['a warning', '<div class="alert alert--warning"></div>'],
+    ['a critical notice', '<div class="alert alert--critical"></div>'],
+    ['words in the colour of a warning', '<p class="text-[color:var(--restricted-ink)]">Not saved</p>'],
+    ...['/parent/safety', '/parent/consent', '/admin/waiver-status', '/coach/medical-restrictions', '/coach/injuries', '/coach/sparring-caps', '/admin/compliance-center', '/admin/escalations', '/coach/athlete-limits', '/coach/credentials'].map((to) => [`a way to ${to}`, `<a class="btn" href="${to}">Open</a>`] as const),
+  ])('is a sheet with %s on it', (_what, inside) => expect(mayWear(inside)).toBe(false));
+
+  it.each([
+    ['a notice', '<div class="alert mat-paper" id="it">'], ['something that is called out', '<div role="alert" class="mat-paper" id="it">'], ['a tag', '<div class="badge" id="it">'], ['a stamp', '<div class="stamp" id="it">'],
+    ['a plate', '<div class="plaque" id="it">'], ['an unread flag', '<div data-unread="" id="it">'], ['a sheet inside a part that is kept', '<section data-kept=""><div class="mat-paper" id="it">'], ['a sheet inside a notice', '<div class="alert"><div class="mat-paper" id="it">'],
+    ['a sheet that leads to safety', '<a href="/coach/athlete-safety" class="tile" id="it">'],
+  ])('is %s', (_what, on) => expect(mayWear('', on)).toBe(false));
+
+  it.each(KEPT)('is %s, in the markup of each', (file, marks) => {
+    // The part or the card is about nothing else: it says so on the outside of every form it takes.
+    expect(read(file).match(/\bdata-kept=""/g)).toHaveLength(marks);
+  });
+
+  it('is every part whose name says what it is about', () => {
+    const names = (readdirSync(path.join(WEB, 'components')) as string[]).filter((file) => /^(?!.*\.test\.).*\.tsx$/.test(file) && /Safety|Medical|Consent|Waiver|Injur|Pain(?!t)|Refusal|TrainingHold|Physicals|Sparring(?!Report)|ReturnPlan|MinorLimits|ContactLevels/.test(file));
+    expect(names.length).toBeGreaterThan(12);
+    const known = KEPT.map(([file]) => path.basename(file));
+    expect(names.filter((name) => !known.includes(name))).toEqual([]);
+  });
+});
+
 describe('the sheet it is written in', () => {
-  const css = rules({ share: 0.5, wall: 'url("data:w")', sheets: ['url("data:0")', 'url("data:1")'], buttons: ['url("data:b")'], boards: ['none', 'url("data:d")'], ropes: ['url("data:r")'], post: undefined });
-  const each = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.replace('@media screen', '').trim(), says }));
+  const nine = (name: string) => `url("data:${name}") 4 4 / 4px 4px`;
+  const css = rules({
+    share: 0.5, wall: 'url("data:w")', sheets: Array.from({ length: WAYS }, (_, i) => nine(`s${i}`)), buttons: [nine('b')], ropes: ['url("data:r")'], post: undefined,
+    beside: { hides: ['none', nine('h')], frames: { 8: nine('f8'), 14: nine('f14') }, brass: nine('m'), tags: [nine('t')], card: nine('c') },
+  });
+  const each = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.replace('@media screen and (forced-colors: none)', '').trim(), says }));
 
   it('is for a screen, for the new look, and moves, hides or covers nothing', () => {
-    expect(css.trim()).toMatch(/^@media screen\{[\s\S]*\}$/);
+    expect(css.trim()).toMatch(/^@media screen and \(forced-colors: none\)\{[\s\S]*\}$/);
     expect(each.length).toBeGreaterThan(10);
     expect(each.filter(({ on }) => !on.startsWith(":root[data-look='new']") && on !== '.wear-wall').map(({ on }) => on)).toEqual([]);
-    expect(css).not.toMatch(/animation|transition|filter|!important|[;{](?:display|opacity|content|visibility):|(?:^|[;{])(?:margin|padding|width|height|color|font)[\w-]*:/);
-    expect(each.filter(({ says }) => /position|z-index/.test(says)).map(({ on }) => on)).toEqual(['.wear-wall']);
+    expect(css).not.toMatch(/animation|transition|filter|!important|[;{](?:display|opacity|visibility):|(?:^|[;{])(?:margin|padding|width|height|color|font)[\w-]*:/);
+    // The wall's own layer, and the ones that lie over a frame and under its words.
+    const layers = each.filter(({ says }) => /z-index/.test(says));
+    expect(layers).toHaveLength(4);
+    layers.forEach(({ on, says }) => { expect([on, says.includes('z-index:-1') && says.includes('pointer-events:none')]).toEqual([on, true]); expect(on === '.wear-wall' || on.endsWith('::after')).toBe(true); });
+    expect(each.filter(({ says }) => /position:(?!fixed|absolute)/.test(says)).every(({ says }) => says === 'position:relative;isolation:isolate')).toBe(true);
     expect(each.find(({ on }) => on === '.wear-wall')?.says).toMatch(/z-index:-1;pointer-events:none/);
   });
 
@@ -194,8 +280,9 @@ describe('the sheet it is written in', () => {
     expect(read('app/house-look.css')).toMatch(/--mark: var\(--paper-mark\); --under-stamp: none;/);
   });
 
-  it('names no tag, stamp, notice, field or photo', () => {
-    expect(css).not.toMatch(/\.(?:badge|stamp|alert|plaque|input|select|textarea|photo|frame-in)|video|img/);
+  it('names no tag, stamp, notice, field or photo but to leave it out', () => {
+    const named = css.replaceAll(FREE, '').replaceAll(FREE.slice(0, FREE.indexOf(':not(:has(')), '').replace(/:has\(\[data-kept\][^{]*?\) \*\)/g, '');
+    expect(named).not.toMatch(/\.(?:badge|stamp|alert|plaque|input|select|textarea|photo|frame-in)|video|img|data-refusal/);
   });
 
   it('leaves a button that is picked, busy, off or dangerous its own plain ground', () => {
@@ -209,10 +296,19 @@ describe('the sheet it is written in', () => {
     expect(house).toContain(':is(.tile, .stat) { background: var(--stock) 0 0 / 512px, var(--stock-color); border: 0; border-bottom: 5px solid var(--edge);');
   });
 
+  it.each([...OWN_CARDS, ...OWN_FRAMES])("draws over nothing a room has drawn there itself: %s %s", (sheet, name) => {
+    // It borrows the ::after and makes a layer of the thing, so neither may be in use.
+    const file = (readdirSync(WEB, { recursive: true }) as string[]).find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
+    const text = read(file!).replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(text).toMatch(new RegExp(`\\.${name}(?![\\w-])`));
+    expect(text).not.toMatch(new RegExp(`\\.${name}(?![\\w-])[^,{ ]*::after`));
+    expect([...text.matchAll(new RegExp(`(?:^|[}\\s])\\.${name}\\s*\\{([^}]*)`, 'g'))].map(([, says]) => says).join(';')).not.toMatch(/position:\s*(?:absolute|fixed|sticky)|overflow:\s*(?:hidden|auto|scroll)/);
+  });
+
   it("takes no border from a room's own sheet: the ones it names have none", () => {
     const files = readdirSync(WEB, { recursive: true }) as string[];
-    for (const [sheet, name, inside] of OWN_SHEETS) {
-      const file = files.find((one) => !one.includes('node_modules') && one.endsWith(`${sheet}.module.css`));
+    for (const [sheet, name, inside] of [...OWN_SHEETS, ...OWN_BRASS]) {
+      const file = files.find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
       expect([sheet, file]).toEqual([sheet, expect.any(String)]);
       const text = read(file!).replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media \(forced-colors: active\)[^{]*\{(?:[^{}]|\{[^{}]*\})*\}/g, '');
       const on = new RegExp(`\\.${name}${(inside ?? '').replace(/ > /g, ' (?:> )?').replace('(?:> )?tbody', 'tbody')}\\s*$`);

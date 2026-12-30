@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 
 import { roomOf } from '../roomOf';
-import { boards, buttons, post, rope, sheets, wall } from './compose';
+import { beside, buttons, post, rope, sheets, wall } from './compose';
 import { landed } from './marks';
 import { rules } from './rules';
 
@@ -15,7 +15,7 @@ import { rules } from './rules';
 export default function DrawnWear({ share, pathname }: { readonly share: number; readonly pathname: string | null }) {
   const room = roomOf(pathname);
   const sheet = useMemo(() => rules({
-    share, wall: wall(share, room), sheets: sheets(share, room), buttons: buttons(share, room), boards: boards(share, room),
+    share, wall: wall(share, room), sheets: sheets(share, room), buttons: buttons(share, room), beside: beside(share, room),
     ropes: room === 'corner' ? [0, 1, 2].map((one) => rope(share, one)) : undefined,
     post: room === 'cabinet' ? post(share) : undefined,
   }), [share, room]);

@@ -2,10 +2,12 @@ import type { HouseRoom } from '../roomOf';
 import { afresh, by, postMark, POST, SHADES, spilt, STUFF, taped, texture, wallMark } from './draw';
 import { randomOf } from './field';
 import { MARKS } from './marks';
-import { board, button, type Landed, PAPER_SHADES, sheet } from './paper';
+import { BRASS, brass, BUTTON, button, CARD, card, CHALK, FRAME, frame, HIDE, hide, type Landed, type Nine, PAPER_SHADES, SHEET, sheet, TAG, tag, TARNISH } from './paper';
 
 /** Written as a picture a style sheet can point at. Nothing is fetched for it: the picture is in the address. */
-const picture = (ink: string, defs = '', style = '') => `url("data:image/svg+xml,${`<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='100%'>${style && `<style>${style}</style>`}<defs>${defs}</defs>${ink}</svg>`.replace(/[%#<>]/g, (one) => `%${one.charCodeAt(0).toString(16).toUpperCase()}`)}")`;
+const picture = (ink: string, defs = '', style = '', wide = '100%', tall = '100%') => `url("data:image/svg+xml,${`<svg xmlns='http://www.w3.org/2000/svg' width='${wide}' height='${tall}'>${style && `<style>${style}</style>`}${defs && `<defs>${defs}</defs>`}${ink}</svg>`.replaceAll('%', '%25').replaceAll('#', '%23')}")`;
+/** The same in nine pieces, as a whole `border-image` but for how far it reaches past the edge (rules.ts). */
+const nine = (ink: string, { across, down, wide, tall }: Nine, defs = '') => (ink ? `${picture(ink, defs, '', `${wide}`, `${tall}`)} ${down} ${across} / ${down}px ${across}px` : 'none');
 
 let tile = '';
 const theTexture = () => (tile ||= texture(randomOf('texture')));
@@ -75,17 +77,28 @@ export function rope(share: number, which: number): string {
   }).join(''));
 }
 
-export const WAYS = 5;
+/** How many ways a sheet can be worn. Seven, so that what stands side by side, or under each other in rows of any usual length, is never the same one (rules.ts deals them out). */
+export const WAYS = 7;
 export function sheets(share: number, room: HouseRoom): string[] {
   const marks = soFar(share, 'paper');
-  return Array.from({ length: WAYS }, (_, way) => { afresh(); const ink = sheet(marks, way, WAYS, spilt(room), (words) => randomOf(`${room}/${words}`)); return ink ? picture(ink, PAPER_SHADES) : 'none'; });
-}
-export function boards(share: number, room: HouseRoom): string[] {
-  const marks = soFar(share, 'post');
-  return [0, 1].map((way) => { afresh(); const ink = board(marks, way, (words) => randomOf(`${room}/${words}`)); return ink ? picture(ink) : 'none'; });
+  return Array.from({ length: WAYS }, (_, way) => nine(sheet(marks, way, WAYS, spilt(room), (words) => randomOf(`${room}/${words}`)), SHEET, PAPER_SHADES));
 }
 export const BUTTONS = 3;
 export function buttons(share: number, room: HouseRoom): string[] {
   const marks = soFar(share, 'button');
-  return Array.from({ length: BUTTONS }, (_, way) => { afresh(); const ink = button(marks, way, (words) => randomOf(`${room}/${words}`)); return ink ? picture(ink) : 'none'; });
+  return Array.from({ length: BUTTONS }, (_, way) => nine(button(marks, way, (words) => randomOf(`${room}/${words}`)), BUTTON));
+}
+
+/** What hangs beside the sheets and wears less: leather, the frames of chalkboards, brass, name tags, and cards that have a frame of their own. */
+export interface Beside { readonly hides: readonly string[]; readonly frames: Readonly<Record<number, string>>; readonly brass: string; readonly tags: readonly string[]; readonly card: string }
+export const FRAMES = [8, 14] as const;
+export function beside(share: number, room: HouseRoom): Beside {
+  const randomFor = (words: string) => randomOf(`${room}/${words}`);
+  return {
+    hides: [0, 1].map((way) => nine(hide(soFar(share, 'post'), way, randomFor), HIDE, PAPER_SHADES)),
+    frames: Object.fromEntries(FRAMES.map((thick) => [thick, nine(frame(share, thick, randomFor), FRAME, CHALK(share))])),
+    brass: nine(brass(share), BRASS, TARNISH(share)),
+    tags: [0, 1, 2].map((way) => nine(tag(share, way), TAG)),
+    card: nine(card(soFar(share, 'paper'), randomFor), CARD, PAPER_SHADES),
+  };
 }

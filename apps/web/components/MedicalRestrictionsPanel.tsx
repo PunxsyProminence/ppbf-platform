@@ -511,7 +511,7 @@ export default function MedicalRestrictionsPanel({
   };
 
   return (
-    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" aria-label="Medical restrictions">
+    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" data-kept="" aria-label="Medical restrictions">
       <p className="t-body">
         A restriction applies from its start date until its minimum end date has passed and the date the
         physician&apos;s release was signed is on file. Record that date here once it is signed; nothing else ends
