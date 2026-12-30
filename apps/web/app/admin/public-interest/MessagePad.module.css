@@ -1,0 +1,69 @@
+/* PUBLIC INTEREST: the telephone message pad on the front desk, one slip for each person who asked. Where a slip is kept
+   says how it stands, beside the word for it: still gummed to the pad is new, put on the spike is contacted, and the
+   yellow copy in the bulldog clip is archived. Everything the person left is on the face of the slip. Drawn here; no
+   photograph, no logo. Buttons, tags and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; }
+.room button, .failed { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.name, .reach, .about, .said { overflow-wrap: anywhere; }
+
+@media screen {
+  .top > p:first-child { font-size: 20px; }
+  .top > p:last-child { max-width: 78ch; font-size: 20px; line-height: 1.45; }
+  .failed.failed { margin: 0; }
+  .failed > span { font-size: 20px; line-height: 1.35; }
+  .wait { font-size: 22px; }
+
+  /* The pad's own dividers: the one that is open stands up out of the row. */
+  .tabs { display: flex; flex-wrap: wrap; align-items: end; gap: 0 8px; padding: 0 12px; border-bottom: 8px solid #17100b; }
+  .tab.tab { min-height: 55px; margin-top: 12px; padding: 8px 22px; border-bottom: 0; font: 400 21px/1.1 var(--head); letter-spacing: .04em; text-transform: uppercase; font-synthesis: none; cursor: pointer; }
+  .tab.tab[aria-pressed='true'] { min-height: 66px; }
+
+  .desk { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 44px 38px; align-items: start; }
+
+  /* A slip: pink stock, a red printed frame, and ruled lines. The paper is drawn behind the words. */
+  .slip.slip { --stock-is: #f0c6b6; --print: #9c2a1c; position: relative; isolation: isolate; min-width: 0; margin: 0; padding: 74px 30px 34px; filter: drop-shadow(0 11px 9px rgb(0 0 0 / .55)); }
+  .slip::before { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(var(--print) 0 0) 50% 54px / calc(100% - 28px) 4px no-repeat, linear-gradient(var(--print) 0 0) 50% 60px / calc(100% - 28px) 1px no-repeat, linear-gradient(var(--print) 0 0) 50% calc(100% - 14px) / calc(100% - 28px) 2px no-repeat, linear-gradient(var(--print) 0 0) 14px 54px / 2px calc(100% - 68px) no-repeat, linear-gradient(var(--print) 0 0) calc(100% - 14px) 54px / 2px calc(100% - 68px) no-repeat, linear-gradient(160deg, rgb(255 255 255 / .34), transparent 42%, rgb(110 40 16 / .16)), var(--stock-is); }
+  .form, .lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .who { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-bottom: 12px; }
+  .who > span { font-size: 19.5px; }
+  .name { flex: 0 1 auto; min-width: 0; font: 400 31px/1.12 var(--head); }
+  .lines > p { margin: 0; padding: 11px 0 10px; border-top: 2px solid rgb(122 30 18 / .5); font-size: 20px; line-height: 1.4; }
+  .reach { font-weight: 800; }
+  .lines > .said { padding: 12px 0 14px; font: 700 29px/1.16 var(--marker); }
+  .marks { display: flex; flex-wrap: wrap; gap: 14px; padding-top: 18px; border-top: 2px solid rgb(122 30 18 / .5); }
+  .room .marks > button { min-height: 55px; padding-inline: 18px; font-size: 20px; }
+  .form > .failed { margin-top: 20px; }
+
+  /* On the pad: the bound edge with its staples, and the blank slips under it. */
+  .onThePad.onThePad { padding-bottom: 46px; }
+  .onThePad::before { bottom: 12px; box-shadow: 0 3px 0 #8c5b4b, 0 5px 0 #f5d6ca, 0 8px 0 #8c5b4b, 0 10px 0 #f5d6ca, 0 12px 0 #6e4437; }
+  .onThePad::after { content: ''; position: absolute; z-index: -1; inset: -5px -6px auto; height: 46px; background: linear-gradient(#cfcabd 0 0) 22% 50% / 44px 5px no-repeat, linear-gradient(#cfcabd 0 0) 78% 50% / 44px 5px no-repeat, linear-gradient(#000 0 0) 22% calc(50% + 4px) / 44px 3px no-repeat, linear-gradient(#000 0 0) 78% calc(50% + 4px) / 44px 3px no-repeat, linear-gradient(#4a1712, #7d2118 24%, #5d1811 80%, #2c0b08); box-shadow: 0 4px 5px rgb(60 20 8 / .5); }
+
+  /* On the spike: a hole through the top of the slip, and the steel standing up out of it. */
+  .onTheSpike.onTheSpike { padding-top: 96px; }
+  .onTheSpike::before { top: 22px; rotate: -.7deg; }
+  .onTheSpike:nth-child(2n)::before { rotate: .6deg; }
+  .onTheSpike::after { content: ''; position: absolute; z-index: -1; top: -20px; left: calc(50% - 20px); width: 40px; height: 78px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 78'%3E%3Cpath d='M9 63l8-7 7 2 7 5-5 7-8 3-7-4z' fill='%23301009'/%3E%3Cpath d='M20 0l5 16v49a5 4 0 0 1-10 0V16z' fill='%2317100b'/%3E%3Cpath d='M20 5l3 12v47a3 2.6 0 0 1-6 0V17z' fill='%23a9ada3'/%3E%3Cpath d='M19.4 9v55' stroke='%23f4f0e2' stroke-width='1.6'/%3E%3C/svg%3E") center / contain no-repeat; }
+
+  /* In the clip: the yellow copy, with the ones behind it showing. */
+  .inTheClip.inTheClip { --stock-is: #e8d58e; --print: #6b4a16; padding-top: 104px; }
+  .inTheClip::before { top: 30px; box-shadow: 5px 5px 0 -1px #a78f4c, 6px 6px 0 #efe0a6, 10px 10px 0 -1px #a78f4c, 11px 11px 0 #e4d08a; }
+  .inTheClip::after { content: ''; position: absolute; z-index: -1; top: 0; left: calc(50% - 74px); width: 148px; height: 66px; background: radial-gradient(circle at 50% 13px, transparent 0 7px, #17100b 8px 10px, #8f9189 11px 14px, #17100b 15px 16px, transparent 17px), linear-gradient(#17100b, #6d7069 16%, #b8bab2 34%, #5b5e57 62%, #17100b) 0 100% / 100% 40px no-repeat; }
+
+  /* Nothing on the pad for this divider. */
+  .blank.blank { max-width: 640px; padding-block: 86px 52px; font: 400 23px/1.4 var(--typed); }
+
+  @media (max-width: 620px) {
+    .tabs { gap: 8px; padding: 0; border-bottom: 0; }
+    .tab.tab { flex: 1 1 calc(50% - 8px); min-height: 55px; margin-top: 0; padding-inline: 12px; border-bottom: 3px solid #17100b; }
+    .tab.tab[aria-pressed='true'] { min-height: 55px; }
+    .slip.slip { padding-inline: 24px; }
+    .name { font-size: 28px; }
+    .marks > button { flex: 1 1 100%; justify-content: center; }
+  }
+}
+@media (forced-colors: active) { .slip.slip { border: 2px solid; } }
+/* On paper: one caller after another, ruled off. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .slip { padding: 10px 0; border-top: 1px solid #000; break-inside: avoid; } .name { font-weight: 700; } }
