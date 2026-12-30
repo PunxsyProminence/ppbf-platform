@@ -8,6 +8,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 
 import s from '@/app/admin/portrait-review/ProofEnvelopes.module.css';
+import { bringSlipIntoSight, heard, holdThePage, Slip, SlipRows, type Word, withWord } from '@/app/admin/portrait-review/Slips';
 
 /**
  * THE COACH'S PORTRAIT REVIEW (lane PRIV).
@@ -60,9 +61,6 @@ function reviewPortraitUrl(item: WaitingPortrait): string {
   return `${apiBase()}/api/pilot/admin/portrait-review/photo/${encodeURIComponent(item.account_id)}?v=${encodeURIComponent(item.pending_since)}`;
 }
 
-/** What came of a decision can land off the screen: it is brought into sight, once for each place it is drawn. */
-const intoSight = (one: HTMLElement | null) => one?.scrollIntoView?.({ block: 'nearest' });
-
 export default function CoachPortraitReviewPage() {
   // One page, two drawings: the reads, the locks, the decisions and the words are the same lines, and only what they
   // are drawn on is chosen here. In the new look, the photographer's proof envelopes on his bench.
@@ -76,8 +74,10 @@ export default function CoachPortraitReviewPage() {
   const [items, setItems] = useState<WaitingPortrait[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
-  // Whose portrait the line above is about, which way it went, and who waited ahead of them. Drawn in the new look only.
-  const [said, setSaid] = useState<{ id: string; whose: string; how: Decision | 'failed'; ahead: string[] } | null>(null);
+  // The same in the new look, held for each member by themselves, and whose landed last with the list read again after it.
+  const [words, setWords] = useState<Word[]>([]);
+  const [landed, setLanded] = useState<{ id: string } | null>(null);
+  const room = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   // One face on screen at a time, and none until the coach asks. Keyed on the
   // photograph: a replacement arriving on a reload stays hidden until asked
@@ -87,14 +87,15 @@ export default function CoachPortraitReviewPage() {
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
   const loadSeq = useRef(0);
 
-  const load = useCallback(async () => {
+  /** True when this read is the one that landed. */
+  const load = useCallback(async (): Promise<boolean> => {
     // Only the newest read lands: two decisions each reload, and an older
     // answer arriving last must not bring back a row already decided.
     const seq = ++loadSeq.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/profile/roster?scope=organization`, { credentials: 'include' });
       const payload = (await response.json().catch(() => ({}))) as { items?: RosterRow[]; error?: string };
-      if (seq !== loadSeq.current) return;
+      if (seq !== loadSeq.current) return false;
       if (!response.ok || !Array.isArray(payload.items)) {
         throw new Error(payload.error || 'Unable to load the portraits waiting for review.');
       }
@@ -105,10 +106,11 @@ export default function CoachPortraitReviewPage() {
       )));
       setErrorMessage('');
     } catch (error) {
-      if (seq !== loadSeq.current) return;
+      if (seq !== loadSeq.current) return false;
       setItems([]);
       setErrorMessage(error instanceof Error ? error.message : 'Unable to load the portraits waiting for review.');
     }
+    return true;
   }, []);
 
   useEffect(() => {
@@ -117,10 +119,16 @@ export default function CoachPortraitReviewPage() {
     })();
   }, [load]);
 
-  function leaveWord(item: WaitingPortrait, how: Decision | 'failed') {
+  function leaveWord(item: WaitingPortrait, how: Word['how'], what: string) {
     const ids = (items ?? []).map((one) => one.account_id);
-    setSaid({ id: item.account_id, whose: item.full_name, how, ahead: ids.slice(0, Math.max(0, ids.indexOf(item.account_id))) });
+    const ahead = ids.slice(0, Math.max(0, ids.indexOf(item.account_id)));
+    if (newLook) holdThePage(room.current);
+    setWords((current) => withWord(current, { id: item.account_id, whose: item.full_name, how, what, ahead }, ids));
   }
+
+  useEffect(() => {
+    if (landed) bringSlipIntoSight(landed.id);
+  }, [landed]);
 
   async function decide(item: WaitingPortrait, decision: Decision) {
     // A second lock behind the disabled button, so no future control can send
@@ -139,13 +147,15 @@ export default function CoachPortraitReviewPage() {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(payload.error || 'Unable to record the decision.');
       }
-      setActionMessage(decision === 'release' ? 'Portrait released.' : 'Portrait blocked.');
-      leaveWord(item, decision);
+      const done = decision === 'release' ? 'Portrait released.' : 'Portrait blocked.';
+      setActionMessage(done);
+      leaveWord(item, decision, done);
     } catch (error) {
       // A refused decision leaves the face up while it is still the same
       // photograph: the coach is still working on it.
-      setActionMessage(error instanceof Error ? error.message : 'Unable to record the decision.');
-      leaveWord(item, 'failed');
+      const refusal = error instanceof Error ? error.message : 'Unable to record the decision.';
+      setActionMessage(refusal);
+      leaveWord(item, 'failed', refusal);
     } finally {
       setBusy((prev) => {
         const next = new Set(prev);
@@ -154,27 +164,17 @@ export default function CoachPortraitReviewPage() {
       });
       // Read again either way: a decided portrait leaves the list, and a
       // replaced one comes back as a new photograph that needs a new look.
-      await load();
+      if (await load()) setLanded({ id: accountId });
     }
   }
 
-  // The word of the last decision, on a slip with whose portrait it was: under their envelope while it is there, and
-  // where it lay once it is gone. Never over a picture, nor between somebody else's envelope and their picture.
-  const word = newLook && actionMessage && said ? (
-    <div className={`${s.word} ${s[said.how]}`} data-paper ref={intoSight}>
-      {said.whose ? <b>{said.whose}:</b> : null}
-      <p>{actionMessage}</p>
-    </div>
-  ) : null;
-  const slip = word ? <tr role="row" className={s.slip}><td colSpan={3} role="cell">{word}</td></tr> : null;
   const listed = (items ?? []).map((one) => one.account_id);
-  const stillThere = said !== null && listed.includes(said.id);
-  const lastAhead = said ? listed.filter((id) => said.ahead.includes(id)).at(-1) : undefined;
+  const slips = newLook ? words : [];
 
   return (
     <RoleSessionGate allowedRoles={['coach']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)} ref={room}>
           <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Safety</p>
             <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>Portrait Review</h1>
@@ -193,7 +193,7 @@ export default function CoachPortraitReviewPage() {
             ) : null}
           </header>
 
-          {errorMessage || listed.length === 0 ? word : null}
+          {errorMessage || listed.length === 0 ? slips.map((one) => <Slip key={one.id} word={one} />) : null}
           {items === null ? (
             <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
@@ -223,7 +223,7 @@ export default function CoachPortraitReviewPage() {
                   </tr>
                 </thead>
                 <tbody {...part('rowgroup')}>
-                  {!stillThere && !lastAhead ? slip : null}
+                  <SlipRows words={slips} listed={listed} />
                   {items.map((item) => {
                     const key = portraitKey(item);
                     const isShown = shownKey === key;
@@ -270,7 +270,7 @@ export default function CoachPortraitReviewPage() {
                             </div>
                           </td>
                         </tr>
-                        {said?.id === item.account_id ? slip : null}
+                        <SlipRows words={slips} listed={listed} after={item.account_id} own />
                         {isShown ? (
                           <tr {...(newLook ? { role: 'row', className: s.print } : {})}>
                             <td colSpan={3} {...part('cell')}>
@@ -319,7 +319,7 @@ export default function CoachPortraitReviewPage() {
                             </td>
                           </tr>
                         ) : null}
-                        {!stillThere && lastAhead === item.account_id ? slip : null}
+                        <SlipRows words={slips} listed={listed} after={item.account_id} />
                       </Fragment>
                     );
                   })}
@@ -329,7 +329,7 @@ export default function CoachPortraitReviewPage() {
           )}
 
           {/* Heard as it lands, whatever is drawn where: this line stays on the page when it is empty. */}
-          {newLook ? <p role="status" className={s.heard}>{word ? `${said?.whose ? `${said.whose}: ` : ''}${actionMessage}` : ''}</p> : null}
+          {newLook ? <p role="status" className={s.heard}>{heard(slips.at(-1))}</p> : null}
 
           <div {...hang('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome className={`btn btn--ghost ${TAP}`} />

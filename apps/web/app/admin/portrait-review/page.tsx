@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
@@ -8,6 +8,7 @@ import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
 
 import s from './ProofEnvelopes.module.css';
+import { bringSlipIntoSight, heard, holdThePage, Slip, SlipRows, type Word, withWord } from './Slips';
 
 interface PendingPortrait {
   account_id: string;
@@ -54,9 +55,6 @@ function portraitKey(item: PendingPortrait): string {
   return `${item.account_id}::${item.uploaded_at}`;
 }
 
-/** What came of a decision can land off the screen: it is brought into sight, once for each place it is drawn. */
-const intoSight = (one: HTMLElement | null) => one?.scrollIntoView?.({ block: 'nearest' });
-
 export default function PortraitReviewPage() {
   // One page, two drawings: the reads, the locks, the decisions and the words are the same lines, and only what they
   // are drawn on is chosen here. In the new look, the photographer's proof envelopes on his bench.
@@ -70,8 +68,10 @@ export default function PortraitReviewPage() {
   const [items, setItems] = useState<PendingPortrait[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
-  // Whose portrait the line above is about, which way it went, and who waited ahead of them. Drawn in the new look only.
-  const [said, setSaid] = useState<{ id: string; whose: string; how: Decision | 'failed'; ahead: string[] } | null>(null);
+  // The same in the new look, held for each member by themselves, and whose landed last with the list read again after it.
+  const [words, setWords] = useState<Word[]>([]);
+  const [landed, setLanded] = useState<{ id: string } | null>(null);
+  const room = useRef<HTMLDivElement | null>(null);
   // A set, not a single id -- an admin can start a decision on one row while
   // another row's request is still in flight, and each row's own button must
   // only re-enable when THAT row's request resolves.
@@ -111,10 +111,16 @@ export default function PortraitReviewPage() {
     })();
   }, [load]);
 
-  function leaveWord(item: PendingPortrait, how: Decision | 'failed') {
+  function leaveWord(item: PendingPortrait, how: Word['how'], what: string) {
     const ids = (items ?? []).map((one) => one.account_id);
-    setSaid({ id: item.account_id, whose: item.full_name, how, ahead: ids.slice(0, Math.max(0, ids.indexOf(item.account_id))) });
+    const ahead = ids.slice(0, Math.max(0, ids.indexOf(item.account_id)));
+    if (newLook) holdThePage(room.current);
+    setWords((current) => withWord(current, { id: item.account_id, whose: item.full_name, how, what, ahead }, ids));
   }
+
+  useEffect(() => {
+    if (landed) bringSlipIntoSight(landed.id);
+  }, [landed]);
 
   async function decide(item: PendingPortrait, decision: Decision) {
     const accountId = item.account_id;
@@ -163,15 +169,19 @@ export default function PortraitReviewPage() {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(payload.error || 'Unable to record the decision.');
       }
-      setActionMessage(decision === 'approve' ? 'Portrait approved.' : 'Portrait rejected.');
-      leaveWord(item, decision);
+      const done = decision === 'approve' ? 'Portrait approved.' : 'Portrait rejected.';
+      setActionMessage(done);
+      leaveWord(item, decision, done);
       // The decision is made, so the face comes off the screen. A refused
       // decision deliberately leaves it up: the reviewer is still working on it.
       setShownAccountId((current) => (current === accountId ? null : current));
       await load();
+      setLanded({ id: accountId });
     } catch (error) {
-      setActionMessage(error instanceof Error ? error.message : 'Unable to record the decision.');
-      leaveWord(item, 'failed');
+      const refusal = error instanceof Error ? error.message : 'Unable to record the decision.';
+      setActionMessage(refusal);
+      leaveWord(item, 'failed', refusal);
+      setLanded({ id: accountId });
     } finally {
       setPendingAccountIds((prev) => {
         const next = new Set(prev);
@@ -183,23 +193,13 @@ export default function PortraitReviewPage() {
 
   const isLoading = items === null;
 
-  // The word of the last decision, on a slip with whose portrait it was: under their envelope while it is there, and
-  // where it lay once it is gone. Never over a picture, nor between somebody else's envelope and their picture.
-  const word = newLook && actionMessage && said ? (
-    <div className={`${s.word} ${s[said.how]}`} data-paper ref={intoSight}>
-      {said.whose ? <b>{said.whose}:</b> : null}
-      <p>{actionMessage}</p>
-    </div>
-  ) : null;
-  const slip = word ? <tr role="row" className={s.slip}><td colSpan={3} role="cell">{word}</td></tr> : null;
   const listed = (items ?? []).map((one) => one.account_id);
-  const stillThere = said !== null && listed.includes(said.id);
-  const lastAhead = said ? listed.filter((id) => said.ahead.includes(id)).at(-1) : undefined;
+  const slips = newLook ? words : [];
 
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)} ref={room}>
           <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Safety</p>
             <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>Portrait Review</h1>
@@ -223,7 +223,7 @@ export default function PortraitReviewPage() {
             {actionMessage && !newLook ? <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p> : null}
           </header>
 
-          {errorMessage || listed.length === 0 ? word : null}
+          {errorMessage || listed.length === 0 ? slips.map((one) => <Slip key={one.id} word={one} />) : null}
           {isLoading ? (
             <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
@@ -261,7 +261,7 @@ export default function PortraitReviewPage() {
                   </tr>
                 </thead>
                 <tbody {...part('rowgroup')}>
-                  {!stillThere && !lastAhead ? slip : null}
+                  <SlipRows words={slips} listed={listed} />
                   {items.map((item) => {
                     const key = portraitKey(item);
                     const isShown = shownAccountId === item.account_id;
@@ -321,7 +321,7 @@ export default function PortraitReviewPage() {
                             </div>
                           </td>
                         </tr>
-                        {said?.id === item.account_id ? slip : null}
+                        <SlipRows words={slips} listed={listed} after={item.account_id} own />
                         {isShown ? (
                           // A full-width row rather than a thumbnail in the
                           // Actions cell: this is the object under review, and a
@@ -385,7 +385,7 @@ export default function PortraitReviewPage() {
                             </td>
                           </tr>
                         ) : null}
-                        {!stillThere && lastAhead === item.account_id ? slip : null}
+                        <SlipRows words={slips} listed={listed} after={item.account_id} />
                       </Fragment>
                     );
                   })}
@@ -395,7 +395,7 @@ export default function PortraitReviewPage() {
           )}
 
           {/* Heard as it lands, whatever is drawn where: this line stays on the page when it is empty. */}
-          {newLook ? <p role="status" className={s.heard}>{word ? `${said?.whose ? `${said.whose}: ` : ''}${actionMessage}` : ''}</p> : null}
+          {newLook ? <p role="status" className={s.heard}>{heard(slips.at(-1))}</p> : null}
 
           <div {...hang('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome />

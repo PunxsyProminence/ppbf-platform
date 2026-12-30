@@ -196,12 +196,23 @@ describe.each(WHICH)('the %s page says, offers and asks for what the old look do
   });
 
   it('asks to be looked at again when the picture was changed meanwhile', async () => {
-    const { last } = await bothWays(which, { write: 'refused', lists: [BOTH, [{ ...BOTH[0], at: LATER }, BOTH[1]]] }, [
-      () => press(ONE, 'Show portrait'), paint, () => press(ONE, page.yes),
-      ...(page.asks ? [() => press(TWO, page.no)] : []),
-    ], 'This portrait was already decided.');
+    // The office reads its list again only after a decision that went through, the coach's page after any.
+    const { all, last } = await bothWays(which, { write: page.asks ? 'saved' : 'refused', lists: [BOTH, [{ ...BOTH[0], at: LATER }]] }, [
+      () => press(ONE, 'Show portrait'), paint, page.asks ? () => press(TWO, page.no) : () => press(ONE, page.yes),
+    ], page.asks ? page.said.no : 'This portrait was already decided.');
     expect(last.said).toBe(1);
-    expect(last.asked.length).toBeGreaterThan(2);
+    expect(all[2].offers).toContain(`BUTTON|${page.yes}|null|false|${ONE}`);
+    expect(last.offers).toContain(`BUTTON|${page.yes}|null|true|${ONE}`);
+    expect(last.words).toContain('Not viewed');
+  });
+
+  it('locks only the row whose decision is on its way', async () => {
+    const { all, last } = await bothWays(which, { write: 'waiting' }, [
+      () => press(TWO, 'Show portrait'), paint, () => press(ONE, 'Show portrait'), paint, () => press(ONE, page.no),
+    ]);
+    const answers = (seen: typeof last) => seen.offers.filter((one) => /^BUTTON\|(Approve|Reject|Release|Block)\|/.test(one)).map((one) => one.split('|').slice(1).join('|'));
+    expect(answers(all[4])).toEqual([`${page.yes}|null|false|${ONE}`, `${page.no}|null|false|${ONE}`, `${page.yes}|null|false|${TWO}`, `${page.no}|null|false|${TWO}`]);
+    expect(answers(last)).toEqual([`${page.yes}|null|true|${ONE}`, `${page.no}|null|true|${ONE}`, `${page.yes}|null|false|${TWO}`, `${page.no}|null|false|${TWO}`]);
   });
 
   it('says a list that failed after a decision apart from the decision', async () => {
@@ -270,6 +281,36 @@ describe.each(WHICH)('the bench, on the %s page', (which) => {
     expect(slip().className).toBe('word failed');
   });
 
+  it('keeps a refusal with the row that was refused, whatever is decided after it, until that row is answered', async () => {
+    const three = [...BOTH, { id: 'acct-3', name: 'Sample Athlete Three', at: FIRST }];
+    const server: Server = { write: 'refused', lists: [three] };
+    await open('new', which, server);
+    await press(TWO, page.no);
+    server.write = 'lost';
+    await press('Sample Athlete Three', page.no);
+    const refused = [`envelope ${ONE}`, `envelope ${TWO}`, `slip ${TWO}:`, 'envelope Sample Athlete Three', 'slip Sample Athlete Three:'];
+    expect(bench()).toEqual(refused);
+    const slips = () => [...document.querySelectorAll('.word')].map((one) => `${one.className} ${one.textContent}`);
+    expect(slips()).toEqual([`word failed ${TWO}:This portrait was already decided.`, 'word failed Sample Athlete Three:Failed to fetch']);
+    // One that goes through is said in its own place, and takes neither refusal away.
+    server.write = 'saved';
+    await press(ONE, page.no);
+    expect(slips()).toEqual([`word ${page.sent.no} ${ONE}:${page.said.no}`, `word failed ${TWO}:This portrait was already decided.`, 'word failed Sample Athlete Three:Failed to fetch']);
+    // Its own next answer does.
+    await press(TWO, page.no);
+    expect(slips()).toEqual([`word ${page.sent.no} ${TWO}:${page.said.no}`, 'word failed Sample Athlete Three:Failed to fetch']);
+  });
+
+  it('gives the button that lets out and the one that turns down each its own place, in every row', async () => {
+    await open('new', which, {});
+    await press(ONE, 'Show portrait');
+    await paint();
+    for (const name of [ONE, TWO]) {
+      const place = (button: string) => within(row(name)).getByRole('button', { name: button }).className.split(' ')[0];
+      expect([place(page.yes), place(page.no)]).toEqual(['yes', 'no']);
+    }
+  });
+
   it('writes each column\'s name beside what stands in it, and keeps the table a table', async () => {
     await open('new', which, {});
     const [head, ...rows] = screen.getAllByRole('row');
@@ -277,6 +318,68 @@ describe.each(WHICH)('the bench, on the %s page', (which) => {
     expect(names).toEqual(['Name', 'Uploaded', 'Actions']);
     expect(rows).toHaveLength(2);
     for (const one of rows) expect(within(one).getAllByRole('cell').map((cell) => cell.getAttribute('data-label'))).toEqual(names);
+  });
+});
+
+/** Where things stand in the window, which jsdom does not lay out: the app's bar, and the slip. */
+function stand(slip: { top: number; bottom: number }, bar: { away: boolean } = { away: false }) {
+  const header = document.createElement('header');
+  header.setAttribute('data-session-bar', '');
+  header.style.position = 'sticky';
+  Object.defineProperty(header, 'offsetHeight', { value: 126 });
+  document.body.prepend(header);
+  const box = (top: number, bottom: number) => ({ top, bottom, height: bottom - top, left: 0, right: 300, width: 300, x: 0, y: top, toJSON: () => '' });
+  jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function where(this: Element) {
+    if (this === header) return bar.away ? box(-126, 0) : box(0, 126);
+    return this.classList.contains('word') ? box(slip.top, slip.bottom) : box(0, 0);
+  });
+  const moves = { by: jest.fn(), into: jest.fn(), tidy: () => { header.remove(); jest.restoreAllMocks(); Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); } };
+  jest.spyOn(window, 'scrollBy').mockImplementation(((how: ScrollToOptions) => { moves.by(how.top); }) as typeof window.scrollBy);
+  Element.prototype.scrollIntoView = moves.into;
+  return moves;
+}
+
+describe.each(WHICH)('the %s page never moves by itself further than a slip needs', (which) => {
+  const page = PAGES[which];
+
+  // The next child's Block, which asks nothing first, once came under a finger that pressed twice (review of caed22e).
+  it.each([
+    ['is all in sight', { top: 300, bottom: 384 }, false, []],
+    ['is right under the bar', { top: 126, bottom: 210 }, false, []],
+    ['is in sight, with the bar away', { top: 20, bottom: 104 }, true, []],
+    ['is half behind the bar', { top: 80, bottom: 164 }, false, [80 - 126 - 12]],
+    ['is off the foot of the window', { top: 740, bottom: 824 }, false, [824 - 768 + 12]],
+  ] as const)('when it %s', async (_where, slip, away, moves) => {
+    const box = await open('new', which, { lists: [BOTH, [BOTH[1]]] });
+    expect(box.querySelector('.word')).toBe(null);
+    const moved = stand(slip, { away });
+    try {
+      await press(ONE, page.no);
+      expect(box.querySelector('.word')).not.toBe(null);
+      expect(moved.into).not.toHaveBeenCalled();
+      expect(moved.by.mock.calls.map(([by]) => by)).toEqual(moves);
+    } finally { moved.tidy(); }
+  });
+
+  it('and stays as long as it was while an envelope and its picture leave, until somebody moves', async () => {
+    const box = await open('new', which, { lists: [BOTH, [BOTH[1]]] });
+    const room = box.querySelector('main > .room') as HTMLElement;
+    Object.defineProperty(room, 'offsetHeight', { value: 1900 });
+    await press(ONE, page.no);
+    expect(room.style.minHeight).toBe('1900px');
+    fireEvent.scroll(window);
+    expect(room.style.minHeight).toBe('');
+  });
+
+  it('nor before the list has been read again, while the envelope is still going to leave', async () => {
+    await open('new', which, { lists: [BOTH, 'waiting'] });
+    const moved = stand({ top: 740, bottom: 824 });
+    try {
+      await press(ONE, page.no);
+      expect(document.querySelector('.word')).not.toBe(null);
+      expect(moved.into).not.toHaveBeenCalled();
+      expect(moved.by).not.toHaveBeenCalled();
+    } finally { moved.tidy(); }
   });
 });
 
@@ -288,6 +391,10 @@ describe('the sheet', () => {
     expect(plans).toHaveLength(1);
     expect(plans[0]).toContain("'yes no'");
     expect([...css.matchAll(/\.(yes|no) \{ grid-area: (\w+)/g)].map(([, button, area]) => [button, area])).toEqual([['yes', 'yes'], ['no', 'no']]);
+  });
+
+  it('keeps the browser from bringing another envelope down under the finger when one leaves', () => {
+    expect(css).toMatch(/\.bench \{ overflow-anchor: none; \}/);
   });
 
   it('never sets how big a picture is', () => {

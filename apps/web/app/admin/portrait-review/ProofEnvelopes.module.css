@@ -7,8 +7,10 @@
 
 .room { max-width: 1240px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
 /* Clear of the app's bar above and a phone's foot bar below. */
-.room :is(a, button), .word { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
 .whose, .of, .word { overflow-wrap: anywhere; }
+/* When an envelope leaves, a browser would keep the one after it still and bring the one before it down under the finger. */
+.bench { overflow-anchor: none; }
 .heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media screen {
@@ -65,15 +67,16 @@
 
   /* The word of the last decision: a slip left on the bench where the envelope lies, or lay. */
   .slip, .slip > td { display: block; padding: 0; border: 0; }
-  .word { width: fit-content; max-width: 100%; margin-top: 34px; padding: 12px 20px; border: 3px solid #17100b; border-left-width: 16px; background: #fff8e6; box-shadow: 0 8px 14px rgb(0 0 0 / .6); font: 700 20px/1.35 var(--font-body); text-shadow: none; }
-  .envelope + .slip > td > .word { margin: 16px 0 16px 16px; max-width: calc(100% - 16px); }
+  /* It takes this much room so that the buttons of the next envelope never come to lie where the ones just pressed were. */
+  .word { width: fit-content; max-width: 100%; min-height: 84px; margin-top: 56px; padding: 12px 20px; border: 3px solid #17100b; border-left-width: 16px; background: #fff8e6; box-shadow: 0 8px 14px rgb(0 0 0 / .6); font: 700 20px/1.35 var(--font-body); text-shadow: none; }
+  .slip:first-child > td > .word { margin-top: 82px; }
+  .own > td > .word { margin: 16px 0 16px 16px; max-width: calc(100% - 16px); }
   .word > p { font: 700 20px/1.35 var(--font-body); }
   .release, .approve { border-left-color: #1c5230; background: #dcefd9; }
   .block, .reject { border-left-color: #a3211a; }
   .failed { border-left-color: #6b2a04; background: #ffe2bf; }
   .doors { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 34px; }
 
-  @media (max-height: 560px) { .word { scroll-margin-block: min(180px, 46vh) 72px; } }
   @media (max-width: 899px) {
     .envelope { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 14px; padding: 68px 18px 22px; }
     .envelope > .act { grid-area: auto; margin-top: 6px; }
