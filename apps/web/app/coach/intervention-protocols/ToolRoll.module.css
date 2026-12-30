@@ -105,6 +105,10 @@
   .pocket > p { grid-template-columns: minmax(0, 1fr); }
   .lip { margin-inline: -22px; padding-inline: 14px; }
 }
+@media (max-width: 400px) {
+  .card :is(select, textarea) { font-size: 17px; }
+  .card select { padding-inline: 9px 2px; }
+}
 
 @media print {
   .room, .roll, .pockets { display: block; padding: 0; background: none; border: 0; box-shadow: none; }

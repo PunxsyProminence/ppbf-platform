@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
@@ -12,6 +12,9 @@ import KioskSurface from '@/components/KioskSurface';
 import { AthleteNameLink } from '@/components/AthleteRecordLinks';
 import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './CarbonSlips.module.css';
 
 // Intervention executions (module 026 slice 2): what was ACTUALLY
 // delivered against a protocol. The planned column is a snapshot from the
@@ -114,7 +117,14 @@ function exposureText(exposure: Record<string, number>): string {
   return entries.map(([dimension, amount]) => `${dimension.replaceAll('_', ' ')}: ${amount}`).join(' · ');
 }
 
+/** The slips in the new look, beside the book they are written in. */
+function Pile({ on, children }: { on: boolean; children: ReactNode }) {
+  return on ? <div className={s.pile}>{children}</div> : <>{children}</>;
+}
+
 export default function InterventionExecutionsPage() {
+  // THE DUPLICATE BOOK (CarbonSlips.module.css) or the page from before it: one drawing, dressed twice.
+  const slips = useRoomLook('cornerWork') === 'new';
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [protocols, setProtocols] = useState<ProtocolOption[]>([]);
   const [executions, setExecutions] = useState<ExecutionRow[]>([]);
@@ -122,6 +132,27 @@ export default function InterventionExecutionsPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Where the new look says each: 'start' and a run's id are beside what was pressed, null is over the page.
+  const [failedAt, setFailedAt] = useState<string | null>(null);
+  const [noticeAt, setNoticeAt] = useState<string | null>(null);
+  const [said, setSaid] = useState(0);
+  const failureRef = useRef<HTMLDivElement>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const fail = useCallback((words: string, at: string | null = null) => {
+    setErrorMessage(words);
+    setFailedAt(at);
+    setSaid((count) => count + 1);
+  }, []);
+  const tell = (words: string, at: string | null = null) => {
+    setNotice(words);
+    setNoticeAt(at);
+    setSaid((count) => count + 1);
+  };
+  // Brings it into sight, clear of the bars. In an effect, so it is on the page before it is looked for.
+  useEffect(() => {
+    if (!slips || said === 0) return;
+    for (const words of [failureRef, noticeRef]) words.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [slips, said]);
   const [athleteId, setAthleteId] = useState('');
   const [protocolId, setProtocolId] = useState('');
   const [start, setStart] = useState(EMPTY_START);
@@ -179,7 +210,7 @@ export default function InterventionExecutionsPage() {
       .then((applied) => {
         if (applied) setErrorMessage(null);
       })
-      .catch(() => setErrorMessage('Unable to load executions.'));
+      .catch(() => fail('Unable to load executions.'));
   };
 
   useEffect(() => {
@@ -222,12 +253,12 @@ export default function InterventionExecutionsPage() {
         setLoaded(true);
       } catch {
         if (controller.signal.aborted) return;
-        setErrorMessage('Unable to load executions.');
+        fail('Unable to load executions.');
         setLoaded(true);
       }
     })();
     return () => controller.abort();
-  }, [reload]);
+  }, [fail, reload]);
 
   // Only the chosen athlete's protocols and the org-general ones (25B-F2).
   const pickableProtocols = protocols.filter((p) => p.athlete_id === null || p.athlete_id === athleteId);
@@ -244,11 +275,11 @@ export default function InterventionExecutionsPage() {
 
   const handleStart = async () => {
     if (!athleteId || !protocolId) {
-      setErrorMessage('Pick an athlete and a protocol first.');
+      fail('Pick an athlete and a protocol first.', 'start');
       return;
     }
     if (start.when === 'earlier' && !start.earlier) {
-      setErrorMessage('Say when it started, or pick another answer for when.');
+      fail('Say when it started, or pick another answer for when.', 'start');
       return;
     }
     setNotice(null);
@@ -281,8 +312,9 @@ export default function InterventionExecutionsPage() {
           // run is not made for the coach, who may only have meant to change the first.
           startKeysRef.current.delete(pair);
           const read = await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then(() => true, () => false);
-          setErrorMessage(read ? null : NOT_REFRESHED);
-          setNotice(START_ANSWERS_CHANGED);
+          if (read) setErrorMessage(null);
+          else fail(NOT_REFRESHED);
+          tell(START_ANSWERS_CHANGED);
           return;
         }
         throw new Error(err.error || `Start failed (${response.status})`);
@@ -300,12 +332,12 @@ export default function InterventionExecutionsPage() {
       if (started.replayed === true) {
         // The earlier try may have said another start than this one did, so the notice says which is recorded.
         const recorded = formatGymDateTimeShort(started.item?.actual_start);
-        setNotice(`${START_REPLAYED} ${recorded ? `Its recorded start is ${recorded}.` : 'It has no recorded start.'} If that is wrong, use Correct record.`);
+        tell(`${START_REPLAYED} ${recorded ? `Its recorded start is ${recorded}.` : 'It has no recorded start.'} If that is wrong, use Correct record.`);
       }
       await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '')
-        .catch(() => setErrorMessage(NOT_REFRESHED));
+        .catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to start the execution.');
+      fail(error instanceof Error ? error.message : 'Unable to start the execution.', 'start');
     } finally {
       setBusy(false);
     }
@@ -363,7 +395,7 @@ export default function InterventionExecutionsPage() {
       if (raw.trim() === '') continue;
       const amount = Number(raw);
       if (!Number.isFinite(amount) || amount <= 0) {
-        setErrorMessage(`${dimension.replaceAll('_', ' ')} must be a positive number.`);
+        fail(`${dimension.replaceAll('_', ' ')} must be a positive number.`, closing ?? correcting);
         return null;
       }
       actualExposure[dimension] = amount;
@@ -379,16 +411,16 @@ export default function InterventionExecutionsPage() {
   const handleCorrect = async (row: ExecutionRow) => {
     const reason = correctionReason.trim();
     if (!reason) {
-      setErrorMessage('Say what was wrong with the record before correcting it.');
+      fail('Say what was wrong with the record before correcting it.', row.execution_id);
       return;
     }
     const closed = row.status !== 'in_progress';
     if (closed && closeForm.outcome === 'stopped' && !closeForm.stop_change_reason.trim()) {
-      setErrorMessage('A stopped execution needs its stop/change reason.');
+      fail('A stopped execution needs its stop/change reason.', row.execution_id);
       return;
     }
     if (closeForm.recordedStart && !closeForm.started) {
-      setErrorMessage('A recorded start time can be changed, not removed.');
+      fail('A recorded start time can be changed, not removed.', row.execution_id);
       return;
     }
     const actualExposure = readExposure();
@@ -432,9 +464,9 @@ export default function InterventionExecutionsPage() {
         setExecutions((rows) => rows.map((shown) => (shown.execution_id === row.execution_id ? corrected : shown)));
       }
       setErrorMessage(null);
-      await reload().catch(() => setErrorMessage(NOT_REFRESHED));
+      await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to correct the execution.');
+      fail(error instanceof Error ? error.message : 'Unable to correct the execution.', row.execution_id);
     } finally {
       setBusy(false);
     }
@@ -483,7 +515,7 @@ export default function InterventionExecutionsPage() {
           // The form stays open until the run has been read again.
           const fresh = await reload().then((applied) => applied, () => false);
           if (!fresh) {
-            setErrorMessage(CLOSE_NOT_SAVED);
+            fail(CLOSE_NOT_SAVED, executionId);
             return;
           }
           // The form and what the coach typed stay: a refused close-out is
@@ -491,12 +523,12 @@ export default function InterventionExecutionsPage() {
           const now = lastRowsRef.current.find((r) => r.execution_id === executionId);
           if (now && now.status !== 'in_progress') {
             setErrorMessage(null);
-            setNotice(ALREADY_CLOSED);
+            tell(ALREADY_CLOSED, executionId);
           } else {
             // The form keeps the version it opened on, on purpose: saving it
             // again would overwrite what changed. So say what to do.
-            setErrorMessage('Your close-out was not saved: the run changed after you opened this form. '
-              + 'What you typed is still below. Copy it, press Cancel, then open Close out again to see the run as it stands.');
+            fail('Your close-out was not saved: the run changed after you opened this form. '
+              + 'What you typed is still below. Copy it, press Cancel, then open Close out again to see the run as it stands.', executionId);
           }
           return;
         }
@@ -510,9 +542,9 @@ export default function InterventionExecutionsPage() {
         setExecutions((rows) => rows.map((shown) => (shown.execution_id === executionId ? closed : shown)));
       }
       setErrorMessage(null);
-      await reload().catch(() => setErrorMessage(NOT_REFRESHED));
+      await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to close the execution.');
+      fail(error instanceof Error ? error.message : 'Unable to close the execution.', executionId);
     } finally {
       setBusy(false);
     }
@@ -528,11 +560,36 @@ export default function InterventionExecutionsPage() {
     return <span className="badge badge--restricted"><i aria-hidden="true">△</i>{row.adherence.replaceAll('_', ' ')}</span>;
   };
 
+  const news = notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
+    <div ref={noticeRef} className="alert alert--info" role="status">
+      <div className="alert-body">
+        <p className="alert-msg">{notice}</p>
+      </div>
+    </div>
+  );
+  const failure = errorMessage && (
+    <div ref={failureRef} className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
+        <p className="alert-msg">{errorMessage}</p>
+        {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
+          <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
+        )}
+      </div>
+    </div>
+  );
+  // What is about a form on a slip stands on it while that form is open. Once it is shut it is said over the page, as in the old look.
+  const open = closing ?? correcting;
+  const placeOf = (at: string | null) => (slips && at && (at === 'start' || (at === open && executions.some((row) => row.execution_id === at))) ? at : null);
+  const failureHere = (at: string | null) => placeOf(failedAt) === at;
+  const noticeHere = (at: string | null) => placeOf(noticeAt) === at;
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div className={slips ? s.room : 'mx-auto w-full max-w-4xl'}>
+          <header className={slips ? s.top : 'mb-[var(--s5)]'}>
             <p className="t-eyebrow">Coach Workspace</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>The Work</h1>
             <ClusterNav cluster="interventions" />
@@ -543,30 +600,13 @@ export default function InterventionExecutionsPage() {
             </p>
           </header>
 
-          {notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
-            <div className="alert alert--info" role="status">
-              <div className="alert-body">
-                <p className="alert-msg">{notice}</p>
-              </div>
-            </div>
-          )}
+          {noticeHere(null) && news}
 
-          {errorMessage && (
-            <div className="alert alert--warning" role="alert">
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
-                <p className="alert-msg">{errorMessage}</p>
-                {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
-                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
-                )}
-              </div>
-            </div>
-          )}
+          {failureHere(null) && failure}
 
-          <section className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-label mb-[var(--s3)]">Start an execution</h2>
-            <div className="grid gap-[var(--s3)] md:grid-cols-2">
+          <section data-paper={slips ? '' : undefined} className={slips ? s.book : 'mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]'}>
+            <h2 className={slips ? undefined : 't-label mb-[var(--s3)]'}>Start an execution</h2>
+            <div className={slips ? s.lines : 'grid gap-[var(--s3)] md:grid-cols-2'}>
               <div className="field">
                 <label className="t-label" htmlFor="exec-athlete">Athlete</label>
                 <select id="exec-athlete" className="select" value={athleteId}
@@ -591,230 +631,236 @@ export default function InterventionExecutionsPage() {
               </div>
               <InterventionStartFields idPrefix="exec" athleteId={athleteId} value={start} onChange={setStart} />
             </div>
-            <div className="mt-[var(--s4)]">
+            <div className={slips ? s.go : 'mt-[var(--s4)]'}>
               <button type="button" className="btn" disabled={busy} onClick={() => void handleStart()}>
                 {busy ? 'Starting…' : 'Start execution'}
               </button>
+              {failureHere('start') && failure}
             </div>
           </section>
 
-          {/* The list holds one athlete's executions when a link opened the
-              page on them (AS-11 Q2b = A). Their name says whose list it is,
-              which an empty list could not; the button widens it again.
-              This page has no kiosk layout, and `.btn` (unlayered) beats a
-              size utility, so the row carries the kiosk marker itself: that
-              is what gives the button the 55px floor and the 19.1px type. */}
-          {loaded && listAthlete && (
-            <KioskSurface>
-              <div className="mb-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
-                <span data-testid="list-athlete" className="t-body font-semibold text-[length:var(--t-md)] text-[color:var(--bone-100)]">
-                  {athletes.find((athlete) => athlete.athlete_id === listAthlete)?.full_name}
-                </span>
-                <button type="button" className="btn btn--ghost" onClick={showEveryAthlete}>
-                  Show every athlete
-                </button>
-              </div>
-            </KioskSurface>
-          )}
-
-          {loaded && (
-            executions.length === 0 && !errorMessage ? (
-              <div className="mat-leather rounded-[var(--r-lg)]">
-                <div className="empty">
-                  <div className="empty-title">No executions on record</div>
-                  <p className="empty-msg mx-auto">Intent without delivery is just a plan — the work lands here.</p>
+          <Pile on={slips}>
+            {/* The list holds one athlete's executions when a link opened the
+                page on them (AS-11 Q2b = A). Their name says whose list it is,
+                which an empty list could not; the button widens it again.
+                This page has no kiosk layout, and `.btn` (unlayered) beats a
+                size utility, so the row carries the kiosk marker itself: that
+                is what gives the button the 55px floor and the 19.1px type. */}
+            {loaded && listAthlete && (
+              <KioskSurface>
+                <div className={slips ? s.whose : 'mb-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]'}>
+                  <span data-testid="list-athlete" className="t-body font-semibold text-[length:var(--t-md)] text-[color:var(--bone-100)]">
+                    {athletes.find((athlete) => athlete.athlete_id === listAthlete)?.full_name}
+                  </span>
+                  <button type="button" className="btn btn--ghost" onClick={showEveryAthlete}>
+                    Show every athlete
+                  </button>
                 </div>
-              </div>
-            ) : (
-              <ul className="space-y-[var(--s2)]">
-                {executions.map((row) => (
-                  <li key={row.execution_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      {row.status === 'in_progress' ? (
-                        <span className="badge badge--monitor"><i aria-hidden="true">▶</i>in progress</span>
-                      ) : row.status === 'stopped' ? (
-                        <span className="badge badge--restricted"><i aria-hidden="true">◼</i>stopped</span>
-                      ) : (
-                        <span className="badge badge--cleared"><i aria-hidden="true">✓</i>completed</span>
-                      )}
-                      {adherenceBadge(row)}
-                      <span className="t-body font-semibold text-[color:var(--bone-100)]">
-                        {row.protocol_title ?? row.protocol_id} (v{row.protocol_version})
-                      </span>
-                      <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
-                        {/* The name opens this athlete's Passbook (AS-11 Q4 = A).
-                            A row with no name keeps its plain id, as before. */}
-                        {row.athlete_name
-                          ? <AthleteNameLink athleteId={row.athlete_id} name={row.athlete_name} />
-                          : row.athlete_id}
-                        {' '}· {formatGymDateShort(row.created_at) ?? row.created_at}
-                        {row.version > 1 ? ` · corrected (v${row.version})` : ''}
-                      </span>
-                      {row.session_run_id && (
-                        <span className="t-label" title={row.session_run_id}>Logged during a live session</span>
-                      )}
-                    </div>
+              </KioskSurface>
+            )}
 
-                    <div className="mt-[var(--s2)] grid gap-[var(--s2)] md:grid-cols-2">
-                      <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
-                        <strong>Planned:</strong> {exposureText(row.planned_exposure)}
-                      </p>
-                      <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
-                        <strong>Actual:</strong> {exposureText(row.actual_exposure)}
-                      </p>
-                    </div>
-                    <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
-                      <strong>Setting:</strong> {settingLabel(row.trained_task_context_key)}
-                      {' · '}<strong>Started:</strong> {formatGymDateTimeShort(row.actual_start) ?? 'not recorded'}
-                      {' · '}<strong>Decision:</strong> {row.decision_id ? 'named at the start' : 'none named'}
-                    </p>
-                    {row.deviations ? (
-                      <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
-                        <strong>Deviations:</strong> {row.deviations}
-                      </p>
-                    ) : null}
-                    {row.stop_change_reason ? (
-                      <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
-                        <strong>Stopped/changed because:</strong> {row.stop_change_reason}
-                      </p>
-                    ) : null}
-                    {row.notes ? (
-                      <p className="t-body mt-[var(--s1)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>{row.notes}</p>
-                    ) : null}
-                    {row.correction_reason ? (
-                      <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
-                        <strong>Corrected because:</strong> {row.correction_reason}
-                      </p>
-                    ) : null}
-
-                    {closing !== row.execution_id && correcting !== row.execution_id && (
-                      <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
-                        {row.status === 'in_progress' && (
-                          <button type="button" className="btn btn--ghost" disabled={busy}
-                            onClick={() => startClosing(row)}>
-                            Close out
-                          </button>
+            {loaded && (
+              executions.length === 0 && !errorMessage ? (
+                <div data-paper={slips ? '' : undefined} className={slips ? s.none : 'mat-leather rounded-[var(--r-lg)]'}>
+                  <div className="empty">
+                    <div className="empty-title">No executions on record</div>
+                    <p className="empty-msg mx-auto">Intent without delivery is just a plan — the work lands here.</p>
+                  </div>
+                </div>
+              ) : (
+                <ul className={slips ? s.slips : 'space-y-[var(--s2)]'}>
+                  {executions.map((row) => (
+                    <li key={row.execution_id} data-paper={slips ? '' : undefined}
+                      className={slips ? `${s.slip} ${row.status === 'in_progress' ? s.running : s.torn}` : 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]'}>
+                      <div className={slips ? s.facts : 'flex flex-wrap items-center gap-[var(--s3)]'}>
+                        {row.status === 'in_progress' ? (
+                          <span className="badge badge--monitor"><i aria-hidden="true">▶</i>in progress</span>
+                        ) : row.status === 'stopped' ? (
+                          <span className="badge badge--restricted"><i aria-hidden="true">◼</i>stopped</span>
+                        ) : (
+                          <span className="badge badge--cleared"><i aria-hidden="true">✓</i>completed</span>
                         )}
-                        <button type="button" className="btn btn--ghost" disabled={busy}
-                          onClick={() => startCorrecting(row)}>
-                          Correct record
-                        </button>
+                        {adherenceBadge(row)}
+                        <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                          {row.protocol_title ?? row.protocol_id} (v{row.protocol_version})
+                        </span>
+                        <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                          {/* The name opens this athlete's Passbook (AS-11 Q4 = A).
+                              A row with no name keeps its plain id, as before. */}
+                          {row.athlete_name
+                            ? <AthleteNameLink athleteId={row.athlete_id} name={row.athlete_name} />
+                            : row.athlete_id}
+                          {' '}· {formatGymDateShort(row.created_at) ?? row.created_at}
+                          {row.version > 1 ? ` · corrected (v${row.version})` : ''}
+                        </span>
+                        {row.session_run_id && (
+                          <span className="t-label" title={row.session_run_id}>Logged during a live session</span>
+                        )}
                       </div>
-                    )}
 
-                    {(closing === row.execution_id || correcting === row.execution_id) && (
-                      <div className="mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]">
-                        {correcting === row.execution_id && (
-                          <div className="field mb-[var(--s2)]">
-                            <label className="t-label" htmlFor={`correct-reason-${row.execution_id}`}>What was wrong? (required)</label>
-                            <input id={`correct-reason-${row.execution_id}`} className="input" value={correctionReason}
-                              onChange={(e) => setCorrectionReason(e.target.value)} />
-                          </div>
-                        )}
-                        <div className="grid gap-[var(--s2)] md:grid-cols-3">
-                          {/* An in-progress record is closed with Close out, not by a correction. */}
-                          {!(correcting === row.execution_id && row.status === 'in_progress') && (
+                      <div className={slips ? s.halves : 'mt-[var(--s2)] grid gap-[var(--s2)] md:grid-cols-2'}>
+                        <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                          <strong>Planned:</strong> {exposureText(row.planned_exposure)}
+                        </p>
+                        <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                          <strong>Actual:</strong> {exposureText(row.actual_exposure)}
+                        </p>
+                      </div>
+                      <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                        <strong>Setting:</strong> {settingLabel(row.trained_task_context_key)}
+                        {' · '}<strong>Started:</strong> {formatGymDateTimeShort(row.actual_start) ?? 'not recorded'}
+                        {' · '}<strong>Decision:</strong> {row.decision_id ? 'named at the start' : 'none named'}
+                      </p>
+                      {row.deviations ? (
+                        <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                          <strong>Deviations:</strong> {row.deviations}
+                        </p>
+                      ) : null}
+                      {row.stop_change_reason ? (
+                        <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                          <strong>Stopped/changed because:</strong> {row.stop_change_reason}
+                        </p>
+                      ) : null}
+                      {row.notes ? (
+                        <p className="t-body mt-[var(--s1)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>{row.notes}</p>
+                      ) : null}
+                      {row.correction_reason ? (
+                        <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                          <strong>Corrected because:</strong> {row.correction_reason}
+                        </p>
+                      ) : null}
+
+                      {closing !== row.execution_id && correcting !== row.execution_id && (
+                        <div className={slips ? s.acts : 'mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]'}>
+                          {row.status === 'in_progress' && (
+                            <button type="button" className="btn btn--ghost" disabled={busy}
+                              onClick={() => startClosing(row)}>
+                              Close out
+                            </button>
+                          )}
+                          <button type="button" className="btn btn--ghost" disabled={busy}
+                            onClick={() => startCorrecting(row)}>
+                            Correct record
+                          </button>
+                        </div>
+                      )}
+
+                      {(closing === row.execution_id || correcting === row.execution_id) && (
+                        <div className={slips ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
+                          {noticeHere(row.execution_id) && news}
+                          {failureHere(row.execution_id) && failure}
+                          {correcting === row.execution_id && (
+                            <div className={slips ? 'field' : 'field mb-[var(--s2)]'}>
+                              <label className="t-label" htmlFor={`correct-reason-${row.execution_id}`}>What was wrong? (required)</label>
+                              <input id={`correct-reason-${row.execution_id}`} className="input" value={correctionReason}
+                                onChange={(e) => setCorrectionReason(e.target.value)} />
+                            </div>
+                          )}
+                          <div className={slips ? s.answers : 'grid gap-[var(--s2)] md:grid-cols-3'}>
+                            {/* An in-progress record is closed with Close out, not by a correction. */}
+                            {!(correcting === row.execution_id && row.status === 'in_progress') && (
+                              <div className="field">
+                                <label className="t-label" htmlFor={`close-outcome-${row.execution_id}`}>Outcome</label>
+                                <select id={`close-outcome-${row.execution_id}`} className="select" value={closeForm.outcome}
+                                  onChange={(e) => setCloseForm((f) => ({ ...f, outcome: e.target.value }))}>
+                                  <option value="completed">Completed</option>
+                                  <option value="stopped">Stopped early</option>
+                                  {/* Correcting a closed record back to unfinished (#1481, Jason
+                                      "6B"): its verdict is retired to history on the review page. */}
+                                  {correcting === row.execution_id && row.status !== 'in_progress' ? (
+                                    <option value="in_progress">Still in progress (reopen)</option>
+                                  ) : null}
+                                </select>
+                              </div>
+                            )}
                             <div className="field">
-                              <label className="t-label" htmlFor={`close-outcome-${row.execution_id}`}>Outcome</label>
-                              <select id={`close-outcome-${row.execution_id}`} className="select" value={closeForm.outcome}
-                                onChange={(e) => setCloseForm((f) => ({ ...f, outcome: e.target.value }))}>
-                                <option value="completed">Completed</option>
-                                <option value="stopped">Stopped early</option>
-                                {/* Correcting a closed record back to unfinished (#1481, Jason
-                                    "6B"): its verdict is retired to history on the review page. */}
-                                {correcting === row.execution_id && row.status !== 'in_progress' ? (
-                                  <option value="in_progress">Still in progress (reopen)</option>
-                                ) : null}
+                              <label className="t-label" htmlFor={`close-adherence-${row.execution_id}`}>Adherence</label>
+                              <select id={`close-adherence-${row.execution_id}`} className="select" value={closeForm.adherence}
+                                onChange={(e) => setCloseForm((f) => ({ ...f, adherence: e.target.value }))}>
+                                {ADHERENCE_OPTIONS.map((option) => (
+                                  <option key={option.value} value={option.value}>{option.label}</option>
+                                ))}
                               </select>
                             </div>
-                          )}
-                          <div className="field">
-                            <label className="t-label" htmlFor={`close-adherence-${row.execution_id}`}>Adherence</label>
-                            <select id={`close-adherence-${row.execution_id}`} className="select" value={closeForm.adherence}
-                              onChange={(e) => setCloseForm((f) => ({ ...f, adherence: e.target.value }))}>
-                              {ADHERENCE_OPTIONS.map((option) => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="field">
-                            <label className="t-label" htmlFor={`close-context-${row.execution_id}`}>Trained context</label>
-                            <select id={`close-context-${row.execution_id}`} className="select" value={closeForm.trained_context}
-                              onChange={(e) => setCloseForm((f) => ({ ...f, trained_context: e.target.value }))}>
-                              {CONTEXT_OPTIONS.map((context) => (
-                                <option key={context} value={context}>{context.replaceAll('_', ' ')}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <SettingField id={`close-setting-${row.execution_id}`} value={closeForm.setting}
-                            hint="The kind of work it was done in. Trained context says how live it was."
-                            onChange={(setting) => setCloseForm((f) => ({ ...f, setting }))} />
-                          {correcting === row.execution_id && (
                             <div className="field">
-                              <label className="t-label" htmlFor={`correct-start-${row.execution_id}`}>Started at (gym time)</label>
-                              <input id={`correct-start-${row.execution_id}`} type="datetime-local" className="input" value={closeForm.started}
-                                onChange={(e) => setCloseForm((f) => ({ ...f, started: e.target.value }))} />
+                              <label className="t-label" htmlFor={`close-context-${row.execution_id}`}>Trained context</label>
+                              <select id={`close-context-${row.execution_id}`} className="select" value={closeForm.trained_context}
+                                onChange={(e) => setCloseForm((f) => ({ ...f, trained_context: e.target.value }))}>
+                                {CONTEXT_OPTIONS.map((context) => (
+                                  <option key={context} value={context}>{context.replaceAll('_', ' ')}</option>
+                                ))}
+                              </select>
                             </div>
-                          )}
-                        </div>
-                        <fieldset className="mt-[var(--s2)]">
-                          <legend className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Actual exposure delivered — per dimension, real units</legend>
-                          <div className="mt-[var(--s1)] grid gap-[var(--s2)] md:grid-cols-4">
-                            {EXPOSURE_DIMENSIONS.map((dimension) => (
-                              <div className="field" key={dimension.key}>
-                                <label className="t-label" htmlFor={`close-exposure-${dimension.key}-${row.execution_id}`} style={{ fontSize: 'var(--t-xs)' }}>
-                                  {dimension.label}
-                                </label>
-                                <input id={`close-exposure-${dimension.key}-${row.execution_id}`} className="input" inputMode="decimal"
-                                  value={closeExposure[dimension.key] ?? ''}
-                                  onChange={(e) => setCloseExposure((x) => ({ ...x, [dimension.key]: e.target.value }))} />
+                            <SettingField id={`close-setting-${row.execution_id}`} value={closeForm.setting}
+                              hint="The kind of work it was done in. Trained context says how live it was."
+                              onChange={(setting) => setCloseForm((f) => ({ ...f, setting }))} />
+                            {correcting === row.execution_id && (
+                              <div className="field">
+                                <label className="t-label" htmlFor={`correct-start-${row.execution_id}`}>Started at (gym time)</label>
+                                <input id={`correct-start-${row.execution_id}`} type="datetime-local" className="input" value={closeForm.started}
+                                  onChange={(e) => setCloseForm((f) => ({ ...f, started: e.target.value }))} />
                               </div>
-                            ))}
+                            )}
                           </div>
-                        </fieldset>
-                        <div className="mt-[var(--s2)] grid gap-[var(--s2)] md:grid-cols-2">
-                          <div className="field">
-                            <label className="t-label" htmlFor={`close-deviations-${row.execution_id}`}>Deviations (required if you claimed any)</label>
-                            <input id={`close-deviations-${row.execution_id}`} className="input" value={closeForm.deviations}
-                              onChange={(e) => setCloseForm((f) => ({ ...f, deviations: e.target.value }))} />
+                          <fieldset className={slips ? s.amounts : 'mt-[var(--s2)]'}>
+                            <legend className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Actual exposure delivered — per dimension, real units</legend>
+                            <div className={slips ? s.boxes : 'mt-[var(--s1)] grid gap-[var(--s2)] md:grid-cols-4'}>
+                              {EXPOSURE_DIMENSIONS.map((dimension) => (
+                                <div className="field" key={dimension.key}>
+                                  <label className="t-label" htmlFor={`close-exposure-${dimension.key}-${row.execution_id}`} style={{ fontSize: 'var(--t-xs)' }}>
+                                    {dimension.label}
+                                  </label>
+                                  <input id={`close-exposure-${dimension.key}-${row.execution_id}`} className="input" inputMode="decimal"
+                                    value={closeExposure[dimension.key] ?? ''}
+                                    onChange={(e) => setCloseExposure((x) => ({ ...x, [dimension.key]: e.target.value }))} />
+                                </div>
+                              ))}
+                            </div>
+                          </fieldset>
+                          <div className={slips ? s.answers : 'mt-[var(--s2)] grid gap-[var(--s2)] md:grid-cols-2'}>
+                            <div className="field">
+                              <label className="t-label" htmlFor={`close-deviations-${row.execution_id}`}>Deviations (required if you claimed any)</label>
+                              <input id={`close-deviations-${row.execution_id}`} className="input" value={closeForm.deviations}
+                                onChange={(e) => setCloseForm((f) => ({ ...f, deviations: e.target.value }))} />
+                            </div>
+                            <div className="field">
+                              <label className="t-label" htmlFor={`close-stop-${row.execution_id}`}>Stop/change reason (required if stopped)</label>
+                              <input id={`close-stop-${row.execution_id}`} className="input" value={closeForm.stop_change_reason}
+                                onChange={(e) => setCloseForm((f) => ({ ...f, stop_change_reason: e.target.value }))} />
+                            </div>
+                            <div className="field md:col-span-2">
+                              <label className="t-label" htmlFor={`close-notes-${row.execution_id}`}>Notes</label>
+                              <input id={`close-notes-${row.execution_id}`} className="input" value={closeForm.notes}
+                                onChange={(e) => setCloseForm((f) => ({ ...f, notes: e.target.value }))} />
+                            </div>
                           </div>
-                          <div className="field">
-                            <label className="t-label" htmlFor={`close-stop-${row.execution_id}`}>Stop/change reason (required if stopped)</label>
-                            <input id={`close-stop-${row.execution_id}`} className="input" value={closeForm.stop_change_reason}
-                              onChange={(e) => setCloseForm((f) => ({ ...f, stop_change_reason: e.target.value }))} />
-                          </div>
-                          <div className="field md:col-span-2">
-                            <label className="t-label" htmlFor={`close-notes-${row.execution_id}`}>Notes</label>
-                            <input id={`close-notes-${row.execution_id}`} className="input" value={closeForm.notes}
-                              onChange={(e) => setCloseForm((f) => ({ ...f, notes: e.target.value }))} />
+                          <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
+                            {correcting === row.execution_id ? (
+                              <button type="button" className="btn" disabled={busy}
+                                onClick={() => void handleCorrect(row)}>
+                                {busy ? 'Recording…' : 'Record correction'}
+                              </button>
+                            ) : (
+                              <button type="button" className="btn" disabled={busy}
+                                onClick={() => void handleClose(row)}>
+                                {busy ? 'Recording…' : 'Record close-out'}
+                              </button>
+                            )}
+                            <button type="button" className="btn btn--ghost" disabled={busy}
+                              onClick={closeFactsForm}>
+                              Cancel
+                            </button>
                           </div>
                         </div>
-                        <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
-                          {correcting === row.execution_id ? (
-                            <button type="button" className="btn" disabled={busy}
-                              onClick={() => void handleCorrect(row)}>
-                              {busy ? 'Recording…' : 'Record correction'}
-                            </button>
-                          ) : (
-                            <button type="button" className="btn" disabled={busy}
-                              onClick={() => void handleClose(row)}>
-                              {busy ? 'Recording…' : 'Record close-out'}
-                            </button>
-                          )}
-                          <button type="button" className="btn btn--ghost" disabled={busy}
-                            onClick={closeFactsForm}>
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )
-          )}
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )
+            )}
+          </Pile>
 
-          <div className="mt-[var(--s5)]">
+          <div className={slips ? s.back : 'mt-[var(--s5)]'}>
             <Link href="/coach/intervention-protocols" className="btn btn--ghost">Protocols</Link>{' '}
             <BackHome />
           </div>
