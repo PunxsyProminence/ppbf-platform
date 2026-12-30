@@ -191,6 +191,7 @@ function EscalationBadge({ role }: { readonly role: string | null }) {
         className={CONTROL_QUIET}
         aria-label="Open safety escalations. The count of unacknowledged escalations could not be read."
         title="Safety escalations could not be read. This is not a statement that there are none."
+        data-unread=""
       >
         Safety: unread
       </ChromeLink>
@@ -454,6 +455,7 @@ function RefusedTeamClipsBadge({ role }: { readonly role: string | null }) {
         className={CONTROL_QUIET}
         aria-label="Open video review. The count of refused team clips could not be read."
         title="Refused team clips could not be read. This is not a statement that there are none."
+        data-unread=""
       >
         Clips: unread
       </ChromeLink>
