@@ -414,14 +414,15 @@ describe('the baseline window', () => {
       // A teammate's decides only who counts.
       expect(answer({ gymReadings: [...PAIR.map((row) => (row.episode_id === 'athlete-2/22/0' ? { ...row, observed_at: at(25) } : row)), ...FAULTS, ...CLEAR] })).toEqual([[], 'standing']);
     });
+
     test('of two lessons, both that read it are stopped; a later one that does not gets the label it earns by itself (R3155-D4-01)', () => {
       const pairs = Array.from({ length: 27 }, (_, each) => session(-31 + 6 * each, 3, { athlete_id: 'athlete-2' })).flat();
       // The fault comes back in the last two sessions before the second lesson, whose window opens on day 17.
       const some = (day: number) => session(day, 0).map((row) => (/\/[12]$/.test(row.episode_id) ? { ...row, polarity: 'occurrence' as const } : row));
-      const rows = [
-        ...[-10, -5, 0, 4, 8, 13, 17, 22, 27].flatMap((day) => session(day, 6)), ...[31, 43, 54, 66, 77].flatMap(some),
-        ...[90, 101].flatMap((day) => session(day, 6)), ...[105, 110, 114, 119, 125].flatMap((day) => session(day, 0)),
+      const since = [
+        ...[31, 43, 54, 66, 77].flatMap(some), ...[90, 101].flatMap((day) => session(day, 6)), ...[105, 110, 114, 119, 125].flatMap((day) => session(day, 0)),
       ];
+      const rows = [...[-10, -5, 0, 4, 8, 13, 17, 22, 27].flatMap((day) => session(day, 6)), ...since];
       const executions = [
         lesson({ startedAt: at(28), endedAt: at(28, '18:30:00'), review: at(77, '20:00:00') }),
         lesson({ executionId: 'lesson-2', startedAt: at(102), endedAt: at(102, '18:30:00'), review: at(125, '20:00:00') }),
@@ -431,6 +432,11 @@ describe('the baseline window', () => {
       expect(both(rows)).toEqual([[[], 'improved_after'], [[], 'likely_worked']]);
       expect(both(dated(rows, 22, 24))).toEqual(Array(2).fill([expect.arrayContaining(['SESSION_DATED_DAYS_APART']), null]));
       expect(both(dated(rows, 8, 10))).toEqual([[['SESSION_DATED_DAYS_APART'], null], [[], 'improved_after']]);
+      // The review's own record: a chance of a session before the first lesson is dated between the two, at ten in the morning. The second stood on it.
+      const near = [...[-1, 2, 6, 9, 13, 16, 20, 23, 27].flatMap((day) => session(day, 6)), ...since];
+      expect(both(near)).toEqual([[[], 'improved_after'], [[], 'likely_worked']]);
+      expect(both(near.map((row) => (row.episode_id === 'athlete-1/13/0' ? { ...row, observed_at: at(92, '10:00:00') } : row))))
+        .toEqual([[['SESSION_DATED_ACROSS_START', 'SESSION_DATED_DAYS_APART'], null], [['SESSION_DATED_DAYS_APART'], null]]);
     });
   });
 
