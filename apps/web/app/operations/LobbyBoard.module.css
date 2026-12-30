@@ -115,4 +115,4 @@
 }
 @media (forced-colors: active) { .case, .plate, .open.open, .sign.sign { border: 2px solid; } .sign::before, .sign::after { content: none; } }
 /* On paper the board is a ruled table. */
-@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .register { width: 100%; border-collapse: collapse; } .register :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .line { break-inside: avoid; } }
+@media print { .room { display: block; } .top h1 { font-size: 34px; } .name { font-size: 24px; } .signs { display: grid; gap: 4px; } .way { margin-bottom: 14px; } .plate { display: inline-flex; gap: 6px; } .room > * + * { margin-top: 20px; } .register { width: 100%; border-collapse: collapse; } .register :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .line { break-inside: avoid; } }
