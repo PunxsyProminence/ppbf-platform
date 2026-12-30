@@ -44,6 +44,9 @@ function bandBadge(band: string) {
   return BAND_BADGE[band] ?? BAND_BADGE.missing;
 }
 
+/** Sent, and no answer came: it may be in. */
+const NOT_KNOWN = 'It is not known whether that document arrived. Reload the page and look at its card before you upload it again.';
+
 export default function StaffCredentialsUploadPage() {
   // One page, two drawings. In the new look each credential is a licence card in a stitched leather wallet, with the
   // envelope its document goes in under it. Every card is drawn the same, whatever its standing: the tag says that. The
@@ -107,6 +110,7 @@ export default function StaffCredentialsUploadPage() {
     setBusyTypeId(clearanceTypeId);
     setErrorMessage(null);
     setNotice(null);
+    let answered = false;
     try {
       const formData = new FormData();
       formData.append('clearance_type_id', clearanceTypeId);
@@ -117,6 +121,7 @@ export default function StaffCredentialsUploadPage() {
         credentials: 'include',
         body: formData,
       });
+      answered = true;
 
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
@@ -124,10 +129,12 @@ export default function StaffCredentialsUploadPage() {
       }
 
       if (input) input.value = '';
-      await reload();
-      setNotice('Uploaded. An administrator verifies it before it shows as current.');
+      // It is in, whatever comes of the read after it.
+      const notRead = await reload().then(() => '', () => ' The list could not be read again: reload the page to see it there.');
+      setNotice(`Uploaded. An administrator verifies it before it shows as current.${notRead}`);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to upload the document.');
+      if (!answered) setErrorMessage(NOT_KNOWN);
+      else setErrorMessage(error instanceof Error ? error.message : 'Unable to upload the document.');
     } finally {
       setBusyTypeId(null);
       setSaid((count) => count + 1);
@@ -154,7 +161,7 @@ export default function StaffCredentialsUploadPage() {
             <div ref={errorRef} className="alert alert--warning" role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
-                <p className="alert-title">Failed</p>
+                <p className="alert-title">{errorMessage === NOT_KNOWN ? 'Not known' : 'Failed'}</p>
                 <p className="alert-msg">{errorMessage}</p>
               </div>
             </div>

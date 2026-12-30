@@ -116,7 +116,7 @@ describe('My Credentials says, offers and asks for what the old look does', () =
   it.each([
     ['saved', 'alert alert--success ✓UploadedUploaded. An administrator verifies it before it shows as current.'],
     ['refused', 'alert alert--warning ▲FailedThat file is too big.'],
-    ['lost', 'alert alert--warning ▲FailedFailed to fetch'],
+    ['lost', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card before you upload it again.'],
     ['waiting', undefined],
   ] as const)('with an upload that is %s', async (how, says) => {
     const seen = await mine({ write: how }, async () => { choose(); await press(6); });
@@ -130,7 +130,9 @@ describe('My Credentials says, offers and asks for what the old look does', () =
     expect(none.words).toContain('Choose a file (PDF, JPG, or PNG) before uploading.');
     expect(none.asked).toHaveLength(1);
     const after = await mine({ again: 'fails' }, async () => { choose(); await press(6); });
-    expect(after.words).toContain('Unable to load your credentials.');
+    // The document is in: never "Failed".
+    expect(after.words).toContain('Uploaded. An administrator verifies it before it shows as current. The list could not be read again: reload the page to see it there.');
+    expect(after.words).not.toContain('Failed');
   });
 
   it('and the new look brings the answer into sight, each time', async () => {

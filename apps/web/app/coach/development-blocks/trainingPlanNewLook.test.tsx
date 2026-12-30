@@ -356,10 +356,20 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     await press('Edit block');
     expect(box('edit-end-blk-1').value).toBe('2026-10-20');
     await press('Save changes');
-    expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => /"ends_on":"([^"]+)"/.exec(one)?.[1])).toEqual(['2026-10-20', '2026-10-20']);
+    expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => /"ends_on":"([^"]+)"/.exec(one)?.[1])).toEqual(['2026-10-20', undefined]);
   });
 
-  it('an edit that is open while another coach completes the block sends what was typed in it, and the rest as it is now', async () => {
+  it('a save sends what was typed and nothing else, so what another coach has changed since this page last read the block stays', async () => {
+    // Another coach completes it, and nothing on this page has read the list again: the form still says it is active.
+    await open(look, {});
+    await press('Edit block');
+    type('Title', 'Typed here', 1);
+    asked = [];
+    await press('Save changes');
+    expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', title: 'Typed here' });
+  });
+
+  it('an edit that is open while another coach completes the block shows the rest as it is now, and sends only what was typed in it', async () => {
     await open(look, {});
     await press('Edit block');
     type('Title', 'Typed here', 1);
@@ -371,7 +381,7 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     asked = [];
     await press('Save changes');
     const sent = JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '));
-    expect(sent).toMatchObject({ block_id: 'blk-1', title: 'Typed here', training_emphasis: 'Words of another coach.', status: 'completed' });
+    expect(sent).toEqual({ block_id: 'blk-1', title: 'Typed here' });
   });
   it('nor the words and the status another coach has changed meanwhile', async () => {
     await open(look, {});

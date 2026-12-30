@@ -69,6 +69,8 @@ const EXPOSURE_DIMENSIONS: Array<{ key: string; label: string }> = [
 // Shown when a write went through and only the reload after it failed: the
 // work is saved, and saying "Failed" would invite doing it twice.
 const NOT_REFRESHED = 'The list could not be refreshed. Reload the page to see the latest.';
+/** Sent, and no answer came: it may be in. */
+const NOT_KNOWN = 'It is not known whether that was saved. Reload the page and look at the list before you send it again.';
 
 const EMPTY_FORM = {
   title: '',
@@ -247,6 +249,7 @@ export default function InterventionProtocolsPage() {
       intendedExposure[dimension] = amount;
     }
     setSending('filing');
+    let answered = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, {
         method: revising ? 'PATCH' : 'POST',
@@ -268,6 +271,7 @@ export default function InterventionProtocolsPage() {
           intended_exposure: intendedExposure,
         }),
       });
+      answered = true;
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `${revising ? 'Revision' : 'Create'} failed (${response.status})`);
@@ -295,14 +299,15 @@ export default function InterventionProtocolsPage() {
       setErrorMessage(null);
       await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      fail(error instanceof Error ? error.message : `Unable to file the ${revising ? 'revision' : 'protocol'}.`, sheet, about);
+      if (!answered) fail(NOT_KNOWN, sheet, about);
+      else fail(error instanceof Error ? error.message : `Unable to file the ${revising ? 'revision' : 'protocol'}.`, sheet, about);
     } finally {
       setSending(null);
     }
   };
 
   const handleRetire = async (protocolId: string) => {
-    let retired = false;
+    let answered = false;
     setSending(protocolId);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, {
@@ -311,18 +316,19 @@ export default function InterventionProtocolsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'retire', protocol_id: protocolId }),
       });
+      answered = true;
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Retire failed (${response.status})`);
       }
-      retired = true;
       // A retired protocol cannot be revised; do not leave its revision open.
       if (revising?.protocol_id === protocolId) clearForm();
-      await reload();
       setErrorMessage(null);
+      // It is retired, whatever comes of the read after it.
+      await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
-      // Beside the button only when the retiring itself failed, not the read after it.
-      fail(error instanceof Error ? error.message : 'Unable to retire the protocol.', retired ? null : protocolId);
+      if (!answered) fail(NOT_KNOWN, protocolId);
+      else fail(error instanceof Error ? error.message : 'Unable to retire the protocol.', protocolId);
     } finally {
       setSending(null);
     }
@@ -348,7 +354,7 @@ export default function InterventionProtocolsPage() {
     <div ref={failureRef} className="alert alert--warning" role="alert">
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
-        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
+        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : errorMessage === NOT_KNOWN ? 'Not known' : 'Failed'}</p>
         {roll && saidAt === null && failedAbout && <p className="alert-msg">{failedAbout}</p>}
         {/* Written anew each time it is said, so that a screen reader says the same refusal twice. */}
         <p key={failuresSaid} className="alert-msg">{errorMessage}</p>

@@ -274,6 +274,8 @@ function AdjudicationDesk() {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  /** The decision went out and no answer came: it may be on the record. */
+  const [submitUnknown, setSubmitUnknown] = useState(false);
   const [recordedId, setRecordedId] = useState<string | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -355,6 +357,7 @@ function AdjudicationDesk() {
   async function submit() {
     setSubmitting(true);
     setSubmitError(null);
+    setSubmitUnknown(false);
     setRecordedId(null);
     try {
       /* WHAT THIS ADMINISTRATOR WAS LOOKING AT, for the disagreement being
@@ -447,10 +450,10 @@ function AdjudicationDesk() {
           setErrorMessage(error instanceof Error ? error.message : 'This clip could not be loaded.');
         });
       }
-    } catch (error) {
-      setSubmitError(
-        error instanceof Error ? error.message : 'This decision could not be recorded.',
-      );
+    } catch {
+      // Every answer is dealt with above, so nothing came back at all.
+      setSubmitUnknown(true);
+      setSubmitError('It is not known whether this decision was recorded. Reload this clip and look at what is settled before you send it again.');
     } finally {
       setSubmitting(false);
     }
@@ -463,7 +466,7 @@ function AdjudicationDesk() {
         <div {...hang('alert alert--warning mt-[var(--s4)]', `alert alert--warning ${s.note}`)} role="alert" ref={newLook ? bringIntoSight : undefined}>
           <span className="alert-icon" aria-hidden="true">▲</span>
           <div className="alert-body">
-            <p className="alert-title">Not recorded</p>
+            <p className="alert-title">{submitUnknown ? 'Not known' : 'Not recorded'}</p>
             <p className="alert-msg">{submitError}</p>
           </div>
         </div>

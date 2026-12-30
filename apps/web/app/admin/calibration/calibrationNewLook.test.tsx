@@ -173,7 +173,7 @@ describe('the adjudication desk says, offers and asks for what the old look does
     ['saved', 3, 'P is on the record.', ''],
     ['refused', 2, 'P This clip is not ready for adjudication.', 'Looked twice.'],
     ['answered', 3, 'P Somebody answered this first.', 'Looked twice.'],
-    ['lost', 2, 'P Failed to fetch', 'Looked twice.'],
+    ['lost', 2, 'P It is not known whether this decision was recorded. Reload this clip and look at what is settled before you send it again.', 'Looked twice.'],
     ['waiting', 2, 'BUTTON Recording…', 'Looked twice.'],
   ] as const)('with a decision that is %s', async (post, requests, says, notes) => {
     const { last } = await bothWays(AdjudicatePage, { post, answers: [desk(SETTLED)] }, [...written, press('Record this decision')]);

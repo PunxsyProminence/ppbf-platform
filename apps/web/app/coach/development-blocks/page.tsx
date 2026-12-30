@@ -1622,7 +1622,9 @@ export default function CoachDevelopmentBlocksPage() {
     const tell = tellAtBlock(blockId, 'edit');
     const { setMessage, setErrorMessage } = tell;
     if (editBusyId || !editForms[blockId]) return;
-    const editForm = editOf(block);
+    /* Only what was typed. What is left out the route keeps as it is stored, so a Save cannot put back a status, a date or
+       words that another coach has changed since this page last read the block. */
+    const typed = editForms[blockId];
     setEditBusyId(blockId);
     setMessage('');
     setErrorMessage('');
@@ -1631,14 +1633,7 @@ export default function CoachDevelopmentBlocksPage() {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          block_id: blockId,
-          title: editForm.title,
-          training_emphasis: editForm.training_emphasis,
-          starts_on: editForm.starts_on,
-          ends_on: editForm.ends_on,
-          status: editForm.status,
-        }),
+        body: JSON.stringify({ block_id: blockId, ...typed }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
