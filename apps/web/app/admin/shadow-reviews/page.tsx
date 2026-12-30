@@ -208,7 +208,7 @@ const ticketNamed = (review: HumanReview) =>
   `${review.category.replace(/_/g, ' ')} · ${formatWhen(review.created_at)} · ${review.account_id}`;
 
 /** What a refusal on this page is about: the list, the next 200, or the one ticket that was pressed. */
-interface PageError { readonly text: string; readonly about: 'list' | 'next' | 'ticket' }
+interface PageError { readonly text: string; readonly about: 'next' | 'ticket' }
 
 /** In the new look a ticket's facts stand down the side of its form. */
 function Side({ on, children }: { readonly on: boolean; readonly children: ReactNode }) {
@@ -223,6 +223,9 @@ function ShadowReviewsConsole() {
   const [reviews, setReviews] = useState<HumanReview[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<PageError | null>(null);
+  /** Why the list on screen could not be read. It stands until a list is read, whatever another ticket is told meanwhile:
+      an empty wall nobody could read is never called empty. */
+  const [unread, setUnread] = useState<string | null>(null);
   /** The tickets whose decision is out. More than one can be, and each waits for its own answer. */
   const [pending, setPending] = useState<readonly string[]>([]);
   /** The new look says a refused decision on the ticket that was refused, so each keeps its own. */
@@ -280,7 +283,8 @@ function ShadowReviewsConsole() {
       const payload = await response.json() as { reviews?: HumanReview[]; nextCursor?: string | null; error?: string };
       if (ticket !== requestRef.current) return;
       if (!response.ok) {
-        setError({ text: payload.error ?? 'Could not load the review queue.', about: 'list' });
+        setUnread(payload.error ?? 'Could not load the review queue.');
+        setError(null);
         setReviews([]);
         setNextCursor(null);
         return;
@@ -289,10 +293,12 @@ function ShadowReviewsConsole() {
       setReviews(listed);
       setHeld((current) => Object.fromEntries(Object.entries(current).filter(([id, one]) => one.given === null || !listed.some((review) => review.review_id === id))));
       setNextCursor(payload.nextCursor ?? null);
+      setUnread(null);
       setError(null);
     } catch {
       if (ticket !== requestRef.current) return;
-      setError({ text: 'Could not reach the review queue.', about: 'list' });
+      setUnread('Could not reach the review queue.');
+      setError(null);
       setReviews([]);
       setNextCursor(null);
     } finally {
@@ -357,6 +363,7 @@ function ShadowReviewsConsole() {
     setLoading(true);
     setLoadingMore(false);
     setNextCursor(null);
+    setUnread(null);
     setError(null);
     setRefused({});
     setHeld({});
@@ -468,7 +475,7 @@ function ShadowReviewsConsole() {
   }
   // The new look says a refusal where it was earned: on its ticket, or by "Show the next 200". One whose ticket is no
   // longer hung here (it was picked in another list, or the list was read again without it) stands above the list, named.
-  const listError = boards && error?.about !== 'list' ? null : error;
+  const listError = boards ? unread : error?.text ?? unread;
   const unhung = boards ? Object.entries(refused).filter(([id]) => !hung.some((one) => one.id === id)) : [];
 
   return (
@@ -535,7 +542,7 @@ function ShadowReviewsConsole() {
       {listError && (
         <p role="alert" className="alert alert--warning">
           <span className="alert-icon" aria-hidden="true">▲</span>
-          <span className="alert-msg">{listError.text}</span>
+          <span className="alert-msg">{listError}</span>
         </p>
       )}
 
