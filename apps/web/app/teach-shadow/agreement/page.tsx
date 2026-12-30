@@ -6,6 +6,8 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import ClusterNav from '@/components/ClusterNav';
 
+import { Laid, Pulled, useBench } from '../bench';
+import s from '../TapeBench.module.css';
 import BodyPointAgreementSection from './BodyPointAgreementSection';
 
 /*
@@ -150,6 +152,8 @@ function headline(payload: AgreementPayload): string {
 }
 
 export default function LabelAgreementPage() {
+  // The page's own drawing in the new look: the wrapping bench (../bench.tsx). One page, two drawings.
+  const { newLook, lay, sized } = useBench('labelAgreement');
   const [studies, setStudies] = useState<Study[] | null>(null);
   const [studyId, setStudyId] = useState('');
   const [payload, setPayload] = useState<AgreementPayload | null>(null);
@@ -215,6 +219,8 @@ export default function LabelAgreementPage() {
   }, [studyId, loadAgreement]);
 
   const belowMinimum = payload?.status === 'insufficient_data' && payload.comparison_count > 0;
+  // On the bench a report with too little behind it is bare board with a broken edge, never a clean sheet.
+  const thin = !payload?.report || payload.status === 'insufficient_data' || payload.comparison_count === 0;
   const progress = payload?.clip_progress;
   const waiting = progress?.still_to_do_count ?? 0;
   const leftOut = progress?.left_out_count ?? 0;
@@ -245,15 +251,20 @@ export default function LabelAgreementPage() {
           12% tint with light type, not a ground of its own. Only the "Back to
           Teach Shadow" link sits on the wall, in the link colour made for it
           (6.1:1). */}
-      <main className="mx-auto min-h-screen w-full max-w-3xl px-[var(--s4)] py-[var(--s5)]">
-        <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <p className="t-eyebrow text-[color:var(--brass-200)]">Teach Shadow</p>
-          <h1 className="t-gothic mt-[var(--s2)] text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)' }}>Label Agreement</h1>
+      <main {...lay('mx-auto min-h-screen w-full max-w-3xl px-[var(--s4)] py-[var(--s5)]', undefined)}>
+      <Laid on={newLook} className={s.room}>
+        <header {...lay('mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.bench)}>
+          <Laid on={newLook} className={s.wide}>
+          <p {...lay('t-eyebrow text-[color:var(--brass-200)]', s.eyebrow)}>Teach Shadow</p>
+          <Pulled on={newLook}>
+          <h1 {...lay('t-gothic mt-[var(--s2)] text-[color:var(--bone-100)]', undefined)} style={sized('var(--t-2xl)')}>Label Agreement</h1>
+          </Pulled>
           <ClusterNav cluster="teach-shadow" />
+          </Laid>
         </header>
 
         {showStatePanel ? (
-          <section className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)] space-y-[var(--s3)]" data-testid="state-panel">
+          <section {...lay('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)] space-y-[var(--s3)]', s.sheet, true)} data-testid="state-panel">
             {error ? (
               <div role="alert" className="alert alert--warning">
                 <span className="alert-icon" aria-hidden="true">&#9650;</span>
@@ -274,10 +285,10 @@ export default function LabelAgreementPage() {
 
             {studies && studies.length > 1 ? (
               <>
-                <label className="t-eyebrow block" htmlFor="study">Study</label>
+                <label {...lay('t-eyebrow block', undefined)} htmlFor="study">Study</label>
                 <select
                   id="study"
-                  className="input"
+                  {...lay('input', `input ${s.field}`)}
                   value={studyId}
                   onChange={(event) => { setStudyId(event.target.value); setShowDetail(false); }}
                 >
@@ -296,9 +307,9 @@ export default function LabelAgreementPage() {
         ) : null}
 
         {payload ? (
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">{payload.project_name}</p>
-            <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }} data-testid="headline">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', thin ? `${s.sheet} ${s.thin}` : s.sheet, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>{payload.project_name}</p>
+            <p {...lay('t-body mt-[var(--s2)]', s.headline)} style={sized('var(--t-lg)')} data-testid="headline">
               {headline(payload)}
             </p>
 
@@ -345,7 +356,7 @@ export default function LabelAgreementPage() {
                 {rows.length === 0 ? (
                   <p className="t-body">No disagreements recorded.</p>
                 ) : (
-                  <table className="w-full text-left">
+                  <table {...lay('w-full text-left', s.differed)}>
                     <thead>
                       <tr>
                         <th scope="col" className="t-eyebrow">Disagreed on</th>
@@ -399,8 +410,8 @@ export default function LabelAgreementPage() {
             chosen, while the report is read or after it fails too, and covers
             both sections. On leather, as every line on this page is. */}
         {studyId ? (
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-body max-w-2xl" data-testid="scope-note">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.scrap, true)}>
+            <p {...lay('t-body max-w-2xl', undefined)} data-testid="scope-note">
               This measures the labelling, not a coach and not an athlete. Body points have their own section below.
             </p>
           </section>
@@ -408,9 +419,10 @@ export default function LabelAgreementPage() {
 
         {studyId ? <BodyPointAgreementSection studyId={studyId} /> : null}
 
-        <p className="mt-[var(--s5)]">
+        <p {...lay('mt-[var(--s5)]', s.scrap, true)}>
           <Link href="/teach-shadow" className="underline">Back to Teach Shadow</Link>
         </p>
+      </Laid>
       </main>
     </RoleSessionGate>
   );

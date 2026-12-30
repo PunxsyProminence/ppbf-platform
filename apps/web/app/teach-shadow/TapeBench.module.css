@@ -1,0 +1,217 @@
+/* TEACH SHADOW: the wrapping bench. Before a fight the hands are wrapped at a padded bench, and the lengths of cloth
+   tape are cut first and stuck along its edge, ready. This room cuts film the same way: what is still wanted hangs from
+   the bench's edge, one length to a punch; the work runs across the mat in lengths, in the order it is done; a take, a
+   study and a labeller each have a name on tape; and what is known of the tape is on the carton it came in.
+   Every page of the room stands on this sheet: `.room`, a `.bench` with the page's name `.pulled` off the roll, then
+   `.length`s, `.sheet`s and `.carton`s. Drawn here; no photograph, no logo, no person and no still from any film.
+   A LENGTH OF TAPE NEVER STANDS FOR A NUMBER: lengths in a row are as long as each other, and what is counted is said in
+   words. Buttons, fields, tags and notices are the house look's. */
+
+.room {
+  --weave: repeating-linear-gradient(90deg, rgb(94 70 34 / .13) 0 1px, transparent 1px 4px), repeating-linear-gradient(rgb(94 70 34 / .11) 0 1px, transparent 1px 4px), linear-gradient(rgb(255 255 255 / .34), transparent 22%, transparent 74%, rgb(80 54 20 / .26));
+  --cloth: #eadfc4;
+  --both: polygon(7px 100%, 0px 94.4%, 7px 88.9%, 0px 83.3%, 7px 77.8%, 0px 72.2%, 7px 66.7%, 0px 61.1%, 7px 55.6%, 0px 50%, 7px 44.4%, 0px 38.9%, 7px 33.3%, 0px 27.8%, 7px 22.2%, 0px 16.7%, 7px 11.1%, 0px 5.6%, 7px 0%, calc(100% - 7px) 0%, 100% 5.6%, calc(100% - 7px) 11.1%, 100% 16.7%, calc(100% - 7px) 22.2%, 100% 27.8%, calc(100% - 7px) 33.3%, 100% 38.9%, calc(100% - 7px) 44.4%, 100% 50%, calc(100% - 7px) 55.6%, 100% 61.1%, calc(100% - 7px) 66.7%, 100% 72.2%, calc(100% - 7px) 77.8%, 100% 83.3%, calc(100% - 7px) 88.9%, 100% 94.4%, calc(100% - 7px) 100%);
+  --right: polygon(0 100%, 0 0, calc(100% - 7px) 0%, 100% 5.6%, calc(100% - 7px) 11.1%, 100% 16.7%, calc(100% - 7px) 22.2%, 100% 27.8%, calc(100% - 7px) 33.3%, 100% 38.9%, calc(100% - 7px) 44.4%, 100% 50%, calc(100% - 7px) 55.6%, 100% 61.1%, calc(100% - 7px) 66.7%, 100% 72.2%, calc(100% - 7px) 77.8%, 100% 83.3%, calc(100% - 7px) 88.9%, 100% 94.4%, calc(100% - 7px) 100%);
+  --left: polygon(7px 100%, 0px 94.4%, 7px 88.9%, 0px 83.3%, 7px 77.8%, 0px 72.2%, 7px 66.7%, 0px 61.1%, 7px 55.6%, 0px 50%, 7px 44.4%, 0px 38.9%, 7px 33.3%, 0px 27.8%, 7px 22.2%, 0px 16.7%, 7px 11.1%, 0px 5.6%, 7px 0%, 100% 0, 100% 100%);
+  --down: polygon(0 0, 100% 0, 100% calc(100% - 7px), 95.5% 100%, 90.9% calc(100% - 7px), 86.4% 100%, 81.8% calc(100% - 7px), 77.3% 100%, 72.7% calc(100% - 7px), 68.2% 100%, 63.6% calc(100% - 7px), 59.1% 100%, 54.5% calc(100% - 7px), 50% 100%, 45.5% calc(100% - 7px), 40.9% 100%, 36.4% calc(100% - 7px), 31.8% 100%, 27.3% calc(100% - 7px), 22.7% 100%, 18.2% calc(100% - 7px), 13.6% 100%, 9.1% calc(100% - 7px), 4.5% 100%, 0% calc(100% - 7px));
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; max-width: 1480px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px;
+}
+.room :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], .alarms) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.room > * { min-width: 0; }
+
+@media screen {
+  /* THE BENCH: a padded top in old vinyl, piped and stitched, with tacks along the wood it is nailed to. */
+  .bench { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 44px; padding: 40px 38px 52px; border: 3px solid #17100b; background: radial-gradient(circle at 12px 9px, #ffe3a6 0 2px, #a87a34 3px 5px, #17100b 6px, transparent 7px) 0 100% / 24px 19px repeat-x, linear-gradient(#3c2312, #20120a) 0 100% / 100% 20px no-repeat, radial-gradient(ellipse 60% 90% at 26% 6%, rgb(255 206 160 / .2), transparent 70%), linear-gradient(100deg, transparent 61%, rgb(0 0 0 / .22) 61.4%, transparent 63.5%), linear-gradient(#592a20, #35150f); box-shadow: inset 0 0 0 8px #2c110c, inset 0 0 0 10px rgb(255 214 170 / .16), inset 0 -20px 26px 14px rgb(0 0 0 / .4), 0 18px 24px rgb(0 0 0 / .65); text-shadow: 0 1px 2px #120c07; }
+  .bench::before { content: ''; position: absolute; inset: 17px 17px 36px; border: 2px dashed rgb(255 226 170 / .42); pointer-events: none; }
+  .bench > * { position: relative; min-width: 0; }
+  .eyebrow.eyebrow { font: 800 20px/1.3 var(--font-body); }
+  .bench p { font-size: 20px; line-height: 1.45; }
+
+  /* The roll standing on its end, and the length pulled off it with the page's name on. It is as tall as the name needs. */
+  .pulled { position: relative; justify-self: start; max-width: 100%; margin: 26px 0 24px 12px; padding: 13px 44px 14px 138px; background: var(--weave), var(--cloth); clip-path: polygon(-20px -40px, calc(100% - 7px) -40px, calc(100% - 7px) 0, 100% 10%, calc(100% - 7px) 20%, 100% 30%, calc(100% - 7px) 40%, 100% 50%, calc(100% - 7px) 60%, 100% 70%, calc(100% - 7px) 80%, 100% 90%, calc(100% - 7px) 100%, calc(100% - 7px) 150%, -20px 150%); }
+  .pulled::before { content: ''; position: absolute; left: -10px; top: 0; bottom: 0; width: 126px; background: linear-gradient(90deg, rgb(60 38 12 / .62), rgb(60 38 12 / .1) 26%, rgb(255 255 255 / .4) 46%, rgb(60 38 12 / .12) 70%, rgb(60 38 12 / .5)), repeating-linear-gradient(rgb(94 70 34 / .16) 0 1px, transparent 1px 4px), #e4d7b8; border-radius: 0 0 63px 63px / 0 0 18px 18px; margin-bottom: -16px; }
+  .pulled::after { content: ''; position: absolute; left: -10px; top: -19px; width: 126px; height: 38px; border-radius: 50%; background: radial-gradient(closest-side, #120b06 0 40%, #7d5630 41% 45%, #b98a52 46% 53%, #5b3a1c 54% 56%, transparent 57%), repeating-radial-gradient(closest-side, #efe5cc 0 3%, #c8b88f 4% 5%); box-shadow: inset 0 0 0 1px #8d7a52; }
+  .pulled > * { position: relative; }
+  .pulled h1 { overflow-wrap: anywhere; }
+
+  /* What is said once, on a card held down by a scrap of the same tape. */
+  .sheet { position: relative; display: block; padding: 34px 26px 26px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 30px rgb(120 84 40 / .2), 0 12px 18px rgb(0 0 0 / .6); overflow-wrap: anywhere; }
+  .sheet::before { content: ''; position: absolute; top: -15px; left: calc(50% - 62px); width: 124px; height: 34px; background: var(--weave), var(--cloth); clip-path: var(--both); rotate: -1.4deg; }
+  .sheet:nth-of-type(2n)::before { left: 34px; rotate: 1.2deg; }
+  .sheet :is(p, li, dd), .carton :is(p, li, dd) { font-size: 20px; line-height: 1.45; }
+  .sheet > * + *, .carton > * + * { margin-top: 14px; }
+  .sheet li + li { margin-top: 7px; }
+  .sheet > * + label { display: block; margin-top: 22px; }
+  .name.name { font-size: 31px; line-height: 1.1; }
+
+  /* What is wanted, stuck along the edge: every length as long as the next, whatever it says. */
+  .edge { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .edge > .takes { margin-top: 18px; }
+  .strips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 10px; margin: 0; padding: 0; list-style: none; }
+  .strip.strip { position: relative; isolation: isolate; min-width: 0; min-height: 190px; padding: 50px 13px 26px; font: 600 19.5px/1.32 var(--font-body); text-align: center; text-shadow: none; overflow-wrap: anywhere; }
+  .strip::before { content: ''; position: absolute; z-index: -1; inset: 6px 0 0; background: linear-gradient(rgb(60 38 12 / .42), transparent 34px), var(--weave), var(--cloth); clip-path: var(--down); }
+  /* The wood it is stuck to: each length brings its own piece, and they meet. */
+  .strip::after { content: ''; position: absolute; z-index: -2; inset: 0 -5px auto; height: 38px; border-block: 3px solid #17100b; background: linear-gradient(rgb(255 226 170 / .22), transparent 40%, rgb(0 0 0 / .4)), #4a2c17 url('/look/wall-walnut.webp') 0 0 / 420px; }
+  .strip > .punch { display: block; margin-bottom: 9px; padding-bottom: 8px; border-bottom: 3px solid rgb(23 16 11 / .55); font: 700 29px/1 var(--marker); color: #17120e; }
+
+  /* THE WORK, in the order it is done: lengths laid across the mat, one under the other, on one long one. */
+  .work { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+  .work::before { content: ''; position: absolute; top: 30px; bottom: 30px; left: 46px; width: 44px; background: var(--weave), #cfc19c; }
+  .work > * { position: relative; min-width: 0; }
+  .length { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 34px; padding-inline: 32px; }
+  .length::before { content: ''; z-index: -1; grid-area: 1 / 1 / 5 / 2; margin: 0 -32px; background: var(--weave), var(--cloth); clip-path: var(--both); }
+  .length > .eyebrow { grid-area: 1 / 1; padding-top: 20px; }
+  .length > .name { grid-area: 2 / 1; font-size: 31px; line-height: 1.06; overflow-wrap: anywhere; }
+  .length > .say { grid-area: 3 / 1; padding: 6px 0 20px; font-size: 20px; line-height: 1.42; }
+  .length > .go { grid-area: 4 / 1; justify-self: start; margin: 0 0 24px; }
+  .length > .under { margin: 26px -32px 0; }
+
+  /* A take, and anything else that is one of many: a card with its name on tape across the top. */
+  .takes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 30px 24px; align-items: start; margin: 0; padding: 0; list-style: none; }
+  .take.take { position: relative; min-width: 0; padding: 0 20px 22px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .2), 0 9px 14px rgb(0 0 0 / .55); font-size: 20px; overflow-wrap: anywhere; }
+  .take > * + * { margin-top: 12px; }
+  .take p { font-size: 20px; line-height: 1.4; }
+  .take .tag { position: relative; isolation: isolate; margin: 0 -28px; padding: 11px 24px 12px 28px; top: -10px; font: 700 28px/1.05 var(--marker); text-transform: uppercase; }
+  .tag::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--weave), var(--cloth); clip-path: var(--both); }
+  .take .file { font: 400 20px/1.35 var(--typed); }
+  /* Taken out of the corpus: the card is bare board and its tape has gone brown, beside the word for it. */
+  .take.out { background: #cdbf9d url('/look/bone.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: inset 0 0 0 3px #574937; }
+  .out .tag::before { background: var(--weave), #c3ae80; }
+  .take.open { box-shadow: 0 0 0 4px #17100b, 0 0 0 8px #ffd98c, 0 12px 16px 8px rgb(0 0 0 / .55); }
+  .presses { display: flex; flex-wrap: wrap; gap: 16px; }
+  .sheet p + .presses { margin-top: 14px; }
+  .take form > * + * { margin-top: 10px; }
+  .room label { font: 800 20px/1.3 var(--font-body); }
+  .field.field { display: block; width: 100%; min-width: 0; font-size: 20px; }
+
+  /* CUTTING. The player on one side, the piece that will be cut out of it on the other. */
+  .halves { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px 40px; }
+  .halves.halves > * { min-width: 0; margin: 0; }
+  .halves > * > * + *, .stack > * > * + * { margin-top: 12px; }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .beside { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 16px; }
+  .beside > :first-child { flex: 1 1 220px; min-width: 0; }
+  .beside.beside > * { margin: 0; }
+  .field { margin-top: 8px; }
+  .player { display: block; width: 100%; max-height: 440px; border: 4px solid #17100b; background: #0c0805; }
+  .at.at { font: 400 26px/1.2 var(--head); }
+  .steps { display: flex; flex-wrap: wrap; gap: 12px 10px; }
+  .cue { padding: 16px 18px 18px; border: 3px solid #17100b; background: rgb(255 253 244 / .55); }
+  .piece.piece { position: relative; isolation: isolate; margin: 22px -14px; padding: 20px 30px; font: 700 20px/1.4 var(--font-body); }
+  .piece::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--weave), #ddcfa9; mask: linear-gradient(90deg, transparent, #000 90px, #000 calc(100% - 90px), transparent); }
+  .piece.from::before { clip-path: var(--left); mask: linear-gradient(90deg, #000 calc(100% - 90px), transparent); }
+  .piece.to::before { clip-path: var(--right); mask: linear-gradient(90deg, transparent, #000 90px); }
+  .piece.from.to::before { clip-path: var(--both); mask: none; }
+  .piece.wrong::before { background: #ffe2bf; border: 4px dashed #6b2a04; clip-path: none; }
+  /* The bandage scissors lying on the bench: blunt at the tip, so they go in under the tape. */
+  .snips::after { content: ''; position: absolute; right: 34px; bottom: 26px; width: 118px; height: 74px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 236 148'%3E%3Cg fill='none' stroke='%230c0705' stroke-opacity='.5' stroke-width='15' transform='translate(4 7)'%3E%3Cellipse cx='44' cy='36' rx='28' ry='21' transform='rotate(16 44 36)'/%3E%3Cellipse cx='44' cy='112' rx='28' ry='21' transform='rotate(-16 44 112)'/%3E%3C/g%3E%3Cg fill='none' stroke='%23c9c5ba' stroke-width='12'%3E%3Cellipse cx='44' cy='36' rx='28' ry='21' transform='rotate(16 44 36)'/%3E%3Cellipse cx='44' cy='112' rx='28' ry='21' transform='rotate(-16 44 112)'/%3E%3C/g%3E%3Cpath d='M66 50l58 23 88-40q17-4 14 8l-94 47-14 2-58-28z' fill='%23aaa69a' stroke='%23211a13' stroke-width='3'/%3E%3Cpath d='M66 98l58-23 90 32q18 9 6 17l-14-2-86-28-14-3-34 17z' fill='%23dedacd' stroke='%23211a13' stroke-width='3'/%3E%3Ccircle cx='122' cy='75' r='7' fill='%236c675c' stroke='%23211a13' stroke-width='3'/%3E%3C/svg%3E") center / contain no-repeat; pointer-events: none; }
+
+  /* THE LABELLERS: each name on a length of its own along the bench, and it is a button. */
+  .room.narrow { max-width: 1080px; }
+  .told > * + * { margin-top: 12px; }
+  .bench p.who { font-size: 24px; line-height: 1.35; overflow-wrap: anywhere; }
+  .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 16px 20px; margin: 18px 0 0; padding: 0; list-style: none; }
+  .nametape.nametape { position: relative; isolation: isolate; display: block; width: 100%; min-height: 72px; padding: 14px 26px; border: 0; border-radius: 0; background: none; box-shadow: none; filter: none; color: #17120e; font: 700 29px/1.1 var(--marker); letter-spacing: 0; text-align: left; text-shadow: none; text-transform: none; white-space: normal; overflow-wrap: anywhere; }
+  .nametape.nametape::before { content: ''; position: absolute; inset: 0; z-index: -1; border: 0; background: linear-gradient(#17100b, #17100b) 0 100% / 100% 5px no-repeat, var(--weave), var(--cloth); clip-path: var(--both); opacity: 1; transform: none; }
+  .nametape.nametape::after { content: none; }
+  .nametape:hover:not(:disabled) { translate: 0 1px; text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
+  .nametape.nametape:disabled { opacity: 1; color: #3b3126; }
+  .nametape.nametape:disabled::before { background: var(--weave), #b9ab88; }
+  .refused.refused { margin: 14px 0; padding: 13px 18px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #ffe2bf; font: 700 20px/1.4 var(--font-body); overflow-wrap: anywhere; }
+
+  /* WHAT TWO PEOPLE MARKED. A finding is words on a clean sheet. One with too little behind it is bare board with a
+     broken edge and no tape: it is not finished, and nothing about it may look as if it were. No tick, no bar, no dial. */
+  .thin { border: 4px dashed #574937; background: #cfc3a4 url('/look/bone.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: 0 9px 14px rgb(0 0 0 / .5); }
+  .thin::before { content: none; }
+  .sheet p.headline { max-width: 1000px; font-size: 27px; line-height: 1.36; }
+  .differed { width: 100%; overflow-wrap: break-word; border-collapse: collapse; text-align: left; }
+  .differed :is(td, th) { padding: 11px 12px 10px 0; border-bottom: 2px solid rgb(23 16 11 / .4); font-size: 20px; line-height: 1.35; text-align: left; vertical-align: top; }
+  .differed th { border-bottom: 4px solid #17100b; }
+  .differed :is(td, th):last-child { padding-right: 0; white-space: nowrap; }
+  .band { position: relative; isolation: isolate; padding: 17px 32px 18px; }
+  .band::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--weave), var(--cloth); clip-path: var(--both); }
+  .edge > .pair { margin-top: 18px; }
+  .slot { margin-top: 18px; padding-top: 12px; border-top: 3px solid #17100b; }
+  .slot > * + * { margin-top: 6px; }
+  .slot h4 { font: 800 21px/1.25 var(--font-body); }
+  .alone { justify-self: start; }
+
+  .parcels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; margin: 22px 8px 0; padding: 0; list-style: none; }
+  .parcels .take > * + * { margin-top: 6px; }
+
+  /* A word from the bench: loading, nothing there, a line on its own. */
+  .scrap.scrap { justify-self: start; width: fit-content; max-width: min(100%, 860px); margin: 0; padding: 13px 20px 12px; border-inline: 3px dotted #8a7a58; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 6px 9px rgb(0 0 0 / .5); font: 400 20px/1.42 var(--typed); }
+  .alarms { display: grid; gap: 14px; max-width: 960px; }
+  .alarms p { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
+  .alarm { max-width: 960px; }
+  .alarm p { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
+
+  /* THE CARTON the tape came in, cut open flat: what is known, one fact to a line. */
+  .carton { position: relative; padding: 30px 28px 30px; border: 3px solid #6b4a26; background: repeating-linear-gradient(90deg, rgb(74 44 16 / .07) 0 2px, transparent 2px 9px), #c9a673 url('/look/kraft.webp') 0 0 / 512px; box-shadow: inset 0 0 0 7px rgb(255 236 200 / .18), inset 0 0 40px rgb(80 48 16 / .28), 0 12px 18px rgb(0 0 0 / .6); overflow-wrap: anywhere; --paper-mark: #4f0c08; --paper-soft: #2a2117; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 0 26px; }
+  .facts > div { display: grid; align-content: start; gap: 2px; padding: 12px 0 10px; border-bottom: 3px solid rgb(23 16 11 / .62); }
+  .facts dt { font: 800 19.5px/1.25 var(--font-body); color: #17120e; }
+  .facts .count { margin: 0; font: 400 25px/1.22 var(--head); color: #17120e; }
+  .kept { padding: 18px 18px 20px; border: 3px solid #17100b; background: rgb(255 246 222 / .5); }
+  .kept h3 { font-size: 23px; }
+
+  .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 24px 30px; }
+  .lists h3 { font-size: 24px; }
+  .lists ul { margin: 8px 0 0; padding: 0; list-style: none; }
+  .lists li { padding: 7px 0; border-bottom: 2px solid rgb(23 16 11 / .28); }
+
+  .counted { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; align-items: start; }
+  .pair:empty { display: none; }
+  .pair > * { min-width: 0; margin: 0; }
+  .pair :is(p, label > span) { font-size: 20px; line-height: 1.42; }
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  @media (min-width: 620px) { .strips { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1000px) {
+    .length { grid-template-columns: 290px minmax(0, 1fr) auto; }
+    .length::before { grid-area: 1 / 1 / 4 / 4; }
+    .length > .eyebrow { grid-area: 1 / 1; }
+    .length > .name { grid-area: 2 / 1; padding-bottom: 20px; }
+    .length > .say { grid-area: 1 / 2 / 4 / 3; align-self: center; padding: 18px 0; }
+    .length:not(:has(> .go)) > .say { grid-column: 2 / 4; }
+    .length > .go { grid-area: 1 / 3 / 4 / 4; align-self: center; margin: 14px 0 18px; }
+    .length > .under { grid-column: 1 / -1; }
+    .bench { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: center; }
+    .bench > .wide { grid-column: 1 / -1; }
+    .counted { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; }
+    .counted > :nth-child(2) { grid-area: 1 / 2 / 3 / 3; }
+    .across { display: grid; grid-template-columns: 290px minmax(0, 1fr); column-gap: 34px; align-items: start; }
+    .across > .name { grid-column: 1; }
+    .across > :not(.name) { grid-column: 2; }
+    .across > .name + * { margin-top: 0; }
+    .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .halves > .alarms { grid-column: 1 / -1; }
+    .snips { padding-bottom: 60px; }
+    .snips > p { padding-right: 130px; }
+  }
+  @media (max-width: 999px) { .snips::after { top: 24px; bottom: auto; right: 24px; width: 92px; } }
+  @media (min-width: 1200px) { .strips { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+
+  @media (max-width: 619px) {
+    .room { gap: 34px; padding-top: 18px; }
+    .bench { margin-inline: -4px; padding: 30px 24px 44px; }
+    .bench::before { inset: 13px 13px 32px; }
+    .pulled { margin-left: 4px; padding: 11px 26px 12px 104px; }
+    .pulled::before, .pulled::after { width: 94px; }
+    .pulled::before { border-radius: 0 0 47px 47px / 0 0 14px 14px; }
+    .pulled::after { height: 32px; top: -16px; }
+    .length { padding-inline: 22px; }
+    .length::before { margin-inline: -22px; }
+    .length > .name { font-size: 28px; }
+    .length > .under { margin-inline: -22px; }
+    .sheet { padding-inline: 20px; }
+    .carton { padding-inline: 20px; }
+    .take.take { padding-inline: 18px; }
+    .take .tag { margin-inline: -22px; padding-inline: 22px 18px; }
+  }
+}
+@media (forced-colors: active) { .sheet, .take.take, .carton, .strip.strip, .bench, .length, .scrap.scrap { border: 2px solid; } }
+/* On paper it is a page of plain words. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .strips { columns: 2; } .take.take, .strip.strip { break-inside: avoid; margin-top: 10px; } }

@@ -16,6 +16,8 @@ import ClusterNav from '@/components/ClusterNav';
 import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
 import TakeMarksPanel, { type TakeMarksWire } from '../capture/TakeMarksPanel';
 import { postSyncCue } from '../capture/syncCue';
+import { Laid, Pulled, useBench, useIntoSight } from '../bench';
+import s from '../TapeBench.module.css';
 
 /*
  * CUT A STUDY CLIP.
@@ -78,6 +80,8 @@ function readable(term: string): string {
 }
 
 export default function CutStudyClipPage() {
+  // The page's own drawing in the new look: the wrapping bench (../bench.tsx). One page, two drawings.
+  const { newLook, lay, sized } = useBench('teachCut');
   const [footage, setFootage] = useState<ReleasedFootage[]>([]);
   const [marksAvailable, setMarksAvailable] = useState(false);
   /* The sync cue's saves, one entry per file, keyed by video_session_id (review
@@ -94,6 +98,11 @@ export default function CutStudyClipPage() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  /* Beside which button the last answer stands on the bench. A list that could not be read belongs to neither. */
+  const [saidAt, setSaidAt] = useState<'' | 'study' | 'cut'>('');
+  /* How many times a take was opened, "Open again" included: each brings step three into sight on the bench. */
+  const [openings, setOpenings] = useState(0);
+  const stepThree = useRef<HTMLHeadingElement>(null);
   const [busy, setBusy] = useState(false);
 
   const [projectId, setProjectId] = useState('');
@@ -165,6 +174,7 @@ export default function CutStudyClipPage() {
       setError('');
     } catch (readError) {
       if (read !== listRead.current) return;
+      setSaidAt('');
       setError(readError instanceof Error ? readError.message : 'This page could not be loaded.');
     } finally {
       listsReading.current -= 1;
@@ -217,8 +227,17 @@ export default function CutStudyClipPage() {
     setNotice('');
     // The cue's save status is kept: it is keyed to its file, so it shows on
     // that file only, including a refusal that lands after the coach left it.
+    setOpenings((count) => count + 1);
     void loadStream(nextVideoSessionId);
   }
+
+  /* ON THE BENCH THE OPENED TAKE IS BROUGHT INTO SIGHT, and the keyboard goes with it: the list above it can be a
+     hundred takes long, and step three would open far below the button that was pressed. */
+  useEffect(() => {
+    if (!newLook || openings === 0) return;
+    stepThree.current?.focus({ preventScroll: true });
+    stepThree.current?.scrollIntoView?.({ block: 'start' });
+  }, [newLook, openings]);
 
   /*
    * THE SYNC CUE (R1, comment 7398294454 on #2390): one moment every camera of
@@ -259,6 +278,7 @@ export default function CutStudyClipPage() {
 
   async function startStudy() {
     const name = newProjectName.trim();
+    setSaidAt('study');
     if (!name) {
       setError('A study needs a name people can find it by.');
       return;
@@ -290,6 +310,7 @@ export default function CutStudyClipPage() {
   async function cutClip() {
     if (!projectId || !videoSessionId || startMs === null || endMs === null) return;
     setBusy(true);
+    setSaidAt('cut');
     setError('');
     setNotice('');
     try {
@@ -335,67 +356,81 @@ export default function CutStudyClipPage() {
   const spanIsUsable = startMs !== null && endMs !== null && endMs > startMs;
   const canCut = Boolean(projectId) && Boolean(videoSessionId) && spanIsUsable && clipCode.trim().length > 0;
 
+  /* What the server said last. On the bench it stands beside the button that was pressed; when it is that the lists
+     could not be read, over the page as before, with the notice of what did work beside it. */
+  const pageSaid = useIntoSight<HTMLDivElement>(newLook && footage.length > 0 && saidAt === '' && (error || notice));
+  const said = error || notice ? (
+    <div ref={pageSaid} {...lay('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)] space-y-[var(--s3)]', s.alarms)}>
+      {error ? (
+        <div role="alert" className="alert alert--warning">
+          <span className="alert-icon" aria-hidden="true">&#9650;</span>
+          <div className="alert-body">
+            <p className="alert-title">Attention</p>
+            <p className="alert-msg">{error}</p>
+          </div>
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div role="status" className="alert">
+          <div className="alert-body">
+            <p className="alert-msg">{notice}</p>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+  const saidBeside = newLook ? saidAt : '';
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
-      <main className="mx-auto w-full max-w-5xl px-[var(--s4)] py-[var(--s5)]">
+      <main {...lay('mx-auto w-full max-w-5xl px-[var(--s4)] py-[var(--s5)]', undefined)}>
+      <Laid on={newLook} className={s.room}>
         {/* NO TEXT ON THE WALL. The title, the introduction and both
             messages used to stand on the bare page ground in type made for
             the dark materials, the same fault #1108 fixed on Label
             Agreement. Every word now sits on a material: the wood header, as
             on /teach-shadow, and a leather panel for the error and the
             notice (.alert is only a tint, not a ground of its own). */}
-        <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <p className="t-eyebrow text-[color:var(--brass-200)]">Teach Shadow</p>
-          <h1 className="t-gothic mt-[var(--s2)] text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)' }}>Cut Study Clips</h1>
+        <header {...lay('mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', `${s.bench} ${s.snips}`)}>
+          <Laid on={newLook}>
+          <p {...lay('t-eyebrow text-[color:var(--brass-200)]', s.eyebrow)}>Teach Shadow</p>
+          <Pulled on={newLook}>
+          <h1 {...lay('t-gothic mt-[var(--s2)] text-[color:var(--bone-100)]', undefined)} style={sized('var(--t-2xl)')}>Cut Study Clips</h1>
+          </Pulled>
           <ClusterNav cluster="teach-shadow" />
-          <p className="t-body mt-[var(--s3)] max-w-3xl">
+          </Laid>
+          <p {...lay('t-body mt-[var(--s3)] max-w-3xl', undefined)}>
             A study clip is a few seconds of footage that two coaches will label separately, so their
             disagreement can be measured. Pick the take, find the moment, mark where it starts and ends,
             and give it a code you can say out loud. Nothing here scores an athlete.
           </p>
         </header>
 
-        {error || notice ? (
-          <div className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)] space-y-[var(--s3)]">
-            {error ? (
-              <div role="alert" className="alert alert--warning">
-                <span className="alert-icon" aria-hidden="true">&#9650;</span>
-                <div className="alert-body">
-                  <p className="alert-title">Attention</p>
-                  <p className="alert-msg">{error}</p>
-                </div>
-              </div>
-            ) : null}
+        {saidBeside === '' ? said : null}
 
-            {notice ? (
-              <div role="status" className="alert">
-                <div className="alert-body">
-                  <p className="alert-msg">{notice}</p>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
+        <Laid on={newLook} className={s.work}>
         {/* 1. THE STUDY. First because a clip cannot exist outside one, and
             because a coach asked to cut clips has usually been told which
             study to put them in. */}
-        <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-          <p className="t-eyebrow">Step one</p>
-          <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Which study</h2>
-          <p className="t-body mt-[var(--s2)] max-w-3xl">
+        <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+          <p {...lay('t-eyebrow', s.eyebrow)}>Step one</p>
+          <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Which study</h2>
+          <p {...lay('t-body mt-[var(--s2)] max-w-3xl', s.say)}>
             A study groups the clips that get labelled together and measured against each other.
             Use the one you were asked to work on, or start a new one.
           </p>
+          <Laid on={newLook} className={s.under}>
 
           {!loaded ? (
-            <p className="t-body mt-[var(--s3)]">Reading studies&hellip;</p>
+            <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>Reading studies&hellip;</p>
           ) : (
-            <>
-              <label className="t-eyebrow mt-[var(--s4)] block" htmlFor="study">Study</label>
+            <Laid on={newLook} className={`${s.sheet} ${s.halves}`} paper>
+              <Laid on={newLook}>
+              <label {...lay('t-eyebrow mt-[var(--s4)] block', undefined)} htmlFor="study">Study</label>
               <select
                 id="study"
-                className="input mt-[var(--s2)]"
+                {...lay('input mt-[var(--s2)]', `input ${s.field}`)}
                 value={projectId}
                 onChange={(event) => { setProjectId(event.target.value); }}
               >
@@ -416,13 +451,14 @@ export default function CutStudyClipPage() {
                   </option>
                 ))}
               </select>
+              </Laid>
 
-              <div className="mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s3)]">
-                <div className="grow">
-                  <label className="t-eyebrow block" htmlFor="new-study">Or start a new study</label>
+              <div {...lay('mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s3)]', s.beside)}>
+                <div {...lay('grow', undefined)}>
+                  <label {...lay('t-eyebrow block', undefined)} htmlFor="new-study">Or start a new study</label>
                   <input
                     id="new-study"
-                    className="input mt-[var(--s2)]"
+                    {...lay('input mt-[var(--s2)]', `input ${s.field}`)}
                     type="text"
                     placeholder="Calibration round 2"
                     value={newProjectName}
@@ -439,42 +475,45 @@ export default function CutStudyClipPage() {
                   Start study
                 </button>
               </div>
-            </>
+              {saidBeside === 'study' ? said : null}
+            </Laid>
           )}
+          </Laid>
         </section>
 
         {/* 2. THE FOOTAGE. */}
-        <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-          <p className="t-eyebrow">Step two</p>
-          <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Which footage</h2>
-          <p className="t-body mt-[var(--s2)] max-w-3xl">
+        <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+          <p {...lay('t-eyebrow', s.eyebrow)}>Step two</p>
+          <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Which footage</h2>
+          <p {...lay('t-body mt-[var(--s2)] max-w-3xl', s.say)}>
             Released teaching footage only. Anything still held is waiting on its content screen, and
             anything archived has been withdrawn from the corpus &mdash; neither can be cut.
           </p>
+          <Laid on={newLook} className={s.under}>
 
           {!loaded ? (
-            <p className="t-body mt-[var(--s3)]">Reading footage&hellip;</p>
+            <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>Reading footage&hellip;</p>
           ) : footage.length === 0 ? (
             error ? null : (
-              <p className="t-body mt-[var(--s3)]">
+              <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>
                 Nothing to cut yet. Footage appears here once it has cleared the content screen or been
                 released by hand.
               </p>
             )
           ) : (
-            <ul className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
+            <ul {...lay('mt-[var(--s4)] flex flex-col gap-[var(--s3)]', s.takes)}>
               {footage.map((item) => (
                 <li
                   key={item.video_session_id}
-                  className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
+                  {...lay('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', videoSessionId === item.video_session_id ? `${s.take} ${s.open}` : s.take, true)}
                 >
-                  <p className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
+                  <p {...lay('t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]', s.tag)}>
                     {item.take_number === null ? 'Take not recorded' : `Take ${item.take_number}`}
                     {' · '}
                     {cameraViewWords(item.file_facts?.cameraAngle, item.camera_view) ?? 'View not described'}
                     {videoSessionId === item.video_session_id ? ' · Open' : ''}
                   </p>
-                  <p className="t-body mt-[var(--s2)]">{item.file_name}</p>
+                  <p {...lay('t-body mt-[var(--s2)]', s.file)}>{item.file_name}</p>
                   <p className="t-body mt-[var(--s2)]">
                     {item.clips_cut === 0
                       ? 'No clips cut from this yet.'
@@ -494,16 +533,20 @@ export default function CutStudyClipPage() {
               ))}
             </ul>
           )}
+          </Laid>
         </section>
 
         {/* 3. THE CUT. */}
         {videoSessionId ? (
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">Step three</p>
-            <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Mark the moment</h2>
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Step three</p>
+            <h2 ref={stepThree} tabIndex={newLook ? -1 : undefined} {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Mark the moment</h2>
+            <Laid on={newLook} className={s.under}>
+            <Laid on={newLook} className={`${s.sheet} ${s.halves}`} paper>
+            <Laid on={newLook}>
 
             {streamNotice ? (
-              <div role="alert" className="alert alert--warning mt-[var(--s4)]">
+              <div role="alert" {...lay('alert alert--warning mt-[var(--s4)]', `alert alert--warning ${s.alarm}`)}>
                 <span className="alert-icon" aria-hidden="true">&#9650;</span>
                 <div className="alert-body">
                   <p className="alert-title">Attention</p>
@@ -517,7 +560,7 @@ export default function CutStudyClipPage() {
                 ref={videoRef}
                 controls
                 data-testid="cutter-player"
-                className="mt-[var(--s3)] w-full max-h-[440px] rounded-[var(--r-sm)] bg-[var(--hide-950)]"
+                {...lay('mt-[var(--s3)] w-full max-h-[440px] rounded-[var(--r-sm)] bg-[var(--hide-950)]', s.player)}
                 src={streamUrl}
                 preload="metadata"
                 onTimeUpdate={(event) => {
@@ -533,12 +576,12 @@ export default function CutStudyClipPage() {
               </video>
             ) : null}
 
-            <p className="t-data mt-[var(--s3)] uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
+            <p {...lay('t-data mt-[var(--s3)] uppercase tracking-[0.12em] text-[color:var(--brass-300)]', s.at)}>
               At {formatMediaOffset(currentMs)}
             </p>
 
             {/* NUDGE CONTROLS IN MILLISECONDS, never frames. See clipTime.ts. */}
-            <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+            <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]', s.steps)}>
               {[-STEP_MS.large, -STEP_MS.small, -STEP_MS.fine, STEP_MS.fine, STEP_MS.small, STEP_MS.large].map((step) => (
                 <button
                   key={step}
@@ -553,7 +596,7 @@ export default function CutStudyClipPage() {
             </div>
 
             {openedCue !== undefined ? (
-              <div data-surface="kiosk" data-testid="sync-cue" className="mt-[var(--s4)]">
+              <div data-surface="kiosk" data-testid="sync-cue" {...lay('mt-[var(--s4)]', s.cue)}>
                 <p className="t-body">
                   <span aria-hidden="true">{openedCue === null ? '○ ' : '✓ '}</span>
                   {openedCue === null ? 'Sync cue: Not marked' : `Sync cue: ${formatMediaOffset(openedCue)}`}
@@ -611,7 +654,9 @@ export default function CutStudyClipPage() {
               </div>
             ) : null}
 
-            <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+            </Laid>
+            <Laid on={newLook}>
+            <div {...lay('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.presses)}>
               <button
                 type="button"
                 className="btn btn--ghost"
@@ -630,7 +675,9 @@ export default function CutStudyClipPage() {
               </button>
             </div>
 
-            <p className="t-body mt-[var(--s3)]">
+            {/* On the bench this is the piece itself: an end is cut only where it has been marked, and a piece whose end
+                comes before its start is not a piece. It is one length whatever the span is. */}
+            <p {...lay('t-body mt-[var(--s3)]', [s.piece, startMs !== null && s.from, endMs !== null && s.to, startMs !== null && endMs !== null && !spanIsUsable && s.wrong].filter(Boolean).join(' '))}>
               {startMs === null ? 'Start not marked.' : `Starts at ${formatMediaOffset(startMs)}.`}
               {' '}
               {endMs === null ? 'End not marked.' : `Ends at ${formatMediaOffset(endMs)}.`}
@@ -643,12 +690,12 @@ export default function CutStudyClipPage() {
                   : ''}
             </p>
 
-            <div className="mt-[var(--s4)] grid gap-[var(--s4)] sm:grid-cols-2">
+            <div {...lay('mt-[var(--s4)] grid gap-[var(--s4)] sm:grid-cols-2', s.stack)}>
               <div>
-                <label className="t-eyebrow block" htmlFor="clip-code">Clip code</label>
+                <label {...lay('t-eyebrow block', undefined)} htmlFor="clip-code">Clip code</label>
                 <input
                   id="clip-code"
-                  className="input mt-[var(--s2)]"
+                  {...lay('input mt-[var(--s2)]', `input ${s.field}`)}
                   type="text"
                   placeholder="C-01"
                   value={clipCode}
@@ -660,10 +707,10 @@ export default function CutStudyClipPage() {
                 </p>
               </div>
               <div>
-                <label className="t-eyebrow block" htmlFor="sampling-reason">Why this moment</label>
+                <label {...lay('t-eyebrow block', undefined)} htmlFor="sampling-reason">Why this moment</label>
                 <select
                   id="sampling-reason"
-                  className="input mt-[var(--s2)]"
+                  {...lay('input mt-[var(--s2)]', `input ${s.field}`)}
                   value={samplingReason}
                   onChange={(event) => { setSamplingReason(event.target.value); }}
                   disabled={busy}
@@ -689,13 +736,19 @@ export default function CutStudyClipPage() {
                 Cut this clip
               </button>
             </div>
+            {saidBeside === 'cut' ? said : null}
+            </Laid>
+            </Laid>
+            </Laid>
           </section>
         ) : null}
+        </Laid>
 
-        <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+        <div {...lay('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
           <Link href="/teach-shadow" className="btn btn--ghost">Back to Teach Shadow</Link>
           <Link href="/teach-shadow/annotation" className="btn btn--ghost">Go and label</Link>
         </div>
+      </Laid>
       </main>
     </RoleSessionGate>
   );
