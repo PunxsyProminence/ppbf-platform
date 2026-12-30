@@ -147,6 +147,14 @@ describe('whose calendar it is', () => {
     expect(names()).toEqual([null, null, null]);
   });
 
+  it('tells two children of one name apart, as the buttons that pick them do', async () => {
+    await open(ParentPlanPage, 'new', { children: [ROSA, { ...ROSA, athlete_id: 'ath-7788' }] });
+    await pick('Rosa Delgado (7788)')();
+    expect(names()).toEqual(['Rosa Delgado (7788)', 'Rosa Delgado (7788)', 'Rosa Delgado (7788)']);
+    await open(ParentPlanPage, 'new', { children: [{ athlete_id: 'ath-9' }] });
+    expect(names()).toEqual(['Your child', 'Your child', 'Your child']);
+  });
+
   it('is the next child\'s at once, with nothing of the last one left up while theirs is on its way', async () => {
     await open(ParentPlanPage, 'new', { plan: { 'ath-1': PLAN, 'ath-2': 'waiting' } });
     await pick('Rosa Delgado')();

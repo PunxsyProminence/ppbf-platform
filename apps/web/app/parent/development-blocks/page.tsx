@@ -4,7 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import BackHome from '@/components/BackHome';
 import DevelopmentBlockPlanView, { type PlanBlock } from '@/components/DevelopmentBlockPlanView';
-import FamilyChildPicker, { openingChild } from '@/components/FamilyChildPicker';
+import FamilyChildPicker, { familyChildLabel, openingChild } from '@/components/FamilyChildPicker';
 import s from '@/components/PlanCalendar.module.css';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { useRoomLook } from '@/components/look/roomLook';
@@ -119,7 +119,8 @@ export default function ParentDevelopmentBlocksPage() {
     void loadBlocks(nextId);
   }
 
-  const activeChildName = children.find((child) => child.athlete_id === activeChildId)?.full_name;
+  const activeChild = children.find((child) => child.athlete_id === activeChildId);
+  const activeChildName = activeChild?.full_name;
 
   return (
     <RoleStandaloneView
@@ -182,7 +183,7 @@ export default function ParentDevelopmentBlocksPage() {
               state={state}
               subjectLabel="their plan"
               emptyMessage="No development plan has been written yet. That is normal — a coach writes one when they are planning a stretch of weeks, not for every session."
-              calendar={newLook ? { name: activeChildName } : undefined}
+              calendar={newLook ? { name: activeChild && familyChildLabel(activeChild, children) } : undefined}
             />
           </section>
         )}
