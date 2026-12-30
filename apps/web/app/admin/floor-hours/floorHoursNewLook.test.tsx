@@ -6,6 +6,9 @@
 // controls, notices and requests, in the same order. Hours are used for real letters and reports, so every figure is
 // compared as it is printed.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -189,6 +192,15 @@ describe('a correction', () => {
   });
 
   it('is put away', async () => { await bothWays({}, async () => { await slip(); await press('Cancel'); }); });
+});
+
+it('draws a clock that tells no time: nobody can take it for the real one', () => {
+  const clock = readFileSync(path.join(__dirname, 'time-clock.svg'), 'utf8');
+  const [, x, y] = (/<circle cx="(\d+)" cy="(\d+)" r="74"/.exec(clock) ?? []).map(Number);
+  const starts = [...clock.matchAll(/ d="M([\d.]+) ([\d.]+)/g)].map(([, left, top]) => Math.hypot(Number(left) - x, Number(top) - y));
+  expect(starts.length).toBeGreaterThan(5);
+  // A hand starts at the middle of the face. The marks for the hours start at its edge.
+  expect(starts.filter((far) => far < 40)).toEqual([]);
 });
 
 describe('the cards', () => {

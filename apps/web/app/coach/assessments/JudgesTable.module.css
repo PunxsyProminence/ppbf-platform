@@ -11,7 +11,8 @@
 
 @media screen {
 .room#table { --edge: clamp(8px, 1.4vw, 18px); --t-xs: 19.2px; --t-sm: 19.2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; max-width: 1480px; margin: 0 auto; padding: 0 clamp(8px, 2vw, 28px) 40px; border: var(--edge) solid; border-color: #6a4424 #4a2b15 #351d0d #5b3820; background: radial-gradient(ellipse at 40% 0, rgb(190 220 170 / .16), transparent 70%) 0 0 / 100% 900px no-repeat, repeating-linear-gradient(47deg, rgb(255 255 255 / .022) 0 2px, transparent 2px 5px), repeating-linear-gradient(-43deg, rgb(0 0 0 / .07) 0 2px, transparent 2px 5px), #21452f; box-shadow: inset 0 0 0 3px #17100b, inset 0 0 60px rgb(0 0 0 / .55), 0 0 0 3px #17100b, 0 20px 30px rgb(0 0 0 / .65); overflow-wrap: break-word; }
-.room#table > * { min-width: 0; margin: 0; }
+.room#table > .own { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+.room#table > *, .room#table > .own > * { min-width: 0; margin: 0; }
 
 /* The board across the head of the table, with the page's name burnt in and the bell on it; under it the tacks. */
 .room#table > .top { position: relative; margin: 0 calc(-1 * clamp(8px, 2vw, 28px)); padding: 24px clamp(16px, 3vw, 40px) 58px; background: radial-gradient(circle at 13px 50%, #fff3c0 0 2px, #cfa347 4px, #5d3d0d 7px, #17100b 8px 9px, transparent 10px) 0 100% / 26px 30px repeat-x, linear-gradient(#1b3a27, #1b3a27) 0 100% / 100% 30px no-repeat, repeating-linear-gradient(1.2deg, rgb(20 8 2 / .3) 0 2px, transparent 2px 9px, rgb(255 210 150 / .05) 9px 10px, transparent 10px 17px), linear-gradient(#5f391d, #3c2110); box-shadow: inset 0 4px 0 rgb(255 226 170 / .2), 0 4px 0 #17100b, 0 12px 14px rgb(0 0 0 / .45); }
@@ -30,22 +31,24 @@
 .room#table section input[type='number'] { font: 400 30px/1 var(--head); letter-spacing: .03em; }
 .room#table section input[type='checkbox'] { flex: none; width: 30px; height: 30px; }
 .room#table section form > button[type='submit'] { justify-self: start; min-width: min(100%, 300px); min-height: 66px; font-size: 25px; }
-/* The page keeps the bar and the slip under it clear of whatever the keyboard is on (page.tsx, scroll padding). */
-.room#table :is(a, button, input, select) { scroll-margin-block: 12px min(120px, 20vh); }
+/* Whatever the keyboard is on stops clear of the bar, of the slip under it and of the phone's foot bar. Said of each part
+   and not of the whole page, which would come off what Page Down turns (clearOfTheBars.ts sees to the date fields). */
+.room#table :is(a, button, input, select) { scroll-margin-block: min(calc(var(--bar) + 120px), 60vh) min(120px, 20vh); }
+.room#table p:is([role='alert'], [role='status']) { scroll-margin-block: calc(var(--bar) + 10px) min(120px, 20vh); }
 /* Whose card it is: the head of the bout sheet, black, with the red corner. */
 .room#table > .who { padding-left: calc(clamp(14px, 2vw, 28px) + 18px); border: 4px solid #17100b; background: linear-gradient(90deg, #a3211a 0 18px, #17100b 18px 22px, transparent 22px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
 .room#table > .who select { height: 68px; font: 400 clamp(23px, 3vw, 30px)/1.2 var(--head); letter-spacing: .02em; }
 .room#table > .who [role='alert'] { padding: 12px 16px; border-left: 12px solid #6b2a04; background: #ffe2bf; font-weight: 700; }
 
-/* What a save answered: a slip that stays under the bar, in sight from whichever button was pressed. */
-.room#table > .said { position: sticky; z-index: 6; top: calc(var(--bar-now, var(--bar)) + 10px); justify-self: start; max-width: 100%; padding: 13px 22px; border: 4px solid #17100b; border-left-width: 16px; background: #dcefd9; box-shadow: 0 10px 16px rgb(0 0 0 / .55); color: #17120e; font-size: 21px; font-weight: 800; line-height: 1.3; text-shadow: none; }
-.room#table > .said[role='alert'] { border-color: #6b2a04; background: #ffe2bf; color: #4d1d02; }
-@media (max-height: 560px) { .room#table > .said { position: relative; top: 0; } }
+/* What a save answered: a slip that stays under the bar, in sight from whichever button was pressed. In a short window too,
+   where the bar goes and leaves it the top edge: it is a line or two high, and what the keyboard is on stops below it. */
+.room#table > .own > .said { position: sticky; z-index: 6; top: calc(var(--bar-now, var(--bar)) + 10px); justify-self: start; max-width: 100%; padding: 13px 22px; border: 4px solid #17100b; border-left-width: 16px; background: #dcefd9; box-shadow: 0 10px 16px rgb(0 0 0 / .55); color: #17120e; font-size: 21px; font-weight: 800; line-height: 1.3; text-shadow: none; }
+.room#table > .own > .said[role='alert'] { border-color: #6b2a04; background: #ffe2bf; color: #4d1d02; }
 
 /* What somebody asked for: slips off the yellow pad. */
-.room#table > .asks { background: linear-gradient(rgb(255 255 255 / .28), transparent 120px), #dec48e url('/look/manila.webp') 0 0 / 512px; }
-.room#table > .asks > ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 16px; }
-.room#table > .asks > ol > li { margin: 0; padding: 14px 16px 16px; border: 3px solid #17100b; background: #fff8e6; }
+.room#table > .own > .asks { background: linear-gradient(rgb(255 255 255 / .28), transparent 120px), #dec48e url('/look/manila.webp') 0 0 / 512px; }
+.room#table > .own > .asks > ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.room#table > .own > .asks > ol > li { margin: 0; padding: 14px 16px 16px; border: 3px solid #17100b; background: #fff8e6; }
 .room#table .asks li > span:first-child { font: 400 23px/1.25 var(--head); letter-spacing: .01em; }
 
 /* One of a few to choose from: the whole box is pressed. */
@@ -65,8 +68,8 @@
 .room#table .tests > legend { margin-bottom: 10px; }
 
 /* THE JUDGE'S CARD. */
-.room#table > .card { padding-top: 0; border: 4px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
-.room#table > .card > h2 { margin: 0 calc(-1 * clamp(14px, 2vw, 28px)); padding: 16px clamp(14px, 2vw, 28px) 14px; background: #17100b; color: #fff4d9; }
+.room#table > .own > .card { padding-top: 0; border: 4px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
+.room#table > .own > .card > h2 { margin: 0 calc(-1 * clamp(14px, 2vw, 28px)); padding: 16px clamp(14px, 2vw, 28px) 14px; background: #17100b; color: #fff4d9; }
 /* A note pinned to it: a line lower than one before. */
 .room#table .lower { display: grid; gap: 12px; padding: 18px 20px; border: 2px solid #8a7a58; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 5px 8px rgb(0 0 0 / .35); }
 .room#table .lower > * { margin-block: 0; }
@@ -99,9 +102,9 @@
 /* What was recorded before: a stub for each test and each skill, the newest on top as it was sent. */
 .room#table :is(.past, .pair > section) ul { display: grid; gap: 0; margin: 6px 0 0; }
 .room#table :is(.past, .pair > section) li { margin: 0; padding: 8px 0; border-top: 1px solid rgb(23 16 11 / .4); }
-.room#table > .past { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px; background: #e2d7be url('/look/news.webp') 0 0 / 512px; }
-.room#table > .past > :is(h2, p) { grid-column: 1 / -1; }
-.room#table > .past > div { padding: 14px 16px 10px; border: 2px solid #17100b; background: #fffaec; }
+.room#table > .own > .past { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px; background: #e2d7be url('/look/news.webp') 0 0 / 512px; }
+.room#table > .own > .past > :is(h2, p) { grid-column: 1 / -1; }
+.room#table > .own > .past > div { padding: 14px 16px 10px; border: 2px solid #17100b; background: #fffaec; }
 .room#table :is(.past, .pair > section) li > span:first-of-type:not(:has(span)) { font-weight: 800; font-size: 21px; }
 
 /* A form, and beside it what was recorded with it. */
@@ -109,12 +112,15 @@
 .room#table .pair > section > div > p { margin-top: 0; }
 .room#table .pair > section > :is([role='alert'], [role='status']) { position: sticky; z-index: 5; top: calc(var(--bar-now, var(--bar)) + 10px); padding: 13px 18px; border: 4px solid #17100b; border-left-width: 16px; background: #dcefd9; font-weight: 800; }
 .room#table .pair > section > [role='alert'] { border-color: #6b2a04; background: #ffe2bf; color: #4d1d02; }
+/* It can be half a phone high. So while something in that form has the keyboard, and in a short window, it lies at the head
+   of the form and covers nothing; useSaidInSight.ts brings it into sight as it is said. */
+.room#table .pair > section:has(:is(input, select):focus-within, :focus-visible) > :is([role='alert'], [role='status']) { position: relative; top: 0; }
 @media (max-height: 560px) { .room#table .pair > section > :is([role='alert'], [role='status']) { position: relative; top: 0; } }
 
 /* What is on the gym's list is changed now and then; what is saved, every time. So these are the pale ones. */
 .room#table .mobility li > button:not(:disabled) { background: #fff8e6; color: #17120e; }
 
-@media (max-width: 640px) { .room#table > .said { top: calc(var(--bar-now, var(--bar)) + 6px); padding: 8px 14px; font-size: 19.2px; } }
+@media (max-width: 640px) { .room#table > .own > .said { top: calc(var(--bar-now, var(--bar)) + 6px); padding: 8px 14px; font-size: 19.2px; } }
 @media (min-width: 460px) {
   .room#table .family { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .room#table :is(.score, .unrated) { min-height: 88px; }

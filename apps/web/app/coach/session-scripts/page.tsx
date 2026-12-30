@@ -35,6 +35,7 @@ import type {
 import ClusterNav from '@/components/ClusterNav';
 import { useRoomLook } from '@/components/look/roomLook';
 import { useUnderTheBar } from '@/components/useUnderTheBar';
+import { clearOfTheBars } from '../class-plans/clearOfTheBars';
 import s from './MusicStand.module.css';
 
 // The session plans the gym actually teaches from, read on the floor.
@@ -109,8 +110,8 @@ function CoachSessionScripts() {
   // The music stand in the new look (MusicStand.module.css). The parts, their words and their order are the same.
   const stand = useRoomLook('sessionScripts') === 'new';
   const wear = (old: string, sheet: string) => (stand ? sheet : old);
-  const room = useRef<HTMLDivElement | null>(null);
-  useUnderTheBar(stand, room);
+  const [room, setRoom] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(stand ? room : null);
 
   const [scripts, setScripts] = useState<Script[]>([]);
   const [loading, setLoading] = useState(true);
@@ -554,7 +555,7 @@ function CoachSessionScripts() {
        3b, with its own rendered check) the live run's wrapper -- rather than
        on <main>, so each part was raised when it had been looked at. */
     <main className="ge-scripts room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div ref={room} id={stand ? s.stand : undefined} className={wear('mx-auto max-w-5xl', s.room)}>
+      <div ref={setRoom} id={stand ? s.stand : undefined} className={wear('mx-auto max-w-5xl', s.room)} onKeyUp={stand ? clearOfTheBars : undefined}>
         <header data-surface="kiosk" className={wear('border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Coach Workspace</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Session Plans</h1>

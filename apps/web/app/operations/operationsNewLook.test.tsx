@@ -28,6 +28,11 @@ const NOTICE = {
 type Notices = 'none' | 'one' | 'waiting' | 'fails' | 'lost';
 let asked: string[] = [];
 
+/** As wide as a phone, or not: jsdom has no screen of its own. */
+function screenOf(phone: boolean) {
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: (query: string) => ({ matches: phone && query === '(max-width: 620px)', addEventListener: () => {}, removeEventListener: () => {} }) });
+}
+
 async function open(look: 'old' | 'new', role: ClubRole, notices: Notices) {
   cleanup();
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
@@ -70,7 +75,7 @@ async function bothWays(role: ClubRole, notices: Notices) {
 
 const sessionBefore = global.fetch;
 beforeEach(() => window.localStorage.clear());
-afterEach(() => { cleanup(); clearRoleSession(); global.fetch = sessionBefore; });
+afterEach(() => { cleanup(); clearRoleSession(); global.fetch = sessionBefore; delete (window as Partial<Window>).matchMedia; });
 
 describe('says, offers and asks for what the old look does', () => {
   it.each([
@@ -104,6 +109,19 @@ describe('the lobby', () => {
     const signs = within(screen.getByRole('complementary')).getAllByRole('link').map((one) => one.textContent);
     expect(signs.slice(0, 4)).toEqual(['Notices & Motivation', 'Home', 'Revenue Center', 'SHADOW Admin Console']);
     expect(signs).toHaveLength(10);
+  });
+
+  it('on a phone hangs only the desks before the board, as the old page did, and still everything once', async () => {
+    screenOf(true);
+    const old = [...(await open('old', 'admin', 'none')).querySelectorAll('h2')].map((one) => one.textContent);
+    expect(old.slice(0, 2)).toEqual(['OTHER DESKS', 'What This Gym Can Do Today']);
+    await open('new', 'admin', 'none');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((one) => one.textContent)).toEqual(['OTHER DESKS', 'What This Gym Can Do Today', 'Around The Building', 'After Hours']);
+    const seen = await bothWays('admin', 'one');
+    expect(seen.rows).toHaveLength(24);
+    screenOf(false);
+    await open('new', 'admin', 'none');
+    expect(screen.getAllByRole('heading', { level: 2 })[0].textContent).toBe('Around The Building');
   });
 
   it('gives every line its plate, and never a colour of the safety ladder', async () => {

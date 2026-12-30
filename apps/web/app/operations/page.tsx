@@ -161,6 +161,15 @@ function capabilityChip(state: CapabilityState): { cls: string; glyph: string } 
 /** How far along a line is, on the lobby board: plate, brass or a bare dashed line, and never a colour of the safety ladder. */
 const PLATE: Record<CapabilityState, string> = { EXISTS: s.inUse, PARTIAL: s.inPart, PLACEHOLDER: s.notBuilt, MISSING: s.notBuilt };
 
+/** A phone, as LobbyBoard.module.css has it. */
+const PHONE = '(max-width: 620px)';
+const phone = () => (typeof window.matchMedia === 'function' ? window.matchMedia(PHONE) : null);
+const watchPhone = (tell: () => void) => {
+  const size = phone();
+  size?.addEventListener('change', tell);
+  return () => size?.removeEventListener('change', tell);
+};
+
 /* THE GATE IS THE POLICY, IMPORTED, NOT DERIVED HERE.
 
    This was `[...roleRoutes.map((route) => route.role), 'platform_owner']` --
@@ -199,8 +208,10 @@ export default function OperationsHubPage() {
 
   /* The page's own drawing in the new look: the board in the lobby, and the signs in the hall. One page, two drawings:
      the desks, the lines of the register and who is shown them are the same below, and only what they are drawn on, and
-     that the signs hang before the board and not after it, is chosen here. */
+     that the signs hang before the board and not after it, is chosen here. On a phone, where everything is one column,
+     only the desks do, as on the old page: the rest would push the board most of a screen down. Each hangs once. */
   const newLook = useRoomLook('operations') === 'new';
+  const onPhone = useSyncExternalStore(watchPhone, () => phone()?.matches ?? false, () => false);
   const hang = (old: string, hall: string, own = false) =>
     newLook ? { className: hall, ...(own ? { 'data-own': true } : {}) } : { className: old };
   const title = newLook ? { className: s.name } : { className: 't-command', style: { fontSize: 'var(--t-lg)' } };
@@ -356,7 +367,8 @@ export default function OperationsHubPage() {
               page.test.tsx pins the absence. */}
 
           <section {...hang('grid gap-6 xl:grid-cols-[1.2fr_0.8fr]', s.hall)}>
-            {newLook ? <aside className={s.ways}>{around}{afterHours}{desks}</aside> : null}
+            {newLook && !onPhone ? <aside className={s.ways}>{around}{afterHours}{desks}</aside> : null}
+            {newLook && onPhone ? <div className={s.ways}>{desks}</div> : null}
             <div {...hang('space-y-6', s.wall)}>
               {newLook ? null : desks}
 
@@ -439,6 +451,7 @@ export default function OperationsHubPage() {
               </section>
             </div>
 
+            {newLook && onPhone ? <aside className={s.ways}>{around}{afterHours}</aside> : null}
             {newLook ? null : (
               <aside className="space-y-6">
                 {afterHours}
