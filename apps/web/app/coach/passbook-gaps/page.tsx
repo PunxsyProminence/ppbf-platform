@@ -201,15 +201,18 @@ export default function CoachPassbookGapsPage() {
             <ul {...lay('space-y-[var(--s4)]', s.tray)}>
               {items.map((item) => {
                 const badge = severityBadge(item.severity);
+                const grave = (
+                  <span className={`badge ${badge.className}`}>
+                    <i aria-hidden="true">{badge.glyph}</i>
+                    {item.severity}
+                  </span>
+                );
                 /* The two pages of the open book: whose it is and the days on record, then the entry that is open. */
                 const whose = (
                   <>
                     <div {...lay('flex flex-wrap items-center gap-[var(--s3)]', s.owner)}>
                       <span {...lay('font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]', s.name)}>{item.athlete_name}</span>
-                      <span className={`badge ${badge.className}`}>
-                        <i aria-hidden="true">{badge.glyph}</i>
-                        {item.severity}
-                      </span>
+                      {!newLook && grave}
                     </div>
 
                     {/* The retention reading leads, because it is what sorted
@@ -275,7 +278,8 @@ export default function CoachPassbookGapsPage() {
                 return newLook ? (
                   <li key={item.gap_id} className={s.book}>
                     <div className={s.left} data-paper>{whose}</div>
-                    <div className={s.right} data-paper>{entry}</div>
+                    {/* The tag is about the gap, so it stands on the gap's page and not by the child's name. */}
+                    <div className={s.right} data-paper><p className={s.grave}>{grave}</p>{entry}</div>
                   </li>
                 ) : (
                   <li key={item.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">

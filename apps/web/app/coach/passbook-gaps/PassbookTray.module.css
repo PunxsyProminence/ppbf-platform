@@ -36,6 +36,7 @@
   .column.column { font: 700 19.5px/1.25 var(--font-body); color: #3b3126; }
   .figure.figure { margin: 5px 0 0; font: 400 27px/1.2 var(--typed); }
 
+  .grave.grave { margin: 0 0 12px; }
   /* The entry, on ruled lines that go on below it with nothing written on them. */
   .entry.entry { --rule: 35px; margin: 0; padding: 0 0 calc(var(--rule) * 2); background: repeating-linear-gradient(transparent 0 calc(var(--rule) - 2px), rgb(31 61 92 / .5) calc(var(--rule) - 2px) var(--rule)); font: 400 22px/var(--rule) var(--typed); }
   .entry > span { font: 400 24px/1 var(--head); letter-spacing: .01em; }
