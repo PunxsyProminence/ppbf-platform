@@ -120,7 +120,8 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_intervention_evidence_migration.sql',
   // pilot.athletes.deleted_at, which the real athlete-access check reads.
   'pilot_slice_postgres_data_retention_deletion_migration.sql',
-  // The option and the session days (slice 9), so "a refused write changed nothing" covers them too.
+  // The option and the session days (slice 9), so "a refused write changed nothing" covers them too
+  // (deliveryOnTheRow puts values in them).
   'pilot_slice_postgres_intervention_execution_option_sessions_migration.sql',
 ];
 
@@ -476,6 +477,18 @@ async function auditCountAbout(entityType: string, lineageId: string): Promise<n
   return rows.rows[0].n;
 }
 
+/** Puts an option and two sessions on one day on the record, as slice 9 stores them (its writer comes
+ * later), so "a refused write changed nothing" compares real values in those columns, not NULLs. */
+async function deliveryOnTheRow(executionId: string): Promise<void> {
+  await db.query(
+    `update pilot.intervention_executions set option_kind = 'drill', option_lineage_id = 'lin-races',
+       option_version = 2, option_demand_level = 'B', option_recorded_on = '2026-08-31',
+       delivered_session_days = '{2026-09-01,2026-09-01}'
+     where organization_id = $1 and execution_id = $2`,
+    [ORG_ID, executionId],
+  );
+}
+
 /** Every column of every version of the record, for "a refused write changed nothing". */
 async function everyColumnOf(lineageId: string): Promise<string> {
   const rows = await db.query(
@@ -651,6 +664,7 @@ describe('a write aimed at a version of the record that has already been replace
 
   test('the executions screen: record, close out and correct are each told, and write nothing', async () => {
     const replacedId = await startExecution();
+    await deliveryOnTheRow(replacedId);
     const corrected = await correct(replacedId);
     expect(corrected.status).toBe(200);
     const before = await everyColumnOf(replacedId);
@@ -926,6 +940,7 @@ describe('a save from a screen that was loaded before someone else changed the r
 
   test('a correction of work someone has closed out since is told, and the close-out stands', async () => {
     const executionId = await startExecution();
+    await deliveryOnTheRow(executionId);
     const loaded = await versionOnScreen(executionId);
     expect((await closeOut(executionId)).status).toBe(200);
     const before = await everyColumnOf(executionId);
@@ -947,6 +962,7 @@ describe('a save from a screen that was loaded before someone else changed the r
 
   test('a close-out or a recorded fact from a screen loaded before a fact was added is told, and the fact stands', async () => {
     const executionId = await startExecution();
+    await deliveryOnTheRow(executionId);
     const loaded = await versionOnScreen(executionId);
     const added = await recordFacts(executionId, 'added by another coach');
     expect(added.status).toBe(200);

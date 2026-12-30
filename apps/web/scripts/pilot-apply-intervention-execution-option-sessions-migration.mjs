@@ -34,12 +34,14 @@ export const EXPECTED_COLUMNS = [
 export const EXPECTED_CHECKS = {
   pilot_intervention_executions_option_check:
     "CHECK ( CASE WHEN (option_kind IS NULL) THEN ((option_lineage_id IS NULL) AND (option_version IS NULL) AND (option_demand_level IS NULL) AND (option_recorded_on IS NULL)) "
-    + "ELSE ((option_lineage_id IS NOT NULL) AND (length(btrim(option_lineage_id)) > 0) AND (option_version IS NOT NULL) AND (option_version >= 1) AND (option_recorded_on IS NOT NULL) AND "
+    + "ELSE ((option_lineage_id IS NOT NULL) AND (option_lineage_id ~ '[^[:space:]]'::text) AND (option_version IS NOT NULL) AND (option_version >= 1) AND (option_recorded_on IS NOT NULL) AND "
+    + "((option_recorded_on >= '0001-01-01'::date) AND (option_recorded_on <= '9999-12-31'::date)) AND "
     + "CASE option_kind WHEN 'drill'::text THEN ((option_demand_level IS NOT NULL) AND (option_demand_level = ANY (ARRAY['A'::text, 'B'::text, 'C'::text]))) "
     + "WHEN 'workout'::text THEN (option_demand_level IS NULL) ELSE false END) END)",
   pilot_intervention_executions_session_days_check:
     'CHECK ( CASE WHEN (delivered_session_days IS NULL) THEN true WHEN (array_ndims(delivered_session_days) IS DISTINCT FROM 1) THEN false '
-    + 'ELSE (array_position(delivered_session_days, NULL::date) IS NULL) END)',
+    + 'WHEN (array_position(delivered_session_days, NULL::date) IS NOT NULL) THEN false '
+    + "ELSE (('0001-01-01'::date <= ALL (delivered_session_days)) AND ('9999-12-31'::date >= ALL (delivered_session_days))) END)",
   pilot_intervention_executions_not_delivered_days_check:
     "CHECK (((adherence <> 'not_delivered'::text) OR (delivered_session_days IS NULL)))",
 };
@@ -101,8 +103,9 @@ export async function applyMigrationTransaction(client, sql) {
     // The first run takes a brief exclusive lock on the executions table, which the live session
     // screen writes to. Rather than queue every write and read behind a long transaction already
     // holding a lock there, give up and let the operator re-run in a quieter moment. Nothing is
-    // half-applied: it is one transaction. A re-run takes no such lock (the file adds nothing that
-    // is already there).
+    // half-applied: it is one transaction. A re-run waits for no reader, writer or vacuum: the file
+    // adds nothing that is already there, comments included, and takes no lock on the table; readiness
+    // reads the catalog, and printing a check takes only the lock any SELECT takes.
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);

@@ -450,10 +450,6 @@ const NUTRITION_RECOVERY_RULE_RUN_TIER: FieldTierEntry = {
     + 'behind a switch that ships off until the owner answers Question 4 (NUTRI-2 section 3).'
 };
 
-/**
- * The SHADOW knowledge ladder, pilot.knowledge_ladder_snapshots and _supersessions (build item 13, reader item 16).
- * One entry, shared by every column of both tables.
- */
 // Slice 9 of item 21 (WORK ITEM ALGO-IMPROVE-S9-DELIVERED): which option the work was, and its sessions.
 const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
   tier: 'organization',
@@ -474,6 +470,10 @@ const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
     + 'with the athlete (ON DELETE CASCADE), as the rest of the record is.',
 };
 
+/**
+ * The SHADOW knowledge ladder, pilot.knowledge_ladder_snapshots and _supersessions (build item 13, reader item 16).
+ * One entry, shared by every column of both tables.
+ */
 const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
   tier: 'organization',
   enforcedBy: [

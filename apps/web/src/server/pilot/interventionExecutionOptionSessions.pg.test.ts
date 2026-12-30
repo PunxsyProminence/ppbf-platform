@@ -4,7 +4,7 @@
 //
 // What needs a real database to prove: that every row today keeps NULL in all six columns and stays
 // valid; that each of the three checks refuses what it names and nothing else; that a second run
-// changes nothing and takes no lock beside an open reader; that the runner's readiness refuses a
+// changes nothing and takes no lock on the table at all; that the runner's readiness refuses a
 // result it did not produce; that a read returns the option, its day and the session days as stored
 // (two sessions on one day are two), and slices 2 and 6 read them back; that a correction carries
 // all six onto its new version, and still corrects on a database without them; and that every
@@ -175,7 +175,8 @@ async function insertExecution(client: Client, columns: Record<string, unknown> 
 
 const DRILL_B = {
   option_kind: 'drill', option_lineage_id: 'lin-jab-ladder', option_version: 3, option_demand_level: 'B',
-  option_recorded_on: '2026-12-01', delivered_session_days: ['2026-12-02', '2026-12-02', '2026-12-04'],
+  // Not in day order, with a repeat: a read returns the days as stored, and two sessions on one day are two.
+  option_recorded_on: '2026-12-01', delivered_session_days: ['2026-12-04', '2026-12-02', '2026-12-02'],
 };
 
 async function refusal(promise: Promise<unknown>): Promise<{ code?: string; constraint?: string; message?: string }> {
@@ -255,7 +256,11 @@ describe('the migration', () => {
     activeClient = client;
     try {
       await withoutTheMigration(client);
-      const executionId = await insertExecution(client);
+      // Work as the ledger holds it today: started, ended, three sessions counted, delivered.
+      const executionId = await insertExecution(client, {
+        status: 'completed', actual_start: '2026-11-03T22:00:00Z', actual_end: '2026-11-17T23:00:00Z',
+        actual_exposure: '{"sessions": 3, "rounds": 9}', adherence: 'delivered_as_planned',
+      });
       await applyRunner(client, migrationSql);
 
       const row = await client.query(
@@ -308,21 +313,37 @@ describe('the migration', () => {
     }
   });
 
-  test('a second run beside an open reader does not wait for it: it takes no lock on the table', async () => {
-    const client = await freshDatabase('iopt_rerun_lock');
-    const reader = new Client({ connectionString: connectionStringFor('iopt_rerun_lock') });
-    await reader.connect();
+  test('a second run takes no lock on the table, of any mode', async () => {
+    const client = await freshDatabase('iopt_rerun_locks');
     try {
-      // The live screen's read, holding its share lock in an open transaction. An ALTER TABLE would
-      // queue behind it, and every later read behind that, until the runner's lock_timeout.
-      await reader.query('begin');
-      await reader.query('select count(*) from pilot.intervention_executions');
+      await client.query('begin');
+      await client.query(migrationSql);
+      const locks = await client.query(
+        `select mode from pg_locks where relation = 'pilot.intervention_executions'::regclass and pid = pg_backend_pid()`,
+      );
+      await client.query('rollback');
+      expect(locks.rows).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a second run through the runner waits for no reader, writer or vacuum', async () => {
+    const client = await freshDatabase('iopt_rerun_lock');
+    const holder = new Client({ connectionString: connectionStringFor('iopt_rerun_lock') });
+    await holder.connect();
+    try {
+      // EXCLUSIVE conflicts with every lock but a plain reader's: a writer's, VACUUM's, an index build's.
+      // A run that took any of those would wait for the runner's lock_timeout. (Readiness, printing a
+      // check, takes a reader's lock, as any SELECT does; only ACCESS EXCLUSIVE, held by DDL, blocks it.)
+      await holder.query('begin');
+      await holder.query('lock table pilot.intervention_executions in exclusive mode');
       const started = Date.now();
       await expect(applyRunner(client, migrationSql)).resolves.toBeUndefined();
       expect(Date.now() - started).toBeLessThan(5_000);
     } finally {
-      await reader.query('rollback').catch(() => {});
-      await reader.end();
+      await holder.query('rollback').catch(() => {});
+      await holder.end();
       await client.end();
     }
   });
@@ -331,11 +352,15 @@ describe('the migration', () => {
     const sql = migrationSql.toLowerCase().replace(/--.*$/gm, '');
     expect(sql).not.toMatch(/\bdrop\b/);
     expect(sql).not.toMatch(/\btruncate\b/);
-    expect(sql).not.toMatch(/\bdelete\s+from\b/);
-    expect(sql).not.toMatch(/\bupdate\s+pilot\./);
+    expect(sql).not.toMatch(/\bdelete\b/);
+    // No UPDATE in any spelling, quoted names included: nothing is backfilled.
+    expect(sql).not.toMatch(/\bupdate\b/);
     expect(sql).not.toMatch(/\bdefault\b/);
     for (const check of [OPTION_CHECK, DAYS_CHECK, NOT_DELIVERED_CHECK]) {
-      expect(sql).toMatch(new RegExp(`if not exists \\(\\s*select 1 from pg_constraint\\s+where conname = '${check}'`));
+      expect(sql).toMatch(new RegExp(
+        `if not exists \\(\\s*select 1 from pg_constraint\\s+where conname = '${check}'\\s+`
+        + `and conrelid = to_regclass\\('pilot\\.intervention_executions'\\)\\s*\\)`,
+      ));
     }
   });
 });
@@ -347,7 +372,7 @@ describe('the checks', () => {
       const drill = { ...DRILL_B, delivered_session_days: null };
       const workout = { ...drill, option_kind: 'workout', option_demand_level: null };
       for (const ok of [drill, { ...drill, option_demand_level: 'A' }, { ...drill, option_demand_level: 'C' }, workout,
-        { ...drill, option_version: 1 }]) {
+        { ...drill, option_version: 1 }, { ...drill, option_lineage_id: ' lin-padded ' }]) {
         await expect(insertExecution(client, ok)).resolves.toEqual(expect.any(String));
       }
       const bad: Array<Record<string, unknown>> = [
@@ -355,14 +380,29 @@ describe('the checks', () => {
         { ...drill, option_lineage_id: null },
         { ...drill, option_lineage_id: '' },
         { ...drill, option_lineage_id: '   ' },
+        { ...drill, option_lineage_id: '\t' },
+        { ...drill, option_lineage_id: '\n\r ' },
         { ...drill, option_version: null },
         { ...drill, option_version: 0 },
         { ...drill, option_version: -1 },
         { ...drill, option_recorded_on: null },
+        // A real day, written YYYY-MM-DD: no infinity, no BC date, no five-digit year.
+        { ...drill, option_recorded_on: 'infinity' },
+        { ...drill, option_recorded_on: '-infinity' },
+        { ...drill, option_recorded_on: '0044-03-15 BC' },
+        { ...drill, option_recorded_on: '10000-01-01' },
         { ...drill, option_demand_level: null },
         { ...drill, option_demand_level: 'D' },
         { ...drill, option_demand_level: 'b' },
         { ...workout, option_demand_level: 'A' },
+        // A workout is held to the same rules as a drill, the level apart.
+        { ...workout, option_lineage_id: null },
+        { ...workout, option_lineage_id: ' ' },
+        { ...workout, option_version: null },
+        { ...workout, option_version: 0 },
+        { ...workout, option_recorded_on: null },
+        { ...workout, option_recorded_on: 'infinity' },
+        { option_kind: 'workout' },
         { ...drill, option_kind: 'nutrition' },
         { ...drill, option_kind: '' },
         { option_lineage_id: 'lin-jab-ladder' },
@@ -380,7 +420,7 @@ describe('the checks', () => {
     }
   });
 
-  test('a day list is one-dimensional, not empty, and holds no NULL; repeats are two sessions', async () => {
+  test('a day list is one-dimensional, not empty, and holds no NULL or unreal day; repeats are two sessions', async () => {
     const client = await freshDatabase('iopt_days_check');
     try {
       const id = await insertExecution(client, { delivered_session_days: ['2026-12-02', '2026-12-02'] });
@@ -389,7 +429,8 @@ describe('the checks', () => {
         [id],
       );
       expect(stored.rows[0].days).toEqual(['2026-12-02', '2026-12-02']);
-      for (const literal of ['{}', '{2026-12-02,NULL}', '{NULL}', '{{2026-12-02},{2026-12-03}}']) {
+      for (const literal of ['{}', '{2026-12-02,NULL}', '{NULL}', '{{2026-12-02},{2026-12-03}}',
+        '{2026-12-02,infinity}', '{-infinity}', '{0044-03-15 BC}', '{10000-01-01}']) {
         const refused = await refusal(client.query(
           `insert into pilot.intervention_executions
              (organization_id, execution_id, lineage_id, version, athlete_id, protocol_id, protocol_version,
@@ -436,25 +477,26 @@ describe('reads and slices 2 and 6', () => {
       });
 
       const drill = await getExecution(ORG, drillId);
-      expect(drill).toMatchObject({
+      // Exactly these keys: nothing else rides along in the option.
+      expect({ option: drill!.option, on: drill!.option_recorded_on, days: drill!.delivered_session_days }).toEqual({
         option: { kind: 'drill', lineage_id: 'lin-jab-ladder', version: 3, demand_level: 'B' },
-        option_recorded_on: '2026-12-01',
-        delivered_session_days: ['2026-12-02', '2026-12-02', '2026-12-04'],
+        on: '2026-12-01',
+        days: ['2026-12-04', '2026-12-02', '2026-12-02'],
       });
       // Slice 2 (EpisodeExecution's option, recordedDay and sessionDays) and slice 6 (sessionDays):
       // two sessions on one day are two entries.
       expect(executionDeliveryFacts(drill!)).toEqual({
         option: { kind: 'drill', lineage: 'lin-jab-ladder', version: 3, demandLevel: 'B' },
         recordedDay: '2026-12-01',
-        sessionDays: ['2026-12-02', '2026-12-02', '2026-12-04'],
+        sessionDays: ['2026-12-04', '2026-12-02', '2026-12-02'],
       });
 
       const listed = await listExecutions(ORG, ATHLETE);
       const workout = listed.find((row) => row.execution_id === workoutId);
-      expect(workout).toMatchObject({
+      expect({ option: workout!.option, on: workout!.option_recorded_on, days: workout!.delivered_session_days }).toEqual({
         option: { kind: 'workout', lineage_id: 'lin-tpl-rounds', version: 1, demand_level: null },
-        option_recorded_on: '2026-11-30',
-        delivered_session_days: null,
+        on: '2026-11-30',
+        days: null,
       });
       expect(executionDeliveryFacts(workout!)).toEqual({
         option: { kind: 'workout', lineage: 'lin-tpl-rounds', version: 1, demandLevel: null },
@@ -514,7 +556,7 @@ describe('a correction', () => {
       expect(executionDeliveryFacts(corrected!)).toEqual({
         option: { kind: 'drill', lineage: 'lin-jab-ladder', version: 3, demandLevel: 'B' },
         recordedDay: '2026-12-01',
-        sessionDays: ['2026-12-02', '2026-12-02', '2026-12-04'],
+        sessionDays: ['2026-12-04', '2026-12-02', '2026-12-02'],
       });
 
       // Corrected again, closed this time: still carried.
@@ -526,6 +568,54 @@ describe('a correction', () => {
         correctedByAccountId: COACH,
       });
       expect(executionDeliveryFacts(closed!)).toEqual(executionDeliveryFacts(corrected!));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('carries an option with no days, and days with no option, each as it stands', async () => {
+    const client = await freshDatabase('iopt_correct_partial');
+    activeClient = client;
+    try {
+      // A workout recorded before any session, and sessions recorded with no option.
+      const optionOnly = await insertExecution(client, {
+        option_kind: 'workout', option_lineage_id: 'lin-tpl', option_version: 2, option_recorded_on: '2026-11-30',
+      });
+      const daysOnly = await insertExecution(client, { delivered_session_days: ['2026-12-03', '2026-12-01'] });
+      const fix = (executionId: string) => correctExecution({
+        organizationId: ORG, executionId, correctionReason: 'typo', notes: 'fixed', correctedByAccountId: COACH,
+      });
+      expect(executionDeliveryFacts((await fix(optionOnly))!)).toEqual({
+        option: { kind: 'workout', lineage: 'lin-tpl', version: 2, demandLevel: null }, recordedDay: '2026-11-30', sessionDays: [],
+      });
+      expect(executionDeliveryFacts((await fix(daysOnly))!)).toEqual({
+        option: null, recordedDay: null, sessionDays: ['2026-12-03', '2026-12-01'],
+      });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('copies the version it corrects, not the first one', async () => {
+    const client = await freshDatabase('iopt_correct_current');
+    activeClient = client;
+    try {
+      const original = await insertExecution(client, DRILL_B);
+      const second = await correctExecution({
+        organizationId: ORG, executionId: original, correctionReason: 'typo', notes: 'one', correctedByAccountId: COACH,
+      });
+      // The second version now differs from the first (as PR b's writer will make it).
+      await client.query(
+        `update pilot.intervention_executions set option_version = 4, option_demand_level = 'C',
+           delivered_session_days = '{2026-12-05}' where execution_id = $1`,
+        [second!.execution_id],
+      );
+      const third = await correctExecution({
+        organizationId: ORG, executionId: second!.execution_id, correctionReason: 'typo', notes: 'two', correctedByAccountId: COACH,
+      });
+      expect(executionDeliveryFacts(third!)).toEqual({
+        option: { kind: 'drill', lineage: 'lin-jab-ladder', version: 4, demandLevel: 'C' }, recordedDay: '2026-12-01', sessionDays: ['2026-12-05'],
+      });
     } finally {
       await client.end();
     }
@@ -618,7 +708,7 @@ describe('the runner', () => {
 
   test('refuses a pre-existing column of another type, with a default, or NOT NULL', async () => {
     for (const [name, column, ready] of [
-      ['iopt_runner_type', 'delivered_session_days text[] null', 'delivered_session_days_ready'],
+      ['iopt_runner_type', 'option_version bigint null', 'option_version_ready'],
       ['iopt_runner_default', "option_kind text default 'drill'", 'option_kind_ready'],
       // NOT NULL with no default (the table here has no rows), so only the NOT NULL rule can refuse it.
       ['iopt_runner_not_null', 'option_version integer not null', 'option_version_ready'],
@@ -631,6 +721,25 @@ describe('the runner', () => {
       } finally {
         await client.end();
       }
+    }
+  });
+
+  test('refuses a day list of text, and leaves it as it was', async () => {
+    const client = await freshDatabase('iopt_runner_days_text');
+    try {
+      await client.query('alter table pilot.intervention_executions drop column delivered_session_days');
+      await client.query('alter table pilot.intervention_executions add column delivered_session_days text[] null');
+      // The days check compares dates, so it cannot be added over text: the run stops there, and rolls back.
+      const failure = await refusal(applyRunner(client, migrationSql));
+      expect(describeFailure(failure)).toMatch(/^INTERVENTION_EXECUTION_OPTION_SESSIONS_APPLY_FAILED \(SQLSTATE [0-9A-Z]{5}\)$/);
+      const column = await client.query(
+        `select format_type(atttypid, atttypmod) as type from pg_attribute
+          where attrelid = 'pilot.intervention_executions'::regclass and attname = 'delivered_session_days'`,
+      );
+      expect(column.rows).toEqual([{ type: 'text[]' }]);
+      expect((await client.query('select 1 from pg_constraint where conname = $1', [DAYS_CHECK])).rows).toEqual([]);
+    } finally {
+      await client.end();
     }
   });
 

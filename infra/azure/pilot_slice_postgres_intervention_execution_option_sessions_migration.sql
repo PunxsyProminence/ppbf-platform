@@ -21,6 +21,8 @@
 -- Three checks:
 --   the option is all there or not there at all, with a drill at A, B or C and a workout at none;
 --   a day list is one-dimensional, not empty, and holds no NULL;
+--   every day (the recorded one too) is a real day, written YYYY-MM-DD: no infinity, no BC
+--   date, no five-digit year;
 --   work recorded as not delivered holds no session days (#3189 cannot read such a row).
 -- No foreign key names the drill or template: one pair of columns points into two tables, and a
 -- library drill row can be deleted (apps/web/scripts/pilot-duplicate-reference-drills.mjs). The
@@ -33,9 +35,10 @@
 -- Requires pilot.intervention_executions (pilot_slice_postgres_intervention_executions_migration.sql);
 -- the `all` chain runs it first.
 --
--- Idempotent and lock-free on a re-run: the columns are added only when one of them is missing, and
--- each check only when this table has no check of that name, so a second run (the `all` chain)
--- neither takes this table's exclusive lock nor re-scans it. A same-named column or check with any
+-- Idempotent and lock-free on a re-run: the columns (with their comments) are added only when one of
+-- them is missing, and each check only when this table has no check of that name, so a second run
+-- (the `all` chain) takes no lock on this table and does not re-scan it. (The runner's readiness
+-- check then takes only a reader's lock, to print each check.) A same-named column or check with any
 -- other definition is left for the runner's readiness check to refuse. Additive only: nothing is
 -- dropped, nothing is updated. No `begin;`/`commit;` here: the runner
 -- (apps/web/scripts/pilot-apply-intervention-execution-option-sessions-migration.mjs) opens the
@@ -60,6 +63,19 @@ begin
       add column if not exists option_demand_level text null,
       add column if not exists option_recorded_on date null,
       add column if not exists delivered_session_days date[] null;
+    -- Here, not on every run: a comment takes a lock on the table too.
+    comment on column pilot.intervention_executions.option_kind is
+      'Which option the work was: drill (a pilot.drill_library version) or workout (a pilot.workout_templates version). NULL when not recorded.';
+    comment on column pilot.intervention_executions.option_lineage_id is
+      'The lineage of the recorded drill or template. NULL exactly when option_kind is.';
+    comment on column pilot.intervention_executions.option_version is
+      'The version of the recorded drill or template, from 1. NULL exactly when option_kind is.';
+    comment on column pilot.intervention_executions.option_demand_level is
+      'A, B or C for a recorded drill; NULL for a workout and when no option is recorded.';
+    comment on column pilot.intervention_executions.option_recorded_on is
+      'The gym day the option was written on the execution. NULL exactly when option_kind is.';
+    comment on column pilot.intervention_executions.delivered_session_days is
+      'One gym day per delivered session; two sessions on one day are two entries. NULL when not recorded, and always NULL when adherence is not_delivered.';
   end if;
 end
 $pilot_intervention_executions_option_sessions_columns$;
@@ -79,9 +95,10 @@ begin
             option_lineage_id is null and option_version is null
             and option_demand_level is null and option_recorded_on is null
           else
-            option_lineage_id is not null and length(btrim(option_lineage_id)) > 0
+            option_lineage_id is not null and option_lineage_id ~ '[^[:space:]]'
             and option_version is not null and option_version >= 1
             and option_recorded_on is not null
+            and option_recorded_on between '0001-01-01' and '9999-12-31'
             and case option_kind
                   when 'drill' then option_demand_level is not null and option_demand_level in ('A', 'B', 'C')
                   when 'workout' then option_demand_level is null
@@ -105,7 +122,8 @@ begin
         case
           when delivered_session_days is null then true
           when array_ndims(delivered_session_days) is distinct from 1 then false
-          else array_position(delivered_session_days, null) is null
+          when array_position(delivered_session_days, null) is not null then false
+          else '0001-01-01'::date <= all(delivered_session_days) and '9999-12-31'::date >= all(delivered_session_days)
         end
       );
   end if;
@@ -126,16 +144,3 @@ begin
   end if;
 end
 $pilot_intervention_executions_not_delivered_days_check$;
-
-comment on column pilot.intervention_executions.option_kind is
-  'Which option the work was: drill (a pilot.drill_library version) or workout (a pilot.workout_templates version). NULL when not recorded.';
-comment on column pilot.intervention_executions.option_lineage_id is
-  'The lineage of the recorded drill or template. NULL exactly when option_kind is.';
-comment on column pilot.intervention_executions.option_version is
-  'The version of the recorded drill or template, from 1. NULL exactly when option_kind is.';
-comment on column pilot.intervention_executions.option_demand_level is
-  'A, B or C for a recorded drill; NULL for a workout and when no option is recorded.';
-comment on column pilot.intervention_executions.option_recorded_on is
-  'The gym day the option was written on the execution. NULL exactly when option_kind is.';
-comment on column pilot.intervention_executions.delivered_session_days is
-  'One gym day per delivered session; two sessions on one day are two entries. NULL when not recorded, and always NULL when adherence is not_delivered.';
