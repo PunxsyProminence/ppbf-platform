@@ -326,8 +326,11 @@ function Part({ made, className, name, children }: {
 }
 
 /** What the last press came to, in the new drawing: beside what was pressed, and brought into sight. A word that all went
-    well does not move the page under somebody who is typing somewhere else; a refusal does. */
-function Answer({ done, wrong, about }: { readonly done: string; readonly wrong: string; readonly about?: string }) {
+    well does not move the page under somebody who is typing somewhere else; a refusal does. While the list is read again
+    the sheet still says what it said before (`rereading`), and that is told here too, not only at the top of the list. */
+function Answer({ done, wrong, about, rereading }: {
+  readonly done: string; readonly wrong: string; readonly about?: string; readonly rereading?: boolean;
+}) {
   const line = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const at = document.activeElement;
@@ -338,6 +341,7 @@ function Answer({ done, wrong, about }: { readonly done: string; readonly wrong:
     <div ref={line} className={s.answer}>
       {about ? <p className="t-body m-0 font-semibold">{about}</p> : null}
       {done ? <p role="status" className="t-data m-0 text-[color:var(--brass-300)]">{done}</p> : null}
+      {done && rereading ? <p className="t-muted m-0">Loading plans...</p> : null}
       {wrong ? (
         <div role="alert" className={s.warn}>
           <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">{wrong}</p>
@@ -409,6 +413,8 @@ export default function CoachDevelopmentBlocksPage() {
      this file should have copied in the first place. Found by review on
      #771. */
   const blocksAthleteRef = useRef('');
+  // The list as it was last read. A press holds the list of the moment it was made, and its answer may come after a newer one.
+  const newestBlocksRef = useRef<DevelopmentBlock[]>([]);
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
@@ -422,12 +428,14 @@ export default function CoachDevelopmentBlocksPage() {
   } | null>(null);
   const [message, putMessage] = useState('');
   const [errorMessage, putErrorMessage] = useState('');
-  /* Which press the words above answer. The new drawing puts them beside it: an answer can come after the coach
-     went on to another block, so the place is set with the words and not with the press. */
-  const [answerPlace, setAnswerPlace] = useState<AnswerPlace>(NEW_PLAN);
+  /* Which press each of the words above answers. The new drawing puts them beside it: an answer can come after the
+     coach went on to another block, so the place is set with the words and not with the press; and one block can be
+     refused while another is saved, so each has a place of its own. */
+  const [messagePlace, setMessagePlace] = useState<AnswerPlace>(NEW_PLAN);
+  const [errorPlace, setErrorPlace] = useState<AnswerPlace>(NEW_PLAN);
   const tellAt = (place: AnswerPlace) => ({
-    setMessage: (text: string) => { if (text) setAnswerPlace(place); putMessage(text); },
-    setErrorMessage: (text: string) => { if (text) setAnswerPlace(place); putErrorMessage(text); },
+    setMessage: (text: string) => { if (text) setMessagePlace(place); putMessage(text); },
+    setErrorMessage: (text: string) => { if (text) setErrorPlace(place); putErrorMessage(text); },
   });
   const tellAtBlock = (blockId: string, part: BlockPart) => tellAt({
     blockId, part, title: blocks.find((block) => block.block_id === blockId)?.title ?? '',
@@ -555,12 +563,15 @@ export default function CoachDevelopmentBlocksPage() {
   const [reviewBusyBlockId, setReviewBusyBlockId] = useState<string | null>(null);
 
   /* The open edit forms, by block. The old drawing has one at a time; in the new one a second does not take
-     away what was typed in the first. */
+     away what was typed in the first. A change of athlete shuts them all (selectAthlete). */
   const [editForms, setEditForms] = useState<Record<string, typeof EMPTY_FORM>>({});
   const closeEdit = (blockId: string) => setEditForms((prior) => (
     Object.fromEntries(Object.entries(prior).filter(([id]) => id !== blockId))
   ));
-  const [editBusy, setEditBusy] = useState(false);
+  // Which block's edit is out. In the new drawing another can be open beside it, and only the one that was sent is held
+  // and says so; the old drawing says it on the form that is open.
+  const [editBusyId, setEditBusyId] = useState<string | null>(null);
+  const editIsOut = (blockId: string) => (made ? editBusyId === blockId : editBusyId !== null);
 
   /* OBJECTIVES ARE LOADED PER BLOCK, ON DEMAND.
      A coach with a dozen blocks on screen has no use for a dozen extra reads,
@@ -585,7 +596,8 @@ export default function CoachDevelopmentBlocksPage() {
   >({});
   // By block, so that in the new drawing what was typed is still there when a panel is opened again.
   const [objectiveForms, setObjectiveForms] = useState<Record<string, typeof EMPTY_OBJECTIVE_FORM>>({});
-  const [objectiveBusy, setObjectiveBusy] = useState(false);
+  // The block whose new objective is out, so that no other block says "Saving…".
+  const [objectiveSavingId, setObjectiveSavingId] = useState<string | null>(null);
   const [objectiveMovingId, setObjectiveMovingId] = useState<string | null>(null);
 
   /* The domain vocabulary, from the server. Not a local constant: the ten
@@ -968,6 +980,7 @@ export default function CoachDevelopmentBlocksPage() {
       // the request for the CURRENT athlete is still coming.
       if (blocksAthleteRef.current !== forAthleteId) return null;
       const loaded = payload.blocks ?? [];
+      newestBlocksRef.current = loaded;
       setBlocks(loaded);
       setBlocksState('loaded');
       // The one exception below (ROUTE-1, GO'd on #2484): one gaps read and one
@@ -993,6 +1006,7 @@ export default function CoachDevelopmentBlocksPage() {
       // A failure for an athlete nobody is looking at any more must not blank
       // the panel belonging to the one they are.
       if (blocksAthleteRef.current !== forAthleteId) return null;
+      newestBlocksRef.current = [];
       setBlocks([]);
       setBlocksState('unavailable');
       setProposalsState('idle');
@@ -1191,14 +1205,14 @@ export default function CoachDevelopmentBlocksPage() {
     const tell = tellAtBlock(blockId, 'objectives');
     const { setMessage, setErrorMessage } = tell;
     event.preventDefault();
-    if (objectiveBusy) return;
+    if (objectiveSavingId) return;
 
     const objectiveForm = objectiveForms[blockId] ?? EMPTY_OBJECTIVE_FORM;
     const sentObjective = { ...objectiveForm };
     const objectivesBefore = objectivesState[blockId] === 'loaded'
       ? new Set((objectivesByBlock[blockId] ?? []).map((row) => row.objective_id))
       : null;
-    setObjectiveBusy(true);
+    setObjectiveSavingId(blockId);
     setMessage('');
     setErrorMessage('');
     try {
@@ -1223,7 +1237,7 @@ export default function CoachDevelopmentBlocksPage() {
       setObjectiveForms((prior) => ({ ...prior, [blockId]: EMPTY_OBJECTIVE_FORM }));
       setMessage('Objective saved.');
       // A new objective quiets RC-3 for older gaps; its inputs must see it.
-      void loadProposalInputs(athleteId, blocks);
+      void loadProposalInputs(athleteId, made ? newestBlocksRef.current : blocks);
       await loadObjectives(blockId);
     } catch {
       const list = await loadObjectives(blockId);
@@ -1246,7 +1260,7 @@ export default function CoachDevelopmentBlocksPage() {
         });
       }
     } finally {
-      setObjectiveBusy(false);
+      setObjectiveSavingId(null);
     }
   }
 
@@ -1430,7 +1444,7 @@ export default function CoachDevelopmentBlocksPage() {
      athlete cannot be changed, so its answer and re-read land under the
      athlete it was for. A new block and a route change handle a switch
      themselves (submitBlock, applyProposal), so they do not hold it. */
-  const blockWriteOut = editBusy || targetBusyId !== null || linkBusyBlockId !== null || objectiveBusy
+  const blockWriteOut = editBusyId !== null || targetBusyId !== null || linkBusyBlockId !== null || objectiveSavingId !== null
     || objectiveMovingId !== null || objectiveBusyKey !== null || reviewBusyBlockId !== null
     || outcomeSavingKey !== null;
 
@@ -1446,8 +1460,9 @@ export default function CoachDevelopmentBlocksPage() {
        of the new read. A clear here would be a second mechanism for the same
        property -- and a mutation test proved it redundant: removing it broke
        nothing, because the state machine was doing the work. */
-    // A form is one block's, and a block is one athlete's: in the new drawing it is still there when the coach comes back.
-    if (!made) setEditForms({});
+    // An edit holds the block as it was when it was opened. A proposal applied meanwhile, or another coach, may change
+    // it before this coach comes back, and Save would put the old dates, words and status back over it.
+    setEditForms({});
     setMessage('');
     setErrorMessage('');
     unconfirmedSaveRef.current = null;
@@ -1603,8 +1618,8 @@ export default function CoachDevelopmentBlocksPage() {
     const tell = tellAtBlock(blockId, 'edit');
     const { setMessage, setErrorMessage } = tell;
     const editForm = editForms[blockId];
-    if (editBusy || !editForm) return;
-    setEditBusy(true);
+    if (editBusyId || !editForm) return;
+    setEditBusyId(blockId);
     setMessage('');
     setErrorMessage('');
     try {
@@ -1632,7 +1647,7 @@ export default function CoachDevelopmentBlocksPage() {
     } catch {
       setErrorMessage('That change could not be saved. The block is unchanged.');
     } finally {
-      setEditBusy(false);
+      setEditBusyId(null);
     }
   }
 
@@ -1731,7 +1746,9 @@ export default function CoachDevelopmentBlocksPage() {
       // Re-read, so a rule that no longer holds stops proposing.
       await loadBlocks(forAthleteId);
     } catch {
-      setErrorMessage('That change could not be saved. The block is unchanged.');
+      // The coach moved on: the ruled words, under the next athlete's name, and not this block's title.
+      if (blocksAthleteRef.current !== forAthleteId) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+      else setErrorMessage('That change could not be saved. The block is unchanged.');
     } finally {
       setProposalBusyKey(null);
     }
@@ -1748,12 +1765,13 @@ export default function CoachDevelopmentBlocksPage() {
   const listShown = blocksState === 'loaded' || (made && blocksState === 'loading' && blocks.length > 0
     && blocks.every((block) => block.athlete_id === athleteId));
   const rereading = blocksState !== 'loaded';
-  const saidSomething = message !== '' || errorMessage !== '';
-  const saidOnASheet = made && listShown && blocks.some((block) => block.block_id === answerPlace.blockId);
-  const answerAt = (blockId: string, part: BlockPart) => (
-    saidOnASheet && saidSomething && answerPlace.blockId === blockId && answerPlace.part === part
-      ? <Answer key={`answer-${part}`} done={message} wrong={errorMessage} /> : null
-  );
+  const onASheet = (place: AnswerPlace) => made && listShown && blocks.some((block) => block.block_id === place.blockId);
+  const answerAt = (blockId: string, part: BlockPart) => {
+    const here = (place: AnswerPlace) => onASheet(place) && place.blockId === blockId && place.part === part;
+    const done = here(messagePlace) ? message : '';
+    const wrong = here(errorPlace) ? errorMessage : '';
+    return done || wrong ? <Answer key={`answer-${part}`} done={done} wrong={wrong} rereading={rereading} /> : null;
+  };
 
   return (
     <RoleStandaloneView
@@ -1955,9 +1973,12 @@ export default function CoachDevelopmentBlocksPage() {
               </div>
             ) : null}
             {/* An answer about a block whose sheet is not on the table comes here too, and names the block. */}
-            {made && saidSomething && !saidOnASheet && (
-              <Answer key="answer" done={message} wrong={errorMessage} about={answerPlace.title} />
-            )}
+            {made && message && !onASheet(messagePlace) ? (
+              <Answer key="done" done={message} wrong="" about={messagePlace.title} />
+            ) : null}
+            {made && errorMessage && !onASheet(errorPlace) ? (
+              <Answer key="wrong" done="" wrong={errorMessage} about={errorPlace.title} />
+            ) : null}
           </section>
         )}
 
@@ -2619,7 +2640,7 @@ export default function CoachDevelopmentBlocksPage() {
                           <label htmlFor={`edit-title-${block.block_id}`} className="t-label">Title</label>
                           <input
                             id={`edit-title-${block.block_id}`}
-                            readOnly={made && editBusy}
+                            readOnly={made && editIsOut(block.block_id)}
                             value={editForms[block.block_id].title}
                             onChange={(event) => updateEditForm(block.block_id, { title: event.target.value })}
                             className="input"
@@ -2629,7 +2650,7 @@ export default function CoachDevelopmentBlocksPage() {
                           <label htmlFor={`edit-emphasis-${block.block_id}`} className="t-label">Training emphasis</label>
                           <textarea
                             id={`edit-emphasis-${block.block_id}`}
-                            readOnly={made && editBusy}
+                            readOnly={made && editIsOut(block.block_id)}
                             value={editForms[block.block_id].training_emphasis}
                             onChange={(event) => updateEditForm(block.block_id, { training_emphasis: event.target.value })}
                             rows={3}
@@ -2641,7 +2662,7 @@ export default function CoachDevelopmentBlocksPage() {
                             <label htmlFor={`edit-start-${block.block_id}`} className="t-label">Starts on</label>
                             <input
                               id={`edit-start-${block.block_id}`}
-                              readOnly={made && editBusy}
+                              readOnly={made && editIsOut(block.block_id)}
                               type="date"
                               value={editForms[block.block_id].starts_on}
                               onChange={(event) => updateEditForm(block.block_id, { starts_on: event.target.value })}
@@ -2652,7 +2673,7 @@ export default function CoachDevelopmentBlocksPage() {
                             <label htmlFor={`edit-end-${block.block_id}`} className="t-label">Ends on</label>
                             <input
                               id={`edit-end-${block.block_id}`}
-                              readOnly={made && editBusy}
+                              readOnly={made && editIsOut(block.block_id)}
                               type="date"
                               value={editForms[block.block_id].ends_on}
                               onChange={(event) => updateEditForm(block.block_id, { ends_on: event.target.value })}
@@ -2664,7 +2685,7 @@ export default function CoachDevelopmentBlocksPage() {
                           <label htmlFor={`edit-status-${block.block_id}`} className="t-label">Status</label>
                           <select
                             id={`edit-status-${block.block_id}`}
-                            disabled={made && editBusy}
+                            disabled={made && editIsOut(block.block_id)}
                             value={editForms[block.block_id].status}
                             onChange={(event) => updateEditForm(block.block_id, { status: event.target.value as BlockStatus })}
                             className="select"
@@ -2680,10 +2701,10 @@ export default function CoachDevelopmentBlocksPage() {
                             onClick={() => void saveEdit(block.block_id)}
                             /* ROUTE-1b: also held while a proposal saves and re-reads, so the
                                form cannot send a date the proposal has just replaced. */
-                            disabled={editBusy || proposalBusyKey !== null || rereading}
+                            disabled={editBusyId !== null || proposalBusyKey !== null || rereading}
                             className="btn disabled:cursor-not-allowed disabled:opacity-60"
                           >
-                            {editBusy ? 'Saving…' : 'Save changes'}
+                            {editIsOut(block.block_id) ? 'Saving…' : 'Save changes'}
                           </button>
                           <button type="button" onClick={() => closeEdit(block.block_id)} className="btn btn--ghost">
                             Cancel
@@ -2816,7 +2837,7 @@ export default function CoachDevelopmentBlocksPage() {
                                 </label>
                                 <select
                                   id={`obj-domain-${block.block_id}`}
-                                  disabled={made && objectiveBusy}
+                                  disabled={made && objectiveSavingId === block.block_id}
                                   value={(objectiveForms[block.block_id] ?? EMPTY_OBJECTIVE_FORM).domain}
                                   onChange={(event) => updateObjectiveForm(block.block_id, { domain: event.target.value })}
                                   className="select"
@@ -2833,7 +2854,7 @@ export default function CoachDevelopmentBlocksPage() {
                                 </label>
                                 <textarea
                                   id={`obj-text-${block.block_id}`}
-                                  readOnly={made && objectiveBusy}
+                                  readOnly={made && objectiveSavingId === block.block_id}
                                   value={(objectiveForms[block.block_id] ?? EMPTY_OBJECTIVE_FORM).objective}
                                   onChange={(event) => updateObjectiveForm(block.block_id, { objective: event.target.value })}
                                   rows={2}
@@ -2843,10 +2864,10 @@ export default function CoachDevelopmentBlocksPage() {
                               </div>
                               <button
                                 type="submit"
-                                disabled={objectiveBusy}
+                                disabled={objectiveSavingId !== null}
                                 className="btn disabled:cursor-not-allowed disabled:opacity-60"
                               >
-                                {objectiveBusy ? 'Saving…' : 'Add objective'}
+                                {objectiveSavingId === block.block_id ? 'Saving…' : 'Add objective'}
                               </button>
                             </form>
                           )}

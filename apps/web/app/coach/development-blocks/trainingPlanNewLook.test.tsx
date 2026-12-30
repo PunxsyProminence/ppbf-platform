@@ -35,10 +35,13 @@ const GAP = { gap_id: 'gap-1', gap_type: 'technique', gap_description: 'Drops th
 const TEMPLATE = { id: 'power', name: 'Power', title: 'Power block', emphasis: 'Strength into speed.', evidence: [{ tag: 'PS', text: 'A strike can happen in under 300 ms.' }] };
 
 type Answered = 'saved' | 'refused' | 'lost' | 'waiting';
-interface Server { write?: Answered; fails?: RegExp; waits?: RegExp; failsAfterWrite?: boolean; empty?: boolean; noBlocks?: boolean; adult?: boolean; arrives?: object; roster?: object[] }
+interface Server { write?: Answered; fails?: RegExp; waits?: RegExp; failsAfterWrite?: boolean; empty?: boolean; noBlocks?: boolean; adult?: boolean; arrives?: object; roster?: object[]; blocks?: object[] }
 let server: Server = {};
 let asked: string[] = [];
 let answerNow: () => void = () => {};
+/** The writes still out (a server that is 'waiting'), oldest first, and the same for the reads it holds back. */
+let writesOut: ((how: 'saved' | 'refused' | 'lost') => void)[] = [];
+let readsOut: (() => void)[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
@@ -46,6 +49,8 @@ async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
   server = now;
   asked = [];
+  writesOut = [];
+  readsOut = [];
   let wrote = false;
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '');
@@ -53,16 +58,23 @@ async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
     // The shell asks who is signed in; that is not this page's.
     if (url.includes('/auth/session')) return Promise.resolve({ ok: false, status: 401, json: async () => ({}) });
     asked.push(`${method} ${url} ${String(init?.body ?? '')}`);
-    const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     if (method !== 'GET') {
       wrote = true;
       if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (server.write === 'refused') return answer({ error: 'The server says no.' }, 400);
-      if (server.write === 'waiting') return new Promise((resolve) => { answerNow = () => resolve({ ok: true, status: 200, json: async () => ({ ok: true }) }); });
+      if (server.write === 'waiting') return new Promise((resolve, reject) => {
+        const as = (how: 'saved' | 'refused' | 'lost') => (how === 'lost' ? reject(new TypeError('Failed to fetch')) : resolve(how === 'saved' ? answer({ ok: true }) : answer({ error: 'The server says no.' }, 400)));
+        writesOut.push(as);
+        answerNow = () => as('saved');
+      });
       return answer({ ok: true, created: true });
     }
     if (server.fails?.test(url) || (wrote && server.failsAfterWrite)) return answer({}, 503);
-    if (server.waits?.test(url)) return new Promise(() => {});
+    if (server.waits?.test(url)) return new Promise((resolve) => { readsOut.push(() => resolve(read(url))); });
+    return read(url);
+  }) as unknown as typeof fetch;
+  const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+  function read(url: string) {
     const has = <T,>(rows: T[]) => (server.empty ? [] : rows);
     if (url.includes('/coach/athletes')) return answer({ items: server.roster ?? [{ athlete_id: 'ath-1', full_name: LONG }, { athlete_id: 'ath-2', full_name: 'Marcus Webb' }] });
     if (url.includes('-templates')) return answer({ athlete_is_adult: server.adult ?? true, templates: (server.adult ?? true) || url.includes('minor_opt_in') ? [TEMPLATE] : [] });
@@ -70,14 +82,14 @@ async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
     if (url.includes('targets=options')) return answer({ options: has([EVENT]) });
     if (url.includes('runs=options')) return answer({ runs: has([run('run-1'), run('run-2')]), has_more: true });
     if (url.includes('/development-block-objectives')) return answer({ objectives: has([aim('obj-1', 'Jab off the back foot.'), aim('obj-2', 'Slip, then answer.')]) });
-    if (url.includes('/development-blocks')) return answer({ blocks: url.includes('ath-1') && !server.noBlocks ? ([...BLOCKS, ...(wrote && server.arrives ? [server.arrives] : [])]) : [] });
+    if (url.includes('/development-blocks')) return answer({ blocks: url.includes('ath-1') && !server.noBlocks ? ([...(server.blocks ?? BLOCKS), ...(wrote && server.arrives ? [server.arrives] : [])]) : [] });
     if (url.includes('/block-review')) return answer({ reviews: has([REVIEW]), evidence: [{ key: 'a', label: 'Training attempts recorded', recorded: 3, openInWindow: 1, recent: [{ when: '2026-09-09', detail: 'Rope' }] }] });
     if (url.includes('/session-objective-links')) return answer({ objectives: has([aim('obj-1', 'Jab off the back foot.'), aim('obj-2', 'Slip, then answer.')]), links: [{ run_id: 'run-1', objective_id: 'obj-1', linked_by_account_id: 'acct-a' }] });
     if (url.includes('/session-block-links')) return answer({ sessions: has([run('run-1')]) });
     if (url.includes('/session-objective-outcomes')) return answer({ outcomes: has([OUTCOME]) });
     if (url.includes('/progression/gaps')) return answer({ items: [GAP] });
     throw new Error(`Nobody answers ${url}`);
-  }) as unknown as typeof fetch;
+  }
   const { container } = render(<CoachDevelopmentBlocksPage />);
   await settle();
   if (pick) await choose('Which athlete', pick);
@@ -87,6 +99,7 @@ const sheet = (title: string) => within([...document.querySelectorAll('li')].fin
 const press = async (name: string | RegExp, on = sheet('Winter technical block')) => { fireEvent.click(on.getAllByRole('button', { name })[0]); await settle(); };
 const type = (label: string | RegExp, value: string, nth = 0) => fireEvent.change(screen.getAllByLabelText(label)[nth], { target: { value } });
 async function choose(label: string | RegExp, value: string, nth = 0) { type(label, value, nth); await settle(); }
+const answerOldest = async (how: 'saved' | 'refused' | 'lost') => { await act(async () => { writesOut.shift()?.(how); }); await settle(); };
 const all = within(document.body);
 const openAll = async () => { for (const panel of ['Sessions', 'Plan vs actual', 'Edit block', 'Objectives']) await press(panel); };
 const newPlan = () => { type('Title', 'Spring block'); type('Training emphasis', 'Feet first.'); type('Starts on', '2027-03-01'); type('Ends on', '2027-04-01'); };
@@ -265,7 +278,8 @@ describe('the new table', () => {
     await act(async () => { why.focus(); });
     server = { write: 'saved', waits: /development-blocks\?athlete/ };
     await choose('Change what this block is preparing for', '');
-    expect(screen.getByText('Loading plans...')).toBeTruthy();
+    // Over the sheets, and beside the answer.
+    expect(screen.getAllByText('Loading plans...').map((one) => one.parentElement?.className)).toEqual(['record', 'answer']);
     expect(document.activeElement).toBe(why);
     expect(why.value).toBe('Snow, twice.');
     for (const held of ['Save changes', 'Edit block']) screen.getAllByRole('button', { name: held }).forEach((one) => expect((one as HTMLButtonElement).disabled).toBe(true));
@@ -303,11 +317,11 @@ describe('the new table', () => {
     expect((screen.getByLabelText('What this is trying to move') as HTMLTextAreaElement).value).toBe('');
     await press('Objectives');
     expect((screen.getByLabelText('What this is trying to move') as HTMLTextAreaElement).value).toBe('Half an aim');
-    // An athlete's edit is the block's own: gone from the table with the block, and there again with it.
+    // An edit is shut when the coach goes to another athlete: what is stored can change before they come back.
     await choose('Which athlete', 'ath-2');
     expect(screen.getAllByLabelText('Title')).toHaveLength(1);
     await choose('Which athlete', 'ath-1');
-    expect((screen.getAllByLabelText('Title')[1] as HTMLInputElement).value).toBe('Half a thought');
+    expect(screen.getAllByLabelText('Title')).toHaveLength(1);
   });
 
   it('holds a form as it was sent while the request is out', async () => {
@@ -322,6 +336,121 @@ describe('the new table', () => {
     expect((screen.getByLabelText('What this is trying to move') as HTMLTextAreaElement).readOnly).toBe(true);
     // The form for a new block is left open: it is emptied only while it still says what was sent.
     expect((screen.getAllByLabelText('Title')[0] as HTMLInputElement).readOnly).toBe(false);
+  });
+});
+
+describe.each(['old', 'new'] as const)('an answer that comes late, in the %s look', (look) => {
+  const edit = (title: string) => sheet(title).getAllByRole('button').filter((one) => /^(Save changes|Saving…)$/.test(one.textContent ?? ''));
+  const box = (id: string) => document.getElementById(id) as HTMLInputElement;
+  const RULED = 'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+
+  it('an edit left open is shut by a change of athlete, so it cannot put an old end date back', async () => {
+    await open(look, { write: 'waiting' });
+    await press('Edit block');
+    await press('Apply: change end date');
+    await choose('Which athlete', 'ath-2');
+    server = { write: 'saved', blocks: [{ ...BLOCKS[0], ends_on: '2026-10-20' }, BLOCKS[1]] };
+    await answerOldest('saved');
+    await choose('Which athlete', 'ath-1');
+    expect(edit('Winter technical block')).toEqual([]);
+    await press('Edit block');
+    expect(box('edit-end-blk-1').value).toBe('2026-10-20');
+    await press('Save changes');
+    expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => /"ends_on":"([^"]+)"/.exec(one)?.[1])).toEqual(['2026-10-20', '2026-10-20']);
+  });
+
+  it('nor the words and the status another coach has changed meanwhile', async () => {
+    await open(look, {});
+    await press('Edit block');
+    await choose('Which athlete', 'ath-2');
+    server = { blocks: [{ ...BLOCKS[0], status: 'completed', training_emphasis: 'Words of another coach.' }] };
+    await choose('Which athlete', 'ath-1');
+    expect(edit('Winter technical block')).toEqual([]);
+    await press('Edit block');
+    expect([box('edit-status-blk-1').value, box('edit-emphasis-blk-1').value]).toEqual(['completed', 'Words of another coach.']);
+  });
+
+  it.each(['ath-2', 'ath-1'])('a proposed change with no answer after the coach moved on, now on %s: said of the athlete before, and never of the wrong one', async (then) => {
+    const page = await open(look, { write: 'waiting' });
+    await press('Apply: change end date');
+    await choose('Which athlete', 'ath-2');
+    if (then === 'ath-1') await choose('Which athlete', 'ath-1');
+    await answerOldest('lost');
+    expect(answered()).toEqual([then === 'ath-2' ? RULED : 'That change could not be saved. The block is unchanged.']);
+    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|The block is unchanged/);
+  });
+
+  it('an objective that is sent says so on its own block, and on no other', async () => {
+    await open(look, { write: 'waiting' });
+    await press('Objectives');
+    type('Domain', 'mental'); type('What this is trying to move', 'Breathes out.');
+    await press('Add objective');
+    expect(sheet('Winter technical block').getByRole('button', { name: 'Saving…' })).toBeTruthy();
+    await press('Objectives', sheet('Autumn block'));
+    const other = sheet('Autumn block').getByRole('button', { name: 'Add objective' }) as HTMLButtonElement;
+    // One at a time, as ever; but nothing says that this one is on its way, and its boxes take words.
+    expect(other.disabled).toBe(true);
+    expect([box('obj-domain-blk-2').disabled, box('obj-text-blk-2').readOnly]).toEqual([false, false]);
+  });
+});
+
+describe('two blocks at once on the new table', () => {
+  const beside = () => [...document.querySelectorAll('.answer')].map((one) => [one.closest('li')?.querySelector('.called')?.textContent ?? 'the tray', one.textContent]);
+
+  it('an edit that is sent holds its own form and says so there, and the other goes on taking words', async () => {
+    await open('new', { write: 'waiting' });
+    await press('Edit block');
+    await press('Edit block', sheet('Autumn block'));
+    await press('Save changes');
+    expect(sheet('Winter technical block').getByRole('button', { name: 'Saving…' })).toBeTruthy();
+    expect((sheet('Autumn block').getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+    const held = (id: string) => ['title', 'emphasis', 'start', 'end'].map((part) => (document.getElementById(`edit-${part}-${id}`) as HTMLInputElement).readOnly);
+    expect([held('blk-1'), held('blk-2')]).toEqual([[true, true, true, true], [false, false, false, false]]);
+    expect(['blk-1', 'blk-2'].map((id) => (document.getElementById(`edit-status-${id}`) as HTMLSelectElement).disabled)).toEqual([true, false]);
+    fireEvent.change(document.getElementById('edit-title-blk-2') as HTMLElement, { target: { value: 'Typed meanwhile' } });
+    await answerOldest('saved');
+    expect((document.getElementById('edit-title-blk-2') as HTMLInputElement).value).toBe('Typed meanwhile');
+    expect(document.getElementById('edit-title-blk-1')).toBeNull();
+    expect((sheet('Autumn block').getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it.each(['the refusal first', 'the good word first'])('a refusal stays with its block when another block is answered: %s', async (order) => {
+    await open('new', { write: 'waiting' });
+    await press('Edit block');
+    await press('Plan vs actual', sheet('Autumn block'));
+    await press('Save changes');
+    await press('Record review', sheet('Autumn block'));
+    if (order === 'the good word first') writesOut.reverse();
+    await answerOldest(order === 'the good word first' ? 'saved' : 'refused');
+    await answerOldest(order === 'the good word first' ? 'refused' : 'saved');
+    expect(beside()).toEqual([['Winter technical block', 'The server says no.'], ['Autumn block', 'Review recorded.']]);
+  });
+
+  it('says beside the good word that the list is still being read, for as long as the sheet may be out of date', async () => {
+    await open('new', { write: 'saved' });
+    await press('Edit block');
+    server = { write: 'saved', waits: /development-blocks\?athlete/ };
+    await press('Save changes');
+    expect(beside()).toEqual([['Winter technical block', 'Block updated.Loading plans...']]);
+    await act(async () => { readsOut.forEach((go) => go()); });
+    await settle();
+    expect(beside()).toEqual([['Winter technical block', 'Block updated.']]);
+  });
+
+  it('works the proposals out from the newest list when an objective is answered after a block was made active', async () => {
+    await open('new', { write: 'waiting' });
+    await press('Objectives');
+    type('Domain', 'mental'); type('What this is trying to move', 'Breathes out.');
+    await press('Add objective');
+    await press('Edit block', sheet('Autumn block'));
+    await press('Save changes', sheet('Autumn block'));
+    server = { write: 'waiting', blocks: [BLOCKS[0], { ...BLOCKS[1], status: 'active' }, BLOCKS[2]] };
+    writesOut.reverse();
+    await answerOldest('saved');
+    const proposed = () => screen.queryAllByRole('region', { name: /^Proposed route changes/ }).map((one) => one.getAttribute('aria-label'));
+    expect(proposed()).toEqual(['Proposed route changes: Winter technical block', 'Proposed route changes: Autumn block']);
+    await answerOldest('saved');
+    expect(proposed()).toEqual(['Proposed route changes: Winter technical block', 'Proposed route changes: Autumn block']);
   });
 });
 
