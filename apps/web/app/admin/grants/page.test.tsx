@@ -75,6 +75,7 @@ test('an overdue open row is flagged; a settled row with the same old date is no
   const list = await screen.findByRole('list');
   await within(list).findByText('Community Youth Grant');
   expect(within(list).getAllByText('overdue')).toHaveLength(1);
+  expect(list.textContent).toContain('due Jan 1, 2020'); // the day that was stored, not the day before
   expect(within(list).getByText('Equipment Grant')).toBeTruthy();
 });
 

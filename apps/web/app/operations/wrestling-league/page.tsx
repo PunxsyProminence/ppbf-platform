@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
 import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
 
@@ -472,8 +472,8 @@ export default function WrestlingLeagueManagementPage() {
                         <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.what)}>{season.season_name}</span>
                         <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{season.status}</span>
                         <span {...hang('t-data', s.when)} style={sized('var(--t-xs)')}>
-                          {formatGymDateNumeric(season.starts_on)}
-                          {season.ends_on ? ` – ${formatGymDateNumeric(season.ends_on)}` : ''}
+                          {formatCalendarDay(season.starts_on)}
+                          {season.ends_on ? ` – ${formatCalendarDay(season.ends_on)}` : ''}
                         </span>
                         <button type="button" className="btn btn--ghost" onClick={() => {
                           const next = selected ? null : season.season_id;
@@ -504,7 +504,7 @@ export default function WrestlingLeagueManagementPage() {
                               <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
                                 {detail.events.map((event) => (
                                   <li key={event.event_id} className="t-body" style={sized('var(--t-sm)')}>
-                                    {formatGymDateNumeric(event.event_date)} — {event.event_name}
+                                    {formatCalendarDay(event.event_date)} — {event.event_name}
                                     {event.location ? ` (${event.location})` : ''} · {event.status}
                                   </li>
                                 ))}
