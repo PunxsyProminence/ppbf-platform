@@ -1332,7 +1332,8 @@ const CASES: GoldenCase[] = [
   { id: 'readings-not-a-list', why: 'the readings are not a list', input: base({ readings: null as unknown as EpisodeReading[] }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
   { id: 'rules-bad-version', why: 'a rule value is a caller\'s bug', input: base(), rules: { rule2: { version: 'loose' }, afterWithinDays: null } as unknown as EpisodeRules, want: { throws: 'EPISODE_RULES_INVALID' } },
   { id: 'rules-bad-n', why: 'N is a whole number', input: base(), rules: lighter(1.5), want: { throws: 'EPISODE_RULES_INVALID' } },
-  { id: 'rules-bad-after-limit', why: 'the after-time limit is at least one day', input: base(), rules: { ...STRICT, afterWithinDays: 0 }, want: { throws: 'EPISODE_RULES_INVALID' } },  // 2c (App Overwatch, #3005 comment 8226857496). Ruling 1: an "after" reading on a day that raised the gap.
+  { id: 'rules-bad-after-limit', why: 'the after-time limit is at least one day', input: base(), rules: { ...STRICT, afterWithinDays: 0 }, want: { throws: 'EPISODE_RULES_INVALID' } },
+  // 2c (App Overwatch, #3005 comment 8226857496). Ruling 1: an "after" reading on a day that raised the gap.
   {
     id: 'trigger-in-after-full', why: 'the Claude review\'s input: readings of 4, then 2 on days 23 to 27, which raised a gap on day 27 with five firing days, chosen on day 28 after this hand-picked work. Its "after" is exactly those low readings, so it is unusable (ruling 1)',
     input: base({
@@ -1364,6 +1365,21 @@ const CASES: GoldenCase[] = [
     input: base({ target: target({ trigger: { evaluationDay: D(35), firingSideDays: 5 } }) }), rules: STRICT, want: { e1: [] },
     phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
   },
+  {
+    id: 'trigger-window-ends-after-after', why: 'the gap raised on days 28 to 32, the day after "after" ends on 27: usable, so the window is no longer than the firing days (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(32), firingSideDays: 5 } }) }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  {
+    id: 'trigger-window-reaches-after', why: 'the gap raised on days 27 to 31, so day 27, the last of "after", is a firing day: unusable, so the window is no shorter than the firing days (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(31), firingSideDays: 5 } }) }), rules: STRICT, want: { e1: ['TRIGGER_IN_AFTER'] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null } },
+  },
+  {
+    id: 'trigger-in-short-after', why: 'only three readings after the last session, on days 23 to 25, and the gap raised on days 23 to 27: too few, and a firing day in "after" as well (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(27), firingSideDays: 5 } }), readings: energy([...range(11, 15), ...range(23, 25)]) }),
+    rules: STRICT, want: { e1: ['TOO_FEW_AFTER', 'TRIGGER_IN_AFTER'] }, phases: { e1: { before: range(11, 15), after: range(23, 25), sessions: 2 } },
+  },
   // Ruling 2: an acceptance dated after the work's own first session.
   {
     id: 'accepted-after-first-session-strict', why: 'the Claude review\'s input: recorded on day 19, sessions on 20 and 22, the same option accepted on day 30. The work is hand-picked, so its anchor is day 19 and nothing is left before day 20 (ruling 2)',
@@ -1389,9 +1405,9 @@ const CASES: GoldenCase[] = [
     phases: { e1: { before: [], after: range(23, 27), sessions: 2, chosen: true } },
   },
   {
-    id: 'accepted-on-first-session-day-lighter', why: 'accepted-on-first-session-day-strict under the lighter rule, N = 3: the accept day is not counted, the last three up to day 9 are left out, and it is usable (ruling 2)',
-    input: base({ executions: [work({ acceptance: { option: A, day: D(20) } })] }), rules: lighter(3), want: { e1: [] },
-    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6, chosen: true } },
+    id: 'accepted-on-first-session-day-lighter', why: 'recorded on day 10 and accepted on day 20, its first session\'s day, under the lighter rule, N = 3: chosen through "Show options", so the accept day is not counted and the last three up to day 9 (7 to 9) are left out, and "before" is 5, 6, 10, 12 and 13. Hand-picked, it would leave out 8 to 10 instead (ruling 2)',
+    input: base({ readings: energy([...range(4, 10), 12, 13, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(20) } })] }),
+    rules: lighter(3), want: { e1: [] }, phases: { e1: { before: [5, 6, 10, 12, 13], after: range(23, 27), sessions: 2, change: 0, chosen: true } },
   },
   {
     id: 'accepted-before-first-session-strict', why: 'accepted on day 10, before its first session: chosen through "Show options" (ruling 2)',

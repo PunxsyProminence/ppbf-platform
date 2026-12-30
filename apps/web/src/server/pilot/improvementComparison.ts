@@ -81,9 +81,9 @@
 //     abstention; a short band, or one with fewer than two options to compare, has none (8228030633);
 //   * two properties are told apart (8232384674). A setting not known makes no name that the same piece with a known
 //     setting would not, unless that was the last known word. A new piece may make a name through its readings, which
-//     are evidence, whatever its setting. Slice 3b measures the two ways the last known word can
-//     still be lost: it becomes not_known in place (8229971673), or the episode that holds it becomes unusable and is
-//     used for nothing (4.1);
+//     are evidence, whatever its setting. Slice 3b measures the two ways the last known word can still be lost: it
+//     becomes not_known in place (8229971673), or the episode that holds it becomes unusable and is used for nothing
+//     (4.1);
 //   * an option still to confirm has no difference to or from it (section 6, "An option is not compared or named until
 //     its uncheckable limits are confirmed"), and stays comparable, so the coach is asked about it (8228030633);
 //   * confidence above 0.999 is refused: a numerical bound, not a policy (MAX_CONFIDENCE);

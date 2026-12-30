@@ -47,8 +47,10 @@
 //     readings were picked out because they were low, so they say nothing fair about the option. They stay in the
 //     input, and no later reading takes their place; an "after" that ends before the firing days stays usable.
 //   * An acceptance dated after the work's own first session does not make the work chosen through "Show options": it
-//     is hand-picked and its anchor is its recorded day, under both versions of rule 2 (8226857496, ruling 2). An
-//     acceptance on the first session's day counts as before.
+//     is hand-picked, under both versions of rule 2 (8226857496, ruling 2), and rule 2 reads it as it reads any
+//     hand-picked work: the strict anchor, or the lighter last N, at its recorded day. A rule gap's first option under
+//     the lighter rule still leaves out only the days that raised it, however it was chosen. An acceptance on the first
+//     session's day counts as before.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred. An episode
 //     unusable for another reason uses no reading, so a later episode's own rule 2, an ask before its first session
 //     included, can change whether an earlier one is usable, as later work can through rule 4.
@@ -164,7 +166,8 @@ export interface EpisodeRules {
 export interface Episode {
   readonly executionId: string;
   readonly option: RecordedOption | null;
-  /** The recorded option is the accepted one (kind, lineage, version, demand level). */
+  /** The recorded option is the accepted one (kind, lineage, version, demand level), accepted no later than the day of
+   * the first session (8226857496, ruling 2). */
   readonly chosenThroughOptions: boolean;
   readonly usable: boolean;
   readonly reasons: readonly EpisodeReason[];

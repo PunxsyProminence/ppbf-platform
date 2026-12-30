@@ -1106,7 +1106,7 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'BANDS_DISAGREE', comparable: { '0|0|0': [KA, KB], '1|0|0': [KA, KB] } },
   },
   {
-    id: 'leader-must-beat-ruling-c-rival', why: 'as leader-need-not-beat-not-ordered, with C compared and its long piece rising before the work, so ruling C abstains on it. By the numbers C rises as much as B, so B beats no other there, the long band has no leader, and A is named (C3-02)',
+    id: 'leader-must-beat-ruling-c-rival', why: 'as leader-need-not-beat-not-ordered, with C compared and its long piece rising before the work, so ruling C abstains on it. By the numbers C rises as much as B, so B beats A there but not C, the long band has no leader, and A is named (C3-02)',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, { option: C, ...RISING, sessions: 10 }]),
     standings: allClear(KA, KB, KC), values: review(), arms: ARMS,
     want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null }, episodeAnswers: { w5: 'not_known' } },
