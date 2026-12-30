@@ -447,6 +447,43 @@ describe('an answer that comes late', () => {
       expect((screen.getByLabelText('Library source') as HTMLSelectElement).value).toBe('src-a');
     });
 
+    it('holds only the question whose source is on its way', async () => {
+      const sent = later();
+      await open(ResearchIntakePage, look, { 'POST /api/pilot/shadow/research-submissions': [sent.answer], ...READS }, 'admin');
+      await answerGap(0, 'It says so.');
+      await press('Submit source');
+      expect((screen.getByRole('button', { name: 'Submitting…' }) as HTMLButtonElement).disabled).toBe(true);
+      await press('Cancel');
+      await answerGap(1, 'So does this');
+      expect((screen.getByRole('button', { name: 'Submit source' }) as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.queryByText('Submitting…')).toBeNull();
+      await sent.say({ item: {} });
+    });
+
+    const LIST = 'general_research=true';
+    it.each([['lost', 'lost'], ['refused', 500]] as const)('says that a correction is in when only the list behind it is %s', async (_how, list) => {
+      await open(ResearchIntakePage, look, { [PATCH_SOURCE]: [{ ok: true }], [LIST]: [READS['GET /api/pilot/shadow/library/sources'][0], list], ...READS }, 'admin');
+      fireEvent.click(screen.getByRole('tab', { name: 'General Research' }));
+      await settle();
+      await correct('Paper A');
+      expect(screen.getByText('Classification corrected. The list could not be read again, so this screen may not show it.')).toBeTruthy();
+      expect(screen.queryByText('Failed to fetch')).toBeNull();
+    });
+
+    it('does not put an older list over a newer one', async () => {
+      const [first, second] = [later(), later()];
+      const list = (a: string, b: string) => ({ sources: [paper('src-a', a), paper('src-b', b)] });
+      await open(ResearchIntakePage, look, { [PATCH_SOURCE]: [{ ok: true }], [LIST]: [list('Paper A', 'Paper B'), first.answer, second.answer], ...READS }, 'admin');
+      fireEvent.click(screen.getByRole('tab', { name: 'General Research' }));
+      await settle();
+      await correct('Paper A');
+      await correct('Paper B');
+      await second.say(list('Paper A', 'Paper B, second read'));
+      await first.say(list('Paper A', 'Paper B, first read'));
+      expect(screen.getByLabelText('Correct classification for Paper B, second read')).toBeTruthy();
+      expect(screen.queryByLabelText('Correct classification for Paper B, first read')).toBeNull();
+    });
+
     it('says Saving under each verdict that is on its way, and lets go only of the one that was answered', async () => {
       const [first, second] = [later(), later()];
       await open(ResearchSubmissionReviewPage, look, { 'PATCH /api/pilot/shadow/research-submissions': [first.answer, second.answer], ...READS }, 'admin');

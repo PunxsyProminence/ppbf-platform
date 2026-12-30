@@ -334,7 +334,7 @@ export default function ResearchIntakePage() {
     setHeldSource(null);
   };
   const [answerDraft, setAnswerDraft] = useState({ sourceId: '', doi: '', provider: '', note: '' });
-  const [answerBusy, setAnswerBusy] = useState(false);
+  const [answerBusyIds, setAnswerBusyIds] = useState<ReadonlySet<number>>(new Set());
   // Scoped to one requirement so a message from card A never renders under
   // card B when several gaps are open at once.
   const [answerMessage, setAnswerMessage] = useState<{ forId: number; text: string } | null>(null);
@@ -540,6 +540,7 @@ export default function ResearchIntakePage() {
     return { sources: all, truncated: beyond === null || beyond.length > 0 };
   };
 
+  const generalReadsRef = useRef({ asked: 0, shown: 0 });
   const refreshCuratorSources = async (signal?: AbortSignal) => {
     const loaded = await fetchSources(signal);
     if (loaded !== null && !signal?.aborted) {
@@ -549,9 +550,25 @@ export default function ResearchIntakePage() {
     return loaded;
   };
 
+  // Two re-reads can come back in the other order: a list asked for before the one shown is not put over it.
   const refreshGeneralSources = async (signal?: AbortSignal) => {
+    const asked = ++generalReadsRef.current.asked;
     const general = await fetchSourcesPage(signal, true, 0);
-    if (general !== null && !signal?.aborted) setGeneralSources(general);
+    if (general !== null && !signal?.aborted && asked > generalReadsRef.current.shown) {
+      generalReadsRef.current.shown = asked;
+      setGeneralSources(general);
+    }
+    return general;
+  };
+
+  // What was sent is in by now. A list that does not come back is said as that, never as a save that failed.
+  const reread = async (saved: string, ...reads: readonly (() => Promise<unknown>)[]): Promise<string> => {
+    try {
+      for (const read of reads) if ((await read()) === null) throw new Error('not read');
+      return saved;
+    } catch {
+      return `${saved} The list could not be read again, so this screen may not show it.`;
+    }
   };
 
   useEffect(() => {
@@ -663,15 +680,15 @@ export default function ResearchIntakePage() {
         // before either check).
         generalRequestIdRef.current = null;
         setGeneralUnconfirmed(false);
-        setGeneralMessage(publicationTaken
+        const taken = publicationTaken
           ? SOURCE_REGISTRATION_WORDS.publicationTaken(takenBy)
-          : SOURCE_REGISTRATION_WORDS.urlTaken(takenBy));
+          : SOURCE_REGISTRATION_WORDS.urlTaken(takenBy);
+        setGeneralMessage(taken);
         // Under Answer a Gap the held source is offered as the choice.
         if (forRequirementId !== undefined && typeof heldId === 'string') {
           setHeldSource({ forId: forRequirementId, source_id: heldId, title: takenBy });
         }
-        await refreshCuratorSources();
-        await refreshGeneralSources();
+        setGeneralMessage(await reread(taken, refreshCuratorSources, refreshGeneralSources));
         return;
       }
       if (response.status >= 500) {
@@ -686,11 +703,11 @@ export default function ResearchIntakePage() {
       setGeneralUnconfirmed(false);
       setGeneralDraft({ title: '', sourceType: 'peer_reviewed', url: '', classification: '', doi: '', provider: '', filename: '' });
       setProvenanceDraft(EMPTY_PROVENANCE_DRAFT);
-      setGeneralMessage(payload.recovered === true
+      const registered = payload.recovered === true
         ? SOURCE_REGISTRATION_WORDS.recovered
-        : 'Source registered and classified. Evidence review still decides what becomes citable.');
-      await refreshCuratorSources();
-      await refreshGeneralSources();
+        : 'Source registered and classified. Evidence review still decides what becomes citable.';
+      setGeneralMessage(registered);
+      setGeneralMessage(await reread(registered, refreshCuratorSources, refreshGeneralSources));
       // Under Answer a Gap the new source becomes the one to link; the link
       // call (Submit source) stays the only thing that makes a submission.
       if (forRequirementId !== undefined && typeof payload.source?.source_id === 'string') {
@@ -721,8 +738,7 @@ export default function ResearchIntakePage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Reclassification failed (${response.status})`);
       }
-      await refreshGeneralSources();
-      sayCorrected(sourceId, 'Classification corrected.');
+      sayCorrected(sourceId, await reread('Classification corrected.', refreshGeneralSources));
     } catch (error) {
       sayCorrected(sourceId, error instanceof Error ? error.message : 'Unable to correct the classification.');
     } finally {
@@ -735,7 +751,7 @@ export default function ResearchIntakePage() {
       setAnswerMessage({ forId: requirementId, text: 'Pick the library source that answers this requirement.' });
       return;
     }
-    setAnswerBusy(true);
+    setAnswerBusyIds((current) => new Set(current).add(requirementId));
     const form = answerFormRef.current;
     try {
       const provenance: Record<string, string> = {};
@@ -769,7 +785,7 @@ export default function ResearchIntakePage() {
     } catch (error) {
       setAnswerMessage({ forId: requirementId, text: error instanceof Error ? error.message : 'Unable to submit the source.' });
     } finally {
-      setAnswerBusy(false);
+      setAnswerBusyIds((current) => new Set([...current].filter((id) => id !== requirementId)));
     }
   }
 
@@ -1545,9 +1561,9 @@ export default function ResearchIntakePage() {
                             onChange={(event) => setAnswerDraft((current) => ({ ...current, note: event.target.value }))} />
                         </label>
                         <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                          <button type="button" className="btn" disabled={answerBusy}
+                          <button type="button" className="btn" disabled={answerBusyIds.has(requirement.research_requirement_id)}
                             onClick={() => void handleAnswerGap(requirement.research_requirement_id)}>
-                            {answerBusy ? 'Submitting…' : 'Submit source'}
+                            {answerBusyIds.has(requirement.research_requirement_id) ? 'Submitting…' : 'Submit source'}
                           </button>
                           <button type="button" className="btn btn--ghost"
                             onClick={() => { setAnsweringId(null); setAnswerMessage(null); }}>
