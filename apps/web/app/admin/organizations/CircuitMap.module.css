@@ -1,0 +1,117 @@
+/* ALL GYMS, and the page that opens a new one: the circuit map in the promoter's back office. A DESK ROOM. A canvas road
+   map rolled down off its batten, its title printed in the corner, and a painted wooden plaque screwed over it for each
+   gym, one row each. A figure is a number on a black plate; one that is held back or was not read has tape across the
+   plate with the word on it, so it is never taken for a number or a nought. The map marks no place: it is a wall
+   covering, and only the plaques say which gyms there are. Opening a gym is the sign painter's bench: the board stays
+   bare until the server has the gym, and then its name is painted on it, right over the button that acts on it.
+   Drawn here and in public/look; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.map :is(a, button, input, h2), .says { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.bare { display: none; }
+
+@media screen {
+  /* The canvas, creased where it was folded, with a round wooden batten along the top and one along the foot. */
+  .map { --cream: #fff4d9; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 30px; width: min(1360px, 100% - 36px); min-height: min(72vh, 760px); margin: 34px auto 54px; padding: 48px clamp(14px, 3.4vw, 46px) 62px;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 3px), rgb(60 38 14 / .3) calc(25% - 2px), rgb(255 248 220 / .5) 25%, transparent calc(25% + 3px) 25.01%), linear-gradient(transparent calc(50% - 3px), rgb(60 38 14 / .3) calc(50% - 1px), rgb(255 248 220 / .5) 50%, transparent calc(50% + 3px)),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 800' preserveAspectRatio='xMidYMid slice'%3E%3Cpath fill='%23d9cd9f' d='M0 0h1200v800H0z'/%3E%3Cg fill='%23b9c08d'%3E%3Cpath d='M-20 90C90 40 190 120 260 90s60 150-40 210S-20 300-20 300zM820 420c90-60 210-20 260 50s170 20 170 90v260H900c-60-90-170-330-80-400zM420 640c70-50 150 10 200 70s-20 130-60 130H380c-30-70-20-160 40-200zM660-20c60 60 40 130 120 150s180-60 240-150z'/%3E%3C/g%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath stroke='%237f9c9b' stroke-width='11' d='M-20 520c130-60 150 60 270 30s110-150 230-160 130 100 260 70 100-170 220-200 170 40 280-30'/%3E%3Cpath stroke='%237f9c9b' stroke-width='5' d='M480 390c-30-90 40-150 10-240S520 40 510-20M740 460c60 90 0 180 70 240s50 80 60 120'/%3E%3Cpath stroke='%238d7a4d' stroke-width='3' stroke-dasharray='16 9 3 9' d='M330-20v330l-90 170v340M960-20 930 240l110 190-30 390'/%3E%3Cg stroke='%23fbf4d6' stroke-width='12'%3E%3Cpath id='a' d='M-20 220 210 190 430 270 690 240 880 330 1220 250'/%3E%3Cpath id='b' d='M150 820 210 610 380 500 430 270 560 90 600-20'/%3E%3Cpath id='c' d='M380 500 640 560 880 330 1010 120 1220 60M640 560 700 700 1000 640 1220 720'/%3E%3C/g%3E%3Cg stroke='%23a3352a' stroke-width='6'%3E%3Cpath d='M-20 220 210 190 430 270 690 240 880 330 1220 250M150 820 210 610 380 500 430 270 560 90 600-20'/%3E%3C/g%3E%3Cpath stroke='%23725a2e' stroke-width='4' d='M380 500 640 560 880 330 1010 120 1220 60M640 560 700 700 1000 640 1220 720M210 190 60 20M210 610-20 700M690 240 760 60 740-20M1010 120 930-20'/%3E%3Cpath stroke='%233b3126' stroke-width='3' d='M-20 380 300 430 640 330 1220 470'/%3E%3Cpath stroke='%233b3126' stroke-width='9' stroke-dasharray='2 13' stroke-linecap='butt' d='M-20 380 300 430 640 330 1220 470'/%3E%3C/g%3E%3C/svg%3E") center / cover #d9cd9f;
+    box-shadow: inset 0 0 70px rgb(90 58 18 / .55), 0 16px 26px rgb(0 0 0 / .65); }
+  .map::before, .map::after { content: ''; position: absolute; inset: -20px -14px auto; height: 32px; border-radius: 16px; background: linear-gradient(rgb(255 226 170 / .4), transparent 30%, rgb(0 0 0 / .55)), #5b3820 url('/class-board/wood-wall.webp') center / 700px; box-shadow: 0 8px 10px rgb(0 0 0 / .55); }
+  .map::after { inset: auto -14px -20px; }
+
+  /* The title block a printed map has in its corner. */
+  .title.title { display: grid; justify-items: start; gap: 12px; max-width: 660px; padding: 20px 24px 24px; border: 8px double #3b2412; background: #efe6c8 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 6px 12px rgb(0 0 0 / .4); }
+  .title.title > :is(p, h1) { margin: 0; }
+  .title.title > p { font-size: 18px; line-height: 1.45; }
+
+  /* A word pinned up where the plaques would be. */
+  .slip.slip { justify-self: start; margin: 0; padding: 13px 22px 12px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 6px 10px rgb(0 0 0 / .5); font: 400 20px/1.4 var(--typed); color: #17120e; }
+
+  /* One plaque: a board with its corners cut in, a gilt line round it, and a screw at each end. */
+  .circuit, .circuit tbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .circuit thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .plaque { --face: #14382a; position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 16px; align-items: end; padding: 26px 46px 28px; filter: drop-shadow(0 9px 7px rgb(0 0 0 / .55)); text-shadow: none; color: var(--cream); }
+  .plaque::before, .plaque::after, .sign::before, .sign::after { content: ''; position: absolute; inset: 0; z-index: -2; background: #d9b25a; --cut: transparent 15px, #000 16px; mask: radial-gradient(circle at 0 0, var(--cut)) 0 0, radial-gradient(circle at 100% 0, var(--cut)) 100% 0, radial-gradient(circle at 0 100%, var(--cut)) 0 100%, radial-gradient(circle at 100% 100%, var(--cut)) 100% 100%; mask-size: 51% 51%; mask-repeat: no-repeat; }
+  .plaque::after, .sign::after { inset: 5px; z-index: -1; background: radial-gradient(circle at 21px 50%, #0c0704 0 1.5px, #d9d6cc 2px 7px, #0c0704 8px, transparent 9px), radial-gradient(circle at calc(100% - 21px) 50%, #0c0704 0 1.5px, #d9d6cc 2px 7px, #0c0704 8px, transparent 9px), url('/look/dirt.webp') 0 100% / 900px 60px repeat-x, linear-gradient(rgb(255 255 255 / .1), transparent 34%, rgb(0 0 0 / .3)), var(--face, #14382a); }
+  /* A gym that is not running has a board the paint has gone off. The word on its tag says which it is. */
+  .idle { --face: #4b4134; }
+  .idle::before { background: #a2957a; }
+  .plaque.plaque td { --ink: var(--cream); min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .plaque.plaque .name { grid-column: 1 / -1; font: 400 31px/1.12 var(--head); letter-spacing: .02em; text-transform: none; }
+  .plaque.plaque .standing { grid-column: 1 / -1; justify-self: start; margin-top: -6px; padding: 5px 16px 4px; border: 3px solid; background: #dcefd9; --line: #17100b; --ink: #1c5230; font: 400 19px/1.2 var(--head); letter-spacing: .06em; text-transform: uppercase; }
+  .plaque.idle .standing { background: #ffe2bf; --ink: #5a2303; }
+  .plaque td[data-label]::before { content: attr(data-label); content: attr(data-label) / ''; display: block; margin-bottom: 7px; font: 700 16px/1.2 var(--font-body); }
+  .figure { display: grid; align-items: center; min-height: 58px; padding: 6px 12px 4px; border: 2px solid #d9b25a; background: linear-gradient(transparent 49%, rgb(255 255 255 / .14) 50%, transparent 52%), #0f0b08; font: 400 34px/1.1 var(--head); letter-spacing: .03em; }
+  .idle .figure { border-color: #a2957a; }
+  /* Taped over: no number to read, and the tape says why. */
+  .taped.taped { padding: 8px 10px; background: url('/look/tape.webp') center / calc(100% + 14px) 86% no-repeat, #0f0b08; color: #17120e; font: 700 17px/1.2 var(--font-body); letter-spacing: 0; }
+  .plaque.plaque .failed { grid-column: 1 / -1; }
+  .failed > .taped { padding-inline: 24px; background-size: calc(100% + 34px) 88%, auto; }
+  .plaque.plaque .none { grid-column: 1 / -1; font: 400 21px/1.4 var(--typed); text-align: center; }
+
+  /* ------------------------------------------------------------ opening one */
+  .bench { width: min(940px, 100% - 36px); }
+  /* Two tins of paint, seen from above: the one that is done has its lid on and a tick. */
+  .tins { display: flex; align-items: center; gap: 12px; }
+  .tin { display: flex; flex: 1 1 0; align-items: center; gap: 12px; min-width: 0; }
+  .tin:last-child { flex: 0 0 auto; }
+  .lid { display: grid; flex: none; place-items: center; width: 62px; height: 62px; border: 6px solid #b9b5a8; border-radius: 50%; background: #2b2119; box-shadow: 0 0 0 3px #17100b, inset 0 0 0 3px #17100b, 0 7px 8px rgb(0 0 0 / .5); color: #fff4d9; font: 400 26px/1 var(--head); text-shadow: none; }
+  .now { border-color: #f0f1e8; background: #a3211a; }
+  .shut { background: radial-gradient(circle at 36% 30%, #f2f3ea, #a9ad9d 45%, #7d8273 80%); color: #17120e; }
+  .stroke { flex: 1; height: 12px; border-radius: 6px 60px 60px 6px / 6px 12px 3px 8px; background: #3b2f22; }
+  .shut + .stroke { background: #14382a; }
+
+  /* What came of a press. */
+  .says.says { padding: 15px 18px; border: 3px solid #17100b; border-left: 14px solid #174a68; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 14px rgb(0 0 0 / .5); overflow-wrap: anywhere; }
+  .says.says > p { font-size: 19px; line-height: 1.4; color: #17120e; }
+  .refused.refused { border-left-color: #6b2a04; background: #ffe2bf; }
+  .refused.refused > p { color: #5a2303; }
+  .done.done { border-left-color: #1c5230; background: #dcefd9; }
+  .done.done > p { color: #1c5230; }
+
+  /* A work order for the painter. The one that is not up yet, or is finished, is only its head. */
+  .order.order { padding: 24px clamp(16px, 3vw, 30px) 28px; border-top: 12px solid #3b2412; background: #cfae7b url('/look/kraft.webp') 0 0 / 512px; background-blend-mode: soft-light; box-shadow: 0 12px 18px rgb(0 0 0 / .55); }
+  .order.waits { padding-block: 16px 18px; border-top-color: #8a7352; }
+  .order.waits h2 { font-size: 21px; }
+  .order p, .order li { font-size: 18px; line-height: 1.45; }
+  .order label { font-size: 18px; }
+  .order input { width: 100%; min-width: 0; min-height: 52px; font-size: 19px; }
+  .order > div > .btn, .press.press { white-space: normal; overflow-wrap: anywhere; }
+  .press.press { min-height: 56px; }
+  /* Pressed once: the frame goes yellow, and the button itself says what the next press does and to which gym. */
+  .press[data-armed] { outline: 5px solid #ffd23f; outline-offset: 3px; }
+  .aside.aside { padding: 14px 18px 16px; border: 3px solid #17100b; border-left-width: 12px; background: #fbf6e8; }
+
+  /* The board on the bench. Bare, with the painter's pencil lines on it, until there is a gym; then its name. */
+  .bare { display: block; height: 78px; border: 3px solid #3b2412; background: linear-gradient(transparent 24px, rgb(23 16 11 / .5) 24px 25px, transparent 25px 52px, rgb(23 16 11 / .5) 52px 53px, transparent 53px), linear-gradient(rgb(255 240 205 / .52), rgb(255 226 170 / .3)), #a87a4b url('/class-board/wood-wall.webp') center / 700px; box-shadow: 0 6px 8px rgb(0 0 0 / .4); }
+  .sign.sign { --ink: #fff4d9; position: relative; isolation: isolate; margin: 22px 0 20px; padding: 20px 46px 19px; filter: drop-shadow(0 7px 6px rgb(0 0 0 / .5)); color: #fff4d9; font: 400 29px/1.14 var(--head); letter-spacing: .02em; text-align: center; overflow-wrap: anywhere; }
+  .sign > span { display: block; margin-top: 5px; font: 600 17px/1.3 var(--font-body); letter-spacing: 0; color: #fff4d9; }
+
+  /* Turned away at the door: the same words, on a card. */
+  .away.away { display: grid; justify-items: center; gap: 20px; max-width: 680px; padding: 30px clamp(18px, 4vw, 40px) 34px; border: 8px double #3b2412; background: #efe6c8 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 14px 22px rgb(0 0 0 / .6); text-shadow: none; }
+
+  @media (min-width: 1180px) {
+    .plaque { grid-template-columns: minmax(0, 1.9fr) repeat(5, minmax(0, 1fr)); gap: 10px 18px; padding-inline: 54px; }
+    .plaque.plaque .name { grid-area: 1 / 1; align-self: end; font-size: 34px; }
+    .plaque.plaque .standing { grid-area: 2 / 1; align-self: start; margin: 0; }
+    .plaque.plaque td[data-label] { grid-row: 1 / span 2; align-self: center; }
+    .plaque td[data-label]::before { min-height: 2.4em; display: grid; align-items: end; }
+    .plaque.plaque .failed { grid-area: 1 / 2 / span 2 / span 4; align-self: center; }
+  }
+  @media (max-width: 620px) {
+    .map { gap: 24px; width: calc(100% - 12px); padding: 34px 10px 46px; }
+    .map::before, .map::after { inset-inline: -6px; }
+    .title.title { padding: 16px 16px 20px; }
+    /* One line for each figure: its name, and the plate beside it. */
+    .plaque { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 26px 20px 28px; }
+    .plaque::after, .sign::after { background: url('/look/dirt.webp') 0 100% / 900px 60px repeat-x, linear-gradient(rgb(255 255 255 / .1), transparent 34%, rgb(0 0 0 / .3)), var(--face, #14382a); }
+    .plaque.plaque .name { font-size: 27px; }
+    .plaque.plaque .standing { margin: 0 0 6px; }
+    .plaque.plaque td[data-label] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; }
+    .plaque td[data-label]::before { margin: 0; }
+    .figure { min-height: 48px; font-size: 28px; }
+    .sign.sign { padding-inline: 20px; font-size: 25px; }
+  }
+}
+@media (forced-colors: active) { .plaque, .order.order, .sign.sign, .title.title, .figure { border: 2px solid; } .lid { border: 4px solid; } }
+/* On paper it is a ruled table again. */
+@media print { .circuit { width: 100%; border-collapse: collapse; } .circuit :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .circuit tr { break-inside: avoid; } .map > * + * { margin-top: 18px; } }
