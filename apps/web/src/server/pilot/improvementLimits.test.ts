@@ -176,8 +176,11 @@ describe('what cannot be read stays unread, never "none" and never a throw', () 
     const confirmed = [{ optionKey: 'd-none', limitType: 'heat_exposure_minutes_per_session' as const, limitId: undefined as never, answer: 'fits' as const }];
     expect(listed(checkImprovementLimits({ reading, hardOpenDaysIn7: 0, options: [OPTIONS[0]], confirmations: confirmed })).options[0])
       .toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'limit_not_read', limit: 'heat_exposure_minutes_per_session' }] });
-    expect(check({ ...minor, minorLimits: { athleteIsMinor: true, limits: { heat_exposure_minutes_per_session: noId, weight_cut_max_percent_body_weight: CUT, supervision: SUPERVISION } } }))
-      .toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['heat_exposure_minutes_per_session'] });
+    for (const id of [undefined, '']) {
+      const row = { ...HEAT, limit_id: id } as never;
+      expect([id, check({ ...minor, minorLimits: { athleteIsMinor: true, limits: { heat_exposure_minutes_per_session: row, weight_cut_max_percent_body_weight: CUT, supervision: SUPERVISION } } })])
+        .toEqual([id, { kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['heat_exposure_minutes_per_session'] }]);
+    }
   });
 
   it.each([true, false])('minor limits with no record of rows (minor: %s) stop the list as unreadable, before limitsStopReason could throw on them', (isMinor) => {
