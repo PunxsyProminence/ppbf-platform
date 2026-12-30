@@ -175,6 +175,21 @@ describe('the strongbox', () => {
     for (const one of box.querySelectorAll('.ticket')) expect(within(one as HTMLElement).queryByText('overdue') !== null).toBe(one.classList.contains('late'));
   });
 
+  it('calls nothing overdue on the day it is due, by the gym\'s own calendar', async () => {
+    // Ten at night on the first of July at the gym, and already the second by the server's clock.
+    jest.useFakeTimers({ now: new Date('2026-07-02T02:00:00.000Z'), doNotFake: ['queueMicrotask', 'nextTick'] });
+    try {
+      const list = [promise('yesterday', { due_date: '2026-06-30', description: 'Due yesterday.' }), promise('today', { due_date: '2026-07-01', description: 'Due today.' }), promise('tomorrow', { due_date: '2026-07-02', description: 'Due tomorrow.' })];
+      const seen = await bothWays({ list });
+      expect(seen.tickets.map((one) => [one?.match(/Due \w+\./)?.[0], one?.includes('overdue')])).toEqual([['Due yesterday.', true], ['Due today.', false], ['Due tomorrow.', false]]);
+      expect(seen.rows).toContainEqual(['Community Youth Grant', 'Foundation X', '3', '3', '0', '1']);
+      const box = await open('new', { list });
+      expect([...box.querySelectorAll('.ticket')].map((one) => one.classList.contains('late'))).toEqual([true, false, false]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('names each figure in the book by its column', async () => {
     await open('new', {});
     const [head, ...rows] = screen.getAllByRole('row');
