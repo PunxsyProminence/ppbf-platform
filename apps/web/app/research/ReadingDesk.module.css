@@ -1,4 +1,5 @@
-/* THE READING DESK: an oak desk with a green lamp on it, for /research/chat (The Library) and /research/review.
+/* THE READING DESK: an oak desk with a green lamp on it, for /research (the inbox), /research/chat (The Library) and
+   /research/review.
    WHOSE WORDS THEY ARE IS DRAWN THREE WAYS AND NEVER MIXED: what a person typed is on a yellow slip at the right; what comes
    back from sources a reviewer approved is a white card in a black rule, with its sources in a box of their own and its
    grade at its head; what the page itself says is a dark plate screwed to the desk. A question goes down by the dumbwaiter,
@@ -8,8 +9,8 @@
    no photograph, no logo. Buttons, fields, tags and plaques are the house look's. */
 
 .room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1480px; margin: 0 auto; padding: 24px clamp(12px, 3vw, 40px) 60px; }
-.room :is(a, button, input, textarea, .closed, .said, .said > div) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
-.asked, .answer, .plate, .sheet, .question, .slip, .failed, .closed, .signal, .words, .title { overflow-wrap: anywhere; }
+.room :is(a, button, input, select, textarea, summary, .closed, .said, .said > div, .query) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
+.asked, .answer, .plate, .sheet, .question, .slip, .failed, .closed, .signal, .words, .title, .event, .facts, .sentin, .line, .wrote, .press { overflow-wrap: anywhere; }
 
 @media screen {
   .masthead { padding: 28px clamp(12px, 3vw, 40px) 0; }
@@ -117,8 +118,55 @@
   .verdicts { display: flex; flex-wrap: wrap; gap: 14px; }
   .act > p { margin: 0; font: 700 20px/1.45 var(--font-body); color: #17120e; }
 
+  /* The inbox: its tabs on a brass rail at the top of the desk, and one panel at a time under them. */
+  .inbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 14px; padding-bottom: 20px; border-bottom: 5px solid #b98a40; }
+  .panel:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; min-width: 0; }
+  .part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; min-width: 0; }
+  .part > h2, .pad > h2 { font-size: 34px; }
+  .part > button { justify-self: start; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 18px; }
+  .count.count { min-width: 0; padding: 14px 18px 12px; border: 5px solid; border-color: #f0cf86 #7a5320 #4a2f10 #b98a40; background: #efe6cd url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 9px rgb(0 0 0 / .5); color: #17120e; }
+  .count > p { margin: 0; font: 800 20px/1.3 var(--font-body); }
+  .count > p + p { margin-top: 4px; font: 400 40px/1.1 var(--head); }
+  /* What SHADOW wrote down by itself. */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; align-items: start; }
+  .punched.punched { min-width: 0; padding: 20px 20px 22px 30px; clip-path: polygon(34px 0, 100% 0, 100% 100%, 0 100%, 0 34px); background: linear-gradient(90deg, #a5631c 0 9px, transparent 9px), #dec48e url('/look/manila.webp') 0 0 / 512px; color: #17120e; }
+  .about > p { flex: 1 1 260px; min-width: 0; }
+  .event.event { margin: 0; padding-left: 8px; font: 700 20px/1.35 var(--font-mono); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 16px 22px; margin: 18px 0 0; }
+  .facts dt { font: 800 19.5px/1.3 var(--font-body); }
+  .facts dd { margin: 4px 0 0; font: 500 19.5px/1.45 var(--font-body); }
+  .next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 22px; margin-top: 20px; padding-top: 18px; border-top: 2px solid rgb(23 16 11 / .5); }
+  .next > p { margin: 0; font: 800 19.5px/1.3 var(--font-body); }
+  /* What somebody asked, on a card in a brass frame, and what is written on it. */
+  .queries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; min-width: 0; }
+  .query.query { min-width: 0; padding: 20px clamp(14px, 2.4vw, 28px) 24px; border: 6px solid; border-color: #f0cf86 #7a5320 #4a2f10 #b98a40; background: #efe6cd url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 9px 12px rgb(0 0 0 / .55); color: #17120e; }
+  .query > .title { margin-top: 12px; }
+  .query .event { padding-left: 0; }
+  .below { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 14px; margin-top: 20px; }
+  .below > p { margin: 0; font: 600 20px/1.45 var(--font-body); }
+  .sentin { display: grid; gap: 12px; width: 100%; margin: 0; padding: 0; list-style: none; }
+  .sentin > li { padding: 12px 16px; border-left: 8px solid #17100b; background: rgb(255 253 244 / .75); font: 600 20px/1.45 var(--font-body); }
+  /* Somebody writes here: a sheet with ruled boxes. */
+  .pad.pad { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; min-width: 0; padding: 24px clamp(14px, 2.6vw, 30px) 28px; background: #fbf6e8 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 3px 0 #cdbd97, 0 12px 14px rgb(0 0 0 / .55); color: #17120e; }
+  .inner.inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; margin-top: 20px; padding: 18px clamp(12px, 2vw, 22px) 22px; border: 3px solid #17100b; background: rgb(255 253 244 / .8); }
+  :is(.fields, .inner) > label, :is(.fields, .inner, .textin) label > span:first-child, .fields summary, .inner legend, .inner p, .textin :is(p, li), .textin div > span:first-child { font-size: 19.5px; line-height: 1.45; }
+  .inner fieldset { min-width: 0; }
+  .inner fieldset > label { display: flex; align-items: center; gap: 12px; min-height: 55px; font-size: 20px; }
+  .inner fieldset input { flex: none; width: 22px; height: 22px; }
+  .textin { min-width: 0; }
+  .query .textin { margin-top: 20px; }
+  .twos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px; }
+  .press { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+  .press > p { margin: 0; font: 700 20px/1.45 var(--font-body); color: #17120e; }
+  .on { display: block; }
+
   @media (max-width: 1080px) {
     .split { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 767px) {
+    .twos { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 620px) {
     .desk { margin-inline: -8px; padding: 26px 8px 22px; }

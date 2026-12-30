@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-// THE LIBRARY AND THE SUBMISSION REVIEW IN BOTH LOOKS, through the pages themselves (issue #3131): one server, two
+// THE RESEARCH INBOX, THE LIBRARY AND THE SUBMISSION REVIEW IN BOTH LOOKS, through the pages themselves (issue #3131): one server, two
 // drawings, the same words, controls, notices and requests, in the same order. The new one is a reading desk, and it may
 // never blur whose words they are: a person's, an approved source's, or the page's own.
 
@@ -13,6 +13,7 @@ import { LOOK_KEY } from '@/components/look/looks';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 
 import ResearchQAChatPage from './chat/page';
+import ResearchIntakePage from './page';
 import ResearchSubmissionReviewPage from './review/page';
 
 const mockShell: object[] = [];
@@ -50,13 +51,14 @@ async function open(Page: () => ReactNode, look: 'old' | 'new', server: Server, 
   return container;
 }
 
-/** Every word with the kind of part it stands in, every control and its state, every notice. */
+/** Every word with the kind of part it stands in, every control and its state, every notice. What only the new look adds, the
+    name of the source a message is about, is left out by its class. */
 function told(box: HTMLElement) {
   const words: string[] = [];
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
+  while (walker.nextNode()) if (walker.currentNode.textContent?.trim() && !walker.currentNode.parentElement?.classList.contains('on')) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
   const controls = [...box.querySelectorAll<HTMLInputElement>('a, button, input, textarea')].map((one) => [one.tagName, one.textContent, one.getAttribute('href'), one.value, one.getAttribute('placeholder'), one.disabled].join('|'));
-  const notices = [...box.querySelectorAll('.badge, .plaque, [role="alert"], [role="status"], [role="log"]')].map((one) => `${one.tagName} ${one.getAttribute('role')} ${one.getAttribute('aria-live')} ${one.textContent}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
+  const notices = [...box.querySelectorAll('.badge, .plaque, [role="alert"], [role="status"], [role="log"], [role="tab"], [role="tabpanel"]')].map((one) => `${one.tagName} ${one.getAttribute('role')} ${one.getAttribute('aria-live')} ${one.getAttribute('aria-selected')} ${(one as HTMLElement).hidden} ${one.getAttribute('role') === 'tabpanel' ? '' : (one.textContent ?? '').replace(one.querySelector('.on')?.textContent ?? '', '')}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
   return { words, controls, notices, asked: [...asked], shell: mockShell.at(-1) };
 }
 const inBoth = (Page: () => ReactNode) => async (server: Server, then: () => Promise<void> | void = () => {}, role: Parameters<typeof open>[3] = 'admin') => {
@@ -170,8 +172,8 @@ describe('Submission Review', () => {
     const seen = await bothWays(DESK);
     expect(seen.shell).toEqual({ roleLabel: 'Submission Review', routeLabel: '/research/review', allowedRoles: ['admin', 'platform_owner'], room: 'file', breadcrumbs: [{ label: 'Research Inbox', href: '/research' }, { label: 'Submission Review' }] });
     expect(seen.words).toEqual(expect.arrayContaining(['H2 Question 7?', 'P Demo Journal (peer_reviewed)', 'P Evidence review: Pending Review · Unverified', 'P Source src-b', 'P Unnamed source', 'P Answers it.', 'P doi or pmid: 10.1000/x']));
-    expect(seen.notices.filter((one) => /◉|✓|▲|◌/.test(one))).toEqual(['◉Unreviewed', '✓Responsive', '◌Duplicate', '▲Not Responsive', '▲Partially Responsive'].map((one) => `SPAN null null ${one}`));
-    expect(seen.notices.slice(0, 2)).toEqual(['SPAN null null SUBMISSIONS: 5', 'SPAN null null UNREVIEWED: 1']);
+    expect(seen.notices.filter((one) => /◉|✓|▲|◌/.test(one))).toEqual(['◉Unreviewed', '✓Responsive', '◌Duplicate', '▲Not Responsive', '▲Partially Responsive'].map((one) => `SPAN null null null false ${one}`));
+    expect(seen.notices.slice(0, 2)).toEqual(['SPAN null null null false SUBMISSIONS: 5', 'SPAN null null null false UNREVIEWED: 1']);
     // Every sheet is drawn alike: only its tag says what somebody decided.
     expect(new Set([...document.querySelectorAll('article')].map((one) => one.className))).toEqual(new Set(['sheet']));
   });
@@ -212,5 +214,97 @@ describe('Submission Review', () => {
     expect(seen.words).toContain('H2 Question 7?');
     const owner = await bothWays(DESK, undefined, 'platform_owner');
     expect(owner.controls.some((one) => one.includes('Close requirement'))).toBe(false);
+  });
+});
+
+describe('Research Inbox', () => {
+  const bothWays = inBoth(ResearchIntakePage);
+  const card = (event_id: number, review_state: string, more: object = {}) => ({ event_id, requirement: `Wanted ${event_id}`, knowledge_gap: null, evidence_label: null, source_status: 'recorded', review_state, source_event_name: `CARD_${event_id}`, created_at: '2026-08-01T12:00:00.000Z', ...more });
+  const need = (research_requirement_id: number, more: object = {}) => ({
+    research_requirement_id, source_event_name: 'MANUAL_RESEARCH_NOTE', source_entity_type: 'manual_note', source_entity_id: 'x', research_requirement: `Question ${research_requirement_id}?`, knowledge_gap: 'a gap', evidence_label: null,
+    source_status: 'observed', source_confidence_tier: 'SUFFICIENT_FOR_REVIEW', source_verification_state: 'unverified', status: 'open', created_at: '2026-08-10T12:00:00.000Z', ...more,
+  });
+  const INBOX: Server = {
+    'research-projection': [{ items: ['pending_review', 'approved', 'rejected', 'promoted', 'unknown'].map((state, at) => card(at + 1, state)) }],
+    'GET /api/pilot/shadow/research-requirements': [{ items: [need(7, { source_event_name: 'shadow_unanswered_question' }), need(8), need(9, { status: 'resolved', metadata: { closing_note: 'Read it.' } })], next_cursor: 'more' }],
+    'research_requirement_ids=': [{ answer_states: { 7: 'sources_submitted', 8: 'needs_evidence' } }],
+    'research_requirement_id=': [{ items: [{ submission_id: 'a', source_id: 'src-a', applicability_state: 'unreviewed', review_note: '' }, { submission_id: 'b', source_id: 'src-b', applicability_state: 'responsive', review_note: 'Fits.' }] }],
+    'GET /api/pilot/shadow/library/sources': [{ sources: [{ source_id: 'src-a', title: 'Demo Journal', source_type: 'peer_reviewed', approval_state: 'pending_review', verification_state: 'unverified', publisher: 'Demo Press', metadata: { general_research: true, classification_domain: 'training' } }] }],
+  };
+  const tab = async (name: string) => { fireEvent.click(screen.getByRole('tab', { name })); await settle(); };
+
+  it('opens for the same people, with every tab, card, question and tag', async () => {
+    const seen = await bothWays(INBOX);
+    expect(seen.shell).toEqual({ roleLabel: 'Research Inbox', routeLabel: '/research', allowedRoles: ['athlete', 'coach', 'parent', 'admin', 'platform_owner', 'staff', 'volunteer'], room: 'file', showShellHeader: false });
+    expect(seen.words).toEqual(expect.arrayContaining(['P CARD_5', 'DD Not provided', 'P Asked in SHADOW', 'P Question 8?', 'P Read it.', 'BUTTON Load more requirements', 'H2 General Research Intake', 'P Demo Journal']));
+    expect(seen.notices.filter((one) => /◉|✓|▲|◌/.test(one)).length).toBeGreaterThan(9);
+    // What SHADOW wrote and what somebody asked never lie on the same kind of card.
+    expect([...document.querySelectorAll('article')].map((one) => one.className)).toEqual(expect.arrayContaining(['punched', 'query']));
+    expect(document.querySelectorAll('.punched')).toHaveLength(5);
+    expect(document.querySelectorAll('.query')).toHaveLength(3);
+    expect(document.querySelectorAll('.punched.query, .punched .query')).toHaveLength(0);
+  });
+
+  it.each(['coach', 'parent', 'platform_owner'] as const)('for %s, who may do less', async (role) => {
+    const seen = await bothWays(role === 'platform_owner' ? INBOX : { ...INBOX, 'GET /api/pilot/shadow/library/sources': [403] }, () => tab('Intake Cards'), role);
+    expect(seen.words).toContain('P Question 7?');
+    expect(seen.words.includes('BUTTON Save Requirement')).toBe(role === 'coach');
+    expect(seen.words.includes('H2 General Research Intake')).toBe(role === 'platform_owner');
+  });
+
+  it.each([
+    ['on their way', 'waiting', 'SPAN Loading research projection...', 1],
+    ['not read', 500, 'P The research requirements could not be read.', 1],
+    ['empty', { items: [] }, 'P No research requirements to show.', 0],
+  ] as [string, Answer, string, number][])('with its lists %s', async (_what, answer, says, down) => {
+    const seen = await bothWays({ ...INBOX, 'research-projection': [answer], 'GET /api/pilot/shadow/research-requirements': [answer] });
+    expect(seen.words).toContain(says);
+    expect(seen.notices).toContain(`SPAN null null null false ITEMS: ${down ? '--' : '0'}`);
+    expect(document.querySelectorAll('.rolltop')).toHaveLength(down);
+  });
+
+  it('with everything open that a question can open', async () => {
+    const seen = await bothWays(INBOX, async () => { await press('Submitted sources'); await press('Mark Resolved'); await press('Answer this gap', 1); await press(/^Register a new source/); });
+    expect(seen.words).toEqual(expect.arrayContaining(['LEGEND Close with a submission reviewed Responsive', 'P Answer this gap — submission is not an answer until review says so', 'SUMMARY More provenance (optional)']));
+    expect(document.querySelectorAll('.inner').length).toBeGreaterThan(2);
+  });
+
+  it('with a question saved, and one refused', async () => {
+    for (const [answer, says] of [[{ research_requirement_id: 10 }, 'P Research requirement saved.'], [500, 'P Unable to create SHADOW research requirement.']] as [Answer, string][]) {
+      const seen = await bothWays({ 'POST /api/pilot/shadow/research-requirements': [answer], ...INBOX }, async () => {
+        fireEvent.change(screen.getByPlaceholderText('Source entity id'), { target: { value: 'note-1' } });
+        fireEvent.change(screen.getByPlaceholderText('Research requirement'), { target: { value: 'Does it hold?' } });
+        await press('Save Requirement');
+      });
+      expect(seen.words).toContain(says);
+      expect(seen.asked.at(-1)).toContain('"source_entity_id":"note-1","research_requirement":"Does it hold?"');
+    }
+  });
+
+  it('with a question closed: the keyboard goes to its card, which says so', async () => {
+    const seen = await bothWays({ 'POST /api/pilot/shadow/research-requirements': [{ ok: true }], ...INBOX }, async () => {
+      await press('Mark Resolved');
+      fireEvent.change(screen.getByLabelText('Closing note'), { target: { value: 'Done.' } });
+      await press('Resolve');
+      await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 40); }); });
+    });
+    expect(seen.words).toContain('P Research requirement resolved.');
+    expect(document.activeElement?.id).toBe('research-requirement-7');
+    expect(document.activeElement?.textContent).toContain('Resolved');
+  });
+
+  it('with a label corrected: the message is brought into sight and names the source', async () => {
+    const seen = await bothWays({ 'PATCH /api/pilot/shadow/library/sources': [{ ok: true }], ...INBOX }, async () => {
+      await tab('General Research');
+      fireEvent.change(screen.getByLabelText('Correct classification for Demo Journal'), { target: { value: (screen.getByLabelText('Correct classification for Demo Journal') as HTMLSelectElement).options[2].value } });
+      await settle();
+    });
+    expect(seen.words).toContain('P Classification corrected.');
+    expect(document.querySelector('.on')?.textContent).toBe('Demo Journal');
+    expect((looked.mock.instances.at(-1) as HTMLElement).textContent).toBe('Demo JournalClassification corrected.');
+    // What the form says next is not about that source.
+    await press('Register general research');
+    expect(screen.queryByText('Classification corrected.')).toBeNull();
+    expect(document.querySelector('.on')).toBeNull();
   });
 });
