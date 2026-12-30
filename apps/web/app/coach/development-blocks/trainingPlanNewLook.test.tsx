@@ -202,10 +202,13 @@ describe.each(WRITES)('%s', (what, _where, send) => {
     if (how === 'refused') expect(seen.answered).toEqual(['The server says no.']);
     if (how.startsWith('not answered')) expect(seen.answered[0]).toMatch(MAY_BE_IN.includes(what) ? /^It is not known whether that was saved\./ : /reply was lost|could not be saved/);
   });
-  // The server can fail after it has saved, so its error says no more than no answer does.
-  if (MAY_BE_IN.includes(what)) it('met with a server error: not known, and never that the block is unchanged', async () => {
-    const seen = await bothWays({ write: 'broken' }, send);
-    expect(seen.answered).toEqual(['It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
+  // The server can fail after it has saved, so its error says no more than no answer does, and the page looks as it does then.
+  // An outcome is saved by a part of its own (components/SessionObjectiveOutcomes.tsx), which still says the server's words.
+  if (what !== 'an outcome') it('met with a server error: the same words and the same reads as with no answer at all', async () => {
+    const broken = await bothWays({ write: 'broken' }, send);
+    const lost = await bothWays({ write: 'lost' }, send);
+    expect([broken.answered, broken.asked]).toEqual([lost.answered, lost.asked]);
+    expect(broken.words.join()).not.toContain('Internal error.');
   });
 });
 
@@ -376,17 +379,17 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', title: 'Typed here' });
   });
 
-  it('nor a status that was changed and put back, or an end date that was applied from a proposal and read again since', async () => {
-    await open(look, { write: 'saved' });
+  it('a value put back after a save nobody answered is sent, for the block may hold the other one', async () => {
+    await open(look, { write: 'lost' });
     await press('Edit block');
-    type('Title', 'Typed here', 1);
     fireEvent.change(box('edit-status-blk-1'), { target: { value: 'completed' } });
+    await press('Save changes');
+    expect(answered()).toEqual(['It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
+    server = { write: 'saved' };
     fireEvent.change(box('edit-status-blk-1'), { target: { value: 'active' } });
-    server = { write: 'saved', blocks: [{ ...BLOCKS[0], ends_on: '2026-10-20' }, ...BLOCKS.slice(1)] };
-    await press('Apply: change end date');
     asked = [];
     await press('Save changes');
-    expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', title: 'Typed here' });
+    expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', status: 'active' });
   });
 
   it('an edit that is open while another coach completes the block shows the rest as it is now, and sends only what was typed in it', async () => {

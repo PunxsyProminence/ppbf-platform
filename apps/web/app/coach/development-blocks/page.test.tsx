@@ -3095,13 +3095,14 @@ describe('proposed route changes (ROUTE-1)', () => {
     expect(screen.queryByText('Loading plans...')).toBeNull();
   });
 
-  test('ROUTE-1b: a date Apply while the edit form is open keeps the form in step, so Save does not undo it', async () => {
+  test('ROUTE-1b: a date Apply while the edit form is open: Save does not undo it, also when another end date was typed before', async () => {
     await renderPage({ blocks: [activeBlock({ target: plannedTarget('2026-10-20') })] });
     await pickAthlete('ath-1');
     fireEvent.click(screen.getByRole('button', { name: 'Edit block' }));
     fireEvent.change(screen.getByLabelText('Title', { selector: '#edit-title-blk-1' }), {
       target: { value: 'Typed before the proposal' },
     });
+    fireEvent.change(document.getElementById('edit-end-blk-1')!, { target: { value: '2026-12-01' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
     });
@@ -3111,7 +3112,8 @@ describe('proposed route changes (ROUTE-1)', () => {
 
     expect(writes.map((write) => write.body)).toEqual([
       { block_id: 'blk-1', ends_on: '2026-10-20' },
-      expect.objectContaining({ block_id: 'blk-1', title: 'Typed before the proposal', ends_on: '2026-10-20' }),
+      // No end date at all: the one just applied stands, and so would a later one of another coach.
+      { block_id: 'blk-1', title: 'Typed before the proposal' },
     ]);
   });
 
