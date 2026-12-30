@@ -101,6 +101,14 @@ export const LOOK_FOR_EVERYBODY = {
   grants: 'new',
   boardSeats: 'new',
   myPapers: 'new',
+  myPath: 'new',
+  coachGrowth: 'new',
+  chalkTalk: 'new',
+  gearPegs: 'new',
+  figures: 'new',
+  transferCheck: 'new',
+  paperwork: 'new',
+  contentImport: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 

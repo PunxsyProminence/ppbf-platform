@@ -1,11 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import SessionStartEndPanel from '@/components/SessionStartEndPanel';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './LightBox.module.css';
 
 // Transfer check (module 053): the honesty check on gains. A rep that
 // holds in drills and vanishes in sparring is not progress yet. Every flag
@@ -48,7 +51,37 @@ const STATE_DISPLAY: Record<ReadoutRow['state'], { className: string; glyph: str
   },
 };
 
+/**
+ * One measure in the new look: two windows on one card, practice and live, in the words and counts the old line has.
+ * A side nobody has tried is an empty window, so "0 of 0" never looks like a miss.
+ */
+function Pair({ row }: { row: ReadoutRow }) {
+  const display = STATE_DISPLAY[row.state];
+  const practice = row.controlled_makes + row.controlled_misses;
+  const live = row.live_makes + row.live_misses;
+  return (
+    <li className={s.card}>
+      <div className={s.head}>
+        <span className={display.className}><i aria-hidden="true">{display.glyph}</i>{display.label}</span>
+        <span className={s.measure}>{row.metric_kind.replaceAll('_', ' ')}</span>
+      </div>
+      <div className={s.pair}>
+        <span className={practice === 0 ? `${s.practice} ${s.untried}` : s.practice}>practice: <b>{row.controlled_makes} of {practice} made</b></span>
+        <span className={s.hinge}>{' · '}</span>
+        <span className={live === 0 ? `${s.live} ${s.untried}` : s.live}>live: <b>{row.live_makes} of {live} made</b></span>
+      </div>
+      <p className={s.copy}>{display.copy}</p>
+    </li>
+  );
+}
+
+/** The new look's own box round what the old page set straight on the wall. The old look gets no box. */
+function Laid({ on, className, lit, children }: { on: boolean; className: string; lit?: boolean; children: ReactNode }) {
+  return on ? <div className={className} data-lit={lit}>{children}</div> : <>{children}</>;
+}
+
 export default function TransferCheckPage() {
+  const box = useRoomLook('transferCheck') === 'new';
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [rosterFailed, setRosterFailed] = useState(false);
@@ -126,11 +159,11 @@ export default function TransferCheckPage() {
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div className={box ? s.room : 'mx-auto w-full max-w-4xl'}>
+          <header className={box ? s.top : 'mb-[var(--s5)]'}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Transfer Check</h1>
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <h1 className={box ? undefined : 't-command mt-[var(--s3)]'} style={box ? undefined : { fontSize: 'var(--t-xl)' }}>Transfer Check</h1>
+            <p className={box ? undefined : 't-body mt-[var(--s3)] text-[color:var(--bone-300)]'}>
               The honesty check on gains: does what holds in practice hold live? Deterministic
               flags from the last 60 days of targeted attempts, raw counts shown with every one.
               A flag is a reason to look, never a verdict — and one athlete at a time, always.
@@ -138,7 +171,7 @@ export default function TransferCheckPage() {
           </header>
 
           {errorMessage && (
-            <div className="alert alert--warning" role="alert">
+            <div className={box ? `alert alert--warning ${s.notice}` : 'alert alert--warning'} role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">Failed</p>
@@ -148,7 +181,7 @@ export default function TransferCheckPage() {
           )}
 
           {rosterFailed && (
-            <div className="alert alert--warning mb-[var(--s4)]" role="alert">
+            <div className={box ? `alert alert--warning ${s.notice}` : 'alert alert--warning mb-[var(--s4)]'} role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-msg">Your roster could not be loaded.</p>
@@ -163,7 +196,8 @@ export default function TransferCheckPage() {
             </div>
           )}
 
-          <div className="field mb-[var(--s5)] md:max-w-sm">
+          <Laid on={box} className={s.box}>
+          <div className={box ? `field ${s.label}` : 'field mb-[var(--s5)] md:max-w-sm'} data-paper={box ? true : undefined}>
             <label className="t-label" htmlFor="transfer-athlete">Athlete</label>
             <select id="transfer-athlete" className="select" value={athleteId}
               onChange={(e) => selectAthlete(e.target.value)}>
@@ -174,13 +208,14 @@ export default function TransferCheckPage() {
             </select>
           </div>
 
+          <Laid on={box} className={s.glass} lit={athleteId !== '' && !errorMessage}>
           {athleteId && (
             listLoading ? (
-              <div className="flex justify-center py-[var(--s6)]">
+              <div className={box ? s.slip : 'flex justify-center py-[var(--s6)]'} data-paper={box ? true : undefined}>
                 <span className="working">Reading attempts...</span>
               </div>
             ) : items.length === 0 && !errorMessage ? (
-              <div className="mat-leather rounded-[var(--r-lg)]">
+              <div className={box ? s.slip : 'mat-leather rounded-[var(--r-lg)]'} data-paper={box ? true : undefined}>
                 <div className="empty">
                   <div className="empty-title">No targeted attempts in the window</div>
                   <p className="empty-msg mx-auto">
@@ -189,8 +224,9 @@ export default function TransferCheckPage() {
                 </div>
               </div>
             ) : (
-              <ul className="space-y-[var(--s2)]">
+              <ul className={box ? s.cards : 'space-y-[var(--s2)]'}>
                 {items.map((row) => {
+                  if (box) return <Pair key={row.metric_kind} row={row} />;
                   const display = STATE_DISPLAY[row.state];
                   return (
                     <li key={row.metric_kind} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
@@ -212,9 +248,12 @@ export default function TransferCheckPage() {
             )
           )}
 
-          {athleteId && <SessionStartEndPanel athleteId={athleteId} />}
+          </Laid>
+          </Laid>
 
-          <div className="mt-[var(--s5)]">
+          {athleteId && <Laid on={box} className={`mat-paper ${s.session}`}><SessionStartEndPanel athleteId={athleteId} /></Laid>}
+
+          <div className={box ? s.doors : 'mt-[var(--s5)]'}>
             <Link href="/coach/attempt-log" className="btn btn--ghost">Attempt Log</Link>{' '}
             <BackHome />
           </div>

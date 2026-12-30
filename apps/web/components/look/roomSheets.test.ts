@@ -76,6 +76,8 @@ function faults(sheet: string, css: string): string[] {
     if (/(?:font-size|(?<![-\w])font):/.test(rule.says) && tooSmall.test(rule.says)) say('sets type in a size too small for the floor', rule);
     if ([...rule.says.matchAll(/min-height:\s*(\d*\.?\d+)(px|rem)/g)].some(([, size, unit]) => Number(size) * (unit === 'px' ? 1 : 16) < tap)) say(`sets a control under ${tap}px`, rule);
     if (/(?<![-\w])font:(?!\s*inherit\s*(?:;|$))[^;]*\binherit\b/.test(rule.says)) say('writes a font a browser drops whole', rule);
+    const under = [...rule.says.replace(/url\((['"]).*?\1\)/g, 'url()').matchAll(/(?<![-\w])background:\s*([^;]*)/g)].flatMap(([, layers]) => split(layers).slice(0, -1));
+    if (under.some((layer) => /#[\da-f]{3,8}\b/i.test(layer.replace(/[\w-]+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, '')))) say('puts a colour in a layer that is not the last, where a browser drops it', rule);
   }
   // An address from the root is a picture the app already serves.
   const art = [...new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map(([, one]) => one).filter((one) => !/^(?:data:|#)/.test(one)))]
@@ -108,6 +110,7 @@ describe('what it lets by, and what it stops', () => {
     ['a size next to its own words', '.face small { font-size: 1em; }'],
     ['a class with a capital', '.Face, .face > b { font: 400 22px/1 var(--head); }'],
     ['small type in a room that says it is a desk', '/* A DESK ROOM */ .row { font-size: 16px; min-height: 44px; }'],
+    ['a colour in the last layer, and one drawn as a gradient above it', ".face { background: linear-gradient(#fff, rgb(0 0 0 / .1)) 0 0 / 10px, linear-gradient(#eee, #eee) padding-box, #321 url('/look/white.webp') border-box; }"],
     ['a picture written into the sheet', ".face { background: url('data:image/svg+xml,%3Csvg/%3E'); }"],
   ])('lets by %s', (_what, css) => {
     expect(inARoom(css)).toEqual([]);
@@ -131,6 +134,7 @@ describe('what it lets by, and what it stops', () => {
     ['sets a control under', '.face { min-height: 40px; }'],
     ['sets a control under', '.face { min-height: 2rem; }'],
     ['writes a font a browser drops whole', '.face { font: 400 22px/1 inherit; }'],
+    ['puts a colour in a layer that is not the last', ".face { background: linear-gradient(#fff, #eee), #f3eee0 url('/look/white.webp') padding-box, #321 border-box; }"],
     ['points at nothing', ".face { background: url('./art/gone.webp'); }"],
     ['points at nothing', '.face { background: url(./art/gone.webp); }'],
     ['too heavy', ".face { background: url('/look/wall-cork.webp'), url('/look/wall-matblue.webp'); }"],
