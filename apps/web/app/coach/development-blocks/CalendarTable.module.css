@@ -1,0 +1,122 @@
+/* DEVELOPMENT PLANS: the long table where the wall calendar is made, the one an athlete and their family read their
+   training on (components/PlanCalendar). Scrubbed planks, the year printed on a strip and rolled out along the back, a
+   tin of pegs, a cardboard tray of blank leaves to write a new block on, and every block already written lying there as a
+   sheet with its peg on. The tin strip each calendar hangs by lies along the table with the athlete's name stamped in it,
+   and stays in sight. A DESK ROOM: planning is done sitting down. Drawn here; no photograph, no logo. Nothing here counts
+   or measures, and the printed year marks no day. The buttons, fields, tags and lettering are the house look's. */
+
+.room { --bar: 0px; --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; max-width: 1320px; margin: 0 auto; }
+.room > * { min-width: 0; }
+.room :is(h1, h2, p, li, button, label, span) { overflow-wrap: anywhere; }
+.room :is(a, button, input, select, textarea) { scroll-margin-block: min(calc(var(--bar) + 24px), 60vh) min(96px, 20vh); }
+.table :is(a, button, input, select, textarea), .answer { scroll-margin-block: min(calc(var(--bar) + 104px), 60vh) min(110px, 22vh); }
+.room button { max-width: 100%; white-space: normal; text-align: left; }
+.words { white-space: pre-wrap; }
+
+/* What a press came to, and what could not be read. */
+.answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.answer:not(:has(.warn)) { padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #17100b; background: #fffdf4; }
+.warn { padding: 14px 16px; border: 3px solid #6b2a04; border-left-width: 12px; background: #ffe2bf; }
+
+@media screen {
+  .top > p:not(:first-child) { max-width: 72ch; font-size: 19px; line-height: 1.45; }
+
+  /* Whose table it is: a parcel label, stuck down at two corners. */
+  .who { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: 100%; max-width: 760px; padding: 26px 26px 28px; background: #d2ab74 url('/look/kraft.webp') 0 0 / 512px; box-shadow: inset 0 0 0 3px rgb(23 16 11 / .5), 0 10px 16px rgb(0 0 0 / .6); --paper-soft: #2a2117; }
+  .who::before, .who::after { content: ''; position: absolute; top: -13px; width: 92px; height: 32px; background: url('/look/tape.webp') center / 100% 100% no-repeat; rotate: -5deg; pointer-events: none; }
+  .who::before { left: 22px; }
+  .who::after { right: 22px; rotate: 4deg; }
+  .title.title { font-size: 27px; }
+
+  /* The table: boards, a worn grain, and its front edge. */
+  .table { --stock: url('/look/white.webp'); --stock-color: #f3eee0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; padding: 0 clamp(10px, 2.6vw, 36px) 40px; border-bottom: 24px solid #3b2413;
+    background: linear-gradient(90deg, rgb(0 0 0 / .45), transparent 5% 95%, rgb(0 0 0 / .45)), repeating-linear-gradient(rgb(22 11 4 / .85) 0 3px, rgb(255 232 190 / .16) 3px 5px, transparent 5px 128px),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='700' height='384'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.005 .19' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .09 0 0 0 0 .05 0 0 0 0 .02 0 0 0 2.2 -.86'/%3E%3C/filter%3E%3Crect width='700' height='384' filter='url%28%23g%29'/%3E%3C/svg%3E"),
+      linear-gradient(#80552e 0 128px, #75492a 128px 256px, #8a5f36 256px) 0 0 / 100% 384px;
+    box-shadow: 0 3px 0 #120a05, 0 22px 30px rgb(0 0 0 / .75); }
+  /* The tin with the name in it. It is the name in the picker and over the form, so a screen reader is not told it again. */
+  .table::before { content: attr(data-name); content: attr(data-name) / ''; position: sticky; z-index: 5; top: var(--bar-now, var(--bar)); margin: 0 calc(-1 * clamp(10px, 2.6vw, 36px)); padding: 10px 48px 8px;
+    background: radial-gradient(circle at 22px 50%, #17100b 0 4px, #f4f0e4 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 22px) 50%, #17100b 0 4px, #f4f0e4 5px 6px, transparent 7px), linear-gradient(#f4f0e4, #b9b3a3 22%, #d8d3c4 46%, #9d978a 88%, #4b463d);
+    box-shadow: 0 5px 8px rgb(0 0 0 / .55); color: #17120e; font: 400 24px/1.2 var(--head, Impact, sans-serif); letter-spacing: .03em; overflow-wrap: anywhere; text-align: center; text-shadow: none; }
+
+  /* The tray of blank leaves: a shallow cardboard box from above, and the top leaf is the one that is written on. */
+  .tray { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; border: 16px solid; border-color: #d9b47c #9c7440 #84602f #c09a60; background: #fffdf4; box-shadow: inset 0 0 0 2px #5d4321, inset 5px 5px 0 2px #cdbf9c, inset 7px 7px 0 2px #5d4321, 0 0 0 2px #4a3318, 0 14px 18px rgb(0 0 0 / .65); padding: 7px 0 24px 7px; }
+  .tray > :not(.band) { margin-inline: clamp(14px, 2.4vw, 30px); }
+  .band.band { --ink: #fff8e6; padding: 14px clamp(14px, 2.4vw, 30px) 13px; box-shadow: inset 0 0 0 100vmax #a3211a; border-bottom: 4px solid #17100b; font-size: clamp(24px, 3.2vw, 34px); }
+  .templates, .write, .days, .panel, .fill, .aims, .proposed, .event, .slip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+  .templates:empty { margin-top: -20px; }
+  .days { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+  .tick { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; align-items: start; min-height: 44px; padding: 8px 0; line-height: 1.4; cursor: pointer; }
+  .tick > input { width: 28px; height: 28px; margin: 0; }
+  /* What is typed is all in sight: a box grows with its words. */
+  .room textarea { field-sizing: content; min-height: 5.2em; line-height: 1.45; }
+  .room :is(input, select, textarea):not([type='checkbox']) { width: 100%; min-width: 0; font-size: 18px; }
+  .write > button, .panel > button, .fill > button { justify-self: start; }
+  .panel p + input, .templates select + p { margin-top: 6px; }
+
+  /* The year on its roll, along the back of the table, and the tin of pegs standing on the end of it. */
+  .record { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; padding-top: 86px; }
+  .record::before { content: ''; position: absolute; inset: 0 calc(-1 * clamp(10px, 2.6vw, 36px)) auto; height: 62px; box-shadow: 0 5px 7px rgb(0 0 0 / .5);
+    background: linear-gradient(90deg, #cdbf9c, #fffaf0 8px, transparent 20px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1500 62'%3E%3Crect width='1500' height='62' fill='%23f3eee0'/%3E%3Crect width='1500' height='30' fill='%23a3211a'/%3E%3Cpath d='M0 31H1500M0 61H1500' stroke='%2317100b' stroke-width='2'/%3E%3Cpath d='M9 46H1500' stroke='%23574937' stroke-width='13' stroke-dasharray='1.500 16.357'/%3E%3Cpath d='M1 0V62M126 0V62M251 0V62M376 0V62M501 0V62M626 0V62M751 0V62M876 0V62M1001 0V62M1126 0V62M1251 0V62M1376 0V62' stroke='%2317100b' stroke-width='3'/%3E%3Cg fill='%23fff8e6' font-family='Impact, Haettenschweiler, Arial Narrow, sans-serif' font-size='22' letter-spacing='2' text-anchor='middle'%3E%3Ctext x='63' y='23'%3EJAN%3C/text%3E%3Ctext x='188' y='23'%3EFEB%3C/text%3E%3Ctext x='313' y='23'%3EMAR%3C/text%3E%3Ctext x='438' y='23'%3EAPR%3C/text%3E%3Ctext x='563' y='23'%3EMAY%3C/text%3E%3Ctext x='688' y='23'%3EJUN%3C/text%3E%3Ctext x='813' y='23'%3EJUL%3C/text%3E%3Ctext x='938' y='23'%3EAUG%3C/text%3E%3Ctext x='1063' y='23'%3ESEP%3C/text%3E%3Ctext x='1188' y='23'%3EOCT%3C/text%3E%3Ctext x='1313' y='23'%3ENOV%3C/text%3E%3Ctext x='1438' y='23'%3EDEC%3C/text%3E%3C/g%3E%3C/svg%3E") 0 0 / 1500px 62px repeat-x; }
+  .record::after { content: ''; position: absolute; top: 26px; right: 6px; width: 124px; height: 124px; pointer-events: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 124 124'%3E%3Cg stroke='%2317100b' stroke-width='2' fill='%23d9b071'%3E%3Cpath d='M22 62 12 12l9-3 13 50zM34 60 32 4h10l3 56zM50 60 56 8l10 1-3 52zM70 60 84 6l9 3-10 52zM84 62l22-42 8 5-18 40z'/%3E%3Cpath fill='%23b98a4c' d='M28 62 22 10l5-1 11 50zM43 60 42 4h4l4 56zM60 60l5-51 4 1-3 51zM78 60 91 9l4 2-9 50z'/%3E%3C/g%3E%3Cpath d='M14 23l12-3M31 18h13M54 21l12 1M79 22l11 3M99 32l10 5' stroke='%23e8e4d8' stroke-width='4'/%3E%3Cellipse cx='62' cy='62' rx='52' ry='11' fill='none' stroke='%2317100b' stroke-width='3'/%3E%3Cpath d='M10 62v46c0 7 23 13 52 13s52-6 52-13V62c0 6-23 11-52 11S10 68 10 62z' fill='%238d877a' stroke='%2317100b' stroke-width='3'/%3E%3Cpath d='M16 70v40l12 4V74zM40 77v42' stroke='%23e8e4d8' stroke-width='4' fill='none' opacity='.75'/%3E%3Cpath d='M11 84c10 8 92 8 102 0v18c-10 8-92 8-102 0z' fill='%23a3211a' stroke='%2317100b' stroke-width='2'/%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(0 8px 6px rgb(0 0 0 / .55)); }
+  .tape.tape { --ink: #17120e; justify-self: start; max-width: calc(100% - 140px); margin: 0; padding: 4px 14px 5px 10px; border: solid transparent; border-width: 12px 18px; border-image: url('/look/tape.webp') 24% 9% fill / 12px 18px stretch; font: 700 33px/1.05 var(--marker, cursive); text-transform: none; rotate: -1deg; }
+  .note.note { justify-self: start; max-width: 100%; margin: 0; padding: 16px 20px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 6px 9px rgb(0 0 0 / .5); font-size: 19px; line-height: 1.45; }
+
+  /* One block: a sheet of the calendar flat on the table. The days it runs over are printed across the top, the coach's
+     words are typed on it, and its peg is already on. */
+  .sheets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 46px; margin: 0; padding: 0; list-style: none; }
+  .sheet { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 40px rgb(120 84 40 / .28), 3px 4px 0 #cdbf9c, 4px 5px 0 1px #17100b, 7px 8px 0 #cdbf9c, 8px 9px 0 1px #17100b, 0 22px 22px rgb(0 0 0 / .6); }
+  .sheet::after { content: ''; position: absolute; top: -30px; right: 26px; width: 26px; height: 66px; pointer-events: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 78'%3E%3Cg stroke='%2317100b' stroke-width='2'%3E%3Cpath d='M5 2h9v74H8L3 44z' fill='%23d9b071'/%3E%3Cpath d='M16 2h9l2 42-5 32h-6z' fill='%23c79a58'/%3E%3C/g%3E%3Cpath d='M2 37h26M2 42h26' stroke='%23e8e4d8' stroke-width='3'/%3E%3Cpath d='M2 34.500h26M2 44.500h26' stroke='%2317100b' stroke-width='1.500'/%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(3px 5px 3px rgb(0 0 0 / .5)); }
+  .face { display: flex; flex-direction: column; gap: 18px; min-width: 0; padding-bottom: 6px; }
+  .when.when { --ink: #fff8e6; --ink-soft: #fff8e6; order: -1; margin: 0; padding: 15px 80px 14px clamp(16px, 2.4vw, 28px); border-bottom: 4px solid #17100b; background: #a3211a; font: 400 clamp(21px, 2.5vw, 27px)/1.2 var(--head, Impact, sans-serif); letter-spacing: .02em; }
+  .name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; padding: 4px clamp(16px, 2.4vw, 28px) 0; }
+  .called.called { flex: 0 1 auto; min-width: 0; margin: 0; font: 400 clamp(24px, 3vw, 32px)/1.14 var(--slab, serif); }
+  .words.words { margin: 0; padding: 0 clamp(16px, 2.4vw, 28px) 4px; font: 400 20px/1.5 var(--typed, monospace); }
+
+  /* Under it, what can be done with the sheet: a row of buttons, and what each one opens lies the width of the sheet. */
+  .work { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 16px 14px; min-width: 0; margin: 0 clamp(16px, 2.4vw, 28px); padding: 20px 0 28px; border-top: 3px solid #17100b; }
+  .work > :not(button) { flex: 1 1 100%; min-width: 0; }
+  .work > .last { display: contents; }
+  .last > .panel { flex: 1 1 100%; min-width: 0; }
+  .work > .by.by { order: 1; margin: 0; padding-top: 2px; font: 700 27px/1.15 var(--marker, cursive); }
+  .panel { padding: 18px clamp(12px, 1.8vw, 22px) 22px; border: 3px solid #17100b; border-top-width: 8px; background: rgb(255 253 244 / .7); }
+  .slip { gap: 10px; padding: 14px clamp(10px, 1.6vw, 18px) 16px; border: 2px solid #17100b; background: #fffdf4; }
+  .slip > :is(button, .field) { margin-top: 6px; }
+  .fill { padding-top: 18px; border-top: 3px dashed #574937; }
+  .aims { margin: 0; padding: 0; list-style: none; }
+  .event { gap: 10px; padding: 14px clamp(12px, 1.8vw, 20px) 18px; border: 2px solid #17100b; background: #dec48e url('/look/manila.webp') 0 0 / 512px; --paper-soft: #2a2117; --paper-mark: #4f0c08; }
+  /* What was worked out from the records is on a carbon slip of its own, and never looks like the coach's own sheet. */
+  .proposed { padding: 16px clamp(12px, 1.8vw, 20px) 20px; border: 3px dashed #174a68; background: #dbe7ea; --paper-soft: #17303f; }
+  .work.work :is(.panel, .slip, .event, .proposed) :is(p, label) { font-size: 18px; line-height: 1.45; }
+
+  @media (min-width: 760px) {
+    /* The words of a new block on the left, its days and how it stands on the right, and the one red button last. */
+    .write { grid-template-columns: minmax(0, 1fr) minmax(240px, 330px); grid-template-rows: auto auto auto 1fr; column-gap: 28px; }
+    .write > .days { grid-area: 1 / 2 / span 2; align-content: start; }
+    .write > :nth-child(2) { grid-area: 2 / 1 / span 3; }
+    .write > :nth-child(4) { grid-column: 2; }
+    .write > button { grid-column: 2; align-self: start; }
+    .write textarea { min-height: 9em; }
+  }
+  @media (min-width: 1100px) {
+    .sheet { grid-template-columns: minmax(300px, 5fr) minmax(0, 8fr); }
+    /* Which block this is stays beside a panel that is longer than the window. */
+    .face { grid-area: 1 / 1; position: sticky; top: calc(var(--bar-now, var(--bar)) + 46px); align-self: start; }
+    .sheet::before { content: ''; grid-area: 1 / 2; align-self: start; height: 14px; border-bottom: 4px solid #17100b; background: #a3211a; }
+    .work { grid-area: 1 / 2; margin: 18px 0 0; padding: 26px 30px 34px 28px; border-top: 0; border-left: 3px solid #17100b; }
+  }
+  @media (max-width: 560px) {
+    .work > button, .last > button { flex: 1 1 40%; padding-inline: 6px; text-align: center; }
+  }
+  @media (max-width: 767px) {
+    /* Two lines of the tin are enough to know the name by; it is whole over the form. */
+    .table::before { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding: 8px 40px 0; border-bottom: 6px solid #6f695c; font-size: 21px; }
+    .tray { border-width: 9px; }
+    .record::after { width: 92px; height: 92px; top: 34px; right: 0; }
+    .tape.tape { max-width: calc(100% - 96px); font-size: 29px; }
+  }
+  @media (max-height: 560px) { .table::before, .face { position: relative; top: 0; } }
+}
+@media (forced-colors: active) { .who, .table, .tray, .sheet, .panel, .slip, .event, .proposed, .answer { border: 2px solid; } .table::before { border: 2px solid; background: Canvas; } }
+/* On paper: each block whole, in black. */
+@media print { .room { display: block; } .room section, .sheet { margin-top: 18px; padding-top: 10px; border-top: 2px solid #000; } .face, .slip, .warn { break-inside: avoid; } .sheet > * > * { margin-top: 8px; } }

@@ -9,10 +9,13 @@ import AdultPathwayPanel, {
   pathwaySegmentLabel,
   pathwayStageLabel,
 } from '@/components/AdultPathwayPanel';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { goalSetForStage } from '@/src/shared/adultPathwayStages';
 import BackHome from '@/components/BackHome';
+
+import s from './HandWraps.module.css';
 
 // The pathway: this gym's stages on the Backbone spine (Jason 2026-10-24,
 // D1), and the goals a coach checks off under T1, T2, AM1 and AM2 (D2).
@@ -86,30 +89,33 @@ function useStages(): { stages: PathwayStageOption[] | null; failed: boolean } {
   return { stages, failed };
 }
 
-function StageList() {
+/** One of a thing's two drawings: the old look's classes, or the new one's. */
+type Draw = (old: string, wrap: string, paper?: boolean) => { className: string };
+
+function StageList({ draw }: { readonly draw: Draw }) {
   const { stages, failed } = useStages();
   if (failed) {
-    return <p className="t-body mt-[var(--s3)]" role="alert">The stage list could not be loaded. Reload to try again.</p>;
+    return <p {...draw('t-body mt-[var(--s3)]', `${s.word} ${s.unread}`, true)} role="alert">The stage list could not be loaded. Reload to try again.</p>;
   }
-  if (stages === null) return <p className="t-body mt-[var(--s3)]" role="status">Loading the stages…</p>;
-  if (stages.length === 0) return <p className="t-body mt-[var(--s3)]">This gym&apos;s stage list is not loaded yet.</p>;
+  if (stages === null) return <p {...draw('t-body mt-[var(--s3)]', s.word, true)} role="status">Loading the stages…</p>;
+  if (stages.length === 0) return <p {...draw('t-body mt-[var(--s3)]', s.word, true)}>This gym&apos;s stage list is not loaded yet.</p>;
   return (
-    <div className="mt-[var(--s3)] space-y-[var(--s5)]" data-pathway-ladder="">
+    <div {...draw('mt-[var(--s3)] space-y-[var(--s5)]', s.stages)} data-pathway-ladder="">
       {groupStagesBySegment(stages).map((group) => (
-        <section key={group.stages[0].stage_key} aria-label={pathwaySegmentLabel(group.segment)}>
-          <h3 className="t-eyebrow">{pathwaySegmentLabel(group.segment)}</h3>
-          <ol className="mt-[var(--s2)] space-y-[var(--s3)]">
+        <section key={group.stages[0].stage_key} {...draw('', s.group)} aria-label={pathwaySegmentLabel(group.segment)}>
+          <h3 {...draw('t-eyebrow', s.tape, true)}>{pathwaySegmentLabel(group.segment)}</h3>
+          <ol {...draw('mt-[var(--s2)] space-y-[var(--s3)]', s.wrap)}>
             {group.stages.map((stage) => {
               const goals = goalSetForStage(stage.stage_key)?.goals ?? null;
               return (
-                <li key={stage.stage_key} className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-                  <h4 className="t-command text-[length:var(--t-lg)]">{pathwayStageLabel(stage)}</h4>
+                <li key={stage.stage_key} {...draw('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.turn, true)}>
+                  <h4 {...draw('t-command text-[length:var(--t-lg)]', s.stage)}>{pathwayStageLabel(stage)}</h4>
                   {goals ? (
                     <>
-                      <h5 className="t-eyebrow mt-[var(--s4)]">Checkpoints a coach confirms</h5>
-                      <ul className="mt-[var(--s2)] list-disc space-y-[var(--s1)] pl-[var(--s5)]">
+                      <h5 {...draw('t-eyebrow mt-[var(--s4)]', s.asked)}>Checkpoints a coach confirms</h5>
+                      <ul {...draw('mt-[var(--s2)] list-disc space-y-[var(--s1)] pl-[var(--s5)]', s.goals)}>
                         {goals.map((goal) => (
-                          <li key={goal.key} className="t-body text-[color:var(--bone-200)]">{goal.text}</li>
+                          <li key={goal.key} {...draw('t-body text-[color:var(--bone-200)]', s.goal)}>{goal.text}</li>
                         ))}
                       </ul>
                     </>
@@ -125,32 +131,38 @@ function StageList() {
 }
 
 function CoachAdultPathway() {
+  // The page's own drawing in the new look: hand wraps, a rolled one for each athlete and the stages lettered along the
+  // open ones. One page, two drawings: the reads and the words are the same lines, and only what they are drawn on is
+  // chosen here.
+  const newLook = useRoomLook('adultPath') === 'new';
+  const draw: Draw = (old, wrap, paper = false) =>
+    newLook ? { className: wrap, ...(paper ? { 'data-paper': true } : {}) } : old ? { className: old } : ({} as { className: string });
   const { roster, failed } = useRoster();
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div {...draw('mx-auto max-w-5xl', s.room)}>
+        <header {...draw('border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Coach</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Pathway</h1>
-          <div className="mt-[var(--s3)]"><BackHome /></div>
-          <Link href="/coach/cohorts" className="btn btn--ghost mt-[var(--s4)]">
+          <h1 {...draw('t-command mt-[var(--s3)] text-[length:var(--t-2xl)]', 't-command')}>Pathway</h1>
+          <div {...draw('mt-[var(--s3)]', s.door)}><BackHome /></div>
+          <Link href="/coach/cohorts" className={newLook ? 'btn btn--ghost' : 'btn btn--ghost mt-[var(--s4)]'}>
             Back to cohorts
           </Link>
         </header>
 
-        <section className="mt-[var(--s6)]" aria-labelledby="pathway-athletes">
-          <h2 id="pathway-athletes" className="t-command text-[length:var(--t-lg)]">Athletes</h2>
+        <section {...draw('mt-[var(--s6)]', s.athletes)} aria-labelledby="pathway-athletes">
+          <h2 id="pathway-athletes" {...draw('t-command text-[length:var(--t-lg)]', s.title)}>Athletes</h2>
           {failed ? (
-            <p className="t-body mt-[var(--s3)]" role="alert">Your roster could not be loaded. Reload to try again.</p>
+            <p {...draw('t-body mt-[var(--s3)]', `${s.word} ${s.unread}`, true)} role="alert">Your roster could not be loaded. Reload to try again.</p>
           ) : roster === null ? (
-            <p className="t-body mt-[var(--s3)]" role="status">Loading your roster…</p>
+            <p {...draw('t-body mt-[var(--s3)]', s.word, true)} role="status">Loading your roster…</p>
           ) : roster.length === 0 ? (
-            <p className="t-body mt-[var(--s3)]">No athletes you can open.</p>
+            <p {...draw('t-body mt-[var(--s3)]', s.word, true)}>No athletes you can open.</p>
           ) : (
-            <ul className="mt-[var(--s3)] space-y-[var(--s3)]" data-pathway-roster="">
+            <ul {...draw('mt-[var(--s3)] space-y-[var(--s3)]', s.rolls)} data-pathway-roster="">
               {roster.map((athlete) => (
-                <li key={athlete.athlete_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                  <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                <li key={athlete.athlete_id} {...draw('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.roll, true)}>
+                  <span {...draw('t-body font-semibold text-[color:var(--bone-100)]', s.name)}>
                     {athlete.full_name || athlete.athlete_id}
                   </span>
                   <AdultPathwayPanel athleteId={athlete.athlete_id} athleteName={athlete.full_name || athlete.athlete_id} />
@@ -160,8 +172,8 @@ function CoachAdultPathway() {
           )}
         </section>
 
-        <h2 className="t-command mt-[var(--s6)] text-[length:var(--t-lg)]">The stages</h2>
-        <StageList />
+        <h2 {...draw('t-command mt-[var(--s6)] text-[length:var(--t-lg)]', s.title)}>The stages</h2>
+        <StageList draw={draw} />
       </div>
     </main>
   );
