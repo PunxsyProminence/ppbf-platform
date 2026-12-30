@@ -5,6 +5,9 @@
 // BOARD SEATS IN BOTH LOOKS, through the page itself (issue #3131): one server, two drawings, the same words, controls,
 // notices and requests, in the same order. In the new one a seat is a chair, and one nobody holds is under its sheet.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -164,6 +167,23 @@ describe('the chairs', () => {
     const chairs = [...box.querySelectorAll('.chair')];
     expect(chairs.map((one) => one.classList.contains('sheeted'))).toEqual([false, false, true, true, true, true, true, true]);
     for (const one of chairs) expect(within(one as HTMLElement).queryByText('Unfilled') !== null).toBe(one.classList.contains('sheeted'));
+  });
+
+  it('have on each card the presses for whoever is named on it, and none between two cards', async () => {
+    const box = await open('new', {});
+    const presses = [...box.querySelectorAll('.chair button')].map((one) => `${one.closest('.card, .other')?.querySelector('.name')?.textContent}: ${one.textContent}`);
+    expect(presses).toEqual(['Nadia: Remove', 'Dana: Remove', 'Rosa: Hand Seat Over', 'Rosa: Remove', 'Rosa: Give The Seat', 'Rosa: Remove']);
+    await press('Remove', 1);
+    expect(asked[2]).toBe('DELETE /api/pilot/board/seats?seat=chair&account_id=dana ');
+  });
+
+  it('are listed in a box that grows with a long name on a phone', () => {
+    const css = readFileSync(path.join(__dirname, 'BoardChairs.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const boxes = [...css.matchAll(/([^{};]*\bselect\b[^{};]*)\{([^{}]*)\}/g)].map(([, , says]) => says);
+    expect(boxes.filter((says) => says.includes('min-height:'))).toHaveLength(2);
+    // A drop-down is one line tall by itself, however many lines it says: this is what lets it grow.
+    expect(boxes.filter((says) => says.includes('field-sizing: content'))).toHaveLength(1);
+    expect(boxes.filter((says) => /(?<!-)height: \d/.test(says))).toEqual([]);
   });
 
   it('bring what a press came to into sight, each time', async () => {

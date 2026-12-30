@@ -435,7 +435,18 @@ function BoardSeatsConsole() {
             </p>
           ) : (
             <ul {...draw('divide-y divide-[color:var(--hide-700)]', s.chairs)}>
-              {seatRoster.map(({ config, primary, additional }) => (
+              {seatRoster.map(({ config, primary, additional }) => {
+                const takeOff = primary && canManage && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void remove(config.slug, primary.account_id)}
+                    {...draw('btn btn--ghost shrink-0 disabled:opacity-50', 'btn btn--ghost')}
+                  >
+                    Remove
+                  </button>
+                );
+                return (
                 <li key={config.slug} {...draw('px-[var(--s4)] py-[var(--s4)]', `${s.chair} ${primary ? '' : s.sheeted}`)}>
                   <div {...draw('flex flex-wrap items-start justify-between gap-[var(--s3)]', s.back)}>
                     <div {...draw('min-w-0 flex-1', s.who)}>
@@ -444,6 +455,8 @@ function BoardSeatsConsole() {
                         <p {...draw('mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s2)]', s.card, true)}>
                           <span {...draw('t-data text-[color:var(--bone-100)]', s.name)}>{nameFor(primary.account_id)}</span>
                           <span className="badge badge--cleared"><i>✓</i>Holds the seat</span>
+                          {/* On the holder's own card: whoever holds it with them has a card, and a Remove, right below. */}
+                          {newLook && takeOff}
                         </p>
                       ) : (
                         <p {...draw('mt-[var(--s2)]', s.pinned)}>
@@ -452,16 +465,7 @@ function BoardSeatsConsole() {
                       )}
                     </div>
 
-                    {primary && canManage && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void remove(config.slug, primary.account_id)}
-                        {...draw('btn btn--ghost shrink-0 disabled:opacity-50', 'btn btn--ghost')}
-                      >
-                        Remove
-                      </button>
-                    )}
+                    {!newLook && takeOff}
                   </div>
 
                   {additional.length > 0 && (
@@ -497,7 +501,8 @@ function BoardSeatsConsole() {
                     </ul>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
           </div>
