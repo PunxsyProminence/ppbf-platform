@@ -1,29 +1,26 @@
 'use client';
 
-import { useEffect, type RefObject } from 'react';
+import { useEffect } from 'react';
 
 /**
  * For a room of the new look with something that stays in sight under the app's own bar. That bar is one row high or
- * three, so the room is told how high (`--bar`), and the page is told to stop what the keyboard moves to clear of the
- * bar and of one slip under it. It is said of the whole page and not of each field, because the day, month and year of
- * a date field are stops of the browser's own. Does nothing while `on` is false, which is the old look.
+ * three, so the room is told how much of the screen it keeps (`--bar`; nothing, where the bar scrolls away with the page
+ * as on a phone on its side), and its sheet measures from there: what sticks under the bar, and where the keyboard stops.
+ *
+ * It takes the room itself, out of a state that its `ref` sets, and not a ref: the room stands behind a gate that asks
+ * the server first, so it comes on the page after this has run. Null, which is the old look too, does nothing.
  */
-export function useUnderTheBar(on: boolean, room: RefObject<HTMLElement | null>): void {
+export function useUnderTheBar(room: HTMLElement | null): void {
   useEffect(() => {
     const bar = document.querySelector('[data-session-bar]');
-    if (!on || !bar) return undefined;
-    const page = document.documentElement;
-    const measure = () => {
-      const high = bar.getBoundingClientRect().height;
-      room.current?.style.setProperty('--bar', `${high}px`);
-      page.style.scrollPaddingTop = `min(${high + 90}px, 45vh)`;
-    };
+    if (!room || !bar) return undefined;
+    const measure = () => room.style.setProperty('--bar', window.getComputedStyle(bar).position === 'relative' ? '0px' : `${bar.getBoundingClientRect().height}px`);
     measure();
     const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     watch?.observe(bar);
-    return () => {
-      watch?.disconnect();
-      page.style.scrollPaddingTop = '';
-    };
-  }, [on, room]);
+    // A safety flag that comes to hang on it holds it in sight, and need not make it any taller.
+    const flagged = new MutationObserver(measure);
+    flagged.observe(bar, { childList: true, subtree: true });
+    return () => { watch?.disconnect(); flagged.disconnect(); };
+  }, [room]);
 }

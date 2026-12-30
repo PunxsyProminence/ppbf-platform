@@ -6,6 +6,9 @@
 // two drawings, the same words, choices, notices and requests, in the same order. The old look picks a rating from a
 // list and the new one from a box; what can be picked, and what is picked, is compared as one thing.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -59,22 +62,25 @@ const REQUESTS = [
 ];
 const ROSTER = [{ athlete_id: 'a1', full_name: 'Ana Boxer' }, { athlete_id: 'a2', full_name: 'Ben Boxer' }];
 
-type Read = object | 'fails' | 'waiting';
+type Read = object | 'fails' | 'waiting' | 'held';
 interface Server { roster?: Read; record?: Read; again?: Read; requests?: Read; between?: Read; save?: 'saved' | 'refused' | 'lost' | 'waiting'; close?: 'closed' | 'refused' }
 let asked: string[] = [];
+/** Reads that are held, in the order they were asked for, until the test answers them. */
+let held: ((what: object | 'fails') => void)[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 30; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', server: Server) {
   cleanup();
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
   asked = [];
+  held = [];
   let wrote = false;
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '');
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     if (url.endsWith('/auth/session')) return answer({}, 401);
     asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
-    const read = (what: Read) => (what === 'waiting' ? new Promise(() => {}) : what === 'fails' ? answer({}, 500) : answer(what as object));
+    const read = (what: Read): unknown => (what === 'held' ? new Promise((done) => { held.push((now) => done(read(now))); }) : what === 'waiting' ? new Promise(() => {}) : what === 'fails' ? answer({}, 500) : answer(what as object));
     if (init?.method === 'PATCH') return server.close === 'refused' ? answer({ error: 'That result is of another test.' }, 400) : answer({ ok: true });
     if (init?.method === 'POST') {
       wrote = true;
@@ -99,6 +105,13 @@ function rate(skill: string, level: string) {
   const part = screen.getByLabelText(skill);
   if (part.tagName === 'SELECT') fireEvent.change(part, { target: { value: level } });
   else fireEvent.click(within(part).getAllByRole('radio').find((one) => (one as HTMLInputElement).value === level) as HTMLElement);
+}
+const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+/** Fills in Other physical tests, up to its button. */
+async function enterResult(value: string) {
+  fireEvent.change(screen.getByLabelText('Test', { selector: '#importedTest' }), { target: { value: 'gait' } });
+  await settle();
+  type('Result (m/s)', value);
 }
 const plain = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -167,13 +180,31 @@ describe('says, offers and asks for what the old look does', () => {
     ['refused', { save: 'refused' }, 'alert The test date cannot be in the future.'],
     ['lost', { save: 'lost' }, 'alert Not saved: the server could not be reached.'],
     ['on its way', { save: 'waiting' }, ''],
-    ['saved, and not read again', { again: 'fails' }, 'status 2 ratings saved. The history could not be reloaded; refresh to see it.'],
   ] as [string, Server, string][])('with ratings that are %s', async (_what, server, says) => {
     const seen = await bothWays(server, async () => { await pick(); rate('Jab System', '2'); rate('Stance / Guard / Reset', '5'); rate('Stance / Guard / Reset', '4'); type('Rating date (blank = today)', '2026-10-05'); await press('Save ratings'); });
     if (says) expect(seen.notices).toContain(says);
     expect(seen.asked.filter((one) => one.startsWith('POST'))).toEqual(['POST /api/pilot/coach/assessments {"athlete_id":"a1","kind":"skill_ratings","ratings":[{"skill_family_id":"SKILL-02","level":2},{"skill_family_id":"SKILL-01","level":4}],"administered_on":"2026-10-05","note":""}']);
     // What was not saved is still picked.
     if (!/saved\./.test(says) || says.startsWith('alert')) expect(seen.ratings.map((one) => one.split('|')[3])).toEqual(['4 Applies', '2 Developing']);
+  });
+
+  it('with ratings that are saved, and not read again: every word of the old look, and the sheets still there with what was typed', async () => {
+    const seen = [];
+    for (const look of ['old', 'new'] as const) {
+      const box = await open(look, { again: 'fails' });
+      await pick(); rate('Jab System', '2'); type('Best of 3 (cm)', '40'); await enterResult('1.9'); await press('Save ratings');
+      seen.push(told(box));
+    }
+    const [old, now] = seen;
+    expect(old.notices).toEqual(["alert This athlete's tests could not be loaded.", 'status 1 rating saved. The history could not be reloaded; refresh to see it.']);
+    expect(now.notices).toEqual(old.notices);
+    expect(now.asked).toEqual(old.asked);
+    expect(old.words.filter((one) => !now.words.includes(one))).toEqual([]);
+    // The old look puts the sheets away and a number typed on them with them.
+    expect(old.ratings).toEqual([]);
+    expect(now.ratings).toHaveLength(2);
+    expect(valueOf('Best of 3 (cm)')).toBe('40');
+    expect(valueOf('Result (m/s)')).toBe('1.9');
   });
 
   it('with nothing picked, or a rating taken back: nothing is sent', async () => {
@@ -217,17 +248,41 @@ describe('the judge\'s card', () => {
     expect(within(lines[0]).queryByText('0')).toBeNull();
   });
 
-  it('stays on the table while its own save is read again: the button keeps the keyboard, and another panel its number', async () => {
+  // jsdom leaves the keyboard on a button that was switched off for the save. A browser takes it off, and Tab goes on from there.
+  it('stays on the table while its own save is read again: the button is the same one, and another panel keeps its number', async () => {
     await open('new', {});
     await pick();
-    fireEvent.change(screen.getByLabelText('Test', { selector: '#importedTest' }), { target: { value: 'gait' } });
-    type('Result (m/s)', '1.9');
+    await enterResult('1.9');
     rate('Jab System', '3');
     const button = screen.getByRole('button', { name: 'Save ratings' });
     button.focus();
     await press('Save ratings');
     expect(document.activeElement).toBe(button);
     expect((screen.getByLabelText('Result (m/s)') as HTMLInputElement).value).toBe('1.9');
+  });
+
+  it('has the panel between two tests read again after a saved rating or time, and not after a refused rating', async () => {
+    const reads = () => asked.filter((one) => one.includes('/coach/retest-training')).length;
+    await open('new', {}); await pick(); expect(reads()).toBe(1);
+    rate('Jab System', '2'); await press('Save ratings'); expect(reads()).toBe(2);
+    fireEvent.change(document.getElementById('timedTest') as HTMLElement, { target: { value: 'five' } });
+    fireEvent.change(screen.getByLabelText('How it was timed'), { target: { value: 'stopwatch' } });
+    fireEvent.change(screen.getAllByLabelText(/seconds/)[0], { target: { value: '2.4' } });
+    await press('Save time'); expect(reads()).toBe(3);
+    await open('new', { save: 'refused' }); await pick();
+    rate('Jab System', '2'); await press('Save ratings'); expect(reads()).toBe(1);
+  });
+
+  it('has it read again after a saved mobility reading too, and not after a refused one', async () => {
+    const reads = () => asked.filter((one) => one.includes('/coach/retest-training')).length;
+    for (const [save, then] of [['saved', 2], ['refused', 1]] as const) {
+      await open('new', { save }); await pick(); expect(reads()).toBe(1);
+      fireEvent.change(document.getElementById('mobilityTest') as HTMLElement, { target: { value: 'knee' } });
+      type('How it was measured', 'by_eye'); type('Left (cm)', '9');
+      await press('Save mobility reading');
+      expect(asked.filter((one) => one.startsWith('POST'))).toHaveLength(1);
+      expect(reads()).toBe(then);
+    }
   });
 
   it('never keeps one athlete\'s sheets for another', async () => {
@@ -238,6 +293,124 @@ describe('the judge\'s card', () => {
     expect(box.textContent).not.toContain('for Ana Boxer');
     await settle();
     expect(screen.getByText('Skill ratings for Ben Boxer')).toBeTruthy();
+  });
+});
+
+describe('while a save is read again, which can take long on the gym\'s connection', () => {
+  const answer = async (nth: number, what: object | 'fails') => { held[nth](what); await settle(); };
+  const notices = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status')].map((one) => one.textContent);
+  const picked = (box: HTMLElement) => ratingsOf(box).map((one) => one.split('|')[3]);
+  const BOTH = { ...RECORD, imported_results: [{ ...RECORD.imported_results[0], assessment_id: 'i2', value: 1.9 }, ...RECORD.imported_results] };
+
+  it('clears only the ratings that were sent: a score tapped or changed since then stays, and so does a note', async () => {
+    const box = await open('new', { again: 'held' });
+    await pick();
+    rate('Jab System', '2'); fireEvent.change(document.getElementById('ratingNote') as HTMLElement, { target: { value: 'First' } });
+    await press('Save ratings');
+    rate('Stance / Guard / Reset', '4');
+    expect(picked(box)).toEqual(['4 Applies', '2 Developing']);
+    await answer(0, RECORD);
+    expect(notices()).toContain('1 rating saved.');
+    expect(picked(box)).toEqual(['4 Applies', 'Not rated']);
+    expect((document.getElementById('ratingNote') as HTMLInputElement).value).toBe('');
+    // The one that was sent, given another score while it was being saved.
+    fireEvent.change(document.getElementById('ratingNote') as HTMLElement, { target: { value: 'Second' } });
+    await press('Save ratings');
+    rate('Stance / Guard / Reset', '5'); fireEvent.change(document.getElementById('ratingNote') as HTMLElement, { target: { value: 'Third' } });
+    await answer(1, RECORD);
+    expect(picked(box)).toEqual(['5 Sharp', 'Not rated']);
+    expect((document.getElementById('ratingNote') as HTMLInputElement).value).toBe('Third');
+  });
+
+  it('keeps the next jump, and the next word on a pair, that are typed by then', async () => {
+    await open('new', { again: 'held' });
+    await pick();
+    type('Best of 3 (cm)', '40'); await press('Save jump'); type('Best of 3 (cm)', '42');
+    await answer(0, RECORD);
+    expect(notices()).toContain('Jump saved.');
+    expect(valueOf('Best of 3 (cm)')).toBe('42');
+    const note = 'What do you make of it? For example a hard day, a different standard or a real change. (optional)';
+    await press('Add another review'); type(note, 'Tired'); await press('Save'); type(note, 'Tired, and new shoes');
+    await answer(1, RECORD);
+    expect(notices()).toContain('Marked reviewed.');
+    expect(valueOf(note)).toBe('Tired, and new shoes');
+  });
+
+  it('lists a result saved meanwhile under Other physical tests, whichever answer comes last', async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      const box = await open('new', { again: 'held' });
+      await pick();
+      await enterResult('1.9'); rate('Jab System', '2');
+      await press('Save ratings'); await press('Save result');
+      expect(held).toHaveLength(2); // the second save is not left to a read that was begun before it
+      for (const nth of order) await answer(nth, nth === 0 ? RECORD : BOTH);
+      expect(box.textContent).toContain('1.9 m/s');
+      expect(notices()).toEqual(expect.arrayContaining(['1 rating saved.', 'Result saved.']));
+      expect(notices()).toHaveLength(2);
+    }
+  });
+
+  it('says of both that the list was not read, when the newest read fails', async () => {
+    const box = await open('new', { again: 'held' });
+    await pick();
+    await enterResult('1.9'); rate('Jab System', '2');
+    await press('Save ratings'); await press('Save result');
+    await answer(0, RECORD);
+    expect(notices().join()).not.toContain('saved'); // not yet: the list does not hold it
+    await answer(1, 'fails');
+    expect(box.textContent).not.toContain('1.9 m/s');
+    expect(notices()).toEqual(expect.arrayContaining(['1 rating saved. The history could not be reloaded; refresh to see it.', 'Result saved. The list could not be reloaded; refresh to see it.']));
+  });
+});
+
+describe('what a save answered is in sight', () => {
+  const sheet = readFileSync(path.join(__dirname, 'JudgesTable.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (on: string) => sheet.split('\n').find((line) => line.startsWith(`${on} {`)) ?? '';
+
+  it('lies with the page\'s own sheets and sticks no further down, so it never covers what a panel says', async () => {
+    const box = await open('new', {});
+    await pick(); rate('Jab System', '2'); await press('Save ratings');
+    const own = screen.getByText('1 rating saved.').parentElement as HTMLElement;
+    expect(own.className).toBe('own');
+    expect(within(own).getByRole('button', { name: 'Save ratings' })).toBeTruthy();
+    expect(own.querySelector('.pair')).toBeNull();
+    expect(box.querySelectorAll('.pair')).toHaveLength(3);
+    expect(rule('.room#table > .own > .said')).toMatch(/position: sticky; .*top: calc\(var\(--bar-now, var\(--bar\)\)/);
+  });
+
+  it('lets go of the screen while its form has the keyboard, on a field or on its button', () => {
+    const word = ":is([role='alert'], [role='status'])";
+    expect(rule(`.room#table .pair > section > ${word}`)).toContain('position: sticky');
+    expect(rule(`.room#table .pair > section:has(:is(input, select):focus-within, :focus-visible) > ${word}`)).toContain('position: relative; top: 0');
+  });
+
+  it('keeps every stop of the keyboard clear of the bar and the slip, and takes nothing off what Page Down turns', async () => {
+    expect(rule('.room#table :is(a, button, input, select)')).toContain('scroll-margin-block: min(calc(var(--bar) + 120px), 60vh)');
+    const bar = document.body.appendChild(document.createElement('header'));
+    bar.setAttribute('data-session-bar', '');
+    try {
+      await open('new', {});
+      expect(document.documentElement.style.scrollPaddingTop).toBe('');
+      const into = jest.fn(); Element.prototype.scrollIntoView = into;
+      await pick();
+      fireEvent.keyUp(document.getElementById('jumpDate') as HTMLElement, { key: 'Tab' });
+      expect(into.mock.contexts).toEqual([document.getElementById('jumpDate')]);
+    } finally { bar.remove(); delete (Element.prototype as Partial<Element>).scrollIntoView; }
+  });
+
+  it('is brought into sight where a form or a request says it, and only in the new look', async () => {
+    const into = jest.fn(); Element.prototype.scrollIntoView = into;
+    const at = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 10, bottom: 90, height: 80 } as DOMRect);
+    try {
+      for (const look of ['old', 'new'] as const) {
+        const told: string[] = [];
+        const say = async (name: string) => { into.mockClear(); await press(name); told.push(into.mock.contexts.map((one) => (one as HTMLElement).textContent).join('+')); };
+        await open(look, {}); await pick();
+        await say('Save time'); await say('Save result'); await say('Save mobility reading');
+        await press('Close request'); fireEvent.click(screen.getByRole('radio', { name: /41\.5$/ })); await say('Close request');
+        expect(told).toEqual(look === 'old' ? ['', '', '', ''] : ['Choose a test and how it was timed.', 'Choose a test.', 'Choose a test and how it was measured, and enter at least one reading.', 'Request closed.']);
+      }
+    } finally { at.mockRestore(); delete (Element.prototype as Partial<Element>).scrollIntoView; }
   });
 });
 

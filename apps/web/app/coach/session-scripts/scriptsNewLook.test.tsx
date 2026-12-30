@@ -5,6 +5,9 @@
 // SESSION PLANS IN BOTH LOOKS, through the page itself with its class picker, its editor and its finished sessions
 // (issue #3131): one server, two drawings, the same words, controls, notices, questions and requests, in the same order.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -182,4 +185,16 @@ it('marks the sheet of the plan that is up on the stand, and no sheet for a vers
 it.each(['old', 'new'] as const)('stands behind the same door in the %s look', async (look) => {
   const box = await open(look, {});
   expect([...box.querySelectorAll('[data-gate]')].map((one) => one.getAttribute('data-gate'))).toEqual(['coach,admin']);
+});
+
+it('keeps the line about today\'s classes on the page while it has nothing to say, so what it says next is read aloud', async () => {
+  const box = await open('new', {});
+  const line = box.querySelector('.start fieldset > [aria-live]') as HTMLElement;
+  expect(line.textContent).toBe('');
+  // The sheet's own rules for it, worn by the page itself.
+  const sheet = readFileSync(path.join(__dirname, 'MusicStand.module.css'), 'utf8');
+  const worn = [...sheet.matchAll(/^\.room#stand (\.start fieldset > [^{]*:empty) \{([^}]*)\}/gm)].filter(([, on]) => line.matches(on));
+  expect(worn).toHaveLength(1);
+  expect(worn[0][2]).not.toMatch(/display|visibility/);
+  expect(worn[0][2]).toContain('position: absolute'); // no gap in the rows, seen
 });

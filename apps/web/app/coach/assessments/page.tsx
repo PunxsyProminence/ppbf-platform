@@ -16,7 +16,9 @@ import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { useRoomLook } from '@/components/look/roomLook';
+import { useSaidInSight } from '@/components/useSaidInSight';
 import { useUnderTheBar } from '@/components/useUnderTheBar';
+import { clearOfTheBars } from '../class-plans/clearOfTheBars';
 import s from './JudgesTable.module.css';
 
 /*
@@ -160,8 +162,8 @@ export default function CoachAssessmentsPage() {
   // The judge's table in the new look (JudgesTable.module.css). The parts, their words and their order are the same.
   const table = useRoomLook('assessments') === 'new';
   const wear = (old: string, sheet: string) => (table ? sheet : old);
-  const room = useRef<HTMLDivElement | null>(null);
-  useUnderTheBar(table, room);
+  const [room, setRoom] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(table ? room : null);
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
@@ -182,6 +184,9 @@ export default function CoachAssessmentsPage() {
   // SKREG-2b: the one pair whose "Mark reviewed" note is open, and its draft.
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState('');
+  // The note as it stands now, read when its save finishes.
+  const liveReviewNote = useRef(reviewNote);
+  useEffect(() => { liveReviewNote.current = reviewNote; }, [reviewNote]);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   // TESTREC-1: the request whose "Close request" list is open, the result picked, and the outcome.
@@ -191,6 +196,7 @@ export default function CoachAssessmentsPage() {
   const [closeError, setCloseError] = useState('');
   // Said once a request is closed: which version of the test the answering result was (32D-F2).
   const [closeNotice, setCloseNotice] = useState('');
+  const closeSaid = useSaidInSight(table, closeNotice || closeError);
   const closeInFlight = useRef(false);
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
@@ -239,52 +245,53 @@ export default function CoachAssessmentsPage() {
   // Each history read is numbered too: only the newest for the chosen athlete may set state, so a
   // slow read begun before a save or a return never lands over the newer one (REREAD-4).
   const latestHistory = useRef(0);
+  // The newest one's own answer. An older read that gives way to it says what it says, so "saved" is never said over a
+  // list that the newer read could not bring.
+  const newestHistory = useRef<Promise<boolean>>(Promise.resolve(true));
   // Non-quiet loads in flight. A return re-read waits its turn (skips) while one is, so it can
   // never supersede a first load and then fail, leaving the screen saying "unavailable".
   const loudLoads = useRef(0);
 
   /** `quiet` is a re-read on return: no loading state, and a failure keeps the history on screen. */
-  const loadAthlete = useCallback(async (id: string, quiet = false): Promise<boolean> => {
+  const loadAthlete = useCallback((id: string, quiet = false): Promise<boolean> => {
     // TESTPANELS-2 (36-F7): a read for an athlete who is no longer chosen is not sent, takes no
     // number and touches no state.
-    if (currentAthlete.current !== id) return false;
+    if (currentAthlete.current !== id) return Promise.resolve(false);
     if (!id) {
       setData(null);
       setDataState('idle');
-      return true;
+      return Promise.resolve(true);
     }
-    if (quiet && loudLoads.current > 0) return true;
     const request = ++latestHistory.current;
     if (!quiet) {
       loudLoads.current += 1;
       setDataState('loading');
     }
-    try {
-      const response = await fetch(
-        `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(id)}`,
-        { method: 'GET', credentials: 'include' },
-      );
-      if (!response.ok) throw new Error('assessments');
-      const payload = (await response.json()) as AssessmentPayload;
-      if (currentAthlete.current !== id) return false;
-      // A newer read for this athlete is on its way and will show; this one is not a failure.
-      if (latestHistory.current !== request) return true;
-      setData(payload);
-      setDataState('loaded');
-      return true;
-    } catch {
-      if (currentAthlete.current !== id) return false;
-      if (latestHistory.current !== request) return true;
-      if (quiet) {
-        setDataState((state) => (state === 'loaded' ? state : 'unavailable'));
+    const read = async () => {
+      try {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(id)}`,
+          { method: 'GET', credentials: 'include' },
+        );
+        if (!response.ok) throw new Error('assessments');
+        const payload = (await response.json()) as AssessmentPayload;
+        if (currentAthlete.current !== id) return false;
+        // A newer read for this athlete is on its way and will show; this one is not a failure.
+        if (latestHistory.current !== request) return newestHistory.current;
+        setData(payload);
+        setDataState('loaded');
+        return true;
+      } catch {
+        if (currentAthlete.current !== id) return false;
+        if (latestHistory.current !== request) return newestHistory.current;
+        setDataState((state) => (quiet && state === 'loaded' ? state : 'unavailable'));
         return false;
+      } finally {
+        if (!quiet) loudLoads.current -= 1;
       }
-      setData(null);
-      setDataState('unavailable');
-      return false;
-    } finally {
-      if (!quiet) loudLoads.current -= 1;
-    }
+    };
+    newestHistory.current = read();
+    return newestHistory.current;
   }, []);
 
   // Each queue load is numbered; only the latest may set state, so a late
@@ -324,7 +331,9 @@ export default function CoachAssessmentsPage() {
   const rereadChosen = useCallback(async () => {
     const id = currentAthlete.current;
     if (!id) return;
-    await Promise.all([loadAthlete(id, true), loadQueue(id, true)]);
+    // Only a return waits its turn. A read asked for by a save never does: what was saved after the
+    // load in flight was begun may not be in its answer.
+    await Promise.all([loudLoads.current > 0 ? undefined : loadAthlete(id, true), loadQueue(id, true)]);
   }, [loadAthlete, loadQueue]);
   useRereadOnReturn(rereadChosen);
 
@@ -425,6 +434,8 @@ export default function CoachAssessmentsPage() {
       if (!stillCurrent()) return null;
       setRetestRevision((count) => count + 1);
       const reloaded = await loadAthlete(forAthlete);
+      // The table keeps its sheets, with what was tapped and typed on them; the slip says the list was not read again.
+      if (!reloaded && !table && stillCurrent()) setData(null);
       return stillCurrent() ? { reloaded } : null;
     } catch {
       if (stillCurrent()) setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
@@ -449,8 +460,9 @@ export default function CoachAssessmentsPage() {
       note: jumpNote,
     });
     if (ok) {
-      setJumpValue('');
-      setJumpNote('');
+      // Here and below, only what was sent is cleared: anything tapped or typed while the save ran stays.
+      setJumpValue((now) => (now === jumpValue ? '' : now));
+      setJumpNote((now) => (now === jumpNote ? '' : now));
       setMessage({ tone: 'ok', text: ok.reloaded ? 'Jump saved.' : 'Jump saved. The history could not be reloaded; refresh to see it.' });
     }
   }
@@ -469,8 +481,8 @@ export default function CoachAssessmentsPage() {
       note: ratingNote,
     });
     if (ok) {
-      setRatings({});
-      setRatingNote('');
+      setRatings((now) => Object.fromEntries(Object.entries(now).filter(([family, level]) => ratings[family] !== level)));
+      setRatingNote((now) => (now === ratingNote ? '' : now));
       const saved = `${entries.length} rating${entries.length === 1 ? '' : 's'} saved.`;
       setMessage({ tone: 'ok', text: ok.reloaded ? saved : `${saved} The history could not be reloaded; refresh to see it.` });
     }
@@ -485,8 +497,10 @@ export default function CoachAssessmentsPage() {
       note: reviewNote,
     });
     if (ok) {
-      setReviewing(null);
-      setReviewNote('');
+      if (liveReviewNote.current === reviewNote) {
+        setReviewing(null);
+        setReviewNote('');
+      }
       setMessage({ tone: 'ok', text: ok.reloaded ? 'Marked reviewed.' : 'Marked reviewed. The list could not be reloaded; refresh to see it.' });
     }
   }
@@ -562,8 +576,8 @@ export default function CoachAssessmentsPage() {
     );
   }
 
-  // While a save's own re-read is out, the table keeps this athlete's sheets where they are: nothing jumps, the button
-  // that was pressed keeps the keyboard, and a number typed under Other physical tests is not thrown away.
+  // While a save's own re-read is out, and if it fails, the table keeps this athlete's sheets where they are: nothing
+  // jumps, Tab goes on from the button that was pressed, and a number typed under Other physical tests is not thrown away.
   const sheets = dataState === 'loaded' || table;
   /** What a save answered. */
   const said = message && (
@@ -574,6 +588,9 @@ export default function CoachAssessmentsPage() {
       {message.text}
     </p>
   );
+  /** On the table what a save of the page's own answered lies by itself, in sight from whichever button was pressed, and only
+      as far down as the page's own sheets go: a panel answers for itself, and one word never lies over the other. */
+  const ownSheets = (parts: ReactNode) => (table ? athleteId && <div className={s.own}>{parts}</div> : parts);
   /** On the table a panel's form lies beside what was recorded with it. */
   const beside = (tool: string, panel: ReactNode) => (table ? <div className={`${s.pair} ${tool}`}>{panel}</div> : panel);
 
@@ -585,7 +602,7 @@ export default function CoachAssessmentsPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div ref={room} id={table ? s.table : undefined} className={wear('space-y-[var(--s5)]', s.room)}>
+      <div ref={setRoom} id={table ? s.table : undefined} className={wear('space-y-[var(--s5)]', s.room)} onKeyUp={table ? clearOfTheBars : undefined}>
         <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Testing</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Jump Test and Skill Ratings</h1>
@@ -634,7 +651,7 @@ export default function CoachAssessmentsPage() {
           )}
           {!table && said}
         </section>
-        {/* On the table it lies by itself, so it stays in sight from the button that was pressed. */}
+        {ownSheets(<>
         {table && said}
 
         {athleteId && queueState !== 'idle' && (
@@ -663,8 +680,8 @@ export default function CoachAssessmentsPage() {
                 ))}
               </ol>
             )}
-            {closeNotice && <p role="status" className="t-body">{closeNotice}</p>}
-            {closeError && <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
+            {closeNotice && <p ref={closeSaid} role="status" className="t-body">{closeNotice}</p>}
+            {closeError && <p ref={closeSaid} role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
           </section>
         )}
 
@@ -968,8 +985,9 @@ export default function CoachAssessmentsPage() {
             </section>
           </>
         )}
+        </>)}
 
-        {athleteId && beside(s.timed, <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />)}
+        {athleteId && beside(s.timed, <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} atTheTable={table} />)}
         {athleteId && sheets && data && beside(s.other, (
           <ImportedTestsPanel
             key={`imported-${athleteId}`}
@@ -979,10 +997,15 @@ export default function CoachAssessmentsPage() {
             results={data.imported_results ?? []}
             truncated={!!data.imported_results_truncated}
             unavailable={!!data.imported_unavailable}
-            onSaved={async () => { bumpRetest(); await Promise.all([loadAthlete(athleteId, true), loadQueue(athleteId, true)]); }}
+            onSaved={async () => {
+              bumpRetest();
+              const [reread] = await Promise.all([loadAthlete(athleteId, true), loadQueue(athleteId, true)]);
+              return table ? reread : undefined;
+            }}
+            atTheTable={table}
           />
         ))}
-        {athleteId && beside(s.mobility, <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />)}
+        {athleteId && beside(s.mobility, <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} atTheTable={table} />)}
         {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} revision={retestRevision} />}
       </div>
     </RoleStandaloneView>
