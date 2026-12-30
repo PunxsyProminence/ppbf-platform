@@ -19,6 +19,10 @@
 @media screen {
   .over.over, .top.top > p:first-child { margin: 0; font-size: 19px; line-height: 1.2; }
   .over { margin-bottom: -28px; }
+  :is(.holes, .refused, .handed) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
+  /* The page itself already keeps the foot bar's height clear. */
+  .room textarea { scroll-margin-block-end: 14px; }
+  @media (max-height: 560px) { .room textarea { scroll-margin-block: 215px 14px; } }
   .says.says { max-width: 860px; font-size: 18.5px; line-height: 1.5; }
   .room > .says { margin-top: -20px; }
 

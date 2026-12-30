@@ -71,6 +71,8 @@ function RosterImportConsole() {
 
   // What the server said is brought into sight: under a long pasted roster it would land off a phone's screen.
   const answer = useRef<HTMLElement>(null);
+  // Reached with Tab, the browser brings only the line with the caret into sight, which can stop under the top bar.
+  const intoSight = (box: HTMLElement) => { window.requestAnimationFrame(() => box.scrollIntoView?.({ block: 'nearest' })); };
   useEffect(() => {
     if (newLook && (result || errorMessage)) answer.current?.scrollIntoView?.({ block: 'nearest' });
   }, [newLook, result, errorMessage]);
@@ -177,8 +179,7 @@ function RosterImportConsole() {
             <textarea
               aria-label="Roster CSV"
               value={csv}
-              // The browser brings only the line with the caret into sight, which can stop under the top bar.
-              onFocus={newLook ? (event) => event.currentTarget.scrollIntoView?.({ block: 'nearest' }) : undefined}
+              onFocus={newLook ? (event) => intoSight(event.currentTarget) : undefined}
               onChange={(event) => {
                 setCsv(event.target.value);
                 setResult(null);
