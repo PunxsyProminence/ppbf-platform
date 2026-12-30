@@ -1,0 +1,148 @@
+/* FEEDBACK TRIAGE: the old tin suggestion box on the wall. The gym's words are on its front. It stays locked until the
+   list has been read, so one that could not be read never looks like an empty one; then the lid is up and every slip out
+   of it lies unfolded under it, whole and in the order it came, with the office's work ticket stapled to its side. A slip
+   that needs a person has a heavy frame and stands before all the others. What is done with is on the spike.
+   The box is kept low, so what needs a person stands no further down the screen than it did. A DESK ROOM: an
+   administrator works here with the list in front of them. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { --t-xs: 18px; --t-sm: 19.5px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 1180px; margin: 0 auto; padding: 10px clamp(12px, 3vw, 36px) 60px; }
+.room :is(a, button, input, select, textarea) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.words, .note, .withheld, .answer, .moved { overflow-wrap: anywhere; }
+.words, .note { white-space: pre-wrap; }
+
+@media screen {
+  /* The box: enamelled tin, chipped to bare steel along the edges, with rivets at its corners. */
+  .box { --up: 50px; position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 26px; justify-items: start; margin-top: var(--up); padding: 14px 26px 13px; border: 4px solid #0b1118; border-top: 0; border-radius: 0 0 9px 9px; color: #fff4d9;
+    background:
+      radial-gradient(circle at 13px calc(100% - 16px), #e9ebe6 0 2px, #8d9391 4px 6px, #0b1118 7px 8px, transparent 9px),
+      radial-gradient(circle at calc(100% - 13px) calc(100% - 16px), #e9ebe6 0 2px, #8d9391 4px 6px, #0b1118 7px 8px, transparent 9px),
+      linear-gradient(#e2e4dd, #878d8b 5px, #2b3944 9px, transparent 10px),
+      linear-gradient(97deg, rgb(255 255 255 / .22) 0 4px, transparent 22px calc(100% - 18px), rgb(0 0 0 / .45)),
+      radial-gradient(ellipse at 100% 100%, #8a5a34 0, #5d3a22 34px, transparent 58px),
+      radial-gradient(ellipse 60px 22px at 0 62%, #6b4527, transparent),
+      linear-gradient(#35516b, #27405a 45%, #182a3d);
+    box-shadow: inset 0 -5px 0 rgb(0 0 0 / .35), 0 14px 20px rgb(0 0 0 / .75); }
+  /* Its lid. Up: the inside of it, leaning back, and the dark mouth under it. Shut: the top seen from the front, with the slot. */
+  .box::before { content: ''; position: absolute; z-index: -1; inset: calc(-1 * var(--up)) -4px 100%; height: var(--up);
+    background:
+      linear-gradient(#0b1118 0 0) 0 100% / 100% 4px no-repeat,
+      linear-gradient(#000, #0a0f14 70%, #19232c) 0 100% / 100% 20px no-repeat,
+      linear-gradient(#0b1118 0 0) 0 calc(100% - 20px) / 100% 4px no-repeat,
+      linear-gradient(rgb(255 255 255 / .16), transparent 5px calc(100% - 5px), rgb(0 0 0 / .5)) 50% 11px / 74% 12px no-repeat,
+      linear-gradient(#dfe1da, #7d8482 6px, transparent 7px),
+      linear-gradient(#3b5872, #2b4560 60%, #16273a);
+    clip-path: polygon(3% 0, 97% 0, 99% calc(100% - 22px), 100% calc(100% - 20px), 100% 100%, 0 100%, 0 calc(100% - 20px), 1% calc(100% - 22px)); }
+  .box[data-lid='shut']::before {
+    background:
+      linear-gradient(#0b1118 0 0) 0 100% / 100% 4px no-repeat,
+      radial-gradient(ellipse 50% 50%, #000 0 88%, #b98a3c 90% 97%, transparent) 50% calc(100% - 16px) / min(300px, 56%) 20px no-repeat,
+      linear-gradient(transparent calc(100% - 48px), #dfe1da calc(100% - 48px), #4a6884 calc(100% - 44px), #2f4b66);
+    clip-path: polygon(3% calc(100% - 48px), 97% calc(100% - 48px), 100% 100%, 0 100%); }
+  /* The hasp and the padlock: through it while the box is shut, hanging open from the staple when it is not. */
+  .box::after { content: ''; position: absolute; top: -11px; right: 14px; width: 76px; height: 97px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-14 0 92 118'%3E%3Cpath d='M18 12h36v30H18z' fill='%230b1118'/%3E%3Cpath d='M21 15h30v24H21z' fill='%239aa09d'/%3E%3Cpath d='M21 15h30v4H21z' fill='%23e2e4dd'/%3E%3Ccircle cx='26' cy='24' r='2.6' fill='%232b3944'/%3E%3Ccircle cx='46' cy='24' r='2.6' fill='%232b3944'/%3E%3Cpath d='M29 27h14v10H29z' fill='%230b1118'/%3E%3Cg transform='rotate(14 36 34)'%3E%3Cpath d='M22 74V48a14 14 0 0 1 28 0v8' fill='none' stroke='%230b1118' stroke-width='11'/%3E%3Cpath d='M22 74V48a14 14 0 0 1 28 0v8' fill='none' stroke='%23c9cdc8' stroke-width='6'/%3E%3Cpath d='M12 68h48v38H12z' fill='%230b1118'/%3E%3Cpath d='M15 71h42v32H15z' fill='%23a87a2e'/%3E%3Cpath d='M15 71h42v7H15z' fill='%23e3bd6a'/%3E%3Cpath d='M15 96h42v7H15z' fill='%236f4c17'/%3E%3Ccircle cx='36' cy='84' r='4.4' fill='%230b1118'/%3E%3Cpath d='M34 85h4v11h-4z' fill='%230b1118'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(4px 7px 4px rgb(0 0 0 / .55)); }
+  .box[data-lid='shut']::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-14 0 92 118'%3E%3Cpath d='M20 0h32v46H20z' fill='%230b1118'/%3E%3Cpath d='M23 2h26v41H23z' fill='%239aa09d'/%3E%3Cpath d='M23 2h4v41h-4z' fill='%23e2e4dd'/%3E%3Cpath d='M29 25h14v12H29z' fill='%230b1118'/%3E%3Cpath d='M22 70V44a14 14 0 0 1 28 0v26' fill='none' stroke='%230b1118' stroke-width='11'/%3E%3Cpath d='M22 70V44a14 14 0 0 1 28 0v26' fill='none' stroke='%23c9cdc8' stroke-width='6'/%3E%3Cpath d='M12 62h48v42H12z' fill='%230b1118'/%3E%3Cpath d='M15 65h42v36H15z' fill='%23a87a2e'/%3E%3Cpath d='M15 65h42v7H15z' fill='%23e3bd6a'/%3E%3Cpath d='M15 94h42v7H15z' fill='%236f4c17'/%3E%3Ccircle cx='36' cy='80' r='4.4' fill='%230b1118'/%3E%3Cpath d='M34 81h4v11h-4z' fill='%230b1118'/%3E%3C/svg%3E"); }
+  .box.box > p:first-child { margin: 0; color: #ffd98c; letter-spacing: .02em; text-transform: none; font: 800 19px/1.2 var(--font-body); text-shadow: 0 2px 2px #0b1118; }
+  /* The name, on an enamel plate screwed to the front. */
+  .nameplate { max-width: calc(100% - 84px); margin: 5px; padding: 8px 38px 7px; border: 4px solid #17100b; background: radial-gradient(circle at 17px 50%, #d9d6cc 0 3px, #0c0704 4px 6px, transparent 7px), radial-gradient(circle at calc(100% - 17px) 50%, #d9d6cc 0 3px, #0c0704 4px 6px, transparent 7px), linear-gradient(rgb(255 255 255 / .3), transparent 45%), #efe5cc; box-shadow: 0 0 0 3px #efe5cc, 0 0 0 5px #17100b, 0 9px 10px rgb(0 0 0 / .5); color: #17120e; font: 400 clamp(30px, 4vw, 46px)/1.05 var(--head); letter-spacing: .01em; text-transform: uppercase; }
+  /* What the box is for, on a card pasted under it. */
+  .card { max-width: 860px; margin: 2px 0 0; padding: 9px 14px 8px; background: linear-gradient(rgb(160 110 40 / .08), rgb(160 110 40 / .16)), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 5px 8px rgb(0 0 0 / .5); color: #17120e; font: 400 17.5px/1.38 var(--typed); }
+  .box > div { width: 100%; max-width: 860px; }
+
+  /* A word from the room itself, on a card held up by tape. */
+  .slate { position: relative; justify-self: start; max-width: 860px; margin: 0; padding: 22px 26px 18px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 14px rgb(0 0 0 / .6); font: 400 21px/1.4 var(--typed); }
+  .slate::before { content: ''; position: absolute; top: -15px; left: 50%; width: 120px; height: 30px; margin-left: -60px; background: url('/look/tape.webp') center / 100% 100% no-repeat; rotate: -1.5deg; }
+
+  /* How many need a person: the heaviest thing on the wall. */
+  .today { display: grid; gap: 3px; padding: 9px 24px 11px; border: 7px solid #6b2a04; border-left-width: 24px; background: #ffe2bf; box-shadow: 0 12px 20px rgb(0 0 0 / .65); }
+  .today.today > h2 { font-size: clamp(26px, 4vw, 38px); }
+  .today > p { max-width: 104ch; margin: 0; font-size: 19px; line-height: 1.4; }
+
+  /* The name of what follows, on embossed black tape. */
+  .strip { position: relative; isolation: isolate; justify-self: start; width: fit-content; max-width: 100%; margin: 14px 0 26px; padding: 9px 22px 10px; font-size: clamp(25px, 3vw, 32px); }
+  .strip::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgb(255 255 255 / .2), transparent 5px calc(100% - 5px), rgb(0 0 0 / .6)), #17100b; box-shadow: 0 6px 9px rgb(0 0 0 / .55); rotate: -.4deg; }
+
+  /* A slip, unfolded: the creases of the folds that got it through the slot are in the paper, behind the words. */
+  .slips { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .slip { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 28px; align-items: start; min-width: 0; padding: 30px 26px 26px; }
+  .slip::before { content: ''; position: absolute; inset: 0; z-index: -1; box-shadow: inset 0 0 30px rgb(120 84 40 / .22), 0 12px 18px rgb(0 0 0 / .62);
+    background:
+      linear-gradient(90deg, transparent calc(50% - 26px), rgb(90 62 28 / .13) calc(50% - 1px), rgb(255 255 255 / .5) 50% calc(50% + 2px), transparent calc(50% + 18px)),
+      linear-gradient(transparent calc(50% - 22px), rgb(90 62 28 / .13) calc(50% - 1px), rgb(255 255 255 / .5) 50% calc(50% + 2px), transparent calc(50% + 16px)),
+      var(--sheet) 0 0 / 512px, #f3eee0; }
+  .plain { --sheet: url('/look/bone.webp'); }
+  .plain::after { content: ''; position: absolute; top: -14px; left: 34px; width: 116px; height: 30px; background: url('/look/tape.webp') center / 100% 100% no-repeat; rotate: -2deg; }
+  /* The one a person must read: the whitest paper, framed all round, its tag across the head of it. */
+  .person { --sheet: url('/look/white.webp'); padding: 0 26px 24px; border: 7px solid #6b2a04; border-left-width: 24px; }
+  .flag { margin: 0 -26px 4px; padding: 12px 20px; border-bottom: 4px solid #6b2a04; background: #ffe2bf; }
+  .flag > span { font-size: clamp(20px, 2.4vw, 25px); white-space: normal; }
+  .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 10px; font: 700 19.5px/1.25 var(--font-body); }
+  .fact { max-width: 100%; padding: 4px 11px; border: 2px solid #17100b; background: rgb(255 253 244 / .8); overflow-wrap: anywhere; }
+  .facts .when { font-size: 19.5px; }
+  .facts > :last-child { font-size: 20px; text-transform: uppercase; }
+  .words { max-width: 68ch; margin: 0; padding-left: 16px; border-left: 4px solid #a3211a; font: 400 23px/1.45 var(--typed); }
+  .person .words { border-left-color: #6b2a04; }
+  /* What stays with another gym: a strip pasted over where the words would be. */
+  .withheld { max-width: 68ch; margin: 0; padding: 18px 20px 16px; border: 2px dashed #3b3126; background: #c49e6a url('/look/kraft.webp') 0 0 / 512px; font: 400 20.5px/1.45 var(--typed); }
+  .notes { display: grid; gap: 12px; }
+  .note { max-width: 74ch; margin: 0; padding: 10px 14px; border-left: 6px solid #6b1a12; background: rgb(255 253 244 / .8); font: 500 19.5px/1.42 var(--font-body); }
+
+  /* The office's work ticket, stapled to the slip. */
+  .ticket { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 30px 18px 22px; border: 2px solid #17100b; background: linear-gradient(90deg, transparent calc(50% - 30px), #6f7471 calc(50% - 30px) calc(50% + 30px), transparent calc(50% + 30px)) 0 11px / 100% 4px no-repeat, #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 4px 6px 9px rgb(0 0 0 / .4); }
+  .ticket label { font-size: 20px; }
+  .ticket :is(select, textarea) { width: 100%; min-width: 0; font-size: 20px; }
+  .ticket textarea { min-height: 112px; }
+  .ticket p { margin: 0; font-size: 19.5px; line-height: 1.4; }
+  .moved { display: grid; gap: 12px; padding: 12px 14px 16px; border: 3px solid #17100b; border-left-width: 12px; background: #fbf6e8; }
+  .moved > div { display: flex; flex-wrap: wrap; gap: 14px 12px; }
+  .ticket .answer { margin-top: 8px; padding: 11px 14px; border: 3px solid #17100b; background: #fbf6e8; font-weight: 700; }
+
+  /* The spike, for what is done with: a hole through the slip, and the steel running down through it from the one above. */
+  .closed > .strip { margin-bottom: 20px; }
+  .closed > p { margin-top: 30px; }
+  .closed > .slips { margin-top: 34px; }
+  .spiked { padding-left: 74px; }
+  .spiked > .flag { margin-left: -74px; padding-left: 74px; }
+  .spiked::after { content: ''; top: -36px; bottom: auto; left: 22px; width: 30px; height: 88px; rotate: none; background: linear-gradient(90deg, transparent 11px, #565c5a 11px, #f0f1ea 14px, #8d9391 17px, #3a403e 19px, transparent 19px) 0 0 / 30px 72px no-repeat, radial-gradient(circle, #17100b 0 9px, rgb(23 16 11 / .35) 10px 12px, transparent 13px) 0 100% / 30px 30px no-repeat; position: absolute; }
+
+  @media (min-width: 900px) {
+    .box { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding-right: 104px; }
+    .box > .card { grid-area: 1 / 2 / span 2 / auto; }
+    .box > .nameplate { max-width: none; }
+    .box > div { grid-column: 1 / -1; margin-top: 8px; }
+    .worked { grid-template-columns: minmax(0, 1.4fr) minmax(330px, 1fr); }
+    .worked > :is(.flag, .facts) { grid-column: 1 / -1; }
+    .worked > :is(.words, .withheld, .notes) { grid-column: 1; }
+    .worked > .ticket { grid-area: 3 / 2 / span 2 / auto; }
+    .worked { grid-template-rows: auto auto auto 1fr; }
+    .plain.worked > .ticket { grid-row: 2 / span 2; }
+    .plain.worked { grid-template-rows: auto auto 1fr; }
+  }
+  @media (max-width: 620px) {
+    .room { gap: 13px; padding-top: 4px; }
+    .box { --up: 28px; padding: 6px 12px 9px; gap: 0; }
+    .box::before { background-size: 100% 4px, 100% 12px, 100% 3px, 74% 0, auto, auto; background-position: 0 100%, 0 100%, 0 calc(100% - 12px), 0 0, 0 0, 0 0; clip-path: polygon(3% 0, 97% 0, 99% calc(100% - 14px), 100% calc(100% - 12px), 100% 100%, 0 100%, 0 calc(100% - 12px), 1% calc(100% - 14px)); }
+    .box[data-lid='shut']::before { background-size: 100% 4px, min(180px, 56%) 14px, auto; background-position: 0 100%, 50% calc(100% - 10px), 0 0; clip-path: polygon(3% 0, 97% 0, 100% 100%, 0 100%); }
+    .box::after { right: -4px; width: 62px; height: 79px; }
+    .nameplate { max-width: calc(100% - 60px); margin: 5px; padding: 4px 25px 3px; background-position: -8px 0, 8px 0, 0 0, 0 0; font-size: 28px; }
+    .card { padding: 6px 10px 5px; font: 500 17.5px/1.32 var(--font-body); }
+    .today { padding: 6px 13px 8px; border-width: 6px; border-left-width: 14px; }
+    .today > p { font-size: 17.5px; line-height: 1.35; }
+    .slips { gap: 30px; }
+    .slip { padding: 30px 15px 20px; }
+    .person { padding: 0 15px 20px; border-width: 6px; border-left-width: 14px; }
+    .flag { margin-inline: -15px; padding: 11px 12px; }
+    .ticket { margin-inline: -5px; padding-inline: 14px; }
+    .words { padding-left: 12px; font-size: 21.5px; }
+    .spiked { padding-top: 62px; }
+    .person.spiked { padding-top: 0; }
+    .spiked > .flag { margin-left: -15px; padding-left: 58px; }
+  }
+}
+@media (forced-colors: active) { .box, .today, .slip, .ticket, .slate, .withheld { border: 2px solid; } .person, .today { border-width: 8px; } }
+@media print {
+  .room, .slip { display: block; }
+  .room > * + *, .slip + .slip, .slip > * + * { margin-top: 14px; }
+  .slip { padding: 12px; border: 1px solid #000; break-inside: avoid; }
+  .person, .today { padding: 12px; border: 5px solid #000; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+}
