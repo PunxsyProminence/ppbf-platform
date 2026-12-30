@@ -43,14 +43,15 @@ export function wall(share: number, room: HouseRoom): string {
     else if (!pale && pick > 0.62) { x = 10 + random() * 80; y = 17 + random() * 12; off = 0; }
     const dark = Math.min(0.5, Math.hypot(x / 100 - lampX, (y / 100 - lampY) * 0.9) * 0.5);
     const own = STUFF[room] ?? POST;
-    const drawn = 'post' in mark ? postMark(what, size, own.kind === 'wood' ? POST : own, random, 26, dark) : wallMark(what, size, room, random, dark);
+    const drawn = 'post' in mark ? postMark(what, size, own.kind === 'wood' ? POST : own, random, 26, dark, right ? 'right' : 'left') : wallMark(what, size, room, random, dark);
     // Words begin at the left: what is pale keeps to the first 40px there.
     if (pale && !right) off = 12 + random() * 26 - drawn.wide / 2;
     const down = hold === 'top' ? 0 : hold === 'foot' ? -drawn.tall : -drawn.tall / 2;
     const flip = what === 'side' && right ? `<g transform='matrix(-1 0 0 1 ${drawn.wide} 0)'>${drawn.ink}</g>` : drawn.ink;
-    ink += `<svg x='${x.toFixed(1)}%' y='${y.toFixed(1)}%' overflow='visible'><g class='k'>${by(off - drawn.wide / 2, down, flip)}</g></svg>`;
+    ink += `<svg x='${x.toFixed(1)}%' y='${y.toFixed(1)}%' overflow='visible'><g class='${pale || what === 'low' || what === 'high' || what === 'side' || what === 'chip' ? 'k p' : 'k'}'>${by(off - drawn.wide / 2, down, flip)}</g></svg>`;
   }
-  return picture(ink, SHADES + theTexture(), '@media(max-width:700px){.k{transform:scale(.62)}}');
+  // On a phone the marks are smaller. The drill cabinet's words stand right on its wall there, with no more shade than they have: nothing pale goes behind them.
+  return picture(ink, SHADES + theTexture(), `@media(max-width:700px){.k{transform:scale(.62)}${room === 'cabinet' ? '.p{display:none}' : ''}}`);
 }
 
 /** The posts at the two sides of the drill cabinet's room, 20 px wide and as tall as the screen; and a ring rope, as long as it is. */

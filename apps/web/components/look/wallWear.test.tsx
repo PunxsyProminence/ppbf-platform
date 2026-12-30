@@ -174,16 +174,24 @@ describe('where wear never goes', () => {
 });
 
 describe('the sheet it is written in', () => {
-  const css = rules({ wall: 'url("data:w")', sheets: ['url("data:0")', 'url("data:1")'], buttons: ['url("data:b")'], boards: ['none', 'url("data:d")'], ropes: ['url("data:r")'], post: undefined });
+  const css = rules({ share: 0.5, wall: 'url("data:w")', sheets: ['url("data:0")', 'url("data:1")'], buttons: ['url("data:b")'], boards: ['none', 'url("data:d")'], ropes: ['url("data:r")'], post: undefined });
   const each = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.replace('@media screen', '').trim(), says }));
 
   it('is for a screen, for the new look, and moves, hides or covers nothing', () => {
     expect(css.trim()).toMatch(/^@media screen\{[\s\S]*\}$/);
     expect(each.length).toBeGreaterThan(10);
     expect(each.filter(({ on }) => !on.startsWith(":root[data-look='new']") && on !== '.wear-wall').map(({ on }) => on)).toEqual([]);
-    expect(css).not.toMatch(/animation|transition|filter|!important|display|opacity|content:|(?:^|[;{])(?:margin|padding|width|height|color|font)[\w-]*:/);
+    expect(css).not.toMatch(/animation|transition|filter|!important|[;{](?:display|opacity|content|visibility):|(?:^|[;{])(?:margin|padding|width|height|color|font)[\w-]*:/);
     expect(each.filter(({ says }) => /position|z-index/.test(says)).map(({ on }) => on)).toEqual(['.wear-wall']);
     expect(each.find(({ on }) => on === '.wear-wall')?.says).toMatch(/z-index:-1;pointer-events:none/);
+  });
+
+  it('gives a word on a bare wall more shade, and a dark word on paper none', () => {
+    // --under-stamp is 'none' on paper, so a shade in that colour is no shade there.
+    const heading = each.find(({ on }) => on.includes('h1, h2, h3'))?.says ?? '';
+    expect(heading.match(/var\(--under-stamp\)/g)).toHaveLength(5);
+    expect(heading).not.toMatch(/#|rgb\(/);
+    expect(read('app/house-look.css')).toMatch(/--mark: var\(--paper-mark\); --under-stamp: none;/);
   });
 
   it('names no tag, stamp, notice, field or photo', () => {

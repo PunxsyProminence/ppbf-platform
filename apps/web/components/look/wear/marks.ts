@@ -43,7 +43,7 @@ export const MARKS: readonly Mark[] = [
   [0.33, 'wall', 'nail', 2], // more rust
   [0.335, 'paper', 'soak', 2], // a bigger stain
   [0.355, 'wall', 'blood', 2], // blood
-  [0.362, 'wall', 'boot', 1], // a boot print
+  [0.362, 'wall', 'boot', 1], // a boot, slid down it
   [0.385, 'wall', 'nail', 1], // a nail hole
   [0.395, 'wall', 'patch', 2], // paint down to the block
   [0.41, 'paper', 'ear', 2], // a corner coming up
@@ -61,7 +61,7 @@ export const MARKS: readonly Mark[] = [
   [0.61, 'wall', 'low', 2], // the bottom of the wall going
   [0.62, 'paper', 'rip', 2], // a rip from the top
   [0.625, 'wall', 'duct', 2], // duct tape
-  [0.635, 'wall', 'boot', 2], // another boot print
+  [0.635, 'wall', 'boot', 2], // another boot
   [0.655, 'wall', 'high', 1], // plaster off up top
   [0.665, 'paper', 'tape', 2], // tape on the corner
   [0.7, 'wall', 'high', 2], // bare block by the ceiling

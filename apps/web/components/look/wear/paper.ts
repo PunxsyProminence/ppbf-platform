@@ -115,7 +115,7 @@ export interface Landed { readonly at: number; readonly what: string; readonly s
  * sheets beside each other are not copies. A corner takes one mark; the next goes round to the next.
  */
 export function sheet(marks: readonly Landed[], way: number, ways: number, dye: readonly [string, string], randomFor: (words: string) => Random): string {
-  let ink = ''; let corner = way; let ripped: readonly [string, number] | null = null; let edge = 0;
+  let ink = ''; let over = ''; let corner = way; let ripped: readonly [string, number] | null = null; let edge = 0;
   marks.forEach(({ what, size }, i) => {
     const random = randomFor(`${way}/${i}/${what}`);
     const mine = (i * 2 + way * 3) % ways;
@@ -124,7 +124,8 @@ export function sheet(marks: readonly Landed[], way: number, ways: number, dye: 
       // Tape only across the two corners where it leans the same way: from two sheets side by side it would point like an arrow.
       if (what === 'tape' && corner % 2 !== 0) corner += 1; // [0, 3] below, by turns
       const at = [["0' y='0", 'translate(20 20)'], ["100%' y='0", 'matrix(-1 0 0 1 -20 20)'], ["0' y='100%", 'matrix(1 0 0 -1 20 -20)'], ["100%' y='100%", 'matrix(-1 0 0 -1 -20 -20)']][what === 'tape' ? (corner % 4 < 2 ? 0 : 3) : (corner += what === 'blood' || what === 'soak' ? 0 : 1) % 4];
-      ink += `<svg x='${at[0]}' overflow='visible'><g transform='${at[1]}'>${cornerMark(what, size, random, dye)}</g></svg>`;
+      const one = `<svg x='${at[0]}' overflow='visible'><g transform='${at[1]}'>${cornerMark(what, size, random, dye)}</g></svg>`;
+      if (what === 'tape') over += one; else ink += one;
       return;
     }
     // Not so deep at the sides, where some sheets begin their words 11px in. Which edge: the bottom for dirt, the top for a cup, the rest go round.
@@ -133,9 +134,11 @@ export function sheet(marks: readonly Landed[], way: number, ways: number, dye: 
     if (what === 'mend' && ripped) [side, along] = ripped;
     if (what === 'rip') ripped = [side, along];
     const at = { top: [`${along.toFixed(0)}%' y='0`, 'translate(0 20)'], bottom: [`${along.toFixed(0)}%' y='100%`, 'matrix(1 0 0 -1 0 -20)'], left: [`0' y='${along.toFixed(0)}%`, 'matrix(0 1 .7 0 20 0)'], right: [`100%' y='${along.toFixed(0)}%`, 'matrix(0 1 -.7 0 -20 0)'] }[side]!;
-    ink += `<svg x='${at[0]}' overflow='visible'><g transform='${at[1]}'>${edgeMark(what, size, random, side === 'bottom' ? 3.4 : 0.8)}</g></svg>`;
+    const one = `<svg x='${at[0]}' overflow='visible'><g transform='${at[1]}'>${edgeMark(what, size, random, side === 'bottom' ? 3.4 : 0.8)}</g></svg>`;
+    if (what === 'mend' || what === 'duct') over += one; else ink += one;
   });
-  return ink;
+  // Tape is on top of what it holds together, whichever came first.
+  return ink + over;
 }
 
 /** The paint on a big button: off at its corners and along its edges, where hands and rings hit it, never as far in as its word. */

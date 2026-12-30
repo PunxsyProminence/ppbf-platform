@@ -176,21 +176,11 @@ export function bled(random: Random, wide: number, tall: number, drops: number, 
   return fill(run + rim, rims, 0.84) + fill(middle, middles, 0.6);
 }
 
-/** The sole of a boot, where it pressed: rubber off the lugs, and nothing where the foot did not bear. */
+/** Where a boot slid along it: black rubber, thick where it caught and streaked out to nothing. */
 function trodden(random: Random, wide: number, tall: number): string {
-  const height = heights(random); const bias = (random() - 0.5) * 0.5;
-  const ground = survey(wide, tall, 1.7, (px, py) => {
-    const x = (px / wide - 0.5) * 2; const y = py / tall;
-    const front = 1 - Math.hypot((x + 0.04) / 0.86, (y - 0.3) / 0.31); const heel = 1 - Math.hypot((x - 0.05) / 0.66, (y - 0.83) / 0.155);
-    const waist = y > 0.44 && y < 0.78 ? 0.3 - Math.abs(x - 0.12) * 1.6 : -1;
-    // Blocks in rows, each row half a block on from the last, inside a rim; plain bars under the heel.
-    const row = (y * tall) / 11; const sole = Math.max(front, heel, waist * 0.35);
-    const block = y > 0.66 ? Math.sin(row * 6.283) : Math.min(Math.sin(row * 6.283) + 0.35, Math.cos(x * 7.4 + Math.floor(row + 0.25) * 3.14) + 0.45);
-    const lug = sole < 0.17 ? 0.7 : block;
-    const bore = height(px / 30, py / 30) - 0.5; const fine = height(px / 6 + 3, py / 6) - 0.5;
-    return Math.min(sole * 2.6, lug * 0.4 + bore * 2.7 + fine * 1.9 + x * bias);
-  });
-  return fill(outline(ground, 0.12, 4), '#090605', 0.34) + fill(outline(ground, 0.42, 4), '#090605', 0.4);
+  const height = heights(random, 0.62);
+  const ground = survey(wide, tall, 1.6, (x, y) => (height(x / 88, y / 7.5) - 0.5) * 1.5 + 0.3 - Math.pow(Math.max(0, x / wide - 0.12), 0.8) * 0.62 - Math.pow(Math.max(0, 0.14 - x / wide) * 7, 2) * 0.5 - Math.pow((y / tall - 0.5) * 2, 2) * 0.62);
+  return [0, 0.12, 0.26].map((level) => fill(outline(ground, level, 6), '#080504', 0.3)).join('') + dragged(random, wide, tall * 0.8, '#080504', 34, 0, 2.4, 0.4);
 }
 
 /** A strip of tape: torn at both ends, a dull shine along it, dirt at its edges. */
@@ -291,7 +281,10 @@ export function wallMark(what: string, size: number, room: HouseRoom, random: Ra
       return { wide: 240, tall: 420, ink: soaked(random, 240, 420, '#190c05', lean, 1, 46, 3.6) + by(30, 60, ran(random, 180, 340, 'damp', 0.6)) };
     }
     case 'blood': { const wide = 70 + size * 44; const tall = 64 + size * 40; return { wide, tall, ink: bled(random, wide, tall, 2 + size * 2, 3 + size * 1.5, stuff.kind !== 'cloth', spilt(room)) }; }
-    case 'boot': return { wide: 180, tall: 200, ink: `<g transform='rotate(${Math.round((random() - 0.5) * 80) + (size > 1 ? 30 : -24)} 90 100)translate(57 12)'>${trodden(random, 66, 176)}</g>` };
+    case 'boot': {
+      const wide = 120 + size * 30; const tall = 40 + size * 6; const turn = (random() - 0.5) * 70 + (random() < 0.5 ? 180 : 0); const box = Math.ceil(Math.hypot(wide, tall));
+      return { wide: box, tall: box, ink: `<g transform='rotate(${turn.toFixed(0)} ${box / 2} ${box / 2})translate(${((box - wide) / 2).toFixed(0)} ${((box - tall) / 2).toFixed(0)})'>${trodden(random, wide, tall)}</g>` };
+    }
     case 'duct': {
       // Never crossed: two strips that lie nearly the same way.
       const turn = (random() - 0.5) * 34; const one = taped(random, 92 + size * 32, 32, 'duct', turn);
@@ -304,11 +297,12 @@ export function wallMark(what: string, size: number, room: HouseRoom, random: Ra
   }
 }
 
-/** On a post, or down the side of a wall that has none: paint off its edge, and tape round it. */
-export function postMark(what: string, size: number, stuff: Stuff, random: Random, wide: number, dark: number): Drawing {
+/** On a post, or down the side of a wall that has none: paint off its edge, and tape round it. A wall has no far edge, so there the wear dies out: `side` says which way that is. */
+export function postMark(what: string, size: number, stuff: Stuff, random: Random, wide: number, dark: number, side: 'left' | 'right' | 'both' = 'both'): Drawing {
   if (what === 'tape') return taped(random, wide + 18, 22 + size * 9, size > 1 ? 'duct' : 'cloth', (random() - 0.5) * 11);
   const tall = what === 'chip' ? 60 : 120 + size * 130;
   const much = what === 'chip' ? 0.12 : 0.02 + size * 0.05;
-  return { wide, tall, ink: flaked(random, wide, tall, stuff, (x, y) => much - Math.pow(Math.abs(y - 0.5) * 2, 3) * 0.4 - Math.abs(x - 0.4) * 0.12, { rough: 16, step: 1.8, deep: 0.3, dark }) };
+  const across: Lean = side === 'both' ? (x) => Math.abs(x - 0.4) * 0.12 : (x) => Math.pow(side === 'left' ? x : 1 - x, 2) * 0.62 - 0.09;
+  return { wide, tall, ink: flaked(random, wide, tall, stuff, (x, y) => much - Math.pow(Math.abs(y - 0.5) * 2, 3) * 0.4 - across(x, y), { rough: 16, step: 1.8, deep: 0.3, dark }) };
 }
 export const POST: Stuff = { ...PLANK, grain: 'down' };

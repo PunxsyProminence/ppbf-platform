@@ -15,7 +15,7 @@ import { rules } from './rules';
 export default function DrawnWear({ share, pathname }: { readonly share: number; readonly pathname: string | null }) {
   const room = roomOf(pathname);
   const sheet = useMemo(() => rules({
-    wall: wall(share, room), sheets: sheets(share, room), buttons: buttons(share, room), boards: boards(share, room),
+    share, wall: wall(share, room), sheets: sheets(share, room), buttons: buttons(share, room), boards: boards(share, room),
     ropes: room === 'corner' ? [0, 1, 2].map((one) => rope(share, one)) : undefined,
     post: room === 'cabinet' ? post(share) : undefined,
   }), [share, room]);
