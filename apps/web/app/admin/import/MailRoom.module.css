@@ -150,6 +150,13 @@
     .rack { padding: 12px 10px 0; border-width: 9px; }
     .letter { padding-inline: 16px; }
   }
+  /* The narrowest phones: room for the chosen file's name beside its button. */
+  @media (max-width: 400px) {
+    .parcel { margin-inline: 10px; padding-inline: 8px; }
+    .parcel::before { inset-inline: -10px; }
+    .parcel > input { padding: 4px; font-size: 16px; }
+    .parcel > input::file-selector-button { margin-right: 8px; padding: 0 8px; font-size: 16px; }
+  }
 }
 @media (forced-colors: active) { .hatch, .parcel, .waybill, .holes, .wrap, .packing, .left, .letter, .address { border: 2px solid; } }
 /* On paper: plain sheets, each kept whole. */

@@ -94,7 +94,15 @@
     .label > button, .apply > button { width: 100%; }
     .list > h2 { padding-inline: 14px; font-size: 26px; }
     .list section > ul > li { padding-inline: 12px; }
-    .blocked { padding: 14px 12px; }
+    .blocked { padding: 14px 10px; }
+    .room .list .blocked > ul > li { border-left-width: 8px; }
+  }
+  /* The narrowest phones: room for the words beside the file button. */
+  @media (max-width: 400px) {
+    .crate { padding-inline: 16px; }
+    .label { padding-inline: 8px; }
+    .label input { padding: 4px; }
+    .label input::file-selector-button { margin-right: 8px; padding: 0 7px; font-size: 19.5px; }
   }
 }
 @media (forced-colors: active) { .lid, .crate, .label, .list, .said, .receipt { border: 2px solid; } .plan { border-style: dashed; } }
