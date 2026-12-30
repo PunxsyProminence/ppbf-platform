@@ -351,7 +351,7 @@ describe('the agreement page', () => {
   });
 
   it('has a ground under every word at the picker, and while a chosen study is read', async () => {
-    const seen = await bothWays(LabelAgreementPage, { ...AGREE, [`${C}/projects`]: { projects: PROJECTS }, [`${C}/qa-report`]: 'waits', [`${C}/body-points/agreement`]: 'waits' }, () => fill('Study', 'p-1'));
+    const seen = await bothWays(LabelAgreementPage, { ...AGREE, [`${C}/projects`]: { projects: PROJECTS }, [`${C}/qa-report`]: 'waits', [`${C}/body-points/agreement`]: 'waits' }, () => { fill('Study', 'p-1'); });
     expect(seen.words.join('\n')).toMatch(/Reading…/);
   });
   it.each([['a word this page does not know', { status: 'a_word_added_later', comparison_count: 2 }], ['fewer clips than it says it needs', { comparison_count: 2 }]])('%s is never a clean sheet', async (_what, half) => {
