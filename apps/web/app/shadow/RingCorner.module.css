@@ -4,14 +4,17 @@
    the stool, which stays in reach while the talk is read. Everything about a person's own chats and data is on the
    house's paper as it is. Drawn here; no photograph, no logo, no face. */
 
-.room { --bar: 0px; --foot: 0px; --stool: 190px; --clear: 190px; display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1440px; margin: 0 auto; padding: 26px clamp(10px, 2.6vw, 36px) 48px; }
-/* The page says how tall the app's own bars are (--bar, and --foot along the foot of a phone) and the stool (--stool). */
+.room { --bar: 0px; --foot: 0px; --pad: 0px; --stool: 190px; --clear: 190px; display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1440px; margin: 0 auto; padding: 26px clamp(10px, 2.6vw, 36px) 48px; }
+/* The page says how tall the app's own bars are (--bar, and --foot along the foot of a phone), the stool
+   (--stool), and the room the whole app already keeps at the foot of the window (--pad), so that it is not kept twice. */
 /* Where the keyboard stops: under the app's bar, and in the talk over the stool too. */
 .room :is(a, button, input, select, textarea, summary) { scroll-margin-block: calc(var(--bar) + 14px) min(96px, 20vh); }
 .canvas :is(a, button, input, select, textarea, summary) { scroll-margin-bottom: calc(var(--stool) + var(--foot) + 14px); }
 /* On the stool itself nothing needs moving: the page's own room at the foot is taken back. */
 .stool.stool :is(button, textarea) { scroll-margin-block: 0 -96px; }
-.said { scroll-margin-block: calc(var(--bar-now, var(--bar)) + 14px) calc(var(--clear) + var(--foot) + 14px); }
+.said { scroll-margin-block: calc(var(--bar-now, var(--bar)) + 14px) calc(var(--clear) + var(--foot) + 14px - var(--pad)); }
+/* The part of a card that says so when SHADOW hands somebody over, or gives no answer: brought into sight by itself. */
+.turned { scroll-margin-block: calc(var(--bar-now, var(--bar)) + 14px) calc(var(--foot) + 14px - var(--pad)); }
 .said, .towel, .tag, .room { overflow-wrap: break-word; }
 
 @media screen {
@@ -81,23 +84,18 @@
   /* Room for the box and its button side by side. */
   @media (min-width: 640px) { .stool { gap: 5px 16px; padding: 12px 18px 17px; } .ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; } .send { padding: 0; } }
   /* A low window: one line of the box, and its two lines of words on one row. */
-  @media (max-height: 560px) {
+  @media (max-height: 560px) and (min-width: 640px) {
     .stool { align-items: end; gap: 4px 12px; padding-block: 6px 9px; box-shadow: inset 0 -5px 0 #a3211a, 0 -8px 14px rgb(30 18 6 / .5); }
-    .ask { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 2px 14px; min-width: 0; }
+    .ask { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 2px 14px; }
     .ask > label { grid-column: 1; }
     .ask > textarea { grid-row: 2; }
     .stool.stool textarea { min-height: 55px; }
-    .send { padding: 0; }
-    /* Low and narrow, as on a page zoomed right in: the words on rows of their own, the box and its button side by side. */
-    @media (max-width: 639px) {
-      .ask { display: contents; }
-      .ask > label, .ask > p { grid-column: 1 / -1; }
-      .ask > textarea { grid-column: 1; }
-      .ask > p { grid-row: 3; }
-      .send { grid-area: 2 / 2; }
-      .stool.stool .send > button { padding-inline: 11px; font-size: 19.2px; }
-    }
   }
+  /* The box lets go of the window, and stands at the end of the talk: when the last answer hands somebody over to a person
+     or was not given, while somebody says what was wrong with an answer, and in a window that is low and narrow, as over a
+     phone's keyboard, where it would keep more than it leaves. */
+  .stool.letGo, .canvas:has(.talk form) .stool { position: relative; bottom: auto; }
+  @media (max-height: 560px) and (max-width: 639px) { .stool { position: relative; bottom: auto; } }
 
   /* On a desk the talk has the wide side, from the top, and the rest stands to its left. */
   @media (min-width: 1080px) {
@@ -117,4 +115,4 @@
 }
 @media (forced-colors: active) { .card, .tape, .canvas, .towel, .tag, .stool, .key { border: 2px solid; } }
 /* On paper: the talk in full, and no box to write in. */
-@media print { .stool, .depth, .lights, .chats { display: none; } .said { margin-bottom: 12px; } .card, .tape { padding: 6px 10px; border: 1px solid #000; break-inside: avoid; } .byYou { padding-left: 20%; } }
+@media print { .room { display: block; padding: 0; } .stool, .depth, .lights, .chats { display: none; } .said { margin-bottom: 12px; } .card, .tape { padding: 6px 10px; border: 1px solid #000; break-inside: avoid; } .byYou { padding-left: 20%; } }

@@ -501,13 +501,16 @@ function isAnswerPending(sessionType: string, stored: StoredShadowConversationMe
 /** New look: tells the sheet how much of the screen the box to write in and the phone's foot bar keep, so that nothing the keyboard is on stops
  *  behind it. Answers with that, and with all that stands from the end of the talk to the end of that box. */
 function measureTheStool(corner: HTMLElement, stool: HTMLElement, log: HTMLElement | null): { stool: number; toTheEnd: number } {
-  corner.style.setProperty('--stool', `${stool.offsetHeight}px`);
+  // Nothing, where the box has let go of the window.
+  const keeps = window.getComputedStyle(stool).position === 'sticky' ? stool.offsetHeight : 0;
+  corner.style.setProperty('--stool', `${keeps}px`);
   corner.style.setProperty('--foot', `${document.querySelector<HTMLElement>('.job-bar--phone')?.offsetHeight ?? 0}px`);
+  corner.style.setProperty('--pad', `${parseFloat(window.getComputedStyle(document.documentElement).scrollPaddingBottom) || 0}px`);
   let toTheEnd = 0;
   for (let one = log?.nextElementSibling; one; one = one.nextElementSibling) {
     for (const part of one.contains(stool) ? [...one.children] : [one]) toTheEnd += (part as HTMLElement).offsetHeight + 16;
   }
-  return { stool: stool.offsetHeight, toTheEnd };
+  return { stool: keeps, toTheEnd };
 }
 
 function ShadowChatPageContent() {
@@ -838,39 +841,78 @@ function ShadowChatPageContent() {
     restoreAbortRef.current?.abort();
   }, []);
 
+  /* New look. An answer that hands somebody over to a person, or that was not given, is the one thing on this page that must
+     be seen when it comes: then the box to write in lets go of the window (RingCorner.module.css, .letGo) and the page goes
+     to THAT part of the card, if the whole card does not fit. */
+  const lastSaid = messages[messages.length - 1];
+  const turnedAway = newLook && lastSaid?.type === 'shadow' && (Boolean(lastSaid.handoff) || lastSaid.state === 'filtered' || lastSaid.state === 'degraded');
+  const turnedAwayRef = useRef(false);
+  const bringIntoSightRef = useRef(() => {});
+  useEffect(() => {
+    turnedAwayRef.current = turnedAway;
+    bringIntoSightRef.current = () => {
+      const row = messagesEndRef.current?.previousElementSibling as HTMLElement | null | undefined;
+      const stool = stoolRef.current;
+      if (!corner || !stool || !row) return;
+      const kept = measureTheStool(corner, stool, logRef.current);
+      const px = (name: string) => window.getComputedStyle(corner).getPropertyValue(name).trim();
+      // The app's bar as it stands now for a hand-over, which is brought back into sight when that changes; else at its tallest.
+      const bar = parseFloat((turnedAway && px('--bar-now')) || px('--bar')) || 0;
+      const high = (window.visualViewport?.height ?? window.innerHeight) - bar - (parseFloat(px('--foot')) || 0) - 28;
+      const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      const spare = high - row.offsetHeight;
+      const part = [...row.querySelectorAll<HTMLElement>(`.${s.turned}`)].pop();
+      if (turnedAway && part && spare < 0) {
+        part.scrollIntoView({ behavior, block: part.offsetHeight <= high ? 'end' : 'start' });
+        return;
+      }
+      // Whole if it fits, with the choice of how deep to go under it where there is room for both; and if not from its
+      // first line, so nobody has to go back up to where an answer starts.
+      corner.style.setProperty('--clear', `${spare >= kept.toTheEnd ? kept.toTheEnd : kept.stool}px`);
+      row.scrollIntoView({ behavior, block: spare >= kept.stool ? 'nearest' : 'start' });
+    };
+  });
+
   useEffect(() => {
     if (!newLook) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    /* What was said last is brought into sight clear of the box to write in: whole if it fits, and if not from its first
-       line, so nobody has to go back up to where an answer starts. A rating changes a message without saying anything
-       new, and then the page stays where the reader is. */
-    const last = messages[messages.length - 1];
-    const said = last ? `${messages.length} ${last.id} ${last.text}` : '';
-    const row = messagesEndRef.current?.previousElementSibling as HTMLElement | null | undefined;
-    const stool = stoolRef.current;
-    // The saved chats arrive after the talk does and push it down a phone's screen: until somebody touches the page it
-    // is brought back into sight.
+    const said = lastSaid ? `${messages.length} ${lastSaid.id} ${lastSaid.state} ${lastSaid.handoff} ${lastSaid.text}` : '';
+    // A rating changes a message without saying anything new, and then the page stays where the reader is. The saved
+    // chats arrive after the talk does and push it down a phone's screen: until somebody touches the page it is brought
+    // back into sight.
     const loaded = `${sessionsLoading} ${deletionState}`;
-    if (!corner || !stool || !row || (said === lastSaidRef.current && (inUseRef.current || loaded === pageLoadedRef.current))) return;
+    if (!corner || (said === lastSaidRef.current && (inUseRef.current || loaded === pageLoadedRef.current))) return;
     lastSaidRef.current = said;
     pageLoadedRef.current = loaded;
-    const room = window.innerHeight - row.offsetHeight - (document.querySelector<HTMLElement>('[data-session-bar]')?.offsetHeight ?? 0);
-    const kept = measureTheStool(corner, stool, logRef.current);
-    // With the choice of how deep to go under it where there is room for both, and over the box alone where there is not.
-    corner.style.setProperty('--clear', `${room > kept.toTheEnd + 90 ? kept.toTheEnd : kept.stool}px`);
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    row.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: room > kept.stool + 90 ? 'nearest' : 'start' });
-  }, [messages, newLook, corner, sessionsLoading, deletionState]);
+    inUseRef.current = false;
+    bringIntoSightRef.current();
+  }, [messages, lastSaid, newLook, corner, sessionsLoading, deletionState]);
 
   useEffect(() => {
-    if (!newLook) return undefined;
+    if (!newLook || !corner) return undefined;
     const inUse = () => { inUseRef.current = true; };
     const signs = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
-    signs.forEach((sign) => window.addEventListener(sign, inUse, { passive: true, once: true }));
-    return () => signs.forEach((sign) => window.removeEventListener(sign, inUse));
-  }, [newLook]);
+    signs.forEach((sign) => window.addEventListener(sign, inUse, { passive: true }));
+    /* A hand-over stays in sight while the page settles round it: the app's bar slides away or comes back, a line comes in
+       above it, a phone's keyboard goes. Not once the reader has moved: then the page is theirs. */
+    const again = () => { if (turnedAwayRef.current && !inUseRef.current) bringIntoSightRef.current(); };
+    const bar = new MutationObserver(again);
+    bar.observe(document.documentElement, { attributes: true, attributeFilter: ['data-bar-away'] });
+    const grown = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(again);
+    grown?.observe(corner);
+    if (logRef.current) grown?.observe(logRef.current);
+    window.addEventListener('resize', again);
+    window.visualViewport?.addEventListener('resize', again);
+    return () => {
+      signs.forEach((sign) => window.removeEventListener(sign, inUse));
+      bar.disconnect();
+      grown?.disconnect();
+      window.removeEventListener('resize', again);
+      window.visualViewport?.removeEventListener('resize', again);
+    };
+  }, [newLook, corner]);
 
   useEffect(() => {
     const stool = stoolRef.current;
@@ -1696,7 +1738,7 @@ function ShadowChatPageContent() {
   }
 
   // New look: the box to write in and its button stand on the corner's stool, one piece that stays in reach.
-  const onTheStool = (writing: ReactNode) => (newLook ? <div ref={stoolRef} className={s.stool}>{writing}</div> : writing);
+  const onTheStool = (writing: ReactNode) => (newLook ? <div ref={stoolRef} className={turnedAway ? `${s.stool} ${s.letGo}` : s.stool}>{writing}</div> : writing);
 
   // Role denial does not need capabilities; show it as soon as auth is known.
   if (authChecked && !chatRoleAllowed) {
@@ -2208,7 +2250,7 @@ function ShadowChatPageContent() {
                       A queued answer is not an outcome yet, so it wears the
                       administrative rung. */}
                   {msg.type === 'shadow' && msg.state && msg.state !== 'ok' ? (
-                    <p className="mt-[var(--s3)]">
+                    <p {...hang('mt-[var(--s3)]', msg.state === 'queued' ? 'mt-[var(--s3)]' : `mt-[var(--s3)] ${s.turned}`)}>
                       <span className={`badge ${msg.state === 'queued' ? 'badge--filed' : 'badge--restricted'}`}>
                         <i aria-hidden="true">{msg.state === 'queued' ? '◌' : '▲'}</i>
                         {responseStateWords(msg.state)}
@@ -2216,7 +2258,7 @@ function ShadowChatPageContent() {
                     </p>
                   ) : null}
                   {msg.type === 'shadow' && msg.handoff ? (
-                    <div className="mt-[var(--s3)]">
+                    <div {...hang('mt-[var(--s3)]', `mt-[var(--s3)] ${s.turned}`)}>
                       <span className="badge badge--restricted">
                         <i aria-hidden="true">▲</i>
                         Talk to someone about this

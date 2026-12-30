@@ -6,6 +6,9 @@
 // notices and requests, in the same order. And what only the new one has: the shadow under an answer, and the box to
 // write in on the stool.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -30,7 +33,7 @@ const TALK = [
   said('ungraded', 'An older answer.'),
   said('withheld', 'That one is not for SHADOW.', { responseState: 'filtered', evidenceTier: 'PROVEN', handoff: 'Talk to your coach now.' }),
 ];
-interface Server { role?: string; mode?: string; types?: string[]; list?: 'none' | 'fails' | 'waiting'; open?: 'fails'; chat?: object | 'lost' | 'waiting' | number; request?: object | null | 'fails'; facts?: 'fails' | 'waiting' | object[]; capabilities?: 'waiting' }
+interface Server { role?: string; mode?: string; types?: string[]; list?: 'none' | 'fails' | 'waiting'; open?: 'fails' | object[]; chat?: object | 'lost' | 'waiting' | number; request?: object | null | 'fails'; facts?: 'fails' | 'waiting' | object[]; capabilities?: 'waiting' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
@@ -45,7 +48,7 @@ async function open(look: 'old' | 'new', server: Server) {
     const never = new Promise(() => {});
     if (url.includes('/auth/session')) return answer({ authenticated: true, role: server.role ?? 'coach' });
     if (url.includes('/shadow/capabilities')) return server.capabilities ? never : answer({ capabilities: { mode: server.mode ?? 'scoped', allowedSessionTypes: server.types ?? ['quick_round', 'heavy_bag'] } });
-    if (url.includes('/shadow/sessions/')) return server.open ? answer({}, 500) : init?.method === 'GET' || !init?.method ? answer({ success: true, messages: TALK }) : answer({ success: true });
+    if (url.includes('/shadow/sessions/')) return server.open === 'fails' ? answer({}, 500) : init?.method === 'GET' || !init?.method ? answer({ success: true, messages: server.open ?? TALK }) : answer({ success: true });
     if (url.includes('/shadow/sessions')) return server.list === 'waiting' ? never : server.list === 'fails' ? answer({}, 500) : answer({ success: true, conversations: server.list ? [] : CHATS });
     if (url.includes('/shadow/chat')) {
       if (server.chat === 'waiting') return never;
@@ -200,5 +203,99 @@ describe('the corner', () => {
     const box = await open('old', {});
     expect(box.querySelector('.stool, .card, .tape, .canvas, .towel, [data-paper]')).toBeNull();
     expect(screen.getByRole('log').className).toContain('max-h-[550px]');
+  });
+});
+
+// Nobody may have to look for the words that send them to a person. jsdom has no sizes, so what is held here is what the
+// page goes to and that the box to write in lets go; how much of it is in sight was measured in a browser.
+describe('an answer that hands somebody over to a person, or that was not given', () => {
+  const URGENT = 'Stop now and tell somebody.';
+  const HAND = 'Bring this to your coach directly.';
+  const LONG = `${'A long answer. '.repeat(90)}\n\nThe end of it.`;
+  let tall = { row: 0, part: 0 };
+  let sizes: jest.SpyInstance;
+  beforeEach(() => {
+    sizes = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function size(this: HTMLElement) {
+      return this.classList.contains('said') ? tall.row : this.classList.contains('turned') ? tall.part : 0;
+    });
+  });
+  afterEach(() => { sizes.mockRestore(); document.documentElement.removeAttribute('data-bar-away'); });
+  const went = () => {
+    const moved = Element.prototype.scrollIntoView as jest.Mock;
+    const to = moved.mock.contexts.at(-1) as HTMLElement;
+    return { part: to.className.includes('turned'), says: to.textContent ?? '', block: (moved.mock.calls.at(-1) as [ScrollIntoViewOptions])[0].block, times: moved.mock.calls.length };
+  };
+  const stool = () => screen.getByLabelText('Your question').closest('.stool')?.className;
+
+  const live = (chat: object): [Server, () => Promise<void>] => [{ chat }, ask];
+  const reopened = (more: object): [Server, () => Promise<void>] => [{ open: [TALK[0], TALK[2], TALK[0], said('last', LONG, more)] }, () => press(/^Where my jab goes/)];
+  it.each([
+    ['live, with a refusal', ...live({ state: 'filtered', response: URGENT, handoff: HAND }), HAND],
+    ['live, under a long answer', ...live({ response: LONG, handoff: HAND }), HAND],
+    ['live, when it was only not answered', ...live({ state: 'filtered', response: LONG }), 'Not answered'],
+    ['live, when SHADOW could not answer', ...live({ state: 'degraded', response: LONG }), 'SHADOW could not answer'],
+    ['reopened, with a refusal', ...reopened({ responseState: 'filtered', handoff: HAND }), HAND],
+    ['reopened, under a long answer', ...reopened({ handoff: HAND }), HAND],
+    ['reopened, when it was only not answered', ...reopened({ responseState: 'filtered' }), 'Not answered'],
+  ])('%s: the page goes to that part of a card that does not fit, and the box lets go', async (_how, server, then, says) => {
+    tall = { row: 2000, part: 200 };
+    await open('new', server);
+    await then();
+    expect(went()).toMatchObject({ part: true, block: 'end' });
+    expect(went().says).toContain(says);
+    expect(went().says).not.toContain('A long answer.');
+    expect(stool()).toBe('stool letGo');
+  });
+
+  it('is shown whole when it fits, and from its first line when even that part does not', async () => {
+    tall = { row: 300, part: 200 };
+    await open('new', { chat: { state: 'filtered', response: URGENT, handoff: HAND } });
+    await ask();
+    expect(went()).toMatchObject({ part: false, block: 'nearest' });
+    expect(went().says).toContain(URGENT);
+    tall = { row: 2000, part: 1500 };
+    await ask();
+    expect(went()).toMatchObject({ part: true, block: 'start' });
+  });
+
+  it('is kept in sight while the bar over the page comes and goes, until the reader moves', async () => {
+    tall = { row: 2000, part: 200 };
+    await open('new', { chat: { response: LONG, handoff: HAND } });
+    await ask();
+    const { times } = went();
+    document.documentElement.setAttribute('data-bar-away', '');
+    await settle();
+    expect(went()).toMatchObject({ part: true, block: 'end', times: times + 1 });
+    fireEvent.wheel(window);
+    document.documentElement.removeAttribute('data-bar-away');
+    await settle();
+    expect(went().times).toBe(times + 1);
+  });
+
+  it('gives the box back with the next question, and an answer to it is read from its first line', async () => {
+    tall = { row: 2000, part: 200 };
+    const server: Server = { chat: { response: LONG, handoff: HAND } };
+    const box = await open('new', server);
+    await ask();
+    expect(stool()).toBe('stool letGo');
+    server.chat = { response: LONG, messageId: 'm10' };
+    await ask();
+    expect(went()).toMatchObject({ part: false, block: 'start' });
+    expect(stool()).toBe('stool');
+    expect(box.querySelectorAll('.turned')).toHaveLength(1);
+  });
+
+  it('has a sheet that lets the box go: then, while somebody says what was wrong, and over a phone\'s keyboard', () => {
+    const sheet = readFileSync(path.join(__dirname, 'RingCorner.module.css'), 'utf8');
+    expect(sheet).toContain('.stool.letGo, .canvas:has(.talk form) .stool { position: relative; bottom: auto; }');
+    expect(sheet).toContain('@media (max-height: 560px) and (max-width: 639px) { .stool { position: relative; bottom: auto; } }');
+    expect(sheet).toMatch(/\.turned \{ scroll-margin-block: calc\(var\(--bar-now, var\(--bar\)\) \+ 14px\)/);
+  });
+  it('opens that form in the talk, where the sheet looks for it', async () => {
+    const box = await open('new', {});
+    await ask();
+    expect(box.querySelector('.canvas:has(.talk form) .stool')).toBeNull();
+    await press('Not yet');
+    expect(box.querySelector('.canvas:has(.talk form) .stool')).not.toBeNull();
   });
 });

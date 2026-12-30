@@ -548,7 +548,7 @@ function ScoutReportView() {
                   }`, `${s.wire} ${selectedJob?.jobId === job.jobId ? s.open : s.folded}`)}
                   onClick={() => setSelectedJob(selectedJob?.jobId === job.jobId ? null : job)}
                 >
-                  <div className="flex items-center justify-between gap-[var(--s3)]">
+                  <div {...hang('flex items-center justify-between gap-[var(--s3)]', s.line, false)}>
                     <div>
                       <StatusBadge status={job.status} />
                       {/* Law 4: job identity and date are records -- mono voice. */}
