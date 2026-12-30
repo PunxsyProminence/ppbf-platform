@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
@@ -161,6 +161,14 @@ function recordText(record: { recorded_on: string | null; description: string })
   const on = record.recorded_on;
   const when = on && (on.length === 10 ? formatGymDay(on) : formatGymStamp(on));
   return when ? `${record.description}, ${when}` : record.description;
+}
+
+/** A text box is brought into sight by its first line, so a phone's foot bar could stand over the rest of it. */
+function clearOfTheFoot({ currentTarget: box }: FocusEvent<HTMLTextAreaElement>) {
+  window.requestAnimationFrame(() => {
+    const under = box.getBoundingClientRect().bottom + Math.min(96, window.innerHeight * 0.2) - window.innerHeight;
+    if (under > 0) window.scrollBy(0, under);
+  });
 }
 
 export default function InterventionReviewPage() {
@@ -648,7 +656,7 @@ export default function InterventionReviewPage() {
                             (value) => setReviewForm((f) => ({ ...f, learning_signal: value })))}
                           <div className="field md:col-span-3">
                             <label className="t-label" htmlFor={`review-notes-${execution.execution_id}`}>What happened, in your words (required)</label>
-                            <textarea id={`review-notes-${execution.execution_id}`} className="input" rows={2} value={reviewForm.performance_notes}
+                            <textarea id={`review-notes-${execution.execution_id}`} className="input" rows={2} value={reviewForm.performance_notes} onFocus={cuff ? clearOfTheFoot : undefined}
                               onChange={(e) => setReviewForm((f) => ({ ...f, performance_notes: e.target.value }))} />
                           </div>
                           <div className="field md:col-span-3">

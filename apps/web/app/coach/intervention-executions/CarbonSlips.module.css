@@ -113,5 +113,6 @@
   .room::before, .book::before, .book::after, .book > h2::before, .slip::before, .slip::after, .running > .facts::before, .acts { display: none; }
   .book { margin: 0 0 18px; padding: 0; background: none; box-shadow: none; }
   .slip { margin: 0 0 14px; padding: 8px; border: 1px solid #000; background: none; }
+  .facts > :nth-child(5) { padding: 0; color: #000 !important; }
 }
 @media (forced-colors: active) { .book, .slip { border: 2px solid; } }

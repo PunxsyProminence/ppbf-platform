@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
@@ -81,6 +81,14 @@ const EMPTY_FORM = {
   alternative_explanations: '',
   evaluation_plan: '',
 };
+
+/** A text box is brought into sight by its first line, so a phone's foot bar could stand over the rest of it. */
+function clearOfTheFoot({ currentTarget: box }: FocusEvent<HTMLTextAreaElement>) {
+  window.requestAnimationFrame(() => {
+    const under = box.getBoundingClientRect().bottom + Math.min(96, window.innerHeight * 0.2) - window.innerHeight;
+    if (under > 0) window.scrollBy(0, under);
+  });
+}
 
 /** The tool roll in the new look: strapped up while there is nothing to say about what is in it, open once it was read. */
 function Roll({ on, shut, children }: { on: boolean; shut: boolean; children: ReactNode }) {
@@ -286,7 +294,7 @@ export default function InterventionProtocolsPage() {
   const textField = (key: keyof typeof EMPTY_FORM, label: string, hint?: string) => (
     <div className="field md:col-span-2">
       <label className="t-label" htmlFor={`proto-${key}`}>{label}{hint ? ` — ${hint}` : ''}</label>
-      <textarea id={`proto-${key}`} className="input" rows={2} value={form[key]}
+      <textarea id={`proto-${key}`} className="input" rows={2} value={form[key]} onFocus={roll ? clearOfTheFoot : undefined}
         onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))} />
     </div>
   );

@@ -114,6 +114,7 @@
   .room, .roll, .pockets { display: block; padding: 0; background: none; border: 0; box-shadow: none; }
   .room::before, .roll::before, .roll::after, .lip { display: none; }
   .card { margin: 0 0 18px; padding: 0; background: none; box-shadow: none; }
+  .revising > h2 { padding: 0; background: none !important; color: #000 !important; }
   .loops { margin: 0; padding: 0; background: none; box-shadow: none; }
   .loops.loops label { color: #000; text-shadow: none; }
   .pocket { margin: 0 0 14px; padding: 8px; background: none; border: 1px solid #000; box-shadow: none; }
