@@ -129,7 +129,7 @@ describe('an option past a limit is listed, never dropped', () => {
 });
 
 // Review R3188 (App Overwatch, #3188 comment 8224185253): input JSON cannot carry, so no golden case can hold it.
-describe('what cannot be read stays unread, never "none" and never a throw', () => {
+describe('what cannot be read stays unread, never "none"', () => {
   const unpicked = (demandLevels: Record<string, unknown>): ImprovementOption =>
     ({ key: 'd-unpicked', kind: 'drill', drillLevel: 'none', scaleLevel: null, demandLevels } as never);
   const STEP = { storedLevel: 'none', freeText: false, drillLevel: 'none', scaleLevel: 'A', demandLevels: { A: 'none' } };
@@ -187,15 +187,15 @@ describe('what cannot be read stays unread, never "none" and never a throw', () 
     const confirmed = [{ optionKey: 'd-none', limitType: 'heat_exposure_minutes_per_session' as const, limitId: undefined as never, answer: 'fits' as const }];
     expect(listed(checkImprovementLimits({ reading, hardOpenDaysIn7: 0, options: [OPTIONS[0]], confirmations: confirmed })).options[0])
       .toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'limit_not_read', limit: 'heat_exposure_minutes_per_session' }] });
-    for (const id of [undefined, '']) {
+    for (const id of [undefined, '', null, 7]) {
       const row = { ...HEAT, limit_id: id } as never;
       expect([id, check({ ...minor, minorLimits: { athleteIsMinor: true, limits: { heat_exposure_minutes_per_session: row, weight_cut_max_percent_body_weight: CUT, supervision: SUPERVISION } } })])
         .toEqual([id, { kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: ['heat_exposure_minutes_per_session'] }]);
     }
   });
 
-  it.each([true, false])('minor limits with no record of rows (minor: %s) stop the list as unreadable, before limitsStopReason could throw on them', (isMinor) => {
-    const reading = { ...minor, minorLimits: { athleteIsMinor: isMinor, limits: undefined } } as never as ShadowAthleteLimits;
+  it.each([[true, undefined], [false, undefined], [true, null], [false, null]])('minor limits with no record of rows (minor: %s, rows: %s) stop the list as unreadable, without asking limitsStopReason', (isMinor, rows) => {
+    const reading = { ...minor, minorLimits: { athleteIsMinor: isMinor, limits: rows } } as never as ShadowAthleteLimits;
     expect(check(reading)).toEqual({ kind: 'stopped', reason: 'limits_unavailable', missing: [],
       unreadable: ['heat_exposure_minutes_per_session', 'weight_cut_max_percent_body_weight', 'supervision'] });
     expect(mockStop).not.toHaveBeenCalled();

@@ -120,6 +120,8 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-row-no-id', 'a minor whose heat row has no id (key absent) to match a confirmation to',
     minor(undefined, { heat_exposure_minutes_per_session: leaveOut(HEAT, 'limit_id') as typeof HEAT })),
   limits('minor-no-row-record', 'a minor whose limit rows are left out entirely (key absent)', withRows(minor(), undefined)),
+  limits('minor-row-id-null', 'a minor whose heat row id is null', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, limit_id: null as unknown as string } })),
+  limits('minor-row-record-null', 'a minor whose limit rows are null', withRows(minor(), null)),
   limits('adult-no-row-record', 'an adult whose limit rows are left out entirely (key absent): read as limits that failed', withRows(adult(), undefined)),
 
   // ── adults ──

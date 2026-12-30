@@ -338,7 +338,7 @@ function checkOption(
 export function checkImprovementLimits(input: ImprovementLimitsInput): ImprovementLimitsResult {
   const { reading } = input;
   // Minor limits read with no record of rows are read as minor limits that failed ('unavailable'), which stops the list
-  // for anyone; limitsStopReason indexes the record, so it is not asked.
+  // for anyone; limitsStopReason, which indexes the record for a minor, is not asked.
   if (reading && reading.minorLimits !== 'unavailable' && !hasRowRecord(reading.minorLimits)) {
     return { kind: 'stopped', reason: 'limits_unavailable', missing: [], unreadable: unreadableLimits(reading) };
   }
