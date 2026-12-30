@@ -60,6 +60,9 @@ export const OWN_FRAMES: readonly (readonly [sheet: string, name: string, wide: 
 /** Brass that is one flat plate. */
 export const OWN_BRASS: Named = [['CoachHome', 'start'], ['ClassScreen', 'plate']];
 
+/** Painted steel with nothing drawn after it: a clock's box, a rack. */
+export const OWN_STEEL: Named = [['CoachHome', 'clock'], ['CoachHome', 'waiting'], ['FrontDesk', 'rack', ' > tbody']];
+
 /** A class of a room's own sheet, by its whole name: what a build puts before and after it is not known here. */
 const own = (sheet: string, name: string, inside = '') => `[class*='${sheet}']:is([class$='_${name}'], [class*='_${name} '], [class*='_${name}__'])${inside}`;
 const all = (named: Named) => named.map((one) => own(...one)).join(', ');
@@ -106,14 +109,16 @@ ${under(`${LOOK} :is(${all(OWN_CARDS)})${FREE}`, beside.card, 0)}
 ${under(`${LOOK} :is(${all(OWN_FRAMES.filter(([, , wide]) => wide === 14).map(([file, one]) => [file, one] as const))})${PLAIN}`, beside.frames[14], 14)}
 ${under(`${LOOK} .chalkboard${PLAIN}`, beside.frames[8], 8)}
 ${laid(`${LOOK} :is(${all(OWN_BRASS)})${PLAIN}`, beside.brass)}
+${under(`${LOOK} :is(${all(OWN_STEEL)})${PLAIN}`, beside.steel, 0)}
+${laid(`${LOOK} ${own('AthleteCornerRoom', 'pad')}${PLAIN}`, beside.pad)}
 ${byTurns(`${LOOK} ${own('CoachHome', 'tag')}${FREE}`, beside.tags, laid, 'nth-child')}
 ${byTurns(`${LOOK} ${own('CoachHome', 'door')}${FREE}`, beside.hides, laid, 'nth-child')}
 ${ropes ? byTurns(`${LOOK} ${own('AthleteCornerRoom', 'ropes')} > i`, ropes, filled, 'nth-child') : ''}
 ${/* A button in another state (picked, busy, off, or one that takes something away) keeps its plain frame, so wear is never taken for a state. */''}
 ${byTurns(button, buttons, laid)}
-${/* A bare wall gets rougher, so a word that stands right on it carries more of the shade it has already. A browser takes the shade off what is inside a button, the help lines are bare buttons on the wall, and the athlete's corner writes on the wall in a hand of its own. */''}
+${/* A bare wall gets rougher, so a word that stands right on it carries more of the shade it has already. A browser takes the shade off what is inside a button, the help lines are bare buttons on the wall, and the athlete's corner and the coach's rack write on the wall in a hand of their own. */''}
 ${HOUSE} :is(main, .room){--wall-shade:0 1px 2px #120c07, 0 0 9px #120c07, ${SHADE(`rgb(18 12 7 / ${thin}%)`)};text-shadow:var(--wall-shade)}
-${LOOK} :is(${own('AthleteCornerRoom', 'where')}, ${own('AthleteCornerRoom', 'lead')}){text-shadow:var(--wall-shade)}
+${LOOK} :is(${own('AthleteCornerRoom', 'where')}, ${own('AthleteCornerRoom', 'lead')}, ${own('CoachHome', 'rack', ' h2')}){text-shadow:var(--wall-shade)}
 ${/* A heading has none in the house look. --under-stamp is a colour on a wall and 'none' on paper (house-look.css): there this rule comes to nothing, and a dark word on a pale sheet gets no shade. */''}
 ${HOUSE} :is(main, .room) :is(.t-command, .t-display, .t-painted, .t-gothic, h1, h2, h3):not(:is(.cb, [data-own]) *, .chalkboard *, .mat-slate *){text-shadow:${SHADE(`color-mix(in srgb, var(--under-stamp) ${thin}%, transparent)`)}}
 ${HOUSE} :is(main, .room) button[aria-expanded]:has(> .t-label):not(:is(${PAPERS}, [data-paper], [data-own]) *){text-shadow:var(--wall-shade)}

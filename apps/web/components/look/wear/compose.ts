@@ -1,8 +1,8 @@
 import type { HouseRoom } from '../roomOf';
-import { afresh, by, postMark, POST, SHADES, spilt, STUFF, taped, texture, wallMark } from './draw';
+import { afresh, by, postMark, POST, SHADES, soot, spilt, STUFF, taped, texture, wallMark } from './draw';
 import { randomOf } from './field';
 import { MARKS } from './marks';
-import { BRASS, brass, BUTTON, button, CARD, card, CHALK, FRAME, frame, HIDE, hide, type Landed, type Nine, PAPER_SHADES, SHEET, sheet, TAG, tag, TARNISH } from './paper';
+import { BRASS, brass, BUTTON, button, CARD, card, CHALK, FRAME, frame, HIDE, hide, type Landed, type Nine, PAPER_SHADES, SHEET, sheet, STEEL, steel, TAG, tag, TARNISH } from './paper';
 
 /** Written as a picture a style sheet can point at. Nothing is fetched for it: the picture is in the address. */
 const picture = (ink: string, defs = '', style = '', wide = '100%', tall = '100%') => `url("data:image/svg+xml,${`<svg xmlns='http://www.w3.org/2000/svg' width='${wide}' height='${tall}'>${style && `<style>${style}</style>`}${defs && `<defs>${defs}</defs>`}${ink}</svg>`.replaceAll('%', '%25').replaceAll('#', '%23')}")`;
@@ -13,6 +13,9 @@ let tile = '';
 const theTexture = () => (tile ||= texture(randomOf('texture')));
 
 const soFar = (share: number, on: string): (Landed & { readonly index: number })[] => MARKS.flatMap(([at, where, what, size], index) => (share > 0 && at <= share && where === on ? [{ at, what, size, index }] : []));
+
+/** Dirt shows most on a pale wall, and where nothing hangs in front of it: there is less of it there. */
+const SOOT: Readonly<Partial<Record<HouseRoom, number>>> = { family: 0.5, cabinet: 0.55 };
 
 /** Where the room's lamp is: a mark far from it is darker, like the wall round it. */
 const LAMP: Readonly<Partial<Record<HouseRoom, readonly [number, number]>>> = { floor: [0.95, 0.02], cabinet: [0.95, 0.02] };
@@ -26,18 +29,26 @@ export function wall(share: number, room: HouseRoom): string {
   if (marks.length === 0) return 'none';
   afresh();
   const [lampX, lampY] = LAMP[room] ?? [0.36, 0.2];
-  let ink = '';
+  let ink = ''; let large = 0;
   for (const mark of marks) {
     const { what, size, index } = mark;
+    if (what === 'soot') { ink += `<svg x='0' y='0' width='100%' height='100%' viewBox='0 0 100 100' preserveAspectRatio='none' opacity='${SOOT[room] ?? 1}'>${soot(size)}</svg>`; continue; }
     const random = randomOf(`${room}/${index}`);
-    const pick = random(); const right = random() < 0.5;
+    const pick = random(); const right = what === 'side' ? room === 'cabinet' || (randomOf(room)() < 0.5) === (size === 1) : random() < 0.5;
     // How far along and down, in hundredths of the screen, and how far off that point the middle of the mark is.
     let x = right ? 100 : 0; let y = 18 + random() * 74; let off = (right ? -1 : 1) * (random() * 46 - 6); let hold: 'middle' | 'top' | 'foot' = 'middle';
     const pale = what === 'patch' || what === 'duct' || what === 'hole';
     const cracks = what === 'crack' && STUFF[room]?.kind !== 'wood' && STUFF[room]?.kind !== 'cloth';
     if ('post' in mark) off = right ? -13 : 13;
-    else if (what === 'low') { x = 12 + random() * 76; y = 100; off = 0; hold = 'foot'; }
+    else if (what === 'low') { x = size > 3 ? (room === 'cabinet' ? 100 : 50) : 12 + random() * 76; y = 100; off = 0; hold = 'foot'; }
     else if (what === 'high' || what === 'leak') { x = what === 'leak' ? (right ? 93 : 7) : 40 + random() * 45; y = 0; off = 0; hold = 'top'; }
+    else if (what === 'patch' && size > 3) {
+      // Spread over the whole wall, each as far from the ones before as it can be; in the drill cabinet, where words stand on the wall, on its other half.
+      large += 1; const from = randomOf(`${room}/large`); const [a, b] = [from(), from()];
+      x = ((a + large * 0.6180339) % 1) * 100; y = 14 + ((b + large * 0.7548777) % 1) * 80; off = 0;
+      if (room === 'cabinet') x = 47 + x * 0.3;
+    }
+    else if (what === 'scuff' && size > 2) { x = 50; y = 95; off = 0; }
     else if (what === 'side') { y = 45 + random() * 20; off = right ? -100 : 100; }
     else if (cracks && size !== 2) { x = pick < 0.5 ? (right ? 94 : 8) : 20 + random() * 60; y = 0; off = 0; hold = 'top'; }
     else if (cracks) { x = right ? 97 : 5; y = 100; off = 0; hold = 'foot'; }
@@ -46,8 +57,9 @@ export function wall(share: number, room: HouseRoom): string {
     const dark = Math.min(0.5, Math.hypot(x / 100 - lampX, (y / 100 - lampY) * 0.9) * 0.5);
     const own = STUFF[room] ?? POST;
     const drawn = 'post' in mark ? postMark(what, size, own.kind === 'wood' ? POST : own, random, 26, dark, right ? 'right' : 'left') : wallMark(what, size, room, random, dark);
+    if (room === 'cabinet' && what === 'patch' && size > 3) off = drawn.wide / 2;
     // Words begin at the left: what is pale keeps to the first 40px there.
-    if (pale && !right) off = 12 + random() * 26 - drawn.wide / 2;
+    if (pale && !right && size < 4) off = 12 + random() * 26 - drawn.wide / 2;
     const down = hold === 'top' ? 0 : hold === 'foot' ? -drawn.tall : -drawn.tall / 2;
     const flip = what === 'side' && right ? `<g transform='matrix(-1 0 0 1 ${drawn.wide} 0)'>${drawn.ink}</g>` : drawn.ink;
     ink += `<svg x='${x.toFixed(1)}%' y='${y.toFixed(1)}%' overflow='visible'><g class='${pale || what === 'low' || what === 'high' || what === 'side' || what === 'chip' ? 'k p' : 'k'}'>${by(off - drawn.wide / 2, down, flip)}</g></svg>`;
@@ -68,7 +80,7 @@ export function post(share: number): string {
   }).join(''), SHADES + theTexture());
 }
 export function rope(share: number, which: number): string {
-  const wraps = soFar(share, 'post').filter((one) => one.what === 'tape').flatMap(({ size, index }) => Array.from({ length: size }, (_, k) => ({ size, words: `rope/${which}/${index}/${k}` })));
+  const wraps = soFar(share, 'post').filter((one) => one.what === 'tape').flatMap(({ size, index }) => Array.from({ length: size > 2 ? size + 1 : size }, (_, k) => ({ size, words: `rope/${which}/${index}/${k}` })));
   if (wraps.length === 0) return 'none';
   afresh();
   return picture(wraps.map(({ size, words }) => {
@@ -90,14 +102,16 @@ export function buttons(share: number, room: HouseRoom): string[] {
 }
 
 /** What hangs beside the sheets and wears less: leather, the frames of chalkboards, brass, name tags, and cards that have a frame of their own. */
-export interface Beside { readonly hides: readonly string[]; readonly frames: Readonly<Record<number, string>>; readonly brass: string; readonly tags: readonly string[]; readonly card: string }
+export interface Beside { readonly hides: readonly string[]; readonly frames: Readonly<Record<number, string>>; readonly brass: string; readonly steel: string; readonly pad: string; readonly tags: readonly string[]; readonly card: string }
 export const FRAMES = [8, 14] as const;
 export function beside(share: number, room: HouseRoom): Beside {
   const randomFor = (words: string) => randomOf(`${room}/${words}`);
   return {
-    hides: [0, 1].map((way) => nine(hide(soFar(share, 'post'), way, randomFor), HIDE, PAPER_SHADES)),
+    hides: [0, 1].map((way) => nine(hide(soFar(share, 'post'), way, share, randomFor), HIDE)),
     frames: Object.fromEntries(FRAMES.map((thick) => [thick, nine(frame(share, thick, randomFor), FRAME, CHALK(share))])),
-    brass: nine(brass(share), BRASS, TARNISH(share)),
+    brass: nine(brass(share, randomFor), BRASS, TARNISH(share)),
+    steel: nine(steel(share, randomFor), STEEL),
+    pad: nine(hide([], 2, share, randomFor, 16), HIDE),
     tags: [0, 1, 2].map((way) => nine(tag(share, way), TAG)),
     card: nine(card(soFar(share, 'paper'), randomFor), CARD, PAPER_SHADES),
   };

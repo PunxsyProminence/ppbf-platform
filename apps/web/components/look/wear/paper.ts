@@ -155,6 +155,11 @@ export function sheet(marks: readonly Landed[], way: number, ways: number, dye: 
   let ink = ''; let over = ''; let turn = way; let edge = way * 3; let drawnOut = way; let ripped: ((mark: string) => string) | null = null;
   marks.forEach(({ what, size }, i) => {
     const random = randomFor(`${way}/${i}/${what}`);
+    if (what === 'grime' && size > 1) {
+      // Brown with handling all round, on every sheet: thin here, and to the full depth of the margin there.
+      ink += `<g transform='translate(${HANG} ${HANG})'>${ring(edging(random, { ...SHEET, wide: SHEET.wide - HANG * 2, tall: SHEET.tall - HANG * 2 }, BAND - 1, 1), '#2a1606', 0.2 + size * 0.05)}</g>`;
+      return;
+    }
     const mine = (i * 3 + way * 2) % ways;
     if (mine > (size === 1 && what !== 'rip' && what !== 'corner' ? 2 : 1) && !(what === 'mend' && ripped)) return;
     if (isCorner(what, size)) {
@@ -186,6 +191,22 @@ export function sheet(marks: readonly Landed[], way: number, ways: number, dye: 
 }
 
 /* ------------------------------------------------------ what is rubbed, not torn */
+/**
+ * All the way round the edge of a thing: a ring from its rim, round at the corners like the
+ * thing itself, to a ragged line `deep` px in at most. What hands, ropes and years do to an edge.
+ */
+function edging(random: Random, { wide, tall }: Nine, deep: number, round: number, at = 0): string {
+  const height = heights(random, 0.7); const w = wide - at * 2; const h = tall - at * 2; const inner: Point[] = [];
+  const cut = (u: number) => Math.max(0.3, deep * (height(u / 26, 1) * 1.7 - 0.35));
+  const side = (long: number, from: number, to: (along: number, down: number) => Point) => { for (let u = 0; u <= long; u += 4) { const near = Math.min(u, long - u); inner.push(to(Math.max(0.6, Math.min(long - 0.6, u)), Math.max(cut(from + u), near < round ? round - Math.sqrt(Math.max(0, round * round - (round - near) ** 2)) + 0.5 : 0))); } };
+  side(w, 0, (u, v) => [at + u, at + v]); side(h, w, (u, v) => [at + w - v, at + u]); side(w, w + h, (u, v) => [at + w - u, at + h - v]); side(h, w * 2 + h, (u, v) => [at + v, at + h - u]);
+  const r = round; const arc = (x: number, y: number) => `a${r} ${r} 0 0 1 ${x} ${y}`;
+  return `M${at + r} ${at}h${at2(w - r * 2)}${arc(r, r)}v${at2(h - r * 2)}${arc(-r, r)}h${at2(r * 2 - w)}${arc(-r, -r)}v${at2(r * 2 - h)}${arc(r, -r)}z${path(inner)}`;
+}
+const ring = (d: string, colour: string, seen: number) => `<path fill-rule='evenodd' fill='${colour}' opacity='${seen.toFixed(2)}' d='${d}'/>`;
+/** From half way on: how far the end has come, 0 to 1. */
+export const late = (share: number) => Math.max(0, Math.round(((share - 0.5) / 0.5) * 20) / 20);
+
 /** Rubbed through along an edge from a corner, or from a place on it: widest where a hand comes down, and gone to nothing at both ends. */
 function rubbed(random: Random, from: number, to: number, deep: number, middle: number): Point[] {
   const steps = Math.max(5, Math.round((to - from) / 1.8));
@@ -209,8 +230,10 @@ export function button(marks: readonly Landed[], way: number, randomFor: (words:
 
 /** A leather door plate: its dye rubbed off along the edges. Never at its corners, which are round. */
 export const HIDE: Nine = { across: 140, down: 40, wide: 300, tall: 90 };
-export function hide(marks: readonly Landed[], way: number, randomFor: (words: string) => Random): string {
-  return marks.map(({ what, size }, i) => {
+export function hide(marks: readonly Landed[], way: number, share: number, randomFor: (words: string) => Random, round = 7): string {
+  const end = late(share); const random = randomFor(`${way}/hide`);
+  const all = end ? ring(edging(random, HIDE, 6 + end * 11, round), '#a87c50', 0.3 + end * 0.32) + ring(edging(random, HIDE, 3 + end * 6, round), '#d3ab7c', 0.2 + end * 0.3) : '';
+  return all + marks.map(({ what, size }, i) => {
     if (what === 'tape' && (i + way) % 2) return '';
     const random = randomFor(`${way}/${i}/hide`); const half = Math.min(56, 16 + size * 16); const x = 24 + half + random() * Math.max(0, 114 - half * 2);
     return corner(HIDE, (i + way * 2) % 4, 0, fill(path([...rubbed(random, x - half, x + half, 2.6 + size, 0.5), [x + half, 0], [x - half, 0]]), '#a87c50', 0.55) + fill(path([...rubbed(random, x - half * 0.7, x + half * 0.6, 1.2 + size * 0.5, 0.4), [x, 0]]), '#d3ab7c', 0.45));
@@ -232,15 +255,26 @@ export function frame(share: number, thick: number, randomFor: (words: string) =
     const one = path([...rubbed(random, x - long, x + long, Math.min(thick * 0.55, 2.5 + random() * 4), 0.3 + random() * 0.4), [x + long, 0], [x - long, 0]]);
     if (i < much * 8) ink += corner(FRAME, which, 0, by(0.6, 1, fill(one, '#1c0f06', 0.6)) + fill(one, '#b58b5a', 0.8));
   }
-  const end = path([...rubbed(random, 0, 13, 5, 0.1), [0, 0]]);
-  return ink + [3, 1].filter((_, i) => much > (i + 1) * 0.3).map((which) => corner(FRAME, which, 0, fill(end, '#b58b5a', 0.7))).join('');
+  const knock = path([...rubbed(random, 0, 13, 5, 0.1), [0, 0]]);
+  const end = late(share);
+  // At the end the varnish is off all along it, and years of chalk stand in the corners of the slate.
+  if (end) ink = [1, 0.7, 0.4].map((part) => ring(edging(random, FRAME, end * 17 * part, 1, thick), '#dcd8c8', 0.03 + end * 0.05)).join('') + ink + ring(edging(random, FRAME, end * thick * 0.95, 2), '#c79f6c', 0.25 + end * 0.45) + ring(edging(random, FRAME, end * thick * 0.6, 2), '#241408', 0.3 + end * 0.3);
+  return ink + [3, 1].filter((_, i) => much > (i + 1) * 0.3).map((which) => corner(FRAME, which, 0, fill(knock, '#b58b5a', 0.7))).join('');
 }
 export const CHALK = (share: number) => `<linearGradient id='k' x2='0' y2='1'><stop stop-color='#e8e4d6' stop-opacity='0'/><stop offset='1' stop-color='#e8e4d6' stop-opacity='${(tenths(share) * 0.3).toFixed(2)}'/></linearGradient>`;
 
+/** Painted steel, rusted in from its edges. Later on only: until then it holds. */
+export const STEEL: Nine = { across: 90, down: 60, wide: 240, tall: 180 };
+export function steel(share: number, randomFor: (words: string) => Random): string {
+  const end = late(share); if (!end) return ''; const random = randomFor('steel');
+  return ring(edging(random, STEEL, 4 + end * 13, 4), '#6e3517', 0.35 + end * 0.45) + ring(edging(random, STEEL, 2 + end * 7, 4), '#2a1208', 0.3 + end * 0.3) + ring(edging(random, STEEL, end * 9, 4), '#a35a2c', 0.2 + end * 0.2);
+}
+
 /** A brass plate gone dull along its edges, where nobody's hand keeps it bright. */
-export const BRASS: Nine = { across: 20, down: 20, wide: 60, tall: 60 };
-export function brass(share: number): string {
-  return tenths(share) === 0 ? '' : [0, 3].map((which) => corner(BRASS, which, 0, `<path d='M0 0h60v11h-60z' fill='url(#g)'/><path d='M0 0h11v60h-11z' fill='url(#h)'/>`)).join('');
+export const BRASS: Nine = { across: 60, down: 24, wide: 200, tall: 72 };
+export function brass(share: number, randomFor: (words: string) => Random): string {
+  const end = late(share);
+  return tenths(share) === 0 ? '' : (end ? [1, 0.66, 0.36].map((part, i) => ring(edging(randomFor(`brass/${i}`), BRASS, (5 + end * 12) * part, 2), '#2c1d08', 0.08 + end * 0.12)).join('') : '') + [0, 3].map((which) => corner(BRASS, which, 0, `<path d='M0 0h${BRASS.wide}v11H0z' fill='url(#g)'/><path d='M0 0h11v${BRASS.tall}H0z' fill='url(#h)'/>`)).join('');
 }
 export const TARNISH = (share: number) => [['g', "x2='0' y2='1'"], ['h', "x2='1' y2='0'"]].map(([id, way]) => `<linearGradient id='${id}' ${way}><stop stop-color='#2f2208' stop-opacity='${(tenths(share) * 0.62).toFixed(2)}'/><stop offset='1' stop-color='#2f2208' stop-opacity='0'/></linearGradient>`).join('');
 

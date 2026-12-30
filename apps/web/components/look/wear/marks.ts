@@ -2,15 +2,15 @@ import { type HouseRoom, roomOf } from '../roomOf';
 
 /**
  * THE WEAR OF A PROGRAM, mark by mark, in the order they land: at what share of
- * the way, on what, and what it is. The owner approved the order and the times in the
- * mockup of the new look. They come often and small at first, and heavy at the end.
+ * the way, on what, and what it is. The owner approved the order and the times of these in
+ * the mockup of the new look. They come often and small at first, and heavy at the end.
  *
  * NO MARK SAYS ANYTHING: no tally, no tick, no number, no writing. Somebody who
  * adds one keeps it so.
  */
 export type Mark = readonly [at: number, on: 'wall' | 'post' | 'paper' | 'button', what: string, size: number];
 
-export const MARKS: readonly Mark[] = [
+export const MOCKUP: readonly Mark[] = [
   [0.012, 'paper', 'thumb', 1], // a thumb on a card
   [0.016, 'post', 'chip', 1], // a nick in the post
   [0.018, 'button', 'chip', 1], // paint worn off a button
@@ -90,6 +90,46 @@ export const MARKS: readonly Mark[] = [
   [0.97, 'paper', 'duct', 2], // duct tape along the top
   [0.98, 'wall', 'crack', 4], // cracks wall to wall
 ];
+
+/**
+ * MORE OF IT AT THE END: "even more gradual, more often, and more wear and tear at the end"
+ * (the owner). From six tenths of the way these land between the others, each larger than the last:
+ * a few big ones, because a browser draws one large mark for the price of a small one.
+ */
+const LATER: readonly Mark[] = [
+  [0.605, 'wall', 'soot', 1], // dirt creeping in from the corners of the room
+  [0.615, 'post', 'tape', 2],
+  [0.63, 'paper', 'grime', 2], // edges gone brown with handling
+  [0.645, 'wall', 'leak', 2], // the leak is worse
+  [0.66, 'wall', 'patch', 4],
+  [0.675, 'post', 'bare', 3],
+  [0.68, 'paper', 'corner', 2],
+  [0.69, 'wall', 'scuff', 3], // scuffed all along at the floor
+  [0.705, 'paper', 'rip', 3],
+  [0.72, 'wall', 'patch', 5], // a board gone; plaster off down to what is behind it
+  [0.75, 'wall', 'soot', 2],
+  [0.765, 'wall', 'side', 2], // the other side going as well
+  [0.775, 'paper', 'grime', 3],
+  [0.785, 'post', 'tape', 3],
+  [0.8, 'wall', 'leak', 3],
+  [0.81, 'paper', 'rip', 3],
+  [0.815, 'wall', 'low', 4], // all along the floor
+  [0.83, 'wall', 'patch', 6],
+  [0.845, 'wall', 'high', 3],
+  [0.85, 'paper', 'corner', 2],
+  [0.88, 'wall', 'patch', 5],
+  [0.89, 'wall', 'soot', 3],
+  [0.9, 'post', 'tape', 4],
+  [0.91, 'paper', 'rip', 3],
+  [0.92, 'wall', 'patch', 6],
+  [0.93, 'post', 'bare', 3],
+  [0.955, 'wall', 'low', 5], // and higher up it
+  [0.965, 'wall', 'patch', 5],
+  [0.975, 'wall', 'soot', 4],
+  [0.985, 'paper', 'rip', 3],
+  [0.99, 'wall', 'patch', 6], // hardly any of the old wall left
+];
+export const MARKS: readonly Mark[] = [...MOCKUP, ...LATER].sort(([one], [other]) => one - other);
 
 /** How many marks have landed by now. */
 export const landed = (share: number): number => MARKS.filter(([at]) => share > 0 && at <= share).length;

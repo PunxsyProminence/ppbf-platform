@@ -26,6 +26,7 @@ export const STUFF: Readonly<Partial<Record<HouseRoom, Stuff>>> = {
 };
 
 /* ------------------------------------------------------------------- the pieces */
+const at1 = (n: number) => +n.toFixed(1);
 export const fill = (d: string, colour: string, seen = 1) => (d ? `<path fill='${colour}'${seen < 1 ? ` opacity='${seen}'` : ''} d='${d}'/>` : '');
 export const by = (x: number, y: number, ink: string) => (ink ? `<g transform='translate(${+x.toFixed(1)} ${+y.toFixed(1)})'>${ink}</g>` : '');
 let made = 0;
@@ -56,16 +57,22 @@ export function texture(random: Random): string {
   const tile = [0.44, 0.51, 0.58, 0.65].map((level) => fill(outline(ground, level, 6), '#0a0503', 0.16)).join('') + fill(outline(ground, 0.7, 5), '#e8d3ad', 0.1)
     + fill(grit(random, TILE, TILE, 200, 2.6), '#080402', 0.5) + fill(grit(random, TILE, TILE, 120, 1.8), '#e8d3ad', 0.2);
   const turned = [[17, 1, 1], [104, 1.2, 0.9], [201, 0.8, 1.1]].map(([turn, sx, sy], i) => `<pattern id='x${i}' href='#x' patternTransform='rotate(${turn})scale(${sx} ${sy})'/>`).join('');
-  return `<pattern id='x' width='${TILE}' height='${TILE}' patternUnits='userSpaceOnUse'>${tile}</pattern>${turned}`;
+  // What is behind plaster: courses of old brick, no two of quite one colour.
+  const bricks = ['#5b3222', '#4d2a1e', '#683c2a', '#54301f', '#5f3828', '#47271c'];
+  let wall = `<path d='M0 0h208v112H0z' fill='#2b2119'/>`;
+  for (let row = 0; row < 4; row += 1) for (let i = 0; i < 3; i += 1) wall += [0, 208].map((again) => `<path fill='${bricks[(row * 3 + i * 5) % 6]}' d='M${i * 69.3 + (row % 2 ? 35 : 1) - again} ${row * 28 + 1.5}l64 .6 1 23.6-65.4-.4z'/>`).join('');
+  return `<pattern id='br' width='208' height='112' patternUnits='userSpaceOnUse'>${wall}</pattern><pattern id='x' width='${TILE}' height='${TILE}' patternUnits='userSpaceOnUse'>${tile}</pattern>${turned}`;
 }
 
-interface Way { readonly step?: number; readonly rough?: number; readonly deep?: number; readonly dark?: number }
+/** Brick in a gap in the plaster, with the thickness of the plaster round it. */
+const broke = (d: string, stuff: Stuff) => (d ? `${by(0.8, 1.4, fill(d, stuff.lip, 0.5))}${fill(d, 'url(#br)')}<path d='${d}' fill='none' stroke='#080403' stroke-width='7' opacity='.45'/>` : '');
+interface Way { readonly step?: number; readonly rough?: number; readonly deep?: number; readonly dark?: number; /** Right through what is under the skin, to the brick behind it. */ readonly through?: boolean }
 /**
  * Where a skin has come off: its edge catches the light below and throws a shade
  * above, what was under it goes from thin to bare, and the wall's own joints still show
  * through. `dark` is how far the place is from the room's lamp.
  */
-function flaked(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, { step = 3, rough = 26, deep = 0.2, dark = 0.2 }: Way = {}): string {
+function flaked(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, { step = 3, rough = 26, deep = 0.2, dark = 0.2, through = false }: Way = {}): string {
   // Its edge is ragged at small sizes too: a skin breaks off in bits.
   const height = heights(random, 0.68);
   const ground = survey(wide, tall, step, (x, y) => (height(x / rough, y / rough) - 0.5) * 1.15 + lean(x / wide, y / tall));
@@ -74,7 +81,7 @@ function flaked(random: Random, wide: number, tall: number, stuff: Stuff, lean: 
   const id = name(); const box = `width='${wide}' height='${tall}'`; const use = `<use href='#${id}'`;
   return `<defs><path id='${id}' d='${skin}'/><clipPath id='${id}c'>${use}/></clipPath></defs>`
     + `${use} y='1.3' x='.7' fill='${stuff.lip}' opacity='${Math.max(0.1, 0.5 - dark * 0.6).toFixed(2)}'/>${use} x='-.7' y='-1' fill='#060302' opacity='.5'/>`
-    + `<g clip-path='url(#${id}c)'>${use} fill='#140b06' opacity='.8'/>${use} fill='${stuff.under}' opacity='.8'/>${fill(outline(ground, deep * 0.45, 7), stuff.deep, 0.34)}${fill(outline(ground, deep, 7), stuff.deep, 0.4)}`
+    + `<g clip-path='url(#${id}c)'>${use} fill='#140b06' opacity='.8'/>${use} fill='${stuff.under}' opacity='.8'/>${through ? '' : fill(outline(ground, deep * 0.45, 7), stuff.deep, 0.34)}${through ? broke(outline(ground, deep, 7), stuff) : fill(outline(ground, deep, 7), stuff.deep, 0.4)}`
     + `<rect ${box} fill='url(#x${Math.floor(random() * 3)})'/><rect ${box} fill='#0c0603' opacity='${dark.toFixed(2)}'/>`
     + `${use} x='-1' y='-1.6' fill='none' stroke='#050201' stroke-width='9' opacity='.15'/>${use} x='-.6' y='-1.2' fill='none' stroke='#050201' stroke-width='3.4' opacity='.4'/></g>`;
 }
@@ -85,13 +92,13 @@ function flaked(random: Random, wide: number, tall: number, stuff: Stuff, lean: 
  * both ends, and between them are the slits they left when they lifted.
  */
 function strips(random: Random, wide: number, tall: number, down: boolean, lean: Lean, run: number, thick: number): { all: string; some: string; few: string; grain: string; slits: string } {
-  const height = heights(random, 0.6); const long = down ? tall : wide; const across = down ? wide : tall;
+  const height = heights(random, 0.6); const pace = Math.max(6, run / 14); const long = down ? tall : wide; const across = down ? wide : tall;
   const at = (u: number, v: number): Point => (down ? [v, u] : [u, v]);
   const out = { all: '', some: '', few: '', grain: '', slits: '' };
   for (let v = 0.5; v < across - 1;) {
     const high = Math.min(across - v, 1.6 + random() * random() * thick); const jog = (random() - 0.5) * 0.2;
     let from = -1;
-    for (let u = 0; u <= long; u += 6) {
+    for (let u = 0; u <= long; u += pace) {
       const [x, y] = at(u / long, (v + high / 2) / across);
       const on = u < long && lean(x, y) + jog + (height(u / run, v / 13) - 0.5) * 1.05 > 0;
       if (on && from < 0) from = u + random() * 5;
@@ -114,16 +121,16 @@ function strips(random: Random, wide: number, tall: number, down: boolean, lean:
   }
   return out;
 }
-function splintered(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, dark: number, run = 70, thick = 7): string {
+function splintered(random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, dark: number, run = 70, thick = 7, raw = 0.5): string {
   const down = stuff.grain === 'down'; const { all, some, few, grain, slits } = strips(random, wide, tall, down, lean, run, thick);
   if (!all) return '';
   const light = 1 - dark * 0.75;
-  return by(down ? 0.9 : 0, down ? 0 : 0.9, fill(all, stuff.lip, 0.2 * light)) + by(down ? -0.9 : 0, down ? 0 : -0.9, fill(all, '#060302', 0.42)) + fill(all, '#1a0f07', 0.5) + fill(all, stuff.under, 0.5 * light)
+  return by(down ? 0.9 : 0, down ? 0 : 0.9, fill(all, stuff.lip, 0.2 * light)) + by(down ? -0.9 : 0, down ? 0 : -0.9, fill(all, '#060302', 0.42)) + fill(all, '#1a0f07', 0.5) + fill(all, stuff.under, +(raw * light).toFixed(2))
     + fill(some, stuff.deep, 0.34) + fill(few, stuff.lip, 0.14 * light) + `<path d='${grain}' stroke='${stuff.deep}' stroke-width='.8' opacity='.6'/>` + fill(slits, '#070302', 0.85);
 }
 /** Down to what is under it, the way this wall comes apart. */
 export const bare = (random: Random, wide: number, tall: number, stuff: Stuff, lean: Lean, way: Way = {}): string => (stuff.grain
-  ? splintered(random, wide, tall, stuff, lean, way.dark ?? 0.2, Math.max(16, Math.min(90, (stuff.grain === 'down' ? tall : wide) / 4)), Math.max(4, Math.min(9, (stuff.grain === 'down' ? wide : tall) / 9)))
+  ? splintered(random, wide, tall, stuff, lean, way.dark ?? 0.2, Math.max(16, Math.min(90, (stuff.grain === 'down' ? tall : wide) / 4)), Math.max(4, Math.min(wide * tall > 200_000 ? 16 : 9, (stuff.grain === 'down' ? wide : tall) / 9)))
   : flaked(random, wide, tall, stuff, lean, way));
 
 /** One arm of a crack and what branches off it, as spines with a width. */
@@ -255,7 +262,8 @@ function ran(random: Random, wide: number, tall: number, of: 'rust' | 'damp', se
   }
   return d;
 }
-export const SHADES = [['rust', '#6a2c10'], ['damp', '#120903']].map(([id, colour]) => `<linearGradient id='${id}' x2='0' y2='1'><stop stop-color='${colour}' stop-opacity='.7'/><stop offset='.35' stop-color='${colour}' stop-opacity='.42'/><stop offset='1' stop-color='${colour}' stop-opacity='0'/></linearGradient>`).join('');
+export const SHADES = `<radialGradient id='soot'><stop stop-color='#080402' stop-opacity='.36'/><stop offset='.55' stop-color='#080402' stop-opacity='.24'/><stop offset='1' stop-color='#080402' stop-opacity='0'/></radialGradient>`
+  + [['rust', '#6a2c10'], ['damp', '#120903']].map(([id, colour]) => `<linearGradient id='${id}' x2='0' y2='1'><stop stop-color='${colour}' stop-opacity='.7'/><stop offset='.35' stop-color='${colour}' stop-opacity='.42'/><stop offset='1' stop-color='${colour}' stop-opacity='0'/></linearGradient>`).join('');
 
 /** Gone right through: the dark behind it, and what the edge is made of. */
 function broken(random: Random, wide: number, tall: number, stuff: Stuff, dark: number): string {
@@ -288,18 +296,20 @@ export function wallMark(what: string, size: number, room: HouseRoom, random: Ra
     const rust = stuff.kind === 'steel' ? by(wide * 0.2, tall * 0.6, ran(random, wide * 0.6, tall * 0.7, 'rust', 0.8)) : '';
     return { wide, tall, ink: rust + bare(random, wide, tall, stuff, blob(much), { rough, step, dark }) };
   };
+  if (size > 3 && what === 'patch') return big(random, size, stuff, dark);
   switch (what) {
     case 'chip': return patch(40 + size * 14, 36 + size * 12, 0.2, 15, 1.8);
     case 'patch': return patch([0, 140, 230, 340, stuff.grain ? 380 : 520][size], [0, 112, 180, 280, stuff.grain ? 300 : 400][size], 0.2 + size * 0.02, [0, 28, 36, 46, 58][size], size > 2 ? 5.2 : 3.4);
     case 'low': case 'high': {
       // Boards wear at their ends and where they are knocked; plaster comes down in sheets.
-      const wide = [0, 280, 500, 820][size] * (stuff.grain ? 0.62 : 1); const tall = ((what === 'high' ? 90 : 0) + [0, 74, 128, 190][size]) * (stuff.grain ? 0.6 : 1);
+      const wide = [0, 280, 500, 820, 1100, 1500][size] * (stuff.grain && size < 4 ? 0.62 : 1); const tall = ((what === 'high' ? [0, 90, 90, 190][size] : 0) + [0, 74, 128, 190, 250, 340][size]) * (stuff.grain && size < 3 ? 0.6 : 1);
       const lean: Lean = (x, y) => (what === 'low' ? y : 1 - y) * 0.75 - 0.36 - Math.pow(Math.abs(x - 0.5) * 2, 4) * 0.5;
-      return { wide, tall, ink: bare(random, wide, tall, stuff, lean, { rough: 26 + size * 8, step: size > 1 ? 5 : 3.4, deep: 0.3, dark }) };
+      return { wide, tall, ink: bare(random, wide, tall, stuff, lean, { rough: 26 + size * 8, step: [0, 3.4, 5, 5.6, 8, 10][size], deep: 0.3, dark, through: size > 3 && stuff.kind === 'hard' }) };
     }
-    case 'side': return stuff.grain ? patch(260, 220, 0.24, 40, 3) : { wide: 200, tall: 640, ink: bare(random, 200, 640, stuff, (x, y) => (1 - x) * 0.72 - 0.34 - Math.pow(Math.abs(y - 0.5) * 2, 4) * 0.5, { rough: 50, step: 5, deep: 0.3, dark }) };
+    case 'side': return stuff.grain ? patch(size > 1 ? 420 : 260, size > 1 ? 480 : 220, 0.24, 40, 3) : { wide: 200, tall: 640, ink: bare(random, 200, 640, stuff, (x, y) => (1 - x) * 0.72 - 0.34 - Math.pow(Math.abs(y - 0.5) * 2, 4) * 0.5, { rough: 50, step: 5, deep: 0.3, dark }) };
     case 'scuff': case 'scrape': {
       const black = what === 'scuff' || stuff.kind === 'cloth';
+      if (what === 'scuff' && size > 2) return { wide: 900, tall: 110, ink: Array.from({ length: 9 }, (_, i) => { const x = i * 95 + random() * 40; return `<g transform='rotate(${((random() - 0.5) * 44).toFixed(0)} ${x.toFixed(0)} 60)translate(${x.toFixed(0)} ${(18 + random() * 46).toFixed(0)})'>${dragged(random, 80 + random() * 80, 30, '#070403', 14, 8, 5, 0.62)}</g>`; }).join('') };
       const wide = what === 'scuff' ? 96 : 130 + size * 90; const tall = what === 'scuff' ? 34 : 30 + size * 8; const turn = (random() - 0.5) * (what === 'scuff' ? 60 : 28);
       const ink = dragged(random, wide, tall, '#070403', 24 + size * 12, black ? 10 : 4, black ? 3.6 : 1.8, black ? 0.5 : 0.62) + (black ? '' : by(0.7, 1.1, dragged(random, wide, tall, stuff.lip, 12 + size * 6, 4, 1.4, 0.4 - dark * 0.4)));
       const high = Math.ceil(tall + Math.abs(Math.sin((turn * Math.PI) / 180)) * wide + 8);
@@ -323,9 +333,10 @@ export function wallMark(what: string, size: number, room: HouseRoom, random: Ra
       return { wide, tall, ink: cracked(random, stuff, fromTop ? [wide * 0.7, 0] : [wide * 0.25, tall], fromTop ? 1.85 : -1.2, long, thick, dark) };
     }
     case 'leak': {
-      const columns = heights(random);
+      // It comes in at the ceiling and finds its way down.
+      const wide = [0, 240, 420, 640][size]; const tall = [0, 420, 640, 860][size]; const columns = heights(random);
       const lean: Lean = (x, y) => 0.42 - y * (0.45 + columns(x * 5, 3) * 1.2) - Math.pow(Math.abs(x - 0.5) * 2, 3) * 0.5;
-      return { wide: 240, tall: 420, ink: soaked(random, 240, 420, '#190c05', lean, 1, 46, 6) + by(30, 60, ran(random, 180, 340, 'damp', 0.6)) };
+      return { wide, tall, ink: soaked(random, wide, tall, '#190c05', lean, 1, 46 + size * 14, [0, 6, 9, 12][size]) + by(wide * 0.12, 60, ran(random, wide * 0.75, tall * 0.8, stuff.kind === 'steel' ? 'rust' : 'damp', 0.6)) };
     }
     case 'blood': { const wide = 70 + size * 44; const tall = 64 + size * 40; return { wide, tall, ink: bled(random, wide, tall, 2 + size * 2, 3 + size * 1.5, stuff.kind !== 'cloth', spilt(room)) }; }
     case 'boot': {
@@ -343,6 +354,41 @@ export function wallMark(what: string, size: number, room: HouseRoom, random: Ra
     default: return { wide: 1, tall: 1, ink: '' };
   }
 }
+
+/** The big ones at the end: half a wall of bare block, plaster off to the brick, a board that is no longer there. */
+function big(random: Random, size: number, stuff: Stuff, dark: number): Drawing {
+  if (stuff.grain) {
+    const down = stuff.grain === 'down'; const turned = (long: number, high: number) => (down ? [high, long] : [long, high]);
+    if (size === 5) {
+      // A board or two gone: straight where they met the next ones, broken off long and short at both ends, and the wall behind.
+      const [wide, tall] = turned(300 + random() * 260, random() < 0.5 ? 58 : 108); const lie = random() * 0.3;
+      const edge: Lean = (x, y) => 0.62 - Math.pow(Math.abs((down ? y : x) - 0.5) * 2, 2.6) * 0.98 + ((down ? x : y) - 0.5) * lie;
+      const { all } = strips(random, wide, tall, down, edge, 60, 11); const id = name(); const studs = [0.22 + random() * 0.1, 0.62 + random() * 0.2];
+      return { wide, tall, ink: by(down ? 1.6 : 0, down ? 0 : 1.8, fill(all, stuff.lip, 0.5)) + `<clipPath id='${id}'><path d='${all}'/></clipPath><path d='${all}' fill='#040201' stroke='#040201' stroke-width='1.6'/><g clip-path='url(#${id})'><path d='M0 0h${at1(wide)}v${at1(tall)}H0z' fill='url(#br)' opacity='.24'/><path d='${studs.map((at) => (down ? `M0 ${at1(tall * at)}h${at1(wide)}v30H0z` : `M${at1(wide * at)} 0h30v${at1(tall)}h-30z`)).join('')}' fill='#4a2f1a' opacity='.42'/>`
+        + `<path d='${down ? `M0 0h16v${at1(tall)}H0z` : `M0 0h${at1(wide)}v16H0z`}' fill='#000' opacity='.6'/><path d='${all}' fill='none' stroke='#000' stroke-width='12' opacity='.4'/></g>` };
+    }
+    // Walked bare: the varnish goes thin and then goes, with no edge to it, the grain stands up in it, and the middle has begun to splinter.
+    const long = size === 4 ? 520 : 760; const high = size === 4 ? 190 : 270; const [wide, tall] = turned(long, high);
+    let grain = ''; let pale = '';
+    for (let i = 0; i < 46 + size * 8; i += 1) {
+      const v = random() * 2 - 1; const half = Math.sqrt(1 - v * v) * long * 0.42; const u = long / 2 + (random() - 0.5) * half; const run = half * (0.3 + random() * 0.7); const at = high / 2 + v * high * 0.42;
+      const line = down ? `M${at.toFixed(1)} ${(u - run / 2).toFixed(0)}q${((random() - 0.5) * 5).toFixed(1)} ${(run / 2).toFixed(0)} 0 ${run.toFixed(0)}` : `M${(u - run / 2).toFixed(0)} ${at.toFixed(1)}q${(run / 2).toFixed(0)} ${((random() - 0.5) * 5).toFixed(1)} ${run.toFixed(0)} 0`;
+      if (random() < 0.6) grain += line; else pale += line;
+    }
+    const height = heights(random, 0.6); const [sx, sy] = turned(150, 26);
+    const ground = survey(wide, tall, 9, (x, y) => (height(x / sx, y / sy) - 0.5) * 0.9 + 0.3 - (Math.pow(x / wide - 0.5, 2) + Math.pow(y / tall - 0.5, 2)) * 1.9);
+    const [inWide, inTall] = turned(long * 0.62, high * 0.5);
+    return { wide, tall, ink: [0, 0.05, 0.1, 0.16, 0.23].map((level) => fill(outline(ground, level, 6), '#b3875a', down ? 0.16 : 0.13)).join('') + `<path d='${pale}' fill='none' stroke='#c79a68' stroke-width='1.6' opacity='.3'/><path d='${grain}' fill='none' stroke='#1c0f06' stroke-width='1.3' opacity='.55'/>`
+      + by((wide - inWide) / 2, (tall - inTall) / 2, splintered(random, inWide, inTall, stuff, blob(0.2, 0.9), Math.min(0.3, dark), 80, 8, 0.6)) };
+  }
+  // Rust spreads in blooms, smaller than a fall of plaster.
+  const part = stuff.kind === 'steel' ? 0.7 : 1; const wide = [0, 0, 0, 0, 440, 560, 700][size] * part; const tall = [0, 0, 0, 0, 340, 420, 500][size] * part;
+  return { wide, tall, ink: flaked(random, wide, tall, stuff, blob(0.34, 0.74), { rough: 60 + size * 5, step: [0, 0, 0, 0, 6, 7.4, 8.8][size], deep: 0.14, dark: Math.min(0.34, dark), through: size > 4 && stuff.kind === 'hard' }) };
+}
+
+/** Dirt that has settled into a room: from its corners, then down its sides, then up from the floor. No edge to it anywhere. In hundredths of the wall. */
+export const soot = (size: number): string => [[[0, 100, 46, 40], [100, 100, 40, 46]], [[0, 0, 40, 44], [100, 0, 46, 38]], [[0, 55, 26, 60], [100, 50, 24, 62]], [[50, 104, 80, 34], [30, 100, 40, 26]]][size - 1]
+  .map(([x, y, wide, tall]) => `<ellipse cx='${x}' cy='${y}' rx='${wide}' ry='${tall}' fill='url(#soot)'/>`).join('');
 
 /** On a post, or down the side of a wall that has none: paint off its edge, and tape round it. A wall has no far edge, so there the wear dies out: `side` says which way that is. */
 export function postMark(what: string, size: number, stuff: Stuff, random: Random, wide: number, dark: number, side: 'left' | 'right' | 'both' = 'both'): Drawing {

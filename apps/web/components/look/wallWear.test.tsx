@@ -16,8 +16,8 @@ import { LOOK_KEY } from './looks';
 import { ROOMS } from './roomOf';
 import WallWear from './WallWear';
 import { beside, buttons, post, rope, sheets, wall, WAYS } from './wear/compose';
-import { landed, MARKS, staysClean } from './wear/marks';
-import { FREE, OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, places, rules } from './wear/rules';
+import { landed, MARKS, MOCKUP, staysClean } from './wear/marks';
+import { FREE, OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, OWN_STEEL, places, rules } from './wear/rules';
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
 const at = usePathname as unknown as jest.Mock;
@@ -98,13 +98,13 @@ const pieces = (picture: string) => (picture === 'none' ? [] : decodeURIComponen
 /** How much is drawn in one: its shapes. */
 const shapes = (picture: string) => picture.split('<path ').length - 1;
 /** Everything that hangs in a room but its wall. */
-const hung = (share: number, room: 'floor' | 'corner') => { const { hides, frames, brass, tags, card } = beside(share, room); return [...sheets(share, room), ...buttons(share, room), ...hides, ...Object.values(frames), brass, ...tags, card, post(share), rope(share, 0)]; };
+const hung = (share: number, room: 'floor' | 'corner') => { const { hides, frames, brass, steel, pad, tags, card } = beside(share, room); return [...sheets(share, room), ...buttons(share, room), ...hides, ...Object.values(frames), brass, steel, pad, ...tags, card, post(share), rope(share, 0)]; };
 const hundred = Array.from({ length: 101 }, (_, i) => i / 100);
 
 describe('the marks', () => {
   it('come one after another, often, and never go away', () => {
     expect(landed(0)).toBe(0);
-    expect(landed(1)).toBe(78);
+    expect(landed(1)).toBe(MARKS.length);
     const counts = hundred.map(landed);
     counts.forEach((count, i) => expect(count).toBeGreaterThanOrEqual(counts[Math.max(0, i - 1)]));
     // Never a long wait for the next.
@@ -113,8 +113,21 @@ describe('the marks', () => {
   });
 
   it('are the ones of the mockup, at the times the owner approved', () => {
-    expect(MARKS.slice(0, 6).map(([time]) => time)).toEqual([0.012, 0.016, 0.018, 0.02, 0.022, 0.026]);
-    expect(MARKS.slice(-4).map(([time]) => time)).toEqual([0.95, 0.96, 0.97, 0.98]);
+    expect(MOCKUP).toHaveLength(78);
+    expect(MOCKUP.slice(0, 6).map(([time]) => time)).toEqual([0.012, 0.016, 0.018, 0.02, 0.022, 0.026]);
+    expect(MOCKUP.slice(-4).map(([time]) => time)).toEqual([0.95, 0.96, 0.97, 0.98]);
+    expect(MARKS.filter((mark) => MOCKUP.includes(mark))).toEqual(MOCKUP);
+  });
+
+  it('stay small and often to the half, and come faster and larger to the end', () => {
+    // The owner: "even more gradual, more often, and more wear and tear at the end".
+    expect(MARKS.filter(([time]) => time <= 0.6)).toEqual(MOCKUP.filter(([time]) => time <= 0.6));
+    const between = (from: number, to: number) => MARKS.filter(([time]) => time > from && time <= to);
+    for (const from of [0.6, 0.8]) expect(between(from, from + 0.2).length).toBeGreaterThan(between(0.4, 0.6).length * 1.5);
+    const large = (from: number, to: number) => between(from, to).filter(([, , , size]) => size > 3).length;
+    expect(large(0.8, 1)).toBeGreaterThan(large(0.6, 0.8));
+    const largest = (from: number, to: number) => Math.max(...between(from, to).map(([, , , size]) => size));
+    expect([largest(0, 0.5), largest(0.6, 0.8), largest(0.8, 1)]).toEqual([3, 5, 6]);
   });
 
   it.each(['floor', 'corner', 'frontdesk', 'family'] as const)('stay where they landed on the wall of %s, with the new ones beside them', (room) => {
@@ -255,7 +268,7 @@ describe('the sheet it is written in', () => {
   const nine = (name: string) => `url("data:${name}") 4 4 / 4px 4px`;
   const css = rules({
     share: 0.5, wall: 'url("data:w")', sheets: Array.from({ length: WAYS }, (_, i) => nine(`s${i}`)), buttons: [nine('b')], ropes: ['url("data:r")'], post: undefined,
-    beside: { hides: ['none', nine('h')], frames: { 8: nine('f8'), 14: nine('f14') }, brass: nine('m'), tags: [nine('t')], card: nine('c') },
+    beside: { hides: ['none', nine('h')], frames: { 8: nine('f8'), 14: nine('f14') }, brass: nine('m'), steel: nine('i'), pad: nine('p'), tags: [nine('t')], card: nine('c') },
   });
   const each = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.replace('@media screen and (forced-colors: none)', '').trim(), says }));
 
@@ -266,7 +279,7 @@ describe('the sheet it is written in', () => {
     expect(css).not.toMatch(/animation|transition|filter|!important|[;{](?:display|opacity|visibility):|(?:^|[;{])(?:margin|padding|width|height|color|font)[\w-]*:/);
     // The wall's own layer, and the ones that lie over a frame and under its words.
     const layers = each.filter(({ says }) => /z-index/.test(says));
-    expect(layers).toHaveLength(4);
+    expect(layers).toHaveLength(5);
     layers.forEach(({ on, says }) => { expect([on, says.includes('z-index:-1') && says.includes('pointer-events:none')]).toEqual([on, true]); expect(on === '.wear-wall' || on.endsWith('::after')).toBe(true); });
     expect(each.filter(({ says }) => /position:(?!fixed|absolute)/.test(says)).every(({ says }) => says === 'position:relative;isolation:isolate')).toBe(true);
     expect(each.find(({ on }) => on === '.wear-wall')?.says).toMatch(/z-index:-1;pointer-events:none/);
@@ -296,7 +309,7 @@ describe('the sheet it is written in', () => {
     expect(house).toContain(':is(.tile, .stat) { background: var(--stock) 0 0 / 512px, var(--stock-color); border: 0; border-bottom: 5px solid var(--edge);');
   });
 
-  it.each([...OWN_CARDS, ...OWN_FRAMES])("draws over nothing a room has drawn there itself: %s %s", (sheet, name) => {
+  it.each([...OWN_CARDS, ...OWN_FRAMES, ...OWN_STEEL])("draws over nothing a room has drawn there itself: %s %s", (sheet, name) => {
     // It borrows the ::after and makes a layer of the thing, so neither may be in use.
     const file = (readdirSync(WEB, { recursive: true }) as string[]).find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
     const text = read(file!).replace(/\/\*[\s\S]*?\*\//g, '');
