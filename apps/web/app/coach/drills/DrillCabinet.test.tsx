@@ -248,6 +248,21 @@ it('says on the short card that the gym retired the drill, and ends the review o
   expect(within(next).queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument();
 });
 
+it('opens the next drill short after the cabinet itself puts one back', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  const full = fullForm(await screen.findByRole('article', { name: 'Pivot out' }));
+  expect(within(full).getByRole('button', { name: /^Back to the short card/ })).toBeVisible();
+  // No Back: the drawer is used while the drill lies open.
+  fireEvent.click(drawer(/Footwork/));
+  if (!screen.queryByRole('button', { name: 'Circle left' })) fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Circle left' }));
+  const next = await screen.findByRole('article', { name: 'Circle left' });
+  expect(within(next).getByRole('button', { name: /^Full details and review/ })).toBeVisible();
+});
+
 it('keeps a refused promotion in sight when the coach goes back to the short card', async () => {
   gym({ refuse: 'DRILL_NAME_TAKEN' });
   await openTheRoom();
@@ -269,7 +284,7 @@ it('brings the reader to the opened card, and says there what Promote does', asy
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
   await screen.findByRole('article', { name: 'Pivot out' });
   expect(scrolled).toContain('On the table');
-  expect(within(table()).getByText(/^Promoting a drill adopts this exact version/)).toBeVisible();
+  expect(within(table()).getByText(/^Promote is under Full details and review\. Promoting a drill adopts this exact version/)).toBeVisible();
   delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 

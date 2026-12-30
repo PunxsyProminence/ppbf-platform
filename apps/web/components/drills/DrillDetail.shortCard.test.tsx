@@ -114,6 +114,7 @@ describe('the one draft line', () => {
     ['no label row', drafts(true, false), AUTHORED, NOT_CHECKED],
     ['a read that failed', drafts(true, null), AUTHORED, NOT_CHECKED],
     ['no answer at all', undefined, AUTHORED, NOT_CHECKED],
+    ['a read that failed, levels not floor-validated', drafts(true, null), DRILL.scale_levels, `Some levels are drafts, not floor-validated. ${NOT_CHECKED}`],
     ['nothing in draft', drafts(false), AUTHORED, null],
   ])('%s', (_case, field_drafts, scale_levels, line) => {
     render(<DrillDetail view={coach({ field_drafts, scale_levels })} audience="coach" />);

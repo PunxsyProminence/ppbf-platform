@@ -193,8 +193,11 @@ function draftLine(view: DrillDetailView): string | null {
   if (!drafts) return null;
   const states = [...Object.values(drafts.fields), ...Object.values(drafts.scaleLevels)];
   if (drafts.labelled === true && states.includes(true)) return DRILL_WORDS.draft;
-  if (drafts.labelled !== true || states.includes(null)) return `(${DRAFT_NOT_CHECKED})`;
-  return view.scaleLevels.some((level) => level.authoringState && level.authoringState !== 'authored') ? DRILL_WORDS.levelsDraft : null;
+  const said = [
+    view.scaleLevels.some((level) => level.authoringState && level.authoringState !== 'authored') ? DRILL_WORDS.levelsDraft : null,
+    drafts.labelled !== true || states.includes(null) ? `(${DRAFT_NOT_CHECKED})` : null,
+  ].filter(Boolean);
+  return said.length > 0 ? said.join(' ') : null;
 }
 
 /** Enough to run the drill, in the order a coach needs it; the rest one fold down. */

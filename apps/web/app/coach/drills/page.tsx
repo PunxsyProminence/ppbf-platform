@@ -951,6 +951,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
     setRestoreCueNeededFor('');
     setRestoreCues('');
     setEditingId('');
+    setReviewing(false);
     setOpenReferenceId('');
     setOpenReference(null);
     setOpenReferenceDetail(null);
@@ -965,7 +966,6 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
   // drill, including an operational card far below the reference grid.
   function closeReferenceDrill() {
     putDrillBack();
-    setReviewing(false);
     const openerId = openerRef.current;
     if (openerId && typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
@@ -1601,7 +1601,14 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
                   view={openReference}
                   audience="coach"
                   focusOnMount
-                  review={{ open: reviewing, onChange: setReviewing }}
+                  review={{
+                    open: reviewing,
+                    onChange: (open) => {
+                      setReviewing(open);
+                      // A half-made choice does not wait behind the short card.
+                      if (!open) setWithdrawConfirmFor('');
+                    },
+                  }}
                   // Where the drill stands in this gym, when it is not simply available. In review, ReferenceActions says it.
                   actions={!reviewing && lifecycle[openReference.id]?.state !== 'available' ? (
                     <p className="t-label text-[color:var(--bone-300)]">
@@ -1870,7 +1877,11 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
                   <button
                     type="button"
                     id={`view-instructions-${drill.drill_id}`}
-                    onClick={() => void openReferenceDrill(drill.reference_drill_id as string, `view-instructions-${drill.drill_id}`)}
+                    onClick={() => {
+                      // From one drill straight to another, with no Back between them.
+                      setReviewing(false);
+                      void openReferenceDrill(drill.reference_drill_id as string, `view-instructions-${drill.drill_id}`);
+                    }}
                     disabled={leavingLocked}
                     className="btn btn--ghost mt-[var(--s3)]"
                     aria-label={`View instructions: ${drill.name}`}
@@ -1913,7 +1924,8 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
   if (look === 'new') {
     const besideDrawers = FILTERS.filter((spec) => spec.key !== 'category');
     // A cue typed for Restore, while Restore is still what the drill offers: using
-    // the cabinet would put the drill back and lose it. Only while the box it sits in is on screen.
+    // the cabinet would put the drill back and lose it. Only while the box it sits in is on screen:
+    // from the short card the cue is still there on going back, but taking up the cabinet lets it go.
     const standing = lifecycle[openReferenceId]?.state;
     const cueTyped = reviewing && restoreCues.trim() !== '' && (standing === 'retired' || standing === 'newer_version_retired');
     return (
