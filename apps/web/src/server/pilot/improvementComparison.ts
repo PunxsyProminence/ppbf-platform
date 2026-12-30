@@ -71,13 +71,18 @@
 //     unless every compared option is the same") lets an option be named only when its mark in the band is
 //     shown_elsewhere, or when every usable episode of every compared option in the band has one and the same
 //     standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633, in place of 8224226694 there).
-//     That one standing may be not_known only when no usable episode of any option compared in any band has a known
-//     standing (#3005 comment 8229971673): where settings were recorded, one that was not is missing, not a match;
+//     That one standing may be not_known only when no usable episode of any option in any band has a known standing
+//     (#3005 comment 8229971673): where settings were recorded, one that was not is missing, not a match. Only an
+//     option past a limit is left out of that, a known fact; a not_ordered option's word counts, since its limit could
+//     not be checked (#3191 comment 8232384674);
 //   * bands disagree (4.3, two bands that "would name different options") when their leaders differ. A band's leader
 //     is the option it would name from its numbers alone, before the practice-only guard and before ruling C's
-//     abstention; a short band, or one with fewer than two options to compare, has none. So what is not known can
-//     stop a name but never make one (8228030633). It can still make one when the last known word becomes not_known
-//     in place, which slice 3b measures (8229971673);
+//     abstention; a short band, or one with fewer than two options to compare, has none (8228030633);
+//   * two properties are told apart (8232384674). A setting not known makes no name that the same piece with a known
+//     setting would not, unless that was the last known word. A new piece may make a name through its readings, which
+//     are evidence, whatever its setting. Slice 3b measures the two ways what is not known still makes one: the last
+//     known word becomes not_known in place (8229971673), or the episode that holds it becomes unusable and is used for
+//     nothing (4.1);
 //   * an option still to confirm has no difference to or from it (section 6, "An option is not compared or named until
 //     its uncheckable limits are confirmed"), and stays comparable, so the coach is asked about it (8228030633);
 //   * confidence above 0.999 is refused: a numerical bound, not a policy (MAX_CONFIDENCE);
@@ -380,8 +385,9 @@ export function compareOptions(
   const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => limitRead(key) === null
     || ofKind.some((r) => r.key === key && settingOf(r.episode.executionId) === null)).sort();
   const limitOf = (key: string) => (unreadable.includes(key) ? null : limitRead(key));
-  // "Not known" is "the same" only when no usable episode of any option compared in any band has a known standing.
-  const nothingKnown = ofKind.filter((r) => limitOf(r.key) !== null && !OUT.some((limit) => limit === limitRead(r.key)))
+  // "Not known" is "the same" only when no usable episode, in any band, of an option not past a limit has a known
+  // standing: a not_ordered option's word counts (8232384674).
+  const nothingKnown = ofKind.filter((r) => limitOf(r.key) !== null && limitRead(r.key) !== 'past_limit')
     .every((r) => settingOf(r.episode.executionId) === 'not_known');
   const episodes: EpisodeAnswer[] = ofKind.map((r) => {
     const answered = answerOf(estimate(r.episode.change, 1, betweenChange, 1), notKnown([r]), values);
@@ -434,7 +440,7 @@ export function compareOptions(
     }));
     // Section 5's "unless every compared option is the same": every usable episode of every compared option in the band
     // has one standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633); not_known only when
-    // nothing compared anywhere is known (#3005 comment 8229971673).
+    // nothing anywhere is known but past a limit (#3005 comment 8229971673, #3191 comment 8232384674).
     const words = new Set(members.filter((r) => compared.some((o) => o.option === r.key)).map((r) => settingOf(r.episode.executionId)));
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
       && (o.setting === 'shown_elsewhere' || (words.size === 1 && (!words.has('not_known') || nothingKnown)));
@@ -445,7 +451,7 @@ export function compareOptions(
     const leads = (x: BandOption) => compared.every((y) => y === x || beats(x, y));
     const winner = blocked ? undefined : compared.find((x) => canBeNamed(x) && leads(x));
     // What the band would name from its numbers alone, before the practice-only guard and ruling C's abstention. Bands
-    // whose leaders differ disagree, so what is not known can stop a name but never make one (8228030633).
+    // whose leaders differ disagree (8228030633).
     const leader = blocked ? undefined : compared.find((x) => x.order !== null && fromNumbers.get(x.option) === 'after_better' && leads(x));
     return { leader: leader?.option ?? null, band: {
       band,

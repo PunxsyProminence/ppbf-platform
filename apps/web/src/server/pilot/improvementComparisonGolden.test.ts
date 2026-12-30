@@ -165,6 +165,10 @@ const crossed = (...more: Work[]) => episodes([
   { option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, ...more,
 ]);
 const twoBands = (edges: number[]): ComparisonValues => ({ ...VALUES, bandEdges: { ...VALUES.bandEdges, sessions: edges } });
+/** The outside review's own inputs (#3191 comment 8232384123): confidence 0.95 and the given session edges, 5 unless said. */
+const review = (edges: number[] = [5]): ComparisonValues => ({ ...twoBands(edges), confidence: 0.95 });
+/** Setting standings for w1, w2, ... in order. */
+const marks = (...words: Setting[]): Readonly<Record<string, WorkSetting>> => Object.fromEntries(words.map((standing, i) => [`w${i + 1}`, { standing }]));
 /** A against B, once each: A from [2, 3, 2, 3, 2] to `after`, B with no change. Spread (3.6 + A's after scatter) / 16. */
 const nearZero = (after: number[]) => episodes([{ option: A, before: [2, 3, 2, 3, 2], after }, { option: B, ...FLAT }]);
 
@@ -944,6 +948,133 @@ const CASES: GoldenCase[] = [
     standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [KB], unreadable: [KC] },
   },
+  // Round 2 (#3191 comment 8232384674): every input of the two outside reviews of round 1, C2-02 (8232384123) and
+  // R2-01 to R2-04 (8231914984), one case each. Short is 2 sessions and long 10, with an edge at 5 unless said.
+  {
+    id: 'leader-beside-ruling-c-rival', why: 'ruling C abstains on A\'s long piece, a rival of B there: B still leads the long band by its numbers, and A the short one, so the bands disagree (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, before: [1, 2, 3, 4, 5], after: [3, 2, 3, 3, 2], sessions: 10 }, { option: B, ...STRONG, sessions: 10 }]),
+    standings: allClear(KA, KB), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', episodeAnswers: { w3: 'not_known' } },
+  },
+  {
+    id: 'leaders-first-and-third-band', why: 'edges at 5 and 10 sessions: A leads at 2 sessions, no one at 6, and B at 12. Every band\'s leader is set against every other\'s, so the bands disagree (C2-02)',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 6 }, { option: B, ...FLAT, sessions: 6 },
+      { option: A, ...FLAT, sessions: 12 }, { option: B, ...STRONG, sessions: 12 },
+    ]),
+    standings: allClear(KA, KB), values: review([5, 10]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', episodeBands: { w1: '0|0|0', w3: '1|0|0', w5: '2|0|0' } },
+  },
+  {
+    id: 'ruling-c-on-one-of-two', why: 'ruling C abstains on one of B\'s two long pieces: B still leads the long band by its numbers, so the bands disagree (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...RISING, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }]),
+    standings: allClear(KA, KB), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', episodeAnswers: { w4: 'not_known' } },
+  },
+  {
+    id: 'practice-only-is-known', why: 'A and B not known in the short band; B\'s long piece, seen only in practice, is a known word, so not known is not the same and nothing is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB),
+    settings: marks('not_known', 'not_known', 'practice_only'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
+    id: 'mix-is-known', why: 'as practice-only-is-known, with B twice in the long band, seen elsewhere and not known: a known piece in a mix is known, so nothing is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB),
+    settings: marks('not_known', 'not_known', 'shown_elsewhere', 'not_known'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
+    id: 'ruling-c-piece-is-known', why: 'as practice-only-is-known, with B\'s long piece seen elsewhere and ruling C abstaining on it: it is still usable and known, so nothing is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, before: [1, 2, 3, 4, 5], after: [3, 2, 3, 3, 2], sessions: 10 }]), standings: allClear(KA, KB),
+    settings: marks('not_known', 'not_known', 'shown_elsewhere'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', episodeAnswers: { w3: 'not_known' } },
+  },
+  {
+    id: 'confirm-option-is-known', why: 'A and B not known in the short band; C, alone in the long band with a limit to confirm, is seen elsewhere: a known word, so nothing is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT, sessions: 10 }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'confirm_first' } }, settings: marks('not_known', 'not_known', 'shown_elsewhere'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', confirm: [] },
+  },
+  {
+    id: 'too-few-option-is-known', why: 'a least of two: A and B twice each, not known, in the short band; B once in the long band, seen elsewhere, too few but known, so nothing is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT }, { option: B, ...FLAT, sessions: 10 }]),
+    standings: allClear(KA, KB), settings: marks('not_known', 'not_known', 'not_known', 'not_known', 'shown_elsewhere'), values: { ...review(), minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
+    id: 'not-ordered-option-is-known', why: 'as confirm-option-is-known, with C not ordered: its limit could not be checked, so its word still counts and nothing is named (C2-01, 8232384674)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT, sessions: 10 }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, settings: marks('not_known', 'not_known', 'shown_elsewhere'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC] },
+  },
+  {
+    id: 'leader-beats-every-other', why: 'A leads the short band; in the long band B and C rise alike and A is flat, so no option beats every other there: no leader, and A is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, { option: C, ...STRONG, sessions: 10 }]),
+    standings: allClear(KA, KB, KC), values: review(), arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null } },
+  },
+  {
+    id: 'leader-either-way', why: 'A leads the short band; in the long band B beats a falling A, but B\'s own answer is either way, so B is no leader, and A is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...HARMFUL, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
+    standings: allClear(KA, KB), values: review(), arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null } },
+  },
+  {
+    id: 'leader-little-change', why: 'as leader-either-way with a smallest change of 1.2: B\'s own answer is little change, so B is no leader, and A is named (C2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...HARMFUL, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
+    standings: allClear(KA, KB), values: { ...review(), smallestChange: 1.2 }, arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null } },
+  },
+  {
+    id: 'disagree-neither-names', why: 'the crossed bands with A practice-only in the short band and B not known in the long one: neither band can name, but their leaders differ, so the bands disagree (C2-02)',
+    episodes: crossed(), standings: allClear(KA, KB), settings: marks('practice_only', 'shown_elsewhere', 'shown_elsewhere', 'not_known'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE' },
+  },
+  {
+    id: 'unconfirmed-beside-past-limit-not-known', why: 'unconfirmed-beside-past-limit with A and B not known: C, to confirm in the long band, is seen elsewhere, a known word, so nothing is named (R2-01)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: option('drill-d'), ...FLAT, sessions: 10 }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'confirm_first' }, [optionKey(option('drill-d'))]: { limit: 'past_limit' } },
+    settings: marks('not_known', 'not_known', 'shown_elsewhere', 'shown_elsewhere'), values: twoBands([5]), arms: ARMS, want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', confirm: [] },
+  },
+  {
+    id: 'too-few-one-comparable-not-known', why: 'too-few-one-comparable with A and B not known: C, once and too few in the long band, is seen elsewhere, a known word, so nothing is named (R2-01)',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT },
+      { option: C, ...STRONG, sessions: 10 }, { option: DRILL_D, ...FLAT, sessions: 10 },
+    ]),
+    standings: { ...allClear(KA, KB, KC), [KD]: { limit: 'past_limit' } }, settings: marks('not_known', 'not_known', 'not_known', 'not_known', 'shown_elsewhere', 'shown_elsewhere'),
+    values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS, want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KD] },
+  },
+  {
+    id: 'not-known-not-ordered-known', why: 'not-known-out-option-known with C not ordered in place of past a limit: C\'s known word counts, so nothing is named (R2-01, 8232384674)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]), standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } },
+    settings: marks('not_known', 'not_known', 'shown_elsewhere'), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC] },
+  },
+  {
+    id: 'must-beat-every-other-confirm', why: 'must-beat-every-other with B to confirm: nothing is named, and the band keeps the differences between A and C, the options not to confirm (R2-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
+    standings: { ...allClear(KA, KC), [KB]: { limit: 'confirm_first' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
+  },
+  {
+    id: 'confidence-at-bound', why: 'a confidence of 0.999, the bound, is taken (R2-03)', episodes: TWO, standings: allClear(KA, KB),
+    values: { ...VALUES, confidence: 0.999 }, arms: ARMS, want: { named: KA, abstain: null },
+  },
+  {
+    id: 'bands-disagree-practice-leaders', why: 'the crossed bands with each band\'s leader seen only in practice and its rival elsewhere: neither can be named, and the bands disagree (R2-04)',
+    episodes: crossed(), standings: allClear(KA, KB), settings: marks('practice_only', 'shown_elsewhere', 'shown_elsewhere', 'practice_only'), values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE' },
+  },
+  {
+    id: 'bands-disagree-long-little-change', why: 'the crossed bands with A\'s long readings after all 1 and B\'s all 3, and a smallest change of 1.2: B\'s long answer is little change, so the long band has no leader, and A is named (R2-04)',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, before: [3, 2, 3, 2, 3], after: [1, 1, 1, 1, 1], sessions: 10 },
+      { option: B, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3], sessions: 10 },
+    ]),
+    standings: allClear(KA, KB), values: { ...twoBands([5]), smallestChange: 1.2 }, arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null } },
+  },
   {
     id: 'unreadable', why: 'an unreadable target is not known',
     episodes: buildEpisodes({ target: { kind: 'energy', better: null, chosenDay: null, askDays: [], trigger: null }, readings: [], executions: [] },
@@ -952,14 +1083,16 @@ const CASES: GoldenCase[] = [
   },
   { id: 'pull-missing', why: 'K0 has no default', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, order: 'pulled' }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'pull-on-other-arm', why: 'K0 belongs to the pulled arm only', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, pull: 2 }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
+  { id: 'confidence-just-above-bound', why: 'the next number above 0.999 is refused, so with confidence-at-bound the bound is held exactly (C2 review, a bound of 0.9990999)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9990000000000001 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'confidence-above-bound', why: 'a confidence above 0.999 is refused: the t multiple cannot carry it (R3191-02)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9991 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'allowance-below-one', why: 'the allowance is at least one', episodes: TWO, standings: {}, values: { ...VALUES, allowance: 0.5 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'edges-not-ascending', why: 'band edges ascend', episodes: TWO, standings: {}, values: twoBands([5, 5]), arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
 ];
 
-/** Two-sided t multiples from the published table, to the digits it gives. */
+/** Two-sided t multiples from the published table, to the digits it gives; at 0.999 and one degree of freedom it is
+ * cot(0.0005 pi). */
 const T_TABLE: readonly (readonly [number, number, number])[] = [
-  [1, 0.95, 12.706205], [4, 0.95, 2.776445], [8, 0.9, 1.859548], [16, 0.9, 1.745884], [30, 0.99, 2.749996], [120, 0.95, 1.979930],
+  [1, 0.95, 12.706205], [1, 0.999, 636.619249], [4, 0.95, 2.776445], [8, 0.9, 1.859548], [16, 0.9, 1.745884], [30, 0.99, 2.749996], [120, 0.95, 1.979930],
 ];
 
 /** The case's setting standings, or every piece of work shown elsewhere. */
@@ -976,7 +1109,7 @@ function run(c: GoldenCase): unknown {
 
 function buildGolden(): string {
   const head = JSON.stringify({
-    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces; setting standings by execution id; the setting of an option in a band is the one its episodes there reduce to. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of options, the figures the naming test reads.',
+    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces; setting standings by execution id; the setting of an option in a band is the one its episodes there reduce to. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of options, except those to or from an option with a limit to confirm, which has none: the figures the naming test reads.',
     answers: ANSWERS,
     not_known_reasons: NOT_KNOWN_REASONS,
     abstain_reasons: ABSTAIN_REASONS,
@@ -999,8 +1132,10 @@ describe('comparison golden vectors', () => {
     expect(committed).toBe(text);
   });
 
+  // To the table's last digit, or within 1e-7 of it where that is wider: the precision MAX_CONFIDENCE rests on, which
+  // only the row at the bound, t near 637, needs.
   it('the t multiples match the published table', () => {
-    for (const [df, confidence, t] of T_TABLE) expect(tMultiple(df, confidence)).toBeCloseTo(t, 5);
+    for (const [df, confidence, t] of T_TABLE) expect(Math.abs(tMultiple(df, confidence) - t)).toBeLessThan(Math.max(5e-6, 1e-7 * t));
   });
 
   it.each(CASES.map((c) => [c.id, c] as const))('%s gives what was written down for it', (_id, c) => {
