@@ -176,6 +176,16 @@ describe('what is worn', () => {
     for (const [width, height, is] of [[1186, 92, 'wide'], [323, 92, 'narrow'], [100, 92, ''], [323, 40, '']] as const) { told(width, height); expect([width, height, fit()]).toEqual([width, height, is]); }
   });
 
+  it('listens to nothing once the wear is gone', async () => {
+    open(paper('one', 'Class tonight'));
+    stop();
+    main().insertAdjacentHTML('beforeend', paper('two', 'Bags'));
+    told(323, 92);
+    await settle();
+    expect(worn()).toEqual({});
+    expect(document.querySelectorAll('[data-worn-fit]')).toHaveLength(0);
+  });
+
   it('is left as it was found when the wear goes', () => {
     open(paper('one', 'Class tonight', '<a class="btn">Go</a>'));
     const found = '<section class="mat-paper" id="one"><h3>Class tonight</h3><a class="btn">Go</a></section>';
@@ -193,7 +203,7 @@ describe('what is kept clean on a page that wears', () => {
     ['a warning', '<div class="alert alert--warning"></div>'],
     ['a critical notice', '<div class="alert alert--critical"></div>'],
     ['words in the colour of a warning', '<p class="text-[color:var(--restricted-ink)]">Not saved</p>'],
-    ...['Pain', 'Injuries', 'How sore are you?', 'Symptoms', 'Concussion', 'KO losses', 'Knocked out', 'Weight class', 'Sleep', 'Wellness', 'My cycle', 'Medication', 'Supplements', 'Emergency contact', 'Photo consent', 'Waivers', 'Training hold', 'Holds expiring', 'Restrictions', 'How I feel today'].map((words) => [`the words "${words}"`, `<dl><dt>${words}</dt><dd>0</dd></dl>`]),
+    ...['Pain', 'Injuries', 'How sore are you?', 'Symptoms', 'Concussion', 'KO losses', 'Knocked out', 'Weight class', 'Sleep', 'Wellness', 'My cycle', 'Medication', 'Supplements', 'Emergency contact', 'Photo consent', 'Waivers', 'Training hold', 'Holds expiring', 'Restrictions', 'How I feel today', 'Readiness Alerts'].map((words) => [`the words "${words}"`, `<dl><dt>${words}</dt><dd>0</dd></dl>`]),
     ...['/parent/safety', '/parent/consent', '/admin/waiver-status', '/coach/medical-restrictions', '/coach/injuries', '/coach/sparring-caps', '/admin/compliance-center', '/admin/escalations', '/coach/athlete-limits', '/coach/credentials'].map((to) => [`a way to ${to}`, `<a href="${to}">Open</a>`]),
   ])('is a sheet with %s on it, and the buttons on that sheet', (_what, inside) => {
     open(paper('one', 'Today', `${inside}<a class="btn" id="go">Go</a>`) + paper('two', 'Bags'));
@@ -207,6 +217,11 @@ describe('what is kept clean on a page that wears', () => {
   ])('is %s', (_what, inside) => {
     open(inside);
     expect(worn()).toEqual({});
+  });
+
+  it('is a board with somebody\'s reading on it, frame and all, and not the board beside it', () => {
+    open('<div class="chalkboard" id="one"><h3>Readiness</h3><p>Demo Athlete: 4 of 10</p></div><div class="chalkboard" id="two"><h3>Next session</h3></div>');
+    expect(Object.keys(worn())).toEqual(['two']);
   });
 
   it('is not an ordinary sheet', () => {

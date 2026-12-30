@@ -755,7 +755,7 @@ export default function TeachShadowHomePage() {
 
           {/* 4. CORPUS COVERAGE */}
           <Laid on={newLook} className={s.counted}>
-          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.carton, true)}>
+          <section data-kept="" {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.carton, true)}>
             <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Corpus coverage</h2>
             <p className="t-body mt-[var(--s2)] max-w-3xl">
               Counts of evidence that exists. No readiness score and no percentage: a single number over these

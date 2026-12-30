@@ -226,7 +226,7 @@ export default function CoachPassbookPage() {
       showShellHeader={false}
     >
       <div className={newLook ? s.desk : 'space-y-[var(--s5)]'}>
-        <header className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+        <header data-kept="" className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           {newLook ? null : <p className="t-eyebrow">Records</p>}
           <h1 className={newLook ? s.title : 't-command mt-[var(--s3)] text-[length:var(--t-xl)]'}>Passbook</h1>
           <div className={newLook ? undefined : 'mt-[var(--s3)]'}><BackHome /></div>

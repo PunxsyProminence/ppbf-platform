@@ -4130,7 +4130,7 @@ export default function CoachWorkspace() {
                   7a-2): each of their pages is in Class, Plan or Safety. */}
 
               <section className="grid gap-[var(--s3)] md:grid-cols-3">
-                <article className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
+                <article data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
                   <p className="t-eyebrow">Readiness Alerts</p>
                   {readinessTrackingAvailable ? (
                     <>
@@ -5523,7 +5523,7 @@ export default function CoachWorkspace() {
                 chatContext="Coach Workspace"
               />
 
-              <div className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+              <div data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
                 <h3 className="t-eyebrow">SHADOW Coach Assistant</h3>
                 <p className="t-body text-[color:var(--bone-400)]">Ask questions about session management, athlete readiness, goals, tasks, or coaching strategy.</p>
               </div>

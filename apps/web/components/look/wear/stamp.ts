@@ -47,8 +47,8 @@ const KINDS: readonly (readonly [Kind, on: string, ways: number, holds: boolean]
   ['pad', own('AthleteCornerRoom', 'pad'), 1, false],
   ['brass', all(OWN_BRASS), 1, true],
   ['steel', all(OWN_STEEL), 1, false],
-  ['frame-14', all(OWN_FRAMES), 1, false],
-  ['frame-8', '.chalkboard', 1, false],
+  ['frame-14', all(OWN_FRAMES), 1, true],
+  ['frame-8', '.chalkboard', 1, true],
   ['sheet', `:is(${PAPERS}, .tile, .stat)${LOOSE}, ${all(OWN_SHEETS)}`, 7, true],
   ['button', '.btn:not(.btn--danger, .btn--lever, td .btn, :is(.cb, [data-own], [data-session-bar]) *)', 3, true],
 ];
