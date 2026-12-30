@@ -287,7 +287,11 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       // Lane R7's R7-marked exit_condition / correction_path entries sit beside the lane W4-8 labels (App Overwatch's answer A on #2295).
       const isR7 = (field: string) => (field === 'exit_condition' || field === 'correction_path') && String(labels[field]?.draft ?? '').startsWith('AI draft, lane R7, 2026-11-30');
       // So does slice 5's skill_id label (SHADOW_IMPROVE_DESIGN section 10); skillFamilies.test.ts pins those cells.
-      const isS5 = (field: string) => field === 'skill_id' && labels[field]?.draft === 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)';
+      const isS5 = (field: string) => field === 'skill_id' && [
+        'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+        'AI draft, lane ALGO-IMPROVE-S5B-FOOTWORK, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+        'AI draft, lane ALGO-IMPROVE-S5C-TECHNICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+      ].includes(labels[field]?.draft);
       expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
       for (const field of LABELLED) {
         expect(labels[field].status).toBe('INFERRED');

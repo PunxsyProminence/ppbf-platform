@@ -15,10 +15,10 @@ const minorWithNoLimits: ShadowAthleteLimits = { athleteId: 'fake-athlete', mino
 const adult: ShadowAthleteLimits = { athleteId: 'fake-athlete', minorLimits: { athleteIsMinor: false, limits: NO_LIMITS }, contactCap: null };
 
 describe('limits first', () => {
-  // Every part of the input but the target and the limits throws when it is read.
+  // Every part of the input but the limits throws when it is read, the target too.
   const untouchable = (reading: ShadowAthleteLimits | null): GatherInput => {
-    const input = { target: { kind: 'behaviour', behaviourKey: 'bk_fake11', skillId: 'SK-FAKE-01' }, limits: { reading, hardOpenDaysIn7: 0 } };
-    for (const part of ['harderThan', 'drills', 'gymDrills', 'easierLinks', 'templates', 'earlierWork', 'uncodedDrills']) {
+    const input = { limits: { reading, hardOpenDaysIn7: 0 } };
+    for (const part of ['target', 'harderThan', 'drills', 'gymDrills', 'easierLinks', 'templates', 'earlierWork', 'uncodedDrills']) {
       Object.defineProperty(input, part, { get: () => { throw new Error(`read ${part}`); }, enumerable: true });
     }
     return input as unknown as GatherInput;

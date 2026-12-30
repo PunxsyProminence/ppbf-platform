@@ -68,8 +68,9 @@ const drill = (lineage: string, over: Partial<GatherDrill> = {}): GatherDrill =>
     ...over,
   };
 };
-const runs = (d: GatherDrill, over: { active?: boolean; cues?: string[] | null } = {}) => ({
-  reference_lineage_id: d.lineage_id, reference_version: d.version, active: true, cues: ['made-up gym cue'], ...over });
+const runs = (d: GatherDrill, over: { drill_id?: string; active?: boolean; cues?: string[] | null } = {}) => ({
+  drill_id: `gym-${d.lineage_id}-v${d.version}`, reference_lineage_id: d.lineage_id, reference_version: d.version, active: true, cues: ['made-up gym cue'],
+  ...over });
 const link = (drillLineage: string, easierLineage: string, removedAt: string | null = null) => ({
   drill_lineage_id: drillLineage, easier_lineage_id: easierLineage, removed_at: removedAt });
 const step = (ordinal: number, d: GatherDrill | null, level: ScaleLevel | null = null, contact = 'none'): GatherTemplate['items'][number] => ({
@@ -80,6 +81,8 @@ const template = (lineage: string, items: GatherTemplate['items'], over: Partial
 const did = (d: GatherDrill | null, level: ScaleLevel | null, delivery: (typeof DELIVERIES)[number] = 'delivered') => ({
   option: d === null ? null : { kind: 'drill' as const, lineage: d.lineage_id, version: d.version, demandLevel: level }, delivery });
 const read = (...executions: Array<{ option: OptionIdentity | null; delivery: (typeof DELIVERIES)[number] }>): GatherEarlierWork => ({ state: 'read', executions });
+const didWorkout = (t: GatherTemplate, delivery: (typeof DELIVERIES)[number] = 'delivered') => ({
+  option: { kind: 'workout' as const, lineage: t.lineage_id, version: t.version, demandLevel: null }, delivery });
 
 const JAB = drill('jab', { skill_id: CODE, name: 'Jab on the line' });
 const SEC = drill('sec', { secondary_skills: [{ skill_id: CODE }], name: 'Hook with a jab finish', field_drafts: undefined });
@@ -102,6 +105,20 @@ const COND = drill('cond', { skill_id: CODE, discipline: 'conditioning', cues: [
 const TWO1 = drill('two', { skill_id: CODE, superseded_at: OLD });
 const TWO2 = drill('two', { skill_id: CODE, version: 2 });
 const NUL = drill('nul', { skill_id: CODE, name: 'Jab, gym drill with no cue list' });
+const S5 = drill('s5', { skill_id: CODE, field_drafts: { skill_id: true, scale_levels: { A: true, B: null } },
+  scale_levels: levels({}, { A: 'scaffold_needs_coach_review', B: 'literature_grounded_draft' }) });
+// Ruling 8231072103 point 2: older versions, each with the current one beside it.
+const J1 = drill('jab', { skill_id: CODE, superseded_at: OLD, name: 'Jab on the line' });
+const J2 = drill('jab', { skill_id: CODE, version: 2, superseded_at: OLD, name: 'Jab on the line' });
+const J3 = drill('jab', { skill_id: CODE, version: 3, name: 'Jab on the line' });
+const UNC1 = drill('unc', { skill_id: null, superseded_at: OLD, name: 'Slip rope rounds' });
+const UNC2 = drill('unc', { skill_id: null, version: 2, name: 'Slip rope rounds' });
+const LVL1 = drill('lvl', { skill_id: null, superseded_at: OLD, name: 'Pad rounds' });
+const LVL2 = drill('lvl', { skill_id: null, version: 2, name: 'Pad rounds', scale_levels: levels().slice(0, 2) });
+const TW1 = template('t-w', [step(1, null)], { active: false, superseded_at: OLD });
+const TW2 = template('t-w', [step(1, null)], { version: 2 });
+const UP = drill('up', { skill_id: CODE, name: 'Jab up to sparring', scale_levels: levels({ B: 'light_technical', C: 'controlled_sparring' }) });
+const SPAR = drill('spo', { name: 'Bag rounds at a sparring level', scale_levels: levels({ A: 'controlled_sparring', B: 'controlled_sparring', C: 'controlled_sparring' }) });
 /** JSON cannot hold undefined: the heat row is left out of the record, so the key is absent. */
 const omitHeat = (limits: ShadowAthleteLimits): ShadowAthleteLimits => {
   const minorLimits = limits.minorLimits as MinorLimits;
@@ -165,9 +182,8 @@ const CASES: readonly GoldenCase[] = [
     input: base({ drills: [JAB, SEC, COND, TWO2, NUL], gymDrills: [runs(JAB, { cues: [] }), runs(SEC, { active: false }), runs(COND, { cues: null }), runs(TWO1),
       runs(NUL, { cues: null })] }) },
   { id: 'marks', covers: 'a drafted skill code and level texts, a scaffold, and marks that were not checked',
-    input: base({ drills: [drill('s5', { skill_id: CODE, field_drafts: { skill_id: true, scale_levels: { A: true, B: null } },
-      scale_levels: levels({}, { A: 'scaffold_needs_coach_review', B: 'literature_grounded_draft' }) }), SEC,
-      drill('secd', { secondary_skills: [{ skill_id: CODE }], name: 'Hook, jab second' })] }) },
+    input: base({ drills: [S5, SEC, drill('secd', { secondary_skills: [{ skill_id: CODE }], name: 'Hook, jab second' })],
+      templates: [template('t-s5', [step(1, S5)])] }) },
   { id: 'earlier-work-level-not-recorded', covers: "work on a drill at no recorded level: that drill's levels are not known, another drill's are not tried yet",
     input: base({ drills: [JAB, SEC], earlierWork: read(did(JAB, null)) }) },
   { id: 'adult-limit-rows-omitted-or-blank', covers: 'an adult whose heat row is left out and whose supervision words are blank: not read, never "not set"',
@@ -179,6 +195,93 @@ const CASES: readonly GoldenCase[] = [
   { id: 'drill-text-passes-through', covers: "a drill's own words are shown as written, whatever they say",
     input: base({ drills: [drill('own', { skill_id: CODE, name: 'Best ready drill: it worked, proved, failed (recommended)',
       stop_rules: [{ stop_rule_id: 'stop-own', condition_text: 'Stop when the athlete is not ready', rule_kind: 'other', origin: 'drill' }] })] }) },
+  // App Overwatch's ruling 8231072103 on #3212, one case or more for each point.
+  { id: 'newer-version-earlier-work', covers: 'work on older versions: each stays as recorded, with the current version beside it at the same level, '
+      + 'no work moved to it; the newer version without that level said in a note; an older workout with its current one',
+    input: base({ drills: [JAB, UNC1, UNC2, LVL1, LVL2], gymDrills: [runs(UNC2)], templates: [TW1, TW2],
+      earlierWork: read(did(UNC1, 'B'), did(LVL1, 'C'), didWorkout(TW1)) }) },
+  { id: 'harder-older-version', covers: 'harder than an older version: its next level and the current version\'s, and a step on the current drill matches '
+      + 'by version and level, never by lineage alone',
+    input: base({ harderThan: { lineage: 'jab', version: 2, demandLevel: 'A' }, drills: [J1, J2, J3], gymDrills: [runs(J2)],
+      templates: [template('t-v1b', [step(1, J1, 'B')]), template('t-v2b', [step(1, J2, 'B')]), template('t-v3b', [step(1, J3, 'B')]),
+        template('t-v3c', [step(1, J3, 'C')]), template('t-v3none', [step(1, J3)])] }) },
+  { id: 'harder-newer-lacks-level', covers: 'harder than an older version whose current version lacks the next level: said, not filled in',
+    input: base({ harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' },
+      drills: [J1, drill('jab', { skill_id: CODE, version: 2, name: 'Jab on the line', scale_levels: levels().slice(0, 1) })] }) },
+  { id: 'harder-withdrawn-drill-work-counted', covers: 'harder than a withdrawn drill the athlete did: its work is counted before it is listed, '
+      + 'so the next level reads as recorded, never as not tried yet',
+    input: base({ harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' }, drills: [drill('jab', { skill_id: CODE, active: false, name: 'Jab on the line' })],
+      gymDrills: [runs(JAB, { active: false })], earlierWork: read(did(JAB, 'A'), did(JAB, 'B'), did(JAB, 'B')) }) },
+  { id: 'done-in-a-workout', covers: 'a drill done inside a workout, at its level or at no level, reads not known; planned work in a workout does not count',
+    input: base({ drills: [JAB, SEC],
+      templates: [template('t-a', [step(1, JAB, 'A')]), template('t-any', [step(1, SEC)]), template('t-c', [step(1, JAB, 'C')])],
+      earlierWork: read(didWorkout(template('t-a', [])), didWorkout(template('t-any', []), 'unknown'), didWorkout(template('t-c', []), 'planned')) }) },
+  { id: 'earlier-work-not-done-and-gym-run', covers: 'planned and undelivered work counted, not listed; a withdrawn lineage the gym runs at that exact version '
+      + 'listed; one the gym runs at another version, and a replaced version with no current one, counted',
+    input: base({ drills: [JAB, drill('pl', { skill_id: null }), drill('nd', { skill_id: null }), drill('wd', { skill_id: null, active: false }),
+      drill('wd2', { skill_id: null, version: 2, active: false }), drill('rep', { skill_id: null, superseded_at: OLD }),
+      drill('rep', { skill_id: null, version: 2, active: false })],
+      gymDrills: [runs(drill('wd')), runs(drill('wd2'))],
+      earlierWork: read(did(drill('pl'), 'A', 'planned'), did(drill('nd'), 'A', 'not_delivered'), did(drill('wd'), 'B'),
+        did(drill('wd2', { version: 2 }), 'B'), did(drill('rep'), 'A', 'unknown')) }) },
+  { id: 'gym-two-live-rows', covers: 'two live gym drills on one version: the one that meets the cue rule, whatever their order; the newest version run; '
+      + "the gym's cues for another version never decide the cue rule",
+    input: base({ drills: [JAB, TWO2, drill('cv', { skill_id: CODE, version: 2 })],
+      gymDrills: [runs(JAB, { drill_id: 'gym-a', cues: [] }), runs(JAB, { drill_id: 'gym-b' }), runs(TWO1), runs(TWO2),
+        runs(drill('cv'), { cues: [] })] }) },
+  { id: 'marks-step-no-level', covers: "a workout step with no level gives each of the drill's levels with its mark", input: base({ drills: [S5],
+      templates: [template('t-s5', [step(1, S5)])] }) },
+  { id: 'energy-harder-asked', covers: 'energy with a harder option asked: the question is not used, and the list says so',
+    input: base({ target: { kind: 'energy' }, harderThan: { lineage: 'missing', version: 1, demandLevel: 'A' } }) },
+  { id: 'workout-limits-every-step', covers: "a minor's cap: a step stored at a sparring level, a step on an unmatched drill at one, a step with no level on a "
+      + 'drill whose C is one, and an older workout version with such a step beside its current one',
+    input: base({ limits: { reading: minor(cap('light_technical', 2)), hardOpenDaysIn7: 0 }, drills: [JAB, UP, SPAR],
+    templates: [template('t-stored', [step(1, JAB, 'A', 'controlled_sparring')]), template('t-unmatched', [step(1, JAB, 'A'), step(2, SPAR, 'A')]),
+      template('t-up', [step(1, UP)]),
+      template('t-old', [step(1, JAB, 'A', 'controlled_sparring')], { active: false, superseded_at: OLD }), template('t-old', [step(1, JAB, 'A')], { version: 2 })],
+    earlierWork: read(didWorkout(template('t-old', []))) }) },
+  { id: 'flags-universal-b-to-c', covers: "harder than level B, so C; the drill's and the workout's authorization flags; a universal stop rule",
+    input: base({ harderThan: { lineage: 'au', version: 1, demandLevel: 'B' }, drills: [drill('au', { skill_id: CODE, requires_coach_authorization: true,
+      universal_stop_rules: [{ universal_rule_id: 'ust_fake11', condition_text: 'made-up gym-wide stop rule', rule_kind: 'safety', origin: 'universal' }] })],
+    templates: [template('t-au', [step(1, drill('au'), 'C')], { requires_coach_authorization: true })] }) },
+  { id: 'drill-with-no-level', covers: 'a drill with no demand level: one option with no level, named, not dropped',
+    input: base({ drills: [drill('nolvl', { skill_id: CODE, scale_levels: [] })] }) },
+  { id: 'adult-heat-zero', covers: 'a heat number of 0 minutes is a number the coach set, not unreadable',
+    input: base({ limits: { reading: adult({ heat_exposure_minutes_per_session: { ...HEAT, value_number: 0 } }), hardOpenDaysIn7: 0 } }) },
+  { id: 'adult-heat-no-id', covers: 'a heat row with no limit id is not read, never shown as set',
+    input: base({ limits: { reading: adult({ heat_exposure_minutes_per_session: { ...HEAT, limit_id: '' } }), hardOpenDaysIn7: 0 } }) },
+  { id: 'easier-link-one-step', covers: "easier links followed one step only; one drill linked from two, with both reasons; one note for a withdrawn drill two link to",
+    input: base({ drills: [JAB, SEC, EASY, OUT, GONE], easierLinks: [link('jab', 'easy'), link('sec', 'easy'), link('easy', 'out'), link('jab', 'gone'), link('sec', 'gone')] }) },
+  { id: 'energy-earlier-workout', covers: 'energy, with no drill at all: a workout the athlete did is listed',
+    input: base({ target: { kind: 'energy' }, drills: [], templates: [template('t-free', [step(1, null)])], earlierWork: read(didWorkout(template('t-free', []))) }) },
+  // App Overwatch's ruling 2 (8233317809 on #3212): point 1, and the faults the reviewers planted.
+  { id: 'done-in-a-workout-beside-planned', covers: "a drill done in a delivered workout and only planned on its own reads not known, with its own counts; "
+      + 'one delivered on its own and in the workout stays recorded, with its own counts only',
+    input: base({ drills: [JAB, SEC], templates: [template('t-w', [step(1, JAB, 'A'), step(2, SEC, 'A')])],
+      earlierWork: read(didWorkout(template('t-w', [])), did(JAB, 'A', 'planned'), did(SEC, 'A')) }) },
+  { id: 'done-in-a-workout-beside-not-delivered', covers: 'a drill done in a delivered workout and not delivered on its own reads not known, with its own counts',
+    input: base({ drills: [JAB], templates: [template('t-w', [step(1, JAB, 'A')])],
+      earlierWork: read(didWorkout(template('t-w', [])), did(JAB, 'A', 'not_delivered')) }) },
+  { id: 'newer-version-past-limit', covers: "two older versions within a minor's cap, done; the current one passes it and is listed under its own heading",
+    input: base({ limits: { reading: minor(cap('light_technical', 2)), hardOpenDaysIn7: 0 },
+      drills: [drill('rp', { skill_id: null, superseded_at: OLD }), drill('rp', { skill_id: null, version: 2, superseded_at: OLD }),
+        drill('rp', { skill_id: null, version: 3, scale_levels: levels({ B: 'controlled_sparring' }) })],
+      earlierWork: read(did(drill('rp'), 'B'), did(drill('rp', { version: 2 }), 'B')) }) },
+  { id: 'done-in-a-withdrawn-workout', covers: 'delivered work on a withdrawn workout still says its drill, which is current, was done in a workout',
+    input: base({ drills: [JAB], templates: [template('t-gone', [step(1, JAB, 'A')], { active: false })],
+      earlierWork: read(didWorkout(template('t-gone', []))) }) },
+  { id: 'newer-version-unknown-work', covers: 'work not known to be delivered on an older version: the current version is beside it too',
+    input: base({ drills: [UNC1, UNC2], earlierWork: read(did(UNC1, 'B', 'unknown')) }) },
+  { id: 'step-no-level-missing-level', covers: "a step with no level on a drill without level C: marks for the drill's own levels only",
+    input: base({ drills: [drill('ab', { skill_id: CODE, scale_levels: levels().slice(0, 2) })],
+      templates: [template('t-ab', [step(1, drill('ab', { skill_id: CODE, scale_levels: levels().slice(0, 2) }))])] }) },
+  { id: 'planned-and-not-delivered-apart', covers: 'a listed option with planned and undelivered work of its own: each counted apart',
+    input: base({ earlierWork: read(did(JAB, 'A', 'planned'), did(JAB, 'A', 'not_delivered')) }) },
+  { id: 'throws-duplicate-demand-level', covers: 'one demand level twice on a drill',
+    input: base({ drills: [drill('jab', { skill_id: CODE, scale_levels: [...levels(), { scale_level: 'C', contact_level: 'none', authoring_state: 'authored' }] })] }) },
+  { id: 'throws-uncoded-negative', covers: 'the uncoded count is below zero', input: base({ uncodedDrills: -1 }) },
+  { id: 'throws-harder-level', covers: 'a harder option asked at a level that is not A, B or C',
+    input: base({ harderThan: { lineage: 'jab', version: 1, demandLevel: 'D' as ScaleLevel } }) },
   { id: 'throws-duplicate-drill', covers: 'one drill version twice', input: base({ drills: [JAB, JAB] }) },
   { id: 'throws-duplicate-template', covers: 'one workout version twice',
     input: base({ templates: [template('t-jab', [step(1, JAB, 'A')]), template('t-jab', [step(1, JAB, 'A')])] }) },
@@ -195,7 +298,7 @@ const CASES: readonly GoldenCase[] = [
     input: base({ harderThan: { lineage: 'missing', version: 1, demandLevel: 'A' } }) },
 ];
 
-const THROWS = ['duplicate_drill_version', 'duplicate_template_version', 'step_drill_not_supplied', 'earlier_work_not_supplied',
+const THROWS = ['duplicate_drill_version', 'duplicate_demand_level', 'duplicate_template_version', 'step_drill_not_supplied', 'earlier_work_not_supplied',
   'earlier_work_delivery', 'harder_than_not_supplied', 'linked_drill_not_supplied', 'uncoded_drills_not_counted'];
 
 function run(c: GoldenCase): unknown {
@@ -247,16 +350,17 @@ describe('gather options golden vectors', () => {
     const uniq = (values: unknown[]) => [...new Set(values)].sort();
     expect(uniq(OUTCOMES.filter((c) => c.expected.kind === 'stopped').map((c) => c.expected.reason))).toEqual(['limits_not_set', 'limits_unavailable']);
     expect(uniq(options.flatMap((o) => o.reasons.map((r: Out) => r.via))))
-      .toEqual(['earlier_work', 'easier_link', 'harder_link', 'next_demand_level', 'skill_code', 'workout_step']);
+      .toEqual(['earlier_work', 'easier_link', 'harder_link', 'newer_version', 'next_demand_level', 'skill_code', 'workout_step']);
     expect(uniq(options.flatMap((o) => o.reasons.filter((r: Out) => r.via === 'skill_code').map((r: Out) => r.code)))).toEqual(['primary', 'secondary']);
     expect(uniq(facts.map((f) => f.gym))).toEqual(['cannot_be_picked', 'not_in_gym_drills_yet', 'retired_by_gym', 'runs_another_version', 'runs_this_version']);
     expect(uniq(listed.flatMap((c) => c.expected.notes.map((n: Out) => n.note)))).toEqual(['earlier_work_cannot_be_identified', 'earlier_work_names_no_option',
-      'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'energy_has_no_skill_code', 'linked_drill_has_no_current_version',
-      'next_demand_level_not_on_drill', 'no_demand_level_above', 'uncoded_drills']);
-    expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`)))
-      .toEqual(['not_known:not_read_yet', 'not_known:some_work_names_no_level', 'not_known:some_work_names_no_option', 'not_tried_yet:', 'recorded:']);
+      'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_planned_or_not_delivered', 'energy_has_no_skill_code',
+      'harder_option_not_used_for_energy', 'linked_drill_has_no_current_version', 'newer_version_level_not_on_drill', 'next_demand_level_not_on_drill',
+      'no_demand_level_above', 'uncoded_drills']);
+    expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_in_a_workout', 'not_known:not_read_yet',
+      'not_known:some_work_names_no_level', 'not_known:some_work_names_no_option', 'not_tried_yet:', 'recorded:']);
     expect(uniq(options.map((o) => o.limits.status))).toEqual(['clear', 'confirm_first', 'not_ordered', 'past_limit']);
-    expect(uniq(facts.flatMap((f) => [f.skillCode.primaryMark, f.levelMark?.mark]).filter(Boolean))).toEqual(['draft', 'not_checked', 'not_draft']);
+    expect(uniq(facts.flatMap((f) => [f.skillCode.primaryMark, ...f.levelMarks.map((m: Out) => m.mark)]))).toEqual(['draft', 'not_checked', 'not_draft']);
     const codeReasons = options.flatMap((o) => o.reasons.filter((r: Out) => r.via === 'skill_code').map((r: Out) => ({ ...r, primaryMark: o.drill.skillCode.primaryMark })));
     // drillFieldDrafts marks the primary code only: a secondary match is never shown as reviewed, whatever the primary's mark.
     expect(uniq(codeReasons.filter((r) => r.code === 'secondary').map((r) => `${r.mark}<${r.primaryMark}`))).toEqual(['not_checked<not_checked', 'not_checked<not_draft']);
@@ -275,6 +379,23 @@ describe('gather options golden vectors', () => {
       expect([id, expected.pastALimit.filter((o: Out) => o.limits.status !== 'past_limit')]).toEqual([id, []]);
     }
     expect(listed.some((c) => c.expected.pastALimit.length > 0 && c.expected.options.length > 0)).toBe(true);
+  });
+
+  it("each option's counts are exactly the work that names it: none moves to a newer version, and none is lost before it is listed", () => {
+    for (const { id, input, expected } of listed) {
+      const work = input.earlierWork;
+      if (work.state !== 'read') continue;
+      for (const o of all(expected)) {
+        const named = work.executions.filter((e) => e.option !== null && gatherOptionKey(e.option) === o.key);
+        const counts = Object.fromEntries(DELIVERIES.map((d) => [d, named.filter((e) => e.delivery === d).length]));
+        // Done in a workout keeps the option's own counts, none of them delivered or unknown (ruling 2, point 1).
+        if (o.earlier.why === 'done_in_a_workout') {
+          expect([id, o.key, o.earlier, counts.delivered + counts.unknown]).toEqual([id, o.key, { state: 'not_known', why: 'done_in_a_workout', ...counts }, 0]);
+        } else {
+          expect([id, o.key, o.earlier]).toEqual([id, o.key, named.length > 0 ? { state: 'recorded', ...counts } : expect.not.objectContaining({ state: 'recorded' })]);
+        }
+      }
+    }
   });
 
   it('"not tried yet" is said only when earlier work was read and every row of it names an option', () => {

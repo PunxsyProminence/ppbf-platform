@@ -30,7 +30,11 @@ const DRAFT_MARK = 'AI draft, lane L2b, 2026-11-16 (OD-2026-11-15-002 ruling 2)'
 const R7_DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
 // Slice 5 of SHADOW_IMPROVE_DESIGN section 10 drafts a skill_id on library drills, any lane's, one category per PR, with its own marker;
 // skillFamilies.test.ts pins those cells.
-const S5_SKILL_MARK = 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)';
+const S5_SKILL_MARKS: readonly unknown[] = [
+  'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+  'AI draft, lane ALGO-IMPROVE-S5B-FOOTWORK, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+  'AI draft, lane ALGO-IMPROVE-S5C-TECHNICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+];
 // Lane N72 batches 3 and 2 (2026-12-17; App Overwatch's answer A on #2833): 68 + 77 new drills with stage keys, so
 // they are lane-2 drills here and meet every L2b shape rule in full. They carry N72's own draft mark on every drafted field.
 const N72_DRILL_MARK = 'AI draft, lane N72 (written by ChatGPT, applied and checked by Claude), 2026-12-16 (OD-2026-11-19-030; OD-2026-11-20-001 OW27-09; OD-2026-11-15-011)';
@@ -192,7 +196,7 @@ describe('lane-2 drill drafts (lane L2b)', () => {
         // (App Overwatch's answer A on #2293); r7DrillExitCorrection.test.ts pins those cells. Every other field needs the L2b marker.
         // Lane N72's drills carry N72's mark on every drafted field, exit and correction included, and are tallied apart.
         // Lane BT-1's drills carry BT's mark on every drafted field and are tallied apart in the same way; so do lane CAMP-1's.
-        if (field === 'skill_id' && label.draft === S5_SKILL_MARK) {
+        if (field === 'skill_id' && S5_SKILL_MARKS.includes(label.draft)) {
           checkLabel(`${row.drill_id} ${field}`, label, problems);
           continue;
         }
