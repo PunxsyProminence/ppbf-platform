@@ -11,6 +11,9 @@ import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { PASSBOOK_PAGE, PROGRESSION_INTELLIGENCE_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, isPlainClick } from '@/components/decisionLoopArrival';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './PassbookTray.module.css';
 
 // PASSBOOK GAPS -- the first page over `/api/pilot/passbook/gaps`.
 //
@@ -100,6 +103,12 @@ function day(value: string): string {
 }
 
 export default function CoachPassbookGapsPage() {
+  // In the new look the queue is the wire tray on the coach's desk, a passbook lying open for each gap, top to bottom in
+  // the server's order. One page, two drawings: the read and the words are the same lines, and only what they are drawn
+  // on is chosen here.
+  const newLook = useRoomLook('passbookGaps') === 'new';
+  const lay = (old: string, tray: string, paper = false) =>
+    newLook ? { className: tray, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [items, setItems] = useState<GapQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refused, setRefused] = useState(false);
@@ -144,17 +153,17 @@ export default function CoachPassbookGapsPage() {
           <main>, so it supplies `room--floor` itself. Nothing inside adds a
           second `room--*` -- a nested room is two grounds fighting. */}
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...lay('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...lay('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Passbook Gaps</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Passbook Gaps</h1>
             <ClusterNav cluster="who-needs-me" />
-            <p className="t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+            <p {...lay('t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.says)}>
               Every open gap in your athletes&rsquo; books, worst attendance first. Each row carries the
               day that athlete was last in the gym and how many recorded absent days have gone by since.
               The order is the triage &mdash; it is the server&rsquo;s, not this page&rsquo;s.
             </p>
-            <p className="t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-400)]">
+            <p {...lay('t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-400)]', s.slip, true)}>
               This is a queue of gaps, not of absences. An athlete with no gap opened on their book does
               not appear here however long they have been away.
             </p>
@@ -179,7 +188,7 @@ export default function CoachPassbookGapsPage() {
               <span className="working">Reading the books...</span>
             </div>
           ) : items.length === 0 ? (
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div {...lay('mat-leather rounded-[var(--r-lg)]', s.tray)}>
               <div className="empty">
                 <div className="empty-title">No open gaps in these books</div>
                 <p className="empty-msg mx-auto">
@@ -189,13 +198,14 @@ export default function CoachPassbookGapsPage() {
               </div>
             </div>
           ) : (
-            <ul className="space-y-[var(--s4)]">
+            <ul {...lay('space-y-[var(--s4)]', s.tray)}>
               {items.map((item) => {
                 const badge = severityBadge(item.severity);
-                return (
-                  <li key={item.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <span className="font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]">{item.athlete_name}</span>
+                /* The two pages of the open book: whose it is and the days on record, then the entry that is open. */
+                const whose = (
+                  <>
+                    <div {...lay('flex flex-wrap items-center gap-[var(--s3)]', s.owner)}>
+                      <span {...lay('font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]', s.name)}>{item.athlete_name}</span>
                       <span className={`badge ${badge.className}`}>
                         <i aria-hidden="true">{badge.glyph}</i>
                         {item.severity}
@@ -206,25 +216,28 @@ export default function CoachPassbookGapsPage() {
                         the row above the one under it. Both figures are
                         stated as what they are -- recorded days, not a claim
                         about the athlete's life. */}
-                    <dl className="mt-[var(--s4)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s3)]">
+                    <dl {...lay('mt-[var(--s4)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s3)]', s.days)}>
                       <div>
-                        <dt className="t-eyebrow">Last in the gym</dt>
-                        <dd className="t-data t-data--lg mt-[var(--s1)]">
+                        <dt {...lay('t-eyebrow', s.column)}>Last in the gym</dt>
+                        <dd {...lay('t-data t-data--lg mt-[var(--s1)]', s.figure)}>
                           {item.last_attended_on ? day(item.last_attended_on) : 'No recorded visit'}
                         </dd>
                       </div>
                       <div>
-                        <dt className="t-eyebrow">Recorded absent days since</dt>
-                        <dd className="t-data t-data--lg mt-[var(--s1)]">{item.recorded_absences_since_last_visit}</dd>
+                        <dt {...lay('t-eyebrow', s.column)}>Recorded absent days since</dt>
+                        <dd {...lay('t-data t-data--lg mt-[var(--s1)]', s.figure)}>{item.recorded_absences_since_last_visit}</dd>
                       </div>
                     </dl>
-
-                    <p className="t-body mt-[var(--s4)] text-[length:var(--t-md)]">
+                  </>
+                );
+                const entry = (
+                  <>
+                    <p {...lay('t-body mt-[var(--s4)] text-[length:var(--t-md)]', s.entry)}>
                       <span className="font-semibold text-[color:var(--bone-100)]">{humanize(item.gap_type)}</span>
                       {' '}&mdash; {item.gap_description}
                     </p>
 
-                    <p className="t-muted mt-[var(--s3)]">
+                    <p {...lay('t-muted mt-[var(--s3)]', s.opened)}>
                       Opened {day(item.created_at)} &middot; detected from {humanize(item.detected_from)}
                       {' '}&middot; status {humanize(item.status)}
                     </p>
@@ -241,7 +254,7 @@ export default function CoachPassbookGapsPage() {
                         hand-off keys are the shared constants. */}
                     <Link
                       href="/coach/progression-intelligence"
-                      className="btn btn--ghost mt-[var(--s4)] min-h-[var(--tap)] text-[length:var(--t-md)]"
+                      {...lay('btn btn--ghost mt-[var(--s4)] min-h-[var(--tap)] text-[length:var(--t-md)]', `btn btn--ghost ${s.act}`)}
                       onClick={(event) => {
                         if (isPlainClick(event)) handOffArrivalAthlete(item.athlete_id, PROGRESSION_INTELLIGENCE_PAGE);
                       }}
@@ -250,20 +263,31 @@ export default function CoachPassbookGapsPage() {
                     </Link>
                     <Link
                       href="/coach/passbook"
-                      className="btn btn--ghost mt-[var(--s4)] ml-[var(--s3)] min-h-[var(--tap)] text-[length:var(--t-md)]"
+                      {...lay('btn btn--ghost mt-[var(--s4)] ml-[var(--s3)] min-h-[var(--tap)] text-[length:var(--t-md)]', `btn btn--ghost ${s.act}`)}
                       onClick={(event) => {
                         if (isPlainClick(event)) handOffArrivalAthlete(item.athlete_id, PASSBOOK_PAGE);
                       }}
                     >
                       Open passbook
                     </Link>
+                  </>
+                );
+                return newLook ? (
+                  <li key={item.gap_id} className={s.book}>
+                    <div className={s.left} data-paper>{whose}</div>
+                    <div className={s.right} data-paper>{entry}</div>
+                  </li>
+                ) : (
+                  <li key={item.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+                    {whose}
+                    {entry}
                   </li>
                 );
               })}
             </ul>
           )}
 
-          <div className="mt-[var(--s5)]">
+          <div className={newLook ? undefined : 'mt-[var(--s5)]'}>
             <BackHome className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)]" />
           </div>
         </div>
