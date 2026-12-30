@@ -5,9 +5,9 @@
    stays in sight. How a proposal or an outcome stands is the word on its tag, never the paper. AN OFFICE ROOM. Drawn
    here; no photograph, no logo. Buttons, fields, tags and notices are the house look's; the two rubber stamps are ours. */
 
-.room { --t-xs: 19.2px; --t-sm: 20px; --tape: #ecd07f; --bar: 0px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; max-width: 1360px; margin: 0 auto; }
+.room { --t-xs: 19.2px; --t-sm: 20px; --tape: #ecd07f; --bar: 0px; --block: 0px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; max-width: 1360px; margin: 0 auto; }
 .room > * { min-width: 0; }
-.room :is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-block: min(calc(var(--bar) + 124px), 60vh) min(110px, 20vh); }
+.room :is(a, button, input, select, textarea, summary, [tabindex], [role='alert']) { scroll-margin-block: min(calc(var(--bar) + var(--block) + 14px), 60vh) min(110px, 20vh); }
 .room :is(p, li, span, h2, h3, h4) { overflow-wrap: anywhere; }
 
 @media screen {
@@ -18,11 +18,19 @@
   /* ------------------------------------------------- the name on the desk */
   .who { display: contents; }
   .plate { position: sticky; top: var(--bar-now, var(--bar)); z-index: 20; padding: 8px 34px 9px; border: 3px solid #17100b; border-bottom-width: 9px; background: radial-gradient(circle at 16px 50%, #f1dca4 0 3px, #6e5018 4px 6px, transparent 7px), radial-gradient(circle at calc(100% - 16px) 50%, #f1dca4 0 3px, #6e5018 4px 6px, transparent 7px), linear-gradient(rgb(255 226 170 / .16), transparent 30%, rgb(0 0 0 / .3)), #4a2817 url('/look/wall-walnut.webp') center / 900px; box-shadow: inset 0 0 0 2px #b98d3e, 0 14px 18px rgb(0 0 0 / .6); text-shadow: none; }
-  .plate > label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; margin: 0; }
-  .plate.plate span { font-size: 21px; }
+  .plate { display: grid; grid-template-columns: minmax(76px, auto) minmax(0, 1fr); grid-template-rows: 1fr auto; column-gap: 16px; align-items: center; scroll-margin-top: var(--bar); }
+  .plate[data-loose] { position: static; }
+  .plate > label { display: contents; }
+  .plate.plate span { grid-area: 1 / 1 / 3 / 2; margin: 0; font-size: 21px; }
+  .plate > label > select { grid-area: 1 / 2 / 3 / 3; }
+  /* Under the word "Athlete", where there is room for it, so that nothing moves when it comes and goes. */
+  .plate:has(> .reading) span { grid-area: 1 / 1 / 2 / 2; align-self: end; }
+  .plate > .reading { grid-area: 2 / 1 / 3 / 2; margin: 0; color: #ffd98c; font: 700 19.2px/1.2 var(--font-body); }
+  .plate > :is(p:not(.reading), button) { grid-column: 1 / -1; justify-self: start; }
+  .plate > button { min-height: 56px; margin: 10px 0 6px; }
   .plate.plate select { width: 100%; min-height: 56px; font: 400 27px/1.2 var(--head); letter-spacing: .02em; text-overflow: ellipsis; }
-  .plate > p { --restricted-ink: #17120e; margin: 12px 0 0; padding: 10px 14px; border-left: 12px solid #6b2a04; background: #ffe2bf; color: #17120e; font-size: 20px; line-height: 1.35; }
-  .plate[data-name]::after { content: attr(data-name); content: attr(data-name) / ''; display: block; margin-top: 6px; overflow-wrap: anywhere; color: #fff4d9; font: 700 20px/1.2 var(--font-body); }
+  .plate > p:not(.reading) { --ink: #17120e; --restricted-ink: #17120e; justify-self: stretch; margin: 12px 0 0; padding: 10px 14px; border-left: 12px solid #6b2a04; background: #ffe2bf; color: #17120e; font-size: 20px; line-height: 1.35; }
+  .plate[data-name]::after { content: attr(data-name); content: attr(data-name) / ''; grid-column: 1 / -1; order: 1; margin-top: 6px; overflow-wrap: anywhere; color: #fff4d9; font: 700 20px/1.2 var(--font-body); }
   /* What there is to say about the roster or a read: a slip under the block, gone when there is nothing. */
   .said { display: grid; justify-items: start; gap: 14px; padding: 14px 20px 16px; border-left: 12px solid #17100b; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 14px rgb(0 0 0 / .5); }
   .said:empty { display: none; }
@@ -52,20 +60,27 @@
   .desk .tray > div > *, .desk .blotter > div > *, .desk .pad > div > article { margin: 0; }
   .tray > div > p { padding: 12px 14px; background: #15130f; }
   .tray > div:empty, .blotter > div:empty, .pad > div:empty { display: none; }
+  .desk section > div[data-reading]:empty { display: block; }
+  .desk section > div[data-reading]::before { content: attr(data-reading); content: attr(data-reading) / ''; display: block; padding: 12px 14px; font: 700 20px/1.4 var(--font-body); }
+  .tray > div[data-reading]::before { background: #15130f; }
   .slip, .machine { background: radial-gradient(circle at 13px 13px, #15130f 0 5px, transparent 6px) 0 4px / 26px 28px repeat-y, radial-gradient(circle at 13px 13px, #15130f 0 5px, transparent 6px) 100% 4px / 26px 28px repeat-y, linear-gradient(90deg, transparent 28px, rgb(23 16 11 / .35) 28px 29px, transparent 29px calc(100% - 29px), rgb(23 16 11 / .35) calc(100% - 29px) calc(100% - 28px), transparent calc(100% - 28px)), var(--tape); }
   .slip { padding: 20px 42px 22px; box-shadow: 0 7px 9px rgb(0 0 0 / .55); }
   .slip.slip > p { margin: 0 0 12px; font: 400 21px/1.42 var(--typed); }
   .slip.slip > p:first-child { font-size: 23px; }
   .slip.slip span { letter-spacing: 0; }
   /* What could not be read is said on a slip of its own, never where "nothing yet" is said. */
-  .desk p.unread.unread.unread { margin: 0; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #ffe2bf; color: #17120e; font: 700 20px/1.4 var(--font-body); }
+  .desk p.unread.unread.unread { --ink: #17120e; margin: 0; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #ffe2bf; color: #17120e; font: 700 20px/1.4 var(--font-body); }
   /* A rubber stamp for each of the two answers, the same size and the same ink: neither is the one to press. */
-  .answers { display: flex; flex-wrap: wrap; gap: 48px 26px; padding-top: 40px; }
-  .rubber { position: relative; min-width: 128px; min-height: 60px; padding: 8px 18px 10px; border: 3px solid #17100b; border-bottom-width: 10px; background: linear-gradient(rgb(255 240 210 / .4), transparent 40%), repeating-linear-gradient(2deg, transparent 0 7px, rgb(80 40 10 / .16) 7px 9px), #d9a566; box-shadow: 0 6px 7px rgb(0 0 0 / .5); color: #17100b; font: 400 24px/1.1 var(--head); letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+  .answers { display: flex; flex-wrap: wrap; gap: 56px; padding-top: 40px; }
+  .rubber { position: relative; min-width: 128px; min-height: 84px; padding: 40px 14px 8px; border: 3px solid #17100b; border-bottom-width: 10px; background: linear-gradient(rgb(255 240 210 / .4), transparent 40%), repeating-linear-gradient(2deg, transparent 0 7px, rgb(80 40 10 / .16) 7px 9px), #d9a566; box-shadow: 0 6px 7px rgb(0 0 0 / .5); color: #17100b; font: 400 24px/1.1 var(--head); letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
   .rubber::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 40px; height: 42px; translate: -50% 0; background: radial-gradient(circle at 14px 11px, #d98a5a 0 2px, transparent 5px), radial-gradient(circle at 50% 16px, #8a3b1c 0 13px, #17100b 14px 15.5px, transparent 16.5px), linear-gradient(90deg, transparent 12px, #17100b 12px 15px, #8a3b1c 15px 25px, #17100b 25px 28px, transparent 28px); }
+  /* The mark each one leaves, over its word. The cross is two strokes of a pen, not the mark of a medical stop. */
+  .rubber::after { content: ''; position: absolute; top: 9px; left: 50%; width: 34px; height: 28px; translate: -50% 0; background: center / contain no-repeat; }
+  .yes::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 28'%3E%3Cpath d='M2 15l5-4 7 8L30 2l3 3-18 22z' fill='%2317100b'/%3E%3C/svg%3E"); }
+  .no::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 28'%3E%3Cpath d='M5 3l4-2 9 9 9-8 3 3-9 9 9 9-4 4-9-9-10 9-3-4 9-9z' fill='%2317100b'/%3E%3C/svg%3E"); }
   .rubber:hover:not(:disabled) { background-color: #e8b87a; }
   .rubber:active:not(:disabled) { translate: 0 4px; box-shadow: 0 2px 2px rgb(0 0 0 / .5); }
-  .rubber:disabled { border-style: dashed; border-bottom-style: solid; background: #cbbfa2; color: #3b3126; box-shadow: none; cursor: default; }
+  .rubber:disabled { border-style: dashed; border-bottom-style: solid; background: #cbbfa2; color: #3b3126; box-shadow: none; opacity: 1; cursor: default; }
 
   /* The wire machine: black enamel, the tape coming out of it. Gone with the panel itself, for whoever may not ask it. */
   .machine { position: relative; --stock: none; --stock-color: transparent; --edge: transparent; padding: 62px 32px 20px; box-shadow: 0 12px 16px rgb(0 0 0 / .55); }
@@ -112,7 +127,7 @@
   .toFamily section { --stock: linear-gradient(var(--tape), var(--tape)); --stock-color: var(--tape); --edge: #17100b; }
   .toFamily section { margin-top: 18px; padding: 14px 18px 20px; }
   .toFamily section p { font-family: var(--typed); }
-  .toFamily { scroll-margin-top: min(calc(var(--bar) + 110px), 60vh); }
+  .toFamily { scroll-margin-top: min(calc(var(--bar) + var(--block) + 14px), 60vh); }
 
   /* --------------------------------------------------------- the forms' parts */
   .desk form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-block: 18px 0; padding-top: 0; border: 0; }
@@ -121,12 +136,13 @@
   .desk form label { font-size: 20px; }
   .desk label > span { display: block; margin-bottom: 8px; font-size: 20px; line-height: 1.25; }
   .desk :is(input:not([type='checkbox']), select, textarea) { width: 100%; min-width: 0; min-height: 56px; font-size: 20px; }
+  .desk :is(input, select, textarea):disabled { opacity: 1; }
   .desk input[type='date'] { max-width: 260px; }
   .desk :is(textarea, textarea:not([type])) { height: auto; min-height: 112px; max-height: 60vh; padding: 12px 14px; line-height: 1.4; field-sizing: content; }
   .desk button { min-height: 56px; }
   .desk.desk :is([role='alert'], [role='status']) { --ink: #17120e; --restricted-ink: #17120e; --brass-300: #17120e; margin-top: 16px; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #fbf6e8; color: #17120e; font: 700 20px/1.4 var(--font-body); }
   .desk.desk [role='status'] { border-left-color: #17100b; }
-  .told.told { margin: 0; padding: 12px 16px; border: 3px solid #17100b; border-left-width: 12px; background: #fbf6e8; color: #17120e; font: 700 20px/1.4 var(--font-body); }
+  .told.told { --ink: #17120e; margin: 0; padding: 12px 16px; border: 3px solid #17100b; border-left-width: 12px; background: #fbf6e8; color: #17120e; font: 700 20px/1.4 var(--font-body); }
 }
 
 @media screen and (min-width: 760px) {
@@ -146,7 +162,6 @@
   .desk > :is(.close, .incident, .habit) { grid-column: span 4; }
   .blotter { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 52px 56px 60px; --corner: 80px; align-items: start; }
   .blotter > :is(h2, h2 + p) { grid-column: 1 / -1; }
-  .blotter:has(> div:empty) > form { grid-column: 2; }
   /* Written on the left, read on the right. */
   .desk .toFamily, .desk .toAthlete > form { display: flow-root; }
   .toFamily, .toAthlete { padding-inline: 32px; }
@@ -159,7 +174,7 @@
 @media (max-width: 480px) {
   .room > :is(.desk, .plate, .said) { margin-inline: -8px; }
   .plate { padding: 5px 8px 6px; border-bottom-width: 6px; background-image: linear-gradient(rgb(255 226 170 / .16), transparent 30%, rgb(0 0 0 / .3)), url('/look/wall-walnut.webp'); }
-  .plate > label { gap: 9px; }
+  .plate { column-gap: 9px; }
   .plate.plate span { font-size: 20px; }
   .plate.plate select { min-height: 56px; font-size: 23px; }
   .desk { padding: 26px 8px 34px; }
@@ -168,8 +183,8 @@
   .blank.blank { padding: 60px 26px; }
   .tray { padding: 18px 12px; }
   .slip { padding-inline: 36px; }
-  .answers { gap: 48px 14px; }
-  .rubber { flex: 1 1 98px; min-width: 98px; padding-inline: 8px; font-size: 22px; }
+  .answers { gap: 56px 34px; justify-content: space-between; }
+  .rubber { min-width: 92px; padding-inline: 6px; font-size: 22px; }
   .pad, .deed, .card, .result { padding-inline: 16px; }
 }
 /* A phone on its side, or a page zoomed right in: the block goes up the page with everything else. */

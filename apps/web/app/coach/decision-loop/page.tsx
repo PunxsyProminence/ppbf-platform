@@ -443,21 +443,41 @@ const stuck = (one: Element | null | undefined): one is Element => !!one && /sti
  * to never stops behind either of them, or behind the phone's foot bar. The browser alone leaves a half of a tall text
  * box there: it only sees to the line that is typed on. Never for a finger or a wheel.
  */
+/** The least that must be left between the block and the foot of the screen: the tallest empty box, and air round it. */
+const ROOM_TO_WRITE = 160;
 function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: boolean, athleteId: string) {
   useEffect(() => {
     if (!desk) return undefined;
     // Looked for each time: signing in puts another bar in the place of the first one.
     const theBar = () => document.querySelector('header[data-session-bar]');
-    const measure = () => room.current?.style.setProperty('--bar', `${theBar()?.getBoundingClientRect().height ?? 0}px`);
+    const theBlock = () => room.current?.querySelector<HTMLElement>(`.${s.plate}`);
+    /** Where the phone's foot bar begins, or the screen ends. */
+    const theEnd = () => {
+      const foot = document.querySelector('.job-bar--phone');
+      const at = stuck(foot) ? foot.getBoundingClientRect() : null;
+      return at && at.height > 0 ? at.top : window.innerHeight;
+    };
+    const measure = (grown: boolean) => {
+      const bar = theBar()?.getBoundingClientRect().height ?? 0;
+      const block = theBlock();
+      room.current?.style.setProperty('--bar', `${bar}px`);
+      if (!block) return;
+      const tall = block.getBoundingClientRect().height;
+      // With a long name and the line about the athlete before on it, a small phone has no room left under it: it lets go.
+      const loose = theEnd() - bar - tall < ROOM_TO_WRITE;
+      const letsGo = loose && !block.hasAttribute('data-loose');
+      block.toggleAttribute('data-loose', loose);
+      room.current?.style.setProperty('--block', loose ? '0px' : `${tall}px`);
+      // What was just said on it is not carried off the screen with it. Not for a phone's keyboard, which is no news.
+      if (grown && letsGo) block.scrollIntoView?.({ block: 'nearest' });
+    };
     const makeWay = () => {
       const on = document.activeElement;
-      const block = room.current?.querySelector(`.${s.plate}`);
+      const block = theBlock();
       if (!on || !room.current?.contains(on) || block?.contains(on)) return;
       const at = on.getBoundingClientRect();
       const top = Math.max(0, ...[theBar(), block].filter(stuck).map((one) => one.getBoundingClientRect().bottom)) + 12;
-      const foot = document.querySelector('.job-bar--phone');
-      const footTop = stuck(foot) ? foot.getBoundingClientRect() : null;
-      const end = (footTop && footTop.height > 0 ? footTop.top : window.innerHeight) - 12;
+      const end = theEnd() - 12;
       const by = at.top < top ? at.top - top : Math.min(Math.max(0, at.bottom - end), at.top - top);
       if (Math.abs(by) > 1) window.scrollBy(0, by);
     };
@@ -465,13 +485,15 @@ function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: bo
     const tabbed = (event: KeyboardEvent) => {
       if (event.key === 'Tab') window.requestAnimationFrame(() => window.requestAnimationFrame(makeWay));
     };
-    measure();
-    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    const bar = theBar();
-    if (bar) watch?.observe(bar);
+    const resized = () => measure(false);
+    measure(true);
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure(true));
+    for (const one of [theBar(), theBlock()]) if (one) watch?.observe(one);
+    window.addEventListener('resize', resized);
     document.addEventListener('keydown', tabbed);
     return () => {
       watch?.disconnect();
+      window.removeEventListener('resize', resized);
       document.removeEventListener('keydown', tabbed);
     };
   }, [room, desk, athleteId]);
@@ -528,6 +550,14 @@ export default function DecisionLoopReviewPage() {
      athlete's read, or `outcomes:<decision id>` for one decision's outcomes.
      Each is set and cleared only by its own form or read. */
   const [errorLines, setErrorLines] = useState<Readonly<Record<string, string>>>({});
+  /* WHERE A FORM WAS LAST TOLD NO, counted: the same words said twice are said twice. In the new look that line is brought
+     into sight each time, once it is on the page: under a tray of proposals it can be a screen below the stamp that was
+     pressed, and a stamp that comes back with nothing said gets pressed again. */
+  const [toldNo, setToldNo] = useState<{ readonly at: string; readonly times: number } | null>(null);
+  useEffect(() => {
+    if (desk && toldNo) room.current?.querySelector(`[data-told="${toldNo.at}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [desk, toldNo]);
+  const showToldNo = (at: SubmitKind) => setToldNo((last) => ({ at, times: (last?.times ?? 0) + 1 }));
   function setErrorAt(at: string, text: string) {
     setErrorLines((shown) => ({ ...shown, [at]: text }));
   }
@@ -682,7 +712,7 @@ export default function DecisionLoopReviewPage() {
   const [outcomesReading, setOutcomesReading] = useState<ReadonlySet<string>>(new Set());
   /** The error line, under the form or read it belongs to; nothing anywhere else. */
   const errorUnder = (at: string) => (errorLines[at] ? (
-    <p role="alert" className="text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{errorLines[at]}</p>
+    <p role="alert" data-told={desk ? at : undefined} className="text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{errorLines[at]}</p>
   ) : null);
   const isSubmitting = (kind: DoneKind) => submitting.has(`${kind}:${athleteId}`);
   /** Starts a write of `kind` for `forAthleteId`, or says one is already out. */
@@ -954,13 +984,18 @@ export default function DecisionLoopReviewPage() {
     }
     const message = error instanceof Error ? error.message : fallback;
     setErrorAt(at, message);
+    showToldNo(at);
     // "Check before sending it again" has to be checkable. A write that was
     // not confirmed may have landed: read the athlete again, keeping this
     // line up, so the status, decisions and near-misses on screen are what
     // the server holds now.
     if (message === WRITE_NOT_CONFIRMED) {
       unconfirmedSeqRef.current += 1;
-      void refreshAll(forAthleteId);
+      // The lists above the line are drawn anew by that read, and may be shorter: it is shown again then, unless the
+      // coach has gone on to write somewhere.
+      void refreshAll(forAthleteId).then(() => {
+        if (!document.activeElement?.matches('input, select, textarea')) showToldNo(at);
+      });
     }
   }
 
@@ -1349,6 +1384,33 @@ export default function DecisionLoopReviewPage() {
 
   const chosenName = chosenAthlete?.full_name?.trim() ?? '';
   const longName = chosenName.length > LONG_NAME ? chosenName : undefined;
+  // Said in the name block in the new look, beside the name that was just picked: that is where the coach is, down the page.
+  const reading = loading && <p className={desk ? s.reading : 't-muted mt-[var(--s3)]'}>Loading…</p>;
+  const unread = (
+    <>
+      {/* --restricted-ink, not --locked-ink. A roster that would not
+          load is a network fact, not a medical one; sports-medicine
+          already made this correction and states the reason -- red is
+          left to mean a child is in danger. */}
+      {errorLines.records && (
+        <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{errorLines.records}</p>
+      )}
+      {/* The athlete's records would not read: the same read again, with
+          every draft on the page kept (UXB-13). */}
+      {athleteId && (loadFailed || statusUnread) && (
+        <button
+          type="button"
+          onClick={() => void refreshAll(athleteId)}
+          disabled={loading}
+          className="btn btn--ghost mt-[var(--s3)]"
+        >
+          {loading ? 'Checking…' : 'Check again'}
+        </button>
+      )}
+    </>
+  );
+  /** A list nobody has read yet: the word is drawn in it in the new look, so that a blank one is not taken for an empty one. */
+  const unreadYet = desk && loadState === 'loading' ? 'Loading…' : undefined;
   const athleteBefore = previousAthleteNotice && (
     <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{previousAthleteNotice}</p>
   );
@@ -1466,6 +1528,8 @@ export default function DecisionLoopReviewPage() {
                   ))}
                 </select>
               </label>
+              {desk && reading}
+              {desk && unread}
               {desk && athleteBefore}
             </Box>
             <Box className={desk ? s.said : null} paper>
@@ -1508,26 +1572,8 @@ export default function DecisionLoopReviewPage() {
                   }}
                 />
               )}
-              {loading && <p className="t-muted mt-[var(--s3)]">Loading…</p>}
-              {/* --restricted-ink, not --locked-ink. A roster that would not
-                  load is a network fact, not a medical one; sports-medicine
-                  already made this correction and states the reason -- red is
-                  left to mean a child is in danger. */}
-              {errorLines.records && (
-                <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{errorLines.records}</p>
-              )}
-              {/* The athlete's records would not read: the same read again, with
-                  every draft on the page kept (UXB-13). */}
-              {athleteId && (loadFailed || statusUnread) && (
-                <button
-                  type="button"
-                  onClick={() => void refreshAll(athleteId)}
-                  disabled={loading}
-                  className="btn btn--ghost mt-[var(--s3)]"
-                >
-                  {loading ? 'Checking…' : 'Check again'}
-                </button>
-              )}
+              {!desk && reading}
+              {!desk && unread}
               {!desk && athleteBefore}
             </Box>
           </section>
@@ -1583,7 +1629,7 @@ export default function DecisionLoopReviewPage() {
                 <p className="t-muted mt-[var(--s2)]">
                   Always created provisional. Only a human decision below can move one to accepted or rejected.
                 </p>
-                <div className="mt-[var(--s3)] max-h-[360px] space-y-[var(--s3)] overflow-y-auto">
+                <div data-reading={unreadYet} className="mt-[var(--s3)] max-h-[360px] space-y-[var(--s3)] overflow-y-auto">
                   {recommendations.length === 0 && loadState !== 'loading' && (loadFailed
                     ? <p className={desk ? s.unread : 't-body text-[var(--restricted-ink)]'}>Recommendations could not be read — not a statement that there are none.</p>
                     : <p className="t-body text-[color:var(--bone-300)]">No recommendations yet.</p>)}
@@ -1601,7 +1647,7 @@ export default function DecisionLoopReviewPage() {
                             type="button"
                             onClick={() => void handleDecideRecommendation(rec.recommendation_id, 'accepted')}
                             disabled={isSubmitting('recommendation')}
-                            className={desk ? s.rubber : 'btn'}
+                            className={desk ? `${s.rubber} ${s.yes}` : 'btn'}
                           >
                             Accept
                           </button>
@@ -1609,7 +1655,7 @@ export default function DecisionLoopReviewPage() {
                             type="button"
                             onClick={() => void handleDecideRecommendation(rec.recommendation_id, 'rejected')}
                             disabled={isSubmitting('recommendation')}
-                            className={desk ? s.rubber : 'btn btn--ghost'}
+                            className={desk ? `${s.rubber} ${s.no}` : 'btn btn--ghost'}
                           >
                             Reject
                           </button>
@@ -1638,7 +1684,7 @@ export default function DecisionLoopReviewPage() {
                 <p className="t-muted mt-[var(--s2)]">
                   A decision always requires a human. It may reference a still-live recommendation, or be logged directly.
                 </p>
-                <div className="mt-[var(--s3)] max-h-[280px] space-y-[var(--s3)] overflow-y-auto">
+                <div data-reading={unreadYet} className="mt-[var(--s3)] max-h-[280px] space-y-[var(--s3)] overflow-y-auto">
                   {decisions.length === 0 && loadState !== 'loading' && (loadFailed
                     ? <p className={desk ? s.unread : 't-body text-[var(--restricted-ink)]'}>Decisions could not be read — not a statement that none were recorded.</p>
                     : <p className="t-body text-[color:var(--bone-300)]">No decisions recorded yet.</p>)}
@@ -1742,7 +1788,7 @@ export default function DecisionLoopReviewPage() {
                 <p className="t-muted mt-[var(--s2)]">
                   Human-flagged only. Use this when something almost went wrong that a Decision didn&apos;t already cover.
                 </p>
-                <div className="mt-[var(--s3)] max-h-[220px] space-y-[var(--s3)] overflow-y-auto">
+                <div data-reading={unreadYet} className="mt-[var(--s3)] max-h-[220px] space-y-[var(--s3)] overflow-y-auto">
                   {nearMisses.length === 0 && loadState !== 'loading' && (loadFailed
                     ? <p className={desk ? s.unread : 't-body text-[var(--restricted-ink)]'}>Near-misses could not be read — not a statement that none were flagged.</p>
                     : <p className="t-body text-[color:var(--bone-300)]">No near-misses flagged yet.</p>)}

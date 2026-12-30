@@ -6,6 +6,9 @@
 // controls, notices and requests, in the same order. What the page does with an answer is held in page.test.tsx, which
 // reads the page in the look everybody sees.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -33,7 +36,7 @@ const CHOICES = { choices: [{ resultId: 'm1', formulaId: 'pace', outputKey: 'rou
 const THREAD = { thread_id: 't1', athlete_id: 'ath-1', created_at: at, guardian_name: 'A Guardian', posts: [{ post_id: 'p1', from: 'guardian', staff_name: null, text: 'Is practice on Saturday?', created_at: at, new_to_me: true }] };
 
 type Way = 'saved' | 'refused' | 'lost' | 'unsaid' | 'waiting';
-interface Server { roster?: object[] | 'fails' | 'waiting'; reads?: 'fails' | 'waiting' | 'empty'; medical?: object; outcomes?: object[] | 'fails' | 'waiting'; draft?: 'nobody'; write?: Way }
+interface Server { roster?: object[] | 'fails' | 'waiting'; reads?: 'fails' | 'waiting' | 'empty'; medical?: object; outcomes?: object[] | 'fails' | 'waiting'; draft?: 'nobody'; write?: Way; rereads?: 'held' }
 const ROSTER = [{ athlete_id: 'ath-1', full_name: 'Ana Boxer', dob: '2015-01-01' }, { athlete_id: 'ath-2', full_name: 'Ben Boxer', dob: '2015-01-01' }, { athlete_id: 'ath-3', full_name: ' ', dob: null }, { athlete_id: 'ath-4', full_name: 'Cy Grown', dob: '1990-01-01' }];
 let asked: string[] = [];
 let release: (() => void)[] = [];
@@ -78,6 +81,7 @@ async function open(look: 'old' | 'new', server: Server) {
     if (url.includes('/shadow/')) {
       if (server.reads === 'waiting') return waits();
       if (server.reads === 'fails') return answer({}, 500);
+      if (server.rereads === 'held' && url.includes('/medical-status') && sentOf(asked).length > 0) return new Promise((resolve) => { release.push(() => void answer({ ok: true, ...status('cleared') }).then(resolve)); });
       const none = server.reads === 'empty' || !url.includes('ath-1');
       if (url.includes('/medical-status')) return answer({ ok: true, ...(none ? { status: null, effectiveStatus: 'no_record' } : server.medical ?? status('cleared')) });
       if (url.includes('/recommendations')) return answer({ ok: true, recommendations: none ? [] : RECOMMENDATIONS });
@@ -222,7 +226,7 @@ describe('on the desk', () => {
     // Only a proposal that waits for a person has the two stamps, and neither of them is drawn as the one to press.
     const stamps = screen.getAllByRole('button', { name: /^(Accept|Reject)$/ });
     expect(stamps.every((one) => slips[0].contains(one))).toBe(true);
-    expect(stamps.map((one) => one.className)).toEqual(['rubber', 'rubber']);
+    expect(stamps.map((one) => one.className)).toEqual(['rubber yes', 'rubber no']);
     // Its own drafts are on its own tape.
     expect(box.querySelector('.machine')?.contains(section('Ask SHADOW for a draft'))).toBe(true);
   });
@@ -265,6 +269,38 @@ describe('on the desk', () => {
     expect(block.hasAttribute('data-name')).toBe(false);
   });
 
+  it('says that it is reading, that it could not, and offers to try again, beside the name that was picked', async () => {
+    const box = await open('new', { reads: 'waiting' });
+    await pick();
+    const block = within(box.querySelector('.plate') as HTMLElement);
+    expect(block.getByText('Loading…')).toBeTruthy();
+    // And a list nobody has read yet is not a blank one. Drawn, not said twice.
+    expect([...box.querySelectorAll('[data-reading="Loading…"]')].map((one) => one.closest('section')?.querySelector('h2')?.textContent)).toEqual(['Recommendations', 'Decisions', 'Near-Misses']);
+    const failed = await open('new', { reads: 'fails' });
+    await pick();
+    const said = within(failed.querySelector('.plate') as HTMLElement);
+    expect(said.getByText('Failed to load medical status.')).toBeTruthy();
+    expect(said.getByRole('button', { name: 'Check again' })).toBeTruthy();
+    expect(failed.querySelectorAll('[data-reading]')).toHaveLength(0);
+  });
+
+  it.each([[true, 640, 260], [false, 640, 100]] as const)('the name block lets go (%s) of a screen of %s once it is %s tall', async (loose, screenTall, tall) => {
+    const real = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { value: screenTall, configurable: true });
+    const bar = document.createElement('header');
+    bar.setAttribute('data-session-bar', '');
+    bar.getBoundingClientRect = () => ({ height: 240, bottom: 240 }) as DOMRect;
+    document.body.append(bar);
+    const box = await open('new', {});
+    const block = box.querySelector('.plate') as HTMLElement;
+    block.getBoundingClientRect = () => ({ height: tall, bottom: 240 + tall }) as DOMRect;
+    await pick();
+    expect(block.hasAttribute('data-loose')).toBe(loose);
+    expect((block.closest('.room') as HTMLElement).style.getPropertyValue('--block')).toBe(loose ? '0px' : `${tall}px`);
+    bar.remove();
+    Object.defineProperty(window, 'innerHeight', { value: real, configurable: true });
+  });
+
   it.each([
     ['Report Incident', { 'What happened': 'A knock' }, 'File Incident Report', 'Incident filed -- it is now in the escalation queue.'],
     ['Behavior & Habit Note', { Note: 'Mats' }, 'Log Note', 'Note logged.'],
@@ -281,6 +317,62 @@ describe('on the desk', () => {
     const box = await open('new', { draft: 'nobody' });
     await pick();
     expect(box.querySelector('.machine')?.childNodes).toHaveLength(0);
+  });
+});
+
+describe('what is said can be read, where the coach is', () => {
+  it('every slip with a paper of its own says what ink is on it: the wall\'s is pale, and outranks a colour alone', () => {
+    const css = readFileSync(path.join(__dirname, 'MatchmakersDesk.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const slips = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , says]) => /background: #/.test(says) && /[; ]color: #17120e/.test(says));
+    const named = (part: string) => slips.filter(([, on]) => on.includes(part));
+    expect(named('.unread')).toHaveLength(1);
+    expect(named("[role='alert']")).toHaveLength(1);
+    expect(slips.filter(([, , says]) => !/--ink: #17120e/.test(says)).map(([, on]) => on.trim())).toEqual([]);
+  });
+
+  describe('what a form was told', () => {
+    let shown: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    beforeEach(() => { shown = []; Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { shown.push(this.textContent ?? ''); }; });
+    afterEach(() => { Element.prototype.scrollIntoView = original; });
+
+    it.each(['Accept', 'Reject'])('%s that is refused is brought into sight, each time it is said', async (stamp) => {
+      await open('new', { write: 'refused' });
+      await pick();
+      expect(shown).toEqual([]);
+      await press(stamp);
+      expect(shown).toEqual(['That was refused.']);
+      await press(stamp);
+      expect(shown).toEqual(['That was refused.', 'That was refused.']);
+    });
+
+    const unsure = 'The server did not confirm this. It may or may not have gone through: check before sending it again.';
+    const readAgain = async () => { await act(async () => { release.forEach((go) => go()); }); await settle(); };
+    it('an answer nobody confirmed is too, and again once the records have been read again above it', async () => {
+      await open('new', { write: 'unsaid', rereads: 'held' });
+      await pick();
+      await press('Accept');
+      expect(shown).toEqual([unsure]);
+      await readAgain();
+      expect(shown).toEqual([unsure, unsure]);
+    });
+
+    it('but the page is not moved a second time under somebody who has gone on to write', async () => {
+      await open('new', { write: 'unsaid', rereads: 'held' });
+      await pick();
+      await press('Accept');
+      screen.getByLabelText('Decision text').focus();
+      await readAgain();
+      expect(shown).toEqual([unsure]);
+    });
+
+    it('is where it always was in the old look', async () => {
+      await open('old', { write: 'refused' });
+      await pick();
+      await press('Accept');
+      expect(screen.getByText('That was refused.')).toBeTruthy();
+      expect(shown).toEqual([]);
+    });
   });
 });
 
