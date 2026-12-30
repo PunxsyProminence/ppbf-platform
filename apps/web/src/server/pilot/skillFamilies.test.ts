@@ -361,16 +361,15 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       'SK-STANCE-02': ['drl_4803fcc892043a', 'drl_97a8551d02514a', 'drl_f842afc719f2c6'],
     },
     tactical: {
-      'SK-BODY-01': ['drl_6596a2711e549c'],
       'SK-COMBO-03': ['drl_7b3072bdcc91f6', 'drl_930b1bf20b997a', 'drl_d3d85f78276536'],
       'SK-DIST-01': ['drl_04a676403515ae'],
       'SK-FEINT-01': [
-        'drl_3dc78e96160ee8', 'drl_5c41d88c641246', 'drl_5e8d1e08db9348', 'drl_659a3e3609094a', 'drl_8a92d5f1b49f9f',
-        'drl_936dda713f06d7', 'drl_94ddb11b6696e2', 'drl_9e2321080691bd'],
-      'SK-FW-04': ['drl_81950b7109357f'],
+        'drl_3dc78e96160ee8', 'drl_5c41d88c641246', 'drl_5e8d1e08db9348', 'drl_659a3e3609094a', 'drl_94ddb11b6696e2',
+        'drl_9e2321080691bd'],
+      'SK-FW-04': ['drl_81950b7109357f', 'drl_c4b5ebd78d7c93'],
       'SK-RHY-01': ['drl_21a751e31b9c94'],
       'SK-STANCE-02': ['drl_7474ad3b744c34'],
-      'SK-TAC-04': ['drl_2e8fe39dcf7746', 'drl_57bc1c356f8ab7'],
+      'SK-TAC-04': ['drl_2e8fe39dcf7746'],
     },
   };
 
