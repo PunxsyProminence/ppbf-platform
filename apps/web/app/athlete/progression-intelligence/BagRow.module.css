@@ -1,7 +1,7 @@
 /* MY PROGRESSION: the bag row. A steel beam runs the length of the room and the work hangs from it: one heavy bag for each
    drill a coach set, with what it asks written on tape and the rounds already put in wound round it. A gap is a patch
-   sewn on where the canvas needs it. Under them hangs the gym's own order: canvas bags, each with one more turn of
-   tape than the last (its place in the order, nothing about who has reached it). An athlete reads this on a phone, so
+   sewn on where the canvas needs it. Under them hangs the gym's own order: canvas bags, every one with the same turns
+   of tape, because more tape on a bag means more work done. An athlete reads this on a phone, so
    a bag is as wide as the phone. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the
    house look's. */
 
@@ -83,6 +83,8 @@
   .wound { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 8px 14px; margin-top: 26px; font: 800 20px/1.2 var(--font-body); }
   .round { grid-column: 1 / -1; height: 34px; margin-inline: calc(clamp(18px, 5vw, 28px) * -1); background: var(--thread) 0 5px / 100% 2px no-repeat, var(--thread) 7px 27px / 100% 2px no-repeat, linear-gradient(rgb(0 0 0 / .5), rgb(0 0 0 / .25)); }
   .round > i { display: block; height: 100%; background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 16%, rgb(255 255 255 / .2) 40%, transparent), repeating-linear-gradient(90deg, rgb(90 66 36 / .28) 0 2px, transparent 2px 46px), #d8cba9; box-shadow: 0 3px 4px rgb(0 0 0 / .5); clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 18%, 100% 34%, calc(100% - 7px) 52%, calc(100% - 1px) 70%, calc(100% - 6px) 86%, 100% 100%, 0 100%); }
+  /* All of it: the tape runs to the seam and is not torn off short. */
+  .round > .whole { clip-path: none; }
   .far { font: 400 27px/1 var(--head); letter-spacing: .02em; }
 
   /* Saying it is done. */
@@ -133,11 +135,8 @@
   .path > .name { width: auto; margin-bottom: 14px; }
   .order { max-width: 64ch; margin-bottom: 22px; font-size: 20px; line-height: 1.45; }
   .string { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--between); align-items: start; margin: 0; padding: 0; list-style: none; }
-  .link { --ink: #17120e; --turns: calc(var(--turn) * 14px); --turn: 1; padding: calc(78px + var(--turns)) clamp(14px, 4vw, 20px) 34px; background: var(--thread) 0 48px / 100% 3px no-repeat, linear-gradient(#3d2417, #28160d) 0 0 / 100% 56px no-repeat, var(--round), linear-gradient(rgb(70 42 16 / calc(var(--turn) * .035)), rgb(48 26 8 / calc(var(--turn) * .06))), repeating-linear-gradient(0deg, rgb(70 48 18 / .2) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(70 48 18 / .2) 0 1px, transparent 1px 4px), #b8965f; color: #17120e; text-shadow: none; }
+  .link { --ink: #17120e; --turns: 28px; padding: calc(78px + var(--turns)) clamp(14px, 4vw, 20px) 34px; background: var(--thread) 0 48px / 100% 3px no-repeat, linear-gradient(#3d2417, #28160d) 0 0 / 100% 56px no-repeat, var(--round), repeating-linear-gradient(0deg, rgb(70 48 18 / .2) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(70 48 18 / .2) 0 1px, transparent 1px 4px), #b8965f; color: #17120e; text-shadow: none; }
   .link::after { content: ''; position: absolute; inset: 64px -3px auto; height: calc(var(--turns) - 2px); background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 12%, rgb(255 255 255 / .3) 30%, transparent 60%, rgb(0 0 0 / .42)), repeating-linear-gradient(#efe6cf 0 11px, #6b5a3c 11px 12px, #b8965f 12px 14px); box-shadow: 0 2px 3px rgb(0 0 0 / .4); }
-  .link:nth-child(2) { --turn: 2; } .link:nth-child(3) { --turn: 3; } .link:nth-child(4) { --turn: 4; } .link:nth-child(5) { --turn: 5; }
-  .link:nth-child(6) { --turn: 6; } .link:nth-child(7) { --turn: 7; } .link:nth-child(8) { --turn: 8; } .link:nth-child(9) { --turn: 9; }
-  .link:nth-child(10) { --turn: 10; } .link:nth-child(11) { --turn: 11; } .link:nth-child(12) { --turn: 12; }
   .number { font: 400 30px/1.1 var(--head); letter-spacing: .02em; text-transform: uppercase; }
   .along > .number { font-size: 25px; color: #ffd98c; }
   .families { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; margin-top: 14px; }

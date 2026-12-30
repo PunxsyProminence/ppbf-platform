@@ -5,6 +5,8 @@
 // MY PROGRESSION IN BOTH LOOKS, through the page itself: one server, two drawings, the same words, controls, notices and
 // requests, in the same order. The new one hangs each drill a coach set as a heavy bag.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -48,10 +50,12 @@ const PATH = {
   records: { S1: { state: 'mapped', items: [{ assignment_id: 'one', drill_display_name: 'Jab and home', status: 'in_progress' }] }, S2: { state: 'mapped', items: [] }, S3: { state: 'not_mapped' } },
   unlinked: 2,
 };
-type How = 'waits' | 'lost' | number | object;
+/** 'late' answers when the test says so: land(how). */
+type How = 'waits' | 'late' | 'lost' | number | object;
 interface Server { session?: How; gaps?: How; drills?: How; path?: How; why?: How; history?: How; instruction?: How; log?: How; address?: string }
 let asked: string[] = [];
 let server: Server = {};
+let land: (how: How) => Promise<void> = async () => {};
 const settle = () => act(async () => { for (let i = 0; i < 60; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', how: Server) {
@@ -76,9 +80,13 @@ async function open(look: 'old' | 'new', how: Server) {
       if (url.includes('/rabbit-holes/get')) return { ok: true, rabbit_holes: String(init?.body).includes('foot_work') ? [{ rabbit_hole_id: 'r-1', title: 'Push off the floor', concept: 'It starts at the foot.', homework: null, author_display_name: 'Coach J Rivera', citation: null }] : [] };
       throw new Error(`nobody answers ${url}`);
     })();
-    if (how === 'waits') return new Promise(() => {});
-    if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
-    return Promise.resolve(typeof how === 'number' ? { ok: false, status: how, json: async () => ({}) } : { ok: true, status: 200, json: async () => how });
+    const reply = (one: How): Promise<unknown> => {
+      if (one === 'waits') return new Promise(() => {});
+      if (one === 'late') return new Promise((done) => { land = async (then) => { done(reply(then)); await settle(); }; });
+      if (one === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+      return Promise.resolve(typeof one === 'number' ? { ok: false, status: one, json: async () => ({}) } : { ok: true, status: 200, json: async () => one });
+    };
+    return reply(how);
   }) as unknown as typeof fetch;
   const { container } = render(<Page />);
   await settle();
@@ -230,9 +238,100 @@ describe('a log that did not save', () => {
     await press('Log completion', 1);
     expect(screen.getByRole('alert').closest('[data-bag]')).toBeNull();
   });
+
+  /** Said once, in front of whoever is looking: not in a bag, and not on the list that is put away behind an opened drill. */
+  const saidAtTheHead = () => {
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(LINE);
+    expect(alert.closest('[data-bag], .hidden')).toBeNull();
+  };
+
+  it('is still seen with a drill opened after it, and is back in its form, with what was typed, on the way back', async () => {
+    const [old, now] = await bothWays({ log: 500 }, async () => { await press('Log completion'); write('12', 'Six rounds.'); await press('Save log'); await press('Open drill: Rope'); saidAtTheHead(); });
+    expect(now).toEqual(old);
+    await press('Back to your assigned work');
+    expect(within(bag('Jab and home')).getByRole('alert').textContent).toContain(LINE);
+    expect((screen.getByLabelText('Notes (optional)') as HTMLTextAreaElement).value).toBe('Six rounds.');
+  });
+
+  it('is seen when the drill was opened while the save was still out', async () => {
+    const [old, now] = await bothWays({ log: 'late' }, async () => { await press('Log completion'); write('12', ''); await press('Save log'); await press('Open drill: Jab and home'); await land(500); saidAtTheHead(); });
+    expect(now).toEqual(old);
+  });
+
+  it.each([
+    ['is completed', DRILLS.map((one) => (one.assignment_id === 'one' ? { ...one, status: 'completed' } : one))],
+    ['is cancelled', DRILLS.map((one) => (one.assignment_id === 'one' ? { ...one, status: 'cancelled' } : one))],
+    ['is gone', DRILLS.filter((one) => one.assignment_id !== 'one')],
+  ])('is still seen when the page is read again and the drill %s', async (_what, items) => {
+    const [old, now] = await bothWays({ log: 500 }, async () => {
+      await press('Log completion');
+      write('12', '');
+      await press('Save log');
+      server.drills = { items, workouts: WORKOUTS };
+      // Back on the page a minute later: the hook takes a return within a second of the last read for the same one.
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      fireEvent(window, new Event('focus'));
+      await settle();
+      clock.mockRestore();
+      expect(screen.queryByLabelText('Reps completed (optional)')).toBeNull();
+      saidAtTheHead();
+    });
+    expect(now).toEqual(old);
+  });
+
+  it('does not say "still in the box" beside a box that was emptied', async () => {
+    await open('new', { log: 500 });
+    await press('Log completion');
+    write('12', 'Six rounds.');
+    await press('Save log');
+    await press('Cancel');
+    await press('Log completion');
+    expect((screen.getByLabelText('Notes (optional)') as HTMLTextAreaElement).value).toBe('');
+    saidAtTheHead();
+    // Nor when the form was put away and opened again while the save was out.
+    await open('new', { log: 'late' });
+    await press('Log completion');
+    write('12', 'Six rounds.');
+    await press('Save log');
+    await press('Log completion');
+    await press('Log completion');
+    expect(screen.getByLabelText('Notes (optional)').id).toBe('notes-one');
+    await land(500);
+    saidAtTheHead();
+  });
 });
 
 describe('the bag row', () => {
+  const sheet = readFileSync(path.join(__dirname, 'BagRow.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  /** The layers a rule paints, the one on top first. */
+  const paints = (on: string) => {
+    let depth = 0;
+    const background = sheet.slice(sheet.indexOf(`${on} {`)).match(/background: ([^;]*);/)?.[1] ?? '';
+    return [...background].reduce<string[]>((layers, one) => {
+      depth += one === '(' ? 1 : one === ')' ? -1 : 0;
+      return one === ',' && depth === 0 ? [...layers, ''] : [...layers.slice(0, -1), layers[layers.length - 1] + one];
+    }, ['']).map((one) => one.trim());
+  };
+
+  it('puts the same tape on every step of the skill path: on a bag, more tape means more work done', async () => {
+    const box = await open('new', {});
+    const steps = [...box.querySelectorAll('.string > .link')];
+    expect(steps).toHaveLength(PATH.steps.length);
+    expect(new Set(steps.map((one) => `${one.className} ${one.getAttribute('style')}`)).size).toBe(1);
+    // Nothing in the sheet tells one step's tape from the next one's.
+    const rules = [...sheet.matchAll(/([^{};]*)\{([^{}]*)\}/g)].filter(([, on]) => on.includes('.link'));
+    expect(rules.filter(([, , says]) => says.includes('--turns'))).toHaveLength(2);
+    expect(rules.filter(([, on]) => /:(?:nth|first|last|only)/.test(on)).map(([, on]) => on.trim())).toEqual([]);
+  });
+
+  it('runs the tape to the seam at 100%, and tears it off short of it before that', async () => {
+    const box = await open('new', {});
+    expect([...box.querySelectorAll('.round > i')].map((one) => one.classList.contains('whole'))).toEqual([false, true, false, false, true]);
+    expect(sheet).toMatch(/\.round > i \{[^}]*clip-path: polygon/);
+    expect(sheet).toMatch(/\.round > \.whole \{ clip-path: none; \}/);
+  });
+
   it('hangs one bag for each drill, a workout\'s own together, and the tape goes as far as the number beside it', async () => {
     const box = await open('new', {});
     const bags = [...box.querySelectorAll<HTMLElement>('[data-bag]')];
@@ -242,11 +341,16 @@ describe('the bag row', () => {
     expect(box.querySelectorAll('.round:not([aria-hidden="true"])')).toHaveLength(0);
   });
 
-  it('puts the heading, the way home and the opening line on the beam', async () => {
+  it('puts the heading, the way home and the opening line on the beam, and nothing shows through it', async () => {
     await open('new', {});
-    const beam = within(screen.getByTestId('progression-header-panel'));
+    const panel = screen.getByTestId('progression-header-panel');
+    const beam = within(panel);
     expect(beam.getByRole('heading', { name: 'My Progression' })).toBeTruthy();
     expect(beam.getByRole('link', { name: /^Back to/ })).toBeTruthy();
     expect(beam.getByText(/What your coach wants you working on/)).toBeTruthy();
+    // The room's photograph is brightest behind the heading (U-11): the ground of the beam is whole colours from edge to edge.
+    expect(panel.className).toBe('top');
+    const ground = paints('.top, .totals, .along').at(-1);
+    expect(ground).toMatch(/^linear-gradient\(\d+deg(?:, #[\da-f]{6}(?: \d+%)?){2,}\)$/);
   });
 });

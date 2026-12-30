@@ -162,6 +162,9 @@ function readDatedWorkouts(raw: unknown): DatedIssuedWorkout[] {
   }
 }
 
+/** Whether the drill still has its Log completion form. */
+const canBeLogged = ({ status }: DrillAssignment) => status !== 'cancelled' && status !== 'completed';
+
 interface AssignmentCompletion {
   completion_id: string;
   assignment_id: string;
@@ -238,7 +241,7 @@ const WoundTape = ({ percent }: { percent: number }) => {
   const clamped = Math.min(Math.max(percent, 0), 100);
   return (
     <div className={s.wound}>
-      <div className={s.round} aria-hidden="true"><i style={{ width: `${clamped}%` }} /></div>
+      <div className={s.round} aria-hidden="true"><i className={clamped === 100 ? s.whole : undefined} style={{ width: `${clamped}%` }} /></div>
       <div>Completion</div>
       <div className={s.far}>{clamped}%</div>
     </div>
@@ -349,8 +352,8 @@ function SkillProgressionPath({ reloadToken, hang, sized }: { reloadToken: numbe
         <>
           <ol {...hang('space-y-[var(--s4)]', s.string)}>
             {path.steps.map((step) => (
-              // Each bag down the string has one more round of tape on it than the one it hangs from: the step's own place
-              // in the gym's order, never anything the athlete has or has not done.
+              // Every bag down the string wears the same tape: on a drill's bag tape is how far it has gone, and a step
+              // with more of it than the next would read as something the athlete has or has not done.
               <li key={step.step} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.link)}>
                 <p {...hang('t-eyebrow', s.number)}>Step {step.step}</p>
                 <div {...hang('mt-[var(--s3)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]', s.families)}>
@@ -663,7 +666,8 @@ export default function AthleteProgressionIntelligencePage() {
       // A failed log is not a failed read: the gaps and drills already on
       // screen were read fine and stay exactly where they are.
       setErrorMessage(LOG_DID_NOT_SAVE);
-      setLogFailedFor(assignmentId);
+      // The key goes when that form is closed or changed (above): what was typed is then in no box to stand beside.
+      setLogFailedFor(logKeyRef.current ? assignmentId : null);
     } finally {
       logBusyRef.current = false;
       setLogBusy(false);
@@ -734,7 +738,7 @@ export default function AthleteProgressionIntelligencePage() {
       openInstruction(target.assignment_id, assignmentOpenerId(target.assignment_id), (signal) =>
         readAssignmentInstruction(target.assignment_id, signal),
       );
-    } else if (intent === 'log' && target.status !== 'cancelled' && target.status !== 'completed') {
+    } else if (intent === 'log' && canBeLogged(target)) {
       focusLogFormForRef.current = target.assignment_id;
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setLoggingAssignmentId(target.assignment_id);
@@ -751,8 +755,10 @@ export default function AthleteProgressionIntelligencePage() {
   }, [loggingAssignmentId]);
 
   // What did not load, or did not save. In the new look a log that did not save says so in its own form, beside the
-  // Save log that was pressed; with that form put away it stands at the head of the page, where the old look has it.
-  const besideTheForm = newLook && errorMessage === LOG_DID_NOT_SAVE && logFailedFor !== null && logFailedFor === loggingAssignmentId;
+  // Save log that was pressed. With that form put away, behind an opened drill, or gone because the drill can no longer be
+  // logged, it stands at the head of the page, where the old look has it: somewhere it is seen, every time.
+  const besideTheForm = newLook && errorMessage === LOG_DID_NOT_SAVE && logFailedFor !== null && logFailedFor === loggingAssignmentId
+    && !openedAssignment && assignments.some((one) => one.assignment_id === logFailedFor && canBeLogged(one));
   const alert = errorMessage && (
       <div className="alert alert--warning" role="alert">
         <span className="alert-icon" aria-hidden="true">▲</span>
@@ -1102,7 +1108,7 @@ export default function AthleteProgressionIntelligencePage() {
                         )}
 
                         {/* Log completion form */}
-                        {assignment.status !== 'cancelled' && assignment.status !== 'completed' && (
+                        {canBeLogged(assignment) && (
                           <div {...hang('mb-[var(--s4)]', s.log)}>
                             {!isLogging ? (
                               <button
@@ -1112,6 +1118,8 @@ export default function AthleteProgressionIntelligencePage() {
                                   setLoggingAssignmentId(assignment.assignment_id);
                                   setLogReps('');
                                   setLogNotes('');
+                                  // An empty box: "What you typed is still in the box" does not stand beside it.
+                                  setLogFailedFor(null);
                                 }}
                               >
                                 Log completion
