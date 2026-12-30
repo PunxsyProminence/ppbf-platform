@@ -83,7 +83,7 @@ export const READING_REASONS = [
 ] as const;
 export type ReadingReason = (typeof READING_REASONS)[number];
 
-/** A report left out: by the evidence rules, with the engine's own reason, or because no person made it. */
+/** A report left out: by the evidence rules, with the engine's own reason, or, if it would pass them, because no person made it. */
 export type LeftOutReport = { readonly observationId: string; readonly reason: PatternReasonCode | 'NOT_HUMAN_OBSERVED' };
 
 export type ReadingsResult =
@@ -118,14 +118,15 @@ function requireInstant(value: unknown, name: string): void {
  * rules. Only a coach's report counts here, as design section 10 draws the
  * line for pose readings; the store holds nothing else today. The others are
  * set aside before the evidence rules run, so none can supersede or shadow a
- * person's report, and each one not made after `asOf` is listed.
+ * person's report. They go through the rules in a pass of their own, so each
+ * is listed with the engine's reason, or NOT_HUMAN_OBSERVED if it would pass.
  */
 function personsReports(scope: { organizationId: string; athleteId: string; behaviourKey: string }, reports: readonly BehaviourObservation[], asOf: string) {
   const { admitted: counted, excluded } = admitObservations(scope, reports.filter((report) => report.interpretation === 'human_observed'), asOf);
+  const others = admitObservations(scope, reports.filter((report) => report.interpretation !== 'human_observed'), asOf);
   const leftOut: LeftOutReport[] = [
-    ...excluded.map((entry) => Object.freeze({ ...entry })),
-    ...reports.filter((report) => report.interpretation !== 'human_observed' && !(Date.parse(report.observedAt) > Date.parse(asOf)))
-      .map((report) => Object.freeze({ observationId: report.observationId, reason: 'NOT_HUMAN_OBSERVED' as const })),
+    ...[...excluded, ...others.excluded].map((entry) => Object.freeze({ ...entry })),
+    ...others.admitted.map((report) => Object.freeze({ observationId: report.observationId, reason: 'NOT_HUMAN_OBSERVED' as const })),
   ];
   return { counted, excluded, leftOut: Object.freeze(leftOut) };
 }

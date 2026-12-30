@@ -161,7 +161,7 @@ describe('behaviour readings: one per session, its share of chances shown', () =
       .toMatchObject({ state: 'read', readings: [{ chances: 1 }] });
     const proposed = report('s1', 'not a time', { interpretation: 'ai_proposed' });
     expect(read([report('s1', '2026-05-04T16:00:00.000Z'), proposed]))
-      .toMatchObject({ state: 'read', readings: [{ chances: 1 }], leftOut: [{ observationId: proposed.observationId, reason: 'NOT_HUMAN_OBSERVED' }] });
+      .toMatchObject({ state: 'read', readings: [{ chances: 1 }], leftOut: [{ observationId: proposed.observationId, reason: 'INVALID_TIMESTAMP' }] });
   });
 
   test('a `day:` session key names the gym day: a report dated another day puts the session on two days', () => {
@@ -580,6 +580,13 @@ describe('setting standing: 3.1\'s window, the 2nd to the 6th gym day after the 
         { observationId: undated.observationId, reason: 'NOT_HUMAN_OBSERVED' },
       ],
     });
+    // One no person made that also fails the evidence rules is listed with the engine's reason, not as NOT_HUMAN_OBSERVED.
+    const foreign = report('s6', on('2026-05-13'), { interpretation: 'ai_proposed', athleteId: 'athlete-2' });
+    const failed = report('s7', on('2026-05-13'), { interpretation: 'ai_proposed', source: { type: 'coach_tag', quality: 'failed', referenceId: 'ref-f' } });
+    expect(full([inTrained('s1', '2026-05-12'), foreign, failed]).leftOut).toEqual([
+      { observationId: foreign.observationId, reason: 'ATHLETE_SCOPE_MISMATCH' },
+      { observationId: failed.observationId, reason: 'SOURCE_QUALITY_FAIL' },
+    ]);
     expect(full([proposed], { direction: null })).toEqual({
       standing: 'not_known', reasons: ['NO_DIRECTION'], leftOut: [{ observationId: proposed.observationId, reason: 'NOT_HUMAN_OBSERVED' }],
     });
