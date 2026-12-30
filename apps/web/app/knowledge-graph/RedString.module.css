@@ -10,6 +10,7 @@
 .slip, .card, .tied, .term, .unread, .title, .concept, .homework, .by, .said, .failed { overflow-wrap: anywhere; }
 
 @media screen {
+  .room > section > span { font-size: 19.2px; line-height: 1.2; }
   .masthead { padding: 28px clamp(12px, 3vw, 40px) 0; }
   .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 22px 34px; max-width: 1400px; margin: 0 auto; }
   .top > div { min-width: 0; }

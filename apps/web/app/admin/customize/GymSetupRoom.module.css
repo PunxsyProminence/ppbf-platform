@@ -26,6 +26,7 @@
 /* The panels were drawn small; here they are read at arm's length. The boards keep their chalk. */
 .part > p, .part > div:not(.boards) :is(p, label, label > span, legend, li) { font-size: 18px; line-height: 1.4; }
 
+.part :is(input, select, textarea) { font-size: 18px; }
 .part li > label { gap: 14px; }
 .part input[type='checkbox'] { flex: none; }
 

@@ -1,6 +1,17 @@
 /* THE FAMILY HOME (FamilyFridge.tsx): paper under magnets on the fridge's own steel wall. Drawn here and in
    public/look; no photograph, no logo. Buttons, tags and fields are the house look's. */
 
+/* The whole hub, every tab of it. What is written in the app's two smallest sizes is raised here; the rest by the
+   floor's own type (data-surface="kiosk" on the same element). */
+.home { --t-xs: 17px; --t-sm: 18px; overflow-wrap: break-word; }
+/* A message's head: whom it is about, and under it when they do not fit side by side, whether it is new and who wrote it. */
+.home [data-read-note] > div { flex-wrap: wrap; }
+.home [data-read-note] h4 { min-width: 0; overflow-wrap: anywhere; }
+
+/* Five small slips: their five names are lettered alike, and a long one does not split. */
+.tiles.tiles div > p:first-child { font: 800 19.2px/1.2 var(--font-body); letter-spacing: .02em; text-transform: none; }
+.tiles.tiles p { overflow-wrap: anywhere; }
+
 .says { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 22px 28px; align-items: start; }
 
 /* Six columns, so three notes stand in the first row and the list of jobs gets half of the next. */
@@ -45,6 +56,15 @@
   .door { gap: 34px; }
   .note.note { grid-column: 1 / -1; rotate: none; padding-inline: 16px; }
   .lined.lined { padding-left: 28px; }
+}
+/* On a phone the larger words take back the empty space round them, so what is pressed first is still in the first screen. */
+@media (max-width: 560px) {
+  .home { --s6: 20px; --s5: 16px; }
+  /* A blank board is as tall as its one line. */
+  .says section > div { min-height: 0; }
+  /* What the child's card says of the corner and the gym: each fact under its name. */
+  .card dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .card dd { margin-bottom: 8px; }
 }
 /* The child's card does not fold under 330px, so the note's edge gives way to it. */
 @media (max-width: 360px) { .card.card { padding-inline: 0; } .card.card > :is(h2, p, .ways) { margin-inline: 14px; } }
