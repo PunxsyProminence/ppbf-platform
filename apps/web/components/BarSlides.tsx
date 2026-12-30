@@ -42,7 +42,9 @@ export default function BarSlides() {
     if (!bar || root.dataset.look !== 'new') return undefined;
 
     const show = () => root.removeAttribute('data-bar-away');
-    const byKeyboard = (one: Element | null) => one !== null && one !== document.body && one.matches(':focus-visible');
+    // A day or time field reached going backwards has the keyboard on its own little calendar, and is then not :focus-visible itself.
+    const byKeyboard = (one: Element | null) => one !== null && one !== document.body
+      && one.matches(':focus-visible, input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"])');
 
     let reached = -Infinity;
     /** Never for a wheel or a finger, which would pull the page out from under somebody: only just after the keyboard moved. */

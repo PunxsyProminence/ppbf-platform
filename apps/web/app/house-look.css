@@ -217,6 +217,8 @@
   [data-room][data-room] a[class*='currentColor_38%']:not(.btn, .job-bar *) { background: #17100b; border-color: #ffd98c; color: #ffd98c; text-shadow: none; text-decoration: none; }
 
   /* The rows of links to a page's neighbours: big enough to read, and to hit with a thumb. */
+  /* The strip of the knowledge pipeline, on five pages: its words were 11 and 14.5px on paper beside words of 19. */
+  [data-room][data-room] [aria-label='Knowledge development pipeline'] :is(p, li > a, li > span:not([aria-hidden])) { font-size: var(--t-sm); letter-spacing: 0; max-width: 66ch; }
   ul:has(> li > .tap-link) { font-size: var(--t-md); font-family: var(--font-body); letter-spacing: 0; text-transform: none; }
   .tap-link:not([data-surface='kiosk'] *) { display: inline-block; padding-block: 8px; }
 
@@ -343,11 +345,23 @@
   .alert--warning .alert-icon { color: #6b2a04; }
   .empty { background: rgb(255 253 244 / .5); border: 3px dashed #574937; border-radius: 0; box-shadow: none; }
   :is(main, .room) .empty:not(.mat-leather *, .mat-leather--raised *, .mat-paper *) { background: var(--stock) 0 0 / 512px, var(--stock-color); }
-  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; }
+  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; font-size: var(--t-lg); line-height: 1.2; }
+  .empty-msg { font-size: var(--t-md); line-height: 1.4; }
   .empty-glyph { filter: none; opacity: .7; }
 
   /* --------------------------------------------------------- lists, tables */
   [data-room][data-room] :is(td, th) { color: var(--ink); border-color: var(--line); }
   [data-room][data-room] summary { color: var(--ink); }
+}
+
+/* THE SMALLEST PRINT. The shared voices carry desk sizes of 11 to 14px as plain
+   numbers, so no token reaches them. This says a larger one with the same weight
+   the design system uses, no more: a page's own size, and the tablet's, still win. */
+:where(:root[data-look='new']:not(:has([data-room='plain']))) {
+  .t-eyebrow, .t-label, .badge, .plaque, .working { font-size: 14.5px; line-height: 1.2; }
+  .t-muted { font-size: 15px; line-height: 1.5; }
+  .t-body { font-size: 16.5px; line-height: 1.5; }
+  .t-data:where(:not([class*='t-data--'])) { font-size: 16px; }
+  .alert-title { font-size: 16.5px; }
 }
 }

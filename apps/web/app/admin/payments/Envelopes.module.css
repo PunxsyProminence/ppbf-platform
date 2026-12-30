@@ -11,6 +11,8 @@
 .envelope::before { content: ''; position: absolute; inset: 0 0 auto; height: 96px; background: linear-gradient(rgb(255 240 205 / .25), rgb(60 35 10 / .3)), #b88f5a; clip-path: polygon(0 0, 100% 0, 54% 100%, 46% 100%); }
 .envelope::after { content: ''; position: absolute; top: 62px; left: calc(50% - 13px); width: 26px; height: 26px; border: 3px solid #17100b; border-radius: 50%; background: radial-gradient(circle, #17100b 0 3px, #8f1610 4px); }
 .envelope h2 { font-size: 36px; }
+.envelope > div > span { font-size: 17px; line-height: 1.2; }
+.envelope > div > span > i { font-size: 1em; }
 .envelope > p { font-size: 18px; line-height: 1.4; }
 .envelope > .account { margin-top: 14px; padding-top: 12px; border-top: 2px dashed #17100b; }
 .envelope > div:last-child { margin-top: auto; padding-top: 20px; }

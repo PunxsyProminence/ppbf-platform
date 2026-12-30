@@ -101,3 +101,8 @@ it.each<[string, Server, () => Promise<void>, string]>([
   await doing();
   expect({ ...page(drawn), asked }).toEqual(before);
 });
+
+it('is written large in the new look alone', async () => {
+  expect((await open('new')).firstElementChild?.getAttribute('data-surface')).toBe('kiosk');
+  expect((await open('old')).firstElementChild?.hasAttribute('data-surface')).toBe(false);
+});
