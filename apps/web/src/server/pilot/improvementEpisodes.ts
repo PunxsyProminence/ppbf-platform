@@ -42,6 +42,13 @@
 //     surely begin before it, a tie on one day being not known; or with other work with no known start, unless it was
 //     accepted after this one's known start (after its first session, when it has none; an acceptance on that day could
 //     have come first).
+//   * A rule gap's readings in "after": an episode is unusable for that gap's target when any reading in its "after" is
+//     on a day that raised the gap (TRIGGER_IN_AFTER; App Overwatch, #3005 comment 8226857496, ruling 1). Those
+//     readings were picked out because they were low, so they say nothing fair about the option. They stay in the
+//     input, and no later reading takes their place; an "after" that ends before the firing days stays usable.
+//   * An acceptance dated after the work's own first session does not make the work chosen through "Show options": it
+//     is hand-picked and its anchor is its recorded day, under both versions of rule 2 (8226857496, ruling 2). An
+//     acceptance on the first session's day counts as before.
 //   * Rule 3: a reading two otherwise usable episodes would use makes both unusable; neither is preferred. An episode
 //     unusable for another reason uses no reading, so a later episode's own rule 2, an ask before its first session
 //     included, can change whether an earlier one is usable, as later work can through rule 4.
@@ -83,6 +90,7 @@ export const EPISODE_REASONS = [
   'NO_START_DAY', // rule 2: none of its days is known
   'TOO_FEW_BEFORE',
   'TOO_FEW_AFTER',
+  'TRIGGER_IN_AFTER', // a rule gap: a reading in "after" is on a day that raised it (8226857496)
   'DAY_SPLIT', // a phase's edge would take part of one day's readings
   'OTHER_WORK_NOT_PLACED', // rule 4
   'OTHER_WORK_IN_SPAN', // rule 4
@@ -204,6 +212,12 @@ function isDay(day: unknown): day is string {
 }
 
 const dayNumber = (day: string): number => Date.parse(`${day}T00:00:00Z`) / MS_PER_DAY;
+/** A rule gap only: whether the day is one of the gym days, ending on the evaluation day, that raised it. */
+function raisedTheGap(target: EpisodeTarget, day: string): boolean {
+  if (!target.trigger) return false;
+  const { evaluationDay, firingSideDays } = target.trigger;
+  return dayNumber(day) >= dayNumber(evaluationDay) - (firingSideDays - 1) && day <= evaluationDay;
+}
 const latest = (days: readonly (string | null)[]): string | null => (
   days.reduce<string | null>((last, day) => (day !== null && (last === null || day > last) ? day : last), null)
 );
@@ -338,13 +352,9 @@ function leftOut(
 ): Set<number> | null {
   const { target, readings } = input;
   const out = new Set<number>();
-  if (target.trigger) {
-    const { evaluationDay, firingSideDays } = target.trigger;
-    const firstFiring = dayNumber(evaluationDay) - (firingSideDays - 1);
-    readings.forEach((r, i) => {
-      if (dayNumber(r.day) >= firstFiring && r.day <= evaluationDay) out.add(i);
-    });
-  }
+  readings.forEach((r, i) => {
+    if (raisedTheGap(target, r.day)) out.add(i);
+  });
   const lastAsk = latest(target.askDays.filter((day) => day <= firstSessionDay));
   // Choosing the target is asking for options on it (section 5), so it too counts only up to the first session.
   const chosenDay = target.chosenDay !== null && target.chosenDay <= firstSessionDay ? target.chosenDay : null;
@@ -398,7 +408,9 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   if (option === null || execution.recordedDay === null) reasons.push('OPTION_NOT_RECORDED');
   if (!(DELIVERED_ADHERENCE as readonly string[]).includes(execution.adherence)) reasons.push('NOT_DELIVERED');
   const sessionDays = [...execution.sessionDays].sort();
-  const chosenThroughOptions = option !== null && execution.acceptance !== null && sameOption(execution.acceptance.option, option);
+  // An acceptance after the first session does not make the work chosen through "Show options" (8226857496, ruling 2).
+  const chosenThroughOptions = option !== null && execution.acceptance !== null && sameOption(execution.acceptance.option, option)
+    && (sessionDays.length === 0 || execution.acceptance.day <= sessionDays[0]);
   const empty = {
     executionId: execution.id,
     option,
@@ -442,6 +454,7 @@ function readEpisode(input: EpisodeInput, rules: EpisodeRules, execution: Episod
   const after = canAfter.slice(0, AFTER_POINTS);
   if (left !== null && before.length < BEFORE_POINTS) reasons.push('TOO_FEW_BEFORE');
   if (after.length < AFTER_POINTS) reasons.push('TOO_FEW_AFTER');
+  if (after.some((i) => raisedTheGap(target, readings[i].day))) reasons.push('TRIGGER_IN_AFTER');
   const daySplit = splitsDay(readings, canBefore, canBefore.length - BEFORE_POINTS) || splitsDay(readings, canAfter, AFTER_POINTS);
   if (daySplit) reasons.push('DAY_SPLIT');
   if (execution.confounded) reasons.push('CONFOUNDED');
