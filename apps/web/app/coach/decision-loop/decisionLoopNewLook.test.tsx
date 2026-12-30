@@ -366,6 +366,81 @@ describe('what is said can be read, where the coach is', () => {
       expect(shown).toEqual([unsure]);
     });
 
+    /* THE PAGE MOVES TO A REFUSAL ONLY FOR A COACH WHO IS STILL WHERE THEY PRESSED: not once they have reached or touched
+       something else, or the page has gone on under them, or another athlete is up. */
+    const stamp = () => screen.getAllByRole('button', { name: 'Accept' })[0];
+    const at = (top: number) => ({ top, bottom: top + 80, height: 80, left: 0, right: 90, width: 90 }) as DOMRect;
+    const GONE_ON: [string, () => void][] = [
+      ['to write in another form', () => screen.getByLabelText('Decision text').focus()],
+      ['with the keyboard, to another button', () => screen.getByRole('button', { name: 'Log Note' }).focus()],
+      ['by touching something else', () => { fireEvent.pointerDown(screen.getByRole('heading', { name: 'Near-Misses' })); }],
+      ['down the page', () => { stamp().getBoundingClientRect = () => at(-300); }],
+    ];
+    it.each(GONE_ON)('a late refusal does not pull the page from a coach who has gone on %s', async (_what, goOn) => {
+      await open('new', { write: 'waiting' });
+      await pick();
+      stamp().getBoundingClientRect = () => at(300);
+      await press('Accept');
+      goOn();
+      await readAgain();
+      expect(screen.getByText('Refused late.')).toBeTruthy();
+      expect(shown).toEqual([]);
+    });
+    it.each(GONE_ON)('nor does the reading again after an answer nobody confirmed, %s', async (_what, goOn) => {
+      await open('new', { write: 'unsaid', rereads: 'held' });
+      await pick();
+      stamp().getBoundingClientRect = () => at(300);
+      await press('Accept');
+      expect(shown).toEqual([unsure]);
+      goOn();
+      await readAgain();
+      expect(screen.getByText(unsure)).toBeTruthy();
+      expect(shown).toEqual([unsure]);
+    });
+    it('one athlete\'s reading again never moves the page to what another one was refused', async () => {
+      const server: Server = { write: 'unsaid', rereads: 'held' };
+      await open('new', server);
+      await pick();
+      write('Behavior & Habit Note', { Note: 'Mats' });
+      await press('Log Note');
+      expect(shown).toEqual([unsure]);
+      server.write = 'refused';
+      await pick('ath-2');
+      write('Behavior & Habit Note', { Note: 'Ropes' });
+      await press('Log Note');
+      expect(shown).toEqual([unsure, 'That was refused.']);
+      await readAgain();
+      expect(shown).toEqual([unsure, 'That was refused.']);
+    });
+    it('a coach who only taps the same stamp again while it is out is still there', async () => {
+      await open('new', { write: 'waiting' });
+      await pick();
+      await press('Accept');
+      fireEvent.pointerDown(stamp());
+      await readAgain();
+      expect(shown).toEqual(['Refused late.']);
+    });
+    it('the line about the athlete before never pulls it, not even where the name block has to let go', async () => {
+      const real = window.innerHeight;
+      Object.defineProperty(window, 'innerHeight', { value: 300, configurable: true });
+      let grew = () => {};
+      Object.assign(globalThis, { ResizeObserver: class { constructor(then: () => void) { grew = then; } observe() {} disconnect() {} } });
+      const box = await open('new', { write: 'waiting' });
+      await pick();
+      await press('Accept');
+      await pick('ath-2');
+      screen.getByLabelText('Decision text').focus();
+      await readAgain();
+      const block = box.querySelector('.plate') as HTMLElement;
+      expect(within(block).getByText(/^Something you submitted/)).toBeTruthy();
+      block.getBoundingClientRect = () => ({ height: 200 }) as DOMRect;
+      act(() => grew());
+      expect(block.hasAttribute('data-loose')).toBe(true);
+      expect(shown).toEqual([]);
+      delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+      Object.defineProperty(window, 'innerHeight', { value: real, configurable: true });
+    });
+
     it('is where it always was in the old look', async () => {
       await open('old', { write: 'refused' });
       await pick();
@@ -379,17 +454,25 @@ describe('what is said can be read, where the coach is', () => {
 describe('the keyboard', () => {
   const rect = (top: number, height: number) => ({ top, height, bottom: top + height, left: 0, right: 300, width: 300, x: 0, y: top, toJSON: () => ({}) });
   it.each([
-    ['half behind the name block', 'new', 150, 100, [[0, 150 - 212]]],
-    ['half behind the foot bar', 'new', 700, 100, [[0, 800 - 728]]],
-    ['in the clear', 'new', 400, 100, []],
-    ['half behind the name block, in the old look', 'old', 150, 100, []],
-  ] as [string, 'old' | 'new', number, number, number[][]][])('what it moves to, %s', async (_what, look, top, height, moved) => {
+    ['half behind the name block', 'new', 0, 150, 100, [[0, 150 - 212]]],
+    // The bar was away, and comes back at the move up: what it will cover is counted before it does.
+    ['half behind the name block, with the bar slid away', 'new', -100, 80, 100, [[0, 80 - 212]]],
+    ['just under the name block, with the bar slid away', 'new', -100, 130, 100, [[0, 130 - 212]]],
+    ['half behind the foot bar', 'new', 0, 700, 100, [[0, 800 - 728]]],
+    ['in the clear', 'new', 0, 400, 100, []],
+    ['half behind the name block, in the old look', 'old', 0, 150, 100, []],
+  ] as [string, 'old' | 'new', number, number, number, number[][]][])('what it moves to, %s', async (_what, look, barAt, top, height, moved) => {
     const frames = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((go) => { go(0); return 0; });
     const by = jest.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    const bar = document.createElement('header');
+    bar.setAttribute('data-session-bar', '');
+    bar.style.position = 'sticky';
+    bar.getBoundingClientRect = () => rect(barAt, 100);
+    document.body.append(bar);
     const box = await open(look, {});
     await pick();
     const block = box.querySelector<HTMLElement>('.plate');
-    if (block) { block.style.position = 'sticky'; block.getBoundingClientRect = () => rect(100, 100); }
+    if (block) { block.style.position = 'sticky'; block.getBoundingClientRect = () => rect(barAt + 100, 100); }
     const foot = document.createElement('nav');
     foot.className = 'job-bar--phone';
     foot.style.position = 'fixed';
@@ -401,6 +484,7 @@ describe('the keyboard', () => {
     fireEvent.keyDown(note, { key: 'Tab' });
     expect(by.mock.calls).toEqual(moved);
     foot.remove();
+    bar.remove();
     frames.mockRestore();
     by.mockRestore();
   });

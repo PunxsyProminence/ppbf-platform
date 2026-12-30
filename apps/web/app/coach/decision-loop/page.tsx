@@ -445,7 +445,7 @@ const stuck = (one: Element | null | undefined): one is Element => !!one && /sti
  */
 /** The least that must be left between the block and the foot of the screen: the tallest empty box, and air round it. */
 const ROOM_TO_WRITE = 160;
-function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: boolean, athleteId: string) {
+function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: boolean, athleteId: string, stillThere: (press: string) => boolean) {
   useEffect(() => {
     if (!desk) return undefined;
     // Looked for each time: signing in puts another bar in the place of the first one.
@@ -468,15 +468,17 @@ function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: bo
       const letsGo = loose && !block.hasAttribute('data-loose');
       block.toggleAttribute('data-loose', loose);
       room.current?.style.setProperty('--block', loose ? '0px' : `${tall}px`);
-      // What was just said on it is not carried off the screen with it. Not for a phone's keyboard, which is no news.
-      if (grown && letsGo) block.scrollIntoView?.({ block: 'nearest' });
+      // What is said about the pick just made is not carried off the screen with it. Not for a phone's keyboard, which is
+      // no news, and not for somebody who has gone on since.
+      if (grown && letsGo && stillThere(THE_PICK)) block.scrollIntoView?.({ block: 'nearest' });
     };
     const makeWay = () => {
       const on = document.activeElement;
       const block = theBlock();
       if (!on || !room.current?.contains(on) || block?.contains(on)) return;
       const at = on.getBoundingClientRect();
-      const top = Math.max(0, ...[theBar(), block].filter(stuck).map((one) => one.getBoundingClientRect().bottom)) + 12;
+      // Their heights, not where they are: a bar that has slid away comes back at the move up that this makes.
+      const top = [theBar(), block].filter(stuck).reduce((all, one) => all + one.getBoundingClientRect().height, 0) + 12;
       const end = theEnd() - 12;
       const by = at.top < top ? at.top - top : Math.min(Math.max(0, at.bottom - end), at.top - top);
       if (Math.abs(by) > 1) window.scrollBy(0, by);
@@ -496,7 +498,57 @@ function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: bo
       window.removeEventListener('resize', resized);
       document.removeEventListener('keydown', tabbed);
     };
-  }, [room, desk, athleteId]);
+  }, [room, desk, athleteId, stillThere]);
+}
+
+/** A press is named by what it sent and for whom; the pick of an athlete is one too. */
+const THE_PICK = 'the pick';
+/** How far a thing may stir on the screen, in pixels, and still be where it was. */
+const STIR = 8;
+/**
+ * Whether the coach is still where they pressed: nothing else touched or reached since, and what they pressed still in its
+ * place on the screen (that is every way to move a page or a list, and no other). The page goes to what it has to say only
+ * for them; whoever has gone on is never pulled back.
+ */
+function useStillThere(desk: boolean) {
+  const moves = useRef(0);
+  const clicked = useRef<Element | null>(null);
+  const places = useRef(new Map<string, { on: Element | null; top: number; moves: number }>());
+  useEffect(() => {
+    if (!desk) return undefined;
+    // Before the page answers the press. A form sent with Enter clicks its button, too.
+    const press = (event: Event) => { clicked.current = event.target instanceof Element ? event.target.closest('button') : null; };
+    // A second tap on the same stamp, or on the one beside it, is not going anywhere.
+    const elsewhere = (event: Event) => {
+      const here = clicked.current?.closest('[data-own]') ?? clicked.current;
+      if (!(event.target instanceof Node && here?.contains(event.target))) moves.current += 1;
+    };
+    document.addEventListener('click', press, true);
+    document.addEventListener('pointerdown', elsewhere, true);
+    document.addEventListener('focusin', elsewhere, true);
+    return () => {
+      document.removeEventListener('click', press, true);
+      document.removeEventListener('pointerdown', elsewhere, true);
+      document.removeEventListener('focusin', elsewhere, true);
+    };
+  }, [desk]);
+  const topOf = (one: Element | null) => one?.getBoundingClientRect().top ?? 0;
+  const pressed = useCallback((name: string) => {
+    const on = name === THE_PICK ? null : clicked.current;
+    if (name === THE_PICK) moves.current += 1; // whatever was pressed for the athlete before is behind them
+    places.current.set(name, { on, top: topOf(on), moves: moves.current });
+  }, []);
+  const stillThere = useCallback((name: string) => {
+    const place = places.current.get(name);
+    if (!place || place.moves !== moves.current) return false;
+    return !place.on?.isConnected || Math.abs(topOf(place.on) - place.top) <= STIR;
+  }, []);
+  /** After the page itself has moved them. */
+  const carried = useCallback((name: string) => {
+    const place = places.current.get(name);
+    if (place) place.top = topOf(place.on);
+  }, []);
+  return { pressed, stillThere, carried };
 }
 
 export default function DecisionLoopReviewPage() {
@@ -510,7 +562,9 @@ export default function DecisionLoopReviewPage() {
   // OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an adult's family page reaches no
   // guardian. No roster row, or no readable dob, counts as a minor (OD-2026-10-04-010).
   const chosenAthlete = athletes.find((a) => a.athlete_id === athleteId);
-  useClearOfTheNameBlock(room, desk, athleteId);
+  const { pressed, stillThere, carried } = useStillThere(desk);
+  useEffect(() => pressed(THE_PICK), [athleteId, pressed]);
+  useClearOfTheNameBlock(room, desk, athleteId, stillThere);
   const chosenIsAdult = !!chosenAthlete && !isMinor(chosenAthlete.dob, new Date());
   const [loading, setLoading] = useState(false);
   /* THE RECORDS ON SCREEN CARRY THE ATHLETE THEY WERE READ FOR. They used to
@@ -552,12 +606,19 @@ export default function DecisionLoopReviewPage() {
   const [errorLines, setErrorLines] = useState<Readonly<Record<string, string>>>({});
   /* WHERE A FORM WAS LAST TOLD NO, counted: the same words said twice are said twice. In the new look that line is brought
      into sight each time, once it is on the page: under a tray of proposals it can be a screen below the stamp that was
-     pressed, and a stamp that comes back with nothing said gets pressed again. */
-  const [toldNo, setToldNo] = useState<{ readonly at: string; readonly times: number } | null>(null);
+     pressed, and a stamp that comes back with nothing said gets pressed again. Only for the athlete it is about, and only
+     for a coach who is still where they pressed (useStillThere). */
+  const [toldNo, setToldNo] = useState<{ readonly at: SubmitKind; readonly press: string; readonly times: number } | null>(null);
   useEffect(() => {
-    if (desk && toldNo) room.current?.querySelector(`[data-told="${toldNo.at}"]`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [desk, toldNo]);
-  const showToldNo = (at: SubmitKind) => setToldNo((last) => ({ at, times: (last?.times ?? 0) + 1 }));
+    if (!desk || !toldNo) return;
+    room.current?.querySelector(`[data-told="${toldNo.at}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+    carried(toldNo.press);
+  }, [desk, toldNo, carried]);
+  function showToldNo(at: SubmitKind, forAthleteId: string) {
+    const press = `${at}:${forAthleteId}`;
+    if (forAthleteId !== selectedAthleteRef.current || !stillThere(press)) return;
+    setToldNo((last) => ({ at, press, times: (last?.times ?? 0) + 1 }));
+  }
   function setErrorAt(at: string, text: string) {
     setErrorLines((shown) => ({ ...shown, [at]: text }));
   }
@@ -693,6 +754,7 @@ export default function DecisionLoopReviewPage() {
   // that disables the button.
   const inFlightRef = useRef<Set<string>>(new Set());
   function markSubmitting(kind: SubmitKind, forAthleteId: string, on: boolean) {
+    if (on) pressed(`${kind}:${forAthleteId}`);
     if (on) inFlightRef.current.add(`${kind}:${forAthleteId}`);
     else inFlightRef.current.delete(`${kind}:${forAthleteId}`);
     setSubmitting((current) => {
@@ -984,18 +1046,15 @@ export default function DecisionLoopReviewPage() {
     }
     const message = error instanceof Error ? error.message : fallback;
     setErrorAt(at, message);
-    showToldNo(at);
+    showToldNo(at, forAthleteId);
     // "Check before sending it again" has to be checkable. A write that was
     // not confirmed may have landed: read the athlete again, keeping this
     // line up, so the status, decisions and near-misses on screen are what
     // the server holds now.
     if (message === WRITE_NOT_CONFIRMED) {
       unconfirmedSeqRef.current += 1;
-      // The lists above the line are drawn anew by that read, and may be shorter: it is shown again then, unless the
-      // coach has gone on to write somewhere.
-      void refreshAll(forAthleteId).then(() => {
-        if (!document.activeElement?.matches('input, select, textarea')) showToldNo(at);
-      });
+      // The lists above the line are drawn anew by that read, and may be shorter: it is shown again then.
+      void refreshAll(forAthleteId).then(() => showToldNo(at, forAthleteId));
     }
   }
 
