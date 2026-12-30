@@ -272,6 +272,12 @@ export default function PlatformConsole() {
     closeOnEscape: false,
   });
 
+  // A question asked while another is still open takes its place without opening anything, so the trap above does not
+  // move. The new look goes to it, as it does to the first one: it may be out of sight below the press.
+  useEffect(() => {
+    if (desk && pendingStanding) standingConfirmRef.current?.querySelector('button')?.focus();
+  }, [desk, pendingStanding, standingConfirmRef]);
+
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState(INVITABLE_ROLES[0].value);
 

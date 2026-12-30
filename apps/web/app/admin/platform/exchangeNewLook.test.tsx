@@ -305,10 +305,12 @@ describe('what came of a press', () => {
   it('is said right after the question while it is still open, and outside it', async () => {
     await open('new', { write: 'refused' });
     await pick('one'); await press('Close This Gym'); await press('YES, CLOSE THIS GYM');
+    screen.getByRole('button', { name: 'Put This Gym On Hold' }).focus();
     expect(screen.getByRole('alertdialog').nextElementSibling).toBe(screen.getByRole('alert'));
     // It was about that question, so it does not stand under another one.
     await press('Put This Gym On Hold');
     expect(screen.getByRole('alertdialog').textContent).toContain('Put Test Gym on hold?');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'KEEP IT AS IT IS' }));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
