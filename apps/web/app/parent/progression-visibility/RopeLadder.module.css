@@ -1,0 +1,118 @@
+/* A CHILD'S PROGRESSION, for their family: the climbing corner of the gym. What a coach wants worked on hangs from nails as
+   strong paper tags. A drill hangs from a wooden bar of its own on two iron brackets, and a workout, whose steps have an
+   order, is a rope ladder with a rung for each step. The child's name is burnt into every bar and stamped on every tag,
+   so no part of the page can be taken for a brother's or a sister's. A drill that is not finished hangs like one that is:
+   only the coach's own word beside it says how it stands. Nothing is counted or drawn that the record does not say.
+   Drawn here; no photograph, no logo. Buttons, tags, notices and the child picker are the house look's. */
+
+.room { --t-xs: 19.5px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1180px; margin: 0 auto; }
+.room :is(a, button) { scroll-margin-block: min(340px, 62vh) min(96px, 20vh); }
+.room :is(h1, h2, h3, h4, h5, p, dd, button) { overflow-wrap: anywhere; }
+
+.kind { text-transform: capitalize; }
+
+@media screen {
+  .top > h1 + p { max-width: 860px; margin-top: 12px; font-size: 20px; line-height: 1.45; }
+  .top > p:first-child { font-size: 19.5px; }
+  .top > div { margin-top: 20px; }
+  .top > div span { font-size: 19.5px; }
+  .top > div p { font-size: 20px; line-height: 1.4; }
+  .who p { font-size: 21px; line-height: 1.3; }
+  .who button { max-width: 100%; white-space: normal; text-align: left; }
+  .word { display: flex; justify-content: center; padding: 34px 20px; }
+  .word > span { font-size: 21px; }
+  .word > div { width: 100%; padding: 28px 20px; }
+  .word > div > div:not([aria-hidden]) { font-size: 25px; line-height: 1.15; }
+  .word p { max-width: 620px; margin-inline: auto; font-size: 20px; line-height: 1.45; }
+
+  .part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .part + .part { margin-top: 48px; }
+  .part > h2 { font-size: clamp(30px, 4vw, 42px); }
+
+  /* What is being worked on: shipping tags on string. The border is the empty wall the string hangs over. */
+  .tags { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 16px 30px; align-items: start; filter: drop-shadow(0 11px 9px rgb(0 0 0 / .6)); }
+  .tag { --string: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 84'%3E%3Ccircle cx='45' cy='66' r='15' fill='%23a3211a' stroke='%2317100b' stroke-width='2'/%3E%3Ccircle cx='45' cy='66' r='7' fill='%2317100b'/%3E%3Cpath d='M42 66 Q34 34 44 9 M48 66 Q57 36 46 9' fill='none' stroke='%23120c07' stroke-width='5'/%3E%3Cpath d='M42 66 Q34 34 44 9 M48 66 Q57 36 46 9' fill='none' stroke='%23efe0b8' stroke-width='2.600'/%3E%3Ccircle cx='45' cy='8' r='7.500' fill='%23120c07'/%3E%3Ccircle cx='44' cy='7' r='5' fill='%23c4beae'/%3E%3C/svg%3E"); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; padding: 48px 22px 24px; border-top: 46px solid transparent; background: var(--string) 50% 0 / 90px 84px no-repeat border-box, linear-gradient(rgb(255 255 255 / .22), transparent 40%) padding-box, #dec48e url('/look/manila.webp') 0 0 / 512px padding-box; color: #17120e; clip-path: polygon(0 88px, 42px 46px, calc(50% - 46px) 46px, calc(50% - 46px) 0, calc(50% + 46px) 0, calc(50% + 46px) 46px, calc(100% - 42px) 46px, 100% 88px, 100% 100%, 0 100%); }
+  .tag[data-for]::before { content: attr(data-for); content: attr(data-for) / ''; justify-self: center; max-width: 100%; padding: 4px 14px 5px; border: 3px solid #7a1510; color: #7a1510; font: 400 22px/1.15 var(--head); letter-spacing: .03em; text-align: center; overflow-wrap: anywhere; }
+
+  /* The top of a tag or a card: what it is on the left, the coach's word for it on the right. */
+  .line { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; }
+  .line > div { flex: 1 1 210px; min-width: 0; }
+  .line > div > p { margin: 8px 0 0; }
+  .room .line > span, .room .since > span, .room .logged li > span { font-size: 19.5px; }
+  .since { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-top: 14px; border-top: 3px dashed rgb(23 16 11 / .6); font-weight: 700; }
+  .title { margin: 0; color: #17120e; font: 400 28px/1.12 var(--head); }
+  .tag p, .card p, .step p { font-size: 20px; line-height: 1.42; }
+
+  /* A drill on its bar. The bar grows with a long name; the card hangs under it. */
+  .work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .card, .step { --iron: linear-gradient(90deg, #0c0907, #55504a 40%, #1f1b17); position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 0 18px; color: #17120e; }
+  .card::before, .step::before { content: ''; margin: 0 -18px; padding: 11px 34px 13px; border-radius: 9px; background: var(--iron) 12px 0 / 12px 100% no-repeat, var(--iron) calc(100% - 12px) 0 / 12px 100% no-repeat, linear-gradient(rgb(255 240 205 / .5), transparent 24% 80%, rgb(40 20 6 / .6)), repeating-linear-gradient(.6deg, rgb(70 38 12 / .22) 0 1px, transparent 1px 7px), #c8975b; box-shadow: 0 0 0 2px #2a160a, 0 9px 10px rgb(0 0 0 / .6); color: #17100b; font: 400 22px/1.15 var(--head); letter-spacing: .03em; text-align: center; overflow-wrap: anywhere; }
+  .card[data-for]::before, .step[data-for]::before { content: attr(data-for); content: attr(data-for) / ''; }
+  .card > *, .step > * { margin: 0; padding-inline: 22px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; }
+  .card > :first-child, .step > :first-child { padding-top: 24px; }
+  .card > :last-child, .step > :last-child { padding-bottom: 24px; }
+  .step > * + * { padding-top: 14px; }
+  .card { filter: drop-shadow(0 10px 9px rgb(0 0 0 / .5)); }
+
+  /* What the coach asked for, a box for each. */
+  .facts { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; padding-top: 20px; }
+  .facts > div { flex: 1 1 124px; min-width: 0; padding: 8px 12px 9px; border: 2px solid #17100b; background: rgb(255 253 244 / .7); }
+  .facts > div:last-child { flex-basis: 200px; }
+  .facts dt { color: #3b3126; font: 800 19.5px/1.2 var(--font-body); }
+  .facts dd { margin: 3px 0 0; color: #17120e; font: 400 25px/1.15 var(--head); }
+  .logged { padding-top: 22px; }
+  .logged > p { margin: 0; font-weight: 800; }
+  .logged > ul { display: grid; grid-template-columns: minmax(0, 1fr); margin: 6px 0 0; padding: 0; list-style: none; }
+  .logged li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 0; border-top: 2px solid rgb(23 16 11 / .45); font-weight: 700; }
+
+  /* A workout: its name on the board at the top, and a ladder of rope under it with a rung for each step. */
+  .ladder { --lash: repeating-linear-gradient(24deg, #ecd6a2 0 7px, #7d5a26 7px 10px); --tied: var(--lash) 10px 0 / 14px 100% no-repeat, var(--lash) calc(100% - 10px) 0 / 14px 100% no-repeat, linear-gradient(rgb(255 240 205 / .5), transparent 24% 80%, rgb(40 20 6 / .6)), repeating-linear-gradient(.6deg, rgb(70 38 12 / .22) 0 1px, transparent 1px 7px), #c8975b; min-width: 0; color: #17120e; }
+  .ladder[data-for]::before { content: attr(data-for); content: attr(data-for) / ''; display: block; padding: 11px 34px 13px; border-radius: 9px; background: var(--tied); box-shadow: 0 0 0 2px #2a160a; color: #17100b; font: 400 22px/1.15 var(--head); letter-spacing: .03em; text-align: center; overflow-wrap: anywhere; }
+  .ladder > :is(p, h3) { margin: 0; padding: 0 22px; background: #c49e6a url('/look/kraft.webp') 0 0 / 512px; font-size: 20px; line-height: 1.42; }
+  .ladder > p:first-child { padding-top: 20px; color: #4f0c08; font-weight: 800; }
+  .ladder > h3 { padding-block: 4px 8px; font-size: 32px; line-height: 1.12; }
+  .ladder > p:not(:first-child) { padding-bottom: 24px; box-shadow: 0 10px 14px rgb(0 0 0 / .55); }
+  .rungs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; padding: 34px 12px 40px; background: var(--lash) 22px 0 / 14px 100% no-repeat, var(--lash) calc(100% - 22px) 0 / 14px 100% no-repeat; }
+  /* The part of the workout that starts here: a board tied across the ropes. */
+  .rungs > h4 { justify-self: center; max-width: 100%; margin: 0; padding: 7px 22px 8px; border: 3px solid #17100b; background: #fff8e6; color: #17120e; font: 400 24px/1.15 var(--head); text-transform: capitalize; }
+  /* Its rung bears its number at one end and the name at the other. */
+  .step::before { min-height: 0; padding-left: 142px; text-align: right; background: var(--tied); }
+  .step:not([data-for])::before { content: '\00a0'; }
+  .step .number.number { position: absolute; top: 11px; left: 36px; margin: 0; color: #17100b; font: 400 22px/1.15 var(--head); letter-spacing: .03em; }
+
+  /* The gym's own lesson for a word on a tag: a button that opens it, and the sheet inside. */
+  .deeper { min-width: 0; border: 3px solid #17100b; background: #fffaec; }
+  .deeper > button { gap: 12px; min-height: 55px; padding: 10px 16px; background: #17100b; color: #fff4d9; cursor: pointer; }
+  .deeper > button:hover { background: #a3211a; }
+  .deeper > button > span { font: 400 21px/1.15 var(--head); letter-spacing: .02em; }
+  .deeper > div { margin: 0; padding: 14px; }
+  .deeper article { opacity: 1; }
+  .deeper article > p { color: #17120e; font: 500 20px/1.42 var(--font-body); letter-spacing: 0; text-transform: none; }
+  .deeper article > h4 { font: 400 24px/1.15 var(--head); }
+
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  @media (min-width: 1000px) {
+    /* What is asked for on the left, what was done on the right. */
+    .card:has(.logged), .step:has(.logged) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; }
+    .card:has(.logged)::before, .step:has(.logged)::before { grid-column: 1 / -1; }
+    .card:has(.logged) > *, .step:has(.logged) > * { grid-column: 1; }
+    .card:has(.logged) > .logged, .step:has(.logged) > .logged { grid-column: 2; grid-row: 2 / -1; padding-block: 24px; }
+    .card:has(.logged) > .facts { grid-row: 3 / -1; }
+    .step:has(.logged) > .facts { grid-row: 4 / -1; }
+    .card:has(.logged) > .facts, .step:has(.logged) > .facts { align-content: flex-start; padding-bottom: 24px; }
+  }
+  @media (max-width: 520px) {
+    .tag { padding-inline: 16px; }
+    .card, .step { padding-inline: 10px; }
+    .card::before, .step::before { margin-inline: -10px; }
+    .card > *, .step > * { padding-inline: 14px; }
+    .rungs { padding-inline: 0; background-position: 8px 0, calc(100% - 8px) 0; }
+    .step::before { padding-left: 134px; }
+    .ladder > :is(p, h3) { padding-inline: 16px; }
+    .title { font-size: 26px; }
+  }
+}
+@media (forced-colors: active) { .tag, .card, .step, .ladder, .rungs > h4 { border: 2px solid; clip-path: none; } }
+/* On paper: each tag, drill and step whole, in black. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .tag, .card, .step, .ladder { margin-top: 14px; padding-top: 10px; border-top: 2px solid #000; break-inside: avoid; } .line, .facts, .logged li, .since { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin-top: 6px; } .facts dt, .title { font-weight: 700; } }

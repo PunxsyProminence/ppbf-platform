@@ -5,7 +5,8 @@ import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import BackHome from '@/components/BackHome';
-import FamilyChildPicker, { openingChild } from '@/components/FamilyChildPicker';
+import FamilyChildPicker, { familyChildLabel, openingChild } from '@/components/FamilyChildPicker';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
@@ -15,6 +16,8 @@ import {
   type DatedIssuedWorkout,
   type IssuedWorkoutStepView,
 } from '@/src/lib/issuedWorkouts';
+
+import s from './RopeLadder.module.css';
 
 // A rabbit hole renders as a paper note carrying the gym's own vocabulary
 // lesson for a term on the card. Parent surfaces sit on the warm canvas
@@ -78,6 +81,10 @@ interface AssignmentCompletion {
   verified_at?: string | null;
 }
 
+/** What a part wears: the old look's classes and size, or its own in the new one (RopeLadder.module.css). */
+const wears = (newLook: boolean) => (old: string, drawn?: string, fontSize?: string) =>
+  newLook ? { className: drawn } : { className: old, ...(fontSize ? { style: { fontSize } } : {}) };
+
 const GapBadge = ({ severity }: { severity: string }) => {
   const rungs: Record<string, { className: string; glyph: string }> = {
     critical: { className: 'badge badge--restricted', glyph: '▲' },
@@ -135,75 +142,78 @@ function AssignmentRecord({
   assignment,
   completions,
   step,
+  newLook,
 }: {
   assignment: DrillAssignment;
   completions: AssignmentCompletion[];
   step: IssuedWorkoutStepView | null;
+  newLook: boolean;
 }) {
+  const wear = wears(newLook);
   // Under a workout and its block the drill's heading is two levels further down.
   const DrillHeading = step ? 'h5' : 'h3';
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
+      <div {...wear('flex flex-wrap items-start justify-between gap-[var(--s3)]', s.line)}>
         <div>
-          {step ? <p className="t-label">Step {step.ordinal}</p> : null}
-          <DrillHeading className="t-body font-semibold">
+          {step ? <p {...wear('t-label', s.number)}>Step {step.ordinal}</p> : null}
+          <DrillHeading {...wear('t-body font-semibold', s.title)}>
             {assignment.drill_display_name || assignment.drill_name}
           </DrillHeading>
-          <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+          <p {...wear('t-body mt-[var(--s2)]', undefined, 'var(--t-sm)')}>
             {assignment.drill_display_description || assignment.drill_description}
           </p>
         </div>
         <StatusBadge status={assignment.status} type="assignment" />
       </div>
       {step ? <StepNotes step={step} /> : null}
-      <dl className="mt-[var(--s4)] flex flex-wrap gap-x-[var(--s5)] gap-y-[var(--s2)]">
+      <dl {...wear('mt-[var(--s4)] flex flex-wrap gap-x-[var(--s5)] gap-y-[var(--s2)]', s.facts)}>
         <div>
-          <dt className="t-label">Completion</dt>
-          <dd className="t-data">{Math.min(Math.max(assignment.completion_percentage, 0), 100)}%</dd>
+          <dt {...wear('t-label')}>Completion</dt>
+          <dd {...wear('t-data')}>{Math.min(Math.max(assignment.completion_percentage, 0), 100)}%</dd>
         </div>
         {assignment.rep_count != null ? (
           <div>
-            <dt className="t-label">Reps</dt>
-            <dd className="t-data">{assignment.rep_count}</dd>
+            <dt {...wear('t-label')}>Reps</dt>
+            <dd {...wear('t-data')}>{assignment.rep_count}</dd>
           </div>
         ) : null}
         {assignment.duration_minutes != null ? (
           <div>
-            <dt className="t-label">Duration</dt>
-            <dd className="t-data">{assignment.duration_minutes} min</dd>
+            <dt {...wear('t-label')}>Duration</dt>
+            <dd {...wear('t-data')}>{assignment.duration_minutes} min</dd>
           </div>
         ) : null}
         {assignment.frequency_per_week ? (
           <div>
-            <dt className="t-label">Per week</dt>
-            <dd className="t-data">{assignment.frequency_per_week}x</dd>
+            <dt {...wear('t-label')}>Per week</dt>
+            <dd {...wear('t-data')}>{assignment.frequency_per_week}x</dd>
           </div>
         ) : null}
         {assignment.due_date ? (
           <div>
-            <dt className="t-label">Due</dt>
-            <dd className="t-data">{formatCalendarDay(assignment.due_date)}</dd>
+            <dt {...wear('t-label')}>Due</dt>
+            <dd {...wear('t-data')}>{formatCalendarDay(assignment.due_date)}</dd>
           </div>
         ) : null}
         {assignment.assigned_by_name ? (
           <div>
-            <dt className="t-label">Assigned by</dt>
-            <dd className="t-data">{assignment.assigned_by_name}</dd>
+            <dt {...wear('t-label')}>Assigned by</dt>
+            <dd {...wear('t-data')}>{assignment.assigned_by_name}</dd>
           </div>
         ) : null}
       </dl>
       {completions.length > 0 ? (
-        <div className="mt-[var(--s4)]">
-          <p className="t-label">Logged work</p>
-          <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
+        <div {...wear('mt-[var(--s4)]', s.logged)}>
+          <p {...wear('t-label')}>Logged work</p>
+          <ul {...wear('mt-[var(--s2)] space-y-[var(--s2)]')}>
             {completions.map((completion) => (
-              <li key={completion.completion_id} className="flex flex-wrap items-center gap-[var(--s3)]">
-                <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+              <li key={completion.completion_id} {...wear('flex flex-wrap items-center gap-[var(--s3)]')}>
+                <span {...wear('t-data', undefined, 'var(--t-xs)')}>
                   {formatGymDateNumeric(completion.completed_at)}
                 </span>
                 {completion.reps_completed != null ? (
-                  <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                  <span {...wear('t-data', undefined, 'var(--t-xs)')}>
                     {completion.reps_completed} reps
                   </span>
                 ) : null}
@@ -218,6 +228,8 @@ function AssignmentRecord({
 }
 
 export default function ParentProgressionVisibilityPage() {
+  const newLook = useRoomLook('childsPath') === 'new';
+  const wear = wears(newLook);
   const [children, setChildren] = useState<LinkedChild[]>([]);
   const [childrenLoading, setChildrenLoading] = useState(true);
   const [activeChildId, setActiveChildId] = useState<string | null>(null);
@@ -391,21 +403,24 @@ export default function ParentProgressionVisibilityPage() {
   const activeChild = children.find((child) => child.athlete_id === activeChildId);
   const loading = childrenLoading || progressionLoading || (activeChildId !== null && progressionFor !== activeChildId);
 
+  // Drawn on every tag, bar and ladder in the new look, so that nothing on the page is without its child's name.
+  const hung = newLook && activeChild ? { 'data-paper': true, 'data-for': familyChildLabel(activeChild, children) } : {};
+
   const completionsForAssignment = (assignmentId: string) =>
     completions.filter((completion) => completion.assignment_id === assignmentId);
 
   return (
     <RoleStandaloneView roleLabel="Parent Hub" routeLabel="/parent/progression-visibility" allowedRoles={['parent']} showShellHeader={false}>
       {/* Family-facing surface — warm canvas ground (Law 6), paper panels on it. */}
-      <div className="on-canvas min-h-full rounded-[var(--r-lg)] p-[var(--s5)] md:p-[var(--s6)]">
-        <div className="mx-auto w-full max-w-[1080px] space-y-[var(--s6)]">
-          <header className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...wear('on-canvas min-h-full rounded-[var(--r-lg)] p-[var(--s5)] md:p-[var(--s6)]')}>
+        <div {...wear('mx-auto w-full max-w-[1080px] space-y-[var(--s6)]', s.room)}>
+          <header {...wear('mat-paper rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
             {/* The door's name for this record (FAM-18; AS-9 Q13 = A). */}
             <p className="t-eyebrow">Progress Visibility</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 {...wear('t-command mt-[var(--s3)]', 't-command', 'var(--t-xl)')}>
               {activeChild ? `${activeChild.full_name || 'Your Athlete'}'s Progression` : 'Progress Visibility'}
             </h1>
-            <p className="t-body mt-[var(--s3)]">
+            <p {...wear('t-body mt-[var(--s3)]', 't-body')}>
               The gaps your child&rsquo;s coaches have identified, the drills assigned to close them, and how the
               work is going &mdash; the same record your child and their coach read. This view is read-only:
               completions are logged by your athlete on the floor and verified by a coach.
@@ -426,22 +441,22 @@ export default function ParentProgressionVisibilityPage() {
             linked={children}
             activeId={activeChildId}
             onChoose={setActiveChildId}
-            className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+            className={newLook ? `mat-paper p-[var(--s4)] ${s.who}` : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'}
           />
 
           {loading ? (
-            <div className="mat-paper flex justify-center rounded-[var(--r-lg)] py-[var(--s7)]">
+            <div {...wear('mat-paper flex justify-center rounded-[var(--r-lg)] py-[var(--s7)]', `mat-paper ${s.word}`)}>
               <span className="working">Loading progression data...</span>
             </div>
           ) : childrenFailed ? (
-            <div className="mat-paper rounded-[var(--r-lg)]">
+            <div {...wear('mat-paper rounded-[var(--r-lg)]', `mat-paper ${s.word}`)}>
               <div className="empty">
                 <div className="empty-title">Could not load your linked athletes</div>
                 <p className="empty-msg mx-auto">This is a loading problem, not your account. Reload to try again.</p>
               </div>
             </div>
           ) : children.length === 0 ? (
-            <div className="mat-paper rounded-[var(--r-lg)]">
+            <div {...wear('mat-paper rounded-[var(--r-lg)]', `mat-paper ${s.word}`)}>
               <div className="empty">
                 <div className="empty-title">No linked athletes</div>
                 <p className="empty-msg mx-auto">
@@ -452,14 +467,14 @@ export default function ParentProgressionVisibilityPage() {
           ) : !activeChildId ? null /* No child chosen yet: the picker asks,
                and nothing here says "No progression gaps" for nobody. */
           : progressionFailed ? (
-            <div className="mat-paper rounded-[var(--r-lg)]">
+            <div {...wear('mat-paper rounded-[var(--r-lg)]', `mat-paper ${s.word}`)}>
               <div className="empty">
                 <div className="empty-title">Could not load progression</div>
                 <p className="empty-msg mx-auto">The record could not be read just now. Reload to try again.</p>
               </div>
             </div>
           ) : gaps.length === 0 && assignments.length === 0 ? (
-            <div className="mat-paper rounded-[var(--r-lg)]">
+            <div {...wear('mat-paper rounded-[var(--r-lg)]', `mat-paper ${s.word}`)}>
               <div className="empty">
                 <div className="empty-glyph" aria-hidden="true">🥊</div>
                 <div className="empty-title">No progression gaps on record</div>
@@ -469,47 +484,47 @@ export default function ParentProgressionVisibilityPage() {
               </div>
             </div>
           ) : (
-            <div className="space-y-[var(--s6)]">
+            <div {...wear('space-y-[var(--s6)]')}>
               {/* Shown only when there is a gap: a child whose only work is an
                   issued workout has none, and a heading over nothing reads as
                   a list that failed to load. */}
               {gaps.length > 0 ? (
-                <section>
-                  <h2 className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>Identified Gaps</h2>
-                  <div className="grid grid-cols-1 gap-[var(--s4)] md:grid-cols-2">
+                <section className={newLook ? s.part : undefined}>
+                  <h2 {...wear('t-command mb-[var(--s4)]', 't-command', 'var(--t-lg)')}>Identified Gaps</h2>
+                  <div {...wear('grid grid-cols-1 gap-[var(--s4)] md:grid-cols-2', s.tags)} data-own={newLook || undefined}>
                     {gaps.map((gap) => (
-                      <article key={gap.gap_id} className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]">
-                        <div className="mb-[var(--s3)] flex items-start justify-between gap-[var(--s3)]">
+                      <article key={gap.gap_id} {...wear('mat-paper rounded-[var(--r-lg)] p-[var(--s4)]', s.tag)} {...hung}>
+                        <div {...wear('mb-[var(--s3)] flex items-start justify-between gap-[var(--s3)]', s.line)}>
                           <div>
-                            <h3 className="t-body font-semibold capitalize">{gap.gap_type.replaceAll('_', ' ')}</h3>
-                            <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{gap.gap_description}</p>
+                            <h3 {...wear('t-body font-semibold capitalize', `${s.title} ${s.kind}`)}>{gap.gap_type.replaceAll('_', ' ')}</h3>
+                            <p {...wear('t-body mt-[var(--s2)]', undefined, 'var(--t-sm)')}>{gap.gap_description}</p>
                           </div>
                           <GapBadge severity={gap.severity} />
                         </div>
-                        <div className="flex items-center gap-[var(--s3)]">
+                        <div {...wear('flex items-center gap-[var(--s3)]', s.since)}>
                           <StatusBadge status={gap.status} type="gap" />
-                          <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                          <span {...wear('t-data', undefined, 'var(--t-xs)')}>
                             Identified {formatGymDateNumeric(gap.created_at)}
                           </span>
                         </div>
-                        <RabbitHole anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }} className={GAP_RABBIT_HOLE_CLASS} />
-                        <RabbitHole anchor={{ anchorType: 'severity', anchorKey: gap.severity }} className={GAP_RABBIT_HOLE_CLASS} />
+                        <RabbitHole anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }} className={newLook ? s.deeper : GAP_RABBIT_HOLE_CLASS} />
+                        <RabbitHole anchor={{ anchorType: 'severity', anchorKey: gap.severity }} className={newLook ? s.deeper : GAP_RABBIT_HOLE_CLASS} />
                       </article>
                     ))}
                   </div>
                 </section>
               ) : null}
 
-              <section>
-                <h2 className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>Drill Assignments</h2>
+              <section className={newLook ? s.part : undefined}>
+                <h2 {...wear('t-command mb-[var(--s4)]', 't-command', 'var(--t-lg)')}>Drill Assignments</h2>
                 {assignments.length === 0 ? (
-                  <div className="mat-paper rounded-[var(--r-lg)]">
-                    <div className="empty" style={{ padding: 'var(--s6) var(--s5)' }}>
+                  <div {...wear('mat-paper rounded-[var(--r-lg)]', `mat-paper ${s.word}`)}>
+                    <div className="empty" style={newLook ? undefined : { padding: 'var(--s6) var(--s5)' }}>
                       <p className="empty-msg mx-auto">No drills assigned yet</p>
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-[var(--s4)]">
+                  <div {...wear('space-y-[var(--s4)]', s.work)} data-own={newLook || undefined}>
                     {/* An issued workout template keeps its shape here as it
                         does for the athlete (lane P7c): one panel at the place
                         of the first of its drills, holding its name, who
@@ -521,41 +536,44 @@ export default function ParentProgressionVisibilityPage() {
                     {sectionAssignedWork(assignments, workouts).map((section) => {
                       if (section.kind === 'assignment') {
                         return (
-                          <article key={section.key} className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]">
+                          <article key={section.key} {...wear('mat-paper rounded-[var(--r-lg)] p-[var(--s5)]', s.card)} {...hung}>
                             <AssignmentRecord
                               assignment={section.assignment}
                               completions={completionsForAssignment(section.assignment.assignment_id)}
                               step={null}
+                              newLook={newLook}
                             />
                           </article>
                         );
                       }
                       const { workout, stepCount } = section;
                       return (
-                        <article key={section.key} className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" data-testid="issued-workout">
-                          <p className="t-eyebrow">Workout</p>
-                          <h3 className="t-body mt-[var(--s2)] font-semibold" style={{ fontSize: 'var(--t-md)' }}>
+                        <article key={section.key} {...wear('mat-paper rounded-[var(--r-lg)] p-[var(--s5)]', s.ladder)} {...hung} data-testid="issued-workout">
+                          <p {...wear('t-eyebrow')}>Workout</p>
+                          <h3 {...wear('t-body mt-[var(--s2)] font-semibold', s.title, 'var(--t-md)')}>
                             {workout.template_name}
                           </h3>
-                          <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+                          <p {...wear('t-body mt-[var(--s2)]', undefined, 'var(--t-sm)')}>
                             {workout.issued_by_name ? `From: ${workout.issued_by_name} · ` : ''}
                             {formatGymDateNumeric(workout.issued_at)} · {stepCount === 1 ? '1 step' : `${stepCount} steps`}, in this order
                           </p>
-                          <div className="mt-[var(--s4)] space-y-[var(--s4)]">
+                          <div {...wear('mt-[var(--s4)] space-y-[var(--s4)]', s.rungs)}>
                             {section.parts.map((part) => (part.kind === 'block' ? (
-                              <h4 key={part.key} className="t-label">
+                              <h4 key={part.key} {...wear('t-label')}>
                                 {part.block.replace(/_/g, ' ')}
                               </h4>
                             ) : (
                               <div
                                 key={part.key}
-                                className="border-l-4 border-[color:var(--brass-700)] pl-[var(--s4)]"
+                                {...wear('border-l-4 border-[color:var(--brass-700)] pl-[var(--s4)]', s.step)}
+                                {...hung}
                                 data-testid="issued-workout-step"
                               >
                                 <AssignmentRecord
                                   assignment={part.assignment}
                                   completions={completionsForAssignment(part.assignment.assignment_id)}
                                   step={part.step}
+                                  newLook={newLook}
                                 />
                               </div>
                             )))}
@@ -570,7 +588,7 @@ export default function ParentProgressionVisibilityPage() {
           )}
 
           {/* The one back link (FAM-18). */}
-          <div className="flex flex-wrap gap-[var(--s3)]">
+          <div {...wear('flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome />
           </div>
         </div>

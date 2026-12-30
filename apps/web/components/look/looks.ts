@@ -94,6 +94,8 @@ export const LOOK_FOR_EVERYBODY = {
   passbookGaps: 'new',
   gettingHere: 'new',
   houseRules: 'new',
+  myBlocks: 'new',
+  childsPath: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
