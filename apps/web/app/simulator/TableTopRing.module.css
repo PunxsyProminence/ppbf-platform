@@ -1,0 +1,70 @@
+/* THE RING ON THE TABLE TOP: a model of a ring in bare wood, and wooden boxers that stand beside it. Nothing in this room has
+   ever been run, so the ring is empty but for the note that says so, and every boxer is off it, unpainted and with no face,
+   on a block with the name of a question nobody has answered. No boxer may ever be drawn in the ring, no mark, arrow, clock
+   or score beside one: a what-if must not look like something that happened. Drawn here: no photograph, no logo. Buttons,
+   tags, plaques and stamps are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 38px; max-width: 1480px; margin: 0 auto; padding: 24px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button), .masthead a { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.note, .card, .name { overflow-wrap: break-word; }
+
+@media screen {
+  .masthead { padding: 28px clamp(12px, 3vw, 40px) 0; }
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 22px 34px; max-width: 1400px; margin: 0 auto; }
+  .top > div { min-width: 0; }
+  .top > div > p:first-child { font-size: 19.5px; }
+  .top > div > p:last-child { max-width: 760px; margin-top: 12px; font-size: 20px; line-height: 1.45; }
+
+  /* The table: old planks, and a thick front edge with a saw cut in it. The model stands at its back. */
+  .table { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; min-width: 0; margin-inline: clamp(-12px, -1vw, -4px); padding: 46px clamp(14px, 3vw, 40px) 40px;
+    border-bottom: 30px solid #3a2210; box-shadow: 0 3px 0 #17100b, 0 26px 26px rgb(0 0 0 / .6), inset 0 -4px 0 rgb(255 226 170 / .22);
+    background: linear-gradient(rgb(20 11 4 / .5), transparent 160px), radial-gradient(60% 260px at 50% 190px, rgb(255 214 140 / .2), transparent), repeating-linear-gradient(rgb(20 10 2 / .75) 0 3px, rgb(255 220 160 / .1) 3px 5px, transparent 5px 116px), repeating-linear-gradient(90.4deg, rgb(40 20 4 / .16) 0 2px, transparent 2px 17px, rgb(255 226 170 / .05) 17px 20px, transparent 20px 41px), linear-gradient(94deg, #7a4f2a, #8a5c33 40%, #6d4423); }
+
+  /* The model. Ropes and posts behind, then the canvas, wider in front, and its bare boards. */
+  .ring { position: relative; isolation: isolate; display: grid; justify-items: center; width: min(100%, 940px); min-width: 0; margin: 0 auto; padding: 74px 74px 96px; }
+  .ring::before { content: ''; position: absolute; z-index: -1; inset: 0 34px 74px;
+    background: radial-gradient(circle at 50% 12px, #e8ca94 0 4px, #a87638 10px, #583513 12px, transparent 13px) 0 0 / 26px 26px no-repeat, radial-gradient(circle at 50% 12px, #e8ca94 0 4px, #a87638 10px, #583513 12px, transparent 13px) 100% 0 / 26px 26px no-repeat,
+      linear-gradient(90deg, #583513, #dcb67a 34%, #a87638 62%, #4a2c10) 2px 22px / 22px 100% no-repeat, linear-gradient(90deg, #583513, #dcb67a 34%, #a87638 62%, #4a2c10) calc(100% - 2px) 22px / 22px 100% no-repeat,
+      repeating-linear-gradient(62deg, #f1e7cd 0 5px, #a99a76 5px 8px) 0 36px / 100% 8px no-repeat, repeating-linear-gradient(62deg, #f1e7cd 0 5px, #a99a76 5px 8px) 0 72px / 100% 8px no-repeat, repeating-linear-gradient(62deg, #f1e7cd 0 5px, #a99a76 5px 8px) 0 108px / 100% 8px no-repeat; }
+  .ring::after { content: ''; position: absolute; z-index: -1; inset: auto 0 34px; height: 96px; clip-path: polygon(46px 0, calc(100% - 46px) 0, 100% 100%, 0 100%); background: radial-gradient(60% 90% at 50% 20%, rgb(255 248 226 / .5), transparent), linear-gradient(rgb(60 40 14 / .3), transparent 40px), #d3c49d url('/look/bone.webp') 0 0 / 512px; }
+  .boards { position: absolute; z-index: -1; inset: auto 0 0; height: 36px; background: repeating-linear-gradient(90deg, rgb(30 14 2 / .8) 0 2px, transparent 2px 94px), linear-gradient(#dcb67a 0 3px, #a87638 4px, #6d4423); box-shadow: 0 9px 9px rgb(20 10 2 / .6); }
+
+  /* Paper on the table, and in the ring. */
+  .note.note, .card.card { min-width: 0; margin: 0; padding: 18px 22px 20px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 12px rgb(20 10 2 / .6); color: #17120e; }
+  .note.note { max-width: 720px; }
+  .kind { margin: 0 0 8px; font: 800 20px/1.3 var(--font-body); }
+  .typed { margin: 0; font: 400 20px/1.5 var(--typed); }
+  .card.card { max-width: 860px; }
+  .says { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 26px; }
+  .says > h2 { font-size: 34px; }
+  .card > .typed { margin-top: 12px; }
+
+  .scope { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 36px; min-width: 0; }
+
+  /* The boxers, in a row at the table's edge, each on a block of its own. */
+  .row { width: 100%; max-width: 760px; display: flex; flex-wrap: wrap; justify-content: center; gap: 30px 14px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+  .boxer { display: grid; flex: 0 1 172px; min-width: 146px; grid-template-rows: auto 1fr; }
+  .boxer::before { content: ''; height: 214px; margin-bottom: -5px; background: url('./wooden-boxer.svg') 50% 100% / auto 100% no-repeat; filter: drop-shadow(9px 5px 4px rgb(20 10 2 / .55)); }
+  .boxer:nth-child(even)::before { scale: -1 1; filter: drop-shadow(-9px 5px 4px rgb(20 10 2 / .55)); }
+  .block.block { display: grid; justify-items: center; align-content: space-between; gap: 12px; min-width: 0; padding: 14px 8px 14px; border: 2px solid #25140a; background: linear-gradient(rgb(255 240 205 / .75) 0 4px, transparent 5px), repeating-linear-gradient(91deg, rgb(90 50 12 / .13) 0 2px, transparent 2px 13px), linear-gradient(#e6c791, #cfa565); box-shadow: 0 9px 10px rgb(20 10 2 / .6); color: #17120e; text-align: center; }
+  .name { width: 100%; margin: 0; font: 400 21px/1.2 var(--head); letter-spacing: .015em; }
+  .last.last { justify-self: start; }
+
+  /* All seven side by side where there is room; otherwise four and three. */
+  @media (min-width: 1200px) {
+    .row { max-width: none; flex-wrap: nowrap; }
+  }
+  @media (max-width: 620px) {
+    .table { padding-inline: 10px; }
+    .ring { padding: 58px 16px 70px; }
+    .ring::before { inset: 0 0 60px; }
+    .ring::after { height: 70px; clip-path: polygon(22px 0, calc(100% - 22px) 0, 100% 100%, 0 100%); }
+    .note.note, .card.card { padding: 16px 16px 18px; }
+    .row { gap: 26px 10px; }
+    .boxer { flex-basis: 150px; min-width: 128px; }
+    .boxer::before { height: 178px; }
+  }
+}
+@media (forced-colors: active) { .note.note, .card.card, .block.block { border: 2px solid; } }
+/* On paper: ruled blocks, and no block is cut in two. */
+@media print { .room, .table, .row { display: block; } .room > * + *, .table > * + * { margin-top: 18px; } .boxer { margin-top: 8px; padding: 6px 10px; border: 1px solid #000; break-inside: avoid; } }

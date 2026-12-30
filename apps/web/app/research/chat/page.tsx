@@ -11,11 +11,14 @@ import {
   LibraryResearchError,
   type LibraryEvidenceItem,
 } from '@/client/libraryResearch';
+import { useRoomLook } from '@/components/look/roomLook';
 import { formatGymClock24 } from '@/src/lib/gymTime';
 import OperationsLink from '@/components/OperationsLink';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { visibleDoors } from '@/components/buildingMap';
 import type { ClubRole } from '@/components/roleRoutes';
+
+import s from '../ReadingDesk.module.css';
 
 interface QAMessage {
   id: string;
@@ -55,6 +58,12 @@ function mayOpenEvidence(role: ClubRole | null): boolean {
 }
 
 export default function ResearchQAChatPage() {
+  // The page's own drawing in the new look: the reading desk. One page, two drawings: the reads, the actions and the words
+  // are the same lines below. Whose words they are is drawn, too: what a person typed, what came from approved sources and
+  // what the page itself says each lie on a paper of their own.
+  const newLook = useRoomLook('researchDesk') === 'new';
+  const hang = (old: string, desk: string, paper = false) =>
+    newLook ? { className: desk, ...(paper ? { 'data-paper': true, 'data-own': true } : {}) } : { className: old };
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
   const [messages, setMessages] = useState<QAMessage[]>([
     {
@@ -69,11 +78,21 @@ export default function ResearchQAChatPage() {
   const [researchNotes, setResearchNotes] = useState<string>('');
   const [shadowSignals, setShadowSignals] = useState<ShadowResearchSignal[]>([]);
   const [signalError, setSignalError] = useState('');
+  // False until the stream has answered: the new look does not say there are none before that.
+  const [signalsAnswered, setSignalsAnswered] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (!newLook) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    // The first message is there when the page opens, so nothing has come in yet. After that the newest one is brought into
+    // sight by its beginning, clear of the app's bars, and only as far as it takes.
+    if (messages.length < 2) return;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    messagesEndRef.current?.previousElementSibling?.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+  }, [messages, newLook]);
 
   useEffect(() => {
     void (async () => {
@@ -95,6 +114,8 @@ export default function ResearchQAChatPage() {
       } catch (error) {
         setShadowSignals([]);
         setSignalError(error instanceof Error ? error.message : 'Unable to load SHADOW research stream.');
+      } finally {
+        setSignalsAnswered(true);
       }
     })();
   }, []);
@@ -156,6 +177,14 @@ export default function ResearchQAChatPage() {
     setResearchNotes('');
   }
 
+  // When an answer came and how sure it is: under it in the old look, and in the new one before it, seen and heard.
+  const howSure = (msg: QAMessage) => (
+    <div {...hang('mt-[var(--s2)] flex items-center justify-between gap-[var(--s3)]', s.foot)}>
+      <p {...hang('font-mono text-[length:var(--t-xs)] text-[color:var(--hide-600)]', '')}>{msg.timestamp}</p>
+      {msg.source && <p {...hang(PAPER_LABEL, '')}>{msg.source}</p>}
+    </div>
+  );
+
   return (
     /* Room--file: the Library stands in the research room -- cork wall,
        gooseneck light. The conversation itself is a leather desk blotter and
@@ -175,90 +204,88 @@ export default function ResearchQAChatPage() {
       room="file"
       showShellHeader={false}
     >
-      <header className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]">
+      <header {...hang('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.masthead)}>
+        <div {...hang('mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]', s.top)}>
           <div>
             <p className="t-eyebrow">Research Lab</p>
-            <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
               The Library
             </h1>
-            <p className="t-muted mt-[var(--s2)]">Ask. Learn. Document. No fancy talk.</p>
+            <p {...hang('t-muted mt-[var(--s2)]', s.lead)}>Ask. Learn. Document. No fancy talk.</p>
           </div>
           {/* '● LIVE' was a static string: nothing here checks a connection,
               a session or a service, so the indicator was on whether or not
               anything was. Replaced with the one thing this header can state
               and the page enforces -- askLibrary answers from approved
               evidence or says it has none. */}
-          <div className="text-right">
+          <div {...hang('text-right', s.from)}>
             <p className="t-label">Answers Drawn From</p>
-            <p className="plaque mt-[var(--s2)]">APPROVED EVIDENCE ONLY</p>
+            <p className={newLook ? 'plaque' : 'plaque mt-[var(--s2)]'}>APPROVED EVIDENCE ONLY</p>
           </div>
         </div>
       </header>
 
-      <div className="mx-auto grid w-full max-w-[1200px] gap-[var(--s5)] p-[var(--s5)] lg:grid-cols-[var(--split-major)_var(--split-minor)]">
+      <div {...hang('mx-auto grid w-full max-w-[1200px] gap-[var(--s5)] p-[var(--s5)] lg:grid-cols-[var(--split-major)_var(--split-minor)]', `${s.room} ${s.split}`)}>
         {/* A riveted frame is Front Office furniture. The file room's is pins
             and dossiers, which is what /research and /research/review already
             stand on, so the conversation is a leather desk blotter pinned to
             the cork rather than a riveted case. */}
-        <section aria-label="Library conversation" className="relative self-start">
-          <span className="pin pin--brass" aria-hidden="true" />
-          <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <section aria-label="Library conversation" {...hang('relative self-start', s.desk)}>
+          {newLook ? null : <span className="pin pin--brass" aria-hidden="true" />}
+          <div {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.ground)}>
             {/* Messages */}
             <div
               role="log"
               aria-live="polite"
               aria-relevant="additions"
-              className="mb-[var(--s5)] max-h-[500px] space-y-[var(--s4)] overflow-y-auto pr-[var(--s2)]"
+              {...hang('mb-[var(--s5)] max-h-[500px] space-y-[var(--s4)] overflow-y-auto pr-[var(--s2)]', s.said)}
             >
               {messages.map((msg) => (
-                <div key={msg.id} className={`flex gap-[var(--s3)] ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div key={msg.id} {...hang(`flex gap-[var(--s3)] ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`, msg.type === 'user' ? s.right : s.left)}>
                   {msg.type === 'research' ? (
                     /* An answer from approved evidence is a printed record --
                        a paper slip laid on the leather. */
-                    <div className="mat-paper max-w-[52ch] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)]">
-                      <p className="t-typed text-[length:var(--t-sm)] leading-relaxed">{msg.text}</p>
+                    <div {...hang('mat-paper max-w-[52ch] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)]', `${s.answer} ${msg.evidence?.length ? '' : s.bare}`, true)}>
+                      {newLook ? howSure(msg) : null}
+                      <p {...hang('t-typed text-[length:var(--t-sm)] leading-relaxed', s.words)}>{msg.text}</p>
                       {msg.evidence?.length ? (
-                        <div className="mt-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s3)]">
-                          <p className={PAPER_LABEL}>Sources</p>
-                          <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
+                        <div {...hang('mt-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s3)]', s.sources)}>
+                          <p {...hang(PAPER_LABEL, s.kind)}>Sources</p>
+                          <ul {...hang('mt-[var(--s2)] space-y-[var(--s2)]', '')}>
                             {msg.evidence.map((item, index) => (
-                              <li key={`${msg.id}-ev-${index}`} className="text-[length:var(--t-xs)] leading-relaxed">
-                                <span className="font-semibold">
+                              <li key={`${msg.id}-ev-${index}`} {...hang('text-[length:var(--t-xs)] leading-relaxed', s.source)}>
+                                <span {...hang('font-semibold', '')}>
                                   {item.sourceTitle} (tier {item.authorityTier}) — {item.documentName}
                                 </span>
                                 {/* Who the study was about and whether a reviewer confirmed it fits (D24, U2): a label, never a limit. */}
                                 {citationPopulationLines(item).map((line) => (
-                                  <span key={line} className="mt-[var(--s1)] block opacity-80">{line}</span>
+                                  <span key={line} {...hang('mt-[var(--s1)] block opacity-80', '')}>{line}</span>
                                 ))}
-                                <span className="mt-[var(--s1)] block opacity-80">“{item.snippet}”</span>
+                                <span {...hang('mt-[var(--s1)] block opacity-80', '')}>“{item.snippet}”</span>
                               </li>
                             ))}
                           </ul>
                         </div>
                       ) : null}
-                      <div className="mt-[var(--s2)] flex items-center justify-between gap-[var(--s3)]">
-                        <p className="font-mono text-[length:var(--t-xs)] text-[color:var(--hide-600)]">{msg.timestamp}</p>
-                        {msg.source && <p className={PAPER_LABEL}>{msg.source}</p>}
-                      </div>
+                      {newLook ? null : howSure(msg)}
                     </div>
                   ) : (
                     /* User questions and system notices stay on the leather:
                        raised hide for the asker, recessed dark for the desk
                        clerk's notes. */
                     <div
-                      className={`max-w-[52ch] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)] ${
+                      {...hang(`max-w-[52ch] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)] ${
                         msg.type === 'user'
                           ? 'mat-leather--raised border border-[color:rgb(var(--brass-400-rgb)_/_.28)]'
                           : 'border border-[color:var(--hide-600)] bg-[rgba(0,0,0,.28)]'
-                      }`}
+                      }`, msg.type === 'user' ? s.asked : s.plate, msg.type === 'user')}
                     >
-                      <p className={`text-[length:var(--t-sm)] leading-relaxed ${msg.type === 'user' ? 'text-[color:var(--bone-100)]' : 'text-[color:var(--bone-300)]'}`}>
+                      <p {...hang(`text-[length:var(--t-sm)] leading-relaxed ${msg.type === 'user' ? 'text-[color:var(--bone-100)]' : 'text-[color:var(--bone-300)]'}`, s.words)}>
                         {msg.text}
                       </p>
-                      <div className="mt-[var(--s2)] flex items-center justify-between gap-[var(--s3)]">
-                        <p className="font-mono text-[length:var(--t-xs)] text-[color:var(--bone-400)]">{msg.timestamp}</p>
-                        {msg.source && <p className="t-label">{msg.source}</p>}
+                      <div {...hang('mt-[var(--s2)] flex items-center justify-between gap-[var(--s3)]', s.foot)}>
+                        <p {...hang('font-mono text-[length:var(--t-xs)] text-[color:var(--bone-400)]', '')}>{msg.timestamp}</p>
+                        {msg.source && <p {...hang('t-label', '')}>{msg.source}</p>}
                       </div>
                     </div>
                   )}
@@ -268,14 +295,16 @@ export default function ResearchQAChatPage() {
             </div>
 
             {/* Input */}
-            <form onSubmit={handleSendMessage} className="flex flex-wrap gap-[var(--s3)]">
+            <form onSubmit={handleSendMessage} {...hang('flex flex-wrap gap-[var(--s3)]', s.hatch)}>
+              {/* The dumbwaiter's doors are shut while a search is out, which the button beside them says in words. */}
+              {newLook ? <span className={`${s.lift} ${isSearching ? s.shut : ''}`} aria-hidden="true" /> : null}
               <input
                 type="text"
                 value={userInput}
                 onChange={(e) => setUserInput(e.target.value)}
                 placeholder="Ask the Library -- answers come only from approved sources"
                 disabled={isSearching}
-                className="input min-w-[220px] flex-1"
+                className={newLook ? 'input' : 'input min-w-[220px] flex-1'}
               />
               <button type="submit" disabled={isSearching} className="btn disabled:cursor-not-allowed disabled:opacity-60">
                 {isSearching ? 'Searching…' : 'Ask'}
@@ -285,17 +314,17 @@ export default function ResearchQAChatPage() {
         </section>
 
         {/* RIGHT PANEL: NOTES & LINKS */}
-        <aside className="space-y-[var(--s4)]">
+        <aside {...hang('space-y-[var(--s4)]', s.beside)}>
           {/* Research Notes */}
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Notes</h2>
-            <p className="t-muted mt-[var(--s2)]">Session scratchpad. Nothing typed here is stored.</p>
-            <form onSubmit={handleAddNote} className="mt-[var(--s3)] space-y-[var(--s3)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]', s.magic)}>
+            <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>Notes</h2>
+            <p {...hang('t-muted mt-[var(--s2)]', '')}>Session scratchpad. Nothing typed here is stored.</p>
+            <form onSubmit={handleAddNote} {...hang('mt-[var(--s3)] space-y-[var(--s3)]', s.film)}>
               <textarea
                 value={researchNotes}
                 onChange={(e) => setResearchNotes(e.target.value)}
                 placeholder="Write your findings..."
-                className="textarea h-[89px]"
+                className={newLook ? 'textarea' : 'textarea h-[89px]'}
               />
               <button type="submit" className="btn btn--ghost w-full">
                 Add Note To Transcript
@@ -304,9 +333,9 @@ export default function ResearchQAChatPage() {
           </section>
 
           {/* Quick Links */}
-          <nav aria-label="Research navigation" className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-            <h2 className="t-label">Navigate</h2>
-            <div className="mt-[var(--s3)] grid gap-[var(--s3)]">
+          <nav aria-label="Research navigation" {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.drawers)}>
+            <h2 {...hang('t-label', '')}>Navigate</h2>
+            <div {...hang('mt-[var(--s3)] grid gap-[var(--s3)]', s.ways)}>
               <Link href="/research" className="btn btn--ghost justify-start">
                 Research Inbox
               </Link>
@@ -326,18 +355,18 @@ export default function ResearchQAChatPage() {
             </div>
           </nav>
 
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-            <h2 className="t-label">SHADOW Research Stream</h2>
-            {signalError ? <p className="t-body mt-[var(--s3)]">{signalError}</p> : null}
-            {!signalError && shadowSignals.length === 0 ? (
-              <p className="t-muted mt-[var(--s3)]">No SHADOW research signals available.</p>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.stream)} {...(newLook ? { 'aria-busy': !signalsAnswered } : {})}>
+            <h2 {...hang('t-label', '')}>SHADOW Research Stream</h2>
+            {signalError ? <p {...hang('t-body mt-[var(--s3)]', '')}>{signalError}</p> : null}
+            {!signalError && shadowSignals.length === 0 && (signalsAnswered || !newLook) ? (
+              <p {...hang('t-muted mt-[var(--s3)]', '')}>No SHADOW research signals available.</p>
             ) : null}
-            <div className="mt-[var(--s3)] space-y-[var(--s3)]">
+            <div {...hang('mt-[var(--s3)] space-y-[var(--s3)]', s.signals)}>
               {shadowSignals.slice(0, 6).map((signal) => (
-                <div key={signal.event_id} className="mat-leather--raised rounded-[var(--r-sm)] px-[var(--s3)] py-[var(--s2)]">
-                  <p className="t-body font-semibold text-[color:var(--bone-100)]">{signal.source_event_name}</p>
+                <div key={signal.event_id} {...hang('mat-leather--raised rounded-[var(--r-sm)] px-[var(--s3)] py-[var(--s2)]', s.signal, true)}>
+                  <p {...hang('t-body font-semibold text-[color:var(--bone-100)]', '')}>{signal.source_event_name}</p>
                   {/* Law 4: stream facts are records -- mono voice. */}
-                  <p className="t-data mt-[var(--s1)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-data mt-[var(--s1)] text-[color:var(--bone-300)]', '')}>
                     Label: {signal.evidence_label || 'none'}
                     <span className="block">Source: {signal.source_status}</span>
                     <span className="block">State: {signal.review_state}</span>

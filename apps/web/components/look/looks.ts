@@ -119,6 +119,9 @@ export const LOOK_FOR_EVERYBODY = {
   callers: 'new',
   adultPath: 'new',
   boilerRoom: 'new',
+  simulator: 'new',
+  auditTrail: 'new',
+  researchDesk: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
