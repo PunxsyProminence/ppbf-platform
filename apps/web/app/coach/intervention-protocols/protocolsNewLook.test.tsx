@@ -129,7 +129,10 @@ describe('says, offers and asks for what the old look does', () => {
 });
 
 describe('in both looks', () => {
-  it('keeps the words typed while a filing is on its way, and clears what was sent', async () => {
+  const held = (seen: { offers: string[] }, id: string) => seen.offers.find((one) => one.split('|')[1] === id)?.split('|')[6];
+  const posts = (seen: { asked: string[] }) => seen.asked.filter((one) => one.startsWith('POST')).map((one) => JSON.parse(one.slice(one.indexOf('{'))) as Record<string, unknown>);
+
+  it('keeps the words typed while a filing is on its way, with whose they are, and clears the words that were sent', async () => {
     const seen = await bothWays({ write: 'late' }, async () => {
       fill();
       await press('File protocol');
@@ -138,9 +141,43 @@ describe('in both looks', () => {
       type('exposure-minutes', '9');
       answerNow(true);
       await settle();
+      await press('File protocol');
     });
-    const held = (id: string) => seen.offers.find((one) => one.split('|')[1] === id)?.split('|')[6];
-    expect(['proto-title', 'proto-target_problem', 'proto-hypothesis', 'proto-athlete', 'proto-behaviour', 'exposure-rounds', 'exposure-minutes'].map(held)).toEqual(['Another one', '', 'typed since', '', '', '', '9']);
+    expect(['proto-title', 'proto-target_problem', 'proto-hypothesis', 'proto-athlete', 'proto-behaviour', 'exposure-rounds', 'exposure-minutes'].map((id) => held(seen, id))).toEqual(['Another one', '', 'typed since', 'ath-1', 'guard', '', '9']);
+    // Without the athlete it would be an org-general protocol, which every coach can read.
+    expect(posts(seen).map((one) => [one.title, one.athlete_id, one.behaviour_key])).toEqual([['Slip outside', 'ath-1', 'guard'], ['Another one', 'ath-1', 'guard']]);
+  });
+
+  it('keeps whose they are for a number typed since, too, and lets the coach say that it is for nobody', async () => {
+    const go = (since: () => void) => async () => { fill(); await press('File protocol'); since(); answerNow(true); await settle(); };
+    expect(held(await bothWays({ write: 'late' }, go(() => type('exposure-minutes', '9'))), 'proto-athlete')).toBe('ath-1');
+    expect(held(await bothWays({ write: 'late' }, go(() => { type('proto-title', 'For anybody'); type('proto-athlete', ''); })), 'proto-athlete')).toBe('');
+    // Nothing typed since, or only blanks: the sheet is clean.
+    expect(held(await bothWays({ write: 'late' }, go(() => type('proto-title', '  '))), 'proto-athlete')).toBe('');
+  });
+
+  it('keeps and shows whose they are after a revision, also when the roster was not read and the behaviour is an old one', async () => {
+    const seen = await bothWays({ write: 'late', roster: 'fails', protocols: [protocol(1, { behaviour_key: 'gone' })] }, async () => {
+      await press('Revise');
+      await press('File revision');
+      type('proto-target_problem', 'typed since');
+      answerNow(true);
+      await settle();
+      expect(screen.getByRole('heading', { name: 'File a protocol' })).toBeTruthy();
+      const picked = (id: string) => (document.getElementById(id) as HTMLSelectElement).selectedOptions[0]?.textContent;
+      expect([picked('proto-athlete'), picked('proto-behaviour')]).toEqual(['Jordan P.', 'An old name (current)']);
+      await press('File protocol');
+    });
+    expect(posts(seen).map((one) => [one.target_problem, one.athlete_id, one.behaviour_key])).toEqual([['typed since', 'ath-1', 'gone']]);
+  });
+
+  it('says that there is none whenever the list was read and is empty, also under a refusal', async () => {
+    for (const go of [async () => { type('exposure-rounds', '-2'); await press('File protocol'); }, async () => { fill(); await press('File protocol'); }]) {
+      const seen = await bothWays({ protocols: [], write: 'refused' }, go);
+      expect(seen.words).toContain('P Failed');
+      expect(seen.words).toContain('DIV No protocols on record');
+    }
+    expect((await bothWays({ protocols: 'fails' })).words).not.toContain('DIV No protocols on record');
   });
 
   it('says of the button that was pressed that it is at work, and of no other', async () => {
@@ -246,6 +283,22 @@ describe('the tool roll', () => {
     await press('Retire', 1);
     expect(alerts()[0].textContent).toBe(words);
     expect(alerts()[0].querySelector('.alert-msg')).not.toBe(first);
+  });
+
+  it('names the athlete kept from a revision in a refusal, also when the roster was not read', async () => {
+    await open('new', { write: 'late', roster: 'fails', protocols: [protocol(1)] });
+    await press('Revise');
+    await press('File revision');
+    type('proto-title', 'Typed since');
+    answerNow(true);
+    await settle();
+    await press('File protocol');
+    answerNow(false);
+    await settle();
+    expect(alerts()[0].closest('.card')).not.toBeNull();
+    type('proto-athlete', '');
+    expect(alerts()[0].closest('.card')).toBeNull();
+    expect(alerts()[0].textContent).toContain('Typed since · Jordan P.');
   });
 
   it('brings what went wrong into sight once it is on the page', async () => {

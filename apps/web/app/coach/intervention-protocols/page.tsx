@@ -132,6 +132,9 @@ export default function InterventionProtocolsPage() {
   const [behaviours, setBehaviours] = useState<BehaviourName[] | null>(null);
   const [behavioursFailed, setBehavioursFailed] = useState(false);
   const [exposure, setExposure] = useState<Record<string, string>>({});
+  // The words and numbers on the sheet now, for a filing that is answered while the coach writes on.
+  const written = useRef({ form, exposure });
+  useEffect(() => { written.current = { form, exposure }; }, [form, exposure]);
   // A revision is a full re-statement filed as the next version, so it uses
   // the same form, loaded with the protocol being revised.
   const [revising, setRevising] = useState<ProtocolRow | null>(null);
@@ -223,11 +226,15 @@ export default function InterventionProtocolsPage() {
     document.getElementById('proto-form')?.scrollIntoView?.({ block: 'start' });
   };
 
+  /** An athlete's name: from the roster, or from their protocols when the roster does not list them. */
+  const athleteName = (id: string) => athletes.find((athlete) => athlete.athlete_id === id)?.full_name
+    ?? [...(revising ? [revising] : []), ...protocols].find((protocol) => protocol.athlete_id === id && protocol.athlete_name)?.athlete_name ?? id;
+
   /** The sheet as it stands: whose protocol it is, and which one it revises. */
   const sheet = `sheet ${athleteId} ${revising?.protocol_id ?? ''}`;
 
   const handleCreate = async () => {
-    const about = [form.title.trim(), athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name ?? revising?.athlete_name ?? 'org-general']
+    const about = [form.title.trim(), athleteId ? athleteName(athleteId) : 'org-general']
       .filter(Boolean).join(' · ');
     const intendedExposure: Record<string, number> = {};
     for (const [dimension, raw] of Object.entries(exposure)) {
@@ -269,12 +276,19 @@ export default function InterventionProtocolsPage() {
       // so a reload that fails cannot leave the superseded version on screen.
       const filed = ((await response.json().catch(() => ({}))) as { item?: ProtocolRow }).item;
       const replaced = revising?.protocol_id;
-      // Only what was sent is cleared: what was typed while it was on its way was not filed, and stays.
+      // Only what was sent is cleared: what was typed while it was on its way was not filed, and stays. It stays with whose
+      // it is: without the athlete it would go out as an org-general protocol, which every coach can read.
+      const formSince = Object.fromEntries(Object.entries(written.current.form)
+        .map(([key, value]) => [key, value === form[key as keyof typeof form] ? '' : value])) as typeof EMPTY_FORM;
+      const exposureSince = Object.fromEntries(Object.entries(written.current.exposure).filter(([dimension, amount]) => amount !== exposure[dimension]));
+      const writtenSince = [...Object.values(formSince), ...Object.values(exposureSince)].some((value) => value.trim() !== '');
       setRevising(null);
-      setForm((now) => Object.fromEntries(Object.entries(now).map(([key, value]) => [key, value === form[key as keyof typeof form] ? '' : value])) as typeof EMPTY_FORM);
-      setAthleteId((now) => (now === athleteId ? '' : now));
-      setBehaviourKey((now) => (now === behaviourKey ? '' : now));
-      setExposure((now) => Object.fromEntries(Object.entries(now).filter(([dimension, amount]) => amount !== exposure[dimension])));
+      setForm(formSince);
+      setExposure(exposureSince);
+      if (!writtenSince) {
+        setAthleteId((now) => (now === athleteId ? '' : now));
+        setBehaviourKey((now) => (now === behaviourKey ? '' : now));
+      }
       if (replaced && filed?.protocol_id) {
         setProtocols((rows) => rows.map((shown) => (shown.protocol_id === replaced ? filed : shown)));
       }
@@ -315,6 +329,10 @@ export default function InterventionProtocolsPage() {
   };
 
   const activeBehaviours = (behaviours ?? []).filter((name) => name.status === 'active');
+  // What the sheet holds is always on offer in its pickers: one that is not would read as "Org-general" or "Not named" and
+  // still be sent.
+  const athleteNotListed = athleteId !== '' && !athletes.some((athlete) => athlete.athlete_id === athleteId);
+  const behaviourNotListed = [revising?.behaviour_key, behaviourKey].find((key) => key && !activeBehaviours.some((name) => name.behaviour_key === key));
 
   const textField = (key: keyof typeof EMPTY_FORM, label: string, hint?: string) => (
     <div className="field md:col-span-2">
@@ -388,9 +406,9 @@ export default function InterventionProtocolsPage() {
                 <select id="proto-athlete" className="select" value={athleteId} disabled={revising !== null}
                   onChange={(e) => { sheetIsAnother(); setAthleteId(e.target.value); }}>
                   <option value="">Org-general</option>
-                  {/* The revised protocol's athlete is shown even when the roster did not load them. */}
-                  {revising?.athlete_id && !athletes.some((athlete) => athlete.athlete_id === revising.athlete_id) && (
-                    <option value={revising.athlete_id}>{revising.athlete_name ?? revising.athlete_id}</option>
+                  {/* The athlete of a protocol that is or was just revised is shown even when the roster did not load them. */}
+                  {athleteNotListed && (
+                    <option value={athleteId}>{athleteName(athleteId)}</option>
                   )}
                   {athletes.map((athlete) => (
                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
@@ -403,8 +421,8 @@ export default function InterventionProtocolsPage() {
                   onChange={(e) => setBehaviourKey(e.target.value)}>
                   <option value="">Not named</option>
                   {/* The revised protocol's own behaviour stays on offer when its name was retired since or did not load. */}
-                  {revising?.behaviour_key && !activeBehaviours.some((name) => name.behaviour_key === revising.behaviour_key) && (
-                    <option value={revising.behaviour_key}>{behaviourName(revising.behaviour_key)} (current)</option>
+                  {behaviourNotListed && (
+                    <option value={behaviourNotListed}>{behaviourName(behaviourNotListed)} (current)</option>
                   )}
                   {activeBehaviours.map((name) => (
                     <option key={name.behaviour_key} value={name.behaviour_key}>{name.label}</option>
@@ -456,7 +474,7 @@ export default function InterventionProtocolsPage() {
 
           <Roll on={roll} shut={!loaded ? 'Loading…' : listRead ? null : 'Unable to load protocols.'}>
             {loaded && (
-              protocols.length === 0 && !errorMessage && listRead ? (
+              protocols.length === 0 && listRead ? (
                 <div data-paper={roll ? '' : undefined} className={roll ? s.none : 'mat-leather rounded-[var(--r-lg)]'}>
                   <div className="empty">
                     <div className="empty-title">No protocols on record</div>
