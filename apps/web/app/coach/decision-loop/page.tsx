@@ -532,7 +532,8 @@ function useStillThere(desk: boolean) {
       document.removeEventListener('focusin', elsewhere, true);
     };
   }, [desk]);
-  const topOf = (one: Element | null) => one?.getBoundingClientRect().top ?? 0;
+  // The pick of an athlete has no button of its own: what must keep its place is the page itself.
+  const topOf = (one: Element | null) => (one ?? document.body).getBoundingClientRect().top;
   const pressed = useCallback((name: string) => {
     const on = name === THE_PICK ? null : clicked.current;
     if (name === THE_PICK) moves.current += 1; // whatever was pressed for the athlete before is behind them
@@ -541,7 +542,7 @@ function useStillThere(desk: boolean) {
   const stillThere = useCallback((name: string) => {
     const place = places.current.get(name);
     if (!place || place.moves !== moves.current) return false;
-    return !place.on?.isConnected || Math.abs(topOf(place.on) - place.top) <= STIR;
+    return (place.on !== null && !place.on.isConnected) || Math.abs(topOf(place.on) - place.top) <= STIR;
   }, []);
   /** After the page itself has moved them. */
   const carried = useCallback((name: string) => {
