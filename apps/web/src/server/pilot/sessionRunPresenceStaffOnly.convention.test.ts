@@ -494,17 +494,28 @@ describe('who was in a session, and notes on a run, are reached only from staff 
 
   it('the raw-facts module takes only the writer\'s pure pieces and passes none on, and nothing imports it (SHADOW_IMPROVE slice 7)', () => {
     const text = source(path.join(PILOT_DIR, 'improvementRawFacts2.ts'));
-    // One import of the writer, by name: no other import, re-export or dynamic import names it.
+    // Its whole import list, by source, so nothing reaches the writer through another file (a relay in scripts/ is not swept
+    // as a writer importer), and no module is loaded any other way: no import() or require(), whatever the quotes (#3218 review).
+    expect(Array.from(text.matchAll(/\bfrom\s*['"`]([^'"`]+)['"`]/g), (match) => match[1])).toEqual([
+      '../../lib/gymTime', './gapOutcome', './knowledgeLadderWriter', './learningPolicies', './patterns/inference/singleCase',
+    ]);
+    expect(text.split('\n').filter((line) => /^\s*import\b/.test(line))).toHaveLength(5);
+    expect(text).not.toMatch(/\b(?:import|require)\s*\(/);
+    // From the writer, these five by name.
     const named = Array.from(text.matchAll(/^import\s*\{([^}]*)\}\s*from\s*'\.\/knowledgeLadderWriter';$/gm), (match) => match[1]);
     expect(named).toHaveLength(1);
     expect(named[0].split(',').map((name) => name.trim()).filter(Boolean).sort())
       .toEqual(['KnowledgeLadderRefusal', 'assertLadderEvaluation', 'lastClosedReviewPoint', 'type LadderEvaluation', 'type LadderSnapshotRow']);
-    expect(text.match(/\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/g)).toHaveLength(1);
-    expect(text).not.toMatch(/^\s*export\s*(?:type\s*)?(?:\*|\{[^}]*\})\s*from\b/m);
+    // None passed on: every export opens its own line and names its own declaration, and the values exported are these three.
+    const exportLines = text.split('\n').filter((line) => /\bexport\b/.test(line));
+    expect(exportLines.filter((line) => !/^export (?:type|interface|const|function) [A-Za-z]/.test(line))).toEqual([]);
+    expect(exportLines.filter((line) => !/^export (?:type|interface) /.test(line))).toEqual([
+      'export const TIER_REFUSALS = [', 'export const TIER_MOVE_REASONS = [', 'export function tierMove(input: {',
+    ]);
     // Whoever adds its caller declares it here, as for the lesson evaluator: scripts and the app's root files are swept too.
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
       ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
-    expect(everywhere.filter((file) => /\bimprovementRawFacts2(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
+    expect(everywhere.filter((file) => /\bimprovementRawFacts2(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([]);
   });
 
   it('the lesson evaluator takes one read of the reports from the behaviour writer, and nothing imports the evaluator', () => {
