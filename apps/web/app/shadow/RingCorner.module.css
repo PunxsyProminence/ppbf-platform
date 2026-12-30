@@ -1,0 +1,113 @@
+/* SHADOW: the corner between rounds. The talk lies on the ring's canvas, under the light: what a person says is a strip
+   of tape, what SHADOW says is a corner card, and the card throws a shadow as deep as the evidence behind it, in the
+   same words as ever on the card itself. The name hangs on the towel over the ropes, and the box to write in stands on
+   the stool, which stays in reach while the talk is read. Everything about a person's own chats and data is on the
+   house's paper as it is. Drawn here; no photograph, no logo, no face. */
+
+.room { --bar: 0px; --foot: 0px; --stool: 190px; --clear: 190px; display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1440px; margin: 0 auto; padding: 26px clamp(10px, 2.6vw, 36px) 48px; }
+/* The app's own bar along the foot of a phone. */
+@media (max-width: 767px) { :global(html):has(:global(.job-bar--phone)) .room { --foot: calc(var(--tap, 55px) + 5px + env(safe-area-inset-bottom, 0px)); } }
+/* Where the keyboard stops: under the app's bar, and in the talk over the stool too. */
+.room :is(a, button, input, select, textarea, summary) { scroll-margin-block: calc(var(--bar) + 14px) min(96px, 20vh); }
+.canvas :is(a, button, input, select, textarea, summary) { scroll-margin-bottom: calc(var(--stool) + var(--foot) + 14px); }
+/* On the stool itself nothing needs moving: the page's own room at the foot is taken back. */
+.stool.stool :is(button, textarea) { scroll-margin-block: 0 -96px; }
+.said { scroll-margin-block: calc(var(--bar-now, var(--bar)) + 14px) calc(var(--clear) + var(--foot) + 14px); }
+.said, .towel, .tag, .room { overflow-wrap: anywhere; }
+
+@media screen {
+  /* Three ropes across the corner, taped where they are tied, and the towel over the top one. */
+  .ropes { padding: 20px clamp(10px, 2.6vw, 36px) 0; }
+  .rail { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 28px; max-width: 1368px; margin: 0 auto; padding: 0 clamp(8px, 2vw, 30px); }
+  .rail::before { content: ''; position: absolute; z-index: 0; top: 8px; left: calc(50% - 50vw); width: 100vw; height: 112px; background: linear-gradient(#f7efdb, #cfc09c 45%, #7d6c4b) 0 0 / 100% 15px no-repeat, linear-gradient(#d8483a, #a3211a 45%, #5a100c) 0 48px / 100% 15px no-repeat, linear-gradient(#f7efdb, #cfc09c 45%, #7d6c4b) 0 96px / 100% 15px no-repeat; filter: drop-shadow(0 8px 5px rgb(0 0 0 / .7)); pointer-events: none; }
+  .ropes { overflow-x: clip; }
+  .towel { position: relative; z-index: 1; max-width: min(100%, 780px); padding: 20px 30px 34px; background: repeating-linear-gradient(90deg, rgb(90 70 40 / .07) 0 1px, transparent 1px 4px), linear-gradient(rgb(255 255 255 / .55), transparent 26px), linear-gradient(transparent calc(100% - 25px), #a3211a calc(100% - 25px) calc(100% - 19px), transparent calc(100% - 19px) calc(100% - 15px), #a3211a calc(100% - 15px) calc(100% - 9px), transparent calc(100% - 9px)), #f1ecde url('/look/white.webp') 0 0 / 512px; box-shadow: inset 14px 0 18px -14px rgb(90 70 40 / .5), inset -14px 0 18px -14px rgb(90 70 40 / .5), 0 12px 14px rgb(0 0 0 / .6); text-shadow: none; }
+  /* Its fringe. */
+  .towel::after { content: ''; position: absolute; inset: 100% 0 auto; height: 9px; background: repeating-linear-gradient(90deg, #ddd3bb 0 3px, transparent 3px 6px); }
+  .towel > p { margin: 0; font-size: 18.5px; line-height: 1.4; }
+  .towel > h1 { margin: 2px 0 6px; }
+  .tagged { position: relative; z-index: 1; margin-top: 58px; }
+  .tag { padding: 10px 18px 11px; border-inline: 3px dotted #8a7a58; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .6); text-shadow: none; }
+  .tag > p { margin: 0; }
+
+  .scope.scope { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 16px 26px; margin-bottom: 24px; padding: 20px; }
+  .sheet.sheet { margin-bottom: 24px; padding: 20px; }
+  .chats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; align-items: start; max-height: 330px; margin-top: 14px; padding: 4px; overflow-y: auto; }
+  .chats :global(.truncate) { overflow: visible; text-overflow: clip; white-space: normal; }
+
+  /* The canvas: worn pale down the middle, bound along its edge. */
+  .canvas { position: relative; display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 18px clamp(12px, 2.4vw, 34px) 58px; border: 10px solid; border-color: #a3211a #7d1812 #17100b; background: radial-gradient(ellipse 90% 460px at 46% 180px, rgb(255 246 218 / .5), transparent), linear-gradient(rgb(207 194 160 / .8), rgb(190 176 140 / .84)), #bcae8b url('/look/wall-canvas.webp') center top / 1100px; box-shadow: inset 0 0 0 3px #17100b, inset 0 0 50px rgb(60 40 16 / .5), 0 18px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .key { padding: 0 14px; border: 2px solid #17100b; background: rgb(255 253 244 / .62); }
+  /* The key to the cards: each word beside the shadow it throws. */
+  .sample { position: relative; padding: 5px 0 9px 54px; }
+  .sample::before { content: ''; position: absolute; top: 8px; left: 4px; width: 28px; height: 19px; border: 2px solid #17100b; background: #fdf9ec; box-shadow: var(--deep-s) var(--deep-s) 0 #17100b; }
+
+  .talk { display: flex; flex: 1 0 auto; flex-direction: column; gap: 26px; min-height: 90px; }
+  .said { display: flex; }
+  .byYou { justify-content: flex-end; }
+  .byShadow { justify-content: flex-start; padding-right: 16px; }
+  .said :is(p, li) { max-width: 66ch; }
+  /* The hour it was said, and the lamps under the talk, are small print beside the words. */
+  .said.said :global(.t-data.t-data), .lights.lights > :global(.t-data.t-data) { font-size: 16px; line-height: 1.4; }
+  .said :global(.text-\[16px\]) { font-size: 18.5px; line-height: 1.55; }
+
+  /* A strip off the roll, torn at both ends. */
+  .tape { --torn: conic-gradient(from 45deg at 0 50%, #000 90deg, transparent 0) 0 0 / 6px 12px repeat-y, conic-gradient(from 225deg at 100% 50%, #000 90deg, transparent 0) 100% 0 / 6px 12px repeat-y, linear-gradient(#000 0 0) 50% 0 / calc(100% - 11px) 100% no-repeat; position: relative; isolation: isolate; max-width: min(86%, 640px); padding: 11px 24px 10px; filter: drop-shadow(0 4px 3px rgb(40 24 8 / .5)); font-weight: 700; }
+  .tape::before { content: ''; position: absolute; inset: 0; z-index: -1; background: repeating-linear-gradient(90deg, rgb(120 100 70 / .13) 0 1px, transparent 1px 5px), repeating-linear-gradient(rgb(120 100 70 / .1) 0 1px, transparent 1px 5px), linear-gradient(#fffdf5, #ece5d3); -webkit-mask: var(--torn); mask: var(--torn); }
+
+  /* A corner card. --deep is how far off the canvas its evidence lifts it. */
+  .card { min-width: 0; max-width: min(100%, 760px); padding: 16px 20px 12px; border: 2px solid #17100b; background: linear-gradient(rgb(255 255 255 / .5), transparent 40%), #f8f2e1 url('/look/white.webp') 0 0 / 512px; box-shadow: var(--deep) var(--deep) 0 rgb(23 16 11 / .88); }
+  .proven { --deep: 16px; --deep-s: 9px; }
+  .emerging { --deep: 10px; --deep-s: 6px; }
+  .experimental { --deep: 5px; --deep-s: 3px; }
+  .flat { --deep: 0px; --deep-s: 0px; }
+  .card details { margin-top: 10px; border-color: rgb(23 16 11 / .4); }
+  .card summary { min-height: 48px; }
+
+  .lights { display: flex; flex-wrap: wrap; gap: 10px; }
+  .lights > span { border: 2px solid #17100b; border-radius: 0; background: rgb(255 253 244 / .62); }
+
+  /* The form is no box of its own, so that the stool can stand anywhere along the canvas, at the foot of the window. */
+  .form { display: contents; }
+  .depth { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-width: 0; }
+  .stool { --ink: #fff4d9; --ink-soft: #fff4d9; position: sticky; z-index: 4; bottom: var(--foot); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px 12px; margin-inline: clamp(-24px, -1.6vw, -6px); padding: 9px 13px 15px; border: 4px solid #17100b; border-radius: 18px 18px 8px 8px; background: linear-gradient(rgb(255 224 170 / .22), transparent 12px), linear-gradient(rgb(60 30 10 / .3), rgb(30 14 4 / .5)), #5b3820 url('/class-board/wood-wall.webp') center / 900px; box-shadow: inset 0 -9px 0 #a3211a, inset 0 -11px 0 #17100b, 0 -10px 18px rgb(30 18 6 / .5); }
+  /* Its legs, seen once the talk is read to the end. */
+  .stool::after { content: ''; position: absolute; z-index: -1; inset: calc(100% + 4px) 9% auto; height: 38px; background: linear-gradient(78deg, transparent 6px, #2b180c 7px 21px, transparent 22px) 0 0 / 34px 100% no-repeat, linear-gradient(90deg, #2b180c, #4d2f18, #2b180c) 50% 0 / 15px 100% no-repeat, linear-gradient(-78deg, transparent 6px, #2b180c 7px 21px, transparent 22px) 100% 0 / 34px 100% no-repeat; pointer-events: none; }
+  .ask { display: contents; }
+  .ask > :is(label, textarea) { grid-column: 1 / -1; }
+  .stool.stool .ask > :is(label, p) { margin: 0; font-size: 16px; line-height: 1.25; text-shadow: 0 1px 2px #120c07; }
+  .stool.stool .ask > label { font-size: 18px; }
+  .stool.stool textarea { width: 100%; min-height: 62px; max-height: min(34vh, 230px); padding: 8px 12px; field-sizing: content; resize: none; font-size: 18.5px; line-height: 1.35; }
+  .send { display: flex; justify-content: flex-end; padding-bottom: 4px; }
+
+  /* Room for the box and its button side by side. */
+  @media (min-width: 640px) { .stool { gap: 5px 16px; padding: 12px 18px 17px; } .ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; } .send { padding: 0; } }
+  /* A low window: one line of the box, and its two lines of words on one row. */
+  @media (max-height: 560px) {
+    .stool { align-items: end; gap: 4px 12px; padding-block: 6px 9px; box-shadow: inset 0 -5px 0 #a3211a, 0 -8px 14px rgb(30 18 6 / .5); }
+    .ask { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 2px 14px; min-width: 0; }
+    .ask > label { grid-column: 1; }
+    .ask > textarea { grid-row: 2; }
+    .stool.stool textarea { min-height: 48px; }
+    .send { padding: 0; }
+  }
+
+  /* On a desk the talk has the wide side, from the top, and the rest stands to its left. */
+  @media (min-width: 1080px) {
+    .room { grid-template-columns: minmax(300px, 372px) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 28px; align-items: start; }
+    .room > :is(.scope, .sheet) { grid-column: 1; }
+    .room > .canvas { grid-column: 2; grid-row: 1 / span 4; align-self: stretch; min-height: max(460px, calc(100vh - var(--bar) - 60px)); }
+    .room > :last-child { grid-column: 1 / -1; }
+    .chats { max-height: 60vh; }
+  }
+  @media (max-width: 480px) {
+    .towel { padding: 14px 18px 32px; }
+    .tagged { margin-top: 8px; }
+    .canvas { border-width: 7px; }
+    .card { padding: 13px 14px 10px; }
+    .tape { max-width: 92%; }
+  }
+}
+@media (forced-colors: active) { .card, .tape, .canvas, .towel, .tag, .stool, .key { border: 2px solid; } }
+/* On paper: the talk in full, and no box to write in. */
+@media print { .stool, .depth, .lights { display: none; } .said { margin-bottom: 12px; } .card, .tape { padding: 6px 10px; border: 1px solid #000; break-inside: avoid; } .byYou { padding-left: 20%; } }

@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { readRoleSession, clearRoleSession } from '@/components/roleSession';
@@ -9,6 +9,8 @@ import ShadowDisclosure from '@/components/ShadowDisclosure';
 import ShadowFeedback from '@/components/ShadowFeedback';
 import ShadowRememberedFacts from '@/components/ShadowRememberedFacts';
 import ShadowStructuredProse from '@/components/shadowStructuredProse';
+import { useRoomLook } from '@/components/look/roomLook';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
 import {
   EVIDENCE_TIER_MEANINGS,
   EVIDENCE_TIER_ORDER,
@@ -42,6 +44,7 @@ import {
   SHADOW_MESSAGE_TOO_LONG_RESPONSE,
   isShadowMessageTooLong,
 } from '@/src/shared/shadowChatLimits';
+import s from './RingCorner.module.css';
 
 // How much verified evidence actually backed a response -- drives the
 // message background darkness (bigger shadow = more evidenced). Independent
@@ -119,6 +122,16 @@ const EVIDENCE_TIER_STYLES: Record<ShadowEvidenceTier, string> = {
   EMERGING: 'border border-[color:var(--brass-900)] bg-[var(--hide-800)] text-[color:var(--bone-200)]',
   EXPERIMENTAL: 'border border-[color:var(--brass-900)] bg-[var(--hide-700)] text-[color:var(--bone-300)]',
   RESEARCH_NEEDED: 'border border-[color:var(--brass-800)] bg-[var(--hide-600)] text-[color:var(--bone-300)]',
+};
+
+// The new look draws every answer on the same pale card, and says the same thing with the shadow the card throws on the
+// canvas: deepest for the most evidence, none at all for none. Only an answer that also names its grade in words throws
+// one, so the shadow never claims something the card does not say (an ungraded, withheld or waiting reply lies flat).
+const EVIDENCE_TIER_SHADOWS: Record<ShadowEvidenceTier, string> = {
+  PROVEN: s.proven,
+  EMERGING: s.emerging,
+  EXPERIMENTAL: s.experimental,
+  RESEARCH_NEEDED: s.flat,
 };
 
 function getEvidenceTierLabel(tier: ShadowEvidenceTier): string {
@@ -485,8 +498,25 @@ function isAnswerPending(sessionType: string, stored: StoredShadowConversationMe
   return sessionType === 'heavy_bag' && stored.length > 0 && stored[stored.length - 1]!.role === 'user';
 }
 
+/** New look: tells the sheet how much of the screen the box to write in keeps, so that nothing the keyboard is on stops
+ *  behind it. Answers with that, and with all that stands from the end of the talk to the end of that box. */
+function measureTheStool(corner: HTMLElement, stool: HTMLElement, log: HTMLElement | null): { stool: number; toTheEnd: number } {
+  corner.style.setProperty('--stool', `${stool.offsetHeight}px`);
+  let toTheEnd = 0;
+  for (let one = log?.nextElementSibling; one; one = one.nextElementSibling) {
+    for (const part of one.contains(stool) ? [...one.children] : [one]) toTheEnd += (part as HTMLElement).offsetHeight + 16;
+  }
+  return { stool: stool.offsetHeight, toTheEnd };
+}
+
 function ShadowChatPageContent() {
   const router = useRouter();
+  /* THE NEW LOOK is the corner between rounds (RingCorner.module.css): the same parts in the same order, dressed anew.
+     `hang` picks a part's classes for the look this device wears; `paper` marks a sheet the room draws itself. */
+  const newLook = useRoomLook('ringCorner') === 'new';
+  const hang = (old: string, rebuilt: string, paper = false) => (newLook ? { className: rebuilt, ...(paper ? { 'data-paper': true } : {}) } : { className: old });
+  const [corner, setCorner] = useState<HTMLElement | null>(null);
+  useUnderTheBar(newLook ? corner : null);
   const [userRole, setUserRole] = useState<string>(() => (typeof window !== 'undefined' ? readRoleSession()?.role ?? '' : ''));
   const [authChecked, setAuthChecked] = useState(false);
   const [chatRoleAllowed, setChatRoleAllowed] = useState(true);
@@ -561,6 +591,12 @@ function ShadowChatPageContent() {
   const [feedbackSubmitting, setFeedbackSubmitting] = useState<Record<string, boolean>>({});
   const [feedbackErrors, setFeedbackErrors] = useState<Record<string, string>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  // New look: the talk runs down the page and the box to write in stays in reach under it.
+  const logRef = useRef<HTMLDivElement>(null);
+  const stoolRef = useRef<HTMLDivElement>(null);
+  const lastSaidRef = useRef('');
+  const pageLoadedRef = useRef('');
+  const inUseRef = useRef(false);
   const restoreAbortRef = useRef<AbortController | null>(null);
   const restoreRequestIdRef = useRef(0);
   // Words typed in a chat stay with that chat (kept in this page's memory only). The box and the open
@@ -800,8 +836,46 @@ function ShadowChatPageContent() {
   }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (!newLook) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    /* What was said last is brought into sight clear of the box to write in: whole if it fits, and if not from its first
+       line, so nobody has to go back up to where an answer starts. A rating changes a message without saying anything
+       new, and then the page stays where the reader is. */
+    const last = messages[messages.length - 1];
+    const said = last ? `${messages.length} ${last.id} ${last.text}` : '';
+    const row = messagesEndRef.current?.previousElementSibling as HTMLElement | null | undefined;
+    const stool = stoolRef.current;
+    // The saved chats arrive after the talk does and push it down a phone's screen: until somebody touches the page it
+    // is brought back into sight.
+    const loaded = `${sessionsLoading} ${deletionState}`;
+    if (!corner || !stool || !row || (said === lastSaidRef.current && (inUseRef.current || loaded === pageLoadedRef.current))) return;
+    lastSaidRef.current = said;
+    pageLoadedRef.current = loaded;
+    const room = window.innerHeight - row.offsetHeight - (document.querySelector<HTMLElement>('[data-session-bar]')?.offsetHeight ?? 0);
+    const kept = measureTheStool(corner, stool, logRef.current);
+    // With the choice of how deep to go under it where there is room for both, and over the box alone where there is not.
+    corner.style.setProperty('--clear', `${room > kept.toTheEnd + 90 ? kept.toTheEnd : kept.stool}px`);
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    row.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: room > kept.stool + 90 ? 'nearest' : 'start' });
+  }, [messages, newLook, corner, sessionsLoading, deletionState]);
+
+  useEffect(() => {
+    if (!newLook) return undefined;
+    const inUse = () => { inUseRef.current = true; };
+    const signs = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
+    signs.forEach((sign) => window.addEventListener(sign, inUse, { passive: true, once: true }));
+    return () => signs.forEach((sign) => window.removeEventListener(sign, inUse));
+  }, [newLook]);
+
+  useEffect(() => {
+    const stool = stoolRef.current;
+    if (!newLook || !corner || !stool || typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(() => measureTheStool(corner, stool, null));
+    watch.observe(stool);
+    return () => watch.disconnect();
+  }, [newLook, corner]);
 
   const mayFileResearch = RESEARCH_FILING_ROLES.has(userRole);
   const [researchFilings, setResearchFilings] = useState<Record<string, ResearchFiling>>({});
@@ -1616,6 +1690,9 @@ function ShadowChatPageContent() {
     }
   }
 
+  // New look: the box to write in and its button stand on the corner's stool, one piece that stays in reach.
+  const onTheStool = (writing: ReactNode) => (newLook ? <div ref={stoolRef} className={s.stool}>{writing}</div> : writing);
+
   // Role denial does not need capabilities; show it as soon as auth is known.
   if (authChecked && !chatRoleAllowed) {
     return (
@@ -1675,9 +1752,9 @@ function ShadowChatPageContent() {
 
   return (
     <main className="room room--night min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-300)]">
-      <header className="border-b border-[color:var(--brass-900)]">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-5">
-          <div>
+      <header {...hang('border-b border-[color:var(--brass-900)]', s.ropes)}>
+        <div {...hang('mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-5', s.rail)}>
+          <div {...(newLook ? { className: s.towel, 'data-paper': true } : {})}>
             {/* A family member sees no mode name, role code or LIVE marker:
                 none of them is something an athlete or parent acts on (UXB-21). */}
             {familyFacing ? null : <p className="t-eyebrow">{getModeHeadingLabel(mode)}</p>}
@@ -1692,8 +1769,8 @@ function ShadowChatPageContent() {
               its own Logout: the global bar suppresses itself there, so that
               one is the only way out. */}
           {familyFacing ? null : (
-            <div className="flex flex-wrap items-center gap-[var(--s4)] text-right">
-              <div>
+            <div {...hang('flex flex-wrap items-center gap-[var(--s4)] text-right', s.tagged)}>
+              <div {...(newLook ? { className: s.tag, 'data-paper': true } : {})}>
                 <p className="t-label">Role: {roleLabel}</p>
                 {context ? <p className="t-label mt-[var(--s1)]">Context: {context}</p> : null}
                 <p className="t-data mt-[var(--s2)] uppercase tracking-[0.12em] text-[color:var(--bone-300)]">LIVE</p>
@@ -1703,9 +1780,9 @@ function ShadowChatPageContent() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-5xl px-6 py-6">
+      <div ref={setCorner} {...hang('mx-auto w-full max-w-5xl px-6 py-6', s.room)}>
         {familyFacing ? null : (
-        <section className="mat-leather mb-[var(--s4)] grid gap-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)] md:grid-cols-3">
+        <section {...hang('mat-leather mb-[var(--s4)] grid gap-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)] md:grid-cols-3', `mat-leather ${s.scope}`)}>
           <div>
             <p className="t-eyebrow">Scope</p>
             <p className="t-body mt-[var(--s2)]">{scopeSummary}</p>
@@ -1724,7 +1801,7 @@ function ShadowChatPageContent() {
         {unlockHints.some((hint) => hint.closeToUnlocking) ? (
           <section
             aria-label="SHADOW features close to unlocking"
-            className="mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]"
+            {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.sheet}`)}
           >
             <p className="t-eyebrow">
               {unlockHints.filter((hint) => hint.closeToUnlocking).length} feature
@@ -1735,7 +1812,7 @@ function ShadowChatPageContent() {
 
         <section
           aria-label="Saved SHADOW sessions"
-          className="mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]"
+          {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.sheet}`)}
         >
           <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
             <div>
@@ -1861,7 +1938,7 @@ function ShadowChatPageContent() {
               {sessionsListUnavailable ? 'Saved sessions could not be loaded.' : 'No saved sessions yet.'}
             </p>
           ) : (
-            <div className="mt-[var(--s3)] grid max-h-[233px] gap-[var(--s3)] overflow-y-auto md:grid-cols-2">
+            <div {...hang('mt-[var(--s3)] grid max-h-[233px] gap-[var(--s3)] overflow-y-auto md:grid-cols-2', s.chats)}>
               {savedSessions.map((session) => {
                 const selected = conversationId === session.conversationId;
                 const restoring = restoringSessionId === session.conversationId;
@@ -1977,14 +2054,14 @@ function ShadowChatPageContent() {
           )}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.canvas, true)}>
           <ShadowDisclosure
             label="What the evidence labels mean"
-            className="mat-leather--raised mb-[var(--s3)] rounded-[var(--r-md)] px-[var(--s3)]"
+            className={newLook ? s.key : 'mat-leather--raised mb-[var(--s3)] rounded-[var(--r-md)] px-[var(--s3)]'}
           >
             <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
               {EVIDENCE_TIER_ORDER.map((tier) => (
-                <li key={tier} className="t-muted">
+                <li key={tier} {...hang('t-muted', `t-muted ${s.sample} ${EVIDENCE_TIER_SHADOWS[tier]}`)}>
                   <span className="t-label">{getEvidenceTierLabel(tier)}:</span>{' '}
                   {EVIDENCE_TIER_MEANINGS[tier]}
                 </li>
@@ -1997,24 +2074,27 @@ function ShadowChatPageContent() {
               could hold focus. role="log" with additions-only politeness is
               the pattern research/chat already uses. */}
           <div
+            ref={logRef}
             role="log"
             aria-live="polite"
             aria-relevant="additions"
             aria-label="SHADOW conversation"
             tabIndex={0}
-            className="mb-[var(--s5)] max-h-[550px] space-y-[var(--s4)] overflow-y-auto pr-[var(--s2)]"
+            {...hang('mb-[var(--s5)] max-h-[550px] space-y-[var(--s4)] overflow-y-auto pr-[var(--s2)]', s.talk)}
           >
             {messages.map((msg, messageIndex) => (
               <div
                 key={msg.id}
-                className={`flex gap-3 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}
+                {...hang(`flex gap-3 ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`, `${s.said} ${msg.type === 'user' ? s.byYou : s.byShadow}`)}
               >
                 <div
-                  className={`max-w-[80%] border px-4 py-3 transition-colors ${
+                  {...hang(`max-w-[80%] border px-4 py-3 transition-colors ${
                     msg.type === 'user'
                       ? 'border-[color:var(--brass-700)] bg-[var(--hide-700)] text-[color:var(--bone-100)]'
                       : `border-[color:var(--brass-900)] bg-[var(--hide-900)] text-[color:var(--bone-300)] ${EVIDENCE_TIER_STYLES[msg.evidenceTier ?? NO_SERVER_EVIDENCE_TIER]}`
-                  }`}
+                  }`, msg.type === 'user'
+                    ? s.tape
+                    : `${s.card} ${msg.evidenceTier && msg.evidenceBadge ? EVIDENCE_TIER_SHADOWS[msg.evidenceTier] : s.flat}`, true)}
                 >
                   {/* THE ANSWER FIRST, AND AT A SIZE MEANT FOR READING.
                       `.t-body` is 14px: right for a caption in a table, wrong
@@ -2228,8 +2308,8 @@ function ShadowChatPageContent() {
               </div>
             ))}
             {isLoading ? (
-              <div className="flex justify-start">
-                <div className="mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)]">
+              <div {...hang('flex justify-start', `${s.said} ${s.byShadow}`)}>
+                <div {...hang('mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)]', `${s.card} ${s.flat}`, true)}>
                   {/* Announced, not just drawn. Inside a polite log a screen
                       reader may or may not read an inserted node; role="status"
                       says this one is a state change worth hearing. */}
@@ -2243,7 +2323,7 @@ function ShadowChatPageContent() {
           </div>
 
           {allowedSessionTypes.includes('heavy_bag') && Object.keys(modelStatus).length > 0 ? (
-            <div className="mb-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+            <div {...hang('mb-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.lights)}>
               {/* Deliberately NOT the badge ladder: a model's deployment state
                   is not a safety or queue rung, and badge--cleared means
                   CLEARED. Telemetry voice on a brass chip instead. */}
@@ -2259,9 +2339,9 @@ function ShadowChatPageContent() {
             </div>
           ) : null}
 
-          <form onSubmit={handleSendMessage} className="flex flex-col gap-[var(--s3)]">
+          <form onSubmit={handleSendMessage} {...hang('flex flex-col gap-[var(--s3)]', s.form)}>
             {allowedSessionTypes.includes('heavy_bag') ? (
-              <fieldset className="flex flex-wrap items-center gap-[var(--s3)]">
+              <fieldset {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.depth)}>
                 {/* "Quick" / "Heavy Bag" was the room's own vocabulary printed
                     on a toggle that showed its STATE -- so the button read
                     "Quick" while you were in quick mode and pressing it did
@@ -2305,7 +2385,8 @@ function ShadowChatPageContent() {
                 ) : null}
               </fieldset>
             ) : null}
-            <div className="flex flex-col gap-[var(--s2)]">
+            {onTheStool(<>
+            <div {...hang('flex flex-col gap-[var(--s2)]', s.ask)}>
               {/* Was a single-line <input> with a placeholder for a label:
                   the label vanished the moment anyone typed, and a
                   three-sentence question scrolled sideways through a 220px
@@ -2334,7 +2415,7 @@ function ShadowChatPageContent() {
                 Enter sends. Shift + Enter starts a new line.
               </p>
             </div>
-            <div className="flex flex-wrap justify-end gap-[var(--s3)]">
+            <div {...hang('flex flex-wrap justify-end gap-[var(--s3)]', s.send)}>
               <button
                 type="submit"
                 disabled={isLoading || Boolean(restoringSessionId) || !userInput.trim()}
@@ -2343,6 +2424,7 @@ function ShadowChatPageContent() {
                 {isLoading ? 'Asking…' : 'Ask SHADOW'}
               </button>
             </div>
+            </>)}
           </form>
         </section>
 
