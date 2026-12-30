@@ -122,7 +122,8 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementGather.test.ts', 'src/server/pilot/improvementGatherGolden.test.ts']));
   });
 
-  it('no non-test source under apps/web imports the module or its loader', () => {
-    expect(scan.found).toEqual([]);
+  // One caller, itself unwired: the loader (PR 2a), which reads the module's rows. A caller of the loader is found here.
+  it('no non-test source under apps/web imports the module or its loader, but the loader itself', () => {
+    expect(scan.found).toEqual(['src/server/pilot/improvementGatherLoader.ts']);
   });
 });
