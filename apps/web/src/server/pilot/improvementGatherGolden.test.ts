@@ -254,6 +254,29 @@ const CASES: readonly GoldenCase[] = [
     input: base({ drills: [JAB, SEC, EASY, OUT, GONE], easierLinks: [link('jab', 'easy'), link('sec', 'easy'), link('easy', 'out'), link('jab', 'gone'), link('sec', 'gone')] }) },
   { id: 'energy-earlier-workout', covers: 'energy, with no drill at all: a workout the athlete did is listed',
     input: base({ target: { kind: 'energy' }, drills: [], templates: [template('t-free', [step(1, null)])], earlierWork: read(didWorkout(template('t-free', []))) }) },
+  // App Overwatch's ruling 2 (8233317809 on #3212): point 1, and the faults the reviewers planted.
+  { id: 'done-in-a-workout-beside-planned', covers: "a drill done in a delivered workout and only planned on its own reads not known, with its own counts; "
+      + 'one delivered on its own and in the workout stays recorded, with its own counts only',
+    input: base({ drills: [JAB, SEC], templates: [template('t-w', [step(1, JAB, 'A'), step(2, SEC, 'A')])],
+      earlierWork: read(didWorkout(template('t-w', [])), did(JAB, 'A', 'planned'), did(SEC, 'A')) }) },
+  { id: 'done-in-a-workout-beside-not-delivered', covers: 'a drill done in a delivered workout and not delivered on its own reads not known, with its own counts',
+    input: base({ drills: [JAB], templates: [template('t-w', [step(1, JAB, 'A')])],
+      earlierWork: read(didWorkout(template('t-w', [])), did(JAB, 'A', 'not_delivered')) }) },
+  { id: 'newer-version-past-limit', covers: "two older versions within a minor's cap, done; the current one passes it and is listed under its own heading",
+    input: base({ limits: { reading: minor(cap('light_technical', 2)), hardOpenDaysIn7: 0 },
+      drills: [drill('rp', { skill_id: null, superseded_at: OLD }), drill('rp', { skill_id: null, version: 2, superseded_at: OLD }),
+        drill('rp', { skill_id: null, version: 3, scale_levels: levels({ B: 'controlled_sparring' }) })],
+      earlierWork: read(did(drill('rp'), 'B'), did(drill('rp', { version: 2 }), 'B')) }) },
+  { id: 'done-in-a-withdrawn-workout', covers: 'delivered work on a withdrawn workout still says its drill, which is current, was done in a workout',
+    input: base({ drills: [JAB], templates: [template('t-gone', [step(1, JAB, 'A')], { active: false })],
+      earlierWork: read(didWorkout(template('t-gone', []))) }) },
+  { id: 'newer-version-unknown-work', covers: 'work not known to be delivered on an older version: the current version is beside it too',
+    input: base({ drills: [UNC1, UNC2], earlierWork: read(did(UNC1, 'B', 'unknown')) }) },
+  { id: 'step-no-level-missing-level', covers: "a step with no level on a drill without level C: marks for the drill's own levels only",
+    input: base({ drills: [drill('ab', { skill_id: CODE, scale_levels: levels().slice(0, 2) })],
+      templates: [template('t-ab', [step(1, drill('ab', { skill_id: CODE, scale_levels: levels().slice(0, 2) }))])] }) },
+  { id: 'planned-and-not-delivered-apart', covers: 'a listed option with planned and undelivered work of its own: each counted apart',
+    input: base({ earlierWork: read(did(JAB, 'A', 'planned'), did(JAB, 'A', 'not_delivered')) }) },
   { id: 'throws-duplicate-demand-level', covers: 'one demand level twice on a drill',
     input: base({ drills: [drill('jab', { skill_id: CODE, scale_levels: [...levels(), { scale_level: 'C', contact_level: 'none', authoring_state: 'authored' }] })] }) },
   { id: 'throws-uncoded-negative', covers: 'the uncoded count is below zero', input: base({ uncodedDrills: -1 }) },
@@ -365,7 +388,12 @@ describe('gather options golden vectors', () => {
       for (const o of all(expected)) {
         const named = work.executions.filter((e) => e.option !== null && gatherOptionKey(e.option) === o.key);
         const counts = Object.fromEntries(DELIVERIES.map((d) => [d, named.filter((e) => e.delivery === d).length]));
-        expect([id, o.key, o.earlier]).toEqual([id, o.key, named.length > 0 ? { state: 'recorded', ...counts } : expect.not.objectContaining({ state: 'recorded' })]);
+        // Done in a workout keeps the option's own counts, none of them delivered or unknown (ruling 2, point 1).
+        if (o.earlier.why === 'done_in_a_workout') {
+          expect([id, o.key, o.earlier, counts.delivered + counts.unknown]).toEqual([id, o.key, { state: 'not_known', why: 'done_in_a_workout', ...counts }, 0]);
+        } else {
+          expect([id, o.key, o.earlier]).toEqual([id, o.key, named.length > 0 ? { state: 'recorded', ...counts } : expect.not.objectContaining({ state: 'recorded' })]);
+        }
       }
     }
   });

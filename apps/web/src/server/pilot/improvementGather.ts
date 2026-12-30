@@ -24,7 +24,9 @@
  *
  * NOTHING IS FILLED IN. The order is fixed and means nothing: name, then key, by code unit. A mark not checked stays
  * "not_checked"; earlier work naming no option or no level of a drill, or done in a workout with that drill as a step,
- * keeps "not tried yet" from being said. Contradictory rows throw, or are settled by a rule that ignores order. A row
+ * keeps "not tried yet" from being said. A "recorded" count is the work naming that option itself, never the workouts it
+ * was a step of, so it is never all the work (ruling 2, 8233317809, point 1). Contradictory rows throw, or are settled
+ * by a rule that ignores order. A row
  * the caller had to supply and did not throws wherever it can be told from a fact, never giving an empty list.
  */
 import { breaksCueRule, isConditioningLabel } from '../../lib/drillCueRule';
@@ -144,7 +146,9 @@ export interface DrillFacts {
 }
 
 export type EarlierStanding =
-  | { state: 'not_known'; why: 'not_read_yet' | 'cannot_be_identified' | 'some_work_names_no_option' | 'some_work_names_no_level' | 'done_in_a_workout' }
+  | { state: 'not_known'; why: 'not_read_yet' | 'cannot_be_identified' | 'some_work_names_no_option' | 'some_work_names_no_level' }
+  /** Done as a workout's step; the counts are the option's own work, none of it delivered or unknown. */
+  | ({ state: 'not_known'; why: 'done_in_a_workout' } & Record<Delivery, number>)
   | { state: 'not_tried_yet' }
   | ({ state: 'recorded' } & Record<Delivery, number>);
 
@@ -175,11 +179,12 @@ export type GatherNote =
   | { note: 'uncoded_drills'; count: number }
   | { note: 'linked_drill_has_no_current_version'; lineage: string }
   | { note: 'no_demand_level_above'; demandLevel: ScaleLevel }
-  | { note: 'next_demand_level_not_on_drill'; demandLevel: ScaleLevel }
+  | { note: 'next_demand_level_not_on_drill'; lineage: string; version: number; demandLevel: ScaleLevel }
   | { note: 'earlier_work_not_read_yet' }
   | { note: 'earlier_work_cannot_be_identified' }
   | { note: 'earlier_work_names_no_option'; count: number }
   | { note: 'earlier_work_no_current_version'; count: number }
+  /** Rows that name an option only; a row naming none is counted in earlier_work_names_no_option. */
   | { note: 'earlier_work_planned_or_not_delivered'; count: number }
   | { note: 'newer_version_level_not_on_drill'; lineage: string; version: number; demandLevel: ScaleLevel | null }
   | { note: 'harder_option_not_used_for_energy' };
@@ -321,7 +326,9 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     const head = drillHeads.get(current.lineage_id);
     if (next === undefined) notes.push({ note: 'no_demand_level_above', demandLevel: harderThan.demandLevel });
     else {
-      if (!current.scale_levels.some((row) => row.scale_level === next)) notes.push({ note: 'next_demand_level_not_on_drill', demandLevel: next });
+      if (!current.scale_levels.some((row) => row.scale_level === next)) {
+        notes.push({ note: 'next_demand_level_not_on_drill', lineage: current.lineage_id, version: current.version, demandLevel: next });
+      }
       else { addDrill(current, { via: 'next_demand_level' }, [next]); atNextLevel.add(JSON.stringify([current.version, next])); }
       if (head && head.version !== current.version && newer(head, next)) atNextLevel.add(JSON.stringify([head.version, next]));
     }
@@ -433,11 +440,13 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
   const earlierOf = (key: string, identity: OptionIdentity): EarlierStanding => {
     if (earlier.state !== 'read') return { state: 'not_known', why: earlier.state };
     const counts = tally.get(key);
+    // Ruling 2, point 1: own work only planned or not delivered never hides work done in a workout.
+    if (counts && counts.delivered + counts.unknown > 0) return { state: 'recorded', ...counts };
+    if (identity.kind === 'drill' && [identity.demandLevel, null].some((level) => doneInAWorkout.has(JSON.stringify([identity.lineage, level])))) {
+      return { state: 'not_known', why: 'done_in_a_workout', ...(counts ?? { delivered: 0, planned: 0, not_delivered: 0, unknown: 0 }) };
+    }
     if (counts) return { state: 'recorded', ...counts };
     if (identity.kind === 'drill' && levelNotKnown.has(at(identity.lineage, identity.version))) return { state: 'not_known', why: 'some_work_names_no_level' };
-    if (identity.kind === 'drill' && [identity.demandLevel, null].some((level) => doneInAWorkout.has(JSON.stringify([identity.lineage, level])))) {
-      return { state: 'not_known', why: 'done_in_a_workout' };
-    }
     return namesNoOption > 0 ? { state: 'not_known', why: 'some_work_names_no_option' } : { state: 'not_tried_yet' };
   };
 
