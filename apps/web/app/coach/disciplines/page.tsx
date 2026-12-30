@@ -11,6 +11,9 @@ import type {
   GrapplingExposureRow,
 } from '@/src/server/pilot/multidiscipline';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './ChalkTalk.module.css';
 
 // The arts the gym runs, and one athlete's grappling exposure history.
 //
@@ -43,6 +46,11 @@ function needsAttention(row: Exposure): boolean {
 }
 
 function CoachDisciplines() {
+  // The page's own drawing in the new look: the old trainer's wall, a framed board and a pennant for each style. One page,
+  // two drawings: the reads and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('chalkTalk') === 'new';
+  const hang = (old: string, wall: string, paper = false) =>
+    newLook ? { className: wall, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [disciplines, setDisciplines] = useState<Discipline[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -134,12 +142,12 @@ function CoachDisciplines() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div {...hang('mx-auto max-w-5xl', s.room)}>
+        <header {...hang('border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Coach</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Disciplines</h1>
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-2xl)]', 't-command')}>Disciplines</h1>
           <div className="mt-[var(--s3)]"><BackHome /></div>
-          <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
+          <p {...hang('t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]', 't-body')}>
             Boxing and grappling are not scored the same way. Striking exposure is counted in head
             contact; grappling exposure is counted in neck and joint. Nothing on this page adds them
             together.
@@ -149,38 +157,38 @@ function CoachDisciplines() {
           </Link>
         </header>
 
-        <section className="mt-[var(--s6)]">
-          <h2 className="t-command text-[length:var(--t-lg)]">What the gym runs</h2>
+        <section {...hang('mt-[var(--s6)]', s.part)}>
+          <h2 {...hang('t-command text-[length:var(--t-lg)]', `t-command ${s.head}`)}>What the gym runs</h2>
 
-          {loading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading...</p>}
+          {loading && <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.slip}`, true)}>Loading...</p>}
 
           {!loading && loadError && (
-            <div className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
-              <p className="text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">{loadError}</p>
-              <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+            <div {...hang('mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', `${s.failed} ${s.away}`, true)}>
+              <p {...hang('text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.stop)}>{loadError}</p>
+              <p {...hang('t-body mt-[var(--s2)] text-[color:var(--bone-300)]', 't-body')}>
                 This is a failure to load, not an empty list of disciplines.
               </p>
             </div>
           )}
 
           {!loading && !loadError && disciplines.length === 0 && (
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No disciplines defined yet.</p>
+            <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.slip}`, true)}>No disciplines defined yet.</p>
           )}
 
-          <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
+          <div {...hang('mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2', disciplines.length > 0 ? s.wall : '')}>
             {disciplines.map((discipline) => (
-              <article key={discipline.discipline} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-                <div className="flex items-baseline justify-between gap-[var(--s3)]">
-                  <h3 className="t-command text-[length:var(--t-md)]">{discipline.display_name}</h3>
+              <article key={discipline.discipline} {...hang('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]', s.board, true)}>
+                <div {...hang('flex items-baseline justify-between gap-[var(--s3)]', s.over)}>
+                  <h3 {...hang('t-command text-[length:var(--t-md)]', `t-command ${s.pennant}`)}>{discipline.display_name}</h3>
                   <span className="plaque">{discipline.exposure_model.replace(/_/g, ' ')}</span>
                 </div>
-                <p className="t-label mt-[var(--s2)]">{discipline.lane.replace(/_/g, ' ')}</p>
+                <p {...hang('t-label mt-[var(--s2)]', `t-label ${s.lane}`)}>{discipline.lane.replace(/_/g, ' ')}</p>
                 {discipline.governing_body && (
-                  <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', `t-body ${s.fact}`)}>
                     Governed by {discipline.governing_body}
                   </p>
                 )}
-                <p className="t-body mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                <p {...hang('t-body mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', `t-body ${s.who}`)}>
                   {discipline.youth_permitted ? 'Youth permitted' : 'Adults only'}
                   {discipline.mixed_age_permitted ? ' -- mixed-age sessions permitted' : ''}
                 </p>
@@ -188,21 +196,21 @@ function CoachDisciplines() {
                     permission: an age rule with no cited authority is the thing
                     the schema refuses elsewhere. */}
                 {discipline.age_policy_source && (
-                  <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', `t-body ${s.fact}`)}>
                     Age policy: {discipline.age_policy_source}
                   </p>
                 )}
                 {discipline.evidence_note.trim() !== '' && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{discipline.evidence_note}</p>
+                  <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.note}`)}>{discipline.evidence_note}</p>
                 )}
               </article>
             ))}
           </div>
         </section>
 
-        <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 className="t-command text-[length:var(--t-lg)]">Grappling exposure history</h2>
-          <div className="mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s3)]">
+        <section {...hang('mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]', s.canvas, true)}>
+          <h2 {...hang('t-command text-[length:var(--t-lg)]', `t-command ${s.head}`)}>Grappling exposure history</h2>
+          <div {...hang('mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s3)]', s.ask)}>
             <div className="field">
               <label htmlFor="athlete-id" className="t-label">Athlete id</label>
               <input
@@ -225,8 +233,8 @@ function CoachDisciplines() {
                 ))}
               </datalist>
               {rosterFailed && (
-                <div role="alert" className="mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s3)]">
-                  <p className="text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+                <div role="alert" {...hang('mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s3)]', s.failed)}>
+                  <p {...hang('text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.stop)}>
                     Your roster could not be loaded.
                   </p>
                   <button
@@ -250,17 +258,17 @@ function CoachDisciplines() {
           </div>
 
           {lookupError && (
-            <p role="alert" className="mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+            <p role="alert" {...hang('mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]', s.failed)}>
               {lookupError}
             </p>
           )}
 
           {participation.length > 0 && (
-            <ul className="mt-[var(--s4)] flex flex-wrap gap-[var(--s2)]">
+            <ul {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s2)]', s.levels)}>
               {participation.map((row) => (
                 <li
                   key={row.participation_id}
-                  className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]"
+                  {...hang('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.level)}
                 >
                   {row.discipline}: {row.participation_level.replace(/_/g, ' ')}
                 </li>
@@ -269,40 +277,40 @@ function CoachDisciplines() {
           )}
 
           {exposure !== null && exposure.length === 0 && (
-            <p className="t-body mt-[var(--s4)] text-[color:var(--bone-300)]">
+            <p {...hang('t-body mt-[var(--s4)] text-[color:var(--bone-300)]', `t-body ${s.slip}`)}>
               No grappling exposure recorded for this athlete.
             </p>
           )}
 
           {exposure !== null && exposure.length > 0 && (
-            <ul className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
+            <ul {...hang('mt-[var(--s4)] flex flex-col gap-[var(--s3)]', s.rounds)}>
               {exposure.map((row) => (
                 <li
                   key={row.exposure_id}
-                  className={`rounded-[var(--r-md)] border-2 bg-[rgba(0,0,0,.28)] p-[var(--s4)] ${
+                  {...hang(`rounded-[var(--r-md)] border-2 bg-[rgba(0,0,0,.28)] p-[var(--s4)] ${
                     needsAttention(row) ? 'border-[var(--restricted)]' : 'border-[color:rgb(var(--brass-400-rgb)_/_.22)]'
-                  }`}
+                  }`, `${s.round} ${needsAttention(row) ? s.look : ''}`)}
                 >
-                  <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
+                  <div {...hang('flex flex-wrap items-baseline gap-[var(--s3)]', '')}>
                     <span className="plaque">Segment {row.segment_number}</span>
-                    <h3 className="t-command text-[length:var(--t-sm)]">{row.round_type.replace(/_/g, ' ')}</h3>
+                    <h3 {...hang('t-command text-[length:var(--t-sm)]', 't-command')}>{row.round_type.replace(/_/g, ' ')}</h3>
                     <span className="t-label">{row.duration_sec}s</span>
                     <span className="t-label">{row.coach_observed_intensity}</span>
                   </div>
 
-                  <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                  <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]', 't-body')}>
                     Neck: {row.neck_exposure.replace(/_/g, ' ')} -- Joint: {row.joint_exposure.replace(/_/g, ' ')}
                     {' '}-- Head impact: {row.impact_to_head.replace(/_/g, ' ')}
                   </p>
 
                   {row.athlete_presentation !== null && row.athlete_presentation !== 'normal' && (
-                    <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">
+                    <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]', s.stop)}>
                       Athlete presented {row.athlete_presentation.replace(/_/g, ' ')}.
                     </p>
                   )}
 
                   {row.stopped_early && (
-                    <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">
+                    <p {...hang('t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]', s.stop)}>
                       Stopped early{row.stop_reason ? `: ${row.stop_reason}` : '.'}
                     </p>
                   )}
@@ -311,7 +319,7 @@ function CoachDisciplines() {
                       refuses to record one without it -- so it is always shown,
                       never collapsed into the exposure label. */}
                   {row.coach_note.trim() !== '' && (
-                    <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{row.coach_note}</p>
+                    <p {...hang('t-body mt-[var(--s2)] text-[color:var(--bone-300)]', 't-body')}>{row.coach_note}</p>
                   )}
                 </li>
               ))}
