@@ -54,6 +54,9 @@ function portraitKey(item: PendingPortrait): string {
   return `${item.account_id}::${item.uploaded_at}`;
 }
 
+/** What came of a decision can land off the screen: it is brought into sight, once for each place it is drawn. */
+const intoSight = (one: HTMLElement | null) => one?.scrollIntoView?.({ block: 'nearest' });
+
 export default function PortraitReviewPage() {
   // One page, two drawings: the reads, the locks, the decisions and the words are the same lines, and only what they
   // are drawn on is chosen here. In the new look, the photographer's proof envelopes on his bench.
@@ -67,8 +70,8 @@ export default function PortraitReviewPage() {
   const [items, setItems] = useState<PendingPortrait[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
-  // Whose portrait the line above is about, and which way it went. Drawn in the new look only.
-  const [said, setSaid] = useState<{ whose: string; how: Decision | 'failed' }>({ whose: '', how: 'failed' });
+  // Whose portrait the line above is about, which way it went, and who waited ahead of them. Drawn in the new look only.
+  const [said, setSaid] = useState<{ id: string; whose: string; how: Decision | 'failed'; ahead: string[] } | null>(null);
   // A set, not a single id -- an admin can start a decision on one row while
   // another row's request is still in flight, and each row's own button must
   // only re-enable when THAT row's request resolves.
@@ -107,6 +110,11 @@ export default function PortraitReviewPage() {
       await load();
     })();
   }, [load]);
+
+  function leaveWord(item: PendingPortrait, how: Decision | 'failed') {
+    const ids = (items ?? []).map((one) => one.account_id);
+    setSaid({ id: item.account_id, whose: item.full_name, how, ahead: ids.slice(0, Math.max(0, ids.indexOf(item.account_id))) });
+  }
 
   async function decide(item: PendingPortrait, decision: Decision) {
     const accountId = item.account_id;
@@ -156,14 +164,14 @@ export default function PortraitReviewPage() {
         throw new Error(payload.error || 'Unable to record the decision.');
       }
       setActionMessage(decision === 'approve' ? 'Portrait approved.' : 'Portrait rejected.');
-      setSaid({ whose: item.full_name, how: decision });
+      leaveWord(item, decision);
       // The decision is made, so the face comes off the screen. A refused
       // decision deliberately leaves it up: the reviewer is still working on it.
       setShownAccountId((current) => (current === accountId ? null : current));
       await load();
     } catch (error) {
       setActionMessage(error instanceof Error ? error.message : 'Unable to record the decision.');
-      setSaid({ whose: item.full_name, how: 'failed' });
+      leaveWord(item, 'failed');
     } finally {
       setPendingAccountIds((prev) => {
         const next = new Set(prev);
@@ -174,6 +182,19 @@ export default function PortraitReviewPage() {
   }
 
   const isLoading = items === null;
+
+  // The word of the last decision, on a slip with whose portrait it was: under their envelope while it is there, and
+  // where it lay once it is gone. Never over a picture, nor between somebody else's envelope and their picture.
+  const word = newLook && actionMessage && said ? (
+    <div className={`${s.word} ${s[said.how]}`} data-paper ref={intoSight}>
+      {said.whose ? <b>{said.whose}:</b> : null}
+      <p>{actionMessage}</p>
+    </div>
+  ) : null;
+  const slip = word ? <tr role="row" className={s.slip}><td colSpan={3} role="cell">{word}</td></tr> : null;
+  const listed = (items ?? []).map((one) => one.account_id);
+  const stillThere = said !== null && listed.includes(said.id);
+  const lastAhead = said ? listed.filter((id) => said.ahead.includes(id)).at(-1) : undefined;
 
   return (
     <RoleSessionGate allowedRoles={['admin']}>
@@ -202,6 +223,7 @@ export default function PortraitReviewPage() {
             {actionMessage && !newLook ? <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p> : null}
           </header>
 
+          {errorMessage || listed.length === 0 ? word : null}
           {isLoading ? (
             <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
@@ -239,6 +261,7 @@ export default function PortraitReviewPage() {
                   </tr>
                 </thead>
                 <tbody {...part('rowgroup')}>
+                  {!stillThere && !lastAhead ? slip : null}
                   {items.map((item) => {
                     const key = portraitKey(item);
                     const isShown = shownAccountId === item.account_id;
@@ -298,6 +321,7 @@ export default function PortraitReviewPage() {
                             </div>
                           </td>
                         </tr>
+                        {said?.id === item.account_id ? slip : null}
                         {isShown ? (
                           // A full-width row rather than a thumbnail in the
                           // Actions cell: this is the object under review, and a
@@ -361,6 +385,7 @@ export default function PortraitReviewPage() {
                             </td>
                           </tr>
                         ) : null}
+                        {!stillThere && lastAhead === item.account_id ? slip : null}
                       </Fragment>
                     );
                   })}
@@ -369,18 +394,8 @@ export default function PortraitReviewPage() {
             </section>
           )}
 
-          {/* What became of the last decision, held in sight at the foot of the window, with whose portrait it was: it can
-              land while somebody else's is open. */}
-          {newLook ? (
-            <div role="status" className={s.said}>
-              {actionMessage ? (
-                <div className={`${s.word} ${s[said.how]}`} data-paper>
-                  {said.whose ? <b>{said.whose}:</b> : null}
-                  <p>{actionMessage}</p>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          {/* Heard as it lands, whatever is drawn where: this line stays on the page when it is empty. */}
+          {newLook ? <p role="status" className={s.heard}>{word ? `${said?.whose ? `${said.whose}: ` : ''}${actionMessage}` : ''}</p> : null}
 
           <div {...hang('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome />

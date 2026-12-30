@@ -6,9 +6,10 @@
    found where the other was. Drawn here; no photograph, no logo. Tags, notices and the way home are the house look's. */
 
 .room { max-width: 1240px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
-/* Clear of the app's bar above, and below of a phone's foot bar with the word of the last decision over it. */
-.room :is(a, button) { scroll-margin-block: min(280px, 50vh) min(190px, 30vh); }
+/* Clear of the app's bar above and a phone's foot bar below. */
+.room :is(a, button), .word { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
 .whose, .of, .word { overflow-wrap: anywhere; }
+.heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media screen {
   .lead.lead { max-width: 900px; margin-top: 14px; font-size: 20px; line-height: 1.45; }
@@ -26,7 +27,7 @@
 
   /* An envelope. The front is ruled for the name and the day. */
   .envelope { --paper-mark: #4f0c08; --paper-soft: #2a2117; --kraft: #c49e6a url('/look/kraft.webp') 0 0 / 512px; position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); grid-template-rows: auto 1fr; gap: 18px 40px; margin-top: 58px; padding: 74px 30px 26px; background: linear-gradient(90deg, rgb(70 38 12 / .3), transparent 12px calc(100% - 12px), rgb(70 38 12 / .3)), var(--kraft); box-shadow: 0 12px 16px rgb(0 0 0 / .6); }
-  .envelope:first-child { margin-top: 48px; }
+  .envelope:first-child { margin-top: 84px; }
   .envelope::before { content: ''; position: absolute; z-index: -1; inset: 0 0 auto; height: 52px; background: linear-gradient(transparent calc(100% - 4px), rgb(46 22 6 / .7) 0), linear-gradient(rgb(255 236 196 / .16), rgb(70 38 12 / .26)), var(--kraft); clip-path: polygon(0 0, 100% 0, calc(100% - 58px) 100%, 58px 100%); }
   .envelope::after { content: ''; position: absolute; top: 32px; left: calc(50% - 15px); width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #e9ddbd 0 3px, #5a100c 4px 5px, transparent 6px), linear-gradient(62deg, transparent 45%, #efe4c8 46% 54%, transparent 55%), #8a2a1c; box-shadow: 0 0 0 2px #4a120d, 2px 4px 4px rgb(0 0 0 / .5); }
   /* Its flap is up while its print is out. */
@@ -48,45 +49,50 @@
   .no { grid-area: no; border-color: #17100b; background: repeating-linear-gradient(135deg, #17100b 0 14px, #4a120d 14px 28px); color: #fff8e6; }
   .levers > button:not(:disabled):hover { filter: brightness(1.1); translate: 0 1px; box-shadow: 0 4px 0 #17100b; }
   .levers > button:not(:disabled):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
-  .levers > button:disabled { border-style: dashed; background: #cbbfa2; box-shadow: none; color: #3b3126; }
+  .levers > button:disabled { opacity: 1; border-style: dashed; background: #cbbfa2; box-shadow: none; color: #3b3126; }
   .unseen.unseen { grid-area: unseen; justify-self: start; margin: 2px 0 0; font-size: 21px; rotate: -1.4deg; }
   .why { grid-area: why; margin: -4px 0 0; color: #17120e; font: 600 19.5px/1.32 var(--font-body); }
 
   /* The print on its mount, slid half out from under its own envelope. */
   .print > td { padding: 0 clamp(8px, 2.4vw, 30px); border: 0; }
-  .mount { padding: 24px clamp(12px, 2.2vw, 28px) 28px; background: linear-gradient(rgb(0 0 0 / .3), transparent 12px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px rgb(23 16 11 / .28), 0 12px 16px rgb(0 0 0 / .55); }
-  .of.of { font: 400 22px/1.3 var(--typed); }
+  .mount { width: fit-content; min-width: min(100%, 520px); max-width: 100%; padding: 24px clamp(24px, 2.6vw, 34px) 34px; background: linear-gradient(rgb(0 0 0 / .3), transparent 12px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px rgb(23 16 11 / .28), 0 12px 16px rgb(0 0 0 / .55); }
+  .of.of { font-size: 22px; line-height: 1.3; }
   /* Only what has painted has a print's white edge: a print that did not come has none, and nothing stands in for it. */
-  .seen > img { margin: 24px 12px 12px; box-shadow: 0 0 0 10px #fffdf6, 0 0 0 12px #17100b, 5px 9px 12px 12px rgb(0 0 0 / .35); }
+  .mount > img { border-radius: 0; }
+  .seen > img { margin-top: 24px; box-shadow: 0 0 0 10px #fffdf6, 0 0 0 12px #17100b, 5px 9px 12px 12px rgb(0 0 0 / .35); }
   .gone { display: grid; justify-items: start; gap: 12px; max-width: 760px; margin-top: 18px; padding: 16px 18px; border-left: 14px solid #6b2a04; background: #ffe2bf; }
   .gone > p { font-size: 20px; line-height: 1.4; }
 
-  /* The word of the last decision, at the foot of the window. */
-  .said { position: sticky; bottom: 16px; z-index: 2; display: grid; justify-items: start; }
-  .word { max-width: 100%; margin-top: 26px; padding: 12px 20px; border: 3px solid #17100b; border-left-width: 16px; background: #fff8e6; box-shadow: 0 8px 14px rgb(0 0 0 / .6); font: 700 20px/1.35 var(--font-body); text-shadow: none; }
+  /* The word of the last decision: a slip left on the bench where the envelope lies, or lay. */
+  .slip, .slip > td { display: block; padding: 0; border: 0; }
+  .word { width: fit-content; max-width: 100%; margin-top: 34px; padding: 12px 20px; border: 3px solid #17100b; border-left-width: 16px; background: #fff8e6; box-shadow: 0 8px 14px rgb(0 0 0 / .6); font: 700 20px/1.35 var(--font-body); text-shadow: none; }
+  .envelope + .slip > td > .word { margin: 16px 0 16px 16px; max-width: calc(100% - 16px); }
   .word > p { font: 700 20px/1.35 var(--font-body); }
   .release, .approve { border-left-color: #1c5230; background: #dcefd9; }
   .block, .reject { border-left-color: #a3211a; }
   .failed { border-left-color: #6b2a04; background: #ffe2bf; }
   .doors { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 34px; }
 
+  @media (max-height: 560px) { .word { scroll-margin-block: min(180px, 46vh) 72px; } }
   @media (max-width: 899px) {
     .envelope { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 14px; padding: 68px 18px 22px; }
     .envelope > .act { grid-area: auto; margin-top: 6px; }
     .levers { min-height: 0; }
   }
-  @media (max-width: 767px) { .said { bottom: 84px; } }
   @media (max-width: 620px) {
     .bench { margin-inline: -4px; padding-top: 22px; background-size: auto, 0 0, auto, auto, 900px; }
+    .envelope:first-child { margin-top: 48px; }
     .tape.tape { max-width: 100%; padding-inline: 26px; font-size: 27px; }
     .envelope { padding-inline: 14px; }
     .envelope::before { clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 34px 100%); }
     .open.envelope::before { clip-path: polygon(34px 0, calc(100% - 34px) 0, 100% 100%, 0 100%); }
     .envelope > .whose { font-size: 26px; }
     .levers { column-gap: 18px; }
+    /* A picture is never drawn bigger than the plain list drew it. */
+    .mount { padding-inline: 36px; }
   }
-  @media (max-height: 560px) { .room :is(a, button) { scroll-margin-block: min(130px, 34vh) min(165px, 44vh); } }
+  @media (max-width: 330px) { .mount { padding-inline: 20px; } }
 }
 @media (forced-colors: active) { .envelope, .mount, .show, .yes, .word, .gone, .bench { border: 2px solid; } .no { border: 6px double; } }
 /* On paper the list is a ruled table again. */
-@media print { .list { width: 100%; border-collapse: collapse; } .list :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .list tr { break-inside: avoid; } .levers > * { display: block; margin-top: 4px; } .doors { margin-top: 16px; } }
+@media print { .list { width: 100%; border-collapse: collapse; } .list :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .list tr { break-inside: avoid; } .levers > * { display: block; margin-top: 4px; } .levers > .unseen { display: inline-block; rotate: none; transform: none; } .mount { padding: 12px 64px; } .doors { margin-top: 16px; } }

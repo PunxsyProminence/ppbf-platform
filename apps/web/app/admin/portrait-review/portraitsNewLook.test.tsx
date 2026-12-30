@@ -79,16 +79,22 @@ const picture = () => document.querySelector('img') as HTMLImageElement;
 const paint = async () => { fireEvent.load(picture()); await settle(); };
 const breaks = async () => { fireEvent.error(picture()); await settle(); };
 
-/** Everything the page says and offers, and every picture with the row it stands under. The word of the last decision is counted apart: the new look holds it, with a name, in a strip of its own. */
+/** The row a picture stands under: the one before its own, but for the slip a decision leaves between the two. */
+function envelopeOf(one: Element): Element | null | undefined {
+  const before = one.closest('tr')?.previousElementSibling;
+  return before?.classList.contains('slip') ? before.previousElementSibling : before;
+}
+
+/** Everything the page says and offers, and every picture with the row it stands under. The word of the last decision is counted apart: the new look leaves it, with a name, on a slip of its own. */
 function told(box: HTMLElement, word = '') {
-  const strip = box.querySelector('.said');
+  const apart = (one: Node) => Boolean(one.parentElement?.closest('.word, .heard'));
   const words: string[] = [];
   let said = 0;
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const text = walker.currentNode.textContent ?? '';
     if (word && text === word) said += 1;
-    else if (text.trim() && !strip?.contains(walker.currentNode)) words.push(text);
+    else if (text.trim() && !apart(walker.currentNode)) words.push(text);
   }
   return {
     words,
@@ -96,10 +102,10 @@ function told(box: HTMLElement, word = '') {
     offers: [...box.querySelectorAll('a, button')].map((one) => `${one.tagName}|${one.textContent}|${one.getAttribute('href')}|${(one as HTMLButtonElement).disabled}|${one.closest('tr')?.querySelector('td')?.textContent}`),
     alerts: [...box.querySelectorAll('[role="alert"]')].map((one) => one.textContent),
     pictures: [...box.querySelectorAll('img')].map((one) => [
-      one.getAttribute('src'), one.alt, one.getAttribute('decoding'), one.className, one.previousElementSibling?.textContent, one.closest('tr')?.previousElementSibling?.querySelector('td')?.textContent,
+      one.getAttribute('src'), one.alt, one.getAttribute('decoding'), one.className, one.previousElementSibling?.textContent, envelopeOf(one)?.querySelector('td')?.textContent,
     ].join('|')),
     drawn: box.querySelectorAll('picture, svg, canvas, video, [style*="url("]').length,
-    rows: screen.queryAllByRole('row').map((one) => within(one).queryAllByRole(/^(cell|columnheader)$/ as unknown as 'cell').map((cell) => cell.textContent)),
+    rows: screen.queryAllByRole('row').filter((one) => !one.classList.contains('slip')).map((one) => within(one).queryAllByRole(/^(cell|columnheader)$/ as unknown as 'cell').map((cell) => cell.textContent)),
     asked: [...asked],
   };
 }
@@ -229,25 +235,39 @@ describe.each(WHICH)('the bench, on the %s page', (which) => {
     expect(edge()).toBe(false);
   });
 
-  it('says whose portrait the last word is about, and never in the colours of another answer', async () => {
-    const box = await open('new', which, { lists: [BOTH] });
-    const strip = box.querySelector('[role="status"]') as HTMLElement;
-    expect(strip.textContent).toBe('');
+  /** What lies on the bench, from the top: envelopes, prints and the slip, each by whose it is. */
+  const bench = () => screen.getAllByRole('row').slice(1).map((one) => `${one.className.trim().split(' ')[0]} ${one.querySelector('.whose, .of, b')?.textContent}`);
+  const slip = () => document.querySelector('.word') as HTMLElement;
+
+  it('leaves the word of a decision where the envelope lay, with whose it was, and never at somebody else\'s picture', async () => {
+    const three = [...BOTH, { id: 'acct-3', name: 'Sample Athlete Three', at: FIRST }];
+    const box = await open('new', which, { lists: [three, [three[0], three[2]], [three[2]], []] });
+    const heard = box.querySelector('[role="status"]') as HTMLElement;
+    expect(heard.textContent).toBe('');
+    await press(ONE, 'Show portrait');
+    await paint();
     await press(TWO, page.no);
-    expect(strip.textContent).toBe(`${TWO}:${page.said.no}`);
-    expect(strip.firstElementChild?.className).toBe(`word ${page.sent.no}`);
+    expect(bench()).toEqual([`envelope ${ONE}`, `print Portrait under review — ${ONE}`, `slip ${TWO}:`, 'envelope Sample Athlete Three']);
+    expect(slip().textContent).toBe(`${TWO}:${page.said.no}`);
+    expect(slip().className).toBe(`word ${page.sent.no}`);
+    expect(heard.textContent).toBe(`${TWO}: ${page.said.no}`);
+    await press(ONE, page.yes);
+    expect(bench()).toEqual([`slip ${ONE}:`, 'envelope Sample Athlete Three']);
+    expect(slip().className).toBe(`word ${page.sent.yes}`);
+    await press('Sample Athlete Three', page.no);
+    expect(screen.getByText(page.empty)).toBeTruthy();
+    expect(slip().textContent).toBe(`Sample Athlete Three:${page.said.no}`);
+    expect(box.contains(heard)).toBe(true);
+    expect(heard.textContent).toBe(`Sample Athlete Three: ${page.said.no}`);
+  });
+
+  it('marks a decision that did not go through as failed, between the envelope it is about and its picture', async () => {
+    await open('new', which, { write: 'refused' });
     await press(ONE, 'Show portrait');
     await paint();
     await press(ONE, page.yes);
-    expect(strip.textContent).toBe(`${ONE}:${page.said.yes}`);
-    expect(strip.firstElementChild?.className).toBe(`word ${page.sent.yes}`);
-    expect(box.contains(strip)).toBe(true);
-  });
-
-  it('marks a decision that did not go through as failed', async () => {
-    const box = await open('new', which, { write: 'refused' });
-    await press(TWO, page.no);
-    expect(box.querySelector('[role="status"]')?.firstElementChild?.className).toBe('word failed');
+    expect(bench()).toEqual([`envelope ${ONE}`, `slip ${ONE}:`, `print Portrait under review — ${ONE}`, `envelope ${TWO}`]);
+    expect(slip().className).toBe('word failed');
   });
 
   it('writes each column\'s name beside what stands in it, and keeps the table a table', async () => {
