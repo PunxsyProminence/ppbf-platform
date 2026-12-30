@@ -27,9 +27,11 @@ const GYMS = [
   gym('two', LONG, { status: 'suspended', board: { activeAthletes: metric(null), trainingSessions30Days: metric(null, 'unavailable') }, shadowUses: metric(4), capabilityCount: 0 }),
   gym('three', 'Third Gym', { status: 'inactive', board: null, shadowUses: null, capabilityCount: 0, error: 'Failed to load summary' }),
 ];
-type Answer = 'saved' | 'refused' | 'lost' | 'waiting' | 'garbled';
+type Answer = 'saved' | 'refused' | 'lost' | 'waiting' | 'garbled' | 'held';
 interface Server { gyms?: object[] | 'fails' | 'lost' | 'waiting'; list?: object[] | 'fails'; create?: Answer; staff?: Answer; role?: PilotSessionRole | null; by?: 'microsoft' | 'ppbf_local'; loading?: boolean }
 let asked: string[] = [];
+/** The answer to a write that was held back, when it comes. */
+let land: (says: object) => Promise<void>;
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server) {
@@ -43,6 +45,7 @@ async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server) 
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     const how = url.endsWith('/overview') ? server.gyms ?? GYMS : init?.method !== 'POST' ? server.list ?? [{ organization_id: 'taken', organization_name: 'Taken Gym' }] : (url.endsWith('/staff') ? server.staff : server.create) ?? 'saved';
     if (how === 'waiting') return new Promise(() => {});
+    if (how === 'held') return new Promise((resolve) => { land = async (says) => { resolve(answer(says)); await settle(); }; });
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     if (how === 'fails') return answer({}, 500);
     if (how === 'refused') return answer({ error: 'That cannot be done.' }, 403);
@@ -176,6 +179,35 @@ describe('Get Your Gym Online says, offers and sends what the old look does', ()
     type('owner@goldenboxing.org', 'owner@golden.org');
     await press('Add Gym Admin & Finish');
     expect(screen.getByRole('button', { name: `Press again: make owner@golden.org admin of ${LONG}` }).previousElementSibling).toBe(board());
+  });
+
+  it.each([
+    ['as the server said it', { ok: true, organization_id: 'golden_boxing', organization_name: 'Golden Boxing Studio' }],
+    ['as it was sent, where the answer has no id', { ok: true }],
+  ])('holds the two fields still while the gym is on its way, and gives its admin to the gym that was made: %s', async (_what, answer) => {
+    const field = (placeholder: string) => screen.getByPlaceholderText(placeholder) as HTMLInputElement;
+    const seen = await bothWays(SetupWizard, { create: 'held' }, async () => {
+      fill();
+      expect([field('golden_boxing').readOnly, field('Golden Boxing Studio').readOnly]).toEqual([false, false]);
+      await first();
+      expect([field('golden_boxing').readOnly, field('Golden Boxing Studio').readOnly]).toEqual([true, true]);
+      // Whatever gets into the fields all the same: 'one' is another gym, and it has an admin of its own.
+      fill('one', 'Another Gym');
+      await land(answer);
+      type('owner@goldenboxing.org', 'owner@golden.org');
+      await press('Add Gym Admin & Finish');
+      expect(document.querySelector('[data-sign]')?.textContent ?? 'Golden Boxing Studio golden_boxing').toBe('Golden Boxing Studio golden_boxing');
+      await press('Press again: make owner@golden.org admin of Golden Boxing Studio');
+    });
+    expect(seen.asked).toEqual([GET, CREATE, STAFF]);
+    expect(seen.words).toContain('Gym Setup Complete!');
+  });
+
+  it('lets the two fields go again when the gym was refused', async () => {
+    await bothWays(SetupWizard, { create: 'refused' }, async () => {
+      await first();
+      expect((screen.getByPlaceholderText('golden_boxing') as HTMLInputElement).readOnly).toBe(false);
+    });
   });
 
   it('leaves the board bare when the gym was refused', async () => {

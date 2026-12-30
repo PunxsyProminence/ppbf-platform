@@ -21,10 +21,11 @@ async function postJson(path: string, body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string };
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; organization_id?: string };
   if (!response.ok) {
     throw new Error(payload.error || `Request failed: ${path}`);
   }
+  return payload;
 }
 
 /** What came of a press stands over both steps: it is brought into sight once, as it is said. */
@@ -44,6 +45,8 @@ export default function SetupWizard() {
   // Step 1: Create Gym
   const [gymId, setGymId] = useState('');
   const [gymName, setGymName] = useState('');
+  // The gym the server made. Its admin goes to this one, whatever the two fields say by then.
+  const [made, setMade] = useState({ id: '', name: '' });
 
   // Step 2: Provision the gym's first organization admin
   const [adminEmail, setAdminEmail] = useState('');
@@ -98,10 +101,11 @@ export default function SetupWizard() {
     if (!gymId.trim() || !gymName.trim()) {
       throw new Error('Please enter both a gym ID and gym name');
     }
-    await postJson('/api/pilot/platform/organizations', {
+    const answer = await postJson('/api/pilot/platform/organizations', {
       organization_id: gymId.trim(),
       organization_name: gymName.trim(),
     });
+    setMade({ id: answer.organization_id || gymId.trim(), name: gymName.trim() });
     return `Gym "${gymName}" created successfully!`;
   }
 
@@ -115,7 +119,7 @@ export default function SetupWizard() {
     // their Microsoft sign-in resolve to a PPBF session -- without it there is
     // no way for anyone but the platform owner to sign in to this gym.
     await postJson('/api/pilot/platform/staff', {
-      organization_id: gymId.trim(),
+      organization_id: made.id,
       login_email: email,
       role: 'organization_admin',
     });
@@ -128,7 +132,7 @@ export default function SetupWizard() {
     if (forStep === 1) {
       return JSON.stringify([gymId.trim(), gymName.trim()]);
     }
-    return JSON.stringify([gymId.trim(), adminEmail.trim()]);
+    return JSON.stringify([made.id, adminEmail.trim()]);
   }
 
   function isArmed(forStep: number): boolean {
@@ -138,11 +142,10 @@ export default function SetupWizard() {
   // Read from the same state the step reads, at render, so what the armed
   // button names is what the second press sends.
   function armedLabel(forStep: number): string {
-    const gym = gymName.trim() || gymId.trim();
     if (forStep === 1) {
-      return `Press again: save ${gym} (${gymId.trim()})`;
+      return `Press again: save ${gymName.trim() || gymId.trim()} (${gymId.trim()})`;
     }
-    return `Press again: make ${adminEmail.trim()} admin of ${gym}`;
+    return `Press again: make ${adminEmail.trim()} admin of ${made.name || made.id}`;
   }
 
   // First press arms; the second press of the same button runs the step. The
@@ -234,7 +237,7 @@ export default function SetupWizard() {
   // The gym as the server took it: the board it is painted on stands over the button that gives it an admin.
   const sign = bench && (
     <p className={s.sign} data-sign>
-      {gymName.trim()} <span>{gymId.trim()}</span>
+      {made.name} <span>{made.id}</span>
     </p>
   );
   const orderClass = (forStep: number) => (step === forStep ? s.order : `${s.order} ${s.waits}`);
@@ -352,6 +355,7 @@ export default function SetupWizard() {
                 <input
                   type="text"
                   value={gymId}
+                  readOnly={isBusy}
                   onChange={(e) => setGymId(e.target.value.toLowerCase())}
                   placeholder="golden_boxing"
                   className="input font-mono"
@@ -364,6 +368,7 @@ export default function SetupWizard() {
                 <input
                   type="text"
                   value={gymName}
+                  readOnly={isBusy}
                   onChange={(e) => setGymName(e.target.value)}
                   placeholder="Golden Boxing Studio"
                   className="input"
