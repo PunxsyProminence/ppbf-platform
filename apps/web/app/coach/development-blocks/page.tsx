@@ -1740,9 +1740,9 @@ export default function CoachDevelopmentBlocksPage() {
           }),
         });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       // The coach moved to another athlete mid-save: say nothing under them.
       if (blocksAthleteRef.current !== forAthleteId) return;
-      orLost(response);
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That change could not be saved. The block is unchanged.');
         return;

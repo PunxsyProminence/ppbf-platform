@@ -40,7 +40,7 @@ let server: Server = {};
 let asked: string[] = [];
 let answerNow: () => void = () => {};
 /** The writes still out (a server that is 'waiting'), oldest first, and the same for the reads it holds back. */
-let writesOut: ((how: 'saved' | 'refused' | 'lost') => void)[] = [];
+let writesOut: ((how: 'saved' | 'refused' | 'lost' | 'broken') => void)[] = [];
 let readsOut: (() => void)[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
@@ -64,7 +64,7 @@ async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
       if (server.write === 'refused') return answer({ error: 'The server says no.' }, 400);
       if (server.write === 'broken') return answer({ error: 'Internal error.' }, 500);
       if (server.write === 'waiting') return new Promise((resolve, reject) => {
-        const as = (how: 'saved' | 'refused' | 'lost') => (how === 'lost' ? reject(new TypeError('Failed to fetch')) : resolve(how === 'saved' ? answer({ ok: true }) : answer({ error: 'The server says no.' }, 400)));
+        const as = (how: 'saved' | 'refused' | 'lost' | 'broken') => (how === 'lost' ? reject(new TypeError('Failed to fetch')) : how === 'broken' ? resolve(answer({ error: 'Internal error.' }, 500)) : resolve(how === 'saved' ? answer({ ok: true }) : answer({ error: 'The server says no.' }, 400)));
         writesOut.push(as);
         answerNow = () => as('saved');
       });
@@ -100,7 +100,7 @@ const sheet = (title: string) => within([...document.querySelectorAll('li')].fin
 const press = async (name: string | RegExp, on = sheet('Winter technical block')) => { fireEvent.click(on.getAllByRole('button', { name })[0]); await settle(); };
 const type = (label: string | RegExp, value: string, nth = 0) => fireEvent.change(screen.getAllByLabelText(label)[nth], { target: { value } });
 async function choose(label: string | RegExp, value: string, nth = 0) { type(label, value, nth); await settle(); }
-const answerOldest = async (how: 'saved' | 'refused' | 'lost') => { await act(async () => { writesOut.shift()?.(how); }); await settle(); };
+const answerOldest = async (how: 'saved' | 'refused' | 'lost' | 'broken') => { await act(async () => { writesOut.shift()?.(how); }); await settle(); };
 const all = within(document.body);
 const openAll = async () => { for (const panel of ['Sessions', 'Plan vs actual', 'Edit block', 'Objectives']) await press(panel); };
 const newPlan = () => { type('Title', 'Spring block'); type('Training emphasis', 'Feet first.'); type('Starts on', '2027-03-01'); type('Ends on', '2027-04-01'); };
@@ -417,12 +417,14 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     expect([box('edit-status-blk-1').value, box('edit-emphasis-blk-1').value]).toEqual(['completed', 'Words of another coach.']);
   });
 
-  it.each(['ath-2', 'ath-1'])('a proposed change with no answer after the coach moved on, now on %s: said of the athlete before, and never of the wrong one', async (then) => {
+  it.each([
+    ['ath-2', 'lost'], ['ath-1', 'lost'], ['ath-2', 'broken'], ['ath-1', 'broken'],
+  ] as const)('a proposed change with no answer after the coach moved on, now on %s (%s): said of the athlete before, and never of the wrong one', async (then, how) => {
     const page = await open(look, { write: 'waiting' });
     await press('Apply: change end date');
     await choose('Which athlete', 'ath-2');
     if (then === 'ath-1') await choose('Which athlete', 'ath-1');
-    await answerOldest('lost');
+    await answerOldest(how);
     expect(answered()).toEqual([then === 'ath-2' ? RULED : 'It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
     if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|not known whether/);
   });
