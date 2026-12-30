@@ -418,7 +418,8 @@ function AdjudicationDesk() {
           })),
         }),
       });
-      const body = (await response.json()) as {
+      // An answer whose words cannot be read is still an answer: a decision that is in is never called "Not recorded".
+      const body = (await response.json().catch(() => ({}))) as {
         error?: string;
         code?: string;
         adjudication?: Adjudication;
@@ -435,7 +436,7 @@ function AdjudicationDesk() {
           await load().catch(() => {});
         }
       } else {
-        setRecordedId(body.adjudication?.adjudication_id ?? null);
+        setRecordedId(body.adjudication?.adjudication_id ?? '');
         setFields([]);
         setNotes('');
         // Re-read, so the settled list below shows the decision that was just
@@ -468,11 +469,11 @@ function AdjudicationDesk() {
         </div>
       )}
 
-      {recordedId && (
+      {recordedId !== null && (
         <div {...hang('alert alert--info mt-[var(--s4)]', `alert alert--info ${s.note}`)} role="status" ref={newLook ? bringIntoSight : undefined}>
           <div className="alert-body">
             <p className="alert-title">Recorded</p>
-            <p className="alert-msg">Decision {recordedId} is on the record.</p>
+            <p className="alert-msg">{recordedId ? `Decision ${recordedId}` : 'This decision'} is on the record.</p>
           </div>
         </div>
       )}
@@ -523,7 +524,7 @@ function AdjudicationDesk() {
           </div>
         )}
 
-        {newLook && !(clip && sets && events && vocabularies) ? outcome : null}
+        {!(clip && sets && events && vocabularies) ? outcome : null}
 
         {loading && !errorMessage && (
           <div {...hang('flex justify-center py-[var(--s7)]', s.wait, true)}>

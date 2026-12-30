@@ -98,4 +98,4 @@
 }
 @media (forced-colors: active) { .envelope, .mount, .show, .yes, .word, .gone, .bench { border: 2px solid; } .no { border: 6px double; } }
 /* On paper the list is a ruled table again. */
-@media print { .list { width: 100%; border-collapse: collapse; } .list :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .list tr { break-inside: avoid; } .levers > * { display: block; margin-top: 4px; } .levers > .unseen { display: inline-block; rotate: none; transform: none; } .mount { padding: 12px 64px; } .doors { margin-top: 16px; } }
+@media print { .room { min-height: 0 !important; } .list { width: 100%; border-collapse: collapse; } .list :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .list tr { break-inside: avoid; } .levers > * { display: block; margin-top: 4px; } .levers > .unseen { display: inline-block; rotate: none; transform: none; } .mount { padding: 12px 64px; } .doors { margin-top: 16px; } }

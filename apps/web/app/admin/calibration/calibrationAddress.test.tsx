@@ -35,13 +35,16 @@ function answerFor(code: string) {
 const waiting: Record<string, () => void> = {};
 let reread: 'answers' | 'lost' = 'answers';
 let posted = false;
+let unreadable = false;
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
 beforeEach(() => {
   reread = 'answers';
   posted = false;
+  unreadable = false;
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const answer = (what: object) => ({ ok: true, status: 200, json: async () => what }) as Response;
+    if (init?.method === 'POST' && unreadable) { posted = true; return Promise.resolve({ ok: true, status: 200, json: async () => { throw new SyntaxError('cut off'); } } as unknown as Response); }
     if (init?.method === 'POST') { posted = true; return Promise.resolve(answer({ ok: true, adjudication: { adjudication_id: 'adj-7' } })); }
     const code = new URL(String(input), 'http://gym').searchParams.get('calibration_clip_id');
     if (!code) return Promise.resolve(answer({ ok: true, projects: [] }));
@@ -90,4 +93,35 @@ it('a decision that is on the record is never called "Not recorded" because the 
   expect(screen.queryByText('Not recorded')).toBeNull();
   expect(screen.getByText('Not shown')).toBeTruthy();
   expect(screen.getByText('Failed to fetch')).toBeTruthy();
+});
+
+it('starts over for another pair of readings of the same clip: nothing of the pair before stays while it is read', async () => {
+  mockAddress = 'calibration_clip_id=C-1&set_a=set-a&set_b=set-b';
+  const { rerender } = render(<AdjudicatePage />);
+  await settle();
+  await arrives('C-1');
+  fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'About the first pair' } });
+  for (const pair of ['set_a=set-c&set_b=set-b', 'set_a=set-c&set_b=set-d']) {
+    mockAddress = `calibration_clip_id=C-1&${pair}`;
+    rerender(<AdjudicatePage />);
+    await settle();
+    expect(screen.getByText('Loading both readings…')).toBeTruthy();
+    expect(screen.queryByText('Record a decision')).toBeNull();
+    await arrives('C-1');
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('');
+  }
+});
+
+it.each(['old', 'try'])('a decision whose answer cannot be read is on the record all the same (?look=%s)', async (look) => {
+  window.localStorage.setItem('ppbf.look', look);
+  mockAddress = 'calibration_clip_id=C-1';
+  unreadable = true;
+  render(<AdjudicatePage />);
+  await settle();
+  await arrives('C-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Record this decision' }));
+  await settle();
+  expect(screen.queryByText('Not recorded')).toBeNull();
+  expect(screen.getByText('This decision is on the record.')).toBeTruthy();
+  window.localStorage.removeItem('ppbf.look');
 });
