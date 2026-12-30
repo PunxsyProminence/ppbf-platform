@@ -188,11 +188,11 @@ function RosterImportConsole() {
               type="file"
               accept=".csv,text/csv"
               aria-label="Choose a CSV file"
+              // Emptied when it is pressed, not once a file is chosen: a browser fires no change for the same name chosen
+              // again, so a corrected file would be ignored, and nothing else here says which file was read.
+              onClick={(event) => { event.currentTarget.value = ''; }}
               onChange={(event) => {
-                // Take the file, THEN empty the input: a browser fires no change for the same name chosen again, so a
-                // corrected file would be ignored (the same reset as content-import/page.tsx).
                 const file = event.target.files?.[0];
-                event.target.value = '';
                 if (file) void readFile(file);
               }}
               {...hang('mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-2 text-sm normal-case tracking-normal')}

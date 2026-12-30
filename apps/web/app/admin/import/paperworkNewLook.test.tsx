@@ -230,8 +230,11 @@ describe('load a roster', () => {
       const input = screen.getByLabelText('Choose a CSV file');
       // Emptying it is what lets a browser say "changed" for the same name: the test DOM has no such rule, so the write is watched.
       Object.defineProperty(input, 'value', { configurable: true, get: () => '', set: (next: string) => { emptied.push(next); Object.defineProperty(input, 'files', { configurable: true, value: [] }); } });
+      fireEvent.click(input);
+      const pressed = emptied.length;
       fireEvent.change(input, { target: { files: [{ name: 'roster.csv', text: async () => { throw new Error('gone'); } }] } });
       await settle();
+      expect(emptied).toHaveLength(pressed); // the file's name stays in the box: nothing else says which file was read
     });
     expect(emptied).toEqual(['', '']);
     expect(seen.words).toContain('P That file could not be read.');
