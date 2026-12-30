@@ -1,15 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import KioskSurface from '@/components/KioskSurface';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { humanizeContactLevel, LIFECYCLE_LABELS, scaleLevelName } from '@/src/lib/drillPresentation';
 import { formatGymDate } from '@/src/lib/gymTime';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
 import type { DrillLibraryRow } from '@/src/server/pilot/drillLibraryV3';
 import type { EasierOptions, FamilyPrerequisites, RecordedLevel } from '@/src/server/pilot/regressionLibrary';
+
+import s from '../constraint-library/GearPegs.module.css';
 
 // The Regression Library (CAP-D-011, lane REGLAD-1): what the drill library
 // records about easier options for one drill. A drill's own content records one
@@ -28,26 +31,41 @@ const LINK_REFUSALS: Record<string, string> = {
   SAME_DRILL: 'A drill cannot be an easier option for itself.',
   NOT_CURRENT_VERSION: 'Only the current version of a drill can be linked.',
 };
+
+/** True where the page draws itself in the new look: the drill on its pad, and what is easier on the pegs under it. One
+ *  page, two drawings: only what the same words are drawn on is chosen. Read from the page, so that no part wears another. */
+const NewLook = createContext(false);
+function useHang() {
+  const newLook = useContext(NewLook);
+  return (old: string, pegs: string, paper = false) =>
+    newLook ? { className: pegs, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+}
+/** A refusal said under a long card is brought to whoever pressed higher up on it. */
+const intoSight = (said: HTMLElement | null) => said?.scrollIntoView?.({ block: 'nearest' });
 const byName = (a: { name: string; drill_id: string }, b: { name: string; drill_id: string }) =>
   a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.drill_id.localeCompare(b.drill_id);
 
 /** As the drill page marks a field for a coach: the draft mark, nothing when not a draft, "not checked" otherwise. */
 function DraftMark({ draft, labelled }: { draft: boolean | null; labelled: boolean | null }) {
+  const hang = useHang();
   if (labelled === true && draft === false) return null;
   if (labelled === true && draft === true) return <span className="badge badge--filed ml-[var(--s2)]"><i aria-hidden="true">◉</i>{AI_DRAFT_MARK}</span>;
-  return <span className={`ml-[var(--s2)] text-[length:var(--t-sm)] ${KIOSK_TEXT} text-[color:var(--bone-200)]`}>({DRAFT_NOT_CHECKED})</span>;
+  return <span {...hang(`ml-[var(--s2)] text-[length:var(--t-sm)] ${KIOSK_TEXT} text-[color:var(--bone-200)]`, `ml-[var(--s2)] ${s.unsure}`)}>({DRAFT_NOT_CHECKED})</span>;
 }
 
 function DrillLink({ id, children }: { id: string; children: ReactNode }) {
+  const hang = useHang();
   // The link carries the gym-floor height itself: the app's 44px floor (globals.css) skips links.
-  return <Link className="inline-flex min-h-[var(--tap)] items-center underline" href={`/coach/drills?drill_id=${encodeURIComponent(id)}`}>{children}</Link>;
+  return <Link {...hang('inline-flex min-h-[var(--tap)] items-center underline', s.drill)} href={`/coach/drills?drill_id=${encodeURIComponent(id)}`}>{children}</Link>;
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** `hung`: what the card hangs under, in the new look. A picture only: the title says which level it is. */
+function Section({ title, hung = '', children }: { title: string; hung?: string; children: ReactNode }) {
+  const hang = useHang();
   return (
-    <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-      <h2 className="t-body font-semibold text-[color:var(--bone-100)]">{title}</h2>
-      <div className="mt-[var(--s2)] space-y-[var(--s2)]">{children}</div>
+    <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.card} ${hung}`, true)}>
+      <h2 {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.title)}>{title}</h2>
+      <div {...hang('mt-[var(--s2)] space-y-[var(--s2)]', s.inside)}>{children}</div>
     </section>
   );
 }
@@ -88,6 +106,8 @@ type Opener = (id: string, keep?: boolean) => Promise<void>;
 function RecordedLinks({ options, drills, open }: { options: EasierOptions; drills: DrillLibraryRow[] | null; open: Opener }) {
   const { drill } = options;
   const links = options.easier_links;
+  const newLook = useContext(NewLook);
+  const hang = useHang();
   const [choice, setChoice] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -135,9 +155,9 @@ function RecordedLinks({ options, drills, open }: { options: EasierOptions; dril
       {links === null && <p className="t-body">The easier options coaches recorded could not be read.</p>}
       {links !== null && links.length === 0 && <p className="t-body">{NONE_RECORDED}</p>}
       {links !== null && links.length > 0 && (
-        <ul className="space-y-[var(--s2)]">
+        <ul {...hang('space-y-[var(--s2)]', s.rows)}>
           {links.map((link) => (
-            <li key={link.link_id} className="t-data">
+            <li key={link.link_id} {...hang('t-data', `t-data ${s.row}`)}>
               <button type="button" className="btn btn--ghost btn--tap" onClick={() => void open(link.drill_id)}>{link.name}</button>
               {' · '}{link.difficulty}
               {link.lifecycle ? ` · ${LIFECYCLE_LABELS[link.lifecycle] ?? link.lifecycle}` : ''}
@@ -159,11 +179,11 @@ function RecordedLinks({ options, drills, open }: { options: EasierOptions; dril
       {!drill.current_version ? (
         <p className="t-body">Open the current version of this drill to add an easier option.</p>
       ) : (
-        <form className="space-y-[var(--s2)]" onSubmit={(event) => {
+        <form {...hang('space-y-[var(--s2)]', s.add)} onSubmit={(event) => {
           event.preventDefault();
           void send('POST', '', { drill_id: drill.drill_id, easier_drill_id: choice, note });
         }}>
-          <h3 className="t-label mt-[var(--s2)]">Add an easier option</h3>
+          <h3 {...hang('t-label mt-[var(--s2)]', s.sub)}>Add an easier option</h3>
           <div className="field">
             <label className="t-label" htmlFor="easier-option-drill">Drill</label>
             <select id="easier-option-drill" className="select input--kiosk" value={choice} required disabled={!drills || busy}
@@ -180,7 +200,7 @@ function RecordedLinks({ options, drills, open }: { options: EasierOptions; dril
           <button type="submit" className="btn btn--tap" disabled={busy || !choice}>Record as an easier option</button>
         </form>
       )}
-      {writeError && <p className="t-body" role="alert">{writeError}</p>}
+      {writeError && <p {...hang('t-body', `t-body ${s.refused}`)} role="alert" ref={newLook ? intoSight : undefined}>{writeError}</p>}
     </Section>
   );
 }
@@ -188,22 +208,25 @@ function RecordedLinks({ options, drills, open }: { options: EasierOptions; dril
 function EasierOptionsView({ options, drills, open }: { options: EasierOptions; drills: DrillLibraryRow[] | null; open: Opener }) {
   const { drill } = options;
   const bands = options.earlier_bands;
+  const newLook = useContext(NewLook);
+  const hang = useHang();
   return (
-    <div className="space-y-[var(--s4)]">
-      <header>
-        <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}><DrillLink id={drill.drill_id}>{drill.name}</DrillLink></h2>
-        <p className="t-body mt-[var(--s1)] text-[color:var(--bone-300)]">
+    <div {...hang('space-y-[var(--s4)]', `${s.pegs} ${s.bench}`)}>
+      <header className={newLook ? s.pad : undefined} data-own={newLook || undefined}>
+        {newLook && <i className={s.loops} aria-hidden="true" />}
+        <h2 className={newLook ? s.drillName : 't-command'} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}><DrillLink id={drill.drill_id}>{drill.name}</DrillLink></h2>
+        <p {...hang('t-body mt-[var(--s1)] text-[color:var(--bone-300)]', s.also)}>
           {drill.discipline} / {drill.category} · {drill.difficulty}
           <DraftMark draft={drill.difficulty_draft} labelled={drill.labelled} />
           {drill.lifecycle ? ` · ${LIFECYCLE_LABELS[drill.lifecycle] ?? drill.lifecycle}` : ''}
         </p>
-        {!drill.current_version && <p className="t-body mt-[var(--s1)]">This is not the current version of this drill.</p>}
+        {!drill.current_version && <p {...hang('t-body mt-[var(--s1)]', s.also)}>This is not the current version of this drill.</p>}
       </header>
 
-      <Section title="As designed: Standard (B)">
+      <Section title="As designed: Standard (B)" hung={s.heavy}>
         <LevelBody level={options.as_designed} labelled={drill.labelled} missing="No Standard level is recorded for this drill." />
       </Section>
-      <Section title="One step easier, inside this drill: Easier (A)">
+      <Section title="One step easier, inside this drill: Easier (A)" hung={s.light}>
         <LevelBody level={options.easier} labelled={drill.labelled} missing="No easier level is recorded for this drill." />
       </Section>
       <RecordedLinks key={drill.drill_id} options={options} drills={drills} open={open} />
@@ -213,7 +236,7 @@ function EasierOptionsView({ options, drills, open }: { options: EasierOptions; 
         {bands.status === 'band_not_ordered' && <p className="t-body">This drill&apos;s difficulty band is not one the library orders.</p>}
         {bands.status === 'listed' && (
           <>
-            <p className="t-body text-[color:var(--bone-300)]">
+            <p {...hang('t-body text-[color:var(--bone-300)]', 't-body')}>
               Difficulty is what a drill needs before it can be tried, not how hard a level is run. These drills are
               listed because their records share this drill&apos;s skill; being listed here does not record one as an
               easier version of it, and the order is only the band.
@@ -221,10 +244,10 @@ function EasierOptionsView({ options, drills, open }: { options: EasierOptions; 
             {bands.bands.length === 0 && <p className="t-body">No drill of this skill is recorded at an earlier band.</p>}
             {bands.bands.map((group) => (
               <div key={group.band}>
-                <h3 className="t-label mt-[var(--s2)]">{group.band}</h3>
-                <ul className="space-y-[var(--s1)]">
+                <h3 {...hang('t-label mt-[var(--s2)]', s.sub)}>{group.band}</h3>
+                <ul {...hang('space-y-[var(--s1)]', s.rows)}>
                   {group.drills.map((row) => (
-                    <li key={row.drill_id} className="t-data">
+                    <li key={row.drill_id} {...hang('t-data', `t-data ${s.row}`)}>
                       <DrillLink id={row.drill_id}>{row.name}</DrillLink>
                       {' · '}{row.difficulty}<DraftMark draft={row.difficulty_draft} labelled={row.labelled} />
                       {' · '}{row.discipline} / {row.category}
@@ -253,6 +276,9 @@ async function readJson<T>(url: string, signal: AbortSignal, failure: string): P
 const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 export default function RegressionLibraryPage() {
+  const newLook = useRoomLook('gearPegs') === 'new';
+  const hang = (old: string, pegs: string, paper = false) =>
+    newLook ? { className: pegs, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [drills, setDrills] = useState<DrillLibraryRow[] | null>(null);
   const [drillId, setDrillId] = useState('');
   const [options, setOptions] = useState<EasierOptions | null>(null);
@@ -312,23 +338,23 @@ export default function RegressionLibraryPage() {
     <KioskSurface>
       <RoleSessionGate allowedRoles={['coach', 'admin']}>
         <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-          <div className="mx-auto w-full max-w-4xl space-y-[var(--s4)]">
-            <header>
+          <div {...hang('mx-auto w-full max-w-4xl space-y-[var(--s4)]', s.room)}>
+            <header className={newLook ? s.top : undefined}>
               <p className="t-eyebrow">Coach Workspace</p>
-              <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Regression Library</h1>
-              <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+              <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Regression Library</h1>
+              <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', 't-body')}>
                 For one drill, what the drill library records about easier options: its own Easier (A) level, the easier options coaches recorded, and related records named as what they are.
               </p>
             </header>
 
-            <div className="field">
+            <div {...hang('field', `field ${s.find}`)}>
               <label className="t-label" htmlFor="regression-search">Find a drill</label>
               <input id="regression-search" className="input input--kiosk" value={search}
                 placeholder={drills ? 'Drill name…' : 'Loading drills…'} onChange={(e) => setSearch(e.target.value)} />
             </div>
             {search.trim() && drills && (
-              matches.length === 0 ? <p className="t-body">No drill name matches this search.</p> : (
-                <ul className="space-y-[var(--s1)]">
+              matches.length === 0 ? <p {...hang('t-body', `t-body ${s.slip}`, true)}>No drill name matches this search.</p> : (
+                <ul {...hang('space-y-[var(--s1)]', s.found)}>
                   {matches.slice(0, MATCHES_SHOWN).map((drill) => (
                     <li key={drill.drill_id}>
                       <button type="button" className="btn btn--ghost btn--tap" onClick={() => { setSearch(''); void openDrill(drill.drill_id); }}>
@@ -337,7 +363,7 @@ export default function RegressionLibraryPage() {
                     </li>
                   ))}
                   {matches.length > MATCHES_SHOWN && (
-                    <li className="t-body">Showing the first {MATCHES_SHOWN} matches; type more of the name.</li>
+                    <li {...hang('t-body', `t-body ${s.slip}`, true)}>Showing the first {MATCHES_SHOWN} matches; type more of the name.</li>
                   )}
                 </ul>
               )
@@ -354,9 +380,9 @@ export default function RegressionLibraryPage() {
             )}
 
             {drillId && !options && !errorMessage && (
-              <p className="working py-[var(--s7)] text-center">Loading...</p>
+              <p {...hang('working py-[var(--s7)] text-center', `working ${s.slip}`, true)}>Loading...</p>
             )}
-            {options && <EasierOptionsView options={options} drills={drills} open={openDrill} />}
+            {options && <NewLook.Provider value={newLook}><EasierOptionsView options={options} drills={drills} open={openDrill} /></NewLook.Provider>}
 
             <div>
               <Link href="/coach/drills" className="btn btn--ghost btn--tap">Open the Drill Library</Link>
