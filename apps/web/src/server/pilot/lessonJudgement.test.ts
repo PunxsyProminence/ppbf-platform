@@ -742,6 +742,51 @@ describe('the lessons beside it', () => {
   });
 });
 
+describe('what repeated lessons can earn under the rules in force (docs/current/SHADOW_REPEAT_LESSON_DESIGN.md)', () => {
+  // Twice a week, ten chances a session, the last ones coded showing the fault. The third setting is first used in session 16, so
+  // the tier is first reached there. After a lesson no fault shows in the trained setting. The one session between the lessons
+  // shows the fault every time and takes the first label back; that lesson still counts for the second (call C).
+  const [before, afterFirst, between, afterSecond] = [[8, 9, 9, 10, 10, 10, 10, 10, 9, 10, 10, 10, 9, 10, 9, 10, 10], [7, 8, 7, 7, 7], [10], [1, 2, 3, 1, 3]];
+  const faults = [...before, ...afterFirst, ...between, ...afterSecond];
+  const days = faults.map((_, index) => Math.floor(index / 2) * 7 + (index % 2) * 3);
+  const starts = [before.length, before.length + afterFirst.length + between.length];
+  const [mitts, sparring, bag] = CONTEXTS;
+  const coded = (index: number): StoredBehaviourReading[] => Array.from({ length: 10 }, (_, chance) => {
+    const shows = chance >= 10 - faults[index];
+    const taught = starts.some((start) => index >= start && index < start + 5);
+    const places = taught && shows ? [bag, sparring] : [sparring, mitts];
+    const setting = !taught && index >= 15 && chance % 3 === 2 ? bag : places[chance % 2];
+    return session(days[index], 0).slice(0, 2).map((row) => ({
+      ...row, observation_id: `${row.session_key}/${chance}/${row.observer_account_id}`, episode_id: `${row.session_key}/${chance}`, task_context_key: setting,
+      polarity: shows ? 'occurrence' as const : 'counterexample' as const, observed_at: plus(at(days[index]), chance),
+    }));
+  }).flat();
+  const gymReadings = [...days.flatMap((day) => session(day, 3, { athlete_id: 'athlete-2' })), ...faults.flatMap((_, index) => coded(index))];
+  /** The app's own reading of the pattern at the end of a day. */
+  const established = (day: number): boolean => (
+    evaluateStoredPatternStanding({ ...SCOPE, asOf: dayEnd(day), activePolicies: BARS, gymReadings }).evaluation?.tier === 'established'
+  );
+  const given = (which: 0 | 1): LessonExecution => {
+    const last = days[starts[which] - 1];
+    return lesson({
+      executionId: `lesson-${which + 1}`, startedAt: at(last + 1, '12:00:00'), endedAt: at(last + 1, '12:30:00'), review: at(days[starts[which] + 4], '20:00:00'),
+      patternEstablishedWhenBegun: established(last),
+    });
+  };
+  const answers = (executions: LessonExecution[], reached: number) => judged({
+    gymReadings, executions, reviewPoint: dayEnd(days[days.length - 1]), firstEstablishedCutoff: dayEnd(reached),
+  }).map((each) => (each.state === 'no_look' || each.watch.state !== 'watched' ? each
+    : [each.look.evaluation.blockers, each.watch.standing, each.watch.decision.label]));
+
+  test('"likely_worked" can be earned, though the simulation never saw it: the same drill twice, the second time leaving the fault rarer', () => {
+    const [reached, first, second] = [days.find(established)!, given(0), given(1)];
+    expect(reached).toBe(days[15]);
+    expect(answers([first, second], reached)).toEqual([[[], 'taken_back', 'improved_after'], [[], 'standing', 'likely_worked']]);
+    // Two different drills replicate nothing.
+    expect(answers([first, { ...second, protocolId: 'protocol-2' }], reached)[1]).toEqual([[], 'standing', 'improved_after']);
+  });
+});
+
 describe('what each step is given', () => {
   test('replaced readings go to the label step only, and another athlete\'s to neither', () => {
     const first = FAULTS[0];
