@@ -88,7 +88,7 @@
 .room#table :is(.score, .unrated) > input:hover { background-color: #fff3cf; }
 .room#table :is(.score, .unrated) > input:focus-visible { z-index: 1; }
 .room#table :is(.score, .unrated) > span { position: relative; z-index: 2; padding: 6px 2px; font: 400 19.2px/1.1 var(--head); letter-spacing: -.01em; pointer-events: none; }
-.room#table .score b { display: inline-block; vertical-align: middle; min-width: 1.16em; padding: 7px 0 5px; font: 400 31px/1 var(--head); }
+.room#table .score b { display: inline-block; vertical-align: middle; min-width: .95em; padding: 7px 0 5px; font: 400 31px/1 var(--head); }
 .room#table .unrated > input { border: 3px dashed #574937; background: transparent; }
 /* Picked: a ring round the number and a heavier frame. Not rated has no ring: nothing was scored. */
 .room#table .score > input:checked { background: #fff3cf; box-shadow: inset 0 0 0 3px #17100b; }

@@ -16,6 +16,7 @@ import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { useRoomLook } from '@/components/look/roomLook';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
 import s from './JudgesTable.module.css';
 
 /*
@@ -160,26 +161,7 @@ export default function CoachAssessmentsPage() {
   const table = useRoomLook('assessments') === 'new';
   const wear = (old: string, sheet: string) => (table ? sheet : old);
   const room = useRef<HTMLDivElement | null>(null);
-  // The app's bar stays at the top of the window, one row high or three. What a save answered stops under it, and what
-  // the keyboard moves to stops under both: said of the whole page, because a date's day, month and year are stops of
-  // the browser's own.
-  useEffect(() => {
-    const bar = document.querySelector('[data-session-bar]');
-    if (!table || !bar) return undefined;
-    const page = document.documentElement;
-    const measure = () => {
-      const high = bar.getBoundingClientRect().height;
-      room.current?.style.setProperty('--bar', `${high}px`);
-      page.style.scrollPaddingTop = `min(${high + 90}px, 45vh)`;
-    };
-    measure();
-    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    watch?.observe(bar);
-    return () => {
-      watch?.disconnect();
-      page.style.scrollPaddingTop = '';
-    };
-  }, [table]);
+  useUnderTheBar(table, room);
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
