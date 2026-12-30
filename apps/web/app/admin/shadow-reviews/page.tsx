@@ -306,7 +306,7 @@ function ShadowReviewsConsole() {
    */
   const loadMore = useCallback(async () => {
     if (!nextCursor) return;
-    pressed();
+    pressed('next');
     const ticket = requestRef.current + 1;
     requestRef.current = ticket;
     setLoadingMore(true);
@@ -415,7 +415,7 @@ function ShadowReviewsConsole() {
         setError({ text, about: 'ticket' });
         setRefused((current) => ({ ...current, [reviewId]: { name: ticketNamed(review), text } }));
       };
-      pressed();
+      pressed(reviewId);
       setPending((current) => [...current, reviewId]);
       setError(null);
       setRefused((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== reviewId)));
@@ -542,6 +542,7 @@ function ShadowReviewsConsole() {
               key={review.review_id}
               className={boards ? s.form : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}
               data-paper={boards ? '' : undefined}
+              data-row={boards ? '' : undefined}
             >
               <div className={boards ? s.head : 'flex flex-wrap items-center gap-[var(--s3)]'}>
                 <span className={`badge ${severity.rung}`}>
@@ -678,7 +679,7 @@ function ShadowReviewsConsole() {
               )}
 
               {boards && refused[review.review_id] && (
-                <p ref={answered} role="alert" className={`alert alert--warning ${s.refused}`}>
+                <p ref={answered} data-about={review.review_id} role="alert" className={`alert alert--warning ${s.refused}`}>
                   <span className="alert-icon" aria-hidden="true">▲</span>
                   <span className="alert-msg">{refused[review.review_id].text}</span>
                 </p>
@@ -702,7 +703,7 @@ function ShadowReviewsConsole() {
       )}
 
       {boards && error?.about === 'next' && (
-        <p ref={answered} role="alert" className="alert alert--warning">
+        <p ref={answered} data-about="next" role="alert" className="alert alert--warning">
           <span className="alert-icon" aria-hidden="true">▲</span>
           <span className="alert-msg">{error.text}</span>
         </p>

@@ -255,6 +255,37 @@ describe('the clipboards', () => {
     expect(box.querySelector('[role="status"]')).toBeNull();
   });
 
+  it('a ticket refused after another was pressed says so on its form, and moves the page to nobody', async () => {
+    const moved = jest.fn();
+    window.HTMLElement.prototype.scrollIntoView = moved;
+    const say: Record<string, (answer: Answer) => void> = {};
+    await open('new', { write: (id) => new Promise<Answer>((resolve) => { say[id] = resolve; }) });
+    await press(/^Dismiss/, row('three'));
+    await press(/^Dismiss/, row('one'));
+    say.three({ error: 'The first no.' });
+    await settle();
+    expect(within(row('three')).getByRole('alert').textContent).toContain('The first no.');
+    expect(moved).not.toHaveBeenCalled();
+    say.one({ error: 'The second no.' });
+    await settle();
+    expect(moved.mock.instances).toEqual([within(row('one')).getByRole('alert')]);
+  });
+
+  it('the list and the status that are picked are drawn apart from the others, and each severity has its own tag', async () => {
+    const box = await open('new', {});
+    const filled = (nav: string) => within(screen.getByRole('navigation', { name: nav })).getAllByRole('button').filter((one) => one.className === 'btn').map((one) => one.textContent);
+    const plain = (nav: string) => within(screen.getByRole('navigation', { name: nav })).getAllByRole('button').filter((one) => one.className === 'btn btn--ghost').map((one) => one.textContent);
+    expect([filled('Review status'), plain('Review status')]).toEqual([['Open'], ['In review', 'Resolved', 'Dismissed']]);
+    expect([filled('Which list'), plain('Which list')]).toEqual([['Review'], ['Overflow']]);
+    await press('Resolved');
+    expect([filled('Review status'), plain('Review status')]).toEqual([['Resolved'], ['Open', 'In review', 'Dismissed']]);
+    expect(Object.fromEntries([...box.querySelectorAll('.badge')].map((one) => [one.textContent, one.className]))).toEqual({
+      '▲CRITICAL': 'badge badge--restricted', '▲HIGH': 'badge badge--restricted', '◉MODERATE': 'badge badge--monitor',
+    });
+    const acts = within(row('one')).getAllByRole('button').map((one) => `${one.className}: ${one.textContent}`);
+    expect(acts.slice(1)).toEqual(['btn btn--secondary: I am looking at this', 'btn: Resolved — acted on in the gym', 'btn btn--ghost: Dismiss — nothing to act on']);
+  });
+
   it('brings a refusal into sight for somebody still where they pressed, and moves nobody who has gone on', async () => {
     const moved = jest.fn();
     window.HTMLElement.prototype.scrollIntoView = moved;

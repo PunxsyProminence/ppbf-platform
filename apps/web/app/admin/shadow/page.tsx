@@ -8,7 +8,7 @@ import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateShort, formatGymDateTime, formatGymDateTimeShort } from '@/src/lib/gymTime';
 import { safeShadowUploadName } from '@/src/shared/shadowUploadName';
-import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+import { beginOlderRead, endOlderRead, findAddedRow, nothingHoldsFocus, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 import type { OrgMetrics } from '@/app/api/pilot/shadow/metrics/route';
 import {
   interpretShadowFeedbackReviewResponse,
@@ -330,9 +330,32 @@ type RowErrors = Record<string, { readonly name: string; readonly text: string }
 const without = <T,>(record: Record<string, T>, id: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([one]) => one !== id));
 
 /** The new look's word on the row it is about. */
-function RowError({ said, answered }: { readonly said: RowErrors[string] | undefined; readonly answered: (said: HTMLElement | null) => void }) {
+function RowError({ about, errors, answered }: { readonly about: string; readonly errors: RowErrors; readonly answered: (said: HTMLElement | null) => void }) {
+  const said = errors[about];
   if (!said) return null;
-  return <p ref={answered} role="alert" className={`alert alert--warning ${o.told}`}><span className="alert-icon">▲</span><span className="alert-msg">{said.text}</span></p>;
+  return <p ref={answered} data-about={about} role="alert" className={`alert alert--warning ${o.told}`}><span className="alert-icon">▲</span><span className="alert-msg">{said.text}</span></p>;
+}
+
+/**
+ * A row that was pressed keeps its place in its list until the list is read afresh. Once it is answered it may leave the
+ * list, or sort elsewhere, and the row after it would come up under a finger that is already coming down again.
+ */
+interface Held<T> { readonly row: T; /** The rows on screen as it was pressed, by id. */ readonly order: readonly string[] }
+function inPlace<T>(rows: readonly T[], idOf: (row: T) => string, held: Record<string, Held<T>>, stays: (id: string) => boolean): { readonly id: string; readonly row: T; readonly gone: boolean }[] {
+  const laid = rows.map((row) => ({ id: idOf(row), row, gone: false }));
+  const pressed = Object.entries(held)
+    .filter(([id]) => stays(id) || laid.some((one) => one.id === id))
+    .sort(([a, { order: one }], [b, { order: two }]) => one.indexOf(a) - two.indexOf(b));
+  const out = laid.filter((one) => held[one.id] === undefined);
+  for (const [id, { row, order }] of pressed) {
+    const at = order.indexOf(id);
+    const find = (near: string) => out.findIndex((one) => one.id === near);
+    const before = order.slice(0, at).reverse().find((near) => find(near) >= 0);
+    const after = order.slice(at + 1).find((near) => find(near) >= 0);
+    const place = before !== undefined ? find(before) + 1 : after !== undefined ? find(after) : out.length;
+    out.splice(place, 0, laid.find((one) => one.id === id) ?? { id, row, gone: true });
+  }
+  return out;
 }
 
 /** The same, once its row is no longer listed: over the list, with the row's name before it. */
@@ -359,7 +382,7 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
   /** The new look says what went wrong with a document on that document. */
   const [documentErrors, setDocumentErrors] = useState<RowErrors>({});
   function documentPressed(id: string) {
-    pressed();
+    pressed(id);
     setBusyDocumentIds((current) => [...current, id]);
     setError('');
     setDocumentErrors((current) => without(current, id));
@@ -465,6 +488,7 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
             return (
               <div
                 key={doc.intake_document_id}
+                data-row={glass ? '' : undefined}
                 className={glass ? o.document : 'flex flex-wrap items-center gap-[var(--s3)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}
               >
                 <span className={glass ? `t-data ${o.filed}` : 't-data min-w-0 flex-1 truncate'}>{doc.file_name}</span>
@@ -495,7 +519,7 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
                 >
                   Quarantine
                 </button>
-                {glass ? <RowError said={documentErrors[doc.intake_document_id]} answered={answered} /> : null}
+                {glass ? <RowError about={doc.intake_document_id} errors={documentErrors} answered={answered} /> : null}
               </div>
             );
           })}
@@ -529,6 +553,8 @@ const STATUS_WORDS: Record<IntakeStatus, string> = {
 };
 
 type RowAction = 'approve' | 'reject' | 'promote';
+/** A case that was pressed, and what the server made of it once it has said so. */
+type HeldCase = Held<IntakeItem> & { readonly result: { readonly status: IntakeStatus; readonly text: string } | null };
 
 const NOTES_NEEDED = 'To promote, set Notes to a valid JSON promotion payload.';
 
@@ -807,7 +833,7 @@ function LibraryReviewFlagsPanel() {
   }, [loadFlags]);
 
   async function handleVerdict(flagId: string, topic: string, reviewState: 'resolved' | 'rejected') {
-    pressed();
+    pressed(flagId);
     setBusyFlagIds((current) => [...current, flagId]);
     setError('');
     setFlagErrors((current) => without(current, flagId));
@@ -862,7 +888,7 @@ function LibraryReviewFlagsPanel() {
         {flags.map((flag) => {
           const busy = busyFlagIds.includes(flag.flag_id);
           return (
-            <div key={flag.flag_id} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
+            <div key={flag.flag_id} data-row={glass ? '' : undefined} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold">{flag.topic}</span>
                 <span className="badge badge--restricted">
@@ -893,7 +919,7 @@ function LibraryReviewFlagsPanel() {
               {flag.user_note ? (
                 <p className="t-muted mt-[var(--s3)]">&ldquo;{flag.user_note}&rdquo;</p>
               ) : null}
-              {glass ? <RowError said={flagErrors[flag.flag_id]} answered={answered} /> : null}
+              {glass ? <RowError about={flag.flag_id} errors={flagErrors} answered={answered} /> : null}
             </div>
           );
         })}
@@ -923,8 +949,8 @@ function FeatureUnlockPanel() {
   /** The new look says a refused Save on the feature that was refused. */
   const [saveErrors, setSaveErrors] = useState<RowErrors>({});
   const thresholdsSeq = useRef(0);
-  const rowsRead = useRef<UnlockAdminRow[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, { minValue: string; activationMode: ActivationModeValue }>>({});
+  /** Only what was typed, box by box: a box nobody typed in shows what the server holds, and Save sends that. */
+  const [drafts, setDrafts] = useState<Record<string, { minValue?: string; activationMode?: ActivationModeValue }>>({});
 
   // After a Save the new look keeps what was typed meanwhile, on the other features and on this one: only what was
   // sent gives way to what the server holds. Refresh reads everything over, as it always has.
@@ -949,16 +975,14 @@ function FeatureUnlockPanel() {
         status: features[threshold.featureKey] ?? null,
       }));
       setRows(merged);
-      const before = rowsRead.current;
-      rowsRead.current = merged;
-      setDrafts((typed) => Object.fromEntries(merged.map((row) => {
-        const draft = typed[row.featureKey];
-        const was = before.find((one) => one.featureKey === row.featureKey);
-        const same = (one: { minValue: string | number; activationMode: ActivationModeValue } | undefined) =>
-          one !== undefined && draft !== undefined && draft.minValue === String(one.minValue) && draft.activationMode === one.activationMode;
-        const keep = glass && saved !== undefined && draft !== undefined && !same(was) && !(saved.featureKey === row.featureKey && same(saved));
-        return [row.featureKey, keep ? draft : { minValue: String(row.minValue), activationMode: row.activationMode }];
-      })));
+      setDrafts((typed) => (!glass || saved === undefined ? {} : Object.fromEntries(merged.map((row) => {
+        const { minValue, activationMode } = typed[row.featureKey] ?? {};
+        const sent = saved.featureKey === row.featureKey ? saved : undefined;
+        return [row.featureKey, {
+          ...(minValue !== undefined && minValue !== sent?.minValue && minValue !== String(row.minValue) ? { minValue } : {}),
+          ...(activationMode !== undefined && activationMode !== sent?.activationMode && activationMode !== row.activationMode ? { activationMode } : {}),
+        }];
+      }))));
     } catch (loadError) {
       if (seq !== thresholdsSeq.current) return;
       setError(loadError instanceof Error ? loadError.message : 'Failed to load feature thresholds');
@@ -973,14 +997,13 @@ function FeatureUnlockPanel() {
   }, [loadThresholds]);
 
   async function handleSave(row: UnlockAdminRow) {
-    const draft = drafts[row.featureKey];
-    if (!draft) return;
+    const draft = { minValue: String(row.minValue), activationMode: row.activationMode, ...drafts[row.featureKey] };
     const parsedMinValue = Number.parseInt(draft.minValue, 10);
     const refuse = (text: string) => {
       setSaveErrors((current) => ({ ...current, [row.featureKey]: { name: row.featureKey, text } }));
       if (!glass) setError(text);
     };
-    pressed();
+    pressed(row.featureKey);
     setSaveErrors((current) => without(current, row.featureKey));
     if (!Number.isFinite(parsedMinValue) || parsedMinValue < 0) {
       refuse(`Threshold for ${row.featureKey} must be a whole number of 0 or more.`);
@@ -1038,7 +1061,7 @@ function FeatureUnlockPanel() {
         {glass ? <UnlistedErrors errors={saveErrors} listed={rows.map((row) => row.featureKey)} /> : null}
         {rows.map((row) => {
           const busy = busyFeatureKeys.includes(row.featureKey);
-          const draft = drafts[row.featureKey] ?? { minValue: String(row.minValue), activationMode: row.activationMode };
+          const draft = { minValue: String(row.minValue), activationMode: row.activationMode, ...drafts[row.featureKey] };
           const status = row.status;
           const dirty = draft.minValue !== String(row.minValue) || draft.activationMode !== row.activationMode;
           // Why it is locked, stated separately: a counter that is met but
@@ -1054,7 +1077,7 @@ function FeatureUnlockPanel() {
                 : 'Counter has not reached the threshold.';
 
           return (
-            <div key={row.featureKey} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
+            <div key={row.featureKey} data-row={glass ? '' : undefined} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold">{row.featureKey}</span>
                 <span className={`badge ${status?.unlocked ? 'badge--cleared' : 'badge--restricted'}`}>
@@ -1086,7 +1109,7 @@ function FeatureUnlockPanel() {
                     value={draft.activationMode}
                     onChange={(event) => setDrafts((previous) => ({
                       ...previous,
-                      [row.featureKey]: { ...draft, activationMode: event.target.value as ActivationModeValue },
+                      [row.featureKey]: { ...previous[row.featureKey], activationMode: event.target.value as ActivationModeValue },
                     }))}
                     className={glass ? `select ${o.mode}` : 'select w-auto'}
                   >
@@ -1104,7 +1127,7 @@ function FeatureUnlockPanel() {
                     value={draft.minValue}
                     onChange={(event) => setDrafts((previous) => ({
                       ...previous,
-                      [row.featureKey]: { ...draft, minValue: event.target.value },
+                      [row.featureKey]: { ...previous[row.featureKey], minValue: event.target.value },
                     }))}
                     className={glass ? `input ${o.figure}` : 'input w-24'}
                   />
@@ -1118,7 +1141,7 @@ function FeatureUnlockPanel() {
                   {busy ? 'Saving…' : 'Save'}
                 </button>
               </div>
-              {glass ? <RowError said={saveErrors[row.featureKey]} answered={answered} /> : null}
+              {glass ? <RowError about={row.featureKey} errors={saveErrors} answered={answered} /> : null}
             </div>
           );
         })}
@@ -1130,6 +1153,16 @@ function FeatureUnlockPanel() {
   );
 }
 
+/** A review that was pressed, the list it was pressed in, and what came of it once it is known. */
+type HeldReview = Held<ShadowFeedbackItem> & { readonly mode: 'review' | 'retry'; readonly result: string | null };
+const heldReviewKey = (mode: 'review' | 'retry', id: number) => `${mode}-${id}`;
+
+/** The learning reviews as they stand on the page: the list as read, and in the new look what was pressed in its place. */
+function reviewsInPlace(mode: 'review' | 'retry', listed: readonly ShadowFeedbackItem[], held: Record<string, HeldReview>, pending: readonly number[]) {
+  const mine = Object.fromEntries(Object.values(held).filter((one) => one.mode === mode).map((one) => [String(one.row.feedback_id), one]));
+  return inPlace(listed, (item) => String(item.feedback_id), mine, (id) => mine[id].result !== null || pending.includes(Number(id)));
+}
+
 function renderFeedbackReviewPanel(props: {
   summary: ShadowFeedbackApiResponse['summary'];
   reviewQueue: ShadowFeedbackItem[];
@@ -1139,21 +1172,26 @@ function renderFeedbackReviewPanel(props: {
   error: string;
   pendingFeedbackIds: readonly number[];
   itemErrors: RowErrors;
+  held: Record<string, HeldReview>;
   glass: boolean;
   answered: (said: HTMLElement | null) => void;
   reviewRefusal: string;
   onReview: (item: ShadowFeedbackItem, decision: 'approve' | 'reject') => void;
   onRefresh: () => void;
 }) {
-  const { summary, reviewQueue, retryQueue, queueRead, loading, error, pendingFeedbackIds, itemErrors, glass, answered, reviewRefusal, onReview, onRefresh } = props;
+  const { summary, reviewQueue, retryQueue, queueRead, loading, error, pendingFeedbackIds, itemErrors, held, glass, answered, reviewRefusal, onReview, onRefresh } = props;
 
-  const renderItem = (item: ShadowFeedbackItem, mode: 'review' | 'retry') => {
+  // A list that could not be read shows none of its rows but what is known by itself: a review that was answered.
+  const laidReviews = reviewsInPlace('review', queueRead === 'unavailable' ? [] : reviewQueue, held, pendingFeedbackIds);
+  const laidRetries = reviewsInPlace('retry', retryQueue, held, pendingFeedbackIds);
+
+  const renderItem = (item: ShadowFeedbackItem, mode: 'review' | 'retry', gone = false) => {
     const busy = pendingFeedbackIds.includes(item.feedback_id);
     const resolvable = isShadowFeedbackResolvable(item);
     const reviewable = resolvable && !reviewRefusal;
 
     return (
-      <article key={`${mode}-${item.feedback_id}`} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]'}>
+      <article key={`${mode}-${item.feedback_id}`} data-row={glass ? '' : undefined} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]'}>
         <div className={glass ? o.facts : 'flex flex-wrap items-center gap-2 font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--bone-400)]'}>
           <span>#{item.feedback_id}</span>
           <span>{item.role}</span>
@@ -1171,7 +1209,7 @@ function renderFeedbackReviewPanel(props: {
           <p className="t-muted mt-[var(--s3)] italic">No comment provided.</p>
         )}
 
-        {mode === 'retry' && (
+        {mode === 'retry' && !gone && (
           <p className="mt-[var(--s3)] text-[length:var(--t-xs)] leading-5 text-[color:var(--brass-300)]">
             Review was recorded, but durable learning promotion did not complete. Retry to finish promoting it.
           </p>
@@ -1184,6 +1222,7 @@ function renderFeedbackReviewPanel(props: {
           </p>
         )}
 
+        {gone ? null : (
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
@@ -1204,7 +1243,11 @@ function renderFeedbackReviewPanel(props: {
             </button>
           )}
         </div>
-        {glass ? <RowError said={itemErrors[item.feedback_id]} answered={answered} /> : null}
+        )}
+        {gone && held[heldReviewKey(mode, item.feedback_id)]?.result ? (
+          <p ref={answered} data-about={String(item.feedback_id)} role="status" className={o.noted}>{held[heldReviewKey(mode, item.feedback_id)].result}</p>
+        ) : null}
+        {glass ? <RowError about={String(item.feedback_id)} errors={itemErrors} answered={answered} /> : null}
       </article>
     );
   };
@@ -1259,16 +1302,16 @@ function renderFeedbackReviewPanel(props: {
       {glass ? (
         <UnlistedErrors
           errors={itemErrors}
-          listed={[...retryQueue, ...(queueRead === 'unavailable' ? [] : reviewQueue)].map((item) => String(item.feedback_id))}
+          listed={[...laidRetries, ...laidReviews].map((one) => one.id)}
         />
       ) : null}
 
-      {retryQueue.length > 0 && (
+      {laidRetries.length > 0 && (
         <div className="mb-4">
           <p className="t-eyebrow mb-[var(--s3)]">
             Promotion retry required ({retryQueue.length})
           </p>
-          <div className="space-y-3">{retryQueue.map((item) => renderItem(item, 'retry'))}</div>
+          <div className="space-y-3">{laidRetries.map((one) => renderItem(one.row, 'retry', one.gone))}</div>
         </div>
       )}
 
@@ -1285,11 +1328,12 @@ function renderFeedbackReviewPanel(props: {
         <p className="t-muted">
           {loading || queueRead === 'loading' ? 'Loading feedback…' : 'No feedback is awaiting human review.'}
         </p>
-      ) : (
+      ) : null}
+      {laidReviews.length > 0 ? (
         <div className={glass ? `space-y-3 ${o.pile}` : 'max-h-[420px] space-y-3 overflow-y-auto pr-1'}>
-          {reviewQueue.map((item) => renderItem(item, 'review'))}
+          {laidReviews.map((one) => renderItem(one.row, 'review', one.gone))}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -1324,6 +1368,14 @@ export default function AdminShadowConsolePage() {
   // Whole sentences for a row: a refused Approve or Reject, or a result that is
   // not known. By case id; cleared when that case's action is tried again.
   const [rowNotices, setRowNotices] = useState<Record<string, { name: string; text: string }>>({});
+  // What the old look says only in its log, which it goes to: the new one stays, and says it on the row, beside a notice
+  // that is there already and never in its stead. Cleared when that case is pressed again.
+  const [rowSays, setRowSays] = useState<Record<string, { name: string; text: string }>>({});
+  // New look: the cases whose press is out, and each case that was pressed in its place, with what came of it. The ref is
+  // for a key or a command that comes before the next render.
+  const casesOutRef = useRef(new Set<string>());
+  const [casesOut, setCasesOut] = useState<readonly string[]>([]);
+  const [heldCases, setHeldCases] = useState<Record<string, HeldCase>>({});
   // What the admin typed in the Notes box, by case id. Kept here, not on the
   // queue item, because every read rebuilds the items. The ref is the same
   // value for code that runs after an await.
@@ -1400,6 +1452,7 @@ export default function AdminShadowConsolePage() {
   const [feedbackPendingIds, setFeedbackPendingIds] = useState<readonly number[]>([]);
   /** The new look says a refused review on the item that was refused. */
   const [feedbackItemErrors, setFeedbackItemErrors] = useState<RowErrors>({});
+  const [heldReviews, setHeldReviews] = useState<Record<string, HeldReview>>({});
   const logsEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const handleItemActionRef = useRef(handleItemAction);
@@ -1599,6 +1652,7 @@ export default function AdminShadowConsolePage() {
   function changeQueueFilter(next: 'ALL' | IntakeStatus) {
     queueFilterRef.current = next;
     queueTargetRef.current = QUEUE_PAGE;
+    setHeldCases({});
     setQueueFilterStatus(next);
     void refreshBackendQueue().catch(() => {
       // The read marks the queue unavailable itself.
@@ -1632,7 +1686,15 @@ export default function AdminShadowConsolePage() {
   }
 
   async function handleFeedbackReview(item: ShadowFeedbackItem, decision: 'approve' | 'reject') {
-    onFeedback.pressed();
+    onFeedback.pressed(String(item.feedback_id));
+    const mode = feedbackRetryQueue.some((entry) => entry.feedback_id === item.feedback_id) ? 'retry' : 'review';
+    if (glass) {
+      const order = reviewsInPlace(mode, mode === 'retry' ? feedbackRetryQueue : feedbackReviewQueue, heldReviews, feedbackPendingIds).map((one) => one.id);
+      setHeldReviews((current) => ({ ...current, [heldReviewKey(mode, item.feedback_id)]: { row: item, order, mode, result: null } }));
+    }
+    const cameOf = (result: string) => setHeldReviews((current) => Object.fromEntries(
+      Object.entries(current).map(([key, one]) => [key, one.row.feedback_id === item.feedback_id ? { ...one, result } : one]),
+    ));
     setFeedbackPendingIds((current) => [...current, item.feedback_id]);
     setFeedbackError('');
     setFeedbackItemErrors((current) => without(current, String(item.feedback_id)));
@@ -1662,6 +1724,7 @@ export default function AdminShadowConsolePage() {
           prev.some((entry) => entry.feedback_id === item.feedback_id) ? prev : [item, ...prev]
         ));
         setFeedbackError(outcome.message);
+        cameOf(outcome.message);
         appendConsoleLog({
           source: 'SHADOW',
           dataType: 'System',
@@ -1679,13 +1742,15 @@ export default function AdminShadowConsolePage() {
 
       taken = true;
       setFeedbackRetryQueue((prev) => prev.filter((entry) => entry.feedback_id !== item.feedback_id));
+      const result = outcome.alreadyResolved
+        ? `Feedback #${item.feedback_id} was already resolved; decision re-confirmed as ${outcome.decision}.`
+        : `Feedback #${item.feedback_id} ${outcome.decision === 'approve' ? 'approved for learning' : 'rejected'}.`;
+      cameOf(result);
       appendConsoleLog({
         source: 'Admin',
         dataType: 'System',
         status: outcome.decision === 'approve' ? 'Feedback Approved' : 'Feedback Rejected',
-        message: outcome.alreadyResolved
-          ? `Feedback #${item.feedback_id} was already resolved; decision re-confirmed as ${outcome.decision}.`
-          : `Feedback #${item.feedback_id} ${outcome.decision === 'approve' ? 'approved for learning' : 'rejected'}.`,
+        message: result,
         destination: 'SHADOW Local State',
       });
       appendTelemetry('feedback reviewed', { feedbackId: item.feedback_id, decision: outcome.decision });
@@ -1769,7 +1834,7 @@ export default function AdminShadowConsolePage() {
     body: Record<string, unknown>,
     refusal: new (message: string) => Error,
     fallback: string,
-    onAccepted: () => void,
+    onAccepted: (answer: { athlete_id?: string }) => void,
   ) {
     let response: Response;
     try {
@@ -1796,7 +1861,7 @@ export default function AdminShadowConsolePage() {
       throw new ResultUnknown();
     }
     // The server answered OK: the notes were used, whatever the re-read does.
-    onAccepted();
+    onAccepted(payload);
     try {
       await refreshBackendQueue();
     } catch {
@@ -1850,6 +1915,7 @@ export default function AdminShadowConsolePage() {
       throw new Error('Review action blocked: backend review queue is unavailable.');
     }
     const sentNotes = typedNotesRef.current[item.intakeCaseId] ?? '';
+    holdCase(item);
     await sendReviewAction(
       { intake_case_id: item.intakeCaseId, action: backendAction, notes: sentNotes, expected_status: item.caseStatus },
       ReviewRefusal,
@@ -1857,6 +1923,7 @@ export default function AdminShadowConsolePage() {
       // Used: a Reject is final. An Approve keeps the notes, because Promote reads them next.
       () => {
         if (backendAction === 'reject') clearNotesIfUnchanged(item.intakeCaseId, sentNotes);
+        cameOfCase(item, backendAction === 'approve' ? 'Approved' : 'Rejected', reviewRecorded(item, backendAction));
       },
     );
   }
@@ -1880,6 +1947,7 @@ export default function AdminShadowConsolePage() {
       return null;
     }
 
+    holdCase(item);
     const promotePayload = await sendReviewAction(
       {
         intake_case_id: item.intakeCaseId,
@@ -1890,15 +1958,29 @@ export default function AdminShadowConsolePage() {
       PromoteRefusal,
       'Promotion failed',
       // Used: the notes were the promotion payload and it is now in the records.
-      () => clearNotesIfUnchanged(item.intakeCaseId, sentNotes),
+      (answer) => {
+        clearNotesIfUnchanged(item.intakeCaseId, sentNotes);
+        cameOfCase(item, 'Imported', promoted(item, answer.athlete_id));
+      },
     );
     return promotePayload;
   }
 
-  // Some answers are only a line in the log. The old look moves the page to the log for every line; the new one leaves
-  // the page still, and says such an answer on its row as well.
+  const reviewRecorded = (item: IntakeItem, action: 'approve' | 'reject') =>
+    `Backend ${action === 'approve' ? 'approval' : 'rejection'} recorded for intake case ${item.intakeCaseId}.`;
+  const promoted = (item: IntakeItem, athleteId: string | undefined) =>
+    `Case ${item.intakeCaseId} promoted to domain records${athleteId ? ` for athlete ${athleteId}` : ''}.`;
+
+  /** The case keeps the place it is pressed in, whatever filter or order it no longer fits, until those are chosen again. */
+  function holdCase(item: IntakeItem) {
+    if (glass) setHeldCases((current) => ({ ...current, [item.id]: { row: item, order: current[item.id]?.order ?? laidQueue.map((one) => one.id), result: null } }));
+  }
+  function cameOfCase(item: IntakeItem, status: IntakeStatus, text: string) {
+    setHeldCases((current) => (current[item.id] ? { ...current, [item.id]: { ...current[item.id], result: { status, text } } } : current));
+  }
+
   function sayOnRow(item: IntakeItem, text: string) {
-    if (glass) setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text } }));
+    if (glass) setRowSays((current) => ({ ...current, [item.id]: { name: item.itemName, text } }));
   }
 
   function handleViewAction(item: IntakeItem, itemId: string) {
@@ -1950,9 +2032,7 @@ export default function AdminShadowConsolePage() {
       source: 'Admin',
       dataType: item.dataType,
       status: isApprove ? 'Approved' : 'Rejected',
-      message: isApprove
-        ? `Backend approval recorded for intake case ${item.intakeCaseId}.`
-        : `Backend rejection recorded for intake case ${item.intakeCaseId}.`,
+      message: reviewRecorded(item, backendAction),
       destination: item.suggestedDestination,
     });
   }
@@ -2014,22 +2094,22 @@ export default function AdminShadowConsolePage() {
     }
 
     appendTelemetry('item imported', { itemId: item.id, itemName: item.itemName, destination: item.suggestedDestination });
-    const promotedAthleteMessage = promotePayload.athlete_id ? ` for athlete ${promotePayload.athlete_id}` : '';
     appendConsoleLog({
       source: 'SHADOW',
       dataType: item.dataType,
       status: 'Imported',
-      message: `Case ${item.intakeCaseId} promoted to domain records${promotedAthleteMessage}.`,
+      message: promoted(item, promotePayload.athlete_id),
       destination: item.suggestedDestination,
     });
   }
 
-  async function handleItemAction(itemId: string, action: 'VIEW' | 'APPROVE' | 'REJECT' | 'IMPORT') {
+  async function handleItemAction(itemId: string, action: 'VIEW' | 'APPROVE' | 'REJECT' | 'IMPORT', byCommand = false) {
     const item = pendingQueue.find((entry) => entry.id === itemId);
     if (!item) {
       return;
     }
-    onCase.pressed();
+    // A typed command is answered in the log over its box, where whoever typed it is looking.
+    if (!byCommand) onCase.pressed(itemId);
 
     if (action === 'VIEW') {
       handleViewAction(item, itemId);
@@ -2050,7 +2130,7 @@ export default function AdminShadowConsolePage() {
     }
 
     // With no row on screen, only a key or a typed command gets here, and the log is where it is answered.
-    if (!backendQueueReadyRef.current || queueFilterRef.current !== queueReadFilterRef.current) onLog.pressed();
+    if (!backendQueueReadyRef.current || queueFilterRef.current !== queueReadFilterRef.current) onLog.pressed('log');
 
     // The queue's last read failed, so the queue list is no longer on screen. Refuse
     // here, where the keys and the typed commands arrive, and say so: the
@@ -2084,12 +2164,25 @@ export default function AdminShadowConsolePage() {
       return;
     }
 
-    if (action === 'APPROVE' || action === 'REJECT') {
-      await handleReviewAction(item, action);
+    const act = async () => {
+      if (action === 'APPROVE' || action === 'REJECT') await handleReviewAction(item, action);
+      else await handleImportAction(item);
+    };
+    if (!glass) {
+      await act();
       return;
     }
-
-    await handleImportAction(item);
+    // One press at a time for a case, however it is pressed. Its buttons say so.
+    if (casesOutRef.current.has(itemId)) return;
+    casesOutRef.current.add(itemId);
+    setCasesOut([...casesOutRef.current]);
+    setRowSays((current) => without(current, itemId));
+    try {
+      await act();
+    } finally {
+      casesOutRef.current.delete(itemId);
+      setCasesOut([...casesOutRef.current]);
+    }
   }
 
   // What the console says about the queue when it has no read to speak from;
@@ -2108,7 +2201,7 @@ export default function AdminShadowConsolePage() {
     if (!submitted) {
       return;
     }
-    onLog.pressed();
+    onLog.pressed('log');
 
     appendTelemetry('command submitted', { command: submitted });
     appendConsoleLog({
@@ -2172,7 +2265,7 @@ export default function AdminShadowConsolePage() {
         });
       } else {
         const action = submitted.toUpperCase() as 'APPROVE' | 'REJECT';
-        void handleItemAction(selectedItem.id, action);
+        void handleItemAction(selectedItem.id, action, true);
       }
     } else {
       appendConsoleLog({
@@ -2193,7 +2286,7 @@ export default function AdminShadowConsolePage() {
   }
 
   async function processUploadedPdf(file: File) {
-    onCase.pressed();
+    onCase.pressed('upload');
     setUploadError('');
 
     if (!file.name.toLowerCase().endsWith('.pdf')) {
@@ -2440,20 +2533,75 @@ export default function AdminShadowConsolePage() {
     });
   }, [pendingQueue, queueFilterStatus, queueSort]);
 
+  const laidQueue = inPlace(filteredSortedQueue, (item) => item.id, heldCases, (id) =>
+    heldCases[id].result !== null || casesOut.includes(id) || id in rowNotices || id in promoteRefusals || id in rowSays);
+
+  // The case that was pressed has no buttons once it has left the list. A keyboard that was on one of them is left on its row.
+  const goneIds = laidQueue.filter((one) => one.gone).map((one) => one.id).join(' ');
+  const goneBefore = useRef('');
+  useEffect(() => {
+    const fresh = goneIds.split(' ').filter((id) => id !== '' && !goneBefore.current.split(' ').includes(id));
+    goneBefore.current = goneIds;
+    if (fresh.length > 0 && nothingHoldsFocus()) findAddedRow(queueListRef.current, fresh[0])?.focus({ preventScroll: true });
+  }, [goneIds]);
+
   // Notices whose row is not listed (it left the filter, or is not loaded) are
   // drawn above the list, so a 409's words are not lost with their row.
-  const unlistedNotices = useMemo(() => {
-    const listed = new Set(filteredSortedQueue.map((item) => item.id));
-    const name = (id: string) => pendingQueue.find((item) => item.id === id)?.itemName ?? rowNotices[id]?.name ?? 'This case';
-    return [
-      ...Object.entries(promoteRefusals).filter(([id]) => !listed.has(id)).map(([id, text]) => ({ id: `promote-${id}`, text: `${name(id)}: Promotion refused: ${text}` })),
-      ...Object.entries(rowNotices).filter(([id]) => !listed.has(id)).map(([id, notice]) => ({ id: `row-${id}`, text: `${notice.name}: ${notice.text}` })),
-    ];
-  }, [filteredSortedQueue, pendingQueue, promoteRefusals, rowNotices]);
+  const listed = new Set(laidQueue.map((one) => one.id));
+  const nameOf = (id: string) => pendingQueue.find((item) => item.id === id)?.itemName ?? rowNotices[id]?.name ?? heldCases[id]?.row.itemName ?? 'This case';
+  const unlistedNotices = [
+    ...Object.entries(promoteRefusals).filter(([id]) => !listed.has(id)).map(([id, text]) => ({ id: `promote-${id}`, about: id, text: `${nameOf(id)}: Promotion refused: ${text}` })),
+    ...Object.entries(rowNotices).filter(([id]) => !listed.has(id)).map(([id, notice]) => ({ id: `row-${id}`, about: id, text: `${notice.name}: ${notice.text}` })),
+    ...Object.entries(rowSays).filter(([id]) => !listed.has(id)).map(([id, said]) => ({ id: `says-${id}`, about: id, text: `${said.name}: ${said.text}` })),
+  ];
 
+  const statusOf = (item: IntakeItem, gone: boolean): IntakeStatus => (gone ? heldCases[item.id]?.result?.status ?? item.status : item.status);
   const countWords = (count: number | null) => (intakeQueueRead === 'loading' || !statusTotalsSettled ? '—' : count === null ? 'unavailable' : count);
   const readingNewFilter = queueReadFilter !== queueFilterStatus;
   const filterWords = (filter: 'ALL' | IntakeStatus) => (filter === 'ALL' ? 'cases' : `${STATUS_WORDS[filter].toLowerCase()} cases`);
+
+  // The picked case's panel, with its Notes. In the new look it stands in that case's own row, a finger from the buttons
+  // that use the notes; it is in its own place while no case is picked, or the picked one is not on the screen.
+  const panelInRow = glass && !intakeQueueNotRead && !readingNewFilter && laidQueue.some((one) => one.id === selectedItemId && !one.gone);
+  const classificationPanel = () => (
+    <>
+      <h3 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Classification Panel</h3>
+      {!selectedItem ? (
+        <p className="t-body mt-[var(--s4)]">Select an intake item via VIEW to classify and route it.</p>
+      ) : (
+        <div className="mt-[var(--s4)] space-y-[var(--s4)] text-[length:var(--t-sm)] text-[color:var(--bone-200)]">
+          <p className="font-semibold text-[color:var(--brass-300)]">Selected: {selectedItem.itemName}</p>
+          {intakeQueueNotRead ? (
+            // The item on screen is from an older read; its status is not known now.
+            <p data-testid="panel-not-read">The queue could not be read just now, so the status of this case is not known here.</p>
+          ) : (
+            <p className={`badge ${statusBadge(selectedItem.status).rung}`} data-testid="record-status">
+              <i>{statusBadge(selectedItem.status).glyph}</i>{STATUS_WORDS[selectedItem.status]}
+            </p>
+          )}
+
+          {selectedItem.caseFacts ? <p data-testid="case-facts">{selectedItem.caseFacts}</p> : null}
+
+          {uploadAnswers[selectedItem.intakeCaseId] ? (
+            <div data-testid="upload-answer">
+              <p>Classification: {uploadAnswers[selectedItem.intakeCaseId].classification}</p>
+              <p>Queue: {uploadAnswers[selectedItem.intakeCaseId].routed_queue}</p>
+              <p>Document type: {uploadAnswers[selectedItem.intakeCaseId].document_type}</p>
+            </div>
+          ) : null}
+
+          <label className="field">
+            <span className="t-label mb-[var(--s2)] block">Notes</span>
+            <textarea
+              value={typedNotes[selectedItem.intakeCaseId] ?? ''}
+              onChange={(event) => setNotesFor(selectedItem.intakeCaseId, event.target.value)}
+              className="textarea min-h-[89px]"
+            />
+          </label>
+        </div>
+      )}
+    </>
+  );
 
   const commandHints = ['merge', 'status', 'list', 'clear', 'summarize', 'approve', 'reject'];
 
@@ -2483,6 +2631,7 @@ export default function AdminShadowConsolePage() {
           error: feedbackError,
           pendingFeedbackIds: feedbackPendingIds,
           itemErrors: feedbackItemErrors,
+          held: heldReviews,
           glass,
           answered: onFeedback.answered,
           reviewRefusal: intakeWriteRefusal,
@@ -2491,6 +2640,7 @@ export default function AdminShadowConsolePage() {
           },
           onRefresh: () => {
             setFeedbackItemErrors({});
+            setHeldReviews((current) => Object.fromEntries(Object.entries(current).filter(([, one]) => feedbackPendingIds.includes(one.row.feedback_id))));
             void refreshShadowFeedbackReviews().catch((error) => {
               setFeedbackError(
                 error instanceof Error ? error.message : 'Failed to load SHADOW feedback review queue',
@@ -2534,7 +2684,7 @@ export default function AdminShadowConsolePage() {
                   <p>DESTINATION: {log.destination ?? 'Unknown'}</p>
                 </article>
               ))}
-              <div ref={logsEndRef} />
+              <div ref={logsEndRef} data-about={glass ? 'log' : undefined} />
             </div>
           </section>
 
@@ -2607,7 +2757,7 @@ export default function AdminShadowConsolePage() {
                 <span className="t-label mb-[var(--s2)] block">Sort</span>
                 <select
                   value={queueSort}
-                  onChange={(event) => setQueueSort(event.target.value as QueueSort)}
+                  onChange={(event) => { setQueueSort(event.target.value as QueueSort); setHeldCases({}); }}
                   className="select"
                 >
                   <option value="newest">Newest First</option>
@@ -2621,8 +2771,8 @@ export default function AdminShadowConsolePage() {
               <>
                 <p className="t-body">{intakeQueueNotRead}</p>
                 {/* The rows are not on screen, so what an Approve, Reject or Import just said shows here. */}
-                {Object.entries(rowNotices).map(([caseId, notice]) => (
-                  <p key={caseId} ref={glass ? onCase.answered : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
+                {[...Object.entries(rowNotices), ...Object.entries(rowSays)].map(([caseId, notice], index) => (
+                  <p key={`${caseId}-${index}`} ref={glass ? onCase.answered : undefined} data-about={glass ? caseId : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                     {notice.name}: {notice.text}
                   </p>
                 ))}
@@ -2638,19 +2788,13 @@ export default function AdminShadowConsolePage() {
                   : ''}
               </p>
               {unlistedNotices.map((notice) => (
-                <p key={notice.id} ref={glass ? onCase.answered : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mb-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
+                <p key={notice.id} ref={glass ? onCase.answered : undefined} data-about={glass ? notice.about : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mb-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                   {notice.text}
                 </p>
               ))}
-              {readingNewFilter ? null : filteredSortedQueue.length === 0 ? (
-                <p className="t-body">
-                  {queueFilterStatus === 'ALL'
-                    ? 'No pending intake items. Use Upload File to create staging entries.'
-                    : 'No cases with this status.'}
-                </p>
-              ) : (
+              {!readingNewFilter && laidQueue.length > 0 ? (
               <div ref={queueListRef} className="space-y-3">
-                {filteredSortedQueue.map((item) => (
+                {laidQueue.map(({ row: item, gone }) => (
                   <article
                     key={item.id}
                     data-row-key={item.id}
@@ -2660,14 +2804,20 @@ export default function AdminShadowConsolePage() {
                     <div className="grid gap-2 text-[length:var(--t-sm)] text-[color:var(--bone-200)] md:grid-cols-2">
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Item Name:</span> {item.itemName}</p>
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Source:</span> {item.source}</p>
+                      {/* A case that has left the list has the status the server gave it, or none that is known here. */}
+                      {!gone || heldCases[item.id]?.result ? (
+                      <>
                       <p>
                         <span className="font-semibold text-[color:var(--brass-300)]">Status:</span>{' '}
-                        <span className={`badge ${statusBadge(item.status).rung}`}><i>{statusBadge(item.status).glyph}</i>{item.status}</span>
+                        <span className={`badge ${statusBadge(statusOf(item, gone)).rung}`}><i>{statusBadge(statusOf(item, gone)).glyph}</i>{statusOf(item, gone)}</span>
                       </p>
-                      <p><span className="font-semibold text-[color:var(--brass-300)]">Review Needed:</span> {item.reviewNeeded ? 'Yes' : 'No'}</p>
+                      <p><span className="font-semibold text-[color:var(--brass-300)]">Review Needed:</span> {(gone ? false : item.reviewNeeded) ? 'Yes' : 'No'}</p>
+                      </>
+                      ) : null}
                       <p className="md:col-span-2"><span className="font-semibold text-[color:var(--brass-300)]">Timestamp:</span> {item.timestamp}</p>
                     </div>
 
+                    {gone ? null : (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {(['VIEW', 'APPROVE', 'REJECT', 'IMPORT'] as const).map((action) => (
                         <button
@@ -2678,30 +2828,46 @@ export default function AdminShadowConsolePage() {
                             (action !== 'VIEW' && Boolean(intakeWriteRefusal))
                             || (action === 'IMPORT' && item.status !== 'Approved')
                           }
+                          aria-disabled={glass && action !== 'VIEW' ? casesOut.includes(item.id) : undefined}
                           className="btn--lever min-h-[44px]"
                         >
                           {action}
                         </button>
                       ))}
                     </div>
-                    {intakeWriteRefusal ? (
+                    )}
+                    {heldCases[item.id]?.result ? (
+                      <p ref={onCase.answered} data-about={item.id} role="status" className={o.noted}>{heldCases[item.id].result?.text}</p>
+                    ) : null}
+                    {intakeWriteRefusal && !gone ? (
                       <p className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>{intakeWriteRefusal}</p>
                     ) : null}
                     {promoteRefusals[item.id] ? (
-                      <p ref={glass ? onCase.answered : undefined} role="alert" data-testid="promote-refusal" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
-                        Promotion refused: {promoteRefusals[item.id]}
+                      <p ref={glass ? onCase.answered : undefined} data-about={glass ? item.id : undefined} role="alert" data-testid="promote-refusal" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
+                        {gone ? `${item.itemName}: ` : ''}Promotion refused: {promoteRefusals[item.id]}
                       </p>
                     ) : null}
                     {rowNotices[item.id] ? (
-                      <p ref={glass ? onCase.answered : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
-                        {rowNotices[item.id].text}
+                      <p ref={glass ? onCase.answered : undefined} data-about={glass ? item.id : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
+                        {gone ? `${item.itemName}: ` : ''}{rowNotices[item.id].text}
                       </p>
                     ) : null}
-                    {item.reviewNeeded && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
+                    {rowSays[item.id] ? (
+                      <p ref={onCase.answered} data-about={item.id} role="alert" className={o.says}>{rowSays[item.id].text}</p>
+                    ) : null}
+                    {panelInRow && item.id === selectedItemId ? <div className={o.panel}>{classificationPanel()}</div> : null}
+                    {item.reviewNeeded && !gone && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
                   </article>
                 ))}
               </div>
-              )}
+              ) : null}
+              {!readingNewFilter && filteredSortedQueue.length === 0 ? (
+                <p className="t-body">
+                  {queueFilterStatus === 'ALL'
+                    ? 'No pending intake items. Use Upload File to create staging entries.'
+                    : 'No cases with this status.'}
+                </p>
+              ) : null}
               {!readingNewFilter && queueTotal !== null && pendingQueue.length < queueTotal ? (
                 <div className="mt-[var(--s4)] space-y-[var(--s2)]">
                   <button
@@ -2765,8 +2931,8 @@ export default function AdminShadowConsolePage() {
                   {isUploading ? 'Processing PDF...' : 'Upload PDF'}
                 </button>
                 {uploadedFileName && <p className="t-body">Last staged file: {uploadedFileName}</p>}
-                {uploadError && <p ref={glass ? onCase.answered : undefined} role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadError}</span></p>}
-                {uploadNotice && <p ref={glass ? onCase.answered : undefined} role="status" data-testid="upload-notice" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadNotice}</span></p>}
+                {uploadError && <p ref={glass ? onCase.answered : undefined} data-about={glass ? 'upload' : undefined} role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadError}</span></p>}
+                {uploadNotice && <p ref={glass ? onCase.answered : undefined} data-about={glass ? 'upload' : undefined} role="status" data-testid="upload-notice" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadNotice}</span></p>}
                 {lastIngestSummary && (
                   <div className={glass ? `t-data ${o.item}` : 't-data border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)]'}>
                     <p>Intake Case: {lastIngestSummary.intake_case_id}</p>
@@ -2780,43 +2946,11 @@ export default function AdminShadowConsolePage() {
             )}
           </section>
 
+          {panelInRow ? null : (
           <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
-            <h3 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Classification Panel</h3>
-            {!selectedItem ? (
-              <p className="t-body mt-[var(--s4)]">Select an intake item via VIEW to classify and route it.</p>
-            ) : (
-              <div className="mt-[var(--s4)] space-y-[var(--s4)] text-[length:var(--t-sm)] text-[color:var(--bone-200)]">
-                <p className="font-semibold text-[color:var(--brass-300)]">Selected: {selectedItem.itemName}</p>
-                {intakeQueueNotRead ? (
-                  // The item on screen is from an older read; its status is not known now.
-                  <p data-testid="panel-not-read">The queue could not be read just now, so the status of this case is not known here.</p>
-                ) : (
-                  <p className={`badge ${statusBadge(selectedItem.status).rung}`} data-testid="record-status">
-                    <i>{statusBadge(selectedItem.status).glyph}</i>{STATUS_WORDS[selectedItem.status]}
-                  </p>
-                )}
-
-                {selectedItem.caseFacts ? <p data-testid="case-facts">{selectedItem.caseFacts}</p> : null}
-
-                {uploadAnswers[selectedItem.intakeCaseId] ? (
-                  <div data-testid="upload-answer">
-                    <p>Classification: {uploadAnswers[selectedItem.intakeCaseId].classification}</p>
-                    <p>Queue: {uploadAnswers[selectedItem.intakeCaseId].routed_queue}</p>
-                    <p>Document type: {uploadAnswers[selectedItem.intakeCaseId].document_type}</p>
-                  </div>
-                ) : null}
-
-                <label className="field">
-                  <span className="t-label mb-[var(--s2)] block">Notes</span>
-                  <textarea
-                    value={typedNotes[selectedItem.intakeCaseId] ?? ''}
-                    onChange={(event) => setNotesFor(selectedItem.intakeCaseId, event.target.value)}
-                    className="textarea min-h-[89px]"
-                  />
-                </label>
-              </div>
-            )}
+            {classificationPanel()}
           </section>
+          )}
 
           <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
             <button

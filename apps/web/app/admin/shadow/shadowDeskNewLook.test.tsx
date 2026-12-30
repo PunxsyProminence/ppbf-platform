@@ -52,7 +52,7 @@ const DOCUMENTS = { found: true, aggregate: { documents: [
 ] } };
 type Answer = object | 'fails' | 'lost' | 'waiting';
 type Write = (sent: { url: string; body: Record<string, unknown> }) => Answer | Promise<Answer>;
-interface Server { role?: string; loading?: boolean; read?: (url: string) => Answer | undefined; write?: Write }
+interface Server { role?: string; loading?: boolean; read?: (url: string, body: Record<string, unknown>) => Answer | undefined; write?: Write }
 const LISTS: [RegExp, object, object][] = [
   [/metrics/, METRICS, { metrics: null }], [/feedback/, FEEDBACK, { ok: true, summary: null, items: [] }], [/review-flags/, FLAGS, { ok: true, flags: [] }], [/unlocks/, UNLOCKS, { ok: true, thresholds: [] }],
   [/review-projection/, QUEUE, { ok: true, total: 0, queue: [] }], [/cases\/get/, DOCUMENTS, { found: true, aggregate: { documents: [] } }],
@@ -73,7 +73,7 @@ async function open(look: 'old' | 'new', server: Server = {}) {
     const isWrite = init?.method === 'PATCH' || (init?.method === 'POST' && /unlocks|review-action|document-review|document-link/.test(url));
     const how: Answer = isWrite
       ? await (server.write ?? (() => ({ ok: true })))({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> })
-      : server.read?.(url) ?? LISTS.find(([one]) => one.test(url))?.[1] ?? {};
+      : server.read?.(url, typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}) ?? LISTS.find(([one]) => one.test(url))?.[1] ?? {};
     if (how === 'waiting') return new Promise(() => {});
     if (how === 'lost') throw new TypeError('Failed to fetch');
     if (how === 'fails') return { ok: false, status: 500, json: async () => ({}) };
@@ -100,13 +100,15 @@ function told(box: HTMLElement) {
   const notices = [...box.querySelectorAll('[role="alert"], [role="status"], .badge, .gauge')].map((one) => `${one.getAttribute('role')} ${one.textContent}`);
   return { words, offers, notices, asked: [...asked] };
 }
-async function bothWays(server: Server, then: () => Promise<void> = async () => {}, moved = false) {
+/** `moved`: the same things in another place. `adds`: what the new look says on a row as well as in its log. */
+async function bothWays(server: Server, then: () => Promise<void> = async () => {}, { moved = false, adds = [] }: { moved?: boolean; adds?: string[] } = {}) {
   const seen = [];
   for (const look of ['old', 'new'] as const) {
     const box = await open(look, server);
     await then();
     const one = told(box);
-    seen.push(moved ? { ...one, words: one.words.sort(), notices: one.notices.sort() } : one);
+    if (look === 'new') for (const text of adds) for (const list of [one.words, one.notices]) list.splice(list.findIndex((said) => said.endsWith(text)), 1);
+    seen.push(moved ? { ...one, words: one.words.sort(), offers: one.offers.sort(), notices: one.notices.sort() } : one);
   }
   expect(seen[1]).toEqual(seen[0]);
   return seen[1];
@@ -163,8 +165,8 @@ describe('says, offers and asks for what the old look does', () => {
       await settle();
       fireEvent.change(screen.getByLabelText('Filter Status'), { target: { value: 'ALL' } });
       await settle();
-    });
-    expect(seen.words.join('')).toContain('P Selected: P Case one');
+    }, { moved: true });
+    expect(seen.words).toEqual(expect.arrayContaining(['P Selected: ', 'P Case one']));
     expect(seen.offers.some((one) => one.startsWith('TEXTAREA'))).toBe(true);
     expect(seen.asked.some((one) => one.includes('"status":"approved"') && one.includes('"limit":25'))).toBe(true);
   });
@@ -183,16 +185,17 @@ describe('says, offers and asks for what the old look does', () => {
   });
 
   it.each([
-    ['APPROVE', 'review-action'], ['REJECT', 'review-action'], ['Approve for learning', 'feedback'], ['Resolve', 'review-flags'],
-  ] as const)('with %s pressed and taken', async (name, url) => {
-    const seen = await bothWays({ write: ({ body }) => (name === 'Approve for learning' ? { ok: true, decision: 'approve', learningPromoted: true, feedback_id: body.feedbackId } : { ok: true }) }, () => press(name), true);
+    ['APPROVE', 'review-action', ['Backend approval recorded for intake case one.']], ['REJECT', 'review-action', ['Backend rejection recorded for intake case one.']],
+    ['Approve for learning', 'feedback', []], ['Resolve', 'review-flags', []],
+  ] as [string, string, string[]][])('with %s pressed and taken', async (name, url, adds) => {
+    const seen = await bothWays({ write: ({ body }) => (name === 'Approve for learning' ? { ok: true, decision: 'approve', learningPromoted: true, feedback_id: body.feedbackId } : { ok: true }) }, () => press(name), { moved: true, adds });
     expect(seen.asked.filter((one) => one.includes(url) && /^(PATCH|POST)/.test(one) && !one.includes('"limit"'))).toHaveLength(1);
   });
 
   it.each([
     ['Approve for learning'], ['Resolve'], ['APPROVE'],
   ])('with %s refused, in the server\'s words', async (name) => {
-    const seen = await bothWays({ write: () => ({ error: 'The server said no.' }) }, () => press(name), true);
+    const seen = await bothWays({ write: () => ({ error: 'The server said no.' }) }, () => press(name), { moved: true });
     expect(seen.words.some((one) => one.includes('The server said no.'))).toBe(true);
   });
 });
@@ -287,7 +290,7 @@ describe('the orders under glass', () => {
     expect(jump).not.toHaveBeenCalled();
     await press('Submit Command');
     expect(jump).toHaveBeenCalledTimes(1);
-    fireEvent.wheel(document.body);
+    expect(jump.mock.instances).toEqual([document.querySelector('.book > div:last-child')]);
     await press('VIEW', row('Case one'));
     expect(jump).toHaveBeenCalledTimes(1);
   });
@@ -303,14 +306,199 @@ describe('the orders under glass', () => {
     expect(jump.mock.instances).toEqual([box.querySelector('.book > div:last-child')]);
   });
 
+  /** A queue that is what the server holds: read by status, changed by a review, each write answered when the test says so. */
+  function gym(names: string[]) {
+    const status: Record<string, string> = Object.fromEntries(names.map((one) => [one, 'pending_review']));
+    const answers: (() => void)[] = [];
+    const NEXT: Record<string, string> = { approve: 'approved', reject: 'rejected', promote: 'promoted' };
+    const server: Server = {
+      read: (url, body) => {
+        if (!url.includes('review-projection')) return undefined;
+        const rows = names.filter((one) => !body.status || status[one] === body.status).map((one) => entry(one, status[one]));
+        return { ok: true, queue: rows, total: rows.length };
+      },
+      write: ({ body }) => new Promise<Answer>((resolve) => { answers.push(() => { status[String(body.intake_case_id)] = NEXT[String(body.action)]; resolve({ ok: true }); }); }),
+    };
+    const sent = () => asked.filter((one) => one.includes('review-action')).map((one) => (JSON.parse(one.slice(one.indexOf('{'))) as { intake_case_id: string }).intake_case_id);
+    return { server, sent, answer: async () => { answers.shift()?.(); await settle(); } };
+  }
+  const cases = () => [...document.querySelectorAll<HTMLElement>('[data-row-key]')].map((one) => /Case (one|two|three)/.exec(one.textContent ?? '')?.[0]);
+  const pick = async (label: string, value: string) => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); await settle(); };
+
+  it.each([
+    ['REJECT', 'r', 'Backend rejection recorded for intake case one.', 'Rejected'], ['APPROVE', 'a', 'Backend approval recorded for intake case one.', 'Approved'],
+  ])('a second %s where the first was pressed never reaches the next case', async (button, key, says, status) => {
+    const { server, sent, answer } = gym(['one', 'two', 'three']);
+    await open('new', server);
+    await pick('Filter Status', 'Pending');
+    await press('VIEW', row('Case one'));
+    await press(button, row('Case one'));
+    // While it is out: that case takes no second press, by button or by key. The others do.
+    await press(button, row('Case one'));
+    fireEvent.keyDown(document.body, { key });
+    await settle();
+    expect(sent()).toEqual(['one']);
+    expect(within(row('Case one')).getByRole('button', { name: button }).getAttribute('aria-disabled')).toBe('true');
+    expect(within(row('Case two')).getByRole('button', { name: button }).getAttribute('aria-disabled')).toBe('false');
+    await answer();
+    // Answered: it has left the filter, and stands where it stood, with what came of it and nothing to press.
+    expect(cases()).toEqual(['Case one', 'Case two', 'Case three']);
+    expect(within(row('Case one')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row('Case one')).getByRole('status').textContent).toBe(says);
+    expect(within(row('Case one')).getByText(status, { selector: '.badge' })).toBeTruthy();
+    expect(screen.getByTestId('queue-shown').textContent).toBe('Showing 2 of 2 pending review cases');
+    await press(button, row('Case two'));
+    await answer();
+    expect(cases()).toEqual(['Case one', 'Case two', 'Case three']);
+    expect(sent()).toEqual(['one', 'two']);
+    // A new filter reads them away.
+    await pick('Filter Status', 'ALL');
+    await pick('Filter Status', 'Pending');
+    expect(cases()).toEqual(['Case three']);
+  });
+
+  it('a case sorted by its status stays where it was pressed, and keeps its buttons while it is on the list', async () => {
+    const { server, answer } = gym(['one', 'two', 'three']);
+    await open('new', server);
+    await pick('Sort', 'status');
+    await press('REJECT', row('Case one'));
+    await answer();
+    expect(cases()).toEqual(['Case one', 'Case two', 'Case three']);
+    expect(within(row('Case one')).getByText('Rejected', { selector: '.badge' })).toBeTruthy();
+    expect(within(row('Case one')).getAllByRole('button').map((one) => one.textContent)).toEqual(['VIEW', 'APPROVE', 'REJECT', 'IMPORT']);
+    await pick('Sort', 'newest');
+    await pick('Sort', 'status');
+    expect(cases()).toEqual(['Case two', 'Case three', 'Case one']);
+  });
+
+  it.each([['Approve for learning', 'approve', 'Feedback #42 approved for learning.'], ['Reject', 'reject', 'Feedback #42 rejected.']])('a second "%s" where the first was pressed never reaches the next review', async (button, decision, says) => {
+    const left = new Set([42, 43]);
+    const reviews = () => [...document.querySelectorAll('.pile > *')].map((one) => /#\d+/.exec(one.textContent ?? '')?.[0]);
+    await open('new', {
+      read: (url) => (url.includes('feedback') ? { ...FEEDBACK, items: FEEDBACK.items.filter((one) => left.has(one.feedback_id)) } : undefined),
+      write: ({ body }) => { left.delete(Number(body.feedbackId)); return { ok: true, decision, learningPromoted: true }; },
+    });
+    await press(button, row('#42'));
+    expect(reviews()).toEqual(['#42', '#43']);
+    expect(screen.getByText('Awaiting review (1)')).toBeTruthy();
+    expect(within(row('#42')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row('#42')).getByRole('status').textContent).toBe(says);
+    expect(within(row('#43')).getByRole<HTMLButtonElement>('button', { name: button }).disabled).toBe(false);
+    await press('Refresh', row('SHADOW Learning Review — Human Approval Gate'));
+    expect(reviews()).toEqual(['#43']);
+  });
+
+  it('a review whose learning must be promoted again keeps its place too, and is offered again once', async () => {
+    const left = new Set([42, 43]);
+    await open('new', {
+      read: (url) => (url.includes('feedback') ? { ...FEEDBACK, items: FEEDBACK.items.filter((one) => left.has(one.feedback_id)) } : undefined),
+      write: ({ body }) => { left.delete(Number(body.feedbackId)); return { again: true }; },
+    });
+    (global.fetch as jest.Mock).mockImplementationOnce(async () => { left.delete(42); return { ok: false, status: 503, json: async () => ({ ok: false, retryable: true }) }; });
+    await press('Approve for learning', row('#42'));
+    const pile = document.querySelector('.pile') as HTMLElement;
+    expect([...pile.children].map((one) => /#\d+/.exec(one.textContent ?? '')?.[0])).toEqual(['#42', '#43']);
+    expect(within(pile.children[0] as HTMLElement).queryAllByRole('button')).toHaveLength(0);
+    expect(within(pile.children[0] as HTMLElement).getByRole('status').textContent).toBe('Feedback #42 review was recorded, but durable learning promotion must be retried.');
+    expect(screen.getAllByRole('button', { name: 'Retry promotion' })).toHaveLength(1);
+    expect(screen.getByText('Promotion retry required (1)')).toBeTruthy();
+  });
+
+  it('a case refused after another was pressed says so on its row, and moves the page to nobody', async () => {
+    const { say, write } = (() => { const hold: Record<string, (answer: Answer) => void> = {}; return { say: hold, write: (({ body }) => new Promise<Answer>((resolve) => { hold[String(body.intake_case_id)] = resolve; })) as Write }; })();
+    await open('new', { write });
+    await press('REJECT', row('Case three'));
+    await press('REJECT', row('Case one'));
+    say.three({ error: 'The first no.' });
+    await settle();
+    expect(within(row('Case three')).getByRole('alert').textContent).toContain('The first no.');
+    expect(jump).not.toHaveBeenCalled();
+    say.one({ error: 'The second no.' });
+    await settle();
+    expect(jump.mock.instances).toEqual([within(row('Case one')).getByRole('alert')]);
+  });
+
+  it('a Save on one feature brings the others up to date: only what was typed is kept, box by box', async () => {
+    let mode = 'enabled';
+    const feature = (key: string, minValue: number, activationMode: string) => ({ ...UNLOCKS.thresholds[0], featureKey: key, minValue, activationMode });
+    await open('new', { read: (url) => (url.includes('unlocks') ? { ok: true, thresholds: [feature('a', 50, 'observation'), feature('b', 50, mode)], state: { features: {} } } : undefined) });
+    fireEvent.change(number('b'), { target: { value: '80' } });
+    mode = 'disabled'; // by another administrator, meanwhile
+    fireEvent.change(number('a'), { target: { value: '70' } });
+    await press('Save', row('a'));
+    expect(within(row('b')).getByRole<HTMLSelectElement>('combobox').value).toBe('disabled');
+    expect(number('b').value).toBe('80');
+    await press('Save', row('b'));
+    expect(asked.filter((one) => one.startsWith('POST') && one.includes('unlocks')).at(-1)).toContain('"minValue":80,"activationMode":"disabled"');
+  });
+
+  it('a mode that was typed is kept, and the number nobody typed is the server\'s', async () => {
+    let least = 50;
+    const feature = (key: string, minValue: number) => ({ ...UNLOCKS.thresholds[0], featureKey: key, minValue, activationMode: 'observation' });
+    await open('new', { read: (url) => (url.includes('unlocks') ? { ok: true, thresholds: [feature('a', 50), feature('b', least)], state: { features: {} } } : undefined) });
+    fireEvent.change(within(row('b')).getByRole('combobox'), { target: { value: 'enabled' } });
+    least = 90;
+    fireEvent.change(number('a'), { target: { value: '70' } });
+    await press('Save', row('a'));
+    expect([within(row('b')).getByRole<HTMLSelectElement>('combobox').value, number('b').value]).toEqual(['enabled', '90']);
+  });
+
+  it.each([
+    ['a result that is not known', 'lost', /^It is not known whether this went through\./], ['a refusal', { error: REFUSED }, new RegExp(REFUSED)],
+  ] as [string, Answer, RegExp][])('key I on a pending case does not take %s off its row', async (_what, how, says) => {
+    await open('new', { write: () => how });
+    await press('VIEW', row('Case one'));
+    await press('REJECT', row('Case one'));
+    expect(within(row('Case one')).getByText(says)).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'i' });
+    await settle();
+    expect(within(row('Case one')).getByText(says)).toBeTruthy();
+    expect(within(row('Case one')).getByText('Import blocked for Case one. Item requires Jason/Admin approval first.')).toBeTruthy();
+  });
+
+  it('the Notes of the picked case stand in its own row, and in the panel\'s place while no row is on the screen', async () => {
+    const box = await open('new');
+    expect(within(row('Classification Panel')).getByText('Select an intake item via VIEW to classify and route it.')).toBeTruthy();
+    await press('VIEW', row('Case three'));
+    expect(screen.getAllByText('Classification Panel')).toHaveLength(1);
+    fireEvent.change(within(row('Case three')).getByLabelText('Notes'), { target: { value: 'Mine.' } });
+    await press('VIEW', row('Case one'));
+    expect(within(row('Case one')).getByLabelText<HTMLTextAreaElement>('Notes').value).toBe('');
+    await press('VIEW', row('Case three'));
+    expect(within(row('Case three')).getByLabelText<HTMLTextAreaElement>('Notes').value).toBe('Mine.');
+    expect(box.querySelectorAll('textarea')).toHaveLength(1);
+  });
+
+  it('every button is a button of the house, every state has its own tag, and the picked case alone is marked', async () => {
+    const box = await open('new');
+    await press('Document Security Review');
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.length).toBeGreaterThan(35);
+    for (const button of buttons) expect(button.className).toMatch(/\bbtn(--lever)?\b/);
+    const tags = Object.fromEntries([...box.querySelectorAll('.badge')].map((one) => [one.textContent, one.className]));
+    expect(tags).toEqual({
+      '▲Pending': 'badge badge--restricted', '✓Approved': 'badge badge--cleared', '▲Rejected': 'badge badge--restricted', '◉Imported': 'badge badge--monitor',
+      '✓unlocked': 'badge badge--cleared', '▲locked': 'badge badge--restricted', '✓Helpful': 'badge badge--cleared', '▲Not helpful': 'badge badge--restricted',
+      '▲unreviewed': 'badge badge--restricted', '▲quarantined': 'badge badge--restricted', '✓clean': 'badge badge--cleared', '▲negative': 'badge badge--restricted', '▲negative outcome': 'badge badge--restricted',
+    });
+    expect(box.querySelector('.rivet, .frame')).toBeNull();
+    expect(box.querySelectorAll('.picked')).toHaveLength(0);
+    await press('VIEW', row('Case three'));
+    expect([...box.querySelectorAll('.picked')]).toEqual([row('Case three')]);
+    const sheet = readFileSync(path.join(__dirname, 'HouseOrders.module.css'), 'utf8');
+    expect(/\.picked\.picked \{([^}]*)\}/.exec(sheet)?.[1]).toMatch(/border-width: 5px;.*box-shadow: inset 12px 0 0 #a3211a/);
+  });
+
   it('draws nothing with a class its sheet does not have', async () => {
     const box = await open('new', { write: () => ({ error: REFUSED }) });
+    expect(box.querySelectorAll('.order')).toHaveLength(8);
     for (const name of ['VIEW', 'Document Security Review', 'Mark Clean', 'APPROVE', /^Show telemetry/]) await press(name);
     const sheet = readFileSync(path.join(__dirname, 'HouseOrders.module.css'), 'utf8');
     const page = readFileSync(path.join(__dirname, 'page.tsx'), 'utf8');
     const used = new Set([...page.matchAll(/(?<![\w.])o\.([a-z]\w*)/g)].map(([, one]) => one));
     expect(used.size).toBeGreaterThan(25);
     expect([...used].filter((one) => !new RegExp(`\\.${one}\\b`).test(sheet))).toEqual([]);
-    expect(box.querySelectorAll('.order')).toHaveLength(8);
+    // The picked case's panel has gone into its row.
+    expect(box.querySelectorAll('.order')).toHaveLength(7);
   });
 });

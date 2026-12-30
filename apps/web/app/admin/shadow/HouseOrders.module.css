@@ -6,7 +6,7 @@
 
 .room { isolation: isolate; --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 74px 36px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 6px clamp(4px, 2vw, 28px) 70px; }
 .room > *, .side > *, .order > * { min-width: 0; }
-.room :is(a, button, input, select, textarea, [tabindex]), .told, .says { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room :is(a, button, input, select, textarea, [tabindex]), .told, .says, .noted { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
 .order { overflow-wrap: anywhere; }
 .printed { white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -45,6 +45,10 @@
   .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 14px; }
   .tally { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
   .dials { display: flex; flex-wrap: wrap; gap: 18px; }
+  .noted.noted { margin: 14px 0 0; padding: 11px 14px 12px; border: 2px solid #17100b; border-left-width: 12px; background: #fffaec; color: #17120e; font-weight: 700; }
+  /* The picked case's own panel, in its row. */
+  .panel { margin-top: 18px; padding: 16px; border: 2px solid #17100b; background: #f6f2e6; }
+  .panel textarea { width: 100%; font-size: 18px; }
   .figures.figures > div, .tally.tally > div:not(:last-child) { padding: 10px 14px 12px; }
   .figures.figures > div > span:first-child, .tally.tally > div > span:first-child { font: 800 17px/1.25 var(--font-body); letter-spacing: 0; text-transform: none; }
   .dials > div, .tally > div:last-child { flex: none; width: 196px; max-width: 100%; }
@@ -88,4 +92,4 @@
   }
 }
 @media (forced-colors: active) { .order.order { border: 4px double; } }
-@media print { .head, .facts, .counts, .figures, .tally, .dials, .document { display: flex; flex-wrap: wrap; gap: 4px 18px; } .order label { overflow-wrap: normal; } .order { margin-top: 16px; padding: 10px; border: 1px solid #000; } .item, .line, .document, .part { margin-top: 8px; padding: 6px; border: 1px solid #000; break-inside: avoid; } .book, .pile, .streams { max-height: none; overflow: visible; } }
+@media print { .head, .facts, .counts, .figures, .tally, .dials, .document { display: flex; flex-wrap: wrap; gap: 4px 18px; } .order label { overflow-wrap: normal; } .dials > div, .tally > div, .figures > div { flex: none; width: auto; overflow-wrap: normal; white-space: nowrap; } .order { margin-top: 16px; padding: 10px; border: 1px solid #000; } .item, .line, .document, .part { margin-top: 8px; padding: 6px; border: 1px solid #000; break-inside: avoid; } .book, .pile, .streams { max-height: none; overflow: visible; } }
