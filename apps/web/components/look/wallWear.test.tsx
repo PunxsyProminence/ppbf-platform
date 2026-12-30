@@ -242,7 +242,7 @@ describe('what is kept up on a page that wears', () => {
     ['a warning', '<div class="alert alert--warning"></div>'],
     ['a critical notice', '<div class="alert alert--critical"></div>'],
     ['words in the colour of a warning', '<p class="text-[color:var(--restricted-ink)]">Not saved</p>'],
-    ...['/parent/safety', '/parent/consent', '/admin/waiver-status', '/coach/medical-restrictions', '/coach/injuries', '/coach/sparring-caps', '/admin/compliance-center', '/admin/escalations', '/coach/athlete-limits', '/coach/credentials'].map((to) => [`a way to ${to}`, `<a class="btn" href="${to}">Open</a>`] as const),
+    ...['/parent/safety', '/parent/consent', '/admin/waiver-status', '/coach/medical-restrictions', '/coach/injuries', '/coach/sparring-caps', '/admin/compliance-center', '/admin/escalations', '/coach/athlete-limits', '/coach/credentials'].map((to): [string, string] => [`a way to ${to}`, `<a class="btn" href="${to}">Open</a>`]),
   ])('is a sheet with %s on it', (_what, inside) => expect(mayWear(inside)).toBe(false));
 
   it.each([
@@ -309,7 +309,7 @@ describe('the sheet it is written in', () => {
     expect(house).toContain(':is(.tile, .stat) { background: var(--stock) 0 0 / 512px, var(--stock-color); border: 0; border-bottom: 5px solid var(--edge);');
   });
 
-  it.each([...OWN_CARDS, ...OWN_FRAMES, ...OWN_STEEL])("draws over nothing a room has drawn there itself: %s %s", (sheet, name) => {
+  it.each([...OWN_CARDS, ...OWN_FRAMES, ...OWN_STEEL].map(([sheet, name]): [string, string] => [sheet, name]))("draws over nothing a room has drawn there itself: %s %s", (sheet, name) => {
     // It borrows the ::after and makes a layer of the thing, so neither may be in use.
     const file = (readdirSync(WEB, { recursive: true }) as string[]).find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
     const text = read(file!).replace(/\/\*[\s\S]*?\*\//g, '');
