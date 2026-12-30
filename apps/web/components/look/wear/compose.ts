@@ -1,0 +1,90 @@
+import type { HouseRoom } from '../roomOf';
+import { afresh, by, postMark, POST, SHADES, spilt, STUFF, taped, texture, wallMark } from './draw';
+import { randomOf } from './field';
+import { MARKS } from './marks';
+import { board, button, type Landed, PAPER_SHADES, sheet } from './paper';
+
+/** Written as a picture a style sheet can point at. Nothing is fetched for it: the picture is in the address. */
+const picture = (ink: string, defs = '', style = '') => `url("data:image/svg+xml,${`<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='100%'>${style && `<style>${style}</style>`}<defs>${defs}</defs>${ink}</svg>`.replace(/[%#<>]/g, (one) => `%${one.charCodeAt(0).toString(16).toUpperCase()}`)}")`;
+
+let tile = '';
+const theTexture = () => (tile ||= texture(randomOf('texture')));
+
+const soFar = (share: number, on: string): (Landed & { readonly index: number })[] => MARKS.flatMap(([at, where, what, size], index) => (share > 0 && at <= share && where === on ? [{ at, what, size, index }] : []));
+
+/** Where the room's lamp is: a mark far from it is darker, like the wall round it. */
+const LAMP: Readonly<Partial<Record<HouseRoom, readonly [number, number]>>> = { floor: [0.95, 0.02], cabinet: [0.95, 0.02] };
+
+/**
+ * THE WALL OF A ROOM, with what has landed on it. Each mark has its own place in each
+ * room, and keeps it: more than half are down the two sides, which no sheet covers.
+ */
+export function wall(share: number, room: HouseRoom): string {
+  const marks = [...soFar(share, 'wall'), ...(room === 'cabinet' ? [] : soFar(share, 'post').map((one) => ({ ...one, post: true })))].sort((a, b) => a.index - b.index);
+  if (marks.length === 0) return 'none';
+  afresh();
+  const [lampX, lampY] = LAMP[room] ?? [0.36, 0.2];
+  let ink = '';
+  for (const mark of marks) {
+    const { what, size, index } = mark;
+    const random = randomOf(`${room}/${index}`);
+    const pick = random(); const right = random() < 0.5;
+    // How far along and down, in hundredths of the screen, and how far off that point the middle of the mark is.
+    let x = right ? 100 : 0; let y = 18 + random() * 74; let off = (right ? -1 : 1) * (random() * 46 - 6); let hold: 'middle' | 'top' | 'foot' = 'middle';
+    const pale = what === 'patch' || what === 'duct' || what === 'hole';
+    const cracks = what === 'crack' && STUFF[room]?.kind !== 'wood' && STUFF[room]?.kind !== 'cloth';
+    if ('post' in mark) off = right ? -13 : 13;
+    else if (what === 'low') { x = 12 + random() * 76; y = 100; off = 0; hold = 'foot'; }
+    else if (what === 'high' || what === 'leak') { x = what === 'leak' ? (right ? 93 : 7) : 40 + random() * 45; y = 0; off = 0; hold = 'top'; }
+    else if (what === 'side') { y = 45 + random() * 20; off = right ? -100 : 100; }
+    else if (cracks && size !== 2) { x = pick < 0.5 ? (right ? 94 : 8) : 20 + random() * 60; y = 0; off = 0; hold = 'top'; }
+    else if (cracks) { x = right ? 97 : 5; y = 100; off = 0; hold = 'foot'; }
+    else if (!pale && pick > 0.8) { x = 12 + random() * 76; off = 0; }
+    else if (!pale && pick > 0.62) { x = 10 + random() * 80; y = 17 + random() * 12; off = 0; }
+    const dark = Math.min(0.5, Math.hypot(x / 100 - lampX, (y / 100 - lampY) * 0.9) * 0.5);
+    const own = STUFF[room] ?? POST;
+    const drawn = 'post' in mark ? postMark(what, size, own.kind === 'wood' ? POST : own, random, 26, dark) : wallMark(what, size, room, random, dark);
+    // Words begin at the left: what is pale keeps to the first 40px there.
+    if (pale && !right) off = 12 + random() * 26 - drawn.wide / 2;
+    const down = hold === 'top' ? 0 : hold === 'foot' ? -drawn.tall : -drawn.tall / 2;
+    const flip = what === 'side' && right ? `<g transform='matrix(-1 0 0 1 ${drawn.wide} 0)'>${drawn.ink}</g>` : drawn.ink;
+    ink += `<svg x='${x.toFixed(1)}%' y='${y.toFixed(1)}%' overflow='visible'><g class='k'>${by(off - drawn.wide / 2, down, flip)}</g></svg>`;
+  }
+  return picture(ink, SHADES + theTexture(), '@media(max-width:700px){.k{transform:scale(.62)}}');
+}
+
+/** The posts at the two sides of the drill cabinet's room, 20 px wide and as tall as the screen; and a ring rope, as long as it is. */
+export function post(share: number): string {
+  const marks = soFar(share, 'post');
+  if (marks.length === 0) return 'none';
+  afresh();
+  return picture(marks.map(({ what, size, index }) => {
+    const random = randomOf(`post/${index}`);
+    const drawn = postMark(what, size, POST, random, 20, 0.12);
+    return `<svg x='50%' y='${(10 + random() * 78).toFixed(0)}%' overflow='visible'>${by(-drawn.wide / 2, -drawn.tall / 2, drawn.ink)}</svg>`;
+  }).join(''), SHADES + theTexture());
+}
+export function rope(share: number, which: number): string {
+  const wraps = soFar(share, 'post').filter((one) => one.what === 'tape').flatMap(({ size, index }) => Array.from({ length: size }, (_, k) => ({ size, words: `rope/${which}/${index}/${k}` })));
+  if (wraps.length === 0) return 'none';
+  afresh();
+  return picture(wraps.map(({ size, words }) => {
+    const random = randomOf(words); const drawn = taped(random, 26 + random() * 14 * size, 20, size > 1 ? 'duct' : 'cloth', (random() - 0.5) * 8);
+    return `<svg x='${(4 + random() * 92).toFixed(1)}%' overflow='visible'>${by(-drawn.wide / 2, -4, drawn.ink)}</svg>`;
+  }).join(''));
+}
+
+export const WAYS = 5;
+export function sheets(share: number, room: HouseRoom): string[] {
+  const marks = soFar(share, 'paper');
+  return Array.from({ length: WAYS }, (_, way) => { afresh(); const ink = sheet(marks, way, WAYS, spilt(room), (words) => randomOf(`${room}/${words}`)); return ink ? picture(ink, PAPER_SHADES) : 'none'; });
+}
+export function boards(share: number, room: HouseRoom): string[] {
+  const marks = soFar(share, 'post');
+  return [0, 1].map((way) => { afresh(); const ink = board(marks, way, (words) => randomOf(`${room}/${words}`)); return ink ? picture(ink) : 'none'; });
+}
+export const BUTTONS = 3;
+export function buttons(share: number, room: HouseRoom): string[] {
+  const marks = soFar(share, 'button');
+  return Array.from({ length: BUTTONS }, (_, way) => { afresh(); const ink = button(marks, way, (words) => randomOf(`${room}/${words}`)); return ink ? picture(ink) : 'none'; });
+}

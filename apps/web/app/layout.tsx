@@ -7,6 +7,7 @@ import JobBar from "@/components/JobBar";
 import PlateVariantGround from "@/components/PlateVariantGround";
 import { HOUSE_LOOK_SCRIPT } from "@/components/look/houseLookScript";
 import { LOOK_FOR_EVERYBODY } from "@/components/look/looks";
+import WallWear from "@/components/look/WallWear";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { OrganizationProfileProvider } from "@/components/OrganizationProfileProvider";
 import {
@@ -122,6 +123,9 @@ export default async function RootLayout({
               component, and the PLATES section of design-system/ppbf.css for
               the cascade half. */}
           <PlateVariantGround>
+            {/* What a program's wear has left on the walls. First, so that it is
+                painted right over the wall and under everything else. */}
+            <WallWear />
             <OrganizationProfileProvider profile={gym}>
               <GlobalRoleHeader />
               {children}
