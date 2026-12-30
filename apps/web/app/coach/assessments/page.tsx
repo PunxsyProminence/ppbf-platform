@@ -539,7 +539,7 @@ export default function CoachAssessmentsPage() {
         .map((i) => ({ id: i.assessment_id, on: i.administered_on, text: `${i.value} ${i.unit} (version ${i.protocol_version})` })),
     ];
     if (results.length === 0) {
-      if (!data) return null;
+      if (!data || dataState === 'unavailable') return null;
       return (
         <span className="block t-body text-[color:var(--bone-300)]">
           {!recordedHere
@@ -755,7 +755,7 @@ export default function CoachAssessmentsPage() {
               {/* SKREG-1: a newer rating lower than an earlier one, shown for the
                   coach to judge. Information only: no alert role, no colour state,
                   no count or score. An unchecked answer never reads as "none". */}
-              {(data.history.some((h) => h.kind === 'skill_rating')
+              {dataState !== 'unavailable' && (data.history.some((h) => h.kind === 'skill_rating')
                 || data.history_truncated
                 || (data.skill_ratings_went_back?.length ?? 0) > 0) && (
                 <div data-testid="skill-ratings-went-back" className={wear('space-y-[var(--s2)]', s.lower)}>
@@ -922,7 +922,7 @@ export default function CoachAssessmentsPage() {
               </form>
             </section>
 
-            <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.past}`)}>
+            {dataState !== 'unavailable' && <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.past}`)}>
               <h2 className="t-eyebrow">History{athleteName ? ` for ${athleteName}` : ''}</h2>
               {data.history_truncated && (
                 <p className="t-body text-[color:var(--bone-300)]">
@@ -982,7 +982,7 @@ export default function CoachAssessmentsPage() {
                   })}
                 </>
               )}
-            </section>
+            </section>}
           </>
         )}
         </>)}

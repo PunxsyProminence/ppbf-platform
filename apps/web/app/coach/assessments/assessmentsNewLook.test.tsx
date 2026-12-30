@@ -207,6 +207,19 @@ describe('says, offers and asks for what the old look does', () => {
     expect(valueOf('Result (m/s)')).toBe('1.9');
   });
 
+  it('says nothing of what is on file from a record that could not be read again', async () => {
+    // The sheets stay for what is typed on them. What they say of the past would be from before the save: a first jump, saved,
+    // stood over "Nothing recorded yet." and invited a second one.
+    const box = await open('new', { record: NOTHING_YET, again: 'fails' });
+    await pick();
+    expect(box.textContent).toContain('Nothing recorded yet.');
+    rate('Jab System', '2'); await press('Save ratings');
+    expect(screen.getByRole('status').textContent).toContain('The history could not be reloaded; refresh to see it.');
+    for (const claim of ['Nothing recorded yet.', 'Save the result first', 'Lower than an earlier rating']) expect(box.textContent).not.toContain(claim);
+    expect(screen.queryByRole('heading', { name: /^History/ })).toBeNull();
+    expect(document.querySelector('input[type="radio"]')).not.toBeNull();
+  });
+
   it('with nothing picked, or a rating taken back: nothing is sent', async () => {
     const seen = await bothWays({}, async () => { await pick(); rate('Jab System', '2'); rate('Jab System', ''); await press('Save ratings'); });
     expect(seen.notices).toContain('alert Rate at least one skill family.');
