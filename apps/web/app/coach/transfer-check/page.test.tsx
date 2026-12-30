@@ -102,7 +102,10 @@ async function pick(athleteId: string) {
   });
 }
 
+// In the old look by name: "practice: 8 of 9 made" is one line only there, so nobody could find it in the new one. The new
+// look is held to the same promise in transferCheckNewLook.test.tsx.
 test('an athlete the server refuses shows nothing from the athlete before', async () => {
+  wearTheOldLook();
   global.fetch = mockRosterFetch((athleteId) => (athleteId === 'ath-1'
     ? okJson({ items: READOUT })
     : ({ ok: false, status: 403, json: async () => ({ error: 'Forbidden' }) }) as Response));
@@ -110,6 +113,7 @@ test('an athlete the server refuses shows nothing from the athlete before', asyn
   await act(async () => { render(<TransferCheckPage />); });
   await pick('ath-1');
   expect(await screen.findByText('not transferring')).toBeTruthy();
+  expect(screen.getByText(/practice: 8 of 9 made/)).toBeTruthy();
 
   await pick('ath-2');
   expect(await screen.findByText('Unable to load the transfer check.')).toBeTruthy();

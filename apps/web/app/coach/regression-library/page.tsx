@@ -59,7 +59,7 @@ function DrillLink({ id, children }: { id: string; children: ReactNode }) {
   return <Link {...hang('inline-flex min-h-[var(--tap)] items-center underline', s.drill)} href={`/coach/drills?drill_id=${encodeURIComponent(id)}`}>{children}</Link>;
 }
 
-/** `hung`: what the card hangs under, in the new look. A picture only: the title says which level it is. */
+/** `hung`: what the card hangs under, in the new look: a ball for a level that is recorded, nothing for one that is not. */
 function Section({ title, hung = '', children }: { title: string; hung?: string; children: ReactNode }) {
   const hang = useHang();
   return (
@@ -223,10 +223,10 @@ function EasierOptionsView({ options, drills, open }: { options: EasierOptions; 
         {!drill.current_version && <p {...hang('t-body mt-[var(--s1)]', s.also)}>This is not the current version of this drill.</p>}
       </header>
 
-      <Section title="As designed: Standard (B)" hung={s.heavy}>
+      <Section title="As designed: Standard (B)" hung={options.as_designed ? s.heavy : ''}>
         <LevelBody level={options.as_designed} labelled={drill.labelled} missing="No Standard level is recorded for this drill." />
       </Section>
-      <Section title="One step easier, inside this drill: Easier (A)" hung={s.light}>
+      <Section title="One step easier, inside this drill: Easier (A)" hung={options.easier ? s.light : ''}>
         <LevelBody level={options.easier} labelled={drill.labelled} missing="No easier level is recorded for this drill." />
       </Section>
       <RecordedLinks key={drill.drill_id} options={options} drills={drills} open={open} />

@@ -19,7 +19,7 @@
   /* A framed board: oak round a coloured mat, and the sheet in it. */
   .wall { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 74px 46px; padding: 44px 16px 0; }
   .wide { grid-template-columns: minmax(0, 1fr); }
-  .board.board { --cloth: #7d1a14; --felt: #fff4d9; --band: #eadbb8; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-width: 0; padding: 0 34px 36px; border: 22px solid transparent; background: linear-gradient(rgb(255 255 255 / .16), transparent 46%) padding-box, #f3eee0 url('/look/white.webp') 0 0 / 512px padding-box, #4a2c16 url('/class-board/wood-wall.webp') center / max(100%, 900px) border-box; box-shadow: inset 0 0 0 3px #17100b, inset 0 0 0 15px var(--cloth), inset 0 0 0 18px #fbf4df, inset 0 0 40px rgb(120 84 40 / .3), 0 0 0 3px #17100b, 0 22px 26px rgb(0 0 0 / .65); }
+  .board.board { --cloth: #7d1a14; --felt: #fff4d9; --band: #eadbb8; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-width: 0; padding: 0 34px 36px; border: 22px solid transparent; background: linear-gradient(rgb(255 255 255 / .16), transparent 46%) padding-box, url('/look/white.webp') 0 0 / 512px padding-box, linear-gradient(#f3eee0, #f3eee0) padding-box, #4a2c16 url('/class-board/wood-wall.webp') center / max(100%, 900px) border-box; box-shadow: inset 0 0 0 3px #17100b, inset 0 0 0 15px var(--cloth), inset 0 0 0 18px #fbf4df, inset 0 0 40px rgb(120 84 40 / .3), 0 0 0 3px #17100b, 0 22px 26px rgb(0 0 0 / .65); }
   .board:nth-child(4n + 2) { --cloth: #1f3d5c; }
   .board:nth-child(4n + 3) { --cloth: #c58a1c; --felt: #17120e; --band: #17100b; }
   .board:nth-child(4n) { --cloth: #274a33; }

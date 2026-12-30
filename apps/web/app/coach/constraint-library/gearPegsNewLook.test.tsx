@@ -219,4 +219,12 @@ describe('the Regression Library says, offers and asks for what the old look doe
     expect(under('heavy')).toEqual(['As designed: Standard (B)']);
     expect(under('light')).toEqual(['One step easier, inside this drill: Easier (A)']);
   });
+
+  it('hangs no ball over a level that is not recorded', async () => {
+    const box = await open('new', 'easier', { detail: BARE });
+    await openHook();
+    expect(screen.getByText('No Standard level is recorded for this drill.')).toBeTruthy();
+    expect(screen.getByText('No easier level is recorded for this drill.')).toBeTruthy();
+    expect(box.querySelectorAll('.heavy, .light')).toHaveLength(0);
+  });
 });
