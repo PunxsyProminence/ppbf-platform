@@ -146,6 +146,12 @@ describe('the banners', () => {
     expect([...box.querySelectorAll('ul > li')].map((one) => one.className)).toEqual(['banner rolled', 'banner up', 'banner up', 'banner down']);
   });
 
+  it('none of them hangs over an empty list: that is a card on the wall', async () => {
+    const box = await open('new', { phases: [] });
+    expect(screen.getByText('No phases declared').closest('[data-paper]')?.className).toBe('blank');
+    expect(box.querySelector('.banner')).toBeNull();
+  });
+
   it('say a refusal on the one that was pressed, and in sight', async () => {
     const seen = jest.fn();
     Element.prototype.scrollIntoView = seen;

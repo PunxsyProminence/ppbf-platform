@@ -274,6 +274,12 @@ function RabbitHoleAuthoringPage() {
   const clear = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (newLook && event.key === 'Tab') event.currentTarget.scrollIntoView?.({ block: 'nearest' });
   };
+  // A dust sheet with no words would leave the state to a picture. The old page has no such line: it calls the list empty.
+  const onItsWay = (
+    <p className={s.slip} data-paper data-own aria-busy="true">
+      <span className="working" style={{ color: 'var(--brass-800)' }}>Loading...</span>
+    </p>
+  );
   // What is on its way to be published stays as it was sent.
   const held = newLook && isPublishing;
 
@@ -349,7 +355,7 @@ function RabbitHoleAuthoringPage() {
 
           <div {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', `${s.already} ${hereRead && !anchorLoadError && publishedHere.length > 0 ? s.strung : ''} ${!hereRead || anchorLoadError ? s.covered : ''}`)}>
             <h3 {...hang('t-label', s.term, true)}>Already Written For {anchorLabel(anchorType, anchorKey)}</h3>
-            {!hereRead ? null : anchorLoadError ? (
+            {!hereRead ? onItsWay : anchorLoadError ? (
               <p {...hang('t-body mt-[var(--s3)]', s.unread, true)}>{anchorLoadError}</p>
             ) : publishedHere.length === 0 ? (
               <p {...hang('t-muted mt-[var(--s3)]', s.slip, true)}>
@@ -451,6 +457,7 @@ function RabbitHoleAuthoringPage() {
               above -- so past that many lessons this is the most recently
               worked-on slice and the rest is not reachable from this page. */}
           <h2 {...(newLook ? { className: s.tape, 'data-paper': true } : title)}>What This Gym Has Written Lately</h2>
+          {newLook && !listRead && !loadError ? onItsWay : null}
           {allLessons.length === 0 && !loadError && (listRead || !newLook) ? (
             <p {...hang('t-muted', s.slip, true)}>
               No rabbit holes have been written for this gym yet.

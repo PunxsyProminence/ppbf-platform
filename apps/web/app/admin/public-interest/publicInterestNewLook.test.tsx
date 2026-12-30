@@ -133,6 +133,11 @@ describe('the slips', () => {
     expect([...box.querySelectorAll('article')].map((one) => one.className)).toEqual(['slip onThePad', 'slip onTheSpike', 'slip inTheClip']);
   });
 
+  it('an empty list wears none of that: it is a note, and no slip', async () => {
+    await open('new', { list: [] });
+    expect(screen.getByText('No submissions match this filter.').className).toBe('blank');
+  });
+
   it('say a refusal on the one that was pressed, and in sight', async () => {
     const seen = jest.fn();
     Element.prototype.scrollIntoView = seen;

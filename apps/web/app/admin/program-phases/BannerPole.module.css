@@ -91,9 +91,11 @@
   }
   .down::after { content: none; }
 
-  /* A banner with nothing lettered on it. */
-  .blank.blank { max-width: 720px; padding-bottom: 70px; }
-  .blank > div { flex: 1 1 100%; border: 0; background: none; }
+  /* No phase: a card tacked to the wall where they hang. It is no banner, or it would wear how a phase stands. */
+  .blank.blank { justify-self: start; max-width: 720px; padding: 30px 18px 18px; background: radial-gradient(circle at 50% 14px, #f4f0e2 0 2px, #6f6a5c 3px 6px, transparent 7px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 12px rgb(0 0 0 / .55); }
+  .blank > div { padding: 24px 28px 22px; }
+  .blank > div > div { font-size: 28px; }
+  .blank > div > p { margin-bottom: 0; font-size: 20px; }
 
   .doors { display: flex; flex-wrap: wrap; gap: 16px; }
 
@@ -106,6 +108,6 @@
     .ask { padding: 14px; }
   }
 }
-@media (forced-colors: active) { .banner.banner, .stretched.stretched { border: 2px solid; } }
+@media (forced-colors: active) { .banner.banner, .blank.blank, .stretched.stretched { border: 2px solid; } }
 /* On paper: one phase after another, ruled off. */
 @media print { .room { display: block; } .room > * + * { margin-top: 20px; } .banner { padding: 10px 0; border-top: 1px solid #000; break-inside: avoid; } .painted { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .name { font-weight: 700; } }

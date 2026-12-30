@@ -80,7 +80,7 @@
   .line { display: grid; justify-items: start; gap: 10px; }
   .line > span { white-space: normal; }
   .what { font: 700 21px/1.35 var(--font-body); }
-  .value.value { margin: 14px 0; padding: 12px 0 8px; border-block: 3px double #17100b; font: 400 46px/1.1 var(--typed); }
+  .value.value { margin: 14px 0; padding: 12px 0 8px; border-block: 3px double #17100b; font: 400 clamp(32px, 10.4vw, 46px)/1.1 var(--typed); }
   .value > span > span { font-size: 23px; }
   .none.none { margin: 14px 0; padding: 13px 16px 11px; border: 3px dashed #574937; background: repeating-linear-gradient(135deg, rgb(87 73 55 / .13) 0 2px, transparent 2px 11px); font: 400 22px/1.4 var(--typed); }
   .quality.quality { font: 400 20px/1.5 var(--typed); }
@@ -100,7 +100,8 @@
   .days label { font-size: 19.5px; }
   .days input { max-width: 100%; min-width: 0; font-size: 20px; }
   .card { overflow-x: auto; }
-  .totals { width: 100%; border-collapse: collapse; }
+  /* A column is never narrower than its longest word: the room breaks a long name anywhere, and here that cut "Sessions" in two. */
+  .totals { width: 100%; border-collapse: collapse; overflow-wrap: break-word; }
   .totals caption { padding-bottom: 10px; font: 400 25px/1.2 var(--head); color: #17120e; text-align: left; text-transform: uppercase; }
   .totals :is(th, td) { padding: 10px 12px; border: 0; border-bottom: 2px solid rgb(23 16 11 / .42); font: 600 20px/1.35 var(--font-body); text-align: left; vertical-align: top; }
   .totals th { font-weight: 800; }
@@ -138,6 +139,14 @@
     .printed.printed { padding-inline: 20px; }
     .totals :is(th, td) { padding: 8px 5px; font-size: 19.2px; }
     .totals :is(th, td):first-child { padding-left: 0; }
+  }
+  /* Four columns of whole words do not fit a phone: what a row is about takes a line of its own over its three numbers. */
+  @media (max-width: 440px) {
+    .card.card { padding-inline: 12px; }
+    .totals tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 2px solid rgb(23 16 11 / .42); }
+    .totals thead tr { border-bottom: 4px solid #17100b; }
+    .totals tr > :is(th, td) { padding: 0 9px 8px 0; border: 0; }
+    .totals tr > :first-child { grid-column: 1 / -1; padding-block: 8px 2px; }
   }
 }
 @media (forced-colors: active) { .pad, .picker.picker, .slip.slip, .printed.printed, .card.card, .scrap.scrap, .says.says { border: 2px solid; } }

@@ -57,6 +57,8 @@
   .roll li:has(button) > span { min-width: 0; font-size: 20px; }
   .roll li:has(button) > span + span { grid-row: 2; font-weight: 700; }
   .roll li > button { grid-area: 1 / 2 / span 2; }
+  /* A refusal, under what was pressed. */
+  .roll p[role='alert'] { grid-column: 1 / -1; flex-direction: column; gap: 4px; min-width: 0; margin: 12px 0 4px; padding: 14px 18px; color: #17120e; font-weight: 700; overflow-wrap: anywhere; }
 
   /* The stages: a wrap for each group. */
   .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 46px 44px; align-items: start; }

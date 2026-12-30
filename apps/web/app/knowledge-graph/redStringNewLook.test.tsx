@@ -159,9 +159,15 @@ describe('the rabbit holes say, offer and ask for what the old look does', () =>
   });
 
   it('while the lists are on their way, but calls neither of them empty', async () => {
-    const seen = await bothWays('holes', { here: 'waiting', all: 'waiting' }, undefined, (one) => ({ ...one, words: one.words.filter((word) => !TOO_EARLY.test(word)) }));
+    // The old page has no loading line to compare with, so the new one's are left out here and counted below.
+    const seen = await bothWays('holes', { here: 'waiting', all: 'waiting' }, undefined, (one) => ({ ...one, words: one.words.filter((word) => !TOO_EARLY.test(word) && word !== 'SPAN Loading...'), notices: one.notices.filter((notice) => !notice.endsWith(' Loading...')) }));
     expect(seen.words.some((word) => TOO_EARLY.test(word))).toBe(false);
-    expect(document.querySelectorAll('.covered')).toHaveLength(2);
+    // Each dust sheet says in words that its list is on its way.
+    expect([...document.querySelectorAll('.covered')].map((one) => one.querySelector('[aria-busy="true"] > .working')?.textContent)).toEqual(['Loading...', 'Loading...']);
+  });
+
+  it.each([['read', {}], ['failed', { here: 'fails', all: 'fails' }]] as [string, Server][])('with no loading line left once the lists have %s', async (_how, server) => {
+    expect((await open('holes', 'new', server)).textContent).not.toContain('Loading...');
   });
 
   it.each([['saved', 'Published. It is on every surface that shows this anchor.'], ['refused', 'That cannot be done.'], ['lost', 'Failed to fetch']] as const)('with a new lesson that is %s', async (how, says) => {

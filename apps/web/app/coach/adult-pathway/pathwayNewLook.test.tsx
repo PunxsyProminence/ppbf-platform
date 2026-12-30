@@ -56,16 +56,19 @@ async function open(look: 'old' | 'new', server: Server) {
 }
 const press = async (name: string, nth = 0) => { fireEvent.click(screen.getAllByRole('button', { name })[nth]); await settle(); };
 
-/** Every word with the kind of part it stands in, every control as it stands, and every notice and named part. */
+/** Every word with the kind of part it stands in, every control as it stands, and every notice and named part. What a
+ *  refused press came to is apart, under `refusal`: the old look says it at the foot of the panel, the new one where the press was. */
 function told(box: HTMLElement) {
   const words: string[] = [];
+  const refused = box.querySelector('[data-pathway-roster] p[role="alert"]');
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
+  while (walker.nextNode()) if (walker.currentNode.textContent?.trim() && !refused?.contains(walker.currentNode)) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
   const offers = [...box.querySelectorAll('a, button, input, select, textarea')].map((one) => [
     one.tagName, one.id, one.getAttribute('aria-label') ?? one.textContent, one.getAttribute('aria-expanded'), one.getAttribute('href'), (one as HTMLInputElement).value, (one as HTMLInputElement).disabled,
   ].join('|'));
-  const notices = [...box.querySelectorAll('[role="alert"], [role="status"], [aria-label], [aria-labelledby]')].map((one) => `${one.getAttribute('role')} ${one.getAttribute('aria-label')} ${one.textContent}`);
-  return { words, offers, notices, gate: box.querySelector('[data-gate]')?.getAttribute('data-gate'), asked: [...asked] };
+  const without = (one: Element) => (refused && one.contains(refused) ? (one.textContent ?? '').replace(refused.textContent ?? '', '') : one.textContent);
+  const notices = [...box.querySelectorAll('[role="alert"], [role="status"], [aria-label], [aria-labelledby]')].filter((one) => one !== refused).map((one) => `${one.getAttribute('role')} ${one.getAttribute('aria-label')} ${without(one)}`);
+  return { words, offers, notices, refusal: refused?.textContent ?? null, gate: box.querySelector('[data-gate]')?.getAttribute('data-gate'), asked: [...asked] };
 }
 async function bothWays(server: Server, then: () => Promise<void> | void = () => {}) {
   const seen = [];
@@ -117,7 +120,7 @@ describe('says, offers and asks for what the old look does', () => {
   it.each(['saved', 'refused', 'lost', 'waiting'] as const)('with a goal ticked that is %s', async (write) => {
     const seen = await bothWays({ write }, async () => { await press('Pathway'); await press('Tick: Stance and guard'); });
     expect(seen.asked.filter((one) => one.includes('"confirm"'))).toEqual(['POST /api/pilot/coach/adult-pathway {"athlete_id":"ath-1","action":"confirm","stage_key":"T1","goal_key":"stance_guard"}']);
-    expect(seen.notices.includes('alert null That cannot be done.')).toBe(write === 'refused');
+    expect(seen.refusal).toBe({ saved: null, waiting: null, refused: 'That cannot be done.', lost: 'The reply was lost, so this may or may not have saved. This is what is saved now.' }[write]);
   });
 
   it('with a stage that asks for a reason, and closed again', async () => {
@@ -134,13 +137,38 @@ describe('the wraps', () => {
     expect(new Set([...box.querySelectorAll('[data-pathway-roster] > li')].map((one) => one.className))).toEqual(new Set(['roll']));
   });
 
-  it('bring a refusal at the foot of an open one into sight, once', async () => {
+  it('say a refusal under the goal that was pressed, as an alert, and bring it into sight once', async () => {
     const seen = jest.fn();
     Element.prototype.scrollIntoView = seen;
+    try {
+      await open('new', { write: 'refused' });
+      await press('Pathway');
+      await press('Tick: Stance and guard');
+      const refusal = screen.getByRole('alert');
+      expect(seen.mock.contexts).toEqual([refusal]);
+      expect(refusal.className).toBe('alert alert--warning');
+      expect(refusal.closest('li:not(.roll)')?.querySelector('span')?.textContent).toBe('Stance and guard');
+      await press('Untick');
+      expect(screen.getByRole('alert').closest('li:not(.roll)')?.querySelector('span')?.textContent).toBe('Footwork');
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it('say a refused stage under its own button', async () => {
     await open('new', { write: 'refused' });
     await press('Pathway');
+    fireEvent.change(screen.getByLabelText('Lane'), { target: { value: 'non_contact' } });
+    await press('Set stage');
+    expect(screen.getByRole('alert').previousElementSibling?.textContent).toBe('Set stage');
+  });
+
+  it('name what was refused when the goals could not be read again', async () => {
+    const server: Server = { write: 'refused' };
+    await open('new', server);
+    await press('Pathway');
+    server.reading = 'fails';
     await press('Tick: Stance and guard');
-    expect(seen.mock.contexts.map((one) => (one as HTMLElement).textContent)).toEqual(['That cannot be done.']);
-    delete (Element.prototype as Partial<Element>).scrollIntoView;
+    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual(['This athlete’s pathway could not be read just now.Check again', 'Stance and guardThat cannot be done.']);
   });
 });

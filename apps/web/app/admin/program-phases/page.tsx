@@ -295,7 +295,7 @@ export default function ProgramPhasesPage() {
               <span className="working">Loading phases...</span>
             </div>
           ) : items.length === 0 && !errorMessage ? (
-            <div {...hang('mat-leather rounded-[var(--r-lg)]', `${s.banner} ${s.up} ${s.blank}`, true)}>
+            <div {...hang('mat-leather rounded-[var(--r-lg)]', s.blank, true)}>
               <div className="empty">
                 <div className="empty-title">No phases declared</div>
                 <p className="empty-msg mx-auto">A program with no declared phase is an honest blank, not a default.</p>

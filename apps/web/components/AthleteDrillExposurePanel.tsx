@@ -54,25 +54,27 @@ function BucketTable({ caption, firstColumn, buckets, drawn }: {
   buckets: ExposureBucket[];
 }) {
   const { as } = drawnAs(drawn);
+  // On a phone the new look lays a row out as a grid, and some browsers then stop telling a screen reader that it is one.
+  const is = (role: string) => (drawn ? { role } : {});
   return (
     <div {...as('card', 'mt-[var(--s3)] overflow-x-auto', true)}>
-      <table {...as('totals', 'ledger')}>
+      <table {...is('table')} {...as('totals', 'ledger')}>
         <caption {...(drawn ? {} : { className: 'text-left' })}>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{firstColumn}</th>
-            <th scope="col">Sessions</th>
-            <th scope="col">Reps</th>
-            <th scope="col">Planned minutes</th>
+        <thead {...is('rowgroup')}>
+          <tr {...is('row')}>
+            <th scope="col" {...is('columnheader')}>{firstColumn}</th>
+            <th scope="col" {...is('columnheader')}>Sessions</th>
+            <th scope="col" {...is('columnheader')}>Reps</th>
+            <th scope="col" {...is('columnheader')}>Planned minutes</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody {...is('rowgroup')}>
           {buckets.map((bucket) => (
-            <tr key={bucket.key}>
-              <th scope="row">{bucket.label}</th>
-              <td>{bucket.sessions}</td>
-              <td>{repsCell(bucket)}</td>
-              <td>{minutesCell(bucket)}</td>
+            <tr key={bucket.key} {...is('row')}>
+              <th scope="row" {...is('rowheader')}>{bucket.label}</th>
+              <td {...is('cell')}>{bucket.sessions}</td>
+              <td {...is('cell')}>{repsCell(bucket)}</td>
+              <td {...is('cell')}>{minutesCell(bucket)}</td>
             </tr>
           ))}
         </tbody>

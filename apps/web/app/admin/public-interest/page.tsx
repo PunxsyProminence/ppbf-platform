@@ -162,7 +162,7 @@ export default function PublicInterestReviewPage() {
         {saidAt ? null : refused}
         {loading ? <p {...draw('t-body', s.wait)}>Loading submissions...</p> : null}
         {!loading && items.length === 0 && !error ? (
-          <p {...draw('t-body', `${s.slip} ${s.onThePad} ${s.blank}`, true)}>No submissions match this filter.</p>
+          <p {...draw('t-body', s.blank, true)}>No submissions match this filter.</p>
         ) : null}
 
         <section {...draw('space-y-[var(--s4)]', s.desk)}>
