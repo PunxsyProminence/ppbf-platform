@@ -279,13 +279,15 @@ function checkOption(
   const notOrdered: NotOrderedReason[] = [];
   const toConfirm: OptionLimits['toConfirm'] = [];
 
-  // A free-text step is never trusted (section 6). Any other level that is not known matters only where a contact
-  // limit applies: for an adult, a limit that is not set stops nothing.
+  // A free-text step is never trusted (section 6), nor is a step that cannot be read: it may be one. Any other level
+  // that is not known matters only where a contact limit applies: for an adult, a limit that is not set stops nothing.
   const contactCap = reading.contactCap;
   const contactLimitApplies = athleteIsMinor || contactCap === 'unavailable'
     || (contactCap !== null && (contactCap.highest_allowed_stage !== null || contactCap.max_hard_open_sessions_per_7_days !== null));
   if (option.kind === 'workout' && workoutSteps(option).some((step) => step !== null && step.freeText !== false)) notOrdered.push({ reason: 'free_text_item' });
-  else if (level === 'not_known' && contactLimitApplies) notOrdered.push({ reason: 'contact_level_not_known' });
+  else if (level === 'not_known' && (contactLimitApplies || (option.kind === 'workout' && workoutSteps(option).includes(null)))) {
+    notOrdered.push({ reason: 'contact_level_not_known' });
+  }
   for (const limit of unreadable) {
     if (mayTouch(limit, level)) notOrdered.push({ reason: 'limit_not_read', limit });
   }

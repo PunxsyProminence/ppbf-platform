@@ -162,6 +162,12 @@ describe('what cannot be read stays unread, never "none" and never a throw', () 
     expect(only(minor, workout([STEP])).status).toBe('clear');
     expect(only(minor, workout(holed))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
     expect(only(minor, workout([STEP, undefined]))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
+    // An adult with no limits set: a step that cannot be read may be free text, so the workout is held back for anyone.
+    expect(only(adult, workout([STEP])).status).toBe('clear');
+    for (const items of [holed, [STEP, undefined], [STEP, null], null]) {
+      expect([items, only(adult, workout(items))]).toEqual([items, expect.objectContaining({
+        status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] })]);
+    }
     // The steps that can be read still count: an open-sparring step beside a hole passes a conditioned stage.
     expect(only(minor, workout([{ ...STEP, storedLevel: 'open_sparring' }, , ]))).toMatchObject({
       status: 'past_limit', pastLimits: [{ limit: 'highest_allowed_stage', optionLevel: 'open_sparring' }] });

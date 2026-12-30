@@ -210,6 +210,10 @@ const CASES: readonly GoldenCase[] = [
   limits('not-ordered-and-unconfirmed', 'not ordered and not confirmed', adult('unavailable', { heat_exposure_minutes_per_session: HEAT }), ONE, { confirmations: [] }),
   limits('no-options', 'nothing to list', minor(), []),
   limits('minor-step-null', 'a minor\'s workout with a step that is null: not known, so not ordered', minor(), [workout('fake-workout-null-step', [item(), null as unknown as WorkoutItemContact])]),
+  limits('adult-step-null', 'an adult with no limits set, a workout with a step that is null: it may be free text, so not ordered',
+    adult(), [workout('fake-workout-null-step', [item(), null as unknown as WorkoutItemContact])]),
+  limits('adult-steps-not-a-list', 'an adult with no limits set, a workout whose steps are not a list: not ordered',
+    adult(), [{ key: 'fake-workout-no-list', kind: 'workout', items: null } as unknown as ImprovementOption]),
   limits('duplicate-key', 'two options under one key: thrown, never listed', adult(), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
   limits('duplicate-key-stopped', 'two options under one key on a list that stops: the stop comes first', minor(null), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
 
