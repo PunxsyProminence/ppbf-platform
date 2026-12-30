@@ -1,0 +1,86 @@
+/* THE DOOR REGISTER: the bound book on its stand by the door. A tab along its head for each role; until one is pulled the
+   book lies shut with a label on its cover, and then it opens on that role's page: a room at a time, a ruled line for
+   each door, and a door drawn open or shut beside the words that say whether it opens for you. A DESK ROOM: the office
+   works here sitting down. Drawn here; no photograph, no logo. Buttons, stamps and notices are the house look's. */
+
+.room { --ajar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 49'%3E%3Cpath d='M3 47V3h30v44' fill='%23ffe08a' stroke='%2317100b' stroke-width='4'/%3E%3Cpath d='M0 47h36' stroke='%2317100b' stroke-width='3'/%3E%3Cpath d='M5 5l17 6v36L5 47z' fill='%232f6b4a' stroke='%2317100b' stroke-width='2'/%3E%3Ccircle cx='18' cy='29' r='2' fill='%23ffe3a6'/%3E%3C/svg%3E"); --barred: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 49'%3E%3Cpath d='M3 47V3h30v44' fill='%236b4a30' stroke='%2317100b' stroke-width='4'/%3E%3Cpath d='M0 47h36' stroke='%2317100b' stroke-width='3'/%3E%3Cpath d='M9 9h18v14H9zM9 28h18v14H9z' fill='none' stroke='%2317100b' stroke-width='2.4'/%3E%3Ccircle cx='27' cy='26' r='2.4' fill='%23e9e1cd' stroke='%2317100b'/%3E%3C/svg%3E"); }
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+
+@media screen {
+  .room { --t-xs: 17px; --t-sm: 18px; --t-xl: clamp(34px, 4.6vw, 60px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; max-width: 1320px; margin: 0 auto; }
+  .top > p { max-width: 78ch; margin-top: 10px; font-size: 18.5px; line-height: 1.45; }
+  .top > h1 { margin-top: 6px; }
+
+  /* The boards of the book: dark leather, brass at the corners, standing on the lip of an oak stand. */
+  .book { position: relative; min-width: 0; padding: 24px 24px 30px; background: linear-gradient(135deg, #f0c266 0 6px, #17100b 6px 8px, #b98a3a 8px 27px, #17100b 27px 29px, transparent 29px) 0 0 / 46px 46px no-repeat, linear-gradient(225deg, #f0c266 0 6px, #17100b 6px 8px, #b98a3a 8px 27px, #17100b 27px 29px, transparent 29px) 100% 0 / 46px 46px no-repeat, linear-gradient(45deg, #f0c266 0 6px, #17100b 6px 8px, #b98a3a 8px 27px, #17100b 27px 29px, transparent 29px) 0 100% / 46px 46px no-repeat, linear-gradient(315deg, #f0c266 0 6px, #17100b 6px 8px, #b98a3a 8px 27px, #17100b 27px 29px, transparent 29px) 100% 100% / 46px 46px no-repeat, linear-gradient(100deg, rgb(255 255 255 / .1), transparent 30% 70%, rgb(0 0 0 / .4)), #3d1512; box-shadow: inset 0 0 0 3px #17100b, inset 0 0 0 7px rgb(240 194 102 / .3), 0 9px 0 #7d5230, 0 13px 0 #2a180c, 0 28px 30px rgb(0 0 0 / .7); }
+  /* The ribbon that keeps the place. */
+  .open::after { content: ''; position: absolute; z-index: 1; right: 64px; bottom: -44px; width: 26px; height: 74px; background: linear-gradient(90deg, #7a1510, #c22a20 45%, #8d1610); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 13px), 0 100%); }
+  .index { padding: 6px 14px 0; }
+  .asks.asks { margin: 0; font-size: 24px; }
+  .index > .asks { padding: 0 24px; }
+
+  /* The tabs. The one that is pulled stands higher, is the colour of the page, and has the red bar. */
+  .tabs { display: flex; flex-wrap: wrap; gap: 10px 6px; align-items: end; margin-top: 14px; }
+  .tab { --stock-tint: #dcc79a; min-height: 50px; padding: 9px 17px 8px; border: 3px solid #17100b; border-bottom-width: 0; border-radius: 11px 11px 0 0; background: linear-gradient(rgb(255 255 255 / .4), transparent 40%), var(--stock-tint); color: #17120e; font: 400 19px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; cursor: pointer; }
+  .tab:nth-child(3n + 2) { --stock-tint: #c9b48a; }
+  .tab:nth-child(3n) { --stock-tint: #d8cfb6; }
+  .tab:hover { --stock-tint: #fff3cf; }
+  .tab[aria-pressed='true'] { min-height: 60px; padding-top: 16px; background: #f6f2e6; box-shadow: inset 0 9px 0 #a3211a; }
+
+  /* What is read before the page itself: on the same paper. */
+  .note, .pasted { background: #f3eee0 url('/look/white.webp') 0 0 / 512px; color: #17120e; }
+  .index > .note { margin: 0 -14px; max-width: none; padding: 18px 26px; border-bottom: 2px solid rgb(23 16 11 / .5); font-size: 18.5px; line-height: 1.45; }
+  .pasted { padding: 20px 26px 22px; }
+  .pasted > p { max-width: 88ch; margin-top: 8px; font-size: 18.5px; line-height: 1.5; }
+  .pasted > p > span { font-size: 18.5px; }
+  /* Shut: the label on the cover. */
+  .cover { margin-top: 0; padding: 46px clamp(6px, 7vw, 90px) 54px; border-top: 5px solid #17100b; }
+  .cover > div { max-width: 820px; margin-inline: auto; }
+  .cover > div > div:nth-child(2) { font-size: 27px; }
+
+  .page { --stock: url('/look/white.webp'); --stock-color: #f3eee0; --edge: #a3211a; min-width: 0; padding: 24px 26px 30px; }
+  .contents { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 9px 30px; margin: 18px 0 30px; }
+  .page > div > span:last-child, .contents dt { font-size: 18px; }
+  .contents > div { display: grid; grid-template-columns: minmax(150px, max-content) minmax(0, 1fr); gap: 0 14px; align-items: baseline; padding-bottom: 7px; border-bottom: 2px dotted rgb(23 16 11 / .5); }
+  .caption.caption.caption { padding: 0 0 14px; font: 400 clamp(25px, 3vw, 34px)/1.1 var(--head); letter-spacing: .01em; text-align: left; color: #17120e; }
+
+  /* The ruled lines, in blue, with the red margin after the room. */
+  .ruled.ruled { --line: #6f8ca6; font-family: var(--font-body); }
+  .ruled.ruled th { --line: #17100b; padding: 9px 12px; border-bottom: 4px solid #17100b; font-size: 17px; letter-spacing: 0; }
+  .ruled.ruled td { padding: 13px 12px 12px; border-bottom: 1.5px solid; font-size: 17.5px; line-height: 1.35; overflow-wrap: anywhere; }
+  .ruled tbody + tbody > tr:first-child > td { box-shadow: inset 0 4px 0 #17100b; }
+  .ruled .inRoom { width: 13%; }
+  .ruled tr:first-child > .inRoom { font: 400 20px/1.2 var(--head); }
+  .ruled.ruled .door { padding-left: 20px; background: linear-gradient(90deg, #a3211a 0 2px, transparent 2px 4px, #a3211a 4px 6px, transparent 6px); font-size: 19px; font-weight: 700; }
+  .door > a { display: inline-block; margin-block: -11px; padding-block: 11px; }
+  .door > span { margin-top: 3px; font-size: 17px; font-weight: 500; letter-spacing: 0; opacity: 1; }
+  .ruled.ruled .path { width: 25%; font: 600 16px/1.4 var(--font-mono); }
+  .ruled.ruled :is(.ajar, .barred) { width: 21%; min-height: 60px; padding-left: 58px; background: var(--ajar) 12px 10px / 32px 44px no-repeat; font-weight: 700; }
+  .ruled.ruled .barred { background-image: var(--barred); }
+
+  /* On a phone, and on an upright tablet, each door is an entry of its own. */
+  @media (max-width: 899px) {
+    .ruled, .ruled :is(tbody, tr) { display: block; }
+    .caption { display: block; }
+    .ruled > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .ruled > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 13px 0 14px 14px; border-left: 5px double #a3211a; border-bottom: 1.5px solid #86a0b8; }
+    .ruled > tbody:first-of-type > tr:first-child, .ruled tbody + tbody > tr:first-child { border-top: 4px solid #17100b; }
+    .ruled.ruled.ruled td { width: auto; min-height: 0; padding: 0; border: 0; box-shadow: none; }
+    .ruled.ruled.ruled .door { background: none; }
+    .ruled.ruled.ruled :is(.ajar, .barred) { min-height: 44px; margin-top: 5px; padding: 10px 0 0 44px; background-position: 0 0; }
+  }
+  @media (max-width: 620px) {
+    .book { margin-inline: -6px; padding: 18px 10px 24px; background-size: 30px 30px, 30px 30px, 30px 30px, 30px 30px, auto, auto; }
+    .index { padding-inline: 6px; }
+    .index > .note { margin-inline: -6px; }
+    .tab { flex: 1 1 auto; padding-inline: 12px; }
+    .index > .note, .pasted, .page { padding-inline: 16px; }
+    .contents > div { grid-template-columns: minmax(0, 1fr); }
+    .open::after { right: 30px; }
+  }
+  @media (max-height: 560px) { .room.room :is(a, button) { scroll-margin-block: min(228px, 60vh) 12px; } }
+}
+/* Colours the reader's own: the tab that is pulled has the heavier edge. */
+@media (forced-colors: active) { .book, .cover, .note, .pasted, .page { border: 2px solid; } .tab[aria-pressed='true'] { border: 7px double; } }
+/* On paper it is the ruled table alone. */
+@media print { .room > * + *, .book > * + * { margin-top: 20px; } .contents { margin-block: 12px; } .ruled tr { break-inside: avoid; } .door > span { display: block; } }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useSaidInSight } from './useSaidInSight';
 import { formatGymDay } from '@/src/lib/gymTime';
 
 /*
@@ -48,20 +49,23 @@ function errorText(status: number, serverText: string | undefined): string {
   return serverText;
 }
 
-export default function ImportedTestsPanel({ athleteId, athleteName, tests, results, truncated, unavailable, onSaved }: {
+export default function ImportedTestsPanel({ athleteId, athleteName, tests, results, truncated, unavailable, onSaved, atTheTable = false }: {
   athleteId: string;
   athleteName: string;
   tests: ImportedTestInfo[];
   results: ImportedResultInfo[];
   truncated: boolean;
   unavailable: boolean;
-  /** Told when a result is saved, so the page reads this athlete's record again. */
-  onSaved: () => Promise<void> | void;
+  /** Told when a result is saved, so the page reads this athlete's record again. False: that read failed. */
+  onSaved: () => Promise<boolean | void> | void;
+  /** On the judges' table of the new look: what a save answered is brought into sight. */
+  atTheTable?: boolean;
 }) {
   const [testId, setTestId] = useState('');
   const [value, setValue] = useState('');
   const [date, setDate] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const said = useSaidInSight(atTheTable, message);
   const [saving, setSaving] = useState(false);
   // TESTPANELS-1: one request key per press of save, sent again on a retry while what is sent is
   // unchanged, so a lost reply cannot record the result twice. A refusal (4xx) wrote nothing.
@@ -155,8 +159,9 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
       // Clear only what was sent: a number typed while the save ran stays.
       // TESTPANELS-2 (36-F12): the number goes only while the test chosen is still the one sent.
       if (liveTestId.current === sentTestId) setValue((v) => (v === sentValue ? '' : v));
-      if (mounted.current) await Promise.resolve(onSaved()).catch(() => undefined);
-      setMessage({ tone: 'ok', text: afterLostReply ? 'Result saved. It is recorded once.' : 'Result saved.' });
+      const reread = mounted.current ? await Promise.resolve(onSaved()).catch(() => undefined) : undefined;
+      const done = afterLostReply ? 'Result saved. It is recorded once.' : 'Result saved.';
+      setMessage({ tone: 'ok', text: reread === false ? `${done} The list could not be reloaded; refresh to see it.` : done });
     } catch {
       await lostReply();
     } finally {
@@ -173,7 +178,7 @@ export default function ImportedTestsPanel({ athleteId, athleteName, tests, resu
       <section className={box}>
         <h2 className="t-eyebrow">{heading('Other physical tests')}</h2>
         {message && (
-          <p role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
+          <p ref={said} role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
             {message.text}
           </p>
         )}

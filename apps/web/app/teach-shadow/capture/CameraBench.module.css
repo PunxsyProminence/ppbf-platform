@@ -1,0 +1,64 @@
+/* TEACH SHADOW: filming, on the wrapping bench (../TapeBench.module.css, whose parts this page stands on). The join code is
+   lettered on a length of tape, big enough to be read off a phone held up across the gym. The camera's picture lies in the
+   bench's black top, as large as it was, with nothing on it and no colour over it.
+   A RECORDING THAT RUNS IS SAID IN WORDS, on a pale plate between red bars, as wide as the picture and right under it, with
+   Stop under that. No button looks like it. The plate and the red edge round the camera are there while the page says it is recording and at no other time: not while the camera
+   opens, and not while a recording is sent. Nothing blinks and nothing counts but what the page itself counts. */
+
+.filming.filming { max-width: 56rem; gap: 30px; padding: var(--s6) var(--s5); }
+
+/* A phone on its side: the app's bar goes with the page there, and the one at its foot stays. */
+@media (max-height: 560px) { .filming.filming :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .held) { scroll-margin-block: 12px 72px; } }
+
+@media screen {
+  @media (min-width: 1024px) { .filming.filming { padding-inline: var(--s6); } }
+  .filming > header { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 34px 36px 46px; }
+  .filming > header h1 { overflow-wrap: normal; }
+  .filming :is(p, li, legend) { font-size: 20px; line-height: 1.42; }
+  .filming label { display: block; }
+  .filming :is(select, input:not([type='file'])) { display: block; width: 100%; min-width: 0; margin-top: 6px; font-size: 20px; }
+  .note { position: relative; isolation: isolate; padding: 17px 30px 18px; }
+  .note::before, .code::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--weave), var(--cloth); clip-path: var(--both); }
+  .note > p { font-weight: 800; }
+
+  .ways, .open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+  .ways > *, .open > * { min-width: 0; }
+  .code { position: relative; isolation: isolate; padding: 18px 34px 22px; overflow-wrap: anywhere; }
+  .code > * + * { margin-top: 8px; }
+  .code > .letters { margin-top: 0; font: 400 clamp(46px, 13vw, 84px)/1.12 var(--head); letter-spacing: .14em; color: #17120e; }
+  .who { font-size: 20px; }
+  .who fieldset { min-width: 0; }
+
+  /* THE CAMERA. Its sides are the old sheet's (--s5), so that the picture is the size it was. */
+  .bed { position: relative; padding: 34px var(--s5) 30px; background: radial-gradient(circle at 12px 8px, #ffe3a6 0 2px, #a87a34 3px 5px, #0c0805 6px, transparent 7px) 0 0 / 24px 16px repeat-x, linear-gradient(#0f0b08, #0f0b08) 0 0 / 100% 16px no-repeat, linear-gradient(#241d18, #181310); box-shadow: 0 0 0 3px #0c0805, inset 0 -8px 0 #0c0805, 0 14px 22px rgb(0 0 0 / .65); text-shadow: none; }
+  .bed.running { box-shadow: 0 0 0 3px #0c0805, 0 0 0 11px #c22a1f, 0 0 0 14px #0c0805, 0 14px 26px 12px rgb(0 0 0 / .65); }
+  .stand { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 22px; align-items: end; }
+  .bed .preview { display: block; width: 100%; margin-top: 18px; background: #0c0805; outline: 3px solid #4a3f33; }
+  .bed > p { margin-top: 14px; overflow-wrap: anywhere; }
+  .bed > .rolling { margin-top: 12px; padding: 8px 18px 9px; border: solid #c22a1f; border-width: 9px 0; outline: 3px solid #0c0805; background: #fff8e6; --ink: #8f1810; color: #8f1810; font: 400 clamp(27px, 6.4vw, 36px)/1.15 var(--head); letter-spacing: .03em; text-align: center; text-transform: uppercase; }
+  .presses { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+  /* Record, and in its place Stop, across the whole width: found by a thumb without looking. */
+  .shutter > :first-child { flex: 1 1 100%; min-height: 68px; }
+  .bed > div:last-child:not(.shutter, .stand) { margin-top: 18px; }
+
+  /* Kept on this page and nowhere else yet: no clean sheet, but the board with a broken edge. */
+  .held { padding: 20px 22px 24px; border: 4px dashed #6b2a04; background: #ffe2bf; box-shadow: 0 10px 15px rgb(0 0 0 / .6); overflow-wrap: anywhere; }
+  .held > p + p { margin-top: 10px; }
+  .angles { margin: 12px 0 0; padding: 0; list-style: none; }
+  .angles li { padding: 10px 0; border-bottom: 2px solid rgb(23 16 11 / .32); }
+
+  @media (min-width: 768px) {
+    .ways { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .stand { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 619px) {
+    .filming > header { padding: 26px 22px 40px; }
+    .filming > header > div > div { margin-left: 2px; padding: 10px 16px 11px 72px; }
+    .filming > header > div > div::before, .filming > header > div > div::after { left: -4px; width: 62px; }
+    .filming > header > div > div::after { top: -12px; height: 25px; }
+    .note, .code { padding-inline: 22px; }
+    .code > .letters { letter-spacing: .08em; }
+  }
+}
+@media (forced-colors: active) { .bed, .note, .code { border: 2px solid; } .bed.running { border-width: 8px; } }
+@media print { .filming.filming { max-width: none; padding: 0; } }

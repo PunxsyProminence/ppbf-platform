@@ -7,6 +7,9 @@ import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../FilmLibrary.module.css';
 
 /*
  * The published video library, read-only (work order N7-02).
@@ -51,6 +54,10 @@ const PAGE_SIZE = 20;
 type LoadState = 'loading' | 'loaded' | 'unavailable';
 
 export default function VideoLibraryPage() {
+  // The shelves behind the lending counter, or the page as it was: the same reads and words, dressed two ways.
+  const rebuilt = useRoomLook('filmLibrary') === 'new';
+  const wear = (old: string | undefined, dressed?: string) => (rebuilt ? dressed : old);
+  const paper = rebuilt ? '' : undefined;
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -115,19 +122,19 @@ export default function VideoLibraryPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={wear('space-y-[var(--s5)]', s.room)}>
+        <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Video Library</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Video Library</h1>
           <ClusterNav cluster="film" />
           <div className="mt-[var(--s3)]"><BackHome /></div>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <p className={wear('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.lead)}>
             Every clip published to the gym&apos;s library, newest first. This page has no player.
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <div className="field">
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', s.stacks)}>
+          <div className={wear('field', `field ${s.finder}`)} data-paper={paper}>
             <label htmlFor="libraryTag" className="t-label">Tag</label>
             <select
               id="libraryTag"
@@ -142,33 +149,40 @@ export default function VideoLibraryPage() {
             </select>
           </div>
 
-          {state === 'loading' && <p className="t-body">Loading…</p>}
+          {state === 'loading' && <p className={wear('t-body', s.scrap)} data-paper={paper}>Loading…</p>}
           {state === 'unavailable' && (
-            <p role="alert" className="t-body text-[color:var(--restricted-ink)]">
+            <p role="alert" className={wear('t-body text-[color:var(--restricted-ink)]', s.unread)} data-paper={paper}>
               The library could not be loaded. Reload and try again.
             </p>
           )}
           {state === 'loaded' && items.length === 0 && (
-            <p className="t-body text-[color:var(--bone-300)]">
+            <p className={wear('t-body text-[color:var(--bone-300)]', s.scrap)} data-paper={paper}>
               {offset > 0 ? 'No more clips.' : tag ? 'No published clips with this tag.' : 'No published clips yet.'}
             </p>
           )}
           {state === 'loaded' && items.length > 0 && (
-            <ul className="space-y-[var(--s3)]">
-              {items.map((item) => (
-                <li key={item.library_id} className="border-b border-[color:var(--hide-700)] pb-[var(--s3)]">
-                  <h2 className="font-semibold text-[length:var(--t-md)]">{item.title}</h2>
-                  {item.description ? <p className="t-body mt-[var(--s1)]">{item.description}</p> : null}
-                  <p className="mt-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
-                    Published {formatGymDay(item.published_at) ?? item.published_at}
-                    {item.tags && item.tags.length > 0 ? ` · ${item.tags.join(', ')}` : ''}
-                  </p>
-                </li>
-              ))}
+            <ul className={wear('space-y-[var(--s3)]', s.shelves)}>
+              {items.map((item) => {
+                const words = (
+                  <>
+                    <h2 className={wear('font-semibold text-[length:var(--t-md)]', s.title)}>{item.title}</h2>
+                    {item.description ? <p className={wear('t-body mt-[var(--s1)]')}>{item.description}</p> : null}
+                    <p className={wear('mt-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]', s.when)}>
+                      Published {formatGymDay(item.published_at) ?? item.published_at}
+                      {item.tags && item.tags.length > 0 ? ` · ${item.tags.join(', ')}` : ''}
+                    </p>
+                  </>
+                );
+                return (
+                  <li key={item.library_id} className={wear('border-b border-[color:var(--hide-700)] pb-[var(--s3)]', s.slot)}>
+                    {rebuilt ? <div className={s.side}><div className={s.label} data-paper="">{words}</div></div> : words}
+                  </li>
+                );
+              })}
             </ul>
           )}
 
-          <div className="flex flex-wrap gap-[var(--s3)]">
+          <div className={wear('flex flex-wrap gap-[var(--s3)]', s.doors)}>
             {offset > 0 && (
               <button
                 type="button"

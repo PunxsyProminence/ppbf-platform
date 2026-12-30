@@ -1,0 +1,86 @@
+/* THE EVIDENCE CAGE, A DESK ROOM: a steel locker with a wire back. Every source stands on its shelf in a brown paper bag,
+   every document in a buff envelope, and each has one white label stuck on it with everything the record says. A bag
+   waiting for somebody stands open; one that was approved or rejected is folded over and stapled, and which of the two
+   it was is only ever said by its tag, its line and its stamp. While the list is on its way, or could not be read, the
+   cage is shut, so that nobody takes it for an empty shelf. Drawn here: no photograph, no logo, no word that is not
+   the page's. Buttons, tags and stamps are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.label, .slip, .failed { overflow-wrap: anywhere; }
+
+@media screen {
+  .top { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  /* The rule of the room: an enamel plate screwed to the wall. */
+  .rule.rule { max-width: 860px; margin: 18px 0 0; padding: 16px 40px 15px; border: 4px solid #8d1610; background: radial-gradient(circle at 18px 50%, #6d675b 0 4px, #17100b 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 18px) 50%, #6d675b 0 4px, #17100b 5px 6px, transparent 7px), linear-gradient(160deg, #fffdf4, #e6dfcb); box-shadow: 0 0 0 4px #f6f2e6, 0 0 0 6px #17100b, 0 12px 14px rgb(0 0 0 / .6); font: 400 25px/1.28 var(--head); letter-spacing: .015em; }
+  .held { max-width: 860px; margin: 24px 0 0; font: 600 20px/1.45 var(--font-body); }
+
+  .failed.failed { min-width: 0; padding: 18px 20px; border: 3px solid #17100b; border-left: 16px solid #6b2a04; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 16px rgb(0 0 0 / .6); font: 600 20px/1.4 var(--font-body); }
+  /* The word for how it stands, as big as the words beside it. */
+  :is(.what, .failed) > span { font-size: 19.5px; line-height: 1.25; }
+  :is(.what, .failed) > span > i { font-size: 1em; }
+  .failed > p:last-child { margin-top: 8px; font-size: 20px; }
+  .top > p:first-child { font-size: 19.5px; }
+  .about { margin: 12px 0 0; font: 800 20px/1.35 var(--font-body); }
+  .slip.slip { justify-self: start; max-width: 760px; margin: 0; padding: 16px 20px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .6); font: 400 20px/1.45 var(--typed); }
+
+  /* The cage: an angle-iron frame, bolts at the corners, wire at the back. */
+  .cage {
+    --wire: repeating-linear-gradient(45deg, transparent 0 20px, rgb(196 200 196 / .3) 20px 22px), repeating-linear-gradient(-45deg, transparent 0 20px, rgb(196 200 196 / .3) 20px 22px);
+    position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr)); gap: 58px 34px; align-items: end; min-width: 0; margin-top: 30px; padding: 66px 30px 34px; overflow: clip;
+    border: 16px solid; border-color: #6f7873 #3c4440 #2b312e #59625d; background: var(--wire), linear-gradient(#171b19, #0d100f);
+    box-shadow: inset 0 0 0 3px #101412, inset 0 18px 30px rgb(0 0 0 / .7), 0 0 0 3px #101412, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none;
+  }
+  .cage > .slip { grid-column: 1 / -1; }
+  /* Shut: a sheet-iron door across it, and nothing to be seen behind. */
+  .closed { min-height: 190px; background: radial-gradient(circle at calc(100% - 46px) 60%, #0d100f 0 6px, #9aa39d 7px 15px, #2b312e 16px 18px, transparent 19px), repeating-linear-gradient(rgb(255 255 255 / .1) 0 2px, rgb(0 0 0 / .2) 2px 5px, transparent 5px 34px), linear-gradient(#59625d, #39413d); }
+  .plate { position: absolute; isolation: isolate; top: 0; left: 24px; max-width: calc(100% - 48px); padding: 9px 38px 10px; font-size: 27px; }
+  .plate::before { content: ''; position: absolute; inset: 0; z-index: -1; border: 2px solid #d3d8d2; border-top: 0; background: radial-gradient(circle at 17px 50%, #d3d8d2 0 4px, transparent 5px), radial-gradient(circle at calc(100% - 17px) 50%, #d3d8d2 0 4px, transparent 5px), #17100b; box-shadow: 0 6px 10px rgb(0 0 0 / .6); }
+
+  /* What stands on the shelf. The paper is drawn behind, so its edge can be cut in teeth and the words stay whole. */
+  .bag, .envelope { position: relative; isolation: isolate; min-width: 0; }
+  .bag::before, .envelope::before { content: ''; position: absolute; inset: 0; z-index: -1; }
+  /* The shelf itself, a lip of angle iron, runs on past the last thing on it. */
+  .bag::after, .envelope::after { content: ''; position: absolute; z-index: -2; inset: auto -100vw -16px; height: 16px; background: linear-gradient(#a5ada7 0 3px, #5c6560 3px 10px, #2b312e 10px); box-shadow: 0 10px 12px rgb(0 0 0 / .6); }
+  .packed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 0 26px 26px; }
+
+  /* A brown bag: pinked along the top, creased where its sides fold in. */
+  .bag { padding-top: 64px; }
+  .bag::before {
+    --paper: linear-gradient(90deg, rgb(60 32 8 / .34) 0 2px, transparent 2px 15px, rgb(60 32 8 / .3) 15px 17px, transparent 17px calc(100% - 17px), rgb(60 32 8 / .3) calc(100% - 17px) calc(100% - 15px), transparent calc(100% - 15px) calc(100% - 2px), rgb(60 32 8 / .34) calc(100% - 2px)), linear-gradient(100deg, rgb(255 226 176 / .2), transparent 30%, rgb(70 38 10 / .16) 62%, transparent 74%, rgb(70 38 10 / .24)), #b98a55 url('/look/kraft.webp') 0 0 / 512px;
+    background: var(--paper);
+    mask: conic-gradient(from 135deg at 50% 0, #000 0 90deg, transparent 0) 50% 0 / 16px 8px repeat-x, linear-gradient(#000 0 0) 0 8px / 100% 100% no-repeat;
+  }
+  /* Its mouth is open: the dark inside shows under the back edge. */
+  .bag.open::before { background: linear-gradient(transparent 0 15px, rgb(18 8 2 / .82) 15px, rgb(40 20 6 / .5) 34px, rgb(255 230 180 / .5) 34px 36px, transparent 36px), var(--paper); }
+  /* Folded over once, and two staples through the fold. */
+  .bag.shut::before { background: linear-gradient(90deg, #e6e9e4, #8b928c) calc(50% - 60px) 24px / 26px 4px no-repeat, linear-gradient(90deg, #e6e9e4, #8b928c) calc(50% + 60px) 24px / 26px 4px no-repeat, linear-gradient(rgb(255 226 176 / .28), rgb(80 44 12 / .1) 38px, rgb(40 18 4 / .75) 41px, rgb(40 18 4 / .3) 45px, transparent 54px) 0 0 / 100% 54px no-repeat, var(--paper); }
+
+  /* A buff envelope with a string between two buttons: wound round both when it is shut, hanging from one when it is not. */
+  .envelope { padding-top: 96px; }
+  .envelope::before {
+    --button: radial-gradient(circle, #5a100c 0 3px, #a3211a 4px 12px, #4f0c08 13px 14px, transparent 15px);
+    --paper: linear-gradient(to bottom right, transparent calc(50% - 2px), rgb(70 38 10 / .5) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 2px)) 0 0 / 60px 52px no-repeat, linear-gradient(to bottom left, transparent calc(50% - 2px), rgb(70 38 10 / .5) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 2px)) 100% 0 / 60px 52px no-repeat, linear-gradient(rgb(70 38 10 / .55) 0 0) 50% 50px / calc(100% - 120px) 3px no-repeat, linear-gradient(rgb(255 246 214 / .3), transparent 60px), #d6b87c url('/look/manila.webp') 0 0 / 512px;
+    box-shadow: inset 0 0 0 2px rgb(70 38 10 / .4), inset 0 0 30px rgb(110 70 20 / .3); background: var(--paper);
+  }
+  .envelope.shut::before { background: var(--button) 50% 14px / 30px 30px no-repeat, var(--button) 50% 60px / 30px 30px no-repeat, linear-gradient(90deg, #f6f2e6 0 3px, transparent 3px 21px, #f6f2e6 21px) 50% 29px / 24px 46px no-repeat, var(--paper); }
+  .envelope.open::before { background: var(--button) 50% 14px / 30px 30px no-repeat, var(--button) 50% 60px / 30px 30px no-repeat, linear-gradient(#f6f2e6 0 0) calc(50% - 11px) 29px / 3px 58px no-repeat, var(--paper); }
+
+  /* The label: ruled like a form, striped down its edge, and all the record says is on it. */
+  .label { min-width: 0; padding: 14px 18px 16px 34px; border: 3px solid #17100b; background: repeating-linear-gradient(135deg, #a3211a 0 11px, #f6f2e6 11px 22px) 0 0 / 17px 100% no-repeat, linear-gradient(#17100b 0 0) 17px 0 / 3px 100% no-repeat, #f6f2e6 url('/look/white.webp') 0 0 / 512px; color: #17120e; box-shadow: 0 5px 9px rgb(40 18 4 / .5); }
+  .what { display: grid; justify-items: start; gap: 10px; }
+  .name { margin: 0; font: 400 24px/1.28 var(--typed); }
+  .line { margin: 10px 0 0; padding-top: 9px; border-top: 2px solid rgb(23 16 11 / .5); font: 600 19px/1.4 var(--font-body); }
+  .decide, .steps { display: flex; flex-wrap: wrap; gap: 14px; }
+  .steps > * { max-width: 100%; }
+
+  @media (max-width: 620px) {
+    .cage { margin-inline: -8px; padding: 62px 10px 26px; gap: 50px; border-width: 10px; }
+    .plate { left: 10px; max-width: calc(100% - 20px); font-size: 24px; }
+    .packed { padding: 0 14px 22px; }
+    .rule.rule { padding-inline: 34px; font-size: 21px; }
+  }
+}
+@media (forced-colors: active) { .cage, .label, .bag, .envelope, .slip.slip, .rule.rule, .failed.failed { border: 2px solid; } }
+/* On paper each record is a ruled block that is not cut in two. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .bag, .envelope { margin-top: 10px; padding: 8px 10px; border: 1px solid #000; break-inside: avoid; } }

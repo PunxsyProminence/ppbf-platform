@@ -5,6 +5,9 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import Link from 'next/link';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../import/MailRoom.module.css';
 
 // Data quality (register module 134's admin surface). One check today:
 // guardians split across two records -- the #281 import-then-invite split,
@@ -29,6 +32,11 @@ export default function DataQualityPage() {
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // In the new look this is the mail room's rack of letters held (../import/MailRoom.module.css): the same words, links and read.
+  const newLook = useRoomLook('paperwork') === 'new';
+  const hang = (old: string, made?: string, paper = false) =>
+    newLook ? { className: made, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const small = newLook ? undefined : { fontSize: 'var(--t-xs)' };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -60,11 +68,11 @@ export default function DataQualityPage() {
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...hang('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Data Quality</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Duplicate Guardians</h1>
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Duplicate Guardians</h1>
+            <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.says)}>
               Guardians split across two records — where the signed-in account may not see all of
               their own children. Merging records is a human decision about which family is which,
               so this page reports and never merges. Emails are masked; athletes are ids.
@@ -82,7 +90,7 @@ export default function DataQualityPage() {
           )}
 
           {loading ? (
-            <div className="flex justify-center py-[var(--s7)]">
+            <div {...hang('flex justify-center py-[var(--s7)]', s.sorting, true)}>
               <span className="working">Running the check...</span>
             </div>
           ) : !errorMessage && groups.length === 0 ? (
@@ -93,24 +101,24 @@ export default function DataQualityPage() {
               </div>
             </div>
           ) : (
-            <div className="space-y-[var(--s4)]">
+            <div {...hang('space-y-[var(--s4)]', s.shelves)}>
               {findings.length > 0 && (
                 <section>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Children hidden from their guardian</h2>
-                  <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
+                  <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>Children hidden from their guardian</h2>
+                  <ul {...hang('mt-[var(--s3)] space-y-[var(--s3)]', s.rack)}>
                     {findings.map((group) => (
-                      <li key={group.parent_ids.join(':')} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                        <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                          <span className="t-body font-semibold text-[color:var(--bone-100)]">{group.email}</span>
+                      <li key={group.parent_ids.join(':')} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.letter} ${s.hidden}`, true)}>
+                        <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.address)}>
+                          <span {...hang('t-body font-semibold text-[color:var(--bone-100)]')}>{group.email}</span>
                           <span className="badge badge--restricted"><i aria-hidden="true">▲</i>{group.hidden_athlete_ids.length} hidden</span>
-                          <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                          <span className="t-data" style={small}>
                             {group.record_count} records ({group.claimed_count} claimed, {group.unclaimed_count} unclaimed)
                           </span>
                         </div>
-                        <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
+                        <p className="t-data mt-[var(--s2)]" style={small}>
                           Hidden athlete ids: {group.hidden_athlete_ids.join(', ')}
                         </p>
-                        <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
+                        <p className="t-data mt-[var(--s2)]" style={small}>
                           Remediation keys — parent records: {group.parent_ids.join(', ')}
                         </p>
                       </li>
@@ -121,17 +129,17 @@ export default function DataQualityPage() {
 
               {informational.length > 0 && (
                 <section>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Split but currently harmless</h2>
-                  <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+                  <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>Split but currently harmless</h2>
+                  <p {...(newLook ? { className: s.says } : { className: 't-body mt-[var(--s2)]', style: { fontSize: 'var(--t-sm)' } })}>
                     The split is real but every child is still reachable through a claimed record.
                   </p>
-                  <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
+                  <ul {...hang('mt-[var(--s3)] space-y-[var(--s3)]', s.rack)}>
                     {informational.map((group) => (
-                      <li key={group.parent_ids.join(':')} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                        <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                          <span className="t-body font-semibold text-[color:var(--bone-100)]">{group.email}</span>
+                      <li key={group.parent_ids.join(':')} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.letter, true)}>
+                        <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.address)}>
+                          <span {...hang('t-body font-semibold text-[color:var(--bone-100)]')}>{group.email}</span>
                           <span className="badge badge--monitor"><i aria-hidden="true">◉</i>informational</span>
-                          <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                          <span className="t-data" style={small}>
                             {group.record_count} records — parent ids: {group.parent_ids.join(', ')}
                           </span>
                         </div>
@@ -143,7 +151,7 @@ export default function DataQualityPage() {
             </div>
           )}
 
-          <div className="mt-[var(--s5)] flex flex-wrap gap-[var(--s3)]">
+          <div {...hang('mt-[var(--s5)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             {/* Guardians are added and linked there (lane AS-10, OFF-21). */}
             <Link href="/admin/people" className="btn btn--ghost">Gym Office</Link>
             <BackHome />

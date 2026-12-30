@@ -14,6 +14,8 @@ import type {
 import ClusterNav from '@/components/ClusterNav';
 import { ATHLETE_INTELLIGENCE_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from '../intelligence/RingCorner.module.css';
 
 // THE SCREEN THAT READS WHAT THE ENGINE COMPUTES.
 //
@@ -106,7 +108,15 @@ const BASELINE_ITEM_LABELS: Record<string, string> = {
   mood: 'Mood (1-5)',
 };
 
-function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
+/** The corner of the ring in the new look (one room with the Morning Read), or the old drawing. The words are one. */
+const drawnAs = (corner: boolean) => ({
+  as: (mine: string, old: string, paper = false) =>
+    corner ? { className: mine, ...(paper ? { 'data-paper': true } : {}) } : { className: old },
+  size: (step: string) => (corner ? undefined : { fontSize: `var(--t-${step})` }),
+});
+
+function FormulaOutputCard({ entry, corner }: { entry: FormulaOutputEntry; corner: boolean }) {
+  const { as, size } = drawnAs(corner);
   const { result } = entry;
   const display = validationDisplay(result.validation.state);
   const computed = formatGymStamp(result.computedAt);
@@ -122,10 +132,10 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
   const provisional = checkInBaseline && result.validation.warnings.includes('SHORT_BASELINE');
 
   return (
-    <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-      <div className="flex flex-wrap items-center gap-[var(--s3)]">
+    <li {...as(s.printed, 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]', true)}>
+      <div {...as(s.line, 'flex flex-wrap items-center gap-[var(--s3)]')}>
         <span className={display.className}><i aria-hidden="true">{display.glyph}</i>{display.label}</span>
-        <span className="t-body font-semibold text-[color:var(--bone-100)]">
+        <span {...as(s.what, 't-body font-semibold text-[color:var(--bone-100)]')}>
           {result.formulaId}{baselineItem ? ` · ${baselineItem}` : ''} · {result.outputKey}
         </span>
         {provisional && (
@@ -133,7 +143,7 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
             <i aria-hidden="true">▣</i>Provisional: fewer than 14 check-ins in the last 28 days
           </span>
         )}
-        <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+        <span {...as(s.small, 't-data')} style={size('xs')}>
           formula v{result.formulaVersion} · policy {result.policyVersion}
         </span>
       </div>
@@ -141,14 +151,14 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
       {/* THE VALUE, or the named reason there is not one. A null value is never
           shown as 0, blank or a dash on its own: "no value" and "zero" are
           different facts about an athlete's training. */}
-      <p className="t-data mt-[var(--s2)] text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-lg)' }}>
+      <p {...as(result.value === null ? s.none : s.value, 't-data mt-[var(--s2)] text-[color:var(--bone-100)]')} style={size('lg')}>
         {result.value === null
           ? <span data-testid="no-value">No value — {baselineItem && result.unavailableReason === 'INSUFFICIENT_HISTORY'
               ? 'Needs 7 check-ins in the last 28 days'
               : result.unavailableReason
                 ? `${readableCode(result.unavailableReason)} (${result.unavailableReason})`
                 : 'no reason recorded'}</span>
-          : <span data-testid="value">{result.value} <span style={{ fontSize: 'var(--t-sm)' }}>{result.unit}</span></span>}
+          : <span data-testid="value">{result.value} <span style={size('sm')}>{result.unit}</span></span>}
       </p>
 
       {/* CONFIDENCE NEVER TRAVELS ALONE. MVP-10 can carry confidence
@@ -157,7 +167,7 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
           says "insufficient" over a number that is fine, so the state it
           qualifies is repeated in the same sentence rather than left to the
           badge above. */}
-      <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }} data-testid="quality-line">
+      <p {...as(s.quality, 't-body mt-[var(--s2)]')} style={size('sm')} data-testid="quality-line">
         Validation {result.validation.state} · confidence {result.quality.confidence}
         {' · '}completeness {Math.round(result.quality.completeness * 100)}%
         {result.quality.worstSourceQuality
@@ -166,12 +176,12 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
       </p>
 
       {result.validation.hardBlocks.length > 0 && (
-        <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+        <p {...as(s.small, 't-body mt-[var(--s2)]')} style={size('sm')}>
           Blocked by: {result.validation.hardBlocks.map(readableCode).join(', ')}
         </p>
       )}
       {result.validation.warnings.length > 0 && (
-        <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+        <p {...as(s.small, 't-body mt-[var(--s2)]')} style={size('sm')}>
           Warnings: {result.validation.warnings.map(readableCode).join(', ')}
         </p>
       )}
@@ -187,14 +197,14 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
           or writer for it exists, and this screen does not invent a place to
           put one. */}
       {entry.formulaRequiresHumanReview && (
-        <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }} data-testid="human-review-note">
+        <p {...as(s.small, 't-body mt-[var(--s2)]')} style={size('sm')} data-testid="human-review-note">
           This formula is defined as one whose outputs a human should read before they are
           acted on. It is a standing property of {result.formulaId}, not a review queued
           against this result.
         </p>
       )}
 
-      <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
+      <p {...as(s.when, 't-data mt-[var(--s2)]')} style={size('xs')}>
         Computed {computed ?? result.computedAt} from {result.inputObservationIds.length}
         {result.inputObservationIds.length === 1 ? ' observation' : ' observations'}
       </p>
@@ -203,6 +213,8 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
 }
 
 export default function AthleteIntelligencePage() {
+  const corner = useRoomLook('cornerNotes') === 'new';
+  const { as, size } = drawnAs(corner);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [rosterFailed, setRosterFailed] = useState(false);
@@ -308,13 +320,13 @@ export default function AthleteIntelligencePage() {
           to match the door any more, and the door in buildingMap.ts still files this page under
           `room: 'floor'` -- kept by that same decision as STRUCTURAL METADATA,
           which is routing, not appearance. */}
-      <main className="min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+      <main {...as('room', 'min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]')}>
+        <div {...as(s.room, 'mx-auto w-full max-w-4xl')}>
+          <header {...as(s.top, 'mb-[var(--s5)]')}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Athlete Intelligence</h1>
+            <h1 {...as('t-command', 't-command mt-[var(--s3)]')} style={{ fontSize: corner ? 'clamp(34px, 3.9vw, 56px)' : 'var(--t-xl)' }}>Athlete Intelligence</h1>
             <ClusterNav cluster="who-needs-me" />
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <p {...as(s.says, 't-body mt-[var(--s3)] text-[color:var(--bone-300)]', true)}>
               The latest computed value of every formula output for one athlete, with what
               qualifies it — validation, confidence, completeness and the weakest source
               behind it. These are computed automatically when a submission completes a
@@ -324,20 +336,20 @@ export default function AthleteIntelligencePage() {
           </header>
 
           {errorMessage && (
-            <div className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]" role="alert">
-              <p className="t-body font-semibold text-[color:var(--bone-100)]">{errorMessage}</p>
-              <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+            <div {...as(s.failed, 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]', true)} role="alert">
+              <p {...as(s.first, 't-body font-semibold text-[color:var(--bone-100)]')}>{errorMessage}</p>
+              <p {...as(s.small, 't-body mt-[var(--s2)]')} style={size('sm')}>
                 Nothing is shown below, because a failed read is not an empty record.
               </p>
             </div>
           )}
 
           {rosterFailed && (
-            <div className="mat-leather mb-[var(--s4)] rounded-[var(--r-md)] p-[var(--s3)]" role="alert">
-              <p className="t-body font-semibold text-[color:var(--bone-100)]">Your roster could not be loaded.</p>
+            <div {...as(s.failed, 'mat-leather mb-[var(--s4)] rounded-[var(--r-md)] p-[var(--s3)]', true)} role="alert">
+              <p {...as(s.first, 't-body font-semibold text-[color:var(--bone-100)]')}>Your roster could not be loaded.</p>
               <button
                 type="button"
-                className="btn btn--ghost mt-[var(--s2)]"
+                {...as('btn btn--ghost', 'btn btn--ghost mt-[var(--s2)]')}
                 onClick={() => { setRosterFailed(false); setRosterTry((n) => n + 1); }}
               >
                 Retry
@@ -345,7 +357,7 @@ export default function AthleteIntelligencePage() {
             </div>
           )}
 
-          <div className="field mb-[var(--s5)] md:max-w-sm">
+          <div {...as(s.picker, 'field mb-[var(--s5)] md:max-w-sm')}>
             <label className="t-label" htmlFor="intelligence-athlete">Athlete</label>
             <select id="intelligence-athlete" className="select" value={athleteId}
               onChange={(e) => { setLoading(e.target.value !== ''); setAthleteId(e.target.value); }}>
@@ -361,25 +373,25 @@ export default function AthleteIntelligencePage() {
               choose from: a failed roster read shows its own message with
               Retry, and a prompt to choose from nothing would point nowhere. */}
           {!athleteId && athletes.length > 0 && (
-            <p className="t-body mb-[var(--s5)] text-[color:var(--bone-300)]">
+            <p {...as(s.scrap, 't-body mb-[var(--s5)] text-[color:var(--bone-300)]', true)}>
               Choose an athlete to see what has been computed for them.
             </p>
           )}
 
           {athleteId && loading && (
-            <div className="flex justify-center py-[var(--s6)]">
+            <div {...as(s.scrap, 'flex justify-center py-[var(--s6)]', true)}>
               <span className="working">Reading computed values...</span>
             </div>
           )}
 
           {athleteId && !loading && outputs && (
             <>
-              <section aria-labelledby="formula-outputs-heading">
-                <h2 id="formula-outputs-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+              <section aria-labelledby="formula-outputs-heading" {...(corner ? { className: s.side } : {})}>
+                <h2 id="formula-outputs-heading" {...as(s.pad, 't-command')} style={size('lg')}>
                   Formula outputs
                 </h2>
                 {outputs.availability === 'none_recorded' ? (
-                  <div className="mat-leather mt-[var(--s3)] rounded-[var(--r-lg)]">
+                  <div {...as(s.scrap, 'mat-leather mt-[var(--s3)] rounded-[var(--r-lg)]', true)}>
                     <div className="empty">
                       <div className="empty-title">Nothing has been computed for this athlete</div>
                       <p className="empty-msg mx-auto">
@@ -389,11 +401,12 @@ export default function AthleteIntelligencePage() {
                     </div>
                   </div>
                 ) : (
-                  <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
+                  <ul {...as(`${s.rope} ${s.tapes}`, 'mt-[var(--s3)] space-y-[var(--s2)]')}>
                     {outputs.items.map((entry) => (
                       <FormulaOutputCard
                         key={`${entry.result.formulaId}:${entry.result.outputKey}:${entry.result.resultId}`}
                         entry={entry}
+                        corner={corner}
                       />
                     ))}
                   </ul>
@@ -404,42 +417,42 @@ export default function AthleteIntelligencePage() {
                   rendered on the surface that owns it; saying here whether
                   there is anything to go and read costs one line and creates
                   no second version of the record to disagree with. */}
-              <section aria-labelledby="elsewhere-heading" className="mt-[var(--s5)]">
-                <h2 id="elsewhere-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+              <section aria-labelledby="elsewhere-heading" {...as(s.side, 'mt-[var(--s5)]')}>
+                <h2 id="elsewhere-heading" {...as(s.pad, 't-command')} style={size('lg')}>
                   Read on their own screens
                 </h2>
-                <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+                <p {...as(s.scrap, 't-body mt-[var(--s2)]', true)} style={size('sm')}>
                   The same read carries three more sources. They are shown where they belong
                   rather than repeated here, so one record never has two screens telling
                   different stories about it.
                 </p>
-                <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
-                  <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-                    <span className="t-body font-semibold text-[color:var(--bone-100)]">Training attempts</span>
-                    <span className="t-body"> — {availabilityLine(
+                <ul {...as(s.rope, 'mt-[var(--s3)] space-y-[var(--s2)]')}>
+                  <li {...as(s.slip, 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]', true)}>
+                    <span {...as(s.first, 't-body font-semibold text-[color:var(--bone-100)]')}>Training attempts</span>
+                    <span {...as(s.count, 't-body')}> — {availabilityLine(
                       model.trainingAttempts.availability, model.trainingAttempts.items.length)}.</span>
                     {' '}<Link href="/coach/attempt-log" className="btn btn--ghost">Attempt Log</Link>
                   </li>
-                  <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-                    <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                  <li {...as(s.slip, 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]', true)}>
+                    <span {...as(s.first, 't-body font-semibold text-[color:var(--bone-100)]')}>
                       Metric transfer, last {model.metricTransfer.windowDays} days
                     </span>
-                    <span className="t-body"> — {availabilityLine(
+                    <span {...as(s.count, 't-body')}> — {availabilityLine(
                       model.metricTransfer.availability, model.metricTransfer.items.length)}.</span>
                     {' '}<Link href="/coach/transfer-check" className="btn btn--ghost">Transfer Check</Link>
                   </li>
-                  <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-                    <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                  <li {...as(s.slip, 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]', true)}>
+                    <span {...as(s.first, 't-body font-semibold text-[color:var(--bone-100)]')}>
                       Film Study a coach has accepted
                     </span>
-                    <span className="t-body"> — {availabilityLine(
+                    <span {...as(s.count, 't-body')}> — {availabilityLine(
                       model.reviewedFilmStudy.availability, model.reviewedFilmStudy.items.length)}.</span>
                     {' '}<Link href="/coach/video-analysis" className="btn btn--ghost">Video Analysis</Link>
                   </li>
                 </ul>
               </section>
 
-              <p className="t-data mt-[var(--s5)]" style={{ fontSize: 'var(--t-xs)' }}>
+              <p {...as(s.taken, 't-data mt-[var(--s5)]', true)} style={size('xs')}>
                 Read taken {formatGymStamp(model.generatedAt) ?? model.generatedAt}. Every item above
                 carries its own timestamp; this one is only when the page asked.
               </p>
@@ -448,9 +461,9 @@ export default function AthleteIntelligencePage() {
 
           {/* DRILL EXPOSURE HAS NO OTHER SCREEN, so unlike the three sources above it is rendered
               here in full. Its own read, so a failed formula read does not hide it. */}
-          {athleteId && <AthleteDrillExposurePanel key={athleteId} athleteId={athleteId} />}
+          {athleteId && <AthleteDrillExposurePanel key={athleteId} athleteId={athleteId} drawn={corner ? s : undefined} />}
 
-          <div className="mt-[var(--s5)]">
+          <div {...as(s.apron, 'mt-[var(--s5)]')}>
             <Link href="/coach/transfer-check" className="btn btn--ghost">Transfer Check</Link>{' '}
             <Link href="/coach/intelligence" className="btn btn--ghost">The Morning Read</Link>
           </div>

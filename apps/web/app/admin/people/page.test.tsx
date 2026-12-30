@@ -1002,7 +1002,8 @@ describe('the add-athlete form', () => {
     await waitFor(() => expect(bodies).toEqual([{ account_id: 'alex-login', athlete_id: 'ath-1' }]));
     expect(await screen.findByText('CDEF-3456-GHJK')).toBeTruthy();
     // The new login is not on the member list yet: the roster names it.
-    expect(screen.getByRole('heading', { name: 'Activation code for Alex Johnson' })).toBeTruthy();
+    // The button can be far down the page and the code is shown once: the slip gets the focus, and so comes into sight.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Activation code for Alex Johnson' }));
   });
 
   // F-102, Jason: "B: Change the guidance (Recommended)". The sign-in ID

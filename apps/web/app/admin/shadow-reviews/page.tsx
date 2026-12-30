@@ -1,9 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
+
+import { useAnswerInSight } from '../answerInSight';
+import { type Held, inPlace, useKeyboardOnRow } from '../heldRows';
+import s from './Clipboards.module.css';
 
 /**
  * The screen the SHADOW human-review queue never had.
@@ -198,13 +203,33 @@ function formatWhen(value: string | null): string {
   return formatGymDateTimeShort(value) ?? value;
 }
 
+/** Which ticket words are about, when they stand anywhere but on it: what its own row says of it. */
+const ticketNamed = (review: HumanReview) =>
+  `${review.category.replace(/_/g, ' ')} · ${formatWhen(review.created_at)} · ${review.account_id}`;
+
+/** What a refusal on this page is about: the list, the next 200, or the one ticket that was pressed. */
+interface PageError { readonly text: string; readonly about: 'list' | 'next' | 'ticket' }
+
+/** In the new look a ticket's facts stand down the side of its form. */
+function Side({ on, children }: { readonly on: boolean; readonly children: ReactNode }) {
+  return on ? <div className={s.side}>{children}</div> : <>{children}</>;
+}
+
 function ShadowReviewsConsole() {
+  const boards = useRoomLook('shadowReviews') === 'new';
+  const { pressed, answered } = useAnswerInSight();
   const [status, setStatus] = useState<ReviewStatus>('open');
   const [list, setList] = useState<ReviewList>('review');
   const [reviews, setReviews] = useState<HumanReview[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<PageError | null>(null);
+  /** The tickets whose decision is out. More than one can be, and each waits for its own answer. */
+  const [pending, setPending] = useState<readonly string[]>([]);
+  /** The new look says a refused decision on the ticket that was refused, so each keeps its own. */
+  /** New look: each ticket that was pressed in its place, and the status it was given once that is taken. */
+  const [held, setHeld] = useState<Record<string, Held<HumanReview> & { readonly given: ReviewStatus | null; readonly tall: number }>>({});
+  const wall = useRef<HTMLUListElement>(null);
+  const [refused, setRefused] = useState<Record<string, { readonly name: string; readonly text: string }>>({});
   /** The last shown ticket's id when the server says more may follow; null when the list is complete. */
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -255,17 +280,19 @@ function ShadowReviewsConsole() {
       const payload = await response.json() as { reviews?: HumanReview[]; nextCursor?: string | null; error?: string };
       if (ticket !== requestRef.current) return;
       if (!response.ok) {
-        setError(payload.error ?? 'Could not load the review queue.');
+        setError({ text: payload.error ?? 'Could not load the review queue.', about: 'list' });
         setReviews([]);
         setNextCursor(null);
         return;
       }
-      setReviews(payload.reviews ?? []);
+      const listed = payload.reviews ?? [];
+      setReviews(listed);
+      setHeld((current) => Object.fromEntries(Object.entries(current).filter(([id, one]) => one.given === null || !listed.some((review) => review.review_id === id))));
       setNextCursor(payload.nextCursor ?? null);
       setError(null);
     } catch {
       if (ticket !== requestRef.current) return;
-      setError('Could not reach the review queue.');
+      setError({ text: 'Could not reach the review queue.', about: 'list' });
       setReviews([]);
       setNextCursor(null);
     } finally {
@@ -285,6 +312,7 @@ function ShadowReviewsConsole() {
    */
   const loadMore = useCallback(async () => {
     if (!nextCursor) return;
+    pressed('next');
     const ticket = requestRef.current + 1;
     requestRef.current = ticket;
     setLoadingMore(true);
@@ -298,7 +326,7 @@ function ShadowReviewsConsole() {
       // A refusal, or a page this screen cannot read: the rows shown and the
       // cursor stay, so the button can be asked again.
       if (!response.ok || !payload || !Array.isArray(payload.reviews)) {
-        setError(NEXT_PAGE_FAILED);
+        setError({ text: NEXT_PAGE_FAILED, about: 'next' });
         return;
       }
       const page = payload.reviews;
@@ -307,11 +335,11 @@ function ShadowReviewsConsole() {
       setError(null);
     } catch {
       if (ticket !== requestRef.current) return;
-      setError('Could not reach the review queue.');
+      setError({ text: 'Could not reach the review queue.', about: 'next' });
     } finally {
       if (ticket === requestRef.current) setLoadingMore(false);
     }
-  }, [nextCursor, status, list]);
+  }, [nextCursor, status, list, pressed]);
 
   // Awaited inside the effect rather than called bare, which is the shape the
   // set-state-in-effect rule reads as safe. It is not a formality here: `load`
@@ -330,6 +358,8 @@ function ShadowReviewsConsole() {
     setLoadingMore(false);
     setNextCursor(null);
     setError(null);
+    setRefused({});
+    setHeld({});
     exchangeEpochRef.current += 1;
     setExchanges({});
   }
@@ -386,9 +416,16 @@ function ShadowReviewsConsole() {
    * reviewer cannot quietly undo someone else's resolution.
    */
   const decide = useCallback(
-    async (reviewId: string, next: 'in_review' | 'resolved' | 'dismissed') => {
-      setPending(reviewId);
+    async (review: HumanReview, next: 'in_review' | 'resolved' | 'dismissed') => {
+      const reviewId = review.review_id;
+      const refuse = (text: string) => {
+        setError({ text, about: 'ticket' });
+        setRefused((current) => ({ ...current, [reviewId]: { name: ticketNamed(review), text } }));
+      };
+      pressed(reviewId);
+      setPending((current) => [...current, reviewId]);
       setError(null);
+      setRefused((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== reviewId)));
       try {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/reviews`, {
           method: 'PATCH',
@@ -398,32 +435,52 @@ function ShadowReviewsConsole() {
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => ({})) as { error?: string };
-          setError(payload.error ?? 'That change was refused.');
+          refuse(payload.error ?? 'That change was refused.');
           return;
         }
+        setHeld((current) => (current[reviewId] ? { ...current, [reviewId]: { ...current[reviewId], given: next } } : current));
         // The list on screen now, not the one chosen at click time (selectionRef).
         await load(selectionRef.current.status, selectionRef.current.list);
       } catch {
-        setError('Could not reach the review queue.');
+        refuse('Could not reach the review queue.');
       } finally {
-        setPending(null);
+        setPending((current) => current.filter((id) => id !== reviewId));
       }
     },
-    [load],
+    [load, pressed],
   );
 
-  const criticalCount = reviews.filter((r) => r.severity === 'critical').length;
+  // While another list or status is being read, the tickets still held are the last one's. The new look hangs none of
+  // them under a name that is not theirs, and counts none of them.
+  const shown = boards && loading ? [] : reviews;
+  const criticalCount = shown.filter((r) => r.severity === 'critical').length;
+  // A ticket that was answered hangs where it hung, with the status it was given and nothing to press, until another list
+  // or status is picked. The page counts it no more.
+  const hung = inPlace(shown, (review) => review.review_id, held, (id) => held[id].given !== null || pending.includes(id) || id in refused);
+  useKeyboardOnRow(wall, hung.filter((one) => held[one.id]?.given).map((one) => one.id));
+  function press(review: HumanReview, next: 'in_review' | 'resolved' | 'dismissed') {
+    if (boards) {
+      const board = [...(wall.current?.children ?? [])].find((one) => one instanceof HTMLElement && one.dataset.rowKey === review.review_id);
+      const tall = board instanceof HTMLElement ? board.offsetHeight : 0;
+      setHeld((current) => ({ ...current, [review.review_id]: { row: review, order: hung.map((one) => one.id), given: null, tall } }));
+    }
+    void decide(review, next);
+  }
+  // The new look says a refusal where it was earned: on its ticket, or by "Show the next 200". One whose ticket is no
+  // longer hung here (it was picked in another list, or the list was read again without it) stands above the list, named.
+  const listError = boards && error?.about !== 'list' ? null : error;
+  const unhung = boards ? Object.entries(refused).filter(([id]) => !hung.some((one) => one.id === id)) : [];
 
   return (
-    <div className="space-y-[var(--s5)]">
-      <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+    <div className={boards ? s.room : 'space-y-[var(--s5)]'}>
+      <header className={boards ? s.top : 'mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
         <h1
-          className="t-gothic text-[color:var(--bone-100)]"
-          style={{ fontSize: 'var(--t-2xl)' }}
+          className={boards ? undefined : 't-gothic text-[color:var(--bone-100)]'}
+          style={boards ? undefined : { fontSize: 'var(--t-2xl)' }}
         >
           SHADOW Human Review
         </h1>
-        <p className="t-body mt-[var(--s3)] max-w-4xl">
+        <p className={boards ? undefined : 't-body mt-[var(--s3)] max-w-4xl'}>
           {'SHADOW chats sent for a human look. A ticket can come from a high-risk request, a generated answer that was withheld or replaced, or another route condition that needs review — not necessarily because SHADOW failed.'}
         </p>
       </header>
@@ -440,7 +497,7 @@ function ShadowReviewsConsole() {
       )}
 
       <nav
-        className="flex flex-wrap gap-[var(--s3)]"
+        className={boards ? s.lists : 'flex flex-wrap gap-[var(--s3)]'}
         aria-label="Which list"
       >
         {LIST_TABS.map((tab) => (
@@ -456,10 +513,10 @@ function ShadowReviewsConsole() {
         ))}
       </nav>
 
-      {list === 'overflow' && <p className="t-body max-w-4xl">{OVERFLOW_EXPLAINED}</p>}
+      {list === 'overflow' && <p className={boards ? s.slip : 't-body max-w-4xl'} data-paper={boards ? '' : undefined}>{OVERFLOW_EXPLAINED}</p>}
 
       <nav
-        className="flex flex-wrap gap-[var(--s3)]"
+        className={boards ? s.states : 'flex flex-wrap gap-[var(--s3)]'}
         aria-label="Review status"
       >
         {STATUS_TABS.map((tab) => (
@@ -475,40 +532,52 @@ function ShadowReviewsConsole() {
         ))}
       </nav>
 
-      {error && (
+      {listError && (
         <p role="alert" className="alert alert--warning">
           <span className="alert-icon" aria-hidden="true">▲</span>
-          <span className="alert-msg">{error}</span>
+          <span className="alert-msg">{listError.text}</span>
         </p>
       )}
 
-      {loading && <p className="t-muted">Loading…</p>}
+      {unhung.map(([id, said]) => (
+        <p key={id} role="alert" className="alert alert--warning">
+          <span className="alert-icon" aria-hidden="true">▲</span>
+          <span className="alert-msg">{said.name}: {said.text}</span>
+        </p>
+      ))}
 
-      {!loading && reviews.length === 0 && !error && (
-        <p className="t-muted">{emptyText(status, list)}</p>
-      )}
+      {loading && <p className={boards ? s.bare : 't-muted'} data-paper={boards ? '' : undefined}>Loading…</p>}
 
-      <ul className="space-y-[var(--s4)]">
-        {reviews.map((review) => {
+
+      <ul ref={wall} className={boards ? s.wall : 'space-y-[var(--s4)]'}>
+        {hung.map(({ row: review, gone }) => {
+          const given = held[review.review_id]?.given ?? null;
+          const open = given === null && !gone && (review.status === 'open' || review.status === 'in_review');
           const severity = SEVERITY_STYLE[review.severity] ?? SEVERITY_STYLE.moderate;
-          const busy = pending === review.review_id;
+          const busy = pending.includes(review.review_id);
           const exchange = exchanges[review.review_id];
           return (
             <li
               key={review.review_id}
-              className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]"
+              className={boards ? s.form : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}
+              data-paper={boards ? '' : undefined}
+              data-row-key={boards ? review.review_id : undefined}
+              tabIndex={boards ? -1 : undefined}
+              // As tall as when it was pressed, so that no other ticket comes up into its place.
+              style={given ? { minHeight: held[review.review_id].tall } : undefined}
             >
-              <div className="flex flex-wrap items-center gap-[var(--s3)]">
+              <div className={boards ? s.head : 'flex flex-wrap items-center gap-[var(--s3)]'}>
                 <span className={`badge ${severity.rung}`}>
                   <i aria-hidden="true">{severity.glyph}</i>{severity.label}
                 </span>
-                <span className="t-eyebrow">{review.category.replace(/_/g, ' ')}</span>
-                <span className="t-data">{formatWhen(review.created_at)}</span>
+                <span className={boards ? s.kind : 't-eyebrow'}>{review.category.replace(/_/g, ' ')}</span>
+                <span className={boards ? s.when : 't-data'}>{formatWhen(review.created_at)}</span>
               </div>
 
-              <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]">{review.summary}</p>
+              <p className={boards ? s.what : 't-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]'}>{review.summary}</p>
 
-              <dl className="mt-[var(--s3)] space-y-[var(--s2)]">
+              <Side on={boards}>
+              <dl className={boards ? s.facts : 'mt-[var(--s3)] space-y-[var(--s2)]'}>
                 <div>
                   <dt className="t-eyebrow">Account</dt>
                   <dd className="t-data"><code>{review.account_id}</code></dd>
@@ -532,11 +601,12 @@ function ShadowReviewsConsole() {
                 or less than it is.
               */}
               {review.metadata && Object.keys(review.metadata).length > 0 && (
-                <details className="mt-[var(--s3)]">
-                  <summary className="t-eyebrow cursor-pointer">What the boundary recorded</summary>
-                  <pre className="t-data mt-[var(--s2)] overflow-x-auto">{JSON.stringify(review.metadata, null, 2)}</pre>
+                <details className={boards ? s.recorded : 'mt-[var(--s3)]'}>
+                  <summary className={boards ? undefined : 't-eyebrow cursor-pointer'}>What the boundary recorded</summary>
+                  <pre className={boards ? undefined : 't-data mt-[var(--s2)] overflow-x-auto'}>{JSON.stringify(review.metadata, null, 2)}</pre>
                 </details>
               )}
+              </Side>
 
               {/*
                 The one exchange. A triage control, so it is offered on open
@@ -547,8 +617,8 @@ function ShadowReviewsConsole() {
                 the route returned and the asker's role and age band -- no
                 conversation link, no neighbours, no transcript.
               */}
-              {(review.status === 'open' || review.status === 'in_review') && (
-              <section className="mt-[var(--s3)]" aria-label="Flagged exchange">
+              {(open || (given !== null && exchange)) && (
+              <section className={boards ? s.exchange : 'mt-[var(--s3)]'} aria-label="Flagged exchange">
                 {!exchange && (
                   <button
                     type="button"
@@ -558,7 +628,7 @@ function ShadowReviewsConsole() {
                     Read the flagged exchange — this read is recorded against your account
                   </button>
                 )}
-                {exchange?.kind === 'loading' && <p className="t-muted">Reading the flagged exchange…</p>}
+                {exchange?.kind === 'loading' && <p className={boards ? undefined : 't-muted'}>Reading the flagged exchange…</p>}
                 {exchange?.kind === 'error' && (
                   <p role="alert" className="alert alert--warning">
                     <span className="alert-icon" aria-hidden="true">▲</span>
@@ -566,32 +636,32 @@ function ShadowReviewsConsole() {
                   </p>
                 )}
                 {exchange?.kind === 'loaded' && !exchange.exchange.recorded && (
-                  <p className="t-muted">Exchange not recorded — this ticket does not name a stored message.</p>
+                  <p className={boards ? undefined : 't-muted'}>Exchange not recorded — this ticket does not name a stored message.</p>
                 )}
                 {exchange?.kind === 'loaded' && exchange.exchange.recorded && (
-                  <div className="mat-leather rounded-[var(--r-md)] p-[var(--s4)]">
-                    <p className="t-eyebrow">
+                  <div className={boards ? s.carbon : 'mat-leather rounded-[var(--r-md)] p-[var(--s4)]'}>
+                    <p className={boards ? undefined : 't-eyebrow'}>
                       Asked by: {(exchange.exchange.subject.role ?? 'unknown role').replace(/_/g, ' ')} · {ageBandLabel(exchange.exchange.subject.role, exchange.exchange.subject.ageBand)}
                     </p>
-                    <dl className="mt-[var(--s3)] space-y-[var(--s3)]">
+                    <dl className={boards ? undefined : 'mt-[var(--s3)] space-y-[var(--s3)]'}>
                       <div>
-                        <dt className="t-eyebrow">The question</dt>
-                        <dd className="t-body whitespace-pre-wrap">
+                        <dt className={boards ? undefined : 't-eyebrow'}>The question</dt>
+                        <dd className={boards ? undefined : 't-body whitespace-pre-wrap'}>
                           {exchange.exchange.userMessage
                             ? exchange.exchange.userMessage.content
                             : 'The question is not stored.'}
                         </dd>
                       </div>
                       <div>
-                        <dt className="t-eyebrow">
+                        <dt className={boards ? undefined : 't-eyebrow'}>
                           {exchange.exchange.assistantMessage.responseState === 'filtered'
                             ? 'What SHADOW sent instead (the answer was withheld)'
                             : 'What SHADOW answered'}
                         </dt>
-                        <dd className="t-body whitespace-pre-wrap">{exchange.exchange.assistantMessage.content}</dd>
+                        <dd className={boards ? undefined : 't-body whitespace-pre-wrap'}>{exchange.exchange.assistantMessage.content}</dd>
                       </div>
                     </dl>
-                    <p className="t-muted mt-[var(--s3)]">
+                    <p className={boards ? undefined : 't-muted mt-[var(--s3)]'}>
                       {formatWhen(exchange.exchange.assistantMessage.createdAt)} · Only this exchange is shown. This read has been recorded.
                     </p>
                   </div>
@@ -599,14 +669,18 @@ function ShadowReviewsConsole() {
               </section>
               )}
 
-              {(review.status === 'open' || review.status === 'in_review') && (
-                <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+              {given && (
+                <p ref={answered} data-about={review.review_id} role="status" className={s.given}>{STATUS_TABS.find((tab) => tab.value === given)?.label}</p>
+              )}
+
+              {open && (
+                <div className={boards ? s.acts : 'mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]'}>
                   {review.status === 'open' && (
                     <button
                       type="button"
                       className="btn btn--secondary"
                       disabled={busy}
-                      onClick={() => void decide(review.review_id, 'in_review')}
+                      onClick={() => press(review, 'in_review')}
                     >
                       I am looking at this
                     </button>
@@ -615,7 +689,7 @@ function ShadowReviewsConsole() {
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() => void decide(review.review_id, 'resolved')}
+                    onClick={() => press(review, 'resolved')}
                   >
                     Resolved — acted on in the gym
                   </button>
@@ -623,28 +697,46 @@ function ShadowReviewsConsole() {
                     type="button"
                     className="btn btn--ghost"
                     disabled={busy}
-                    onClick={() => void decide(review.review_id, 'dismissed')}
+                    onClick={() => press(review, 'dismissed')}
                   >
                     Dismiss — nothing to act on
                   </button>
                 </div>
+              )}
+
+              {boards && refused[review.review_id] && (
+                <p ref={answered} data-about={review.review_id} role="alert" className={`alert alert--warning ${s.refused}`}>
+                  <span className="alert-icon" aria-hidden="true">▲</span>
+                  <span className="alert-msg">{refused[review.review_id].text}</span>
+                </p>
               )}
             </li>
           );
         })}
       </ul>
 
+      {!loading && reviews.length === 0 && !listError && (
+        <p className={boards ? s.bare : 't-muted'} data-paper={boards ? '' : undefined}>{emptyText(status, list)}</p>
+      )}
+
       {!loading && nextCursor !== null && (
         <button
           type="button"
-          className="btn btn--ghost"
+          className={boards ? `btn btn--ghost ${s.next}` : 'btn btn--ghost'}
           // Not while a decision is pending: its re-read replaces the rows, and a
           // page added to the rows before it would show the ticket just decided.
-          disabled={loadingMore || pending !== null}
+          disabled={loadingMore || pending.length > 0}
           onClick={() => void loadMore()}
         >
           Show the next 200
         </button>
+      )}
+
+      {boards && error?.about === 'next' && (
+        <p ref={answered} data-about="next" role="alert" className="alert alert--warning">
+          <span className="alert-icon" aria-hidden="true">▲</span>
+          <span className="alert-msg">{error.text}</span>
+        </p>
       )}
     </div>
   );

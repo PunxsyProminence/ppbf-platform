@@ -91,7 +91,9 @@ export default function FeedbackBox() {
   }
 
   return (
-    <div className="relative">
+    /* The button can stand at either edge of the bar, whichever row it falls on, so the panel hangs from the bar itself (which
+       is sticky, so it is what the panel is placed against) and is always whole on the screen. */
+    <div>
       <button
         type="button"
         onClick={toggle}
@@ -125,7 +127,7 @@ export default function FeedbackBox() {
       {isOpen ? (
         <div
           id={panelId}
-          className="absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] border border-[color:rgb(var(--brass-400-rgb)_/_.28)] mat-leather p-4 shadow-[var(--shadow-md)]"
+          className="absolute right-[var(--s4)] z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] border border-[color:rgb(var(--brass-400-rgb)_/_.28)] mat-leather p-4 shadow-[var(--shadow-md)]"
         >
           <h2 className="font-display text-lg tracking-tight">Tell us anything</h2>
           <p className="mt-1 text-xs leading-5 opacity-80">

@@ -8,9 +8,12 @@ import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
+import { useRoomLook } from '@/components/look/roomLook';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, isPlainClick } from '@/components/decisionLoopArrival';
+
+import s from './EmptyHooks.module.css';
 
 // STOPPED COMING -- the page over `/api/pilot/stopped-coming` (lane W4-6,
 // SC-2; W4 item 6, app scrub CF-14).
@@ -264,6 +267,12 @@ function ReachedOutMark({ athlete, busy, onPress }: {
 }
 
 export default function CoachStoppedComingPage() {
+  // THE EMPTY HOOKS (EmptyHooks.module.css) or the page from before them: one
+  // drawing, dressed twice, so no word, control or refusal can differ.
+  const newLook = useRoomLook('stoppedComing') === 'new';
+  const hang = (old: string, rail: string, paper = false) =>
+    newLook ? { className: rail, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+
   const [list, setList] = useState<StoppedComingList | null>(null);
   const [refused, setRefused] = useState<PageRefusal | null>(null);
   // Whether the page's refusal answered a PUT (true) or a read (false); it chooses the stamp's words.
@@ -450,11 +459,11 @@ export default function CoachStoppedComingPage() {
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       {/* One room, applied here: this page owns its <main>. */}
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...hang('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
             {/* tabIndex -1, so focus can be sent here after a press whose button has gone and that left no outcome at the top. */}
-            <h1 ref={headingRef} tabIndex={-1} className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Stopped Coming</h1>
+            <h1 ref={headingRef} tabIndex={-1} className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Stopped Coming</h1>
             <ClusterNav cluster="who-needs-me" />
             <p className="t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
               Athletes on the roster who have come before but have not come for{' '}
@@ -480,7 +489,7 @@ export default function CoachStoppedComingPage() {
           {/* A press's outcome stays until the next press (Law 7: a refusal is a stamp, not dismissed).
               Here when the pressed athlete's row is not shown; not aria-hidden, as focus may be sent here. */}
           {outcome && outcomeRow === null ? (
-            <div ref={topOutcomeRef} tabIndex={-1} className="mb-[var(--s5)]">
+            <div ref={topOutcomeRef} tabIndex={-1} {...hang('mb-[var(--s5)]', s.outcome)}>
               <OutcomeShown outcome={outcome} />
             </div>
           ) : null}
@@ -500,7 +509,7 @@ export default function CoachStoppedComingPage() {
               </div>
             </div>
           ) : !list ? (
-            <div className="flex justify-center py-[var(--s7)]">
+            <div {...hang('flex justify-center py-[var(--s7)]', s.wait)}>
               <span className="working">Reading the registers...</span>
             </div>
           ) : list.athletes.length === 0 ? (
@@ -515,18 +524,18 @@ export default function CoachStoppedComingPage() {
               </div>
             </div>
           ) : (
-            <ul className="space-y-[var(--s4)]">
+            <ul {...hang('space-y-[var(--s4)]', s.rail)}>
               {list.athletes.map((athlete) => (
-                <li key={athlete.athlete_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-                  <span className="font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]">{athlete.full_name}</span>
-                  <dl className="mt-[var(--s4)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s3)]">
+                <li key={athlete.athlete_id} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.hook, true)}>
+                  <span {...hang('font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]', s.who)}>{athlete.full_name}</span>
+                  <dl {...hang('mt-[var(--s4)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s3)]', s.facts)}>
                     <div>
                       <dt className="t-eyebrow">Last came</dt>
-                      <dd className="t-data t-data--lg mt-[var(--s1)]">{formatCalendarDay(athlete.last_came_day)}</dd>
+                      <dd {...hang('t-data t-data--lg mt-[var(--s1)]', s.figure)}>{formatCalendarDay(athlete.last_came_day)}</dd>
                     </div>
                     <div>
                       <dt className="t-eyebrow">Days since</dt>
-                      <dd className="t-data t-data--lg mt-[var(--s1)]">{athlete.days_since_came}</dd>
+                      <dd {...hang('t-data t-data--lg mt-[var(--s1)]', s.figure)}>{athlete.days_since_came}</dd>
                     </div>
                   </dl>
                   <ReachedOutMark athlete={athlete} busy={busy} onPress={press} />
@@ -545,7 +554,7 @@ export default function CoachStoppedComingPage() {
                   </Link>
                   {/* Seen here, below the row's buttons; read out by the status line above. */}
                   {outcome && outcomeRow === athlete.athlete_id ? (
-                    <div aria-hidden="true" className="mt-[var(--s4)]">
+                    <div aria-hidden="true" {...hang('mt-[var(--s4)]', s.found)}>
                       <OutcomeShown outcome={outcome} />
                     </div>
                   ) : null}
@@ -554,7 +563,7 @@ export default function CoachStoppedComingPage() {
             </ul>
           )}
 
-          <div className="mt-[var(--s5)]">
+          <div {...hang('mt-[var(--s5)]', s.doors)}>
             <BackHome className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)]" />
           </div>
         </div>
