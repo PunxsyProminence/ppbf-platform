@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 
 import type { PoolClient } from 'pg';
 
+import { gymDayIso } from '../../lib/gymTime';
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
+import { isCalendarDay } from './gapStartDay';
 import { getProtocol, getProtocolAthlete } from './interventionProtocols';
 import { recordChanged } from './interventionRecordChanged';
 import { ATTEMPT_CONTEXT_TYPES } from './trainingAttempts';
@@ -69,6 +71,41 @@ export function trainedSettingError(value: unknown): string | null {
   return null;
 }
 
+const OPTION_KEYS = ['kind', 'lineage_id', 'version', 'demand_level'];
+const DEMAND_LEVELS = ['A', 'B', 'C'];
+const INTEGER_MAX = 2147483647;
+
+/** Returns the reason an option is refused, or null (design 7.2, Deliver). A drill is named at A, B or C,
+ * and a workout at no level. Whether the gym's library has it is the writer's to check. */
+export function executionOptionError(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return 'option must be {kind, lineage_id, version, demand_level}.';
+  }
+  const option = value as Record<string, unknown>;
+  const unknown = Object.keys(option).filter((key) => !OPTION_KEYS.includes(key));
+  if (unknown.length > 0) return `option does not take ${unknown.join(', ')}.`;
+  if (option.kind !== 'drill' && option.kind !== 'workout') return "option.kind must be 'drill' or 'workout'.";
+  const { lineage_id: lineage, version, demand_level: level } = option;
+  if (typeof lineage !== 'string' || !lineage.trim() || lineage.includes(String.fromCharCode(0))) {
+    return 'option.lineage_id must name a library lineage.';
+  }
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || version > INTEGER_MAX) {
+    return 'option.version must be a whole number from 1.';
+  }
+  if (option.kind === 'drill' && !DEMAND_LEVELS.includes(level as string)) return "A drill's option.demand_level must be A, B or C.";
+  if (option.kind === 'workout' && level !== undefined && level !== null) return 'A workout has no option.demand_level.';
+  return null;
+}
+
+/** Returns the reason a list of delivered session days is refused, or null: each a real calendar day,
+ * "YYYY-MM-DD", repeats allowed. A day after the gym's today is the writer's to refuse, on the database's clock. */
+export function sessionDaysError(value: unknown): string | null {
+  if (!Array.isArray(value) || !value.every(isCalendarDay)) {
+    return 'delivered_session_days must be a list of calendar days, "YYYY-MM-DD".';
+  }
+  return null;
+}
+
 // THE SESSION IS HELD FIRST (SWEEP-RACE-1). A write to an execution logged in a live session is that
 // session's activity, so it takes the session's row, for share and until it commits, before anything
 // else. The idle sweep (sessionScriptRuns.ts closeIdleSessionRuns) then either sees the write or
@@ -89,19 +126,28 @@ async function holdLiveSession(client: PoolClient, organizationId: string, runId
 }
 
 /** Holds the session a record already belongs to, if any (a record never changes session). Ended or
- * not, it is never refused: finishing and correcting what was recorded stay open after class. */
-async function holdSessionOf(client: PoolClient, organizationId: string, executionId: string): Promise<void> {
+ * not, it is never refused: finishing and correcting what was recorded stay open after class. Given an
+ * athlete, only that athlete's record is looked at. */
+async function holdSessionOf(
+  client: PoolClient,
+  organizationId: string,
+  executionId: string,
+  athleteId: string | null = null,
+): Promise<void> {
   // READ COMMITTED, set and not assumed: a write that waited for a close still saves.
   await client.query('set transaction isolation level read committed');
   await client.query(
     `select run_id from pilot.session_script_runs
      where organization_id = $1
        and run_id = (select session_run_id from pilot.intervention_executions
-                     where organization_id = $1 and execution_id = $2)
+                     where organization_id = $1 and execution_id = $2
+                       and ($3::text is null or athlete_id = $3))
      for share`,
-    [organizationId, executionId],
+    [organizationId, executionId, athleteId],
   );
 }
+
+const NOT_DELIVERED_WITH_DAYS = 'Work recorded as not delivered cannot keep delivered session days.';
 
 /** Runs a write, answering two of the table's own checks with their reasons: "the end is not before
  * the start", and "work recorded as not delivered holds no session days". Neither is made to fit: no day
@@ -115,7 +161,7 @@ async function explainingInterval<T>(write: () => Promise<T>): Promise<T> {
       throw new ValidationError('The start time must not be after the recorded end.');
     }
     if (code === '23514' && constraint === 'pilot_intervention_executions_not_delivered_days_check') {
-      throw new ValidationError('Work recorded as not delivered cannot keep delivered session days.');
+      throw new ValidationError(NOT_DELIVERED_WITH_DAYS);
     }
     throw error;
   }
@@ -210,6 +256,13 @@ export function executionDeliveryFacts(
   };
 }
 
+/** The option from a row's JSON, or null when none is recorded. */
+function optionOf(json: string): string {
+  return `case when ${json} ->> 'option_kind' is not null then jsonb_build_object(
+    'kind', ${json} -> 'option_kind', 'lineage_id', ${json} -> 'option_lineage_id',
+    'version', ${json} -> 'option_version', 'demand_level', ${json} -> 'option_demand_level') end`;
+}
+
 const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
   e.supersedes_execution_id, e.athlete_id, a.full_name as athlete_name,
   e.decision_id, e.protocol_id, e.protocol_version, p.title as protocol_title,
@@ -223,19 +276,20 @@ const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
     where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as request_key,
   (select f.recorded_by_account_id from pilot.intervention_executions f
     where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as started_by_account_id,
-  to_jsonb(e) ->> 'trained_task_context_key' as trained_task_context_key,
-  case when to_jsonb(e) ->> 'option_kind' is not null then jsonb_build_object(
-    'kind', to_jsonb(e) -> 'option_kind', 'lineage_id', to_jsonb(e) -> 'option_lineage_id',
-    'version', to_jsonb(e) -> 'option_version', 'demand_level', to_jsonb(e) -> 'option_demand_level') end as option,
-  to_jsonb(e) ->> 'option_recorded_on' as option_recorded_on,
-  to_jsonb(e) -> 'delivered_session_days' as delivered_session_days`;
+  x.j ->> 'trained_task_context_key' as trained_task_context_key,
+  ${optionOf('x.j')} as option,
+  x.j ->> 'option_recorded_on' as option_recorded_on,
+  x.j -> 'delivered_session_days' as delivered_session_days`;
 // (Read through to_jsonb, not as a column, so a database without the request-key migration answers
 // null instead of failing every read: a start without a key works there, as it always did. The trained
 // setting's column, from the learning-loop migration, is read the same way, and the writes below name
 // it only when there is a value to store or to clear. The option and the session days, from the
-// option-sessions migration, are read the same way; a day comes back as "YYYY-MM-DD", never a Date.)
+// option-sessions migration, are read the same way; a day comes back as "YYYY-MM-DD", never a Date.
+// FROM makes the row's JSON once, as x.j: `offset 0` keeps the planner from folding it back into one
+// to_jsonb per field.)
 
 const FROM = `from pilot.intervention_executions e
+  cross join lateral (select to_jsonb(e) as j offset 0) x
   left join pilot.athletes a
     on a.organization_id = e.organization_id and a.athlete_id = e.athlete_id
   left join pilot.intervention_protocols p
@@ -261,6 +315,13 @@ export interface ExecutionFactsInput {
   actualStart?: string;
   /** Left out keeps what is recorded; null clears it. */
   trainedTaskContextKey?: string | null;
+}
+
+/** Which option the work was and the days it was delivered on, as a request sends them (slice 9): left
+ * out keeps what is recorded; in a correction, null clears it. */
+export interface ExecutionDeliveryInput {
+  option?: ExecutionOption | null;
+  deliveredSessionDays?: string[] | null;
 }
 
 // ONE TAP, ONE EXECUTION (finding F-135). A request key is a random id the
@@ -601,14 +662,27 @@ async function notInProgress(organizationId: string, executionId: string): Promi
   throw recordChanged();
 }
 
-/** One UPDATE of one execution, with its session held first (THE SESSION IS HELD FIRST). */
+/** One UPDATE of one execution, with its session held first (THE SESSION IS HELD FIRST). Work set to not
+ * delivered is first compared with the session days it holds, under the row's lock and in the session's
+ * wake: one holding days is refused with the check's reason before anything is written, and the table's
+ * check stays the backstop. A record that is not this version of work in progress is left to the UPDATE. */
 async function updateInSession(
-  record: { organizationId: string; executionId: string },
+  record: ExecutionFactsInput & ExpectedVersion & { organizationId: string; executionId: string },
   sql: string,
   params: unknown[],
 ): Promise<{ execution_id: string } | null> {
   return withTransaction(async (client) => {
     await holdSessionOf(client, record.organizationId, record.executionId);
+    if (record.adherence === 'not_delivered') {
+      const held = await client.query<{ days: string[] | null }>(
+        `select to_jsonb(e) -> 'delivered_session_days' as days from pilot.intervention_executions e
+         where organization_id = $1 and execution_id = $2 and status = 'in_progress'
+           and ($3::text is null or xmin::text = $3)
+         for update`,
+        [record.organizationId, record.executionId, record.expectedRowVersion ?? null],
+      );
+      if ((held.rows[0]?.days?.length ?? 0) > 0) throw new ValidationError(NOT_DELIVERED_WITH_DAYS);
+    }
     const { rows } = await client.query<{ execution_id: string }>(sql, params);
     return rows[0] ?? null;
   });
@@ -680,18 +754,148 @@ export async function closeExecution(input: ExecutionFactsInput & ExpectedVersio
  * transaction that wrote the row as it stands, so it differs after ANY
  * committed write to the row, whichever columns that write touched and
  * whatever the clock said -- which a timestamp comparison cannot promise. */
-const ROW_VERSION_SQL = `select status, xmin::text as row_version,
+const ROW_VERSION_SQL = `select status, xmin::text as row_version, adherence,
     to_jsonb(intervention_executions) ->> 'trained_task_context_key' as trained_task_context_key,
-    to_jsonb(intervention_executions) ? 'delivered_session_days' as has_delivery
+    to_jsonb(intervention_executions) ?| array['option_kind', 'option_lineage_id', 'option_version',
+      'option_demand_level', 'option_recorded_on', 'delivered_session_days'] as has_delivery,
+    ${optionOf('to_jsonb(intervention_executions)')} as option,
+    to_jsonb(intervention_executions) ->> 'option_recorded_on' as option_recorded_on,
+    to_jsonb(intervention_executions) -> 'delivered_session_days' as delivered_session_days
   from pilot.intervention_executions
   where organization_id = $1 and execution_id = $2`;
 
-interface ExecutionRowVersion {
+interface ExecutionRowVersion
+  extends Pick<InterventionExecutionRow, 'option' | 'option_recorded_on' | 'delivered_session_days'> {
   status: ExecutionStatus;
   row_version: string;
+  adherence: AdherenceState;
   trained_task_context_key: string | null;
-  /** Whether this database has the option-sessions migration's columns. */
+  /** Whether this database has any of the option-sessions migration's columns. A correction then names
+   * all six, so a table with only some of them refuses it whole instead of dropping a value. */
   has_delivery: boolean;
+}
+
+const sameOption = (a: ExecutionOption | null, b: ExecutionOption | null): boolean => a !== null && b !== null
+  && a.kind === b.kind && a.lineage_id === b.lineage_id && a.version === b.version
+  && (a.demand_level ?? null) === (b.demand_level ?? null);
+
+const describeOption = (option: ExecutionOption): string =>
+  `${option.kind} ${option.lineage_id} version ${option.version}${option.demand_level ? ` at ${option.demand_level}` : ''}`;
+
+/** Refuses an option this gym's library does not have: a drill_library version with that demand level,
+ * or a workout_templates version. Another gym's is not this gym's, and gets the same answer. */
+async function refuseOptionNotInLibrary(client: PoolClient, organizationId: string, option: ExecutionOption): Promise<void> {
+  const found = option.kind === 'drill'
+    ? await client.query(
+      `select 1 from pilot.drill_library d
+         join pilot.drill_scale_levels s on s.organization_id = d.organization_id and s.drill_id = d.drill_id
+       where d.organization_id = $1 and d.lineage_id = $2 and d.version = $3 and s.scale_level = $4`,
+      [organizationId, option.lineage_id, option.version, option.demand_level],
+    )
+    : await client.query(
+      'select 1 from pilot.workout_templates where organization_id = $1 and lineage_id = $2 and version = $3',
+      [organizationId, option.lineage_id, option.version],
+    );
+  if (found.rows.length === 0) {
+    throw new ValidationError("That option is not in this gym's library.", 'INTERVENTION_OPTION_NOT_IN_LIBRARY');
+  }
+}
+
+/** The gym's today on the database's clock (as gapStartDay.ts judges a day). Read as milliseconds, not as a
+ * timestamp: the driver cannot read one printed under any DateStyle but ISO, and would give no day. */
+async function gymToday(client: PoolClient): Promise<string> {
+  const { rows } = await client.query<{ ms: number }>('select (extract(epoch from clock_timestamp()) * 1000)::float8 as ms');
+  return gymDayIso(new Date(rows[0].ms))!;
+}
+
+/** The days as sent, in day order, refused if any is after the gym's today. */
+function daysInOrder(days: readonly string[], today: string): string[] {
+  if (days.some((day) => day > today)) {
+    throw new ValidationError('A session day is after today.', 'INTERVENTION_SESSION_DAY_IN_FUTURE');
+  }
+  return [...days].sort();
+}
+
+/** Whether every stored day is still in the list, as many times as it is stored. */
+function keepsEveryDay(days: readonly string[], stored: readonly string[]): boolean {
+  const left = new Map<string, number>();
+  for (const day of days) left.set(day, (left.get(day) ?? 0) + 1);
+  return stored.every((day) => {
+    const count = left.get(day) ?? 0;
+    left.set(day, count - 1);
+    return count > 0;
+  });
+}
+
+/** What recordExecutionDelivery answers: the record as it now stands, and whether this request changed it. */
+export interface DeliveryRecorded {
+  item: InterventionExecutionRow;
+  unchanged: boolean;
+}
+
+/** Records which option work in progress was and the days it was delivered on (slice 9; design 7.2).
+ * The request names the athlete, whom the route has checked the caller may reach, and the version its
+ * screen showed: another athlete's record is not found, and a record that has moved is refused before
+ * anything is compared. The option is written once, with the gym's today as its recorded day; the same
+ * option again writes nothing, and changing it is a correction's to do. The days come as they now
+ * stand: every day already recorded must still be in the list, as many times (two sessions on one day
+ * are two), and dropping one is a correction's to do too. Kept in day order. Closed work is corrected. */
+export async function recordExecutionDelivery(input: ExecutionDeliveryInput & {
+  organizationId: string;
+  athleteId: string;
+  executionId: string;
+  expectedRowVersion: string;
+}): Promise<DeliveryRecorded | null> {
+  const unchanged = await explainingInterval(() => withTransaction(async (client) => {
+    await holdSessionOf(client, input.organizationId, input.executionId, input.athleteId);
+    const current = (await client.query<ExecutionRowVersion>(
+      `${ROW_VERSION_SQL} and athlete_id = $3 for update`,
+      [input.organizationId, input.executionId, input.athleteId],
+    )).rows[0];
+    if (!current) return null;
+    if (current.row_version !== input.expectedRowVersion || current.status === 'superseded') throw recordChanged();
+    if (current.status !== 'in_progress') {
+      throw new ConflictError('This work is closed. Record its option or session days with a correction.', 'INTERVENTION_EXECUTION_CLOSED');
+    }
+    const today = await gymToday(client);
+    const option = input.option ?? null;
+    if (option && current.option && !sameOption(option, current.option)) {
+      throw new ConflictError(
+        `This work is recorded as ${describeOption(current.option)}. Change it with a correction.`,
+        'INTERVENTION_EXECUTION_OPTION_RECORDED',
+      );
+    }
+    const newOption = option !== null && current.option === null ? option : null;
+    if (newOption) await refuseOptionNotInLibrary(client, input.organizationId, newOption);
+    const stored = current.delivered_session_days ?? [];
+    const days = input.deliveredSessionDays ? daysInOrder(input.deliveredSessionDays, today) : null;
+    if (days && !keepsEveryDay(days, stored)) {
+      throw new ValidationError(
+        'A session day already recorded is missing from the list. Remove a day with a correction.',
+        'INTERVENTION_SESSION_DAY_DROPPED',
+      );
+    }
+    const newDays = days && days.length > stored.length ? days : null;
+    if (!newOption && !newDays) return true;
+    if (newDays && current.adherence === 'not_delivered') throw new ValidationError(NOT_DELIVERED_WITH_DAYS);
+    await client.query(
+      `update pilot.intervention_executions set
+         option_kind = coalesce($3, option_kind), option_lineage_id = coalesce($4, option_lineage_id),
+         option_version = coalesce($5, option_version),
+         option_demand_level = case when $3::text is null then option_demand_level else $6 end,
+         option_recorded_on = case when $3::text is null then option_recorded_on else $7::date end,
+         delivered_session_days = coalesce($8::date[], delivered_session_days), updated_at = now()
+       where organization_id = $1 and execution_id = $2`,
+      [
+        input.organizationId, input.executionId, newOption?.kind ?? null, newOption?.lineage_id ?? null,
+        newOption?.version ?? null, newOption?.demand_level ?? null, newOption ? today : null, newDays,
+      ],
+    );
+    return false;
+  }));
+  if (unchanged === null) return null;
+  const item = await getExecution(input.organizationId, input.executionId);
+  return item && { item, unchanged };
 }
 
 /** What a correction copies as it stands: the option, its recorded day and the session days. Named only
@@ -704,7 +908,7 @@ const DELIVERY_COLUMNS = `option_kind, option_lineage_id, option_version, option
  * facts are re-stated; identity, links, and the planned snapshot are
  * carried from the original untouched, and the evidence links and outcome
  * reviews attached to the original move to the new version with it. */
-export async function correctExecution(input: ExecutionFactsInput & ExpectedVersion & {
+export async function correctExecution(input: ExecutionFactsInput & ExpectedVersion & ExecutionDeliveryInput & {
   organizationId: string;
   executionId: string;
   correctionReason: string;
@@ -713,6 +917,11 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
   actualEnd?: string | null;
   correctedByAccountId: string;
 }): Promise<InterventionExecutionRow | null> {
+  // A correction that names the option or the days is made against the version the screen showed.
+  const namesDelivery = input.option !== undefined || input.deliveredSessionDays !== undefined;
+  if (namesDelivery && !input.expectedRowVersion) {
+    throw new ValidationError('A correction of the option or the session days needs expected_row_version.');
+  }
   const seen = await queryOne<ExecutionRowVersion>(ROW_VERSION_SQL, [input.organizationId, input.executionId]);
   if (!seen) return null;
   if (seen.status === 'superseded') throw recordChanged();
@@ -782,10 +991,31 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
     const setting = input.trainedTaskContextKey === undefined
       ? current.trained_task_context_key ?? null
       : input.trainedTaskContextKey;
-    // Carried as they stand, read under the lock: the correction's new version keeps which option
-    // the work was and every delivered session (slice 9). Work corrected to not delivered while it
-    // holds days is refused by the table's check (explainingInterval), never fitted.
-    const delivery = current.has_delivery ? `, ${DELIVERY_COLUMNS}` : '';
+    // Carried as they stand, read under the lock, unless this correction names them: the new version
+    // keeps which option the work was and every delivered session (slice 9). Named, null clears; the
+    // option clears as one. A new or changed option is checked against the library and recorded on the
+    // gym's today; the same option restated keeps its day. Work corrected to not delivered while it
+    // holds days is refused here, and by the table's check behind it (explainingInterval), never fitted.
+    const today = namesDelivery ? await gymToday(client) : null;
+    const option = input.option === undefined ? current.option : input.option;
+    const keepsOption = input.option === undefined || sameOption(input.option, current.option);
+    if (option && !keepsOption) await refuseOptionNotInLibrary(client, input.organizationId, option);
+    const days = input.deliveredSessionDays === undefined
+      ? current.delivered_session_days
+      : input.deliveredSessionDays?.length ? daysInOrder(input.deliveredSessionDays, today!) : null;
+    if ((input.adherence ?? current.adherence) === 'not_delivered' && (days?.length ?? 0) > 0) {
+      throw new ValidationError(NOT_DELIVERED_WITH_DAYS);
+    }
+    // Parameters after the statement's sixteen, in the order they are put.
+    const extra: unknown[] = [];
+    const put = (value: unknown, cast: string): string => `$${16 + extra.push(value)}::${cast}`;
+    const settingValue = setting === null ? '' : `, ${put(setting, 'text')}`;
+    const named = !namesDelivery ? DELIVERY_COLUMNS : [
+      put(option?.kind ?? null, 'text'), put(option?.lineage_id ?? null, 'text'), put(option?.version ?? null, 'integer'),
+      put(option?.demand_level ?? null, 'text'),
+      put(option === null ? null : keepsOption ? current.option_recorded_on : today, 'date'), put(days, 'date[]'),
+    ].join(', ');
+    const delivery = namesDelivery || current.has_delivery;
 
     await client.query(
       `insert into pilot.intervention_executions
@@ -794,7 +1024,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
           recorded_by_account_id, planned_start, actual_start, actual_end, status,
           planned_exposure, planned_task_context, actual_exposure, trained_context,
           task_constraint, partner_context, adherence, deviations, deviation_reason,
-          stop_change_reason, notes, correction_reason${setting === null ? '' : ', trained_task_context_key'}${delivery})
+          stop_change_reason, notes, correction_reason${setting === null ? '' : ', trained_task_context_key'}${delivery ? `, ${DELIVERY_COLUMNS}` : ''})
        select organization_id, $3, lineage_id, version + 1, execution_id,
               athlete_id, decision_id, protocol_id, protocol_version, session_run_id,
               $4, planned_start, coalesce($5, actual_start), coalesce($6, ${reopening ? 'null::timestamptz' : 'actual_end'}), 'superseded',
@@ -802,7 +1032,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
               coalesce($7::jsonb, actual_exposure), coalesce($8, trained_context),
               coalesce($9, task_constraint), coalesce($10, partner_context),
               coalesce($11, adherence), coalesce($12, deviations), coalesce($13, deviation_reason),
-              coalesce($14, stop_change_reason), coalesce($15, notes), $16${setting === null ? '' : ', $17'}${delivery}
+              coalesce($14, stop_change_reason), coalesce($15, notes), $16${settingValue}${delivery ? `, ${named}` : ''}
        from pilot.intervention_executions
        where organization_id = $1 and execution_id = $2
        returning execution_id`,
@@ -823,7 +1053,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
         input.stopChangeReason ?? null,
         input.notes ?? null,
         input.correctionReason,
-        ...(setting === null ? [] : [setting]),
+        ...extra,
       ],
     );
 

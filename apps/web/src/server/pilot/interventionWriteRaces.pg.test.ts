@@ -106,6 +106,8 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_shadow_decision_loop_migration.sql',
   'pilot_slice_postgres_drill_library_v3_migration.sql',
   'pilot_slice_postgres_session_scripts_migration.sql',
+  // A session run's state: slice 9's races log their work in a live session, so every writer holds it first.
+  'pilot_slice_postgres_session_run_state_migration.sql',
   'pilot_slice_postgres_intervention_protocols_migration.sql',
   'pilot_slice_postgres_intervention_executions_migration.sql',
   'pilot_slice_postgres_training_attempts_migration.sql',
@@ -1178,5 +1180,212 @@ describe('starting work against a protocol that was revised or retired since the
     expectToldToReload(await start(theirs, OTHER_ATHLETE_ID));
 
     expect(await executionsStartedOn([theirs])).toBe(0);
+  });
+});
+
+/* ------------------------------ slice 9: the option and the days, at once -- */
+
+describe('the option and the session days, saved by two coaches at once (slice 9)', () => {
+  const LINEAGE = 'lin-races-jab';
+  const OTHER_ORG_ID = 'org-races-other';
+  const OTHER_ATHLETE_ID = 'ath-races-3';
+  const RUN_ID = 'ssrun_races_live';
+  const drill = (level: 'A' | 'B' | 'C', lineage = LINEAGE) => ({ kind: 'drill', lineage_id: lineage, version: 1, demand_level: level });
+  // Pauses a delivery once it holds the row, just before it writes.
+  const DELIVERY_WRITES = /^\s*update pilot\.intervention_executions set\s+option_kind/;
+  const CLOSE_WRITES = /^\s*update pilot\.intervention_executions set[\s\S]*status = \$12/;
+  const CORRECTION_INSERTS = /^\s*insert into pilot\.intervention_executions/;
+
+  beforeAll(async () => {
+    await db.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [OTHER_ORG_ID]);
+    for (const [org, drillId, lineage] of [[ORG_ID, 'drl-races-jab', LINEAGE], [OTHER_ORG_ID, 'drl-races-other', 'lin-races-other']]) {
+      await db.query(
+        `insert into pilot.drill_library
+           (organization_id, drill_id, lineage_id, version, name, category, target_behavior, purpose, standard_setup,
+            execution, what_good_looks_like, what_bad_looks_like)
+         values ($1, $2, $3, 1, 'Jab ladder', 'offense', 'T.', 'P.', 'S.', 'E.', 'G.', 'B.')`,
+        [org, drillId, lineage],
+      );
+      for (const level of ['A', 'B', 'C']) {
+        await db.query(
+          `insert into pilot.drill_scale_levels (organization_id, scale_id, drill_id, scale_level, is_starting_point, demand_description)
+           values ($1, $2, $3, $4, $5, 'demand')`,
+          [org, `${drillId}-${level}`, drillId, level, level === 'B'],
+        );
+      }
+    }
+    await db.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Races Athlete Two', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+      [ORG_ID, OTHER_ATHLETE_ID, COACH_ID],
+    );
+    // A live class, so each writer below takes the session's row before the record's.
+    await db.query(
+      `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, created_by_account_id)
+       values ($1, 'scr-races', 'scr-races', 1, 'Races plan', $2)`,
+      [ORG_ID, COACH_ID],
+    );
+    await db.query(
+      `insert into pilot.session_script_blocks
+         (organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, what_to_say)
+       values ($1, 'blk-races', 'scr-races', 1, 0, 10, 'Block', 'say')`,
+      [ORG_ID],
+    );
+    await db.query(
+      `insert into pilot.session_script_runs
+         (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at, current_block_id)
+       values ($1, $2, 'scr-races', 1, $3, current_date, 'in_progress', now(), 'blk-races')`,
+      [ORG_ID, RUN_ID, COACH_ID],
+    );
+  });
+
+  async function startInClass(): Promise<string> {
+    const started = await answer(executionsRoute.POST(send('POST', EXECUTIONS, {
+      athlete_id: ATHLETE_ID, protocol_id: PROTOCOL_ID, session_run_id: RUN_ID, actual_start: '2026-09-01T22:00:00Z',
+    })));
+    expect(started.status).toBe(200);
+    return started.body.item?.execution_id as string;
+  }
+
+  async function rowVersionOf(executionId: string): Promise<string> {
+    return (await db.query('select xmin::text as v from pilot.intervention_executions where execution_id = $1', [executionId])).rows[0].v;
+  }
+
+  /** The current version of the record: its status, adherence, level and days. */
+  async function deliveryOf(lineageId: string) {
+    return (await db.query(
+      `select status, adherence, option_demand_level as level, delivered_session_days::text as days
+         from pilot.intervention_executions where organization_id = $1 and lineage_id = $2 and status <> 'superseded'`,
+      [ORG_ID, lineageId],
+    )).rows;
+  }
+
+  const recordDelivery = (executionId: string, rowVersion: string, sent: Extra) => answer(executionsRoute.PATCH(
+    send('PATCH', EXECUTIONS, { action: 'record_delivery', execution_id: executionId, athlete_id: ATHLETE_ID, expected_row_version: rowVersion, ...sent }),
+  ));
+
+  test('two coaches add a session on the same day from the same version: one is saved, the other is told; nothing lost or merged', async () => {
+    const id = await startInClass();
+    const loaded = await rowVersionOf(id);
+    const first = heldBefore(DELIVERY_WRITES, () => recordDelivery(id, loaded, { delivered_session_days: ['2026-09-02'] }));
+    await first.waiting;
+    const second = recordDelivery(id, loaded, { delivered_session_days: ['2026-09-02'] });
+    expect(await finishedOrWaitingOnALock(second)).toBe('waiting on a lock');
+    first.release();
+    expect((await first.result).status).toBe(200);
+    expectToldToReload(await second);
+    expect(await deliveryOf(id)).toEqual([{ status: 'in_progress', adherence: 'unknown', level: null, days: '{2026-09-02}' }]);
+
+    // Reloaded, the second coach's session is added beside the first: two sessions on one day are two.
+    expect((await recordDelivery(id, await rowVersionOf(id), { delivered_session_days: ['2026-09-02', '2026-09-02'] })).status).toBe(200);
+    expect((await deliveryOf(id))[0].days).toBe('{2026-09-02,2026-09-02}');
+    expect(await auditCount('intervention_execution', [id])).toBe(3); // the start, and the two saves
+  });
+
+  test('a stale list is told, then a list without a day already saved is refused; the day stands', async () => {
+    const id = await startInClass();
+    const loaded = await rowVersionOf(id);
+    expect((await recordDelivery(id, loaded, { delivered_session_days: ['2026-09-02'] })).status).toBe(200);
+    expectToldToReload(await recordDelivery(id, loaded, { delivered_session_days: ['2026-09-03'] }));
+    const dropped = await recordDelivery(id, await rowVersionOf(id), { delivered_session_days: ['2026-09-03'] });
+    expect({ status: dropped.status, code: dropped.body.code }).toEqual({ status: 400, code: 'INTERVENTION_SESSION_DAY_DROPPED' });
+    expect((await deliveryOf(id))[0].days).toBe('{2026-09-02}');
+  });
+
+  test('two options at once: one stands; the other coach is told, then shown the one recorded', async () => {
+    const id = await startInClass();
+    const loaded = await rowVersionOf(id);
+    const first = heldBefore(DELIVERY_WRITES, () => recordDelivery(id, loaded, { option: drill('B') }));
+    await first.waiting;
+    const second = recordDelivery(id, loaded, { option: drill('C') });
+    expect(await finishedOrWaitingOnALock(second)).toBe('waiting on a lock');
+    first.release();
+    expect((await first.result).status).toBe(200);
+    expectToldToReload(await second);
+    const again = await recordDelivery(id, await rowVersionOf(id), { option: drill('C') });
+    expect({ status: again.status, code: again.body.code, error: again.body.error }).toEqual({
+      status: 409, code: 'INTERVENTION_EXECUTION_OPTION_RECORDED',
+      error: `This work is recorded as drill ${LINEAGE} version 1 at B. Change it with a correction.`,
+    });
+    expect((await deliveryOf(id))[0].level).toBe('B');
+  });
+
+  test('a correction and a delivery at once: whichever holds the record first stands, and the other is told', async () => {
+    // The correction first: the delivery waits, then finds the record replaced.
+    const corrected = await startInClass();
+    const loaded = await rowVersionOf(corrected);
+    const correction = heldBefore(CORRECTION_INSERTS, () => correct(corrected, undefined, { expected_row_version: loaded }));
+    await correction.waiting;
+    const late = recordDelivery(corrected, loaded, { option: drill('B'), delivered_session_days: ['2026-09-02'] });
+    expect(await finishedOrWaitingOnALock(late)).toBe('waiting on a lock');
+    correction.release();
+    expect((await correction.result).status).toBe(200);
+    expectToldToReload(await late);
+    expect(await deliveryOf(corrected)).toEqual([expect.objectContaining({ level: null, days: null })]);
+
+    // The delivery first: a correction naming the days waits, then finds the record moved on.
+    const delivered = await startInClass();
+    const before = await rowVersionOf(delivered);
+    const delivery = heldBefore(DELIVERY_WRITES, () => recordDelivery(delivered, before, { option: drill('B'), delivered_session_days: ['2026-09-02'] }));
+    await delivery.waiting;
+    const restating = correct(delivered, undefined, { expected_row_version: before, delivered_session_days: [] });
+    expect(await finishedOrWaitingOnALock(restating)).toBe('waiting on a lock');
+    delivery.release();
+    expect((await delivery.result).status).toBe(200);
+    expectToldToReload(await restating);
+    expect(await deliveryOf(delivered)).toEqual([expect.objectContaining({ level: 'B', days: '{2026-09-02}' })]);
+  });
+
+  test('a close setting not delivered and a delivery of days at once, in a live class: one stands, the other is refused, neither hangs', async () => {
+    // As the close-out screen sends it, saying the work was not delivered.
+    const closeNotDelivered = (executionId: string) => answer(executionsRoute.PATCH(send('PATCH', EXECUTIONS, {
+      action: 'close', execution_id: executionId, outcome: 'completed', adherence: 'not_delivered',
+      deviations: '', stop_change_reason: '', notes: 'the class ran out of time',
+    })));
+    // The delivery first: the close waits for the record, then sees its day and is refused in words.
+    const first = await startInClass();
+    const loaded = await rowVersionOf(first);
+    const held = heldBefore(DELIVERY_WRITES, () => recordDelivery(first, loaded, { delivered_session_days: ['2026-09-02'] }));
+    await held.waiting;
+    const close = closeNotDelivered(first);
+    expect(await finishedOrWaitingOnALock(close)).toBe('waiting on a lock');
+    held.release();
+    expect((await held.result).status).toBe(200);
+    const refused = await close;
+    expect({ status: refused.status, error: refused.body.error })
+      .toEqual({ status: 400, error: 'Work recorded as not delivered cannot keep delivered session days.' });
+    expect(await deliveryOf(first)).toEqual([{ status: 'in_progress', adherence: 'unknown', level: null, days: '{2026-09-02}' }]);
+
+    // The close first: the delivery waits, then finds the work closed under it and is told.
+    const second = await startInClass();
+    const shown = await rowVersionOf(second);
+    const closing = heldBefore(CLOSE_WRITES, () => closeNotDelivered(second));
+    await closing.waiting;
+    const late = recordDelivery(second, shown, { delivered_session_days: ['2026-09-02'] });
+    expect(await finishedOrWaitingOnALock(late)).toBe('waiting on a lock');
+    closing.release();
+    expect((await closing.result).status).toBe(200);
+    expectToldToReload(await late);
+    expect(await deliveryOf(second)).toEqual([{ status: 'completed', adherence: 'not_delivered', level: null, days: null }]);
+  });
+
+  test("through the route: another athlete's record is not found; another gym's option and a day after today are refused", async () => {
+    const id = await startInClass();
+    const loaded = await rowVersionOf(id);
+    const before = await everyColumnOf(id);
+    const other = await answer(executionsRoute.PATCH(send('PATCH', EXECUTIONS, {
+      action: 'record_delivery', execution_id: id, athlete_id: OTHER_ATHLETE_ID, expected_row_version: loaded, option: drill('B'),
+    })));
+    expect(other.status).toBe(404);
+    const gym = await recordDelivery(id, loaded, { option: drill('B', 'lin-races-other') });
+    expect({ status: gym.status, code: gym.body.code }).toEqual({ status: 400, code: 'INTERVENTION_OPTION_NOT_IN_LIBRARY' });
+    const tomorrow = (await db.query(
+      `select to_char(((clock_timestamp() at time zone 'America/New_York')::date + 1), 'YYYY-MM-DD') as day`,
+    )).rows[0].day as string;
+    const future = await recordDelivery(id, loaded, { delivered_session_days: [tomorrow] });
+    expect({ status: future.status, code: future.body.code }).toEqual({ status: 400, code: 'INTERVENTION_SESSION_DAY_IN_FUTURE' });
+    expect(await everyColumnOf(id)).toBe(before);
+    expect(await auditCount('intervention_execution', [id])).toBe(1); // the start only
   });
 });

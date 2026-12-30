@@ -9,9 +9,11 @@ import {
   correctExecution,
   getExecutionAthlete,
   listExecutions,
+  recordExecutionDelivery,
   recordExecutionFacts,
   startExecution,
 } from '@/src/server/pilot/interventionExecutions';
+import { ConflictError, ForbiddenError, ValidationError } from '@/src/server/pilot/errors';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -38,6 +40,7 @@ jest.mock('@/src/server/pilot/interventionExecutions', () => {
     listExecutions: jest.fn().mockResolvedValue([]),
     getExecutionAthlete: jest.fn(),
     recordExecutionFacts: jest.fn(),
+    recordExecutionDelivery: jest.fn(),
     closeExecution: jest.fn(),
     correctExecution: jest.fn(),
   };
@@ -49,6 +52,7 @@ const mockAccessible = accessibleAthleteIds as jest.Mock;
 const mockList = listExecutions as jest.Mock;
 const mockStart = startExecution as jest.Mock;
 const mockRecord = recordExecutionFacts as jest.Mock;
+const mockDeliver = recordExecutionDelivery as jest.Mock;
 const mockClose = closeExecution as jest.Mock;
 const mockCorrect = correctExecution as jest.Mock;
 const mockGetExecution = getExecutionAthlete as jest.Mock;
@@ -605,5 +609,131 @@ describe('when it started, and the setting it was trained in (SIA-05)', () => {
     expect(mock.mock.lastCall[0].actualStart).toBeUndefined();
     await write({});
     expect(mock.mock.lastCall[0].trainedTaskContextKey).toBeUndefined();
+  });
+});
+
+describe('PATCH record_delivery (slice 9): which option, and on which days', () => {
+  const JAB_B = { kind: 'drill', lineage_id: 'lin-jab-ladder', version: 3, demand_level: 'B' };
+  const deliver = (body: Record<string, unknown>) => PATCH(bodyRequest('PATCH', {
+    action: 'record_delivery', execution_id: 'ex-1', athlete_id: 'ath-1', expected_row_version: '901', ...body,
+  }));
+
+  beforeEach(() => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockDeliver.mockResolvedValue({ item: { execution_id: 'ex-1' }, unchanged: false });
+  });
+
+  test("checks the request's athlete before any ledger row is read, and hands the writer the gym of the person", async () => {
+    const response = await deliver({ option: JAB_B, delivered_session_days: ['2026-11-04', '2026-11-02', '2026-11-02'] });
+    expect(response.status).toBe(200);
+    expect(mockAccess).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+    expect(mockAccess.mock.invocationCallOrder[0]).toBeLessThan(mockDeliver.mock.invocationCallOrder[0]);
+    // The record is read only by the writer, with the athlete in its key: not by the PATCH's own lookup.
+    expect(mockGetExecution).not.toHaveBeenCalled();
+    expect(mockDeliver).toHaveBeenCalledWith({
+      organizationId: 'org-1', athleteId: 'ath-1', executionId: 'ex-1', expectedRowVersion: '901',
+      option: JAB_B, deliveredSessionDays: ['2026-11-04', '2026-11-02', '2026-11-02'],
+    });
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      event_type: 'update', entity_type: 'intervention_execution', entity_id: 'ex-1', details: { action: 'record_delivery' },
+    }));
+  });
+
+  test('a workout is named at no level; left out, the days or the option stay undefined', async () => {
+    await deliver({ option: { kind: 'workout', lineage_id: 'wtp-pads', version: 1 } });
+    expect(mockDeliver.mock.lastCall[0]).toMatchObject({
+      option: { kind: 'workout', lineage_id: 'wtp-pads', version: 1, demand_level: null },
+    });
+    expect(mockDeliver.mock.lastCall[0].deliveredSessionDays).toBeUndefined();
+    await deliver({ delivered_session_days: [] });
+    expect(mockDeliver.mock.lastCall[0].option).toBeUndefined();
+  });
+
+  test('a caller refused this athlete is refused before anything is read or written', async () => {
+    mockAccess.mockRejectedValue(new ForbiddenError('Forbidden'));
+    expect((await deliver({ option: JAB_B })).status).toBe(403);
+    expect(mockGetExecution).not.toHaveBeenCalled();
+    expect(mockDeliver).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('each refusal comes before the writer is called, with its reason', async () => {
+    for (const [body, reason] of [
+      [{ athlete_id: undefined, option: JAB_B }, /Missing athlete_id/],
+      [{ expected_row_version: undefined, option: JAB_B }, /needs expected_row_version/],
+      [{ expected_row_version: 7, option: JAB_B }, /expected_row_version must be/],
+      [{}, /Send option or delivered_session_days/],
+      [{ option: null }, /Clearing the option or the session days is a correction/],
+      [{ delivered_session_days: null }, /Clearing the option or the session days is a correction/],
+      [{ option: { ...JAB_B, colour: 'red' } }, /option does not take colour/],
+      [{ option: { ...JAB_B, demand_level: undefined } }, /demand_level must be A, B or C/],
+      [{ option: { kind: 'workout', lineage_id: 'wtp-pads', version: 1, demand_level: 'B' } }, /A workout has no option.demand_level/],
+      [{ option: { ...JAB_B, kind: 'lesson' } }, /option.kind must be/],
+      [{ option: { ...JAB_B, lineage_id: '  ' } }, /lineage_id must name/],
+      [{ option: { ...JAB_B, version: 0 } }, /version must be a whole number/],
+      [{ option: { ...JAB_B, version: 2147483648 } }, /version must be a whole number/],
+      [{ option: [JAB_B] }, /option must be/],
+      [{ delivered_session_days: ['2026-02-30'] }, /calendar days/],
+      [{ delivered_session_days: '2026-11-02' }, /calendar days/],
+      [{ delivered_session_days: ['2026-11-02T10:00:00Z'] }, /calendar days/],
+    ] as const) {
+      const response = await deliver(body);
+      expect({ body, status: response.status }).toEqual({ body, status: 400 });
+      expect(((await response.json()) as { error: string }).error).toMatch(reason);
+    }
+    expect(mockDeliver).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('athletes, parents and the platform owner are refused before anything is read', async () => {
+    for (const role of ['athlete', 'parent', 'platform_owner'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      expect((await deliver({ option: JAB_B })).status).toBe(403);
+    }
+    expect(mockAccess).not.toHaveBeenCalled();
+    expect(mockDeliver).not.toHaveBeenCalled();
+  });
+
+  test("another athlete's record is not found; a save that changed nothing says so and audits nothing", async () => {
+    mockDeliver.mockResolvedValueOnce(null);
+    expect((await deliver({ option: JAB_B })).status).toBe(404);
+    mockDeliver.mockResolvedValueOnce({ item: { execution_id: 'ex-1' }, unchanged: true });
+    const same = await deliver({ option: JAB_B });
+    expect({ status: same.status, body: await same.json() }).toEqual({ status: 200, body: { item: { execution_id: 'ex-1' }, unchanged: true } });
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test("the writer's refusals are answered in its words: another gym's option, a day after today, a moved record", async () => {
+    for (const [error, status] of [
+      [new ValidationError("That option is not in this gym's library.", 'INTERVENTION_OPTION_NOT_IN_LIBRARY'), 400],
+      [new ValidationError('A session day is after today.', 'INTERVENTION_SESSION_DAY_IN_FUTURE'), 400],
+      [new ConflictError('This work is closed. Record its option or session days with a correction.', 'INTERVENTION_EXECUTION_CLOSED'), 409],
+    ] as const) {
+      mockDeliver.mockRejectedValueOnce(error);
+      const response = await deliver({ option: JAB_B });
+      expect({ status: response.status, body: await response.json() })
+        .toEqual({ status, body: expect.objectContaining({ error: error.message, code: error.code }) });
+    }
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a correction passes the option and the days as sent: left out keeps, null clears', async () => {
+    mockCorrect.mockResolvedValue({ execution_id: 'ex-2', lineage_id: 'ex-1', version: 2 });
+    const correct = (body: Record<string, unknown>) => PATCH(bodyRequest('PATCH', {
+      action: 'correct', execution_id: 'ex-1', correction_reason: 'wrong drill', expected_row_version: '901', ...body,
+    }));
+    expect((await correct({})).status).toBe(200);
+    expect(mockCorrect.mock.lastCall[0]).toMatchObject({ expectedRowVersion: '901' });
+    expect(mockCorrect.mock.lastCall[0].option).toBeUndefined();
+    expect(mockCorrect.mock.lastCall[0].deliveredSessionDays).toBeUndefined();
+    await correct({ option: null, delivered_session_days: null });
+    expect(mockCorrect.mock.lastCall[0]).toMatchObject({ option: null, deliveredSessionDays: null });
+    await correct({ option: JAB_B, delivered_session_days: ['2026-11-02'] });
+    expect(mockCorrect.mock.lastCall[0]).toMatchObject({ option: JAB_B, deliveredSessionDays: ['2026-11-02'] });
+    mockCorrect.mockClear();
+    expect((await correct({ option: { ...JAB_B, colour: 'red' } })).status).toBe(400);
+    expect((await correct({ delivered_session_days: ['2026-13-01'] })).status).toBe(400);
+    expect(mockCorrect).not.toHaveBeenCalled();
   });
 });

@@ -462,13 +462,13 @@ const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
   note:
     'On an athlete\'s intervention execution: which drill or workout version the work was and at what level, the gym '
     + 'day that was recorded, and one gym day per delivered session. A lineage id, a version, a level and days; the '
-    + 'database does not check the lineage against the library, so it holds whatever text its writer gives. STAFF ONLY: '
-    + 'every reader goes through interventionExecutions.ts (getExecution, listExecutions), and its two routes, '
+    + 'writers (recordExecutionDelivery, correctExecution) take an option only from this gym\'s library, which the '
+    + 'database does not check. STAFF ONLY: every reader and writer goes through interventionExecutions.ts, and its two routes, '
     + 'coach/intervention-executions and coach/intervention-review, refuse all but coach, organization admin and admin, '
     + 'take the gym from the session, and drop every row whose athlete the caller may not reach before anything is '
     + 'returned (assertActorCanAccessAthlete for one athlete, accessibleAthleteIds for a list). Athletes, guardians, '
-    + 'the board and platform_owner are refused. A correction copies them onto its new version and leaves the old '
-    + 'version as it was; nothing in the database stops a writer changing them in place. Deleted '
+    + 'the board and platform_owner are refused. Work in progress takes its option once and more days in place; a '
+    + 'correction copies or restates them onto its new version and leaves the old version as it was. Deleted '
     + 'with the athlete (ON DELETE CASCADE), as the rest of the record is.',
 };
 
