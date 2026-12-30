@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -29,6 +29,9 @@ import {
 } from '@/components/SessionObjectiveOutcomes';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { beginOlderRead, endOlderRead, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './CalendarTable.module.css';
 
 /*
  * A coach's multi-week plan for one athlete: writing one, reading it back,
@@ -310,7 +313,81 @@ const EMPTY_OBJECTIVE_FORM = { domain: '', objective: '', status: 'draft' as Blo
 const PREVIOUS_ATHLETE_SEND_FAILED =
   'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
 
+/** Where on the page an answer belongs: a part of one block's sheet, or the new plan (no block). `title` names the block. */
+type BlockPart = 'route' | 'target' | 'sessions' | 'review' | 'edit' | 'objectives';
+interface AnswerPlace { readonly blockId: string; readonly part: BlockPart | ''; readonly title: string }
+const NEW_PLAN: AnswerPlace = { blockId: '', part: '', title: '' };
+
+/** A part of the new drawing that the old one has no box for: there it adds nothing to the page. */
+function Part({ made, className, name, children }: {
+  readonly made: boolean; readonly className: string; readonly name?: string; readonly children: ReactNode;
+}) {
+  return made ? <div className={className} data-name={name}>{children}</div> : <>{children}</>;
+}
+
+/** What the last press came to, in the new drawing: beside what was pressed, and brought into sight. A word that all went
+    well does not move the page under somebody who is typing somewhere else; a refusal does. */
+function Answer({ done, wrong, about }: { readonly done: string; readonly wrong: string; readonly about?: string }) {
+  const line = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    const typing = at !== null && at.matches('input, textarea') && !line.current?.parentElement?.contains(at);
+    if (wrong || !typing) line.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [done, wrong]);
+  return (
+    <div ref={line} className={s.answer}>
+      {about ? <p className="t-body m-0 font-semibold">{about}</p> : null}
+      {done ? <p role="status" className="t-data m-0 text-[color:var(--brass-300)]">{done}</p> : null}
+      {wrong ? (
+        <div role="alert" className={s.warn}>
+          <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">{wrong}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function CoachDevelopmentBlocksPage() {
+  // The new drawing: the long table where the wall calendar is made. One page, two drawings: the reads, the actions and
+  // the words are the same lines below, and only what they are drawn on is chosen here.
+  const made = useRoomLook('trainingPlan') === 'new';
+  const on = (old: string, drawn: string) => (made ? drawn : old);
+  const paper = made ? { 'data-paper': true } : {};
+  const room = useRef<HTMLDivElement | null>(null);
+  // The app's bar stays at the top of the window, one row high or three, and the tin with the athlete's name stops under it.
+  useEffect(() => {
+    const bar = document.querySelector('[data-session-bar]');
+    if (!made || !bar) return undefined;
+    const measure = () => room.current?.style.setProperty('--bar', `${bar.getBoundingClientRect().height}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [made]);
+  // A browser brings a text box or a day box that Tab reached to the very edge of the window, whatever margin the sheet
+  // gives it, and there it is under the tin or the phone's foot bar. The page moves the rest of the way. Only for the
+  // keyboard: a wheel or a finger is never pulled off its place.
+  useEffect(() => {
+    if (!made) return undefined;
+    const pinned = (one: Element | null, part?: string) => one !== null && window.getComputedStyle(one, part).position === 'sticky';
+    const clear = (event: KeyboardEvent) => {
+      const box = document.activeElement;
+      if (event.key !== 'Tab' || !box || !room.current?.contains(box) || !box.matches('input, textarea, select')) return;
+      const bar = document.querySelector<HTMLElement>('[data-session-bar]');
+      const table = box.closest('[data-name]');
+      const top = (pinned(bar) ? bar?.offsetHeight ?? 0 : 0)
+        + (pinned(table, '::before') ? Number.parseFloat(window.getComputedStyle(table as Element, '::before').height) || 0 : 0) + 12;
+      const foot = document.querySelector('.job-bar--phone')?.getBoundingClientRect();
+      const bottom = (foot && foot.height > 0 ? foot.top : window.innerHeight) - 12;
+      const at = box.getBoundingClientRect();
+      if (at.top < top) window.scrollBy(0, at.top - top);
+      else if (at.bottom > bottom) window.scrollBy(0, Math.min(at.bottom - bottom, at.top - top));
+    };
+    window.addEventListener('keyup', clear);
+    return () => window.removeEventListener('keyup', clear);
+  }, [made]);
+
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
@@ -343,8 +420,19 @@ export default function CoachDevelopmentBlocksPage() {
     sent: typeof EMPTY_FORM;
     before: Set<string> | null;
   } | null>(null);
-  const [message, setMessage] = useState('');
-  const [errorMessage, setErrorMessage] = useState('');
+  const [message, putMessage] = useState('');
+  const [errorMessage, putErrorMessage] = useState('');
+  /* Which press the words above answer. The new drawing puts them beside it: an answer can come after the coach
+     went on to another block, so the place is set with the words and not with the press. */
+  const [answerPlace, setAnswerPlace] = useState<AnswerPlace>(NEW_PLAN);
+  const tellAt = (place: AnswerPlace) => ({
+    setMessage: (text: string) => { if (text) setAnswerPlace(place); putMessage(text); },
+    setErrorMessage: (text: string) => { if (text) setAnswerPlace(place); putErrorMessage(text); },
+  });
+  const tellAtBlock = (blockId: string, part: BlockPart) => tellAt({
+    blockId, part, title: blocks.find((block) => block.block_id === blockId)?.title ?? '',
+  });
+  const { setMessage, setErrorMessage } = tellAt(NEW_PLAN);
 
   /* Optional block templates (owner decision 2026-10-04, map item 22). A
      template only fills the form below; the coach edits it and the ordinary
@@ -466,8 +554,12 @@ export default function CoachDevelopmentBlocksPage() {
   const [reviewForms, setReviewForms] = useState<Record<string, typeof EMPTY_REVIEW_FORM>>({});
   const [reviewBusyBlockId, setReviewBusyBlockId] = useState<string | null>(null);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState(EMPTY_FORM);
+  /* The open edit forms, by block. The old drawing has one at a time; in the new one a second does not take
+     away what was typed in the first. */
+  const [editForms, setEditForms] = useState<Record<string, typeof EMPTY_FORM>>({});
+  const closeEdit = (blockId: string) => setEditForms((prior) => (
+    Object.fromEntries(Object.entries(prior).filter(([id]) => id !== blockId))
+  ));
   const [editBusy, setEditBusy] = useState(false);
 
   /* OBJECTIVES ARE LOADED PER BLOCK, ON DEMAND.
@@ -491,7 +583,8 @@ export default function CoachDevelopmentBlocksPage() {
   const [objectivesState, setObjectivesState] = useState<
     Record<string, 'loading' | 'loaded' | 'unavailable'>
   >({});
-  const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE_FORM);
+  // By block, so that in the new drawing what was typed is still there when a panel is opened again.
+  const [objectiveForms, setObjectiveForms] = useState<Record<string, typeof EMPTY_OBJECTIVE_FORM>>({});
   const [objectiveBusy, setObjectiveBusy] = useState(false);
   const [objectiveMovingId, setObjectiveMovingId] = useState<string | null>(null);
 
@@ -915,6 +1008,7 @@ export default function CoachDevelopmentBlocksPage() {
      'done' (the change is there), 'missing' (it is not), or 'unread' (the
      re-read failed, so nothing is claimed either way). */
   function reportLostReply(
+    { setMessage, setErrorMessage }: ReturnType<typeof tellAt>,
     verdict: 'done' | 'missing' | 'unread',
     done: string,
     missing: string,
@@ -942,6 +1036,8 @@ export default function CoachDevelopmentBlocksPage() {
   }
 
   async function linkSession(blockId: string, runId: string) {
+    const tell = tellAtBlock(blockId, 'sessions');
+    const { setMessage, setErrorMessage } = tell;
     // One link at a time, and the select is disabled while it is in flight:
     // a second choice landing mid-write would attach a session the coach has
     // already moved on from.
@@ -970,6 +1066,7 @@ export default function CoachDevelopmentBlocksPage() {
     } catch {
       const list = await loadSessionsForBlock(blockId);
       reportLostReply(
+        tell,
         list === null ? 'unread' : list.some((row) => row.run_id === runId) ? 'done' : 'missing',
         'the session was linked',
         'the session is not linked',
@@ -981,6 +1078,8 @@ export default function CoachDevelopmentBlocksPage() {
   }
 
   async function unlinkSession(blockId: string, runId: string) {
+    const tell = tellAtBlock(blockId, 'sessions');
+    const { setMessage, setErrorMessage } = tell;
     if (linkBusyBlockId) return;
 
     setLinkBusyBlockId(blockId);
@@ -1003,6 +1102,7 @@ export default function CoachDevelopmentBlocksPage() {
     } catch {
       const list = await loadSessionsForBlock(blockId);
       reportLostReply(
+        tell,
         list === null ? 'unread' : list.some((row) => row.run_id === runId) ? 'missing' : 'done',
         'the link was removed',
         'the link is still there',
@@ -1072,7 +1172,7 @@ export default function CoachDevelopmentBlocksPage() {
       return;
     }
     setOpenObjectivesId(blockId);
-    setObjectiveForm(EMPTY_OBJECTIVE_FORM);
+    if (!made) setObjectiveForms({});
     setMessage('');
     setErrorMessage('');
     // Re-read on every open rather than trusting a cached list: another coach
@@ -1083,10 +1183,17 @@ export default function CoachDevelopmentBlocksPage() {
     void loadOutcomesForBlock(blockId);
   }
 
+  function updateObjectiveForm(blockId: string, change: Partial<typeof EMPTY_OBJECTIVE_FORM>) {
+    setObjectiveForms((prior) => ({ ...prior, [blockId]: { ...(prior[blockId] ?? EMPTY_OBJECTIVE_FORM), ...change } }));
+  }
+
   async function submitObjective(event: React.FormEvent<HTMLFormElement>, blockId: string) {
+    const tell = tellAtBlock(blockId, 'objectives');
+    const { setMessage, setErrorMessage } = tell;
     event.preventDefault();
     if (objectiveBusy) return;
 
+    const objectiveForm = objectiveForms[blockId] ?? EMPTY_OBJECTIVE_FORM;
     const sentObjective = { ...objectiveForm };
     const objectivesBefore = objectivesState[blockId] === 'loaded'
       ? new Set((objectivesByBlock[blockId] ?? []).map((row) => row.objective_id))
@@ -1113,7 +1220,7 @@ export default function CoachDevelopmentBlocksPage() {
         setErrorMessage(payload.error ?? 'That objective could not be saved.');
         return;
       }
-      setObjectiveForm(EMPTY_OBJECTIVE_FORM);
+      setObjectiveForms((prior) => ({ ...prior, [blockId]: EMPTY_OBJECTIVE_FORM }));
       setMessage('Objective saved.');
       // A new objective quiets RC-3 for older gaps; its inputs must see it.
       void loadProposalInputs(athleteId, blocks);
@@ -1126,15 +1233,17 @@ export default function CoachDevelopmentBlocksPage() {
         && row.objective === sentObjective.objective.trim()
       ));
       reportLostReply(
+        tell,
         list === null || objectivesBefore === null ? 'unread' : found ? 'done' : 'missing',
         'the objective was saved',
         'the objective is not in the list',
       );
       if (found) {
-        setObjectiveForm((current) => (
-          current.domain === sentObjective.domain && current.objective === sentObjective.objective
-            && current.status === sentObjective.status ? EMPTY_OBJECTIVE_FORM : current
-        ));
+        setObjectiveForms((prior) => {
+          const current = prior[blockId] ?? EMPTY_OBJECTIVE_FORM;
+          return current.domain === sentObjective.domain && current.objective === sentObjective.objective
+            && current.status === sentObjective.status ? { ...prior, [blockId]: EMPTY_OBJECTIVE_FORM } : prior;
+        });
       }
     } finally {
       setObjectiveBusy(false);
@@ -1142,6 +1251,8 @@ export default function CoachDevelopmentBlocksPage() {
   }
 
   async function moveObjective(blockId: string, objectiveId: string, status: BlockStatus) {
+    const tell = tellAtBlock(blockId, 'objectives');
+    const { setMessage, setErrorMessage } = tell;
     if (objectiveMovingId) return;
 
     setObjectiveMovingId(objectiveId);
@@ -1164,6 +1275,7 @@ export default function CoachDevelopmentBlocksPage() {
     } catch {
       const list = await loadObjectives(blockId);
       reportLostReply(
+        tell,
         list === null ? 'unread'
           : list.some((row) => row.objective_id === objectiveId && row.status === status) ? 'done' : 'missing',
         'the objective was moved',
@@ -1190,6 +1302,8 @@ export default function CoachDevelopmentBlocksPage() {
     objectiveId: string,
     currentlyLinked: boolean,
   ) {
+    const tell = tellAtBlock(blockId, 'sessions');
+    const { setMessage, setErrorMessage } = tell;
     // One at a time. The controls are disabled while any is in flight, so a
     // second click cannot race the reload that follows the first.
     if (objectiveBusyKey || outcomeSavingKey) return;
@@ -1229,6 +1343,7 @@ export default function CoachDevelopmentBlocksPage() {
       const read = await loadObjectivesForBlock(blockId);
       const linkedNow = read?.links.some((row) => row.run_id === runId && row.objective_id === objectiveId);
       reportLostReply(
+        tell,
         read === null ? 'unread' : linkedNow === !currentlyLinked ? 'done' : 'missing',
         currentlyLinked ? 'the mark was removed' : 'the objective was marked',
         currentlyLinked ? 'the mark is still there' : 'the objective is not marked',
@@ -1250,6 +1365,8 @@ export default function CoachDevelopmentBlocksPage() {
      someone recorded at the time is a fact about that time, and a coach who
      changes their mind writes a new dated review beside the old one. */
   async function submitReview(blockId: string) {
+    const tell = tellAtBlock(blockId, 'review');
+    const { setMessage, setErrorMessage } = tell;
     if (reviewBusyBlockId) return;
     const form = reviewForms[blockId] ?? EMPTY_REVIEW_FORM;
 
@@ -1283,6 +1400,7 @@ export default function CoachDevelopmentBlocksPage() {
       const found = list !== null && reviewsBefore !== null
         && list.some((row) => !reviewsBefore.has(row.review_id));
       reportLostReply(
+        tell,
         list === null || reviewsBefore === null ? 'unread' : found ? 'done' : 'missing',
         'the review was recorded',
         'the review is not in the list',
@@ -1328,7 +1446,8 @@ export default function CoachDevelopmentBlocksPage() {
        of the new read. A clear here would be a second mechanism for the same
        property -- and a mutation test proved it redundant: removing it broke
        nothing, because the state machine was doing the work. */
-    setEditingId(null);
+    // A form is one block's, and a block is one athlete's: in the new drawing it is still there when the coach comes back.
+    if (!made) setEditForms({});
     setMessage('');
     setErrorMessage('');
     unconfirmedSaveRef.current = null;
@@ -1464,20 +1583,27 @@ export default function CoachDevelopmentBlocksPage() {
   }
 
   function beginEdit(block: DevelopmentBlock) {
-    setEditingId(block.block_id);
-    setEditForm({
+    const stored = {
       title: block.title,
       training_emphasis: block.training_emphasis,
       starts_on: block.starts_on,
       ends_on: block.ends_on,
       status: block.status,
-    });
+    };
+    setEditForms((prior) => (made ? { ...prior, [block.block_id]: stored } : { [block.block_id]: stored }));
     setMessage('');
     setErrorMessage('');
   }
 
+  function updateEditForm(blockId: string, change: Partial<typeof EMPTY_FORM>) {
+    setEditForms((prior) => (prior[blockId] ? { ...prior, [blockId]: { ...prior[blockId], ...change } } : prior));
+  }
+
   async function saveEdit(blockId: string) {
-    if (editBusy) return;
+    const tell = tellAtBlock(blockId, 'edit');
+    const { setMessage, setErrorMessage } = tell;
+    const editForm = editForms[blockId];
+    if (editBusy || !editForm) return;
     setEditBusy(true);
     setMessage('');
     setErrorMessage('');
@@ -1500,7 +1626,7 @@ export default function CoachDevelopmentBlocksPage() {
         setErrorMessage(payload.error ?? 'That change could not be saved.');
         return;
       }
-      setEditingId(null);
+      closeEdit(blockId);
       setMessage('Block updated.');
       await loadBlocks(athleteId);
     } catch {
@@ -1515,6 +1641,8 @@ export default function CoachDevelopmentBlocksPage() {
      different intentions, and the route distinguishes them by whether the
      `target` key is present at all. */
   async function setTarget(blockId: string, choice: string) {
+    const tell = tellAtBlock(blockId, 'target');
+    const { setMessage, setErrorMessage } = tell;
     if (targetBusyId) return;
     setTargetBusyId(blockId);
     setMessage('');
@@ -1549,6 +1677,8 @@ export default function CoachDevelopmentBlocksPage() {
   /* Apply sends the request the edit or objective form would, and nothing else
      (no athlete or organization id); the route authorizes as it always has. */
   async function applyProposal(proposal: RouteChangeProposal) {
+    const tell = tellAtBlock(proposal.block_id, 'route');
+    const { setMessage, setErrorMessage } = tell;
     if (proposalBusyKey) return;
     const change = proposal.change;
     const draft = proposalDrafts[proposal.key];
@@ -1593,8 +1723,10 @@ export default function CoachDevelopmentBlocksPage() {
       // ROUTE-1b: keep an open edit form in step, or its next Save would put the
       // old end date back. Only the date moves; unsaved typing is kept. No form
       // can be opened or saved until this Apply's re-read finishes (buttons below).
-      if (change.kind === 'set_ends_on' && editingId === proposal.block_id) {
-        setEditForm((prior) => ({ ...prior, ends_on: change.to }));
+      if (change.kind === 'set_ends_on') {
+        setEditForms((prior) => (prior[proposal.block_id]
+          ? { ...prior, [proposal.block_id]: { ...prior[proposal.block_id], ends_on: change.to } }
+          : prior));
       }
       // Re-read, so a rule that no longer holds stops proposing.
       await loadBlocks(forAthleteId);
@@ -1610,6 +1742,19 @@ export default function CoachDevelopmentBlocksPage() {
 
   const athleteName = athletes.find((item) => item.athlete_id === athleteId)?.full_name;
 
+  /* While this athlete's list is read again (after a save, say) the new drawing leaves the sheets on the table under
+     "Loading plans...": taking them away took the box somebody was typing in with them. What would act on a sheet
+     that may be out of date waits for the answer (rereading). Another athlete's sheets are never left there. */
+  const listShown = blocksState === 'loaded' || (made && blocksState === 'loading' && blocks.length > 0
+    && blocks.every((block) => block.athlete_id === athleteId));
+  const rereading = blocksState !== 'loaded';
+  const saidSomething = message !== '' || errorMessage !== '';
+  const saidOnASheet = made && listShown && blocks.some((block) => block.block_id === answerPlace.blockId);
+  const answerAt = (blockId: string, part: BlockPart) => (
+    saidOnASheet && saidSomething && answerPlace.blockId === blockId && answerPlace.part === part
+      ? <Answer key={`answer-${part}`} done={message} wrong={errorMessage} /> : null
+  );
+
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -1618,8 +1763,8 @@ export default function CoachDevelopmentBlocksPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div ref={room} className={on('space-y-[var(--s5)]', s.room)}>
+        <header className={on('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Athlete Development</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Development Plans</h1>
           <ClusterNav cluster="planning" />
@@ -1633,8 +1778,8 @@ export default function CoachDevelopmentBlocksPage() {
           </Link>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-eyebrow">Athlete</h2>
+        <section className={on('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', s.who)} {...paper}>
+          <h2 className={on('t-eyebrow', s.title)}>Athlete</h2>
 
           <div className="field">
             <label htmlFor="blockAthlete" className="t-label">Which athlete</label>
@@ -1653,7 +1798,7 @@ export default function CoachDevelopmentBlocksPage() {
           </div>
 
           {rosterState === 'unavailable' && (
-            <div className="rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+            <div className={on('rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]', s.warn)} {...paper}>
               <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
                 Your athletes could not be loaded, so there is nobody to choose. This is not a statement
                 that your gym has none — reload and try again.
@@ -1669,13 +1814,14 @@ export default function CoachDevelopmentBlocksPage() {
           )}
         </section>
 
+        <Part made={made && athleteId !== ''} className={s.table} name={athleteName}>
         {athleteId && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-            <h2 className="t-eyebrow">New plan{athleteName ? ` for ${athleteName}` : ''}</h2>
+          <section className={on('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', s.tray)} {...paper}>
+            <h2 className={on('t-eyebrow', s.band)}>New plan{athleteName ? ` for ${athleteName}` : ''}</h2>
 
-            <div className="space-y-[var(--s3)]">
+            <div className={on('space-y-[var(--s3)]', s.templates)}>
               {((templatesState === 'loaded' && !templateAthleteIsAdult) || minorOptIn) && (
-                <label className="flex items-center gap-[var(--s2)] t-body text-[color:var(--bone-300)]">
+                <label className={on('flex items-center gap-[var(--s2)] t-body text-[color:var(--bone-300)]', `t-body ${s.tick}`)}>
                   <input
                     type="checkbox"
                     checked={minorOptIn}
@@ -1719,7 +1865,7 @@ export default function CoachDevelopmentBlocksPage() {
               )}
 
               {chosenTemplate && (
-                <div className="rounded-[var(--r-md)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]">
+                <div className={on('rounded-[var(--r-md)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]', s.slip)}>
                   <p className="t-label m-0">Evidence notes: {chosenTemplate.name}</p>
                   <ul className="m-0 space-y-[var(--s2)] pl-[var(--s4)]">
                     {chosenTemplate.evidence.map((note) => (
@@ -1736,7 +1882,7 @@ export default function CoachDevelopmentBlocksPage() {
               )}
             </div>
 
-            <form onSubmit={submitBlock} className="space-y-[var(--s4)]">
+            <form onSubmit={submitBlock} className={on('space-y-[var(--s4)]', s.write)}>
               <div className="field">
                 <label htmlFor="blockTitle" className="t-label">Title</label>
                 <input
@@ -1760,7 +1906,7 @@ export default function CoachDevelopmentBlocksPage() {
                 />
               </div>
 
-              <div className="grid gap-[var(--s4)] sm:grid-cols-2">
+              <div className={on('grid gap-[var(--s4)] sm:grid-cols-2', s.days)}>
                 <div className="field">
                   <label htmlFor="blockStart" className="t-label">Starts on</label>
                   <input
@@ -1802,23 +1948,27 @@ export default function CoachDevelopmentBlocksPage() {
               </button>
             </form>
 
-            {message ? <p className="t-data text-[color:var(--brass-300)]">{message}</p> : null}
-            {errorMessage ? (
+            {!made && message ? <p className="t-data text-[color:var(--brass-300)]">{message}</p> : null}
+            {!made && errorMessage ? (
               <div className="rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
                 <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">{errorMessage}</p>
               </div>
             ) : null}
+            {/* An answer about a block whose sheet is not on the table comes here too, and names the block. */}
+            {made && saidSomething && !saidOnASheet && (
+              <Answer key="answer" done={message} wrong={errorMessage} about={answerPlace.title} />
+            )}
           </section>
         )}
 
         {athleteId && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-            <h2 className="t-eyebrow">Plans on record</h2>
+          <section className={on('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', s.record)}>
+            <h2 className={on('t-eyebrow', s.tape)}>Plans on record</h2>
 
-            {blocksState === 'loading' && <p className="t-muted">Loading plans...</p>}
+            {blocksState === 'loading' && <p className={on('t-muted', `t-muted ${s.note}`)} {...paper}>Loading plans...</p>}
 
             {blocksState === 'unavailable' && (
-              <div className="rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+              <div className={on('rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]', s.warn)} {...paper}>
                 <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
                   This athlete&apos;s blocks could not be read. This is not a statement that they have none —
                   do not write a new one over a plan you cannot see.
@@ -1827,26 +1977,29 @@ export default function CoachDevelopmentBlocksPage() {
             )}
 
             {blocksState === 'loaded' && blocks.length === 0 && (
-              <p className="t-muted">No development plan has been written for this athlete yet.</p>
+              <p className={on('t-muted', `t-muted ${s.note}`)} {...paper}>No development plan has been written for this athlete yet.</p>
             )}
 
-            {blocksState === 'loaded' && blocks.length > 0 && (
-              <ul className="space-y-[var(--s4)]">
+            {listShown && blocks.length > 0 && (
+              <ul className={on('space-y-[var(--s4)]', s.sheets)}>
                 {blocks.map((block) => (
-                  <li key={block.block_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)] space-y-[var(--s3)]">
-                    <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-                      <p className="t-body font-semibold">{block.title}</p>
+                  <li key={block.block_id} className={on('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)] space-y-[var(--s3)]', s.sheet)} {...paper}>
+                    <Part made={made} className={s.face}>
+                    <div className={on('flex flex-wrap items-center justify-between gap-[var(--s3)]', s.name)}>
+                      <p className={on('t-body font-semibold', s.called)}>{block.title}</p>
                       <span className={`badge ${STATUS_BADGE[block.status].className}`}>
                         {STATUS_BADGE[block.status].label}
                       </span>
                     </div>
-                    <p className="t-muted">
+                    <p className={on('t-muted', s.when)}>
                       {formatGymDay(block.starts_on) ?? block.starts_on}
                       {' to '}
                       {formatGymDay(block.ends_on) ?? block.ends_on}
                     </p>
-                    <p className="t-body text-[color:var(--bone-300)]">{block.training_emphasis}</p>
+                    <p className={on('t-body text-[color:var(--bone-300)]', s.words)}>{block.training_emphasis}</p>
+                    </Part>
 
+                    <Part made={made} className={s.work}>
                     {block.status === 'active' && (
                       <RouteChangePanel
                         blockId={block.block_id}
@@ -1859,8 +2012,11 @@ export default function CoachDevelopmentBlocksPage() {
                         onDraft={(key, draft) => setProposalDrafts((prior) => ({ ...prior, [key]: draft }))}
                         onApply={(proposal) => void applyProposal(proposal)}
                         onDismiss={(key) => setDismissedProposals((prior) => new Set(prior).add(key))}
+                        made={made}
+                        held={rereading}
                       />
                     )}
+                    {answerAt(block.block_id, 'route')}
 
                     {/* WHAT THIS BLOCK IS PREPARING FOR.
 
@@ -1871,7 +2027,7 @@ export default function CoachDevelopmentBlocksPage() {
                         peak week. Both competition surfaces are skeletal by
                         owner decision and carry nothing such a number could
                         honestly be built from. */}
-                    <div className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]">
+                    <div className={on('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]', s.event)}>
                       <p className="t-label m-0">Preparing for</p>
 
                       {block.target ? (
@@ -1929,7 +2085,7 @@ export default function CoachDevelopmentBlocksPage() {
                             id={`target-${block.block_id}`}
                             value={block.target ? `${block.target.kind}:${block.target.id}` : ''}
                             onChange={(event) => void setTarget(block.block_id, event.target.value)}
-                            disabled={targetBusyId !== null}
+                            disabled={targetBusyId !== null || rereading}
                             className="select"
                           >
                             <option value="">No event</option>
@@ -1948,6 +2104,7 @@ export default function CoachDevelopmentBlocksPage() {
                         </div>
                       )}
                     </div>
+                    {answerAt(block.block_id, 'target')}
 
                     {/* WHICH SESSIONS WORKED THIS BLOCK.
 
@@ -1979,7 +2136,7 @@ export default function CoachDevelopmentBlocksPage() {
                     </button>
 
                     {openSessionsId === block.block_id && (
-                    <div className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]">
+                    <div className={on('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]', s.panel)}>
                       <p className="t-label m-0">Sessions that worked this plan</p>
 
                       {sessionsStateByBlock[block.block_id] === 'loading' && (
@@ -1987,7 +2144,7 @@ export default function CoachDevelopmentBlocksPage() {
                       )}
 
                       {sessionsStateByBlock[block.block_id] === 'unavailable' && (
-                        <div className="rounded-[var(--r-sm)] border-2 border-[var(--restricted)] p-[var(--s2)]">
+                        <div className={on('rounded-[var(--r-sm)] border-2 border-[var(--restricted)] p-[var(--s2)]', s.warn)}>
                           <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
                             The linked sessions could not be read. This is not a statement that none
                             are linked — nobody could look.
@@ -2006,7 +2163,7 @@ export default function CoachDevelopmentBlocksPage() {
                         && (sessionsByBlock[block.block_id] ?? []).map((session) => (
                         <div
                           key={session.run_id}
-                          className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.16)] p-[var(--s2)] space-y-[var(--s2)]"
+                          className={on('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.16)] p-[var(--s2)] space-y-[var(--s2)]', s.slip)}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
                             <p className="t-body m-0 font-semibold">{session.script_name}</p>
@@ -2130,7 +2287,7 @@ export default function CoachDevelopmentBlocksPage() {
                       ))}
 
                       {runOptionsState === 'unavailable' && (
-                        <div className="rounded-[var(--r-sm)] border-2 border-[var(--restricted)] p-[var(--s2)]">
+                        <div className={on('rounded-[var(--r-sm)] border-2 border-[var(--restricted)] p-[var(--s2)]', s.warn)}>
                           <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
                             The list of delivered sessions could not be read, so there is nothing to
                             choose from. This is not a statement that none have been delivered.
@@ -2221,6 +2378,7 @@ export default function CoachDevelopmentBlocksPage() {
                       </div>
                     </div>
                     )}
+                    {answerAt(block.block_id, 'sessions')}
 
                     {/* PLAN VERSUS WHAT WAS ACTUALLY RECORDED.
 
@@ -2259,7 +2417,7 @@ export default function CoachDevelopmentBlocksPage() {
                     </button>
 
                     {openReviewId === block.block_id && (
-                    <div className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]">
+                    <div className={on('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]', s.panel)}>
                       <p className="t-label m-0">Plan versus what was recorded</p>
                       <p className="t-muted m-0">
                         What is on record for this athlete between{' '}
@@ -2274,7 +2432,7 @@ export default function CoachDevelopmentBlocksPage() {
                       )}
 
                       {reviewStateByBlock[block.block_id] === 'unavailable' && (
-                        <div className="rounded-[var(--r-sm)] border-2 border-[var(--restricted)] p-[var(--s2)]">
+                        <div className={on('rounded-[var(--r-sm)] border-2 border-[var(--restricted)] p-[var(--s2)]', s.warn)}>
                           <p className="m-0 text-[length:var(--t-md)] font-semibold text-[var(--restricted-ink)]">
                             The record for this block could not be read. This is not a statement
                             that nothing was recorded — nobody could look.
@@ -2287,7 +2445,7 @@ export default function CoachDevelopmentBlocksPage() {
                           {(evidenceByBlock[block.block_id] ?? []).map((item) => (
                             <div
                               key={item.key}
-                              className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.16)] p-[var(--s2)]"
+                              className={on('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.16)] p-[var(--s2)]', s.slip)}
                             >
                               <p className="t-body m-0">
                                 {item.label}: {item.recorded} recorded
@@ -2342,7 +2500,7 @@ export default function CoachDevelopmentBlocksPage() {
                         && (reviewsByBlock[block.block_id] ?? []).map((item) => (
                         <div
                           key={item.review_id}
-                          className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.16)] p-[var(--s2)] space-y-[var(--s2)]"
+                          className={on('rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.16)] p-[var(--s2)] space-y-[var(--s2)]', s.slip)}
                         >
                           <p className="t-body m-0 font-semibold">
                             {ADHERENCE_LABEL[item.adherence_state] ?? item.adherence_state}
@@ -2380,7 +2538,7 @@ export default function CoachDevelopmentBlocksPage() {
                         </div>
                       ))}
 
-                      <div className="space-y-[var(--s2)]">
+                      <div className={on('space-y-[var(--s2)]', s.fill)}>
                         <p className="t-label m-0">Record a review</p>
                         <div className="field">
                           <label htmlFor={`adherence-${block.block_id}`} className="t-label">
@@ -2440,6 +2598,7 @@ export default function CoachDevelopmentBlocksPage() {
                       </div>
                     </div>
                     )}
+                    {answerAt(block.block_id, 'review')}
 
                     {/* Attribution, plainly. Who wrote this plan is a fact
                         about the past and no edit path can rewrite it.
@@ -2450,18 +2609,19 @@ export default function CoachDevelopmentBlocksPage() {
                         cannot tell which colleague planned the block. The
                         fallback is the route's own phrase, never the id:
                         OD-2026-10-06-025, "Show coach name, hide ID". */}
-                    <p className="t-muted">
+                    <p className={on('t-muted', s.by)}>
                       Written by {block.created_by_name ?? 'Your coach'}
                     </p>
 
-                    {editingId === block.block_id ? (
-                      <div className="space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]">
+                    {editForms[block.block_id] ? (
+                      <div className={on('space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]', s.panel)}>
                         <div className="field">
                           <label htmlFor={`edit-title-${block.block_id}`} className="t-label">Title</label>
                           <input
                             id={`edit-title-${block.block_id}`}
-                            value={editForm.title}
-                            onChange={(event) => setEditForm({ ...editForm, title: event.target.value })}
+                            readOnly={made && editBusy}
+                            value={editForms[block.block_id].title}
+                            onChange={(event) => updateEditForm(block.block_id, { title: event.target.value })}
                             className="input"
                           />
                         </div>
@@ -2469,20 +2629,22 @@ export default function CoachDevelopmentBlocksPage() {
                           <label htmlFor={`edit-emphasis-${block.block_id}`} className="t-label">Training emphasis</label>
                           <textarea
                             id={`edit-emphasis-${block.block_id}`}
-                            value={editForm.training_emphasis}
-                            onChange={(event) => setEditForm({ ...editForm, training_emphasis: event.target.value })}
+                            readOnly={made && editBusy}
+                            value={editForms[block.block_id].training_emphasis}
+                            onChange={(event) => updateEditForm(block.block_id, { training_emphasis: event.target.value })}
                             rows={3}
                             className="textarea"
                           />
                         </div>
-                        <div className="grid gap-[var(--s3)] sm:grid-cols-2">
+                        <div className={on('grid gap-[var(--s3)] sm:grid-cols-2', s.days)}>
                           <div className="field">
                             <label htmlFor={`edit-start-${block.block_id}`} className="t-label">Starts on</label>
                             <input
                               id={`edit-start-${block.block_id}`}
+                              readOnly={made && editBusy}
                               type="date"
-                              value={editForm.starts_on}
-                              onChange={(event) => setEditForm({ ...editForm, starts_on: event.target.value })}
+                              value={editForms[block.block_id].starts_on}
+                              onChange={(event) => updateEditForm(block.block_id, { starts_on: event.target.value })}
                               className="input"
                             />
                           </div>
@@ -2490,9 +2652,10 @@ export default function CoachDevelopmentBlocksPage() {
                             <label htmlFor={`edit-end-${block.block_id}`} className="t-label">Ends on</label>
                             <input
                               id={`edit-end-${block.block_id}`}
+                              readOnly={made && editBusy}
                               type="date"
-                              value={editForm.ends_on}
-                              onChange={(event) => setEditForm({ ...editForm, ends_on: event.target.value })}
+                              value={editForms[block.block_id].ends_on}
+                              onChange={(event) => updateEditForm(block.block_id, { ends_on: event.target.value })}
                               className="input"
                             />
                           </div>
@@ -2501,8 +2664,9 @@ export default function CoachDevelopmentBlocksPage() {
                           <label htmlFor={`edit-status-${block.block_id}`} className="t-label">Status</label>
                           <select
                             id={`edit-status-${block.block_id}`}
-                            value={editForm.status}
-                            onChange={(event) => setEditForm({ ...editForm, status: event.target.value as BlockStatus })}
+                            disabled={made && editBusy}
+                            value={editForms[block.block_id].status}
+                            onChange={(event) => updateEditForm(block.block_id, { status: event.target.value as BlockStatus })}
                             className="select"
                           >
                             {STATUSES.map((status) => (
@@ -2516,12 +2680,12 @@ export default function CoachDevelopmentBlocksPage() {
                             onClick={() => void saveEdit(block.block_id)}
                             /* ROUTE-1b: also held while a proposal saves and re-reads, so the
                                form cannot send a date the proposal has just replaced. */
-                            disabled={editBusy || proposalBusyKey !== null}
+                            disabled={editBusy || proposalBusyKey !== null || rereading}
                             className="btn disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             {editBusy ? 'Saving…' : 'Save changes'}
                           </button>
-                          <button type="button" onClick={() => setEditingId(null)} className="btn btn--ghost">
+                          <button type="button" onClick={() => closeEdit(block.block_id)} className="btn btn--ghost">
                             Cancel
                           </button>
                         </div>
@@ -2530,12 +2694,13 @@ export default function CoachDevelopmentBlocksPage() {
                       <button
                         type="button"
                         onClick={() => beginEdit(block)}
-                        disabled={proposalBusyKey !== null}
+                        disabled={proposalBusyKey !== null || rereading}
                         className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         Edit block
                       </button>
                     )}
+                    {answerAt(block.block_id, 'edit')}
 
                     {/* WHAT THIS BLOCK IS TRYING TO MOVE.
                         One row per Full Spectrum domain, in the coach's own
@@ -2543,7 +2708,7 @@ export default function CoachDevelopmentBlocksPage() {
                         complete", no proportion and no grade anywhere in this
                         panel, because whether a block went well is a coach's
                         judgment and a count is not it. */}
-                    <div className="space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]">
+                    <div className={on('space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]', s.last)}>
                       <button
                         type="button"
                         onClick={() => toggleObjectives(block.block_id)}
@@ -2554,7 +2719,7 @@ export default function CoachDevelopmentBlocksPage() {
                       </button>
 
                       {openObjectivesId === block.block_id && (
-                        <div className="space-y-[var(--s4)]">
+                        <div className={on('space-y-[var(--s4)]', s.panel)}>
                           {objectivesState[block.block_id] === 'loading' && (
                             <p className="t-muted m-0">Loading objectives...</p>
                           )}
@@ -2576,11 +2741,11 @@ export default function CoachDevelopmentBlocksPage() {
 
                           {objectivesState[block.block_id] === 'loaded'
                             && (objectivesByBlock[block.block_id] ?? []).length > 0 && (
-                            <ul className="space-y-[var(--s3)] list-none p-0 m-0">
+                            <ul className={on('space-y-[var(--s3)] list-none p-0 m-0', s.aims)}>
                               {(objectivesByBlock[block.block_id] ?? []).map((item) => (
                                 <li
                                   key={item.objective_id}
-                                  className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s3)] space-y-[var(--s2)]"
+                                  className={on('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s3)] space-y-[var(--s2)]', s.slip)}
                                 >
                                   <div className="flex flex-wrap items-center gap-[var(--s3)]">
                                     <span className="t-label">{domainLabel(item.domain)}</span>
@@ -2643,7 +2808,7 @@ export default function CoachDevelopmentBlocksPage() {
                           {domainsState === 'loaded' && domains.length > 0 && (
                             <form
                               onSubmit={(event) => void submitObjective(event, block.block_id)}
-                              className="space-y-[var(--s3)]"
+                              className={on('space-y-[var(--s3)]', s.fill)}
                             >
                               <div className="field">
                                 <label htmlFor={`obj-domain-${block.block_id}`} className="t-label">
@@ -2651,10 +2816,9 @@ export default function CoachDevelopmentBlocksPage() {
                                 </label>
                                 <select
                                   id={`obj-domain-${block.block_id}`}
-                                  value={objectiveForm.domain}
-                                  onChange={(event) => setObjectiveForm({
-                                    ...objectiveForm, domain: event.target.value,
-                                  })}
+                                  disabled={made && objectiveBusy}
+                                  value={(objectiveForms[block.block_id] ?? EMPTY_OBJECTIVE_FORM).domain}
+                                  onChange={(event) => updateObjectiveForm(block.block_id, { domain: event.target.value })}
                                   className="select"
                                 >
                                   <option value="">Choose a domain</option>
@@ -2669,10 +2833,9 @@ export default function CoachDevelopmentBlocksPage() {
                                 </label>
                                 <textarea
                                   id={`obj-text-${block.block_id}`}
-                                  value={objectiveForm.objective}
-                                  onChange={(event) => setObjectiveForm({
-                                    ...objectiveForm, objective: event.target.value,
-                                  })}
+                                  readOnly={made && objectiveBusy}
+                                  value={(objectiveForms[block.block_id] ?? EMPTY_OBJECTIVE_FORM).objective}
+                                  onChange={(event) => updateObjectiveForm(block.block_id, { objective: event.target.value })}
                                   rows={2}
                                   className="textarea"
                                   placeholder="In your own words."
@@ -2690,12 +2853,15 @@ export default function CoachDevelopmentBlocksPage() {
                         </div>
                       )}
                     </div>
+                    {answerAt(block.block_id, 'objectives')}
+                    </Part>
                   </li>
                 ))}
               </ul>
             )}
           </section>
         )}
+        </Part>
       </div>
     </RoleStandaloneView>
   );
@@ -2703,7 +2869,7 @@ export default function CoachDevelopmentBlocksPage() {
 
 /* One active block's proposed route changes (CAP-C-006): the change, the
    evidence it read, Apply (the ordinary edit) and Dismiss (this visit only). */
-function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, domains, drafts, busyKey, onDraft, onApply, onDismiss }: {
+function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, domains, drafts, busyKey, onDraft, onApply, onDismiss, made, held }: {
   readonly blockId: string;
   readonly blockTitle: string;
   readonly proposals: readonly RouteChangeProposal[];
@@ -2714,6 +2880,10 @@ function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, d
   readonly onDraft: (key: string, draft: { domain: string; objective: string }) => void;
   readonly onApply: (proposal: RouteChangeProposal) => void;
   readonly onDismiss: (key: string) => void;
+  /** The new drawing. */
+  readonly made: boolean;
+  /** The blocks are being read again, so a proposal worked out from the old read waits. */
+  readonly held: boolean;
 }) {
   if (proposals.length === 0 && !inputsUnavailable) return null;
   const day = (value: string) => formatGymDay(value) ?? value;
@@ -2721,7 +2891,7 @@ function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, d
   return (
     <section
       aria-label={`Proposed route changes: ${blockTitle}`}
-      className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s3)]"
+      className={made ? s.proposed : 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s3)]'}
     >
       <p className="t-label m-0">Proposed route changes</p>
       <p className="t-muted m-0">
@@ -2738,13 +2908,13 @@ function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, d
       {proposals.map((proposal) => {
         const change = proposal.change;
         const evidence = proposal.evidence;
-        const busy = busyKey !== null;
+        const busy = busyKey !== null || held;
         const draft = drafts[proposal.key];
         const domainId = `proposal-domain-${blockId}-${proposal.key}`;
         const textId = `proposal-text-${blockId}-${proposal.key}`;
 
         return (
-          <div key={proposal.key} className="mat-leather--raised rounded-[var(--r-sm)] p-[var(--s3)] space-y-[var(--s2)]">
+          <div key={proposal.key} className={made ? s.slip : 'mat-leather--raised rounded-[var(--r-sm)] p-[var(--s3)] space-y-[var(--s2)]'}>
             {change.kind === 'set_ends_on' ? (
               <>
                 <p className="t-body m-0 font-semibold">
@@ -2768,6 +2938,7 @@ function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, d
                   <label htmlFor={domainId} className="t-label">Domain for this objective</label>
                   <select
                     id={domainId}
+                    disabled={made && busyKey === proposal.key}
                     value={draft?.domain ?? ''}
                     onChange={(event) => onDraft(proposal.key, {
                       domain: event.target.value,
@@ -2786,6 +2957,7 @@ function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, d
                   <label htmlFor={textId} className="t-label">Objective, saved as a draft</label>
                   <textarea
                     id={textId}
+                    readOnly={made && busyKey === proposal.key}
                     value={draft?.objective ?? change.objective_text}
                     onChange={(event) => onDraft(proposal.key, {
                       domain: draft?.domain ?? '',

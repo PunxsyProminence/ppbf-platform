@@ -1,0 +1,331 @@
+/**
+ * @jest-environment jsdom
+ */
+
+// DEVELOPMENT PLANS IN BOTH LOOKS, through the page itself (issue #3131): one server, two drawings, the same words,
+// controls and requests in the same order, for every form of the page: saved, refused, and no answer. page.test.tsx and
+// page.olderFocus.test.tsx run in the look everybody sees, so all they promise is held for the new drawing as well.
+
+import type { ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+
+import { LOOK_KEY } from '@/components/look/looks';
+
+import CoachDevelopmentBlocksPage from './page';
+
+jest.mock('@/components/RoleSessionGate', () => ({ __esModule: true, default: ({ children, allowedRoles }: { children: ReactNode; allowedRoles: string[] }) => <div data-gate={allowedRoles.join()}>{children}</div> }));
+
+const LONG = 'Wilhelmina Josephine Featherstonehaugh-Nakamura-Vanderwoude';
+const EVENT = { kind: 'competition', id: 'cmp-1', name: 'Winter Open', date: '2026-10-20', location: 'Pittsburgh', sanctioning_body: null, status: 'planned' };
+const block = (block_id: string, title: string, more: object = {}) => ({
+  block_id, athlete_id: 'ath-1', title, training_emphasis: 'Guard recovery off the jab.', starts_on: '2026-09-01', ends_on: '2026-10-13', status: 'draft',
+  target_competition_id: null, target_wrestling_event_id: null, target: null, created_by_account_id: 'acct-a', created_by_name: 'Coach Rivera',
+  created_at: '2026-08-28T00:00:00.000Z', updated_at: '2026-08-28T00:00:00.000Z', ...more,
+});
+const BLOCKS = [
+  block('blk-1', 'Winter technical block', { status: 'active', target: EVENT }),
+  block('blk-2', 'Autumn block', { target: { ...EVENT, id: 'cmp-2', name: 'Fall show', status: 'cancelled' } }),
+  block('blk-3', 'Plain block', { status: 'completed' }),
+];
+const aim = (objective_id: string, objective: string) => ({ objective_id, block_id: 'blk-1', domain: 'technical', objective, status: 'draft', created_by_account_id: 'acct-a', created_at: '2026-08-28T00:00:00.000Z', updated_at: '2026-08-28T00:00:00.000Z' });
+const run = (run_id: string) => ({ run_id, script_id: 'scr-1', script_name: `Plan ${run_id}`, delivered_on: '2026-09-08', run_state: 'completed', delivered_by_account_id: 'acct-a', athletes_present: 9, blocks_completed: 4, deviation_note: 'Ran short.', what_worked: 'The slip line.', what_did_not: 'Ropes.', linked_by_account_id: 'acct-a', linked_at: '2026-09-08T20:00:00.000Z' });
+const REVIEW = { review_id: 'rev-1', block_id: 'blk-1', adherence_state: 'under_delivered', deviations: 'Two nights off.', reason: 'Snow.', what_worked: 'Rope.', what_did_not: 'Mitts.', next_adjustment: 'Shorter.', reviewed_by_account_id: 'acct-a', created_at: '2026-10-14T00:00:00.000Z' };
+const OUTCOME = { outcome_id: 'out-1', run_id: 'run-1', objective_id: 'obj-1', block_id: 'blk-1', outcome: 'partly_met', note: 'Held it for two rounds.', recorded_by_name: 'Coach Rivera', recorded_at: '2026-09-08T21:00:00.000Z', script_name: 'Plan run-1', delivered_on: '2026-09-08' };
+const GAP = { gap_id: 'gap-1', gap_type: 'technique', gap_description: 'Drops the right hand after the jab.', severity: 'medium', status: 'identified', created_at: '2026-09-10T16:00:00.000Z' };
+const TEMPLATE = { id: 'power', name: 'Power', title: 'Power block', emphasis: 'Strength into speed.', evidence: [{ tag: 'PS', text: 'A strike can happen in under 300 ms.' }] };
+
+type Answered = 'saved' | 'refused' | 'lost' | 'waiting';
+interface Server { write?: Answered; fails?: RegExp; waits?: RegExp; failsAfterWrite?: boolean; empty?: boolean; noBlocks?: boolean; adult?: boolean; arrives?: object; roster?: object[] }
+let server: Server = {};
+let asked: string[] = [];
+let answerNow: () => void = () => {};
+const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
+
+async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
+  cleanup();
+  window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
+  server = now;
+  asked = [];
+  let wrote = false;
+  global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '');
+    const method = init?.method ?? 'GET';
+    // The shell asks who is signed in; that is not this page's.
+    if (url.includes('/auth/session')) return Promise.resolve({ ok: false, status: 401, json: async () => ({}) });
+    asked.push(`${method} ${url} ${String(init?.body ?? '')}`);
+    const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
+    if (method !== 'GET') {
+      wrote = true;
+      if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+      if (server.write === 'refused') return answer({ error: 'The server says no.' }, 400);
+      if (server.write === 'waiting') return new Promise((resolve) => { answerNow = () => resolve({ ok: true, status: 200, json: async () => ({ ok: true }) }); });
+      return answer({ ok: true, created: true });
+    }
+    if (server.fails?.test(url) || (wrote && server.failsAfterWrite)) return answer({}, 503);
+    if (server.waits?.test(url)) return new Promise(() => {});
+    const has = <T,>(rows: T[]) => (server.empty ? [] : rows);
+    if (url.includes('/coach/athletes')) return answer({ items: server.roster ?? [{ athlete_id: 'ath-1', full_name: LONG }, { athlete_id: 'ath-2', full_name: 'Marcus Webb' }] });
+    if (url.includes('-templates')) return answer({ athlete_is_adult: server.adult ?? true, templates: (server.adult ?? true) || url.includes('minor_opt_in') ? [TEMPLATE] : [] });
+    if (url.includes('domains=options')) return answer({ domains: ['technical', 'mental'] });
+    if (url.includes('targets=options')) return answer({ options: has([EVENT]) });
+    if (url.includes('runs=options')) return answer({ runs: has([run('run-1'), run('run-2')]), has_more: true });
+    if (url.includes('/development-block-objectives')) return answer({ objectives: has([aim('obj-1', 'Jab off the back foot.'), aim('obj-2', 'Slip, then answer.')]) });
+    if (url.includes('/development-blocks')) return answer({ blocks: url.includes('ath-1') && !server.noBlocks ? ([...BLOCKS, ...(wrote && server.arrives ? [server.arrives] : [])]) : [] });
+    if (url.includes('/block-review')) return answer({ reviews: has([REVIEW]), evidence: [{ key: 'a', label: 'Training attempts recorded', recorded: 3, openInWindow: 1, recent: [{ when: '2026-09-09', detail: 'Rope' }] }] });
+    if (url.includes('/session-objective-links')) return answer({ objectives: has([aim('obj-1', 'Jab off the back foot.'), aim('obj-2', 'Slip, then answer.')]), links: [{ run_id: 'run-1', objective_id: 'obj-1', linked_by_account_id: 'acct-a' }] });
+    if (url.includes('/session-block-links')) return answer({ sessions: has([run('run-1')]) });
+    if (url.includes('/session-objective-outcomes')) return answer({ outcomes: has([OUTCOME]) });
+    if (url.includes('/progression/gaps')) return answer({ items: [GAP] });
+    throw new Error(`Nobody answers ${url}`);
+  }) as unknown as typeof fetch;
+  const { container } = render(<CoachDevelopmentBlocksPage />);
+  await settle();
+  if (pick) await choose('Which athlete', pick);
+  return container;
+}
+const sheet = (title: string) => within([...document.querySelectorAll('li')].find((one) => one.textContent?.includes(title)) as HTMLElement);
+const press = async (name: string | RegExp, on = sheet('Winter technical block')) => { fireEvent.click(on.getAllByRole('button', { name })[0]); await settle(); };
+const type = (label: string | RegExp, value: string, nth = 0) => fireEvent.change(screen.getAllByLabelText(label)[nth], { target: { value } });
+async function choose(label: string | RegExp, value: string, nth = 0) { type(label, value, nth); await settle(); }
+const all = within(document.body);
+const openAll = async () => { for (const panel of ['Sessions', 'Plan vs actual', 'Edit block', 'Objectives']) await press(panel); };
+const newPlan = () => { type('Title', 'Spring block'); type('Training emphasis', 'Feet first.'); type('Starts on', '2027-03-01'); type('Ends on', '2027-04-01'); };
+
+/** What the last press came to, wherever the look puts it. */
+const answered = () => [...document.querySelectorAll('.answer [role="status"], .answer [role="alert"] p, form.space-y-\\[var\\(--s4\\)\\] ~ p, form.space-y-\\[var\\(--s4\\)\\] ~ div p')].map((one) => one.textContent);
+/** Every word with the kind of part it stands in, every control as it stands, what is wired to what, and every request. */
+function told(box: HTMLElement) {
+  const said = [...box.querySelectorAll('.answer, form.space-y-\\[var\\(--s4\\)\\] ~ p, form.space-y-\\[var\\(--s4\\)\\] ~ div')];
+  const words: string[] = [];
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) if (walker.currentNode.textContent?.trim() && !said.some((one) => one.contains(walker.currentNode))) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`);
+  const controls = [...box.querySelectorAll('a, button, input, select, textarea')].map((one) => [
+    one.tagName, one.id, one.getAttribute('aria-label') ?? one.textContent, one.getAttribute('href'), one.getAttribute('type'), one.getAttribute('placeholder'), (one as HTMLInputElement).value,
+    (one as HTMLInputElement).disabled, (one as HTMLInputElement).readOnly, (one as HTMLInputElement).checked, one.getAttribute('aria-disabled'), one.getAttribute('aria-expanded'), one.getAttribute('aria-pressed'), one.getAttribute('aria-describedby'),
+  ].join('|'));
+  const named = [...box.querySelectorAll('label[for], section[aria-label], .badge, [role]')].filter((one) => !said.some((a) => a.contains(one))).map((one) => [one.getAttribute('for'), one.getAttribute('aria-label'), one.getAttribute('role'), one.textContent].join('|'));
+  return { words, controls, named, answered: answered(), asked: [...asked] };
+}
+async function bothWays(now: Server, then: () => Promise<void> = async () => {}, pick = 'ath-1') {
+  const seen = [];
+  for (const look of ['old', 'new'] as const) {
+    const box = await open(look, now, pick);
+    expect(box.querySelector('.room > .top') !== null).toBe(look === 'new');
+    await then();
+    seen.push(told(box));
+  }
+  expect(seen[1]).toEqual(seen[0]);
+  return seen[1];
+}
+
+afterEach(() => { cleanup(); window.localStorage.clear(); });
+
+describe('says, offers and asks for what the old look does', () => {
+  it.each([
+    ['nobody chosen', {}, '', 'OPTION Choose an athlete'],
+    ['athletes on their way', { waits: /coach\/athletes/ }, '', 'OPTION Loading your athletes...'],
+    ['athletes that could not be read', { fails: /coach\/athletes/ }, '', 'P Your athletes could not be loaded, so there is nobody to choose. This is not a statement that your gym has none — reload and try again.'],
+    ['a gym with nobody in it', { roster: [] }, '', 'P There are no active athletes in your gym yet, so there is nobody to plan for. An administrator adds athletes to the gym.'],
+    ['three blocks, a long name, and what the page proposes', {}, 'ath-1', 'P Proposed route changes'],
+    ['blocks on their way', { waits: /development-blocks\?athlete/ }, 'ath-1', 'P Loading plans...'],
+    ['blocks that could not be read', { fails: /development-blocks\?athlete/ }, 'ath-1', "P This athlete's blocks could not be read. This is not a statement that they have none — do not write a new one over a plan you cannot see."],
+    ['no block yet', { noBlocks: true }, 'ath-1', 'P No development plan has been written for this athlete yet.'],
+    ['an athlete under 18', { adult: false }, 'ath-1', "LABEL Show block templates for this athlete (under 18 or no date of birth on file). Template numbers are adult starting points; set this athlete's limits yourself."],
+    ['templates and events that could not be read', { fails: /-templates|targets=options/ }, 'ath-1', 'P Block templates could not be loaded. You can still write the block yourself.'],
+    ['gaps that could not be read', { fails: /gaps/ }, 'ath-1', "P Proposals unavailable: this athlete's gaps or objectives could not be read, so nothing is proposed from them."],
+  ] as [string, Server, string, string][])('with %s', async (_what, now, pick, says) => {
+    expect((await bothWays(now, undefined, pick)).words).toContain(says);
+  });
+
+  it.each([
+    ['everything in them', {}, 'P Ran short.'],
+    ['nothing in them', { empty: true }, 'P No session has been linked to this block yet.'],
+    ['nothing that could be read', { fails: /block-links|objective-links|outcomes|block-review|block-objectives/ }, 'P The record for this block could not be read. This is not a statement that nothing was recorded — nobody could look.'],
+    ['everything on its way', { waits: /block-links|objective-links|outcomes|block-review|objectives\?block/ }, 'P Loading linked sessions...'],
+  ] as [string, Server, string][])('with every panel open and %s', async (_what, now, says) => {
+    const seen = await bothWays(now, openAll);
+    expect(seen.words).toContain(says);
+    expect(seen.controls.length).toBeGreaterThan(20);
+  });
+
+  it('with a template put in the form, and its notes', async () => {
+    const seen = await bothWays({}, () => choose('Start from a template (optional)', 'power'));
+    expect(seen.controls.join()).toContain('|Power block|');
+    expect(seen.words).toContain('P Evidence notes: ');
+  });
+});
+
+/** Every form and every press of the page that writes. */
+const WRITES: [string, string, () => Promise<void>][] = [
+  ['a new plan', '', async () => { newPlan(); await press('Save plan', all); }],
+  ['an edit', 'edit', async () => { await press('Edit block'); type('Title', 'Winter block', 1); await press('Save changes'); }],
+  ['an event chosen', 'target', () => choose('Change what this block is preparing for', 'competition:cmp-1', 1)],
+  ['an event cleared', 'target', () => choose('Change what this block is preparing for', '')],
+  ['a session linked', 'sessions', async () => { await press('Sessions'); await choose('Link a session', 'run-2'); }],
+  ['a session unlinked', 'sessions', async () => { await press('Sessions'); await press('Unlink'); }],
+  ['an objective marked', 'sessions', async () => { await press('Sessions'); await press(/^Not marked/); }],
+  ['a mark taken back', 'sessions', async () => { await press('Sessions'); await press(/^Addressed/); }],
+  ['an outcome', 'own', async () => { await press('Sessions'); await choose(/^Record a new outcome/, 'met'); await press('Record outcome'); }],
+  ['a review', 'review', async () => { await press('Plan vs actual'); type('How did it go', 'not_delivered'); type('Why', 'Snow again.'); await press('Record review'); }],
+  ['a new objective', 'objectives', async () => { await press('Objectives'); type('Domain', 'mental'); type('What this is trying to move', 'Breathes out.'); await press('Add objective'); }],
+  ['an objective moved', 'objectives', async () => { await press('Objectives'); await choose('Objective status', 'active'); }],
+  ['a proposed end date', 'route', () => press('Apply: change end date')],
+  ['a proposed objective', 'route', async () => { await choose('Domain for this objective', 'mental'); await press('Apply: add draft objective'); }],
+];
+
+describe.each(WRITES)('%s', (what, _where, send) => {
+  it.each([
+    ['saved', { write: 'saved' }], ['refused', { write: 'refused' }], ['not answered', { write: 'lost' }],
+    ['not answered, and the list not read again', { write: 'lost', failsAfterWrite: true }], ['saved, and the list not read again', { write: 'saved', failsAfterWrite: true }],
+  ] as [string, Server][])('%s: the same requests in the same order, the same words', async (how, now) => {
+    const seen = await bothWays(now, send);
+    expect(seen.asked.filter((one) => !one.startsWith('GET'))).toHaveLength(1);
+    if (what === 'an outcome') { expect(seen.words.join()).toMatch(/Outcome recorded\.|The server says no\.|The outcome could not be recorded|could not be read/); return; }
+    expect(seen.answered).toHaveLength(1);
+    const typed = { 'a new plan': '|Spring block|', 'an edit': '|Winter block|', 'a review': '|Snow again.|', 'a new objective': '|Breathes out.|' }[what];
+    if (typed && !how.startsWith('saved')) expect(seen.controls.join()).toContain(typed);
+    if (how === 'refused') expect(seen.answered).toEqual(['The server says no.']);
+    if (how.startsWith('not answered')) expect(seen.answered[0]).toMatch(/reply was lost|could not be saved/);
+  });
+});
+
+it('a new plan not confirmed: the next press looks and does not send, in both looks', async () => {
+  const seen = await bothWays({ write: 'lost', failsAfterWrite: true }, async () => { newPlan(); await press('Save plan', all); await press('Save plan', all); });
+  expect(seen.asked.filter((one) => one.startsWith('POST'))).toHaveLength(1);
+  expect(seen.answered).toEqual(['The reply was lost and the list could not be re-read. Check the list before saving again.']);
+  expect(seen.controls.join()).toContain('|Spring block|');
+});
+it('a new plan whose reply was lost but which is there, in both looks', async () => {
+  const seen = await bothWays({ write: 'lost', arrives: block('blk-9', 'Spring block', { starts_on: '2027-03-01', ends_on: '2027-04-01' }) }, async () => { newPlan(); await press('Save plan', all); });
+  expect(seen.answered).toEqual(['The reply was lost, but the block was saved. It is in the list below.']);
+});
+
+describe('the new table', () => {
+  const answer = () => document.querySelector('.answer') as HTMLElement;
+
+  it.each(WRITES.filter(([, where]) => where !== 'own'))('puts the answer to %s beside what was pressed, and brings a refusal into sight', async (what, where, send) => {
+    const seen = jest.fn();
+    Element.prototype.scrollIntoView = seen;
+    try {
+      await open('new', { write: 'refused' });
+      await send();
+      expect(document.querySelectorAll('.answer')).toHaveLength(1);
+      expect(within(answer()).getByRole('alert').textContent).toBe('The server says no.');
+      expect(seen.mock.contexts).toEqual([answer()]);
+      if (!where) { expect(answer().parentElement?.classList).toContain('tray'); return; }
+      // An event is chosen on the second block, and is answered there.
+      expect(answer().closest('li')?.textContent).toContain(what === 'an event chosen' ? 'Autumn block' : 'Winter technical block');
+      const before = answer().previousElementSibling as HTMLElement;
+      const beside = { route: 'Proposed route changes', target: 'Preparing for', sessions: 'Sessions that worked this plan', review: 'Plan versus what was recorded', edit: 'Save changes', objectives: 'Hide objectives' }[where] as string;
+      expect(before.textContent).toContain(beside);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('names the block when its sheet is not on the table any more', async () => {
+    await open('new', { write: 'saved', failsAfterWrite: true });
+    await choose('Change what this block is preparing for', '');
+    expect(answer().textContent).toBe('Winter technical blockTarget cleared.');
+    expect(screen.getByText(/blocks could not be read/)).toBeTruthy();
+  });
+
+  it('puts a late answer where it was asked for, not where the coach is now', async () => {
+    await open('new', { write: 'waiting' });
+    await press('Edit block');
+    await press('Save changes');
+    await press('Sessions', sheet('Autumn block'));
+    await act(async () => { answerNow(); });
+    await settle();
+    expect(answer().textContent).toBe('Block updated.');
+    expect(answer().closest('li')?.textContent).toContain('Winter technical block');
+  });
+
+  it('does not move the page under somebody typing somewhere else for a word that all went well', async () => {
+    const seen = jest.fn();
+    Element.prototype.scrollIntoView = seen;
+    try {
+      await open('new', { write: 'saved' });
+      await press('Plan vs actual');
+      await act(async () => { screen.getByLabelText('Why').focus(); });
+      await choose('Change what this block is preparing for', 'competition:cmp-1', 1);
+      expect(answer().textContent).toBe('Target saved.');
+      expect(seen).not.toHaveBeenCalled();
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('keeps the sheets, the box in use and its words while the list is read again, and nothing old can be sent', async () => {
+    await open('new', { write: 'saved' });
+    await press('Plan vs actual');
+    await press('Edit block', sheet('Autumn block'));
+    const why = screen.getByLabelText('Why') as HTMLTextAreaElement;
+    type('Why', 'Snow, twice.');
+    await act(async () => { why.focus(); });
+    server = { write: 'saved', waits: /development-blocks\?athlete/ };
+    await choose('Change what this block is preparing for', '');
+    expect(screen.getByText('Loading plans...')).toBeTruthy();
+    expect(document.activeElement).toBe(why);
+    expect(why.value).toBe('Snow, twice.');
+    for (const held of ['Save changes', 'Edit block']) screen.getAllByRole('button', { name: held }).forEach((one) => expect((one as HTMLButtonElement).disabled).toBe(true));
+    screen.getAllByRole('button', { name: /^Apply/ }).forEach((one) => expect((one as HTMLButtonElement).disabled).toBe(true));
+    screen.getAllByLabelText('Change what this block is preparing for').forEach((one) => expect((one as HTMLSelectElement).disabled).toBe(true));
+  });
+
+  it("never leaves one athlete's sheets on the table under another's name", async () => {
+    const box = await open('new', {});
+    expect(box.querySelector('[data-name]')?.getAttribute('data-name')).toBe(LONG);
+    server = { waits: /development-blocks\?athlete/ };
+    await choose('Which athlete', 'ath-2');
+    expect(box.querySelector('[data-name]')?.getAttribute('data-name')).toBe('Marcus Webb');
+    expect(screen.queryByText('Winter technical block')).toBeNull();
+    expect(screen.getByText('Loading plans...')).toBeTruthy();
+  });
+
+  it('has the name of the athlete round every form and every sheet', async () => {
+    const box = await open('new', {});
+    await openAll();
+    const table = box.querySelector('[data-name]') as HTMLElement;
+    const outside = [...box.querySelectorAll('.room :is(button, input, textarea, select)')].filter((one) => !table.contains(one));
+    expect(outside.map((one) => one.id)).toEqual(['blockAthlete']);
+  });
+
+  it('keeps an edit when another block is edited, and an objective when its panel is shut or another is opened', async () => {
+    await open('new', {});
+    await press('Edit block');
+    type('Title', 'Half a thought', 1);
+    await press('Edit block', sheet('Autumn block'));
+    expect((screen.getAllByLabelText('Title')[1] as HTMLInputElement).value).toBe('Half a thought');
+    await press('Objectives');
+    type('What this is trying to move', 'Half an aim');
+    await press('Objectives', sheet('Autumn block'));
+    expect((screen.getByLabelText('What this is trying to move') as HTMLTextAreaElement).value).toBe('');
+    await press('Objectives');
+    expect((screen.getByLabelText('What this is trying to move') as HTMLTextAreaElement).value).toBe('Half an aim');
+    // An athlete's edit is the block's own: gone from the table with the block, and there again with it.
+    await choose('Which athlete', 'ath-2');
+    expect(screen.getAllByLabelText('Title')).toHaveLength(1);
+    await choose('Which athlete', 'ath-1');
+    expect((screen.getAllByLabelText('Title')[1] as HTMLInputElement).value).toBe('Half a thought');
+  });
+
+  it('holds a form as it was sent while the request is out', async () => {
+    await open('new', { write: 'waiting' });
+    await press('Edit block');
+    await press('Save changes');
+    for (const label of ['Title', 'Training emphasis', 'Starts on', 'Ends on']) expect((screen.getAllByLabelText(label)[1] as HTMLInputElement).readOnly).toBe(true);
+    await act(async () => { answerNow(); });
+    await press('Objectives');
+    type('Domain', 'mental'); type('What this is trying to move', 'Breathes out.');
+    await press('Add objective');
+    expect((screen.getByLabelText('What this is trying to move') as HTMLTextAreaElement).readOnly).toBe(true);
+    // The form for a new block is left open: it is emptied only while it still says what was sent.
+    expect((screen.getAllByLabelText('Title')[0] as HTMLInputElement).readOnly).toBe(false);
+  });
+});
+
+it.each(['old', 'new'] as const)('stands behind the same door in the %s look', async (look) => {
+  const box = await open(look, {});
+  expect([...box.querySelectorAll('[data-gate]')].map((one) => one.getAttribute('data-gate'))).toEqual(['coach,admin']);
+});
