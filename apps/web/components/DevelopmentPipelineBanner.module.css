@@ -1,0 +1,3 @@
+/* In the gym's look the strip is read on paper beside words of 19px: its own were 11 and 13. The old look has no rule here. */
+:global(html[data-look='new']) .strip.strip p { font-size: 1rem; line-height: 1.4; max-width: 60ch; }
+:global(html[data-look='new']) .strip.strip li :is(a, span) { font-size: 1rem; letter-spacing: 0; }
