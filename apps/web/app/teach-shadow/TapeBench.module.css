@@ -218,7 +218,7 @@
     .take .tag { margin-inline: -22px; padding-inline: 22px 18px; }
   }
   /* The roll is thinner where a long word of the page's name would not fit beside it. */
-  @media (max-width: 374px) { .pulled { padding: 13px 24px 14px 94px; } .pulled::before, .pulled::after { width: 84px; } .pulled.pulled h1 { font-size: 31px; } }
+  @media (max-width: 374px) { .pulled { padding: 13px 22px 14px 80px; } .pulled::before, .pulled::after { width: 74px; } .pulled h1 { font-size: 28px !important; } }
 }
 @media (forced-colors: active) { .sheet, .take.take, .carton, .strip.strip, .bench, .length, .scrap.scrap { border: 2px solid; } }
 /* On paper it is a page of plain words. */

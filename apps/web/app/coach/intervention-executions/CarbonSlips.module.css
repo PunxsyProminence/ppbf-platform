@@ -15,6 +15,7 @@
 .room::before { content: ''; position: absolute; inset: 14px -8px auto; height: 26px; background: linear-gradient(90deg, transparent 0 calc(50% - 60px), #e9ddc0 calc(50% - 60px) calc(50% + 60px), transparent calc(50% + 60px)) 0 0 / 460px 100%, linear-gradient(#e2675a, #a3211a 34%, #7a1510 62%, #3d0a08); background-blend-mode: soft-light, normal; box-shadow: 0 12px 12px rgb(0 0 0 / .55); }
 
 .top > h1 { margin: 6px 0 0; font-size: clamp(38px, 5.4vw, 68px) !important; line-height: 1 !important; overflow-wrap: anywhere; }
+.top > p:first-child { font-size: 20px; line-height: 1.3; }
 .top > p:last-child { max-width: 82ch; font-size: 19.5px; line-height: 1.45; }
 
 /* The book: bound at the head, the slips under the top one in turn white and yellow, and the carbon between. */

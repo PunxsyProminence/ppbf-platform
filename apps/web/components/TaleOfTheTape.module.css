@@ -13,6 +13,7 @@
 @media screen {
   .lead.lead { max-width: 900px; margin-top: 14px; font-size: 20px; line-height: 1.45; }
   .note { max-width: 900px; margin: 0; font-size: 20px; }
+  .top > p:first-child { font-size: 20px; line-height: 1.3; }
   .note.note p { font-size: 20px; line-height: 1.4; }
   .pad > .note { margin-top: 24px; }
   .wait { justify-self: start; padding: 20px 28px; border-left: 14px solid #17100b; background: var(--news); box-shadow: 0 10px 16px rgb(0 0 0 / .55); font-size: 21px; }

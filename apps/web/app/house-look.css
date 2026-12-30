@@ -345,7 +345,8 @@
   .alert--warning .alert-icon { color: #6b2a04; }
   .empty { background: rgb(255 253 244 / .5); border: 3px dashed #574937; border-radius: 0; box-shadow: none; }
   :is(main, .room) .empty:not(.mat-leather *, .mat-leather--raised *, .mat-paper *) { background: var(--stock) 0 0 / 512px, var(--stock-color); }
-  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; }
+  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; font-size: var(--t-lg); line-height: 1.2; }
+  .empty-msg { font-size: var(--t-md); line-height: 1.4; }
   .empty-glyph { filter: none; opacity: .7; }
 
   /* --------------------------------------------------------- lists, tables */
