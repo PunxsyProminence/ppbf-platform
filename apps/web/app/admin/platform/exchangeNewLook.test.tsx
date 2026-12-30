@@ -7,6 +7,9 @@
 // said on the sheet it was pressed on and no longer at the head of the page, and every sheet that acts on the picked gym
 // carries that gym's name.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { LOOK_KEY } from '@/components/look/looks';
@@ -23,9 +26,11 @@ const GYMS = [
   { organization_id: 'three', organization_name: '', status: 'odd' },
 ];
 const metric = (count: number | null) => ({ status: count === null ? 'insufficient_data' : 'available', count });
-type Answer = 'saved' | 'refused' | 'lost' | 'waiting' | 'cleared';
+type Answer = 'saved' | 'refused' | 'lost' | 'waiting' | 'cleared' | 'held';
 interface Server { gyms?: object[] | 'fails' | 'waiting'; summary?: 'fails' | 'lost' | 'waiting'; write?: Answer; role?: PilotSessionRole | null; by?: 'microsoft' | 'ppbf_local'; loading?: boolean }
 let asked: string[] = [];
+/** The answer to a write that was held back, when it comes. */
+let land: (says: 'saved' | 'refused') => Promise<void>;
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', server: Server) {
@@ -39,6 +44,7 @@ async function open(look: 'old' | 'new', server: Server) {
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     const how = init?.method === 'POST' ? server.write ?? 'saved' : url.includes('/gym-summary') ? server.summary ?? 'read' : server.gyms ?? GYMS;
     if (how === 'waiting') return new Promise(() => {});
+    if (how === 'held') return new Promise((resolve) => { land = async (says) => { resolve(answer(says === 'saved' ? { ok: true } : { error: 'That cannot be done.' }, says === 'saved' ? 200 : 403)); await settle(); }; });
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     if (how === 'fails') return answer({}, 500);
     if (how === 'refused') return answer({ error: 'That cannot be done.' }, 403);
@@ -198,9 +204,82 @@ describe('which gym it is', () => {
     await press('Disable Account'); await press(/^Press again: disable/);
     expect(sheetOf('Account Status').contains(screen.getByRole('alert'))).toBe(true);
     await pick('two');
-    expect(screen.getByRole('alert').textContent).toBe('▲That cannot be done.');
+    expect(screen.getByRole('alert').textContent).toBe('▲Test GymThat cannot be done.');
     expect(screen.getByRole('alert').closest('[data-gym]')).toBeNull();
     expect(box.querySelectorAll('.alert')).toHaveLength(1);
+  });
+
+  it.each(['saved', 'refused'] as const)('is said over a message that comes when another gym is picked: %s', async (says) => {
+    const box = await open('new', { write: 'held' });
+    await pick('one');
+    type('Add Staff Or A Gym Admin', 'Email', 'pat@example.org'); type('Add Staff Or A Gym Admin', 'Role', 'coach');
+    await press('Add To Gym'); await press(/^Press again:/);
+    await pick('two');
+    await land(says);
+    const message = screen.getByRole(says === 'saved' ? 'status' : 'alert');
+    expect(message.parentElement).toBe(box.querySelector('main > .room'));
+    expect(message.querySelector('.about')?.textContent).toBe('Test Gym');
+    expect(message.textContent).toContain(says === 'saved' ? 'Test Gympat@example.org is now coach in this gym.' : 'Test GymThat cannot be done.');
+    expect(message.textContent).not.toContain(LONG);
+    // Back at the gym it was pressed for, it is on the sheet again, under the plate that names that gym.
+    await pick('one');
+    expect(sheetOf('Add Staff Or A Gym Admin').contains(screen.getByRole(says === 'saved' ? 'status' : 'alert'))).toBe(true);
+    expect(box.querySelector('.about')).toBeNull();
+  });
+
+  it('is not put over what came of a press for every gym: that stays on its own sheet', async () => {
+    const box = await open('new', { write: 'refused' });
+    await pick('one');
+    type('Master SHADOW Access', 'Account ID', 'acc-1');
+    await press('Grant Access'); await press(/^Press again:/);
+    await pick('two');
+    expect(sheetOf('Master SHADOW Access').contains(screen.getByRole('alert'))).toBe(true);
+    expect(box.querySelector('.about')).toBeNull();
+  });
+
+  it('is said with its ID wherever two gyms carry one name, and with its name alone where they do not', async () => {
+    const TWINS = [{ organization_id: 'north', organization_name: 'Test Gym', status: 'active' }, { organization_id: 'south', organization_name: 'TEST  Gym ', status: 'active' }, { organization_id: 'one', organization_name: 'Other Gym', status: 'active' }];
+    const box = await open('new', { gyms: TWINS, write: 'refused' });
+    const choices = within(screen.getByLabelText('Choose A Gym')).getAllByRole('option').map((one) => one.textContent);
+    expect(choices).toEqual(['Select a gym...', 'Test Gym (north) (active)', 'TEST  Gym  (south) (active)', 'Other Gym (active)']);
+    await pick('north');
+    expect(plates().slice(0, 5)).toEqual(Array(5).fill('Test Gym (north)'));
+    expect(box.querySelector('.drops')?.getAttribute('data-gym')).toBe('Test Gym (north)');
+    expect(screen.getByRole('button', { name: 'Open Test Gym (north)' })).toBeTruthy();
+    type('Account Status', 'Account ID', 'acc-1');
+    await press('Disable Account');
+    expect(screen.getByRole('button', { name: 'Press again: disable acc-1 in Test Gym (north)' })).toBeTruthy();
+    await press('Close This Gym');
+    expect(within(screen.getByRole('alertdialog')).getByRole('heading').textContent).toBe('Close Test Gym (north)?');
+    await press('YES, CLOSE THIS GYM');
+    await pick('one');
+    expect(box.querySelector('.about')?.textContent).toBe('Test Gym (north)');
+    expect(plates().slice(0, 5)).toEqual(Array(5).fill('Other Gym'));
+  });
+});
+
+describe('the drawing', () => {
+  const css = readFileSync(path.join(__dirname, 'Exchange.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.trim(), says }));
+
+  it('keeps the plate, the question and the board right under the app\'s bar, and at the top once the bar has slid away', () => {
+    const held = rules.filter((rule) => rule.says.includes('position: sticky'));
+    expect(held.map((rule) => rule.on)).toEqual(['.line::before', '.slip.slip h3', '.board']);
+    for (const rule of held) expect([rule.on, rule.says]).toEqual([rule.on, expect.stringMatching(/ top: (calc\()?var\(--bar-now, var\(--bar\)\)/)]);
+  });
+
+  it('gives a message at the head of the page the whole width, so no sheet moves for it', async () => {
+    await open('new', { write: 'refused' });
+    await pick('one');
+    type('Account Status', 'Account ID', 'acc-1');
+    await press('Disable Account'); await press(/^Press again:/);
+    await pick('two');
+    const across = rules.filter((rule) => rule.says.includes('grid-column: 1 / -1') && !rule.on.includes('::')).map((rule) => rule.on);
+    expect(across.filter((on) => screen.getByRole('alert').matches(on))).toHaveLength(1);
+  });
+
+  it('breaks a name with no space in it', () => {
+    for (const on of ['.stand', '.said.said', '.slip.slip h3', '.line::before']) expect([on, rules.some((rule) => rule.on === on && rule.says.includes('overflow-wrap: anywhere'))]).toEqual([on, true]);
   });
 });
 
@@ -227,6 +306,27 @@ describe('what came of a press', () => {
     await open('new', { write: 'refused' });
     await pick('one'); await press('Close This Gym'); await press('YES, CLOSE THIS GYM');
     expect(screen.getByRole('alertdialog').nextElementSibling).toBe(screen.getByRole('alert'));
+    // It was about that question, so it does not stand under another one.
+    await press('Put This Gym On Hold');
+    expect(screen.getByRole('alertdialog').textContent).toContain('Put Test Gym on hold?');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('is not wiped by a success from before it, and a success still leaves by itself', async () => {
+    await open('new', { write: 'held' });
+    await pick('one');
+    type('Account Status', 'Account ID', 'acc-1');
+    await press('Disable Account'); await press(/^Press again:/); await land('saved');
+    expect(screen.getByRole('status').textContent).toContain('acc-1 is disabled.');
+    act(() => { jest.advanceTimersByTime(4000); });
+    await press('Restore Account'); await press(/^Press again:/); await land('refused');
+    act(() => { jest.advanceTimersByTime(60_000); });
+    expect(screen.getByRole('alert').textContent).toBe('▲That cannot be done.');
+    await press('Restore Account'); await press(/^Press again:/); await land('saved');
+    act(() => { jest.advanceTimersByTime(4900); });
+    expect(screen.getByRole('status').textContent).toContain('acc-1 is active again.');
+    act(() => { jest.advanceTimersByTime(200); });
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
 

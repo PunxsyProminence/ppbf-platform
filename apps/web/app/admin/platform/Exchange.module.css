@@ -34,7 +34,7 @@
   /* A sheet, under the plate of the line it acts on. */
   .lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
   .line { --in: clamp(16px, 3vw, 30px); padding: 0 var(--in) 30px; background: #f1ead7 url('/look/white.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: inset 0 0 34px rgb(120 84 40 / .24), 0 14px 22px rgb(0 0 0 / .6); text-shadow: none; }
-  .line::before { content: ''; position: sticky; z-index: 5; top: var(--bar); display: flex; align-items: center; min-height: 54px; margin: 0 calc(var(--in) * -1) 24px; padding: 9px 18px 8px 86px; border: 3px solid #17100b;
+  .line::before { content: ''; position: sticky; z-index: 5; top: var(--bar-now, var(--bar)); display: flex; align-items: center; min-height: 54px; margin: 0 calc(var(--in) * -1) 24px; padding: 9px 18px 8px 86px; border: 3px solid #17100b;
     background: radial-gradient(circle at 36px 50%, #000 0 6px, #c9a24f 7px 11px, #6b4d18 12px 13px, transparent 14px), linear-gradient(rgb(255 255 255 / .14), transparent 45%), #1a1613;
     box-shadow: 0 6px 9px rgb(0 0 0 / .45); color: var(--cream); font: 400 24px/1.14 var(--head); letter-spacing: .02em; overflow-wrap: anywhere; }
   /* Through: the plug is in its jack, and the red cord runs off the plate. */
@@ -43,6 +43,7 @@
   /* Every line at once: steel, and no gym's name. */
   .trunk::before { position: relative; top: 0; padding: 0; background: linear-gradient(90deg, transparent 14px, #7a1a12 14px, #d8452f 18px, #7a1a12 23px, transparent 23px) 0 100% / 38px calc(50% - 8px) repeat-x, linear-gradient(90deg, transparent 10px, #6b4d18 10px, #f0d489 18px, #6b4d18 27px, transparent 27px) 0 50% / 38px 22px repeat-x, linear-gradient(#c3c6b8, #868a7b 60%, #6a6f60); }
   .line p, .line li, .stand.stand { font-size: 18px; line-height: 1.45; }
+  .stand { overflow-wrap: anywhere; }
   .line p span { font-size: inherit; }
   .line div:has(> button + button) { gap: 16px; }
   .line label > span { font-size: 18px; }
@@ -54,6 +55,8 @@
   /* What came of a press, on the sheet it was pressed on. */
   .said.said { margin-top: 22px; overflow-wrap: anywhere; }
   .said.said > span { font-size: 19px; line-height: 1.4; }
+  /* Moved to the head of the page: the gym it was pressed for, over the message. */
+  .about { display: block; margin-bottom: 4px; font: 400 24px/1.14 var(--head); letter-spacing: .02em; }
 
   /* The slip that asks. Nothing else on the page has this frame. */
   .slip.slip { padding: 0 20px 24px; border: 5px solid #17100b; background: #fffaec; box-shadow: 0 0 0 5px #ffd23f, 0 16px 24px rgb(0 0 0 / .6); border-radius: 0; }
@@ -62,15 +65,15 @@
   .line:has(> .slip)::before { position: relative; top: 0; }
   .slip::before { content: ''; display: block; height: 22px; margin: 0 -20px 18px; background: repeating-linear-gradient(135deg, #17100b 0 16px, #ffd23f 16px 32px); }
   /* The question names the gym, and stays in sight over its two answers. */
-  .slip.slip h3 { position: sticky; z-index: 1; top: var(--bar); margin-top: 0; padding-block: 8px; box-shadow: inset 0 0 0 300px #fffaec; font-size: 27px; overflow-wrap: anywhere; }
+  .slip.slip h3 { position: sticky; z-index: 1; top: var(--bar-now, var(--bar)); margin-top: 0; padding-block: 8px; box-shadow: inset 0 0 0 300px #fffaec; font-size: 27px; overflow-wrap: anywhere; }
   .slip.slip p, .slip.slip li { font: 500 18px/1.42 var(--font-body); color: #17120e; }
 
   @media (min-width: 1100px) {
     .room { grid-template-columns: minmax(330px, 4fr) minmax(0, 8fr); gap: 34px 38px; }
-    .top { grid-column: 1 / -1; }
+    .top, .room > .said { grid-column: 1 / -1; }
   }
   /* The board stands still beside the sheets where the window is tall enough to hold all of it. */
-  @media (min-width: 1100px) and (min-height: 760px) { .board { position: sticky; top: calc(var(--bar) + 18px); } }
+  @media (min-width: 1100px) and (min-height: 760px) { .board { position: sticky; top: calc(var(--bar-now, var(--bar)) + 18px); } }
   /* A window this short has no room for a plate that stays: it goes with its sheet. */
   @media (max-height: 560px) { .line::before, .slip.slip h3 { position: relative; top: 0; } }
   @media (max-width: 620px) {

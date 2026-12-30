@@ -215,6 +215,16 @@ function flooredLabel(value: unknown): string {
 /** What is said under a press is brought into sight, once, as it is said. */
 const intoSight = (said: HTMLElement | null) => said?.scrollIntoView?.({ block: 'nearest' });
 
+/** Two gyms can carry one name, and on this desk the name says which gym a press is for: then each is said with its ID. */
+function gymNamed(organizations: OrganizationSummary[], id: string): string {
+  const nameOf = (org: OrganizationSummary) => org.organization_name || org.organization_id;
+  const read = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+  const gym = organizations.find((org) => org.organization_id === id);
+  if (!gym) return id;
+  const twin = organizations.some((org) => org !== gym && read(nameOf(org)) === read(nameOf(gym)));
+  return twin ? `${nameOf(gym)} (${id})` : nameOf(gym);
+}
+
 /** The sheets, beside the switchboard. */
 function Lines({ desk, children }: { desk: boolean; children: ReactNode }) {
   return desk ? <div className={s.lines}>{children}</div> : <>{children}</>;
@@ -366,13 +376,16 @@ export default function PlatformConsole() {
   // The gym's NAME wherever there is one. Every sentence about closing a gym
   // is read by somebody deciding whether to close that gym, and "Punxsy
   // Prominence" is what they know it as; the id is what the code knows it as.
-  const selectedGymName = selectedOrg?.organization_name || selectedOrgId;
+  const selectedGymName = desk ? gymNamed(organizations, selectedOrgId) : selectedOrg?.organization_name || selectedOrgId;
   const selectedStanding = selectedOrg ? GYM_STANDING[selectedOrg.status] ?? UNKNOWN_STANDING : null;
 
+  // A success leaves by itself. In the new look it takes only itself away, never the message that came after it.
+  const leaves = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function showFeedback(kind: FeedbackKind, text: string) {
+    if (desk) clearTimeout(leaves.current);
     setFeedback({ kind, text });
     if (kind === 'success') {
-      setTimeout(() => setFeedback(null), 5000);
+      leaves.current = setTimeout(() => setFeedback(null), 5000);
     }
   }
 
@@ -479,6 +492,8 @@ export default function PlatformConsole() {
 
   function askForStanding(status: Exclude<OrgStatus, 'active'>) {
     setArmed(null);
+    // What came of the last question is not left standing under this one.
+    if (desk) setFeedback(null);
     setPendingStanding(status);
   }
 
@@ -709,6 +724,10 @@ export default function PlatformConsole() {
     void write();
   }
 
+  // What came of a press on one gym's sheet is never left under another gym's name: pick another gym and it goes to
+  // the head of the page, under the name of the gym it was pressed for. The two sheets for every gym carry no name, so
+  // what came of a press there stays there.
+  const movedOn = pressedOn !== null && pressedOn.sheet !== 'shadow' && pressedOn.sheet !== 'unbind' && pressedOn.gym !== selectedOrgId;
   const said = feedback && (
     <div
       ref={desk ? intoSight : undefined}
@@ -724,12 +743,12 @@ export default function PlatformConsole() {
       <span className="alert-icon">
         {feedback.kind === 'error' ? '▲' : feedback.kind === 'success' ? '✓' : '◉'}
       </span>
-      <span className="alert-msg font-semibold">{feedback.text}</span>
+      <span className="alert-msg font-semibold">
+        {desk && movedOn && <strong className={s.about}>{gymNamed(organizations, pressedOn.gym)}</strong>}
+        {feedback.text}
+      </span>
     </div>
   );
-  // What came of a press on one gym's sheet is never left under another gym's name: pick another gym and it goes to
-  // the head of the page.
-  const movedOn = pressedOn?.gym !== selectedOrgId;
   const saidOn = (where: Sheet) => (desk && !movedOn && pressedOn?.sheet === where ? said : null);
 
   // Each sheet is under the plate of the line it acts on: the picked gym's name, or no name where it is every gym.
@@ -843,7 +862,7 @@ export default function PlatformConsole() {
               <option value="">Select a gym...</option>
               {organizations.map((org) => (
                 <option key={org.organization_id} value={org.organization_id}>
-                  {org.organization_name} ({org.status})
+                  {desk && org.organization_name ? gymNamed(organizations, org.organization_id) : org.organization_name} ({org.status})
                 </option>
               ))}
             </select>
