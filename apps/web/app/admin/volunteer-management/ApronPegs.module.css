@@ -1,0 +1,117 @@
+/* HELPERS: the row of pegs where the work aprons hang. Volunteers: an apron for each person, their name on the strip over
+   its peg, what they help with on the bib, where their checks stand on the skirt, and the three states they can be put
+   in on the pocket. A clean canvas one is active, a stiff brown one is pending, a grey one is inactive, always beside
+   the word for it. Community service: a pair of work gloves for each person on the same pegs, with the verified hours
+   and the ones still waiting kept apart, as the page keeps them. A DESK ROOM: the office works here sitting down. Drawn
+   here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { --t-xs: 17px; --t-sm: 18px; --t-xl: clamp(34px, 4.6vw, 56px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1400px; margin: 0 auto; padding: 30px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button, input, textarea) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.room :is(p, li, td, h2, span) { overflow-wrap: anywhere; }
+
+@media screen {
+  .top > p { max-width: 76ch; margin-top: 12px; font-size: 18px; line-height: 1.5; }
+  .top > p:first-child { margin: 0 0 8px; }
+  .top > p > a { padding-block: 12px; }
+  .top > p[role='alert'] { max-width: 100%; }
+
+  /* The names over the pegs, and the plate for the whole row. */
+  .strip { position: relative; isolation: isolate; padding: 10px 32px 9px; color: #17120e; font: 400 22px/1.2 var(--head); letter-spacing: .01em; text-align: center; text-shadow: none; }
+  .strip::before { content: ''; position: absolute; inset: 0; z-index: -1; border: 2px solid #17100b; background: radial-gradient(circle at 14px 50%, #55524a 0 3px, transparent 4px), radial-gradient(circle at calc(100% - 14px) 50%, #55524a 0 3px, transparent 4px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 5px 7px rgb(0 0 0 / .55); }
+
+  /* Three leather tags on a thong: how many are active, pending and inactive, or a dash when nobody could look. */
+  .tags { display: flex; flex-wrap: wrap; gap: 26px 22px; }
+  .tag { position: relative; flex: 1 1 150px; max-width: 260px; padding: 40px 20px 16px; border: 3px solid #17100b; border-radius: 40px 40px 7px 7px; background: radial-gradient(circle at 50% 22px, #17100b 0 7px, #c49339 8px 11px, transparent 12px), linear-gradient(160deg, #7a4a22, #54300f 60%, #3f230a); box-shadow: inset 0 0 0 5px #54300f, inset 0 0 0 7px rgb(232 206 150 / .55), 0 10px 14px rgb(0 0 0 / .6); text-align: center; text-shadow: none; }
+  .tag > p { font-size: 18px; }
+  .tag > .count { color: #fff4d9; font: 400 46px/1.1 var(--head); }
+
+  /* The form is the laundry ticket a new apron comes with. */
+  .form { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 18px 24px; align-items: start; padding: 32px 30px 32px 74px; background: linear-gradient(#a3211a, #a3211a) 48px 0 / 4px 100% no-repeat, #c49e6a url('/look/kraft.webp') 0 0 / 512px; clip-path: polygon(34px 0, 100% 0, 100% 100%, 34px 100%, 0 calc(100% - 34px), 0 34px); text-shadow: none; }
+  .form::before { content: ''; position: absolute; top: calc(50% - 13px); left: 11px; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle, #17100b 0 8px, #d9d6cc 9px 11px, #55524a 12px); }
+  .form > :is(h2, button) { grid-column: 1 / -1; }
+  .form.form > h2 { font-size: 30px; }
+  .form > button { justify-self: start; }
+  .flat { display: contents; }
+  .form label { min-width: 0; }
+  .form label > span { font-size: 18px; }
+  .form :is(input, textarea) { width: 100%; min-width: 0; font-size: 18px; }
+
+  /* The pegs. */
+  .pegs, .pegs > tbody { display: block; }
+  .pegs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .plate.plate { display: block; width: fit-content; margin: 0 0 22px; padding: 10px 22px 9px; border: 3px solid #17100b; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 6px 9px rgb(0 0 0 / .5); color: #17120e; font: 400 24px/1.2 var(--head); letter-spacing: .01em; text-align: left; text-shadow: none; text-transform: uppercase; }
+  .pegs > tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 0; }
+
+  /* An apron, drawn behind its words so that it can have its shape while they stay whole. The board it hangs from runs
+     on from one to the next. */
+  .apron { --cloth: #e2d2aa; position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 54px auto auto auto 1fr; grid-template-rows: subgrid; grid-row: span 6; row-gap: 0; align-items: start; margin-bottom: 40px; padding: 0 16px; color: #17120e; text-shadow: none; }
+  .apron::before { content: ''; grid-area: 3 / 1 / 7 / -1; align-self: stretch; background: repeating-linear-gradient(90deg, #7d5a30 0 9px, transparent 9px 15px) 0 calc(100% - 13px) / 100% 2px no-repeat, linear-gradient(90deg, rgb(60 36 14 / .3), transparent 7% 36%, rgb(255 250 230 / .3) 47%, transparent 58% 93%, rgb(60 36 14 / .3)), repeating-linear-gradient(rgb(60 36 14 / .07) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(60 36 14 / .07) 0 1px, transparent 1px 4px), var(--cloth); clip-path: polygon(19% 0, 81% 0, 82% 74px, 86% 96px, 93% 110px, 100% 116px, 100% 100%, 0 100%, 0 116px, 7% 110px, 14% 96px, 18% 74px); }
+  /* The peg, and the neck strap over it. */
+  .apron::after { --strap: transparent calc(50% - 6px), #17100b calc(50% - 6px), #a98652 calc(50% - 4px) calc(50% + 4px), #17100b calc(50% + 6px), transparent calc(50% + 6px); content: ''; grid-area: 2 / 1 / 3 / -1; height: 66px; margin-bottom: -10px; z-index: 1; background: radial-gradient(circle at 50% 11px, #f1e2bd 0 3px, #b98a4c 7px, #6b4218 12px, #17100b 13px 14px, transparent 15px), linear-gradient(to bottom right, var(--strap)) calc(50% - 42px) 8px / 84px calc(100% - 8px) no-repeat, linear-gradient(to bottom left, var(--strap)) calc(50% + 42px) 8px / 84px calc(100% - 8px) no-repeat; }
+  .pending { --cloth: #d3ab70; }
+  .inactive { --cloth: #c3c0b4; }
+  .apron > td { position: relative; min-width: 0; padding: 0 16px 14px; border: 0; font: 600 18px/1.3 var(--font-body); }
+  .apron > td::before { content: attr(data-label); content: attr(data-label) / ''; display: block; margin-bottom: 1px; color: #2a2117; font: 700 16px/1.3 var(--font-body); }
+  .apron > td > span { font-size: 17px; }
+  .apron > .who { grid-area: 1 / 1 / auto / -1; align-self: stretch; margin-inline: -16px; padding: 14px 16px; background: linear-gradient(rgb(18 12 7 / .3), rgb(18 12 7 / .5)), #3c2312 url('/class-board/wood-wall.webp') center / 700px; box-shadow: inset 0 3px 0 rgb(255 226 170 / .22), inset 0 -4px 0 #17100b, 0 8px 10px rgb(0 0 0 / .5); }
+  .apron > .who::before { content: none; }
+  .slip.slip { width: fit-content; max-width: 100%; margin: 12px auto 0; padding: 7px 14px 6px; background: #f3e3a8; box-shadow: 0 4px 6px rgb(0 0 0 / .5); color: #17120e; font: 500 18px/1.35 var(--font-body); }
+  .apron > .bib { grid-area: 3 / 1 / auto / -1; min-height: 112px; margin-inline: 19%; padding: 18px 4px 10px; text-align: center; }
+  .apron > td:nth-child(3) { grid-area: 4 / 1; }
+  .apron > td:nth-child(4) { grid-area: 4 / 2; }
+  .apron > td:nth-child(5) { grid-area: 5 / 1; }
+  .apron > td:nth-child(6) { grid-area: 5 / 2; }
+  /* The pocket: a second piece of the same cloth, sewn on. */
+  .apron > .pocket { grid-area: 6 / 1 / auto / -1; align-self: end; margin: 4px 14px 30px; padding: 12px 12px 16px; border: 2px dashed #6b4a24; border-top: 6px solid #7d5a30; border-radius: 0 0 14px 14px; background: rgb(255 250 230 / .34); }
+  .pocket > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+  .pocket button { flex: 1 1 auto; min-height: 44px; justify-content: center; text-align: center; }
+
+  /* What the page last said, and what it says while it reads. */
+  .said { justify-self: start; max-width: 74ch; padding: 14px 20px; border-left: 12px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 13px rgb(0 0 0 / .55); font-size: 18px; font-weight: 700; line-height: 1.45; text-shadow: none; }
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  /* Community service: the same board, longer, with the gloves on it. */
+  .rail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin: 0; padding: 0; list-style: none; }
+  .gloves { position: relative; min-height: 148px; padding: 22px 22px 22px 142px; border: 3px solid #17100b; background: url('./work-gloves.svg') 22px 10px / 100px auto no-repeat, linear-gradient(rgb(18 12 7 / .38), rgb(18 12 7 / .56)), #3c2312 url('/class-board/wood-wall.webp') center / 800px; box-shadow: inset 0 3px 0 rgb(255 226 170 / .22), 0 12px 16px rgb(0 0 0 / .6); text-shadow: none; }
+  .gloves:nth-child(even) { background-position: 26px 10px, 0 0, 30% 40%; }
+  .facts { display: flex; flex-wrap: wrap; gap: 16px 18px; align-items: center; min-height: 98px; }
+  .facts > .strip { min-width: min(100%, 260px); text-align: left; }
+  .facts > :not(.strip, button) { font-size: 19px; }
+  .entries { color: #fff4d9; font-weight: 700; }
+  .facts > button { margin-left: auto; }
+  /* Every entry on a sheet of its own person's, each saying for itself whether it is verified. */
+  .sheet { margin: 18px 0 0; padding: 8px 20px 12px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .5); list-style: none; }
+  .sheet > li { padding: 10px 0; font: 600 18px/1.45 var(--font-body); }
+  .sheet > li + li { border-top: 2px solid rgb(23 16 11 / .45); }
+
+  @media (max-width: 767px) {
+    .room { gap: 28px; }
+    .tags { gap: 12px; }
+    .tag { flex-basis: 92px; padding-inline: 8px; }
+    .tag > p { font-size: 17px; }
+    .form { padding: 26px 16px 26px 58px; background-position: 40px 0, 0 0; }
+    .form::before { left: 7px; }
+    .gloves { min-height: 0; padding: 16px 14px 18px; }
+    .gloves, .gloves:nth-child(even) { background-position: 14px 12px, 0 0, center; background-size: 78px auto, auto, 800px; }
+    .facts { min-height: 104px; padding-left: 92px; }
+    .facts > .strip { flex: 1 1 100%; min-width: 0; padding-inline: 28px 26px; }
+    .facts > button { margin-left: 0; }
+  }
+  @media (max-width: 359px) {
+    .apron { padding-inline: 6px; }
+    .apron > .who { margin-inline: -6px; }
+  }
+}
+@media screen and (forced-colors: active) { .tag, .form, .apron, .gloves, .sheet, .said, .strip { border: 2px solid; } }
+/* On paper the row of pegs is a ruled table again. */
+@media print {
+  .room { display: block; padding: 0; }
+  .room > * + * { margin-top: 20px; }
+  .tags { display: flex; gap: 30px; }
+  .pegs { width: 100%; border-collapse: collapse; }
+  .pegs :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; }
+  .apron, .gloves { break-inside: avoid; }
+  .apron > td > span { white-space: nowrap; overflow-wrap: normal; }
+  .gloves { padding: 8px 0; border-top: 1px solid #000; }
+  .facts { display: flex; flex-wrap: wrap; gap: 14px; }
+}
