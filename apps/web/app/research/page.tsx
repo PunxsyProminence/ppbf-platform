@@ -297,6 +297,13 @@ export default function ResearchIntakePage() {
   // N6-02-Q1 A). '' means none picked.
   const [closingSubmissionId, setClosingSubmissionId] = useState('');
   const [closingError, setClosingError] = useState<string | null>(null);
+  // The button that was pressed goes away with its field. In the new look the keyboard then goes to the card, which now says
+  // Resolved: only when it was left on nothing, never from somebody who has gone on to something else.
+  const [resolvedCard, setResolvedCard] = useState<{ id: number } | null>(null);
+  useEffect(() => {
+    if (!newLook || !resolvedCard || (document.activeElement && document.activeElement !== document.body)) return;
+    document.getElementById(`research-requirement-${resolvedCard.id}`)?.focus();
+  }, [newLook, resolvedCard]);
   // The sources submitted against each requirement, read on demand for staff
   // ('unread' when the read was refused or failed).
   const [submissionsFor, setSubmissionsFor] = useState<Record<number, RequirementSubmission[] | 'unread'>>({});
@@ -317,8 +324,11 @@ export default function ResearchIntakePage() {
   // Mirrors answeringId for the async registration: a source registered under
   // one card is chosen only if that card is still the one being answered.
   const answeringIdRef = useRef<number | null>(null);
+  // Counts each time the answer form is opened or shut, so a source answered late never shuts one opened since.
+  const answerFormRef = useRef(0);
   const setAnsweringId = (id: number | null) => {
     answeringIdRef.current = id;
+    answerFormRef.current += 1;
     setAnsweringIdState(id);
     setGapDoor(null);
     setHeldSource(null);
@@ -339,12 +349,13 @@ export default function ResearchIntakePage() {
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const [generalBusy, setGeneralBusy] = useState(false);
   const [generalMessage, setGeneralMessage] = useState('');
-  // Which source a corrected label was on: in the new look the message is brought into sight, away from that source.
-  const [correctedAbout, setCorrectedAbout] = useState('');
-  const generalMessageRef = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (newLook && correctedAbout && generalMessage) generalMessageRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [newLook, correctedAbout, generalMessage]);
+  // In the new look what came back for a corrected label is said on that source's own card, under its id: never beside the
+  // form, where an answer that comes late would read as being about the form or about another source.
+  const [corrections, setCorrections] = useState<Record<string, string>>({});
+  const sayCorrected = (sourceId: string, text: string) => {
+    if (newLook) setCorrections((current) => ({ ...current, [sourceId]: text }));
+    else if (text) setGeneralMessage(text);
+  };
   // One id per registration, kept until the server confirms it (L54). A retry
   // after a lost answer sends the same id and gets the source already saved,
   // never a second one.
@@ -353,7 +364,8 @@ export default function ResearchIntakePage() {
   // sends what the first request sent. An edited draft under the same id would
   // be answered with the source the first request saved, and the edit lost.
   const [generalUnconfirmed, setGeneralUnconfirmed] = useState(false);
-  const [reclassifyingId, setReclassifyingId] = useState<string | null>(null);
+  // Every source whose correction is on its way: one answered never lets go of another.
+  const [reclassifyingIds, setReclassifyingIds] = useState<ReadonlySet<string>>(new Set());
   // The correction list reads a SERVER-FILTERED general-research page, not a
   // client-side sift of the newest-200 overall list -- in a corpus of
   // thousands, a general source would otherwise fall out of the window and
@@ -561,7 +573,6 @@ export default function ResearchIntakePage() {
 
   // Open one door under the card being answered, or close it when pressed again.
   function toggleGapDoor(forId: number, kind: 'register' | 'file') {
-    setCorrectedAbout('');
     setGapDoor((open) => (open?.forId === forId && open.kind === kind ? null : { forId, kind }));
     setHeldSource(null);
     // A message left from the other tab must not greet the form; an unconfirmed one must stay.
@@ -588,7 +599,6 @@ export default function ResearchIntakePage() {
 
   // forRequirementId is set when the form was opened under Answer a Gap (#345 PR "F").
   async function handleRegisterGeneral(forRequirementId?: number) {
-    setCorrectedAbout('');
     if (!generalDraft.title.trim() || !generalDraft.classification) {
       setGeneralMessage('A title and a classification domain are required.');
       return;
@@ -698,11 +708,8 @@ export default function ResearchIntakePage() {
   }
 
   async function handleReclassify(sourceId: string, classificationDomain: string) {
-    setReclassifyingId(sourceId);
-    if (newLook) {
-      setGeneralMessage('');
-      setCorrectedAbout(generalSources.find((source) => source.source_id === sourceId)?.title ?? sourceId);
-    }
+    setReclassifyingIds((current) => new Set(current).add(sourceId));
+    sayCorrected(sourceId, '');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/library/sources`, {
         credentials: 'include',
@@ -715,11 +722,11 @@ export default function ResearchIntakePage() {
         throw new Error(err.error || `Reclassification failed (${response.status})`);
       }
       await refreshGeneralSources();
-      setGeneralMessage('Classification corrected.');
+      sayCorrected(sourceId, 'Classification corrected.');
     } catch (error) {
-      setGeneralMessage(error instanceof Error ? error.message : 'Unable to correct the classification.');
+      sayCorrected(sourceId, error instanceof Error ? error.message : 'Unable to correct the classification.');
     } finally {
-      setReclassifyingId(null);
+      setReclassifyingIds((current) => new Set([...current].filter((id) => id !== sourceId)));
     }
   }
 
@@ -729,6 +736,7 @@ export default function ResearchIntakePage() {
       return;
     }
     setAnswerBusy(true);
+    const form = answerFormRef.current;
     try {
       const provenance: Record<string, string> = {};
       if (answerDraft.doi.trim()) provenance.doi_or_pmid = answerDraft.doi.trim();
@@ -749,8 +757,11 @@ export default function ResearchIntakePage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Submission failed (${response.status})`);
       }
-      setAnsweringId(null);
-      setAnswerDraft({ sourceId: '', doi: '', provider: '', note: '' });
+      // Only the form it was sent from: the words in one opened since are somebody's, and not sent yet.
+      if (answerFormRef.current === form) {
+        setAnsweringId(null);
+        setAnswerDraft({ sourceId: '', doi: '', provider: '', note: '' });
+      }
       setAnswerMessage({ forId: requirementId, text: 'Source submitted. It answers nothing until evidence review says so.' });
       await refreshAnswerStates(requirements.map((item) => item.research_requirement_id));
       // A list already shown would otherwise miss the source just attached.
@@ -870,8 +881,7 @@ export default function ResearchIntakePage() {
         setClosingId(null);
         setClosingNote('');
         setClosingSubmissionId('');
-        // The button that was pressed is gone with its field: the keyboard goes to the card, which now says Resolved.
-        if (newLook) requestAnimationFrame(() => document.getElementById(`research-requirement-${researchRequirementId}`)?.focus());
+        setResolvedCard({ id: researchRequirementId });
       }
       setSubmitMessage('Research requirement resolved.');
     } catch (error) {
@@ -966,12 +976,7 @@ export default function ResearchIntakePage() {
             {SOURCE_REGISTRATION_WORDS.startOver}
           </button>
         ) : null}
-        {generalMessage ? (
-          <p className="t-muted" role="status" {...(newLook ? { ref: generalMessageRef } : {})}>
-            {newLook && correctedAbout ? <strong className={s.on}>{correctedAbout}</strong> : null}
-            {generalMessage}
-          </p>
-        ) : null}
+        {generalMessage ? <p className="t-muted" role="status">{generalMessage}</p> : null}
         {forRequirementId !== undefined && heldSource?.forId === forRequirementId ? (
           <button type="button" className="btn btn--ghost"
             onClick={() => chooseGapSource(forRequirementId, { source_id: heldSource.source_id, title: heldSource.title, source_type: '' })}>
@@ -1647,7 +1652,7 @@ export default function ResearchIntakePage() {
                         aria-label={`Correct classification for ${source.title}`}
                         className="select"
                         value={source.metadata?.classification_domain ?? ''}
-                        disabled={reclassifyingId === source.source_id}
+                        disabled={reclassifyingIds.has(source.source_id)}
                         onChange={(event) => {
                           if (event.target.value) void handleReclassify(source.source_id, event.target.value);
                         }}
@@ -1658,6 +1663,8 @@ export default function ResearchIntakePage() {
                         ))}
                       </select>
                     </label>
+                    {/* Always there, so that what is put in it is announced. */}
+                    {newLook ? <p role="status" className={s.corrected}>{corrections[source.source_id] ?? ''}</p> : null}
                   </article>
                 ))}
               </div>

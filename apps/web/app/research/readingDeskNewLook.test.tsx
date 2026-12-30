@@ -7,7 +7,7 @@
 // never blur whose words they are: a person's, an approved source's, or the page's own.
 
 import type { ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { LOOK_KEY } from '@/components/look/looks';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -23,6 +23,12 @@ jest.mock('@/components/RoleStandaloneView', () => ({
 }));
 
 type Answer = object | number | 'lost' | 'waiting';
+/** An answer that comes when the test says so. */
+function later() {
+  let say: (answer: object | number) => void = () => {};
+  const answer: Promise<object | number> = new Promise((resolve) => { say = resolve; });
+  return { answer, say: async (what: object | number) => { say(what); await settle(); } };
+}
 /** What the server says to each address, in the order it is asked; the last answer is said again. */
 type Server = Record<string, Answer[]>;
 let asked: string[] = [];
@@ -43,22 +49,33 @@ async function open(Page: () => ReactNode, look: 'old' | 'new', server: Server, 
     const how = (answers && answers.length > 1 ? answers.shift() : answers?.[0]) ?? { items: [] };
     if (how === 'waiting') return new Promise(() => {});
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
-    const status = typeof how === 'number' ? how : 200;
-    return Promise.resolve({ ok: status < 400, status, json: async () => (typeof how === 'number' ? { error: 'That cannot be done.' } : JSON.parse(JSON.stringify(how))) });
+    return Promise.resolve(how).then((what: object | number) => {
+      const status = typeof what === 'number' ? what : 200;
+      return { ok: status < 400, status, json: async () => (typeof what === 'number' ? { error: 'That cannot be done.' } : JSON.parse(JSON.stringify(what))) };
+    });
   }) as unknown as typeof fetch;
   const { container } = render(<Page />);
   await settle();
   return container;
 }
 
-/** Every word with the kind of part it stands in, every control and its state, every notice. What only the new look adds, the
-    name of the source a message is about, is left out by its class. */
-function told(box: HTMLElement) {
+/** Every word with the kind of part it stands in, every control and its state, every notice. Two things stand elsewhere in the
+    new look, and are put back where the old one has them before the two are compared: how sure an answer is (before it, not
+    under it), and what came back for a corrected label (on its own card, not beside the form). */
+function told(page: HTMLElement) {
+  const box = page.cloneNode(true) as HTMLElement;
+  // A copy keeps what is written in the page, and not what somebody typed or picked.
+  const typed = [...page.querySelectorAll<HTMLInputElement>('a, button, input, textarea')].map((one) => one.value);
+  for (const foot of box.querySelectorAll('.answer > .foot')) foot.parentElement?.append(foot);
+  for (const said of box.querySelectorAll('.corrected')) {
+    const form = [...box.querySelectorAll('button')].find((one) => one.textContent === 'Register general research')?.parentElement;
+    if (said.textContent) form?.append(said); else said.remove();
+  }
   const words: string[] = [];
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) if (walker.currentNode.textContent?.trim() && !walker.currentNode.parentElement?.classList.contains('on')) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
-  const controls = [...box.querySelectorAll<HTMLInputElement>('a, button, input, textarea')].map((one) => [one.tagName, one.textContent, one.getAttribute('href'), one.value, one.getAttribute('placeholder'), one.disabled].join('|'));
-  const notices = [...box.querySelectorAll('.badge, .plaque, [role="alert"], [role="status"], [role="log"], [role="tab"], [role="tabpanel"]')].map((one) => `${one.tagName} ${one.getAttribute('role')} ${one.getAttribute('aria-live')} ${one.getAttribute('aria-selected')} ${(one as HTMLElement).hidden} ${one.getAttribute('role') === 'tabpanel' ? '' : (one.textContent ?? '').replace(one.querySelector('.on')?.textContent ?? '', '')}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
+  while (walker.nextNode()) if (walker.currentNode.textContent?.trim()) words.push(`${walker.currentNode.parentElement?.tagName} ${walker.currentNode.textContent}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
+  const controls = [...box.querySelectorAll<HTMLInputElement>('a, button, input, textarea')].map((one, at) => [one.tagName, one.textContent, one.getAttribute('href'), typed[at], one.getAttribute('placeholder'), one.disabled].join('|'));
+  const notices = [...box.querySelectorAll('.badge, .plaque, [role="alert"], [role="status"], [role="log"], [role="tab"], [role="tabpanel"]')].map((one) => `${one.tagName} ${one.getAttribute('role')} ${one.getAttribute('aria-live')} ${one.getAttribute('aria-selected')} ${(one as HTMLElement).hidden} ${one.getAttribute('role') === 'tabpanel' ? '' : one.textContent}`.replace(/\d\d:\d\d:\d\d/g, 'TIME'));
   return { words, controls, notices, asked: [...asked], shell: mockShell.at(-1) };
 }
 const inBoth = (Page: () => ReactNode) => async (server: Server, then: () => Promise<void> | void = () => {}, role: Parameters<typeof open>[3] = 'admin') => {
@@ -135,7 +152,7 @@ describe('The Library', () => {
     const box = await open(ResearchQAChatPage, 'new', { claims: [claim(), NOTHING] }, 'admin');
     await ask('First?');
     await ask('Second?');
-    const kinds = [...box.querySelectorAll('[role="log"] > div > div')].map((one) => `${one.className.trim()}: ${one.querySelector('p')?.textContent?.slice(0, 22)}`);
+    const kinds = [...box.querySelectorAll('[role="log"] > div > div')].map((one) => `${one.className.trim()}: ${one.querySelector('.words')?.textContent?.slice(0, 22)}`);
     expect(kinds).toEqual([
       "plate: The Library searches y", 'asked: First?', 'answer: Longer rest, the study', 'asked: Second?', 'answer bare: Nothing approved answe', 'plate: This gap is now resear',
     ]);
@@ -293,18 +310,178 @@ describe('Research Inbox', () => {
     expect(document.activeElement?.textContent).toContain('Resolved');
   });
 
-  it('with a label corrected: the message is brought into sight and names the source', async () => {
+  it('with a label corrected: it is said on the card of that source, and the page stays where it is', async () => {
     const seen = await bothWays({ 'PATCH /api/pilot/shadow/library/sources': [{ ok: true }], ...INBOX }, async () => {
       await tab('General Research');
-      fireEvent.change(screen.getByLabelText('Correct classification for Demo Journal'), { target: { value: (screen.getByLabelText('Correct classification for Demo Journal') as HTMLSelectElement).options[2].value } });
+      const pick = screen.getByLabelText('Correct classification for Demo Journal') as HTMLSelectElement;
+      fireEvent.change(pick, { target: { value: pick.options[2].value } });
       await settle();
     });
     expect(seen.words).toContain('P Classification corrected.');
-    expect(document.querySelector('.on')?.textContent).toBe('Demo Journal');
-    expect((looked.mock.instances.at(-1) as HTMLElement).textContent).toBe('Demo JournalClassification corrected.');
-    // What the form says next is not about that source.
+    expect(screen.getByText('Classification corrected.').closest('article')?.textContent).toContain('Demo Journal');
+    expect(looked).not.toHaveBeenCalled();
+  });
+});
+
+// Two things at once, and answers that come late: what an independent review of these pages found.
+describe('an answer that comes late', () => {
+  const need = (research_requirement_id: number) => ({
+    research_requirement_id, source_event_name: 'MANUAL_RESEARCH_NOTE', source_entity_type: 'manual_note', source_entity_id: 'x', research_requirement: `Question ${research_requirement_id}?`, knowledge_gap: 'a gap', evidence_label: null,
+    source_status: 'observed', source_confidence_tier: 'SUFFICIENT_FOR_REVIEW', source_verification_state: 'unverified', status: 'open', created_at: '2026-08-10T12:00:00.000Z',
+  });
+  const paper = (source_id: string, title: string) => ({ source_id, title, source_type: 'peer_reviewed', metadata: { general_research: true, classification_domain: 'training' } });
+  const row = (submission_id: string, research_requirement_id: number, applicability_state = 'unreviewed') => ({ submission_id, research_requirement_id, source_id: `src-${submission_id}`, provenance: {}, submission_note: '', applicability_state, reviewed_at: null, review_note: '', created_at: '2026-08-10T12:00:00.000Z' });
+  const READS: Server = {
+    'GET /api/pilot/shadow/research-requirements': [{ items: [need(7), need(8)] }],
+    'research_requirement_id=7': [{ items: [row('a', 7, 'responsive'), row('b', 7)] }],
+    'research_requirement_id=8': [{ items: [row('c', 8)] }],
+    'GET /api/pilot/shadow/library/sources': [{ sources: [paper('src-a', 'Paper A'), paper('src-b', 'Paper B')] }],
+  };
+  const PATCH_SOURCE = 'PATCH /api/pilot/shadow/library/sources';
+  const correct = async (title: string) => {
+    const pick = screen.getByLabelText(`Correct classification for ${title}`) as HTMLSelectElement;
+    fireEvent.change(pick, { target: { value: pick.options[2].value } });
+    await settle();
+  };
+  const cardOf = (title: string) => screen.getByLabelText(`Correct classification for ${title}`).closest('article') as HTMLElement;
+  const says = (title: string) => within(cardOf(title)).queryAllByRole('status').map((one) => one.textContent).join('');
+  /** What is said by a line that names a source it is not about. */
+  const mixed = (title: string, words: RegExp) => screen.queryAllByRole('status').map((one) => one.textContent ?? '').filter((one) => one.includes(title) && words.test(one));
+  const openGeneral = async (server: Server) => {
+    await open(ResearchIntakePage, 'new', { ...server, ...READS }, 'admin');
+    fireEvent.click(screen.getByRole('tab', { name: 'General Research' }));
+    await settle();
+  };
+
+  it('never says that a source was corrected when it was the one before it', async () => {
+    const [a, b] = [later(), later()];
+    await openGeneral({ [PATCH_SOURCE]: [a.answer, b.answer] });
+    await correct('Paper A');
+    await correct('Paper B');
+    await a.say({ ok: true });
+    expect(mixed('Paper B', /corrected/)).toEqual([]);
+    expect([says('Paper A'), says('Paper B')]).toEqual(['Classification corrected.', '']);
+    // Paper B is still on its way, and cannot be picked again until it is answered.
+    expect((screen.getByLabelText('Correct classification for Paper B') as HTMLSelectElement).disabled).toBe(true);
+    await b.say(409);
+    expect([says('Paper A'), says('Paper B')]).toEqual(['Classification corrected.', 'That cannot be done.']);
+    // Nothing takes the reader away from the card.
+    expect(looked).not.toHaveBeenCalled();
+  });
+
+  it('never puts what a registration came back with under the name of a source', async () => {
+    const [registered, corrected] = [later(), later()];
+    await openGeneral({ 'POST /api/pilot/shadow/library/sources': [registered.answer], [PATCH_SOURCE]: [corrected.answer] });
+    const form = screen.getByRole('button', { name: 'Register general research' }).closest('section') as HTMLElement;
+    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Paper C' } });
+    const domain = within(form).getByLabelText('Classification domain') as HTMLSelectElement;
+    fireEvent.change(domain, { target: { value: domain.options[1].value } });
     await press('Register general research');
-    expect(screen.queryByText('Classification corrected.')).toBeNull();
-    expect(document.querySelector('.on')).toBeNull();
+    await correct('Paper B');
+    await registered.say({ source: { source_id: 'src-c', title: 'Paper C' } });
+    expect(mixed('Paper B', /registered/)).toEqual([]);
+    expect(says('Paper B')).toBe('');
+    expect(screen.getByText(/^Source registered and classified/)).toBeTruthy();
+    await corrected.say({ ok: true });
+    expect(says('Paper B')).toBe('Classification corrected.');
+    // The two were about two things, and both can still be read.
+    expect(screen.getByText(/^Source registered and classified/)).toBeTruthy();
+  });
+
+  it('never says that something was corrected without saying what', async () => {
+    const corrected = later();
+    await openGeneral({ [PATCH_SOURCE]: [corrected.answer] });
+    await correct('Paper A');
+    await press('Register general research');
+    await corrected.say({ ok: true });
+    expect(says('Paper A')).toBe('Classification corrected.');
+    expect(screen.getAllByText('Classification corrected.')).toHaveLength(1);
+    expect(screen.getByText('A title and a classification domain are required.')).toBeTruthy();
+  });
+
+  it('does not take the keyboard from somebody who went on to another field after Resolve', async () => {
+    const closed = later();
+    await open(ResearchIntakePage, 'new', { 'POST /api/pilot/shadow/research-requirements': [closed.answer], ...READS }, 'admin');
+    await press('Mark Resolved');
+    fireEvent.change(screen.getByLabelText('Closing note'), { target: { value: 'Done.' } });
+    screen.getByRole('button', { name: 'Resolve' }).focus();
+    await press('Resolve');
+    const field = screen.getByPlaceholderText('Knowledge gap');
+    field.focus();
+    await closed.say({ ok: true });
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 40); }); });
+    expect(screen.getByText('Research requirement resolved.')).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('does not take the keyboard, or the page, from somebody who went on to another note after Close', async () => {
+    const closed = later();
+    await open(ResearchSubmissionReviewPage, 'new', { 'POST /api/pilot/shadow/research-requirements': [closed.answer], ...READS }, 'admin');
+    screen.getByRole('button', { name: 'Close requirement with this submission' }).focus();
+    await press('Close requirement with this submission');
+    const note = screen.getAllByLabelText('Review note (optional)')[2];
+    note.focus();
+    await closed.say({ ok: true });
+    expect(screen.getByRole('status', { name: 'Closed requirements' }).textContent).toContain('Question 7?');
+    expect(document.activeElement).toBe(note);
+    expect(looked).not.toHaveBeenCalled();
+  });
+
+  describe.each(['old', 'new'] as const)('in the %s look', (look) => {
+    const answerGap = async (nth: number, why: string) => {
+      await press('Answer this gap', nth);
+      fireEvent.change(screen.getByLabelText('Library source'), { target: { value: 'src-a' } });
+      fireEvent.change(screen.getByLabelText('Why this source answers it'), { target: { value: why } });
+    };
+
+    // After Cancel both questions offer Answer this gap again: the second time, 0 is question 7 and 1 is question 8.
+    it.each([['another question', 1], ['the same question', 0]] as const)('keeps what is being written about %s when an earlier source is answered', async (_what, nth) => {
+      const sent = later();
+      await open(ResearchIntakePage, look, { 'POST /api/pilot/shadow/research-submissions': [sent.answer], ...READS }, 'admin');
+      await answerGap(0, 'It says so.');
+      await press('Submit source');
+      await press('Cancel');
+      await answerGap(nth, 'Half a sentence');
+      await sent.say({ item: {} });
+      expect((screen.getByLabelText('Why this source answers it') as HTMLTextAreaElement).value).toBe('Half a sentence');
+      expect((screen.getByLabelText('Library source') as HTMLSelectElement).value).toBe('src-a');
+    });
+
+    it('says Saving under each verdict that is on its way, and lets go only of the one that was answered', async () => {
+      const [first, second] = [later(), later()];
+      await open(ResearchSubmissionReviewPage, look, { 'PATCH /api/pilot/shadow/research-submissions': [first.answer, second.answer], ...READS }, 'admin');
+      const sheets = () => screen.getAllByRole('article').map((one) => ({
+        saving: within(one).queryByText('Saving…') !== null,
+        held: (within(one).getByRole('button', { name: 'Mark Duplicate' }) as HTMLButtonElement).disabled,
+      }));
+      const [free, held] = [{ saving: false, held: false }, { saving: true, held: true }];
+      await press('Mark Duplicate', 2);
+      await press('Mark Duplicate', 1);
+      expect(sheets()).toEqual([free, held, held]);
+      await first.say({ item: row('c', 8, 'duplicate') });
+      expect(sheets()).toEqual([free, held, free]);
+      await second.say(409);
+      expect(sheets()).toEqual([free, free, free]);
+    });
+  });
+});
+
+describe('the Library, for somebody who hears it', () => {
+  it('says how sure an answer is before the answer', async () => {
+    const box = await open(ResearchQAChatPage, 'new', { claims: [{ ok: true, claim: { answer: 'Longer rest, the study says.', status: 'weak', confidence: 40, researchRequirementId: null, evidence: [{ source_title: 'Demo Journal', document_name: 'Paper', authority_tier: 2, text_content: 'They rested longer.' }] } }] }, 'admin');
+    fireEvent.change(screen.getByPlaceholderText(/^Ask the Library/), { target: { value: 'How long?' } });
+    await press('Ask');
+    const heard = box.querySelector('.answer')?.textContent ?? '';
+    expect(heard).toMatch(/^\d\d:\d\d:\d\dLimited Library evidence — treat as a starting pointLonger rest, the study says\.Sources/);
+  });
+
+  it('says that the stream is on its way until it has answered', async () => {
+    const stream = later();
+    await open(ResearchQAChatPage, 'new', { projection: [stream.answer] }, 'admin');
+    const box = screen.getByRole('heading', { name: 'SHADOW Research Stream' }).closest('section') as HTMLElement;
+    expect(box.getAttribute('aria-busy')).toBe('true');
+    await stream.say({ items: [] });
+    expect(box.getAttribute('aria-busy')).not.toBe('true');
+    expect(within(box).getByText('No SHADOW research signals available.')).toBeTruthy();
   });
 });

@@ -107,7 +107,8 @@ export default function ResearchSubmissionReviewPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [reviewNoteDrafts, setReviewNoteDrafts] = useState<Record<string, string>>({});
-  const [busySubmissionId, setBusySubmissionId] = useState<string | null>(null);
+  // Every submission whose verdict is on its way: one answered never lets go of another.
+  const [busySubmissionIds, setBusySubmissionIds] = useState<ReadonlySet<string>>(new Set());
   const [submissionMessages, setSubmissionMessages] = useState<Record<string, string>>({});
   // Closing is a coach's or organization admin's act (OD-2026-10-06-003); the
   // platform owner reviews its own shelf here but closes no gym requirement.
@@ -120,7 +121,8 @@ export default function ResearchSubmissionReviewPage() {
   const closedRef = useRef<HTMLElement>(null);
   const closedCount = Object.keys(closedRequirements).length;
   useEffect(() => {
-    if (!newLook || closedCount === 0) return;
+    // Only when the keyboard was left on nothing, never from somebody who has gone on to something else.
+    if (!newLook || closedCount === 0 || (document.activeElement && document.activeElement !== document.body)) return;
     closedRef.current?.focus({ preventScroll: true });
     closedRef.current?.scrollIntoView?.({ block: 'center' });
   }, [newLook, closedCount]);
@@ -193,7 +195,7 @@ export default function ResearchSubmissionReviewPage() {
   }, []);
 
   async function handleReview(submissionId: string, requirementId: number, applicabilityState: Exclude<ApplicabilityState, 'unreviewed'>) {
-    setBusySubmissionId(submissionId);
+    setBusySubmissionIds((current) => new Set(current).add(submissionId));
     setSubmissionMessages((current) => ({ ...current, [submissionId]: '' }));
     try {
       const reviewNote = (reviewNoteDrafts[submissionId] ?? '').trim();
@@ -234,7 +236,7 @@ export default function ResearchSubmissionReviewPage() {
         [submissionId]: error instanceof Error ? error.message : 'Unable to record the review.',
       }));
     } finally {
-      setBusySubmissionId(null);
+      setBusySubmissionIds((current) => new Set([...current].filter((id) => id !== submissionId)));
     }
   }
 
@@ -316,7 +318,7 @@ export default function ResearchSubmissionReviewPage() {
               : submission.source_id ? `Source ${submission.source_id}` : 'Unnamed source';
             const provenanceLine = formatProvenance(submission.provenance);
             const evidenceReview = evidenceReviewLine(source);
-            const busy = busySubmissionId === submission.submission_id;
+            const busy = busySubmissionIds.has(submission.submission_id);
             const message = submissionMessages[submission.submission_id];
             return (
               <article

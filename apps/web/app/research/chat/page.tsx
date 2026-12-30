@@ -177,6 +177,14 @@ export default function ResearchQAChatPage() {
     setResearchNotes('');
   }
 
+  // When an answer came and how sure it is: under it in the old look, and in the new one before it, seen and heard.
+  const howSure = (msg: QAMessage) => (
+    <div {...hang('mt-[var(--s2)] flex items-center justify-between gap-[var(--s3)]', s.foot)}>
+      <p {...hang('font-mono text-[length:var(--t-xs)] text-[color:var(--hide-600)]', '')}>{msg.timestamp}</p>
+      {msg.source && <p {...hang(PAPER_LABEL, '')}>{msg.source}</p>}
+    </div>
+  );
+
   return (
     /* Room--file: the Library stands in the research room -- cork wall,
        gooseneck light. The conversation itself is a leather desk blotter and
@@ -238,6 +246,7 @@ export default function ResearchQAChatPage() {
                     /* An answer from approved evidence is a printed record --
                        a paper slip laid on the leather. */
                     <div {...hang('mat-paper max-w-[52ch] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)]', `${s.answer} ${msg.evidence?.length ? '' : s.bare}`, true)}>
+                      {newLook ? howSure(msg) : null}
                       <p {...hang('t-typed text-[length:var(--t-sm)] leading-relaxed', s.words)}>{msg.text}</p>
                       {msg.evidence?.length ? (
                         <div {...hang('mt-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s3)]', s.sources)}>
@@ -258,10 +267,7 @@ export default function ResearchQAChatPage() {
                           </ul>
                         </div>
                       ) : null}
-                      <div {...hang('mt-[var(--s2)] flex items-center justify-between gap-[var(--s3)]', s.foot)}>
-                        <p {...hang('font-mono text-[length:var(--t-xs)] text-[color:var(--hide-600)]', '')}>{msg.timestamp}</p>
-                        {msg.source && <p {...hang(PAPER_LABEL, '')}>{msg.source}</p>}
-                      </div>
+                      {newLook ? null : howSure(msg)}
                     </div>
                   ) : (
                     /* User questions and system notices stay on the leather:
@@ -349,7 +355,7 @@ export default function ResearchQAChatPage() {
             </div>
           </nav>
 
-          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.stream)}>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.stream)} {...(newLook ? { 'aria-busy': !signalsAnswered } : {})}>
             <h2 {...hang('t-label', '')}>SHADOW Research Stream</h2>
             {signalError ? <p {...hang('t-body mt-[var(--s3)]', '')}>{signalError}</p> : null}
             {!signalError && shadowSignals.length === 0 && (signalsAnswered || !newLook) ? (
