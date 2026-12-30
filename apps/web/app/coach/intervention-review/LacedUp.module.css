@@ -1,0 +1,97 @@
+/* WHAT WE LEARNED: a glove's cuff for each piece of work, laced from the top down: what was decided, planned, done, what came of
+   it, what it taught. The lace runs where something was recorded and the eyelets stand empty where nothing was; it is tied off
+   when a person's verdict stands and hangs loose while none does. A knot says there is a verdict, never which: that is in the
+   words. The plan is print on the yellow copy and what was done is ink, as on the slips of The Work. A DESK ROOM. Drawn here; no
+   photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { --t-xs: 18px; --t-sm: 18.5px; --lacing: 104px; --hide: linear-gradient(rgb(96 26 16 / .55), rgb(48 12 8 / .72)), url('/look/wall-dark.webp') center / 560px; --sewn: repeating-linear-gradient(0deg, #e3c48d 0 9px, transparent 9px 15px); position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1240px; margin: 0 auto; padding: 58px clamp(14px, 3vw, 40px) 40px; background: linear-gradient(rgb(18 12 7 / .5), rgb(18 12 7 / .62)), #3a3c30 url('/look/wall-canvas.webp') center / cover; box-shadow: inset 0 0 0 3px #120a05, 0 26px 30px rgb(0 0 0 / .6); }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, textarea, [tabindex], [role='alert']) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+/* The bottom rope, over the apron. */
+.room::before { content: ''; position: absolute; inset: 14px -8px auto; height: 26px; background: linear-gradient(90deg, transparent 0 calc(50% - 60px), #e9ddc0 calc(50% - 60px) calc(50% + 60px), transparent calc(50% + 60px)) 0 0 / 460px 100%, linear-gradient(#e2675a, #a3211a 34%, #7a1510 62%, #3d0a08); background-blend-mode: soft-light, normal; box-shadow: 0 12px 12px rgb(0 0 0 / .55); }
+
+.top > h1 { margin: 6px 0 0; font-size: clamp(38px, 5.4vw, 68px) !important; line-height: 1 !important; overflow-wrap: anywhere; }
+.top > p:last-child { max-width: 82ch; font-size: 19.5px; line-height: 1.45; }
+
+/* A cuff: red leather down the lacing side and round the edge, a sheet sewn on for the words. */
+.cuffs { display: grid; gap: 50px; margin: 0; padding: 0; list-style: none; }
+.cuffs:empty { display: none; }
+.cuff { position: relative; isolation: isolate; min-width: 0; margin: 0; padding: 30px 38px 30px calc(var(--lacing) + 26px); border-radius: 26px 10px 10px 26px; background: var(--hide); box-shadow: inset 0 0 0 2px #120a05, inset 14px 0 22px rgb(0 0 0 / .45), 0 20px 24px rgb(0 0 0 / .65); overflow-wrap: anywhere; }
+.cuff::before { content: ''; position: absolute; z-index: -1; inset: 14px 14px 14px var(--lacing); background: var(--sewn) 5px 0 / 3px 100% no-repeat, var(--sewn) calc(100% - 5px) 0 / 3px 100% no-repeat, #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 2px #120a05, 0 0 12px rgb(0 0 0 / .5); }
+.facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-bottom: 14px; }
+.facts.facts > :first-child { font: 400 29px/1.15 var(--head); letter-spacing: .01em; }
+.facts > :last-child { font-size: 18.5px !important; line-height: 1.3; }
+
+/* The rows, each with its own length of lace. */
+.chain { margin: 0; }
+.chain > div { position: relative; display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 4px 20px; min-height: 66px; margin: 0; padding: 14px 0 16px; border-top: 2px solid rgb(23 16 11 / .34); }
+.chain > div::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(-1 * var(--lacing) - 26px + (var(--lacing) - 72px) / 2); width: 72px; background: url('./holes.svg') 0 0 / 72px 72px no-repeat; }
+.chain > .laced::before { background-image: url('./lace.svg'); background-repeat: no-repeat round; }
+.chain > :is(.tied, .loose) { min-height: 118px; }
+.chain > .tied::before { background: url('./bow.svg') 0 0 / 72px 108px no-repeat; }
+.chain > .loose::before { background: url('./loose.svg') 0 0 / 72px 108px no-repeat; }
+.chain dt { padding-top: 1px; line-height: 1.3; }
+.chain dd { min-width: 0; margin: 0; line-height: 1.45; }
+.chain .planned > dd { justify-self: start; padding: 9px 16px 10px; border: 3px dashed #4a4c93; background: #f2dd8e url('/look/manila.webp') 0 0 / 512px; color: #29296b; font-family: var(--typed); }
+.chain .done > dd { justify-self: start; padding: 9px 16px 10px; border: 3px solid #17100b; background: #fffdf5; }
+.chain .tied > dd { padding: 11px 16px 12px; border: 3px solid #17100b; background: #fffdf5; }
+.chain .loose > dd { align-self: start; justify-self: start; padding: 11px 16px 12px; border: 3px dashed #574937; font-weight: 700; }
+
+.links, .earlier { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.links > li { padding: 10px 14px 11px; border: 2px solid rgb(23 16 11 / .6); background: rgb(255 253 244 / .7); line-height: 1.75; }
+.links button { min-height: 46px; margin-block: 4px; vertical-align: middle; }
+/* One that no longer counts: gone drab. Why is in its words. */
+.links > .struck { border-style: dashed; background: #d8cfb8; }
+.taking { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 14px; margin-top: 10px; padding-top: 14px; border-top: 2px solid rgb(23 16 11 / .4); line-height: 1.3; }
+.taking > :is([role='alert'], div) { flex: 1 0 100%; margin: 0; }
+.earlier > li { padding-left: 14px; border-left: 6px solid #574937; }
+
+.acts { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 18px; }
+.acts > button { min-height: 54px; }
+.writing { display: grid; gap: 18px; margin-top: 20px; padding-top: 22px; border-top: 5px solid #17100b; }
+.writing > * { min-width: 0; margin: 0; }
+.answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px 16px; align-items: end; }
+.answers.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.answers > * { min-width: 0; margin: 0; }
+.cuff label { display: block; margin-bottom: 6px; font-size: 17.5px; line-height: 1.25; }
+.cuff :is(input, select, textarea) { width: 100%; font-size: 19px; }
+.cuff select { padding-inline: 12px 4px; text-overflow: ellipsis; }
+.cuff textarea { min-height: 84px; line-height: 1.35; resize: vertical; field-sizing: content; max-height: 60vh; }
+.answers p { margin-top: 7px; line-height: 1.4; }
+
+.none { background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 14px 20px rgb(0 0 0 / .55); }
+.back { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
+
+@media (max-width: 900px) {
+  .room { --lacing: 68px; }
+  .cuff { padding-right: 28px; padding-left: calc(var(--lacing) + 18px); }
+  .chain > div { grid-template-columns: minmax(0, 1fr); }
+  .chain > div::before { left: calc(-1 * var(--lacing) - 18px + 6px); width: 56px; background-size: 56px 56px; }
+  .chain > :is(.tied, .loose) { min-height: 98px; }
+  .chain > :is(.tied, .loose)::before { background-size: 56px 84px; }
+  .answers.three { grid-template-columns: minmax(0, 1fr); }
+  .answers.three > * { grid-column: 1; }
+}
+@media (max-width: 700px) {
+  .room { --lacing: 44px; gap: 40px; padding-inline: 8px; }
+  .top { padding-inline: 6px; }
+  .cuff { margin-inline: -2px; padding: 26px 20px 26px calc(var(--lacing) + 14px); border-radius: 18px 8px 8px 18px; }
+  .cuff::before { inset: 10px 7px 10px var(--lacing); background-position: 3px 0, calc(100% - 3px) 0, 0 0; }
+  .chain > div::before { left: calc(-1 * var(--lacing) - 14px + 3px); width: 38px; background-size: 38px 38px; }
+  .chain > :is(.tied, .loose) { min-height: 70px; }
+  .chain > :is(.tied, .loose)::before { background-size: 38px 57px; }
+  .links > li { padding-inline: 11px; }
+  .answers { grid-template-columns: minmax(0, 1fr); }
+  .acts > button { flex: 1 1 auto; justify-content: center; }
+}
+@media (max-width: 400px) {
+  .cuff :is(input, select, textarea) { font-size: 17px; }
+  .cuff select { padding-inline: 9px 2px; }
+}
+
+@media print {
+  .room, .cuffs { display: block; padding: 0; background: none; box-shadow: none; }
+  .room::before, .cuff::before, .chain > div::before, .acts, .links button { display: none; }
+  .cuff { margin: 0 0 14px; padding: 8px; border: 1px solid #000; border-radius: 0; background: none; box-shadow: none; }
+}
+@media (forced-colors: active) { .cuff { border: 2px solid; } }
