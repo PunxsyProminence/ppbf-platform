@@ -59,6 +59,7 @@ import {
   listExecutions,
   recordExecutionFacts,
 } from './interventionExecutions';
+import { workCosts } from './improvementRawFacts';
 
 jest.setTimeout(180_000);
 
@@ -503,6 +504,14 @@ describe('reads and slices 2 and 6', () => {
         recordedDay: '2026-11-30',
         sessionDays: [],
       });
+      // Slice 6 itself (improvementRawFacts.ts workCosts) counts the sessions read back: three, not two days.
+      const costs = (row: typeof drill | undefined) => workCosts({
+        sessionDays: executionDeliveryFacts(row!).sessionDays,
+        actualExposure: row!.actual_exposure, plannedExposure: row!.planned_exposure,
+        span: null, athleteId: ATHLETE, loadRead: null,
+      }).sessions;
+      expect(costs(drill)).toEqual({ known: true, value: 3 });
+      expect(costs(workout)).toEqual({ known: false, reason: 'NO_SESSIONS' });
       // A day is the gym day as stored, never a Date shifted by a time zone.
       expect(typeof drill!.option_recorded_on).toBe('string');
       expect(drill!.delivered_session_days!.every((day) => typeof day === 'string')).toBe(true);
