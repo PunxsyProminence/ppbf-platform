@@ -62,6 +62,7 @@ describe('behaviour readings: one per session, its share of chances shown', () =
       leftOut: [],
       disputedAttempts: [],
       splitSessions: [],
+      allDisputedSessions: [],
     });
   });
 
@@ -108,6 +109,7 @@ describe('behaviour readings: one per session, its share of chances shown', () =
         { sessionId: 's0', days: ['2026-05-12', '2026-05-13'] },
         { sessionId: 's2', days: ['2026-05-11', '2026-05-13'] },
       ],
+      allDisputedSessions: [],
     });
   });
 
@@ -174,8 +176,21 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     ];
     const result = read([report('s1', '2026-05-04T16:00:00.000Z'), ...disputed]);
     expect(result.state === 'read' && result.readings.map((reading) => reading.sessionId)).toEqual(['s1']);
-    expect(read([report('s1', '2026-05-04T16:00:00.000Z'), disputed[0], { ...disputed[1], observedAt: '2026-05-12T16:00:05.000Z' }]))
-      .toMatchObject({ state: 'read', readings: [{ sessionId: 's1' }], disputedAttempts: [], splitSessions: [{ sessionId: 's2', days: ['2026-05-11', '2026-05-12'] }] });
+    expect(result.state === 'read' && result.allDisputedSessions)
+      .toEqual([{ sessionId: 's2', day: '2026-05-11', times: ['12:00:00', '12:00:05'], observers: ['coach-a', 'coach-b'] }]);
+    expect(read([report('s1', '2026-05-04T16:00:00.000Z'), disputed[0], { ...disputed[1], observedAt: '2026-05-12T16:00:05.000Z' }])).toMatchObject({
+      state: 'read', readings: [{ sessionId: 's1' }], disputedAttempts: [], splitSessions: [{ sessionId: 's2', days: ['2026-05-11', '2026-05-12'] }], allDisputedSessions: [],
+    });
+  });
+
+  test('a session over three gym days is listed with all three', () => {
+    const result = read([
+      report('s1', '2026-05-04T16:00:00.000Z'),
+      report('s2', '2026-05-13T16:00:00.000Z'),
+      report('s2', '2026-05-11T16:00:00.000Z'),
+      report('s2', '2026-05-12T16:00:00.000Z'),
+    ]);
+    expect(result.state === 'read' && result.splitSessions).toEqual([{ sessionId: 's2', days: ['2026-05-11', '2026-05-12', '2026-05-13'] }]);
   });
 
   test('in winter the gym is five hours behind UTC: 04:30Z is still the gym\'s evening before', () => {
@@ -199,7 +214,12 @@ describe('behaviour readings: one per session, its share of chances shown', () =
 
   test('a `day:` session key names the gym day: a report dated another day puts the session on two days', () => {
     expect(read([report('day:2026-05-04', '2026-05-06T16:00:00.000Z')])).toEqual({
-      state: 'read', readings: [], leftOut: [], disputedAttempts: [], splitSessions: [{ sessionId: 'day:2026-05-04', days: ['2026-05-04', '2026-05-06'] }],
+      state: 'read',
+      readings: [],
+      leftOut: [],
+      disputedAttempts: [],
+      splitSessions: [{ sessionId: 'day:2026-05-04', days: ['2026-05-04', '2026-05-06'] }],
+      allDisputedSessions: [],
     });
     expect(read([report('day:2026-05-04', '2026-05-05T03:30:00.000Z')]))
       .toMatchObject({ state: 'read', readings: [{ day: '2026-05-04', sessionId: 'day:2026-05-04' }] });
@@ -230,11 +250,12 @@ describe('behaviour readings: one per session, its share of chances shown', () =
       ],
       disputedAttempts: [],
       splitSessions: [],
+      allDisputedSessions: [],
     });
   });
 
   test('no reports, no readings', () => {
-    expect(read([])).toEqual({ state: 'read', readings: [], leftOut: [], disputedAttempts: [], splitSessions: [] });
+    expect(read([])).toEqual({ state: 'read', readings: [], leftOut: [], disputedAttempts: [], splitSessions: [], allDisputedSessions: [] });
   });
 });
 
@@ -282,6 +303,39 @@ describe('behaviour readings: every report\'s gym clock, for TIMING-4 (App Overw
     expect(timesOf([report('s1', '2026-01-15T05:00:01.000Z')], '2026-02-01T00:00:00.000Z')).toEqual([['00:00:01']]);
   });
 
+  test('a session of disputed attempts only keeps its day, clocks and observers for TIMING-4 (outside reviews C-01, R3207-01)', () => {
+    const result = read([
+      report('s1', '2026-05-04T13:00:00Z'),
+      report('x', '2026-05-05T21:00:00Z', { opportunityKey: 'rep-1' }),
+      report('x', '2026-05-05T21:00:00Z', { opportunityKey: 'rep-1', observerAccountId: 'coach-b', polarity: 'counterexample' }),
+      report('s2', '2026-05-11T13:00:00Z'),
+    ]);
+    if (result.state !== 'read') throw new Error('expected readings');
+    expect(result.readings.map((reading) => [reading.sessionId, reading.times])).toEqual([['s1', ['09:00:00']], ['s2', ['09:00:00']]]);
+    expect(result.allDisputedSessions).toEqual([{ sessionId: 'x', day: '2026-05-05', times: ['17:00:00', '17:00:00'], observers: ['coach-a', 'coach-b'] }]);
+    expect(result.splitSessions).toEqual([]);
+  });
+
+  test('such a session with an unknown clock has null times, and one report naming no coach empties its observers', () => {
+    const rep = { opportunityKey: 'rep-1' };
+    const result = read([
+      report('z', '2026-05-05T04:00:00.000Z', rep),
+      report('z', '2026-05-05T21:00:00.000Z', { ...rep, observerAccountId: null, polarity: 'counterexample' }),
+      report('y', '2026-05-07T21:00:00.000Z', rep),
+      report('y', '2026-05-07T21:00:00.000Z', { ...rep, polarity: 'counterexample' }),
+    ]);
+    // Listed by session id, not by day: y (May 7) before z (May 5).
+    expect(result.state === 'read' && result.allDisputedSessions).toEqual([
+      { sessionId: 'y', day: '2026-05-07', times: ['17:00:00', '17:00:00'], observers: ['coach-a'] },
+      { sessionId: 'z', day: '2026-05-05', times: null, observers: [] },
+    ]);
+  });
+
+  test('UTC midnight is a time: 2026-05-05T00:00:00Z is May 4 at 20:00:00 at the gym (R3207-02)', () => {
+    const result = read([report('s1', '2026-05-05T00:00:00Z')]);
+    expect(result.state === 'read' && result.readings.map((reading) => [reading.day, reading.times])).toEqual([['2026-05-04', ['20:00:00']]]);
+  });
+
   test('a report no person made gives no clock, so it cannot make a person\'s session unknown', () => {
     expect(timesOf([report('s1', '2026-05-04T16:00:00.000Z'), report('s1', '2026-05-04T04:00:00.000Z', { interpretation: 'ai_proposed' })]))
       .toEqual([['12:00:00']]);
@@ -301,6 +355,7 @@ describe('energy readings: one gym day\'s answer, by the gap verdict\'s own rule
       leftOut: [],
       disputedAttempts: [],
       splitSessions: [],
+      allDisputedSessions: [],
     });
   });
 
@@ -312,6 +367,7 @@ describe('energy readings: one gym day\'s answer, by the gap verdict\'s own rule
     expect(times('2026-05-04T22:15:30Z')).toEqual([['18:15:30']]);
     expect(times('2026-05-04')).toEqual([null]);
     expect(times('2026-05-04T04:00:00Z')).toEqual([null]);
+    expect(energyReadings([checkIn('2026-05-05T00:00:00Z', 3)])).toMatchObject({ state: 'read', readings: [{ day: '2026-05-04', times: ['20:00:00'] }] });
   });
 
   test.each([
