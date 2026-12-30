@@ -379,6 +379,15 @@ const CASES: GoldenCase[] = [
     },
   },
   {
+    id: 'setting-same-within-band', why: 'every piece of work in the short band was seen only in practice, and those in the long band elsewhere: the short band\'s pieces are one standing, so A is named there. "In the band" (8228030633): the long band\'s standing does not count',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
+    standings: allClear(KA, KB), settings: { w1: { standing: 'practice_only' }, w2: { standing: 'practice_only' }, w3: { standing: 'shown_elsewhere' }, w4: { standing: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    want: {
+      named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null },
+      bandSettings: { '0|0|0': { [KA]: 'practice_only', [KB]: 'practice_only' }, '1|0|0': { [KA]: 'shown_elsewhere', [KB]: 'shown_elsewhere' } },
+    },
+  },
+  {
     id: 'bands-disagree-fifth-elsewhere', why: 'A leads the short band, and B the long one, where B has a second piece of work, seen elsewhere: the bands disagree',
     episodes: crossed({ option: B, ...STRONG, sessions: 10 }), standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'BANDS_DISAGREE' },
