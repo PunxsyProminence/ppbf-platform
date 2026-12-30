@@ -32,7 +32,7 @@
   .stand { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 22px; align-items: end; }
   .bed .preview { display: block; width: 100%; margin-top: 18px; background: #0c0805; outline: 3px solid #4a3f33; }
   .bed > p { margin-top: 14px; overflow-wrap: anywhere; }
-  .bed > .rolling { margin-top: 12px; padding: 8px 18px 9px; border: solid #c22a1f; border-width: 9px 0; outline: 3px solid #0c0805; background: #fff8e6; color: #8f1810; font: 400 clamp(27px, 6.4vw, 36px)/1.15 var(--head); letter-spacing: .03em; text-align: center; text-transform: uppercase; }
+  .bed > .rolling { margin-top: 12px; padding: 8px 18px 9px; border: solid #c22a1f; border-width: 9px 0; outline: 3px solid #0c0805; background: #fff8e6; --ink: #8f1810; color: #8f1810; font: 400 clamp(27px, 6.4vw, 36px)/1.15 var(--head); letter-spacing: .03em; text-align: center; text-transform: uppercase; }
   .presses { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
   /* Record, and in its place Stop, across the whole width: found by a thumb without looking. */
   .shutter > :first-child { flex: 1 1 100%; min-height: 68px; }

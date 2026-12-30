@@ -5,6 +5,9 @@
 // THE CAMERA PAGE IN BOTH LOOKS, through the page itself (issue #3131): one server and one stand-in camera, two drawings,
 // the same words, controls, notices, requests and roles. How the page itself works is page.test.tsx, in the new look.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -153,6 +156,10 @@ describe('a recording that runs', () => {
     await press('Stop');
     expect(screen.getByRole('button', { name: 'Uploading…' })).toBeTruthy();
     expect(plate(box)).toEqual([null, false]);
+  });
+  it('is dark on its pale plate: the house sheet inks a paragraph by --ink, and on the bench\'s black top that is a pale one', () => {
+    const plated = readFileSync(join(__dirname, 'CameraBench.module.css'), 'utf8').match(/\.rolling \{([^}]*)\}/)?.[1] ?? '';
+    expect(plated).toMatch(/background: #fff8e6; --ink: #8f1810; color: #8f1810;/);
   });
   it('is not said when the camera was refused, and why is said under the camera', async () => {
     camera = async () => { throw new Error('No camera for you.'); };
