@@ -1,0 +1,182 @@
+/* MY PROGRESSION: the bag row. A steel beam runs the length of the room and the work hangs from it: one heavy bag for each
+   drill a coach set, with what it asks written on tape and the rounds already put in wound round it. A gap is a patch
+   sewn on where the canvas needs it. Under them hangs the gym's own order: canvas bags, each with one more turn of
+   tape than the last (its place in the order, nothing about who has reached it). An athlete reads this on a phone, so
+   a bag is as wide as the phone. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the
+   house look's. */
+
+.room {
+  --between: 20px; --t-xs: 19.2px; --t-sm: 19.5px; --t-md: 20px;
+  --strip: url('/look/tape.webp') center / 107% 126% no-repeat;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 46px; max-width: 1480px; margin: 0 auto; padding: 20px 12px 60px;
+}
+.room :is(a, button, input, textarea, [tabindex]) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.room > *, .row > *, .rows > * { min-width: 0; }
+.drill, .says, .where, .skill, .hand, .needs, .block { overflow-wrap: anywhere; }
+.rows.away { display: none; }
+
+@media screen {
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 54px; }
+
+  /* The beam: riveted iron, its name painted on the web between the flanges. */
+  .top, .totals, .along {
+    --rivets: radial-gradient(circle at 50% 40%, #a39d8d 0 3px, #14110d 4px 5px, transparent 6px);
+    padding: 34px clamp(16px, 3vw, 34px) 36px;
+    background: var(--rivets) 6px 0 / 46px 18px repeat-x, var(--rivets) 6px 100% / 46px 18px repeat-x, linear-gradient(#5e5a50, #2b2822) 0 0 / 100% 18px no-repeat, linear-gradient(#4b473e, #1b1814) 0 100% / 100% 18px no-repeat, linear-gradient(rgb(0 0 0 / .6), transparent 34px calc(100% - 30px), rgb(0 0 0 / .5)), linear-gradient(94deg, #33302a, #28251f 40%, #3a2c22 70%, #26231e);
+    box-shadow: 0 0 0 2px #0d0b08, 0 16px 22px rgb(0 0 0 / .7);
+  }
+  .eyebrow, .kind, .along > .number { --ink: #ffd98c; }
+  .eyebrow { font: 800 20px/1.2 var(--font-body); color: var(--ink); }
+  .back { margin-top: 18px; }
+  .intro { max-width: 60ch; margin-top: 18px; font-size: 20px; line-height: 1.45; }
+  .waiting { padding: 30px 0; }
+
+  /* A heading: a strip torn off the roll. */
+  .name { position: relative; isolation: isolate; justify-self: start; display: inline-block; max-width: 100%; margin: 0 0 24px; padding: 12px 30px 11px 22px; font-size: clamp(25px, 3.4vw, 34px); rotate: -.6deg; }
+  .name::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--strip); }
+  .unlinked, .unread { padding: 13px 18px 12px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 6px 9px rgb(0 0 0 / .5); font-size: 19.5px; line-height: 1.45; color: #17120e; }
+  .unread { border-left: 12px solid #6b2a04; }
+  .unlinked > button { margin-top: 12px; }
+  .heard:empty { margin-block: -13px; }
+
+  /* A bag. ::before is what it hangs from: its own length of the beam, meeting its neighbour's, and four chains to a ring. */
+  .bag, .link {
+    --beam: linear-gradient(#6a655a 0 3px, #3d3a33 4px 9px, #1d1a16 10px 21px, #46423a 22px 27px, #14110d 28px);
+    --chains: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 92'%3E%3Cg fill='none'%3E%3Cpath id='c' d='M130 18 22 92M130 18 94 92M130 18 166 92M130 18 238 92' stroke='%230f0b08' stroke-width='11'/%3E%3Cpath d='M130 18 22 92M130 18 94 92M130 18 166 92M130 18 238 92' stroke='%23b5b1a3' stroke-width='7.5' stroke-dasharray='12 4'/%3E%3Cpath d='M130 18 22 92M130 18 94 92M130 18 166 92M130 18 238 92' stroke='%2329231c' stroke-width='2.6' stroke-dasharray='7 9' stroke-dashoffset='-2.5'/%3E%3Ccircle cx='130' cy='13' r='10' stroke='%230f0b08' stroke-width='9'/%3E%3Ccircle cx='130' cy='13' r='10' stroke='%23b5b1a3' stroke-width='4.5'/%3E%3C/g%3E%3C/svg%3E");
+    --thread: repeating-linear-gradient(90deg, #dbc797 0 9px, transparent 9px 16px);
+    --grain: url('./leather.svg');
+    --round: linear-gradient(90deg, rgb(0 0 0 / .62), rgb(0 0 0 / .12) 9%, rgb(255 226 184 / .1) 26%, transparent 48%, rgb(0 0 0 / .16) 82%, rgb(0 0 0 / .6));
+    position: relative; min-width: 0; margin-top: 114px; border-radius: 50% / 15px;
+    box-shadow: inset 0 3px 2px rgb(255 226 184 / .22), inset 0 -10px 16px rgb(0 0 0 / .5), 0 24px 26px -4px rgb(0 0 0 / .75);
+  }
+  .bag { --hide: #40261a; padding: 74px clamp(18px, 5vw, 28px) 44px; background: var(--thread) 0 48px / 100% 3px no-repeat, var(--thread) 7px 55px / 100% 3px no-repeat, linear-gradient(rgb(0 0 0 / .46), rgb(0 0 0 / .3)) 0 0 / 100% 60px no-repeat, var(--round), var(--grain) 0 0 / 240px, var(--hide); text-shadow: 0 1px 2px #000; }
+  .bag:nth-child(3n + 2) { --hide: #331714; }
+  .bag:nth-child(3n) { --hide: #2b2420; }
+  .bag::before, .link::before { content: ''; position: absolute; inset: auto calc(var(--between) / -2) 100%; height: 114px; margin-bottom: -7px; background: var(--beam) 0 0 / 100% 30px no-repeat, var(--chains) center 26px / 260px 92px no-repeat; pointer-events: none; }
+  .bag :is(.empty) { text-shadow: none; }
+
+  /* The row. A workout's bags hang together in the coach's order, on a red length of the beam, under its own plate. */
+  .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 44px var(--between); align-items: start; }
+  .step { --beam: linear-gradient(#d06a52 0 3px, #8f2a1c 4px 9px, #5d150d 10px 21px, #a3392a 22px 27px, #2a0905 28px); }
+  .step + .loose { grid-column-start: 1; }
+  .workout { grid-column: 1 / -1; padding: 22px 28px 24px; border: 4px solid #17100b; background: radial-gradient(circle at 50% 50%, #cfc9b8 0 3px, #17100b 4px 6px, transparent 7px) 4px 4px / calc(100% - 28px) calc(100% - 28px), linear-gradient(100deg, rgb(255 226 184 / .16), transparent 30%, rgb(0 0 0 / .34)), #6a1a11; box-shadow: inset 0 0 0 3px #c9743f, 0 12px 18px rgb(0 0 0 / .65); }
+  .kind { font: 800 20px/1.2 var(--font-body); color: #ffd98c; }
+  .workout > .drill { font-size: clamp(28px, 4vw, 42px); }
+  .block { grid-column: 1 / -1; justify-self: start; max-width: 100%; margin: 6px 0 -18px; padding: 9px 28px 8px 20px; background: var(--strip); font: 700 28px/1.1 var(--marker); color: #17120e; rotate: -.5deg; }
+
+  /* What is on the face of a bag. How it stands comes first to the eye; it is read after the name, as it always was. */
+  .face { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .stands { order: -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+  .drill { margin: 6px 0 0; font: 400 27px/1.14 var(--head); letter-spacing: .01em; text-transform: uppercase; color: inherit; }
+  .says { margin-top: 10px; font-size: 20px; line-height: 1.45; }
+  .face :is(p, button) + button { margin-top: 18px; }
+
+  /* What it asks for, each on its own strip. */
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 9px 14px; margin: 22px 0 0; }
+  .facts:empty { display: none; }
+  .fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; min-width: 0; padding: 9px 20px 10px 16px; background: var(--strip); text-shadow: none; }
+  .fact:nth-child(even) { rotate: .5deg; }
+  .fact:nth-child(odd) { rotate: -.4deg; }
+  .fact > :last-child { margin: 0; font-size: 22px; font-weight: 800; overflow-wrap: anywhere; }
+
+  /* How far it has gone: tape wound round the bag, over a line of stitches that is there from the start. */
+  .wound { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 8px 14px; margin-top: 26px; font: 800 20px/1.2 var(--font-body); }
+  .round { grid-column: 1 / -1; height: 34px; margin-inline: calc(clamp(18px, 5vw, 28px) * -1); background: var(--thread) 0 5px / 100% 2px no-repeat, var(--thread) 7px 27px / 100% 2px no-repeat, linear-gradient(rgb(0 0 0 / .5), rgb(0 0 0 / .25)); }
+  .round > i { display: block; height: 100%; background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 16%, rgb(255 255 255 / .2) 40%, transparent), repeating-linear-gradient(90deg, rgb(90 66 36 / .28) 0 2px, transparent 2px 46px), #d8cba9; box-shadow: 0 3px 4px rgb(0 0 0 / .5); clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 18%, 100% 34%, calc(100% - 7px) 52%, calc(100% - 1px) 70%, calc(100% - 6px) 86%, 100% 100%, 0 100%); }
+  .far { font: 400 27px/1 var(--head); letter-spacing: .02em; }
+
+  /* Saying it is done. */
+  .log { margin-top: 26px; }
+  .log > button { width: 100%; }
+  .slip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-inline: -6px; padding: 24px 16px 22px; background: url('/look/tape.webp') center -8px / 130px 34px no-repeat, #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 14px rgb(0 0 0 / .6); text-shadow: none; }
+  .slip :is(input, textarea) { width: 100%; min-width: 0; font-size: 20px; }
+  /* As tall as what is typed, so all of it can be read before it is saved. */
+  .slip textarea { field-sizing: content; min-height: 96px; }
+  .press { display: flex; flex-wrap: wrap; gap: 14px 12px; }
+  .bag > .unlinked { margin-top: 22px; text-shadow: none; }
+
+  /* What was logged: cotton wrap, a line for each time. */
+  .history { margin: 28px -6px 0; padding: 20px 16px 8px; border-block: 5px double #a3211a; background: repeating-linear-gradient(90deg, rgb(120 90 50 / .1) 0 1px, transparent 1px 4px), #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .5); text-shadow: none; }
+  .head { font: 400 24px/1.1 var(--head); }
+  .time { padding: 14px 0; }
+  .time + .time { border-top: 3px dashed #7a6a4c; }
+  .time p { font-size: 19.5px; line-height: 1.4; }
+  .standing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .time .hand { margin-top: 6px; font: 700 27px/1.15 var(--marker); }
+
+  /* Gaps: patches sewn on a length of bag leather. Somebody saw where it needs work, and it goes back up. */
+  .mending { padding: 26px clamp(14px, 3vw, 28px) 32px; background: linear-gradient(rgb(0 0 0 / .4), transparent 30px calc(100% - 30px), rgb(0 0 0 / .4)), radial-gradient(120% 90% at 30% 10%, rgb(255 214 160 / .13), transparent 60%), #3a2217; box-shadow: inset 0 0 0 3px #1a0e08, 0 16px 22px rgb(0 0 0 / .65); }
+  .mending > .unlinked { margin-bottom: 20px; }
+  .patches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 26px 24px; align-items: start; }
+  .patch { min-width: 0; padding: 28px 24px 26px; border: 2px solid #8c7345; outline: 3px dashed #5b1a10; outline-offset: -12px; background: repeating-linear-gradient(0deg, rgb(92 66 28 / .13) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(92 66 28 / .13) 0 1px, transparent 1px 4px), linear-gradient(150deg, #e2cfa4, #d3bb87); box-shadow: 0 5px 7px rgb(0 0 0 / .6); }
+  .patch:nth-child(even) { rotate: .4deg; }
+  .patch:nth-child(odd) { rotate: -.4deg; }
+  .torn { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; margin-bottom: 16px; }
+  .where { font-size: 26px; }
+  .why { margin-top: 18px; }
+  /* The gym's own lesson about it, in an expander every page shares: here its row is a button to look at too. */
+  .deeper { --text-xs: 19.2px; --text-sm: 19.5px; margin-top: 18px; }
+  .deeper > button { min-height: 58px; padding: 8px 14px; border: 3px solid #17100b; background: #fff8e6; box-shadow: 0 5px 0 #17100b; }
+  .deeper article h4 { font: 400 23px/1.2 var(--head); }
+  .deeper article { opacity: 1; border-color: #17100b; background: rgb(255 253 244 / .6); }
+  .deeper article p { font-size: 19.5px; line-height: 1.45; opacity: 1; }
+
+  /* The three numbers, painted on the beam. */
+  .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 18px 26px; }
+  .total { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+  .counted { font: 800 20px/1.2 var(--font-body); }
+  .count { font: 400 38px/1 var(--head); }
+
+  /* The gym's order: on a phone one string of canvas bags, each hung from the one above it; with room for it, a row. */
+  .path { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .path > * { width: 100%; }
+  .path > .name { width: auto; margin-bottom: 14px; }
+  .order { max-width: 64ch; margin-bottom: 22px; font-size: 20px; line-height: 1.45; }
+  .string { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--between); align-items: start; margin: 0; padding: 0; list-style: none; }
+  .link { --ink: #17120e; --turns: calc(var(--turn) * 14px); --turn: 1; padding: calc(78px + var(--turns)) clamp(14px, 4vw, 20px) 34px; background: var(--thread) 0 48px / 100% 3px no-repeat, linear-gradient(#3d2417, #28160d) 0 0 / 100% 56px no-repeat, var(--round), linear-gradient(rgb(70 42 16 / calc(var(--turn) * .035)), rgb(48 26 8 / calc(var(--turn) * .06))), repeating-linear-gradient(0deg, rgb(70 48 18 / .2) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(70 48 18 / .2) 0 1px, transparent 1px 4px), #b8965f; color: #17120e; text-shadow: none; }
+  .link::after { content: ''; position: absolute; inset: 64px -3px auto; height: calc(var(--turns) - 2px); background: linear-gradient(90deg, rgb(0 0 0 / .5), transparent 12%, rgb(255 255 255 / .3) 30%, transparent 60%, rgb(0 0 0 / .42)), repeating-linear-gradient(#efe6cf 0 11px, #6b5a3c 11px 12px, #b8965f 12px 14px); box-shadow: 0 2px 3px rgb(0 0 0 / .4); }
+  .link:nth-child(2) { --turn: 2; } .link:nth-child(3) { --turn: 3; } .link:nth-child(4) { --turn: 4; } .link:nth-child(5) { --turn: 5; }
+  .link:nth-child(6) { --turn: 6; } .link:nth-child(7) { --turn: 7; } .link:nth-child(8) { --turn: 8; } .link:nth-child(9) { --turn: 9; }
+  .link:nth-child(10) { --turn: 10; } .link:nth-child(11) { --turn: 11; } .link:nth-child(12) { --turn: 12; }
+  .number { font: 400 30px/1.1 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+  .along > .number { font-size: 25px; color: #ffd98c; }
+  .families { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; margin-top: 14px; }
+  .family { min-width: 0; padding: 15px 16px 16px; border: 2px solid #17100b; background: #f0e7cf url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 4px 6px rgb(0 0 0 / .45); text-shadow: none; }
+  .skill { font-size: 23px; }
+  .needs { margin-top: 5px; font: 700 19.5px/1.35 var(--font-body); }
+  .noted { margin-top: 9px; font-size: 19.5px; line-height: 1.4; }
+  .mine { display: grid; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .one { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding-top: 10px; border-top: 2px solid rgb(23 16 11 / .4); overflow-wrap: anywhere; }
+  .along { margin-top: 40px; }
+  .path > .unlinked { margin-top: 24px; }
+
+  /* The opened drill: the bag it belongs to, then the drill's own sheet. */
+  .opened { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; justify-items: start; }
+  .opened > * { width: 100%; }
+  .opened > button { width: auto; }
+
+  @media (max-width: 699px) {
+    /* One under another: the chain runs from the foot of one bag to the head of the next. */
+    .bag, .link { margin-top: 90px; }
+    .bag::before, .link::before { height: 90px; background: var(--beam) 0 0 / 100% 26px no-repeat, var(--chains) center 21px / 212px 75px no-repeat; }
+    .link + .link { margin-top: 68px; }
+    .link + .link::before { height: 75px; background: var(--chains) center 0 / 212px 75px no-repeat; }
+  }
+  @media (min-width: 700px) {
+    .room { --between: 34px; gap: 60px; padding-inline: 24px; }
+    .log > button { width: auto; min-width: 240px; }
+    .row { grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); }
+    .string { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); row-gap: 40px; }
+  }
+}
+@media (forced-colors: active) { .bag, .link, .patch, .family, .fact, .slip, .history, .workout, .top, .along, .totals { border: 2px solid; } .round { border: 1px solid; } .round > i { background: Highlight; forced-color-adjust: none; } }
+/* On paper: black on white, a ruled box for each drill, patch and step. */
+@media print {
+  .room, .room * { color: #000; background: none; text-shadow: none; box-shadow: none; }
+  .room { display: block; padding: 0; }
+  .bag, .link, .patch, .workout, .along { margin-top: 12px; padding: 10px 12px; border: 1px solid #000; }
+  .patch, .family, .fact, .time { break-inside: avoid; }
+  .facts, .totals { display: flex; flex-wrap: wrap; gap: 6px 28px; margin-top: 8px; }
+  .wound, .standing { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .round, .log, .back { display: none; }
+}

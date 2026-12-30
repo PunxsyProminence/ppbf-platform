@@ -13,6 +13,20 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
 import { orderAssignedWork, readDatedIssuedWorkouts, type DatedIssuedWorkout } from '@/src/lib/issuedWorkouts';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './BagRow.module.css';
+
+/**
+ * A part of this page in the look this device wears: the class it always had, or the bag row's own (BagRow.module.css).
+ * `paper` is a sheet, a tape or a patch in that room: dark ink on it.
+ */
+type Hang = (old: string, own: string, paper?: boolean) => { className?: string; 'data-paper'?: true };
+const hangIn = (newLook: boolean): Hang => (old, own, paper = false) =>
+  newLook ? { className: own, ...(paper ? { 'data-paper': true as const } : {}) } : old ? { className: old } : {};
+/** A size the old look writes on the element itself; the new one's is in its sheet. */
+type Sized = (size: string) => { style?: { fontSize: string } };
+const sizedIn = (newLook: boolean): Sized => (size) => (newLook ? {} : { style: { fontSize: `var(${size})` } });
 
 const GAP_RABBIT_HOLE_CLASS = 'mat-paper mt-[var(--s4)] rounded-[var(--r-md)] border-l-4 border-[color:var(--brass-700)] p-[var(--s4)]';
 
@@ -218,6 +232,18 @@ const CompletionGauge = ({ percent }: { percent: number }) => {
   );
 };
 
+/** The same number on the bag: tape wound round it as far as the work has gone. */
+const WoundTape = ({ percent }: { percent: number }) => {
+  const clamped = Math.min(Math.max(percent, 0), 100);
+  return (
+    <div className={s.wound}>
+      <div className={s.round} aria-hidden="true"><i style={{ width: `${clamped}%` }} /></div>
+      <div>Completion</div>
+      <div className={s.far}>{clamped}%</div>
+    </div>
+  );
+};
+
 /*
  * THE TECHNICAL PROGRESSION ORDER (map item 16).
  *
@@ -248,17 +274,17 @@ type SkillPath = {
   unlinked: number;
 };
 
-function FamilyRecordLine({ record }: { record: PathRecord | undefined }) {
+function FamilyRecordLine({ record, hang }: { record: PathRecord | undefined; hang: Hang }) {
   if (!record || record.state === 'not_mapped') {
-    return <p className="mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">{NOT_MAPPED_YET}</p>;
+    return <p {...hang('mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.noted)}>{NOT_MAPPED_YET}</p>;
   }
   if (record.items.length === 0) {
-    return <p className="mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">{NONE_ASSIGNED_HERE}</p>;
+    return <p {...hang('mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.noted)}>{NONE_ASSIGNED_HERE}</p>;
   }
   return (
-    <ul className="mt-[var(--s2)] space-y-[var(--s2)]" aria-label="Your drills in this family">
+    <ul {...hang('mt-[var(--s2)] space-y-[var(--s2)]', s.mine)} aria-label="Your drills in this family">
       {record.items.map((item) => (
-        <li key={item.assignment_id} className="flex items-center justify-between gap-[var(--s3)]">
+        <li key={item.assignment_id} {...hang('flex items-center justify-between gap-[var(--s3)]', s.one)}>
           <span className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">{item.drill_display_name}</span>
           <StatusBadge status={item.status} type="assignment" />
         </li>
@@ -267,7 +293,7 @@ function FamilyRecordLine({ record }: { record: PathRecord | undefined }) {
   );
 }
 
-function SkillProgressionPath({ reloadToken }: { reloadToken: number }) {
+function SkillProgressionPath({ reloadToken, hang, sized }: { reloadToken: number; hang: Hang; sized: Sized }) {
   const [path, setPath] = useState<SkillPath | null>(null);
   const [failed, setFailed] = useState(false);
   // Whether a good answer is on screen: a failed re-read must not wipe it (20C-F4).
@@ -305,35 +331,37 @@ function SkillProgressionPath({ reloadToken }: { reloadToken: number }) {
   useRereadOnReturn(read);
 
   return (
-    <section aria-labelledby="skill-path-heading" className="mt-[var(--s6)]">
-      <h2 id="skill-path-heading" className="t-command mb-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>
+    <section aria-labelledby="skill-path-heading" {...hang('mt-[var(--s6)]', s.path)}>
+      <h2 id="skill-path-heading" {...hang('t-command mb-[var(--s2)]', s.name, true)} {...sized('--t-lg')}>
         Your Skill Path
       </h2>
-      <p className="mb-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+      <p {...hang('mb-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.order)}>
         The order the gym builds boxing skills in. Each step needs the steps it lists first.
       </p>
       {failed ? (
-        <p role="status" className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--restricted-ink)]">
+        <p role="status" {...hang('text-[length:var(--t-md)] leading-relaxed text-[color:var(--restricted-ink)]', s.unread, true)}>
           {PATH_DID_NOT_LOAD}
         </p>
       ) : !path ? (
         <p className="working">Loading your skill path...</p>
       ) : (
         <>
-          <ol className="space-y-[var(--s4)]">
+          <ol {...hang('space-y-[var(--s4)]', s.string)}>
             {path.steps.map((step) => (
-              <li key={step.step} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                <p className="t-eyebrow">Step {step.step}</p>
-                <div className="mt-[var(--s3)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
+              // Each bag down the string has one more round of tape on it than the one it hangs from: the step's own place
+              // in the gym's order, never anything the athlete has or has not done.
+              <li key={step.step} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.link)}>
+                <p {...hang('t-eyebrow', s.number)}>Step {step.step}</p>
+                <div {...hang('mt-[var(--s3)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]', s.families)}>
                   {step.families.map((family) => (
-                    <div key={family.familyId} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                      <h3 className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{family.name}</h3>
-                      <p className="mt-[var(--s1)] t-data" style={{ fontSize: 'var(--t-md)' }}>
+                    <div key={family.familyId} {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.family, true)}>
+                      <h3 {...hang('text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]', s.skill)}>{family.name}</h3>
+                      <p {...hang('mt-[var(--s1)] t-data', s.needs)} {...sized('--t-md')}>
                         {family.prerequisites.length === 0
                           ? 'Starts here'
                           : `Needs: ${family.prerequisites.map((p) => p.name).join(', ')}`}
                       </p>
-                      <FamilyRecordLine record={path.records[family.familyId]} />
+                      <FamilyRecordLine record={path.records[family.familyId]} hang={hang} />
                     </div>
                   ))}
                 </div>
@@ -341,20 +369,20 @@ function SkillProgressionPath({ reloadToken }: { reloadToken: number }) {
             ))}
           </ol>
           {path.acrossAll.length > 0 && (
-            <div className="mt-[var(--s4)] mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-              <p className="t-eyebrow">Alongside every step</p>
-              <div className="mt-[var(--s3)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
+            <div {...hang('mt-[var(--s4)] mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.along)}>
+              <p {...hang('t-eyebrow', s.number)}>Alongside every step</p>
+              <div {...hang('mt-[var(--s3)] grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]', s.families)}>
                 {path.acrossAll.map((family) => (
-                  <div key={family.familyId} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                    <h3 className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{family.name}</h3>
-                    <FamilyRecordLine record={path.records[family.familyId]} />
+                  <div key={family.familyId} {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.family, true)}>
+                    <h3 {...hang('text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]', s.skill)}>{family.name}</h3>
+                    <FamilyRecordLine record={path.records[family.familyId]} hang={hang} />
                   </div>
                 ))}
               </div>
             </div>
           )}
           {path.unlinked > 0 && (
-            <p className="mt-[var(--s4)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+            <p {...hang('mt-[var(--s4)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.unlinked, true)}>
               {path.unlinked === 1
                 ? '1 of your drills is not linked to a skill family yet, so it is not shown on this path.'
                 : `${path.unlinked} of your drills are not linked to a skill family yet, so they are not shown on this path.`}
@@ -367,6 +395,9 @@ function SkillProgressionPath({ reloadToken }: { reloadToken: number }) {
 }
 
 export default function AthleteProgressionIntelligencePage() {
+  const newLook = useRoomLook('myPath') === 'new';
+  const hang = hangIn(newLook);
+  const sized = sizedIn(newLook);
   const [athleteId, setAthleteId] = useState<string | null>(null);
   const [gaps, setGaps] = useState<ProgressionGap[]>([]);
   const [assignments, setAssignments] = useState<DrillAssignment[]>([]);
@@ -404,6 +435,8 @@ export default function AthleteProgressionIntelligencePage() {
   const [logReps, setLogReps] = useState('');
   const [logNotes, setLogNotes] = useState('');
   const [logBusy, setLogBusy] = useState(false);
+  // The drill whose log did not save, so the line that says so can stand in that drill's own form.
+  const [logFailedFor, setLogFailedFor] = useState<string | null>(null);
   // One log per press (#1529): a ref, because two presses in one tick both
   // read the same `logBusy` and both got through.
   const logBusyRef = useRef(false);
@@ -627,6 +660,7 @@ export default function AthleteProgressionIntelligencePage() {
       // A failed log is not a failed read: the gaps and drills already on
       // screen were read fine and stay exactly where they are.
       setErrorMessage(LOG_DID_NOT_SAVE);
+      setLogFailedFor(assignmentId);
     } finally {
       logBusyRef.current = false;
       setLogBusy(false);
@@ -713,43 +747,48 @@ export default function AthleteProgressionIntelligencePage() {
     document.getElementById(`reps-${loggingAssignmentId}`)?.focus();
   }, [loggingAssignmentId]);
 
+  // What did not load, or did not save. In the new look a log that did not save says so in its own form, beside the
+  // Save log that was pressed; with that form put away it stands at the head of the page, where the old look has it.
+  const besideTheForm = newLook && errorMessage === LOG_DID_NOT_SAVE && logFailedFor !== null && logFailedFor === loggingAssignmentId;
+  const alert = errorMessage && (
+      <div className="alert alert--warning" role="alert">
+        <span className="alert-icon" aria-hidden="true">▲</span>
+        <div className="alert-body">
+          {/* "Failed", alone and in bold, is a word this gym uses about
+              rounds, not about a kid's screen. The title now says which
+              thing did not happen; the message under it says what is
+              still true. */}
+          <p className="alert-title">{loadFailed ? 'This screen did not load' : 'That log did not save'}</p>
+          <p className="alert-msg">{errorMessage}</p>
+        </div>
+      </div>
+  );
+
   return (
     <RoleStandaloneView roleLabel="Athlete Workspace" routeLabel="/athlete/progression-intelligence" allowedRoles={['athlete']} showShellHeader={false} room="floor">
-      <div className="max-w-5xl mx-auto">
+      <div {...hang('max-w-5xl mx-auto', s.room)}>
         {/* A leather panel behind the heading block: the floor room's photograph
             is brightest right here (the ceiling lamp), and light type straight
             on it could not be read (UI walk U-11). */}
-        <div className="mat-leather mb-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]" data-testid="progression-header-panel">
+        <div {...hang('mat-leather mb-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]', s.top)} data-testid="progression-header-panel">
           {/* The h1 was already right. Above it sat the capability's register
               name -- "Closed-Loop Progression Intelligence" -- which is what
               this is called in /operations, where the people who build it
               read. On an athlete's own screen it is the night console leaning
               over a kid's shoulder. The register keeps its name; this page
               says what it is. */}
-          <p className="t-eyebrow">Drills</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>My Progression</h1>
-          <div className="mt-[var(--s3)]"><BackHome /></div>
-          <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+          <p {...hang('t-eyebrow', s.eyebrow)}>Drills</p>
+          <h1 className="t-command mt-[var(--s3)]" {...sized('--t-xl')}>My Progression</h1>
+          <div {...hang('mt-[var(--s3)]', s.back)}><BackHome /></div>
+          <p {...hang('mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.intro)}>
             What your coach wants you working on, and somewhere to say when you have done it.
           </p>
         </div>
 
-        {errorMessage && (
-          <div className="alert alert--warning" role="alert">
-            <span className="alert-icon" aria-hidden="true">▲</span>
-            <div className="alert-body">
-              {/* "Failed", alone and in bold, is a word this gym uses about
-                  rounds, not about a kid's screen. The title now says which
-                  thing did not happen; the message under it says what is
-                  still true. */}
-              <p className="alert-title">{loadFailed ? 'This screen did not load' : 'That log did not save'}</p>
-              <p className="alert-msg">{errorMessage}</p>
-            </div>
-          </div>
-        )}
+        {!besideTheForm && alert}
 
         {loading ? (
-          <div className="flex justify-center py-[var(--s7)]">
+          <div {...hang('flex justify-center py-[var(--s7)]', s.waiting)}>
             <span className="working">Loading your progression data...</span>
           </div>
         ) : gaps.length === 0 && assignments.length === 0 ? (
@@ -759,7 +798,7 @@ export default function AthleteProgressionIntelligencePage() {
              so the alert above is left to speak alone. The same distinction
              the loading branch above draws -- see page.test.tsx. */
           loadFailed ? null : (
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div {...hang('mat-leather rounded-[var(--r-lg)]', s.bag)}>
               <div className="empty">
                 <div className="empty-glyph" aria-hidden="true">🥊</div>
                 <div className="empty-title">No progression gaps assigned</div>
@@ -776,7 +815,7 @@ export default function AthleteProgressionIntelligencePage() {
               unmounted, so Back returns to it exactly as it was and nothing
               on it reloads. */}
           {openedAssignment && (
-            <div className="space-y-[var(--s4)]">
+            <div {...hang('space-y-[var(--s4)]', s.opened)}>
               <button type="button" className="btn btn--ghost" onClick={() => drillOpener.close()}>
                 Back to your assigned work
               </button>
@@ -785,86 +824,86 @@ export default function AthleteProgressionIntelligencePage() {
                 ref={assignmentContextRef}
                 tabIndex={-1}
                 aria-labelledby="assignment-context-name"
-                className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]"
+                {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.bag)}
               >
-                <p className="t-eyebrow">Your assignment</p>
+                <p {...hang('t-eyebrow', s.kind)}>Your assignment</p>
                 <p
                   id="assignment-context-name"
-                  className="mt-[var(--s2)] text-[length:var(--t-md)] font-bold text-[color:var(--bone-100)]"
+                  {...hang('mt-[var(--s2)] text-[length:var(--t-md)] font-bold text-[color:var(--bone-100)]', s.drill)}
                 >
                   {openedAssignment.drill_display_name || openedAssignment.drill_name}
                 </p>
                 {/* The coach's own words for this work stay on screen, so the
                     opened view is never emptier than the card it came from. */}
-                <p className="mt-[var(--s2)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+                <p {...hang('mt-[var(--s2)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.says)}>
                   {openedAssignment.drill_display_description || openedAssignment.drill_description}
                 </p>
                 {openedStep && <StepNotes step={openedStep} />}
-                <dl className="mt-[var(--s4)] grid grid-cols-2 gap-[var(--s4)] md:grid-cols-3">
+                <dl {...hang('mt-[var(--s4)] grid grid-cols-2 gap-[var(--s4)] md:grid-cols-3', s.facts)}>
                   {/* Always drawn. The name arrives with the drill read; until
                       it does -- or if that read fails -- the line still says
                       who set the work, in the words every other athlete
                       surface falls back to. */}
-                  <div>
+                  <div {...hang('', s.fact, true)}>
                     <dt className="t-label">From</dt>
-                    <dd className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
+                    <dd className="t-data mt-[var(--s2)]" {...sized('--t-md')}>
                       {openedDrill?.assignedBy ?? 'Your coach'}
                     </dd>
                   </div>
                   {openedAssignment.due_date && (
-                    <div>
+                    <div {...hang('', s.fact, true)}>
                       <dt className="t-label">Due</dt>
-                      <dd className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
+                      <dd className="t-data mt-[var(--s2)]" {...sized('--t-md')}>
                         {formatCalendarDay(openedAssignment.due_date)}
                       </dd>
                     </div>
                   )}
                   {openedAssignment.rep_count != null && (
-                    <div>
+                    <div {...hang('', s.fact, true)}>
                       <dt className="t-label">Reps</dt>
-                      <dd className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>{openedAssignment.rep_count}</dd>
+                      <dd className="t-data mt-[var(--s2)]" {...sized('--t-md')}>{openedAssignment.rep_count}</dd>
                     </div>
                   )}
                   {openedAssignment.duration_minutes != null && (
-                    <div>
+                    <div {...hang('', s.fact, true)}>
                       <dt className="t-label">Duration</dt>
-                      <dd className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
+                      <dd className="t-data mt-[var(--s2)]" {...sized('--t-md')}>
                         {openedAssignment.duration_minutes} min
                       </dd>
                     </div>
                   )}
                   {openedAssignment.frequency_per_week != null && (
-                    <div>
+                    <div {...hang('', s.fact, true)}>
                       <dt className="t-label">Frequency</dt>
-                      <dd className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
+                      <dd className="t-data mt-[var(--s2)]" {...sized('--t-md')}>
                         {openedAssignment.frequency_per_week}x/week
                       </dd>
                     </div>
                   )}
-                  <div>
+                  <div {...hang('', s.fact, true)}>
                     <dt className="t-label">Progress</dt>
-                    <dd className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>
+                    <dd className="t-data mt-[var(--s2)]" {...sized('--t-md')}>
                       {Math.min(Math.max(openedAssignment.completion_percentage, 0), 100)}% ·{' '}
                       {openedAssignment.status.replaceAll('_', ' ')}
                     </dd>
                   </div>
                 </dl>
-                <p className="mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+                <p {...hang('mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.says)}>
                   {learningIsNotLogging(openedAssignment.status)}
                 </p>
               </section>
 
               {/* Focus sits on the assignment above, so what the read produced
                   is announced from here rather than by moving focus again. */}
-              <div role="status" aria-live="polite">
+              <div role="status" aria-live="polite" className={newLook ? s.heard : undefined}>
                 {drillOpener.loading && <p className="working">Loading the drill…</p>}
                 {drillOpener.failed && (
-                  <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--restricted-ink)]">
+                  <p {...hang('text-[length:var(--t-md)] leading-relaxed text-[color:var(--restricted-ink)]', s.unread, true)}>
                     {DRILL_DID_NOT_LOAD}
                   </p>
                 )}
                 {openedDrill && openedDrill.state !== 'available' && (
-                  <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">{DRILL_NOTHING_TO_OPEN}</p>
+                  <p {...hang('text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.unlinked, true)}>{DRILL_NOTHING_TO_OPEN}</p>
                 )}
                 {openedDrill?.view && <span className="sr-only">{`${openedDrill.view.name}: the drill is below.`}</span>}
               </div>
@@ -872,35 +911,35 @@ export default function AthleteProgressionIntelligencePage() {
             </div>
           )}
 
-          <div className={`space-y-[var(--s6)]${openedAssignment ? ' hidden' : ''}`}>
+          <div className={`${newLook ? s.rows : 'space-y-[var(--s6)]'}${openedAssignment ? ` hidden${newLook ? ` ${s.away}` : ''}` : ''}`}>
             {/* Shown only when there is a gap (lane AS-8, ATH-19), as the
                 parent page does: an athlete whose only work is a drill
                 assignment has none, and a heading over nothing reads as a
                 list that failed to load. */}
             {gaps.length > 0 && (
-            <section>
-              <h2 className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>Identified Gaps</h2>
+            <section className={newLook ? s.mending : undefined}>
+              <h2 {...hang('t-command mb-[var(--s4)]', s.name, true)} {...sized('--t-lg')}>Identified Gaps</h2>
               {why.athleteId === athleteId && why.sentences === null && (
-                <p className="t-body mb-[var(--s4)] text-[color:var(--bone-300)]" data-testid="gap-why-unreadable">
+                <p {...hang('t-body mb-[var(--s4)] text-[color:var(--bone-300)]', s.unlinked, true)} data-testid="gap-why-unreadable">
                   The reasons for these gaps could not be read.
                 </p>
               )}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
+              <div {...hang('grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]', s.patches)}>
                 {gaps.map((gap) => (
-                  <div key={gap.gap_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-                    <div className="flex items-start justify-between gap-[var(--s3)] mb-[var(--s4)]">
+                  <div key={gap.gap_id} {...hang('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]', s.patch, true)}>
+                    <div {...hang('flex items-start justify-between gap-[var(--s3)] mb-[var(--s4)]', s.torn)}>
                       <div>
-                        <h3 className="text-[length:var(--t-md)] font-semibold capitalize text-[color:var(--bone-100)]">{gap.gap_type.replaceAll('_', ' ')}</h3>
-                        <p className="mt-[var(--s2)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">{gap.gap_description}</p>
+                        <h3 {...hang('text-[length:var(--t-md)] font-semibold capitalize text-[color:var(--bone-100)]', s.where)}>{gap.gap_type.replaceAll('_', ' ')}</h3>
+                        <p {...hang('mt-[var(--s2)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.says)}>{gap.gap_description}</p>
                       </div>
                       <GapBadge severity={gap.severity} />
                     </div>
-                    <div className="flex items-center gap-[var(--s3)]">
+                    <div {...hang('flex items-center gap-[var(--s3)]', s.standing)}>
                       <StatusBadge status={gap.status} type="gap" />
-                      <span className="t-data" style={{ fontSize: 'var(--t-md)' }}>Identified {formatGymDateShort(gap.created_at)}</span>
+                      <span className="t-data" {...sized('--t-md')}>Identified {formatGymDateShort(gap.created_at)}</span>
                     </div>
                     {why.athleteId === athleteId && why.sentences?.[gap.gap_id] && (
-                      <div className="mt-[var(--s4)]">
+                      <div {...hang('mt-[var(--s4)]', s.why)}>
                         <button
                           type="button"
                           className="btn btn--ghost"
@@ -914,44 +953,44 @@ export default function AthleteProgressionIntelligencePage() {
                           Why this gap
                         </button>
                         {openWhy.has(gap.gap_id) && (
-                          <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+                          <p {...hang('mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.says)}>
                             {why.sentences[gap.gap_id]}
                           </p>
                         )}
                       </div>
                     )}
-                    <RabbitHole anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }} className={GAP_RABBIT_HOLE_CLASS} />
-                    <RabbitHole anchor={{ anchorType: 'severity', anchorKey: gap.severity }} className={GAP_RABBIT_HOLE_CLASS} />
+                    <RabbitHole anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }} className={newLook ? s.deeper : GAP_RABBIT_HOLE_CLASS} />
+                    <RabbitHole anchor={{ anchorType: 'severity', anchorKey: gap.severity }} className={newLook ? s.deeper : GAP_RABBIT_HOLE_CLASS} />
                   </div>
                 ))}
               </div>
             </section>
             )}
 
-            <section>
-              <h2 className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>Drill Assignments</h2>
+            <section className={newLook ? s.drills : undefined}>
+              <h2 {...hang('t-command mb-[var(--s4)]', s.name, true)} {...sized('--t-lg')}>Drill Assignments</h2>
               {assignments.length === 0 ? (
                 /* Same rule one level down: the gaps read can succeed while
                    the assignments read fails, and "No drills assigned yet"
                    would then be the network talking about the coach. */
                 loadFailed ? null : (
-                  <div className="mat-leather rounded-[var(--r-lg)]">
+                  <div {...hang('mat-leather rounded-[var(--r-lg)]', s.bag)}>
                     <div className="empty" style={{ padding: 'var(--s6) var(--s5)' }}>
                       <p className="empty-msg mx-auto">No drills assigned yet</p>
                     </div>
                   </div>
                 )
               ) : (
-                <div className="space-y-[var(--s4)]">
+                <div {...hang('space-y-[var(--s4)]', s.row)}>
                   {orderAssignedWork(assignments, workouts).map((row) => {
                     if (row.kind === 'workout') {
                       return (
-                        <div key={row.key} className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]" data-testid="issued-workout">
-                          <p className="t-eyebrow">Workout</p>
-                          <h3 className="mt-[var(--s2)] text-[length:var(--t-lg)] font-bold text-[color:var(--bone-100)]">
+                        <div key={row.key} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.workout)} data-testid="issued-workout">
+                          <p {...hang('t-eyebrow', s.kind)}>Workout</p>
+                          <h3 {...hang('mt-[var(--s2)] text-[length:var(--t-lg)] font-bold text-[color:var(--bone-100)]', s.drill)}>
                             {row.workout.template_name}
                           </h3>
-                          <p className="t-muted mt-[var(--s2)]">
+                          <p {...hang('t-muted mt-[var(--s2)]', s.says)}>
                             {row.workout.issued_by_name ? `From: ${row.workout.issued_by_name} · ` : ''}
                             {formatGymDateShort(row.workout.issued_at)} · {row.stepCount === 1 ? '1 step' : `${row.stepCount} steps`}, in this order
                           </p>
@@ -960,7 +999,7 @@ export default function AthleteProgressionIntelligencePage() {
                     }
                     if (row.kind === 'block') {
                       return (
-                        <h4 key={row.key} className="t-label ml-[var(--s4)]">
+                        <h4 key={row.key} {...hang('t-label ml-[var(--s4)]', s.block, true)}>
                           {row.block.replace(/_/g, ' ')}
                         </h4>
                       );
@@ -977,15 +1016,18 @@ export default function AthleteProgressionIntelligencePage() {
                     return (
                       <div
                         key={assignment.assignment_id}
-                        className={step ? 'mat-leather ml-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]' : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}
+                        {...(step
+                          ? hang('mat-leather ml-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]', `${s.bag} ${s.step}`)
+                          : hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', `${s.bag} ${s.loose}`))}
+                        data-bag={newLook || undefined}
                       >
-                        <div className="flex items-start justify-between gap-[var(--s4)] mb-[var(--s4)]">
+                        <div {...hang('flex items-start justify-between gap-[var(--s4)] mb-[var(--s4)]', s.face)}>
                           <div className="min-w-0 flex-1">
                             {step && <p className="t-label">Step {step.ordinal}</p>}
-                            <DrillHeading className="text-[length:var(--t-md)] font-bold text-[color:var(--bone-100)]">
+                            <DrillHeading {...hang('text-[length:var(--t-md)] font-bold text-[color:var(--bone-100)]', s.drill)}>
                               {assignment.drill_display_name || assignment.drill_name}
                             </DrillHeading>
-                            <p className="mt-[var(--s2)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+                            <p {...hang('mt-[var(--s2)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]', s.says)}>
                               {assignment.drill_display_description || assignment.drill_description}
                             </p>
                             {gap && (
@@ -1017,46 +1059,48 @@ export default function AthleteProgressionIntelligencePage() {
                               </button>
                             )}
                           </div>
-                          <div className="text-right">
+                          <div {...hang('text-right', s.stands)}>
                             <StatusBadge status={assignment.status} type="assignment" />
                             <p className="t-label mt-[var(--s3)]">{assignment.drill_difficulty.replaceAll('_', ' ')}</p>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-[var(--s4)] mb-[var(--s4)]">
+                        <div {...hang('grid grid-cols-2 md:grid-cols-4 gap-[var(--s4)] mb-[var(--s4)]', s.facts)}>
                           {assignment.rep_count != null && (
-                            <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                            <div {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.fact, true)}>
                               <p className="t-label">Reps</p>
-                              <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>{assignment.rep_count}</p>
+                              <p className="t-data mt-[var(--s2)]" {...sized('--t-md')}>{assignment.rep_count}</p>
                             </div>
                           )}
                           {assignment.duration_minutes != null && (
-                            <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                            <div {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.fact, true)}>
                               <p className="t-label">Duration</p>
-                              <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>{assignment.duration_minutes} min</p>
+                              <p className="t-data mt-[var(--s2)]" {...sized('--t-md')}>{assignment.duration_minutes} min</p>
                             </div>
                           )}
                           {assignment.frequency_per_week != null && (
-                            <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                            <div {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.fact, true)}>
                               <p className="t-label">Frequency</p>
-                              <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>{assignment.frequency_per_week}x/week</p>
+                              <p className="t-data mt-[var(--s2)]" {...sized('--t-md')}>{assignment.frequency_per_week}x/week</p>
                             </div>
                           )}
                           {assignment.due_date && (
-                            <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                            <div {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.fact, true)}>
                               <p className="t-label">Due Date</p>
-                              <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-md)' }}>{formatCalendarDay(assignment.due_date)}</p>
+                              <p className="t-data mt-[var(--s2)]" {...sized('--t-md')}>{formatCalendarDay(assignment.due_date)}</p>
                             </div>
                           )}
                         </div>
 
+                        {newLook ? <WoundTape percent={progressPercent} /> : (
                         <div className="mb-[var(--s4)] flex items-center gap-[var(--s5)]">
                           <CompletionGauge percent={Math.min(progressPercent, 100)} />
                         </div>
+                        )}
 
                         {/* Log completion form */}
                         {assignment.status !== 'cancelled' && assignment.status !== 'completed' && (
-                          <div className="mb-[var(--s4)]">
+                          <div {...hang('mb-[var(--s4)]', s.log)}>
                             {!isLogging ? (
                               <button
                                 type="button"
@@ -1070,7 +1114,7 @@ export default function AthleteProgressionIntelligencePage() {
                                 Log completion
                               </button>
                             ) : (
-                              <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)] space-y-[var(--s3)]">
+                              <div {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)] space-y-[var(--s3)]', s.slip, true)}>
                                 <div className="field">
                                   <label className="t-label" htmlFor={`reps-${assignment.assignment_id}`}>Reps completed (optional)</label>
                                   <input
@@ -1093,7 +1137,8 @@ export default function AthleteProgressionIntelligencePage() {
                                     placeholder="How it felt, what you focused on…"
                                   />
                                 </div>
-                                <div className="flex gap-[var(--s2)]">
+                                {besideTheForm && alert}
+                                <div {...hang('flex gap-[var(--s2)]', s.press)}>
                                   <button
                                     type="button"
                                     className="btn"
@@ -1120,7 +1165,7 @@ export default function AthleteProgressionIntelligencePage() {
                           /* A saved log the screen has not read back (24E-F6). It speaks for this
                              drill alone, and instead of the history sentence below it, which would
                              be the same doubt said a second way. */
-                          <div role="status" data-testid="log-not-read-back" className="mb-[var(--s4)] space-y-[var(--s3)]">
+                          <div role="status" data-testid="log-not-read-back" {...hang('mb-[var(--s4)] space-y-[var(--s3)]', s.unlinked, true)}>
                             <p className="t-body text-[color:var(--bone-300)]">
                               {logsUnread.has(assignment.assignment_id) ? LOG_SAVED_NOT_READ : LOG_SAVED_HISTORY_NOT_READ}
                             </p>
@@ -1137,22 +1182,22 @@ export default function AthleteProgressionIntelligencePage() {
                             </button>
                           </div>
                         ) : historyUnread.has(assignment.assignment_id) ? (
-                          <p className="t-body text-[color:var(--bone-300)]" data-testid="history-unreadable">
+                          <p {...hang('t-body text-[color:var(--bone-300)]', s.unlinked, true)} data-testid="history-unreadable">
                             {HISTORY_DID_NOT_LOAD}
                           </p>
                         ) : null}
 
                         {assignmentCompletions.length > 0 && (
-                          <div className="border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s4)]">
-                            <p className="t-label mb-[var(--s4)]">Completion History</p>
-                            <div className="space-y-[var(--s3)]">
+                          <div {...hang('border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s4)]', s.history, true)}>
+                            <p {...hang('t-label mb-[var(--s4)]', s.head)}>Completion History</p>
+                            <div {...hang('space-y-[var(--s3)]', s.times)}>
                               {assignmentCompletions
                                 .toSorted((a, b) => new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime())
                                 .map((completion) => (
-                                  <div key={completion.completion_id} className="mat-leather--raised flex items-start gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]">
+                                  <div key={completion.completion_id} {...hang('mat-leather--raised flex items-start gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]', s.time)}>
                                     <div className="flex-1">
-                                      <div className="flex items-center gap-[var(--s3)]">
-                                        <span className="t-data" style={{ fontSize: 'var(--t-md)' }}>
+                                      <div {...hang('flex items-center gap-[var(--s3)]', s.standing)}>
+                                        <span className="t-data" {...sized('--t-md')}>
                                           {formatGymDateShort(completion.completed_at)}
                                         </span>
                                         <StatusBadge status={completion.verification_status} type="completion" />
@@ -1161,7 +1206,7 @@ export default function AthleteProgressionIntelligencePage() {
                                         {completion.reps_completed != null ? `Completed ${completion.reps_completed} reps` : 'Reps not given'}
                                       </p>
                                       {completion.notes && (
-                                        <p className="mt-[var(--s3)] text-[length:var(--t-md)] italic text-[color:var(--bone-300)]">&ldquo;{completion.notes}&rdquo;</p>
+                                        <p {...hang('mt-[var(--s3)] text-[length:var(--t-md)] italic text-[color:var(--bone-300)]', s.hand)}>&ldquo;{completion.notes}&rdquo;</p>
                                       )}
                                       {completion.verified_at && completion.verification_status === 'verified' && (
                                         <p className="mt-[var(--s2)] text-[length:var(--t-md)] font-medium text-[color:var(--cleared-ink)]">
@@ -1187,23 +1232,23 @@ export default function AthleteProgressionIntelligencePage() {
             </section>
 
             {assignments.length > 0 && logsUnread.size > 0 && (
-              <p className="t-body text-[color:var(--bone-300)]" role="status" data-testid="totals-not-read-back">{TOTALS_NOT_READ}</p>
+              <p {...hang('t-body text-[color:var(--bone-300)]', s.unlinked, true)} role="status" data-testid="totals-not-read-back">{TOTALS_NOT_READ}</p>
             )}
             {assignments.length > 0 && (
-              <section className="grid grid-cols-1 md:grid-cols-3 gap-[var(--s4)]">
-                <div className="stat">
-                  <p className="stat-label">Total Gaps</p>
-                  <p className="stat-val">{gaps.length}</p>
+              <section {...hang('grid grid-cols-1 md:grid-cols-3 gap-[var(--s4)]', s.totals)}>
+                <div {...hang('stat', s.total)}>
+                  <p {...hang('stat-label', s.counted)}>Total Gaps</p>
+                  <p {...hang('stat-val', s.count)}>{gaps.length}</p>
                 </div>
-                <div className="stat">
-                  <p className="stat-label">Active Drills</p>
-                  <p className="stat-val">
+                <div {...hang('stat', s.total)}>
+                  <p {...hang('stat-label', s.counted)}>Active Drills</p>
+                  <p {...hang('stat-val', s.count)}>
                     {assignments.filter((a) => a.status === 'in_progress' || a.status === 'assigned').length}
                   </p>
                 </div>
-                <div className="stat">
-                  <p className="stat-label">Completed</p>
-                  <p className="stat-val">
+                <div {...hang('stat', s.total)}>
+                  <p {...hang('stat-label', s.counted)}>Completed</p>
+                  <p {...hang('stat-val', s.count)}>
                     {assignments.filter((a) => a.status === 'completed').length}
                   </p>
                 </div>
@@ -1214,7 +1259,7 @@ export default function AthleteProgressionIntelligencePage() {
         )}
 
         <div className={openedAssignment ? 'hidden' : undefined}>
-          <SkillProgressionPath reloadToken={reloadToken} />
+          <SkillProgressionPath reloadToken={reloadToken} hang={hang} sized={sized} />
         </div>
       </div>
     </RoleStandaloneView>

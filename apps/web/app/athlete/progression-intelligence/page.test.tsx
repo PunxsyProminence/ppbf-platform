@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react';
 
 import type { RabbitHoleLessonItem } from '@/components/RabbitHole';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
 import AthleteProgressionIntelligencePage from './page';
 
 jest.mock('@/components/RoleStandaloneView', () => ({
@@ -17,6 +18,8 @@ jest.mock('@/components/RoleStandaloneView', () => ({
 }));
 
 const SESSION_PATH = '/api/pilot/auth/session';
+/** One drill's card: a leather panel in the old look, a bag in the new. */
+const CARD = '.mat-leather, [data-bag]';
 
 function mockFetch(gapsResponse: () => Promise<Response>) {
   return jest.fn(async (input: RequestInfo | URL) => {
@@ -64,7 +67,10 @@ describe('athlete progression empty state', () => {
 // the heading block sits on an opaque leather panel. jsdom paints nothing, so
 // this pins the panel and what is inside it, not a measured ratio.
 describe('athlete progression heading panel', () => {
+  // The leather is the old look's; the new one's beam is progressionNewLook.test.tsx.
+  beforeEach(wearTheOldLook);
   afterEach(() => {
+    window.localStorage.clear();
     jest.restoreAllMocks();
   });
 
@@ -451,7 +457,7 @@ describe('an issued workout keeps its shape', () => {
   /** The card that holds one drill, found from its heading; it must hold that drill's own opener. */
   function cardOf(section: HTMLElement, drill: string): HTMLElement {
     const heading = within(section).getByRole('heading', { name: drill });
-    const card = heading.closest('.mat-leather') as HTMLElement;
+    const card = heading.closest(CARD) as HTMLElement;
     expect(within(card).getAllByRole('button', { name: /^Open drill:/ })).toHaveLength(1);
     expect(within(card).getByRole('button', { name: `Open drill: ${drill}` })).toBeTruthy();
     return card;
@@ -1247,7 +1253,7 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
 
     // The legacy row renders as it always did -- log control and all -- with
     // no opener to a drill that is not there.
-    const legacyCard = screen.getByText('Skipping rope').closest('.mat-leather') as HTMLElement;
+    const legacyCard = screen.getByText('Skipping rope').closest(CARD) as HTMLElement;
     expect(within(legacyCard).queryByRole('button', { name: /Open drill/ })).toBeNull();
     expect(within(legacyCard).getByRole('button', { name: 'Log completion' })).toBeTruthy();
   });
@@ -1419,7 +1425,7 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
     await within(openedView).findByRole('article', { name: DRILL_NAME });
     fireEvent.click(within(openedView).getByRole('button', { name: 'Back to your assigned work' }));
 
-    const card = opener.closest('.mat-leather') as HTMLElement;
+    const card = opener.closest(CARD) as HTMLElement;
     fireEvent.click(within(card).getByRole('button', { name: 'Log completion' }));
     fireEvent.change(within(card).getByLabelText('Reps completed (optional)'), { target: { value: '12' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Save log' }));
@@ -1646,11 +1652,11 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
       });
       const opener = await renderAssignedWork(fetchMock);
 
-      const card = opener.closest('.mat-leather') as HTMLElement;
+      const card = opener.closest(CARD) as HTMLElement;
       const reps = await within(card).findByLabelText('Reps completed (optional)');
       await waitFor(() => expect(document.activeElement).toBe(reps));
       // Only the named assignment's form -- the legacy row's stays closed.
-      const legacyCard = screen.getByText('Skipping rope').closest('.mat-leather') as HTMLElement;
+      const legacyCard = screen.getByText('Skipping rope').closest(CARD) as HTMLElement;
       expect(within(legacyCard).queryByLabelText('Reps completed (optional)')).toBeNull();
       // Landing wrote nothing and read no drill.
       expect(completionWrites(fetchMock)).toEqual([]);
@@ -1996,8 +2002,8 @@ describe('TRAIN-2: the athlete\'s completion history', () => {
       : answer([done('asg-b', 8)])));
     await act(async () => { render(<AthleteProgressionIntelligencePage />); });
     await screen.findByText('Jab rounds');
-    const failedCard = screen.getByText('Jab rounds').closest('.mat-leather') as HTMLElement;
-    const okCard = screen.getByText('Slip rounds').closest('.mat-leather') as HTMLElement;
+    const failedCard = screen.getByText('Jab rounds').closest(CARD) as HTMLElement;
+    const okCard = screen.getByText('Slip rounds').closest(CARD) as HTMLElement;
     expect(within(failedCard).getByTestId('history-unreadable').textContent).toContain('did not load');
     expect(within(failedCard).queryByText('Completion History')).toBeNull();
     expect(within(okCard).queryByTestId('history-unreadable')).toBeNull();
@@ -2026,7 +2032,7 @@ describe('TRAIN-2: the athlete\'s completion history', () => {
     await screen.findByText('Jab rounds');
     const sent = async (value: string) => {
       // The saved log re-reads the list, so the card is looked up afresh each time.
-      const card = (await screen.findByText('Jab rounds')).closest('.mat-leather') as HTMLElement;
+      const card = (await screen.findByText('Jab rounds')).closest(CARD) as HTMLElement;
       fireEvent.click(within(card).getAllByRole('button', { name: 'Log completion' })[0]);
       fireEvent.change(await within(card).findByLabelText('Reps completed (optional)'), { target: { value } });
       (global.fetch as jest.Mock).mockClear();
@@ -2085,7 +2091,7 @@ describe('TRAIN-2: the page reads again after a log and on return', () => {
   const world = (): World => ({ gaps: [gap('g1')], why: [{ gap_id: 'g1', explanation: 'Reason one.' }], whyOk: true, path: path('Stance'), pathOk: true, pathReads: 0, whyReads: 0, gapReads: 0 });
 
   async function saveLog() {
-    const card = (await screen.findByText('Jab rounds')).closest('.mat-leather') as HTMLElement;
+    const card = (await screen.findByText('Jab rounds')).closest(CARD) as HTMLElement;
     fireEvent.click(within(card).getAllByRole('button', { name: 'Log completion' })[0]);
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Save log' })); });
   }
@@ -2279,7 +2285,7 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
   }
 
   const cardOfDrill = async (name: string) =>
-    (await screen.findByRole('heading', { name })).closest('.mat-leather') as HTMLElement;
+    (await screen.findByRole('heading', { name })).closest(CARD) as HTMLElement;
 
   async function openDrillOf(name: string) {
     const card = await cardOfDrill(name);
@@ -2475,7 +2481,7 @@ describe('DRILLOPEN-1: the opened drill and the log read back', () => {
       // A drill nobody logged on still says its own history did not load.
       w.historyFails.add('a2');
       await comeBack();
-      await waitFor(() => expect(within(screen.getByText('Body Sparring').closest('.mat-leather') as HTMLElement).queryByTestId('history-unreadable')).toBeTruthy());
+      await waitFor(() => expect(within(screen.getByText('Body Sparring').closest(CARD) as HTMLElement).queryByTestId('history-unreadable')).toBeTruthy());
       expect(within(await cardOfDrill('Jab Ladder')).getByText(HISTORY_LINE)).toBeTruthy();
 
       w.historyFails.clear();
