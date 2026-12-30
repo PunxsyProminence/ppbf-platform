@@ -152,7 +152,8 @@ async function bothWays(Page: ComponentType, server: Server, then: () => Promise
 /** Words with no ground of their own under them: the wall is a dark mat with pale lines, and nothing is read off it. */
 const onTheWall = (box: HTMLElement) => [...box.querySelectorAll('*')]
   .filter((one) => [...one.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
-  .filter((one) => !one.closest('[data-paper], .bench, .mat-leather, .alert, .btn')).map((one) => one.textContent);
+  .filter((one) => { const ground = one.closest('[data-paper], .bench, .mat-leather, .alert, .btn, .under'); return !ground || ground.matches('.under'); })
+  .map((one) => one.textContent); // `.under` hangs below its length of tape, on the wall: what stands in it brings its own ground.
 
 const into = jest.fn();
 beforeEach(() => {
@@ -254,6 +255,25 @@ describe('the cutting page', () => {
     expect(half.says.slice(0, 2)).toEqual(['alert ▲AttentionReleased footage could not be read.', expect.stringMatching(/^status Clip "C-01" cut/)]);
     expect(into).toHaveBeenLastCalledWith(expect.stringMatching(/could not be read\.Clip "C-01" cut/));
   });
+  it('a cut that was refused is brought into sight for somebody still there, and is gone when another take is opened', async () => {
+    const refused: Server = { ...CUT, [`${C}/clips`]: no('That video is not available.'), [`${T}/footage/r-1/stream`]: { stream_url: 'https://blob.example/r-1' } };
+    await open(CutStudyClipPage, 'new', refused);
+    await mark();
+    into.mockClear();
+    await press('Cut this clip');
+    expect(into.mock.calls).toEqual([[expect.stringContaining('That video is not available.')]]);
+    await press('Open this take');
+    expect(screen.queryByText('That video is not available.')).toBeNull();
+    // Somebody who has gone on is not moved.
+    await open(CutStudyClipPage, 'new', refused);
+    await mark();
+    into.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Cut this clip' }));
+    screen.getByRole('link', { name: 'Go and label' }).focus();
+    await settle();
+    expect(screen.getByRole('alert').textContent).toContain('That video is not available.');
+    expect(into).not.toHaveBeenCalled();
+  });
   it('a study that was started says so beside the button', async () => {
     const seen = await bothWays(CutStudyClipPage, { ...CUT, [`POST ${C}/projects`]: { project: PROJECTS[0] } }, async () => { fill('Or start a new study', 'Round 3'); await press('Start study'); }, true);
     expect(seen.asked).toContain(`POST ${C}/projects {"name":"Round 3"}`);
@@ -328,6 +348,15 @@ describe('the agreement page', () => {
     ['a study with no body points', { ...AGREE, [`${C}/body-points/agreement`]: { agreement: null } }, /there is nothing to compare here/],
   ] as [string, Server, RegExp][])('with %s', async (_what, server, says) => {
     expect((await bothWays(LabelAgreementPage, server)).words.join('\n')).toMatch(says);
+  });
+
+  it('has a ground under every word at the picker, and while a chosen study is read', async () => {
+    const seen = await bothWays(LabelAgreementPage, { ...AGREE, [`${C}/projects`]: { projects: PROJECTS }, [`${C}/qa-report`]: 'waits', [`${C}/body-points/agreement`]: 'waits' }, () => fill('Study', 'p-1'));
+    expect(seen.words.join('\n')).toMatch(/Reading…/);
+  });
+  it.each([['a word this page does not know', { status: 'a_word_added_later', comparison_count: 2 }], ['fewer clips than it says it needs', { comparison_count: 2 }]])('%s is never a clean sheet', async (_what, half) => {
+    await open(LabelAgreementPage, 'new', { ...AGREE, [`${C}/qa-report`]: { ...REPORT, ...half } });
+    expect(screen.getByTestId('headline').closest('.sheet')?.className).toBe('sheet thin');
   });
 
   it.each([

@@ -36,7 +36,7 @@
   .pulled::before { content: ''; position: absolute; left: -10px; top: 0; bottom: 0; width: 126px; background: linear-gradient(90deg, rgb(60 38 12 / .62), rgb(60 38 12 / .1) 26%, rgb(255 255 255 / .4) 46%, rgb(60 38 12 / .12) 70%, rgb(60 38 12 / .5)), repeating-linear-gradient(rgb(94 70 34 / .16) 0 1px, transparent 1px 4px), #e4d7b8; border-radius: 0 0 63px 63px / 0 0 18px 18px; margin-bottom: -16px; }
   .pulled::after { content: ''; position: absolute; left: -10px; top: -19px; width: 126px; height: 38px; border-radius: 50%; background: radial-gradient(closest-side, #120b06 0 40%, #7d5630 41% 45%, #b98a52 46% 53%, #5b3a1c 54% 56%, transparent 57%), repeating-radial-gradient(closest-side, #efe5cc 0 3%, #c8b88f 4% 5%); box-shadow: inset 0 0 0 1px #8d7a52; }
   .pulled > * { position: relative; }
-  .pulled h1 { overflow-wrap: anywhere; }
+  .pulled h1 { overflow-wrap: break-word; }
 
   /* What is said once, on a card held down by a scrap of the same tape. */
   .sheet { position: relative; display: block; padding: 34px 26px 26px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 30px rgb(120 84 40 / .2), 0 12px 18px rgb(0 0 0 / .6); overflow-wrap: anywhere; }
@@ -45,6 +45,7 @@
   .sheet :is(p, li, dd), .carton :is(p, li, dd) { font-size: 20px; line-height: 1.45; }
   .sheet > * + *, .carton > * + * { margin-top: 14px; }
   .sheet li + li { margin-top: 7px; }
+  .sheet .names > li + li { margin-top: 0; }
   .sheet > * + label { display: block; margin-top: 22px; }
   .name.name { font-size: 31px; line-height: 1.1; }
 
@@ -106,7 +107,7 @@
   .piece.from::before { clip-path: var(--left); mask: linear-gradient(90deg, #000 calc(100% - 90px), transparent); }
   .piece.to::before { clip-path: var(--right); mask: linear-gradient(90deg, transparent, #000 90px); }
   .piece.from.to::before { clip-path: var(--both); mask: none; }
-  .piece.wrong::before { background: #ffe2bf; border: 4px dashed #6b2a04; clip-path: none; }
+  .piece.piece.wrong.wrong::before { background: #ffe2bf; border: 4px dashed #6b2a04; clip-path: none; mask: none; }
   /* The bandage scissors lying on the bench: blunt at the tip, so they go in under the tape. */
   .snips::after { content: ''; position: absolute; right: 34px; bottom: 26px; width: 118px; height: 74px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 236 148'%3E%3Cg fill='none' stroke='%230c0705' stroke-opacity='.5' stroke-width='15' transform='translate(4 7)'%3E%3Cellipse cx='44' cy='36' rx='28' ry='21' transform='rotate(16 44 36)'/%3E%3Cellipse cx='44' cy='112' rx='28' ry='21' transform='rotate(-16 44 112)'/%3E%3C/g%3E%3Cg fill='none' stroke='%23c9c5ba' stroke-width='12'%3E%3Cellipse cx='44' cy='36' rx='28' ry='21' transform='rotate(16 44 36)'/%3E%3Cellipse cx='44' cy='112' rx='28' ry='21' transform='rotate(-16 44 112)'/%3E%3C/g%3E%3Cpath d='M66 50l58 23 88-40q17-4 14 8l-94 47-14 2-58-28z' fill='%23aaa69a' stroke='%23211a13' stroke-width='3'/%3E%3Cpath d='M66 98l58-23 90 32q18 9 6 17l-14-2-86-28-14-3-34 17z' fill='%23dedacd' stroke='%23211a13' stroke-width='3'/%3E%3Ccircle cx='122' cy='75' r='7' fill='%236c675c' stroke='%23211a13' stroke-width='3'/%3E%3C/svg%3E") center / contain no-repeat; pointer-events: none; }
 
@@ -216,6 +217,8 @@
     .take.take { padding-inline: 18px; }
     .take .tag { margin-inline: -22px; padding-inline: 22px 18px; }
   }
+  /* The roll is thinner where a long word of the page's name would not fit beside it. */
+  @media (max-width: 374px) { .pulled { padding: 13px 24px 14px 94px; } .pulled::before, .pulled::after { width: 84px; } .pulled.pulled h1 { font-size: 31px; } }
 }
 @media (forced-colors: active) { .sheet, .take.take, .carton, .strip.strip, .bench, .length, .scrap.scrap { border: 2px solid; } }
 /* On paper it is a page of plain words. */

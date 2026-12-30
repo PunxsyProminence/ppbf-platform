@@ -124,6 +124,8 @@ export default function CutStudyClipPage() {
   const listRead = useRef(0);
   const listsReading = useRef(0);
   const streamFor = useRef<string | null>(null);
+  /** Where the keyboard was when a cut was sent. */
+  const pressedAt = useRef<Element | null>(null);
 
   const loadLists = useCallback(async () => {
     const read = ++listRead.current;
@@ -225,6 +227,8 @@ export default function CutStudyClipPage() {
     setEndMs(null);
     setCurrentMs(0);
     setNotice('');
+    // On the bench a refused cut stands under the take it was cut from, and would be read as being about this one.
+    if (newLook && saidAt === 'cut') setError('');
     // The cue's save status is kept: it is keyed to its file, so it shows on
     // that file only, including a refusal that lands after the coach left it.
     setOpenings((count) => count + 1);
@@ -309,6 +313,7 @@ export default function CutStudyClipPage() {
 
   async function cutClip() {
     if (!projectId || !videoSessionId || startMs === null || endMs === null) return;
+    pressedAt.current = document.activeElement;
     setBusy(true);
     setSaidAt('cut');
     setError('');
@@ -359,6 +364,12 @@ export default function CutStudyClipPage() {
   /* What the server said last. On the bench it stands beside the button that was pressed; when it is that the lists
      could not be read, over the page as before, with the notice of what did work beside it. */
   const pageSaid = useIntoSight<HTMLDivElement>(newLook && footage.length > 0 && saidAt === '' && (error || notice));
+  // Under the button it is in sight, but on a phone the foot bar can lie over it. Not for somebody who has gone on since.
+  useEffect(() => {
+    if (!newLook || saidAt !== 'cut' || !error) return;
+    const on = document.activeElement;
+    if (on === pressedAt.current || on === document.body) pageSaid.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, saidAt, error, pageSaid]);
   const said = error || notice ? (
     <div ref={pageSaid} {...lay('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)] space-y-[var(--s3)]', s.alarms)}>
       {error ? (

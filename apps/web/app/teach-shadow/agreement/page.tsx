@@ -220,7 +220,8 @@ export default function LabelAgreementPage() {
 
   const belowMinimum = payload?.status === 'insufficient_data' && payload.comparison_count > 0;
   // On the bench a report with too little behind it is bare board with a broken edge, never a clean sheet.
-  const thin = !payload?.report || payload.status === 'insufficient_data' || payload.comparison_count === 0;
+  // Whatever word comes with it: a status this page does not know is not a finished one.
+  const thin = !payload?.report || payload.status !== 'available' || payload.comparison_count < Math.max(1, payload.minimum_comparisons);
   const progress = payload?.clip_progress;
   const waiting = progress?.still_to_do_count ?? 0;
   const leftOut = progress?.left_out_count ?? 0;
