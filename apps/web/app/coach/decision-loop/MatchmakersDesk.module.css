@@ -75,6 +75,7 @@
   .machine h3 { font: 400 28px/1.15 var(--head); text-transform: uppercase; }
   .machine p, .machine li { font-family: var(--typed); line-height: 1.42; }
   .machine :is(details, label) { margin-top: 16px; }
+  .machine section > div { margin-top: 20px; padding-top: 18px; border-color: #17100b; }
   .machine button { max-width: 100%; margin: 6px 12px 0 0; }
 
   /* ------------------------------------------------- what the coach decided */
@@ -106,8 +107,10 @@
   .entry.entry > p { font-size: 20px; line-height: 1.4; }
   .toFamily h3, .toAthlete h4 { font: 400 25px/1.2 var(--head) !important; }
   .toFamily h4 { font-size: 21px; }
+  .toFamily > div > ul > li, .toAthlete ul > li { padding: 14px 18px 20px; }
   /* SHADOW's draft of a reply is the machine's too, wherever it lies. */
   .toFamily section { --stock: linear-gradient(var(--tape), var(--tape)); --stock-color: var(--tape); --edge: #17100b; }
+  .toFamily section { margin-top: 18px; padding: 14px 18px 20px; }
   .toFamily section p { font-family: var(--typed); }
   .toFamily { scroll-margin-top: min(calc(var(--bar) + 110px), 60vh); }
 
