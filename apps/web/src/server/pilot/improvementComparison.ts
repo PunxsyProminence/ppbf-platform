@@ -176,7 +176,7 @@ export interface Difference {
 export interface Band {
   readonly band: string;
   readonly options: readonly BandOption[];
-  /** Every option not out for a limit and with a standing that can be read. */
+  /** Every option not out for a limit, with its limit and every setting standing behind its usable episodes read. */
   readonly comparable: readonly string[];
   /** Each ordered pair of comparable options with a spread. An option is named only if every one of its lows is above 0. */
   readonly differences: readonly Difference[];

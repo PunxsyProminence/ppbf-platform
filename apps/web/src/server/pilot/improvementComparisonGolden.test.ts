@@ -434,7 +434,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'work-setting-missing-second', why: 'B\'s first piece of work has a setting standing and its second has none: B is still a missing input',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
-    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB], bandSettings: { '0|0|0': { [KA]: 'shown_elsewhere', [KB]: null } } },
   },
   {
     id: 'past-limit-setting-missing', why: 'C is past a limit that can be read and its piece of work has no setting standing: nothing is named, and C is still listed as past a limit (section 6; section 8, row 9)',
