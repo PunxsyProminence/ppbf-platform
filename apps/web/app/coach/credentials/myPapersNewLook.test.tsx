@@ -6,6 +6,9 @@
 // drawings, the same words, tags, controls and requests, in the same order. A card and a frame are drawn the same
 // whatever is on them, so the tag is the only thing that says how a clearance stands.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactElement, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -168,4 +171,16 @@ it('draws every card, and every frame, the same whatever is on it', async () => 
   const frames = [...box.querySelectorAll('tbody > tr')];
   expect(frames).toHaveLength(2);
   expect(new Set(frames.map((one) => one.className)).size).toBe(1);
+});
+
+it('draws no card and no frame in green: that is the colour of the tag that says Current', () => {
+  const css = readFileSync(path.join(__dirname, 'Licences.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const colours = [
+    ...[...css.matchAll(/#([0-9a-f]{3}|[0-9a-f]{6})\b/gi)].map(([said, hex]) => ({ said, parts: (hex.length === 3 ? [...hex].map((one) => one + one) : hex.match(/../g)!).map((one) => parseInt(one, 16)) })),
+    ...[...css.matchAll(/rgb\((\d+) (\d+) (\d+)/g)].map(([said, ...parts]) => ({ said, parts: parts.map(Number) })),
+  ];
+  expect(colours.length).toBeGreaterThan(40);
+  expect(colours.filter(({ parts: [red, green, blue] }) => green > red && green > blue).map(({ said }) => said)).toEqual([]);
+  // Nor in a colour with a name, or from the app's own list of them: every one is written out above.
+  expect(css).not.toMatch(/green|--cleared|hsl|oklch/);
 });
