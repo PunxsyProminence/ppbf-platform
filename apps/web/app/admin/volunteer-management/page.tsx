@@ -6,6 +6,9 @@ import { apiBase } from '@/lib/apiBase';
 import Link from 'next/link';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './ApronPegs.module.css';
 
 interface VolunteerRecord {
   volunteer_id: string;
@@ -33,6 +36,8 @@ const VOLUNTEER_STATUS_BADGE: Record<VolunteerStatus, { rung: string; glyph: str
 interface VolunteerRowProps {
   item: VolunteerRecord;
   onStatusChange: (volunteerId: string, status: VolunteerStatus) => void;
+  /** The new look: the row is that person's apron on its peg, each fact with its column's name on it. */
+  pegs: boolean;
 }
 
 /* The roster was a grid of leather tiles -- a card per volunteer, with the
@@ -41,23 +46,24 @@ interface VolunteerRowProps {
    up, the mono record voice Law 4 gives anything auditable. The status levers
    move with the row they belong to. */
 function VolunteerRow(props: Readonly<VolunteerRowProps>) {
-  const { item, onStatusChange } = props;
+  const { item, onStatusChange, pegs } = props;
   const badge = VOLUNTEER_STATUS_BADGE[item.status];
+  const cell = (label: string, own?: string) => (pegs ? { role: 'cell', className: own, 'data-label': label } : {});
   return (
-    <tr>
-      <td>
-        <h2 className="font-bold">{item.full_name}</h2>
+    <tr role={pegs ? 'row' : undefined} className={pegs ? `${s.apron} ${s[item.status] ?? ''}` : undefined} data-paper={pegs ? true : undefined}>
+      <td {...cell('Volunteer', s.who)}>
+        <h2 className={pegs ? s.strip : 'font-bold'}>{item.full_name}</h2>
         {/* .t-muted is bone-400, a dark-ground ink, and the sheet is a light
             ground: the note takes the register's own ink instead. */}
-        {item.notes ? <p className="max-w-[34ch]">{item.notes}</p> : null}
+        {item.notes ? <p className={pegs ? s.slip : 'max-w-[34ch]'}>{item.notes}</p> : null}
       </td>
-      <td>{item.role_focus}</td>
-      <td>{item.availability}</td>
-      <td>{item.certification_status}</td>
-      <td>{item.background_check_status}</td>
-      <td><span className={`badge ${badge.rung}`}><i>{badge.glyph}</i>{item.status}</span></td>
-      <td>
-        <div className="flex flex-wrap gap-[var(--s2)]">
+      <td {...cell('Role focus', s.bib)}>{item.role_focus}</td>
+      <td {...cell('Availability')}>{item.availability}</td>
+      <td {...cell('Certification')}>{item.certification_status}</td>
+      <td {...cell('Background check')}>{item.background_check_status}</td>
+      <td {...cell('Status')}><span className={`badge ${badge.rung}`}><i>{badge.glyph}</i>{item.status}</span></td>
+      <td {...cell('Set status', s.pocket)}>
+        <div className={pegs ? undefined : 'flex flex-wrap gap-[var(--s2)]'}>
           {volunteerStatuses.map((status) => (
             <button
               key={status}
@@ -75,6 +81,7 @@ function VolunteerRow(props: Readonly<VolunteerRowProps>) {
 }
 
 export default function VolunteerManagementPage() {
+  const pegs = useRoomLook('helpers') === 'new';
   // `null` is "not read", NOT "read and empty". This roster carries every
   // volunteer's background_check_status, so an absence shown here is a
   // safeguarding claim and must never be produced by a read that failed or
@@ -215,11 +222,16 @@ export default function VolunteerManagementPage() {
     }
   }
 
+  /** How a part is drawn: as before, or in the new look, where a sheet of the room's own says it is paper. */
+  const hang = (old: string, own: string, paper = false) =>
+    pegs ? { className: own, 'data-paper': paper || undefined } : { className: old };
+  const part = (role: string) => (pegs ? role : undefined);
+
   return (
     <RoleSessionGate allowedRoles={['admin', 'platform_owner']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <div className={pegs ? s.room : 'mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
+          <header className={pegs ? s.top : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
             <p className="t-eyebrow">Members &amp; staff</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Volunteers</h1>
             <p className="t-body mt-[var(--s3)] max-w-4xl">
@@ -242,17 +254,17 @@ export default function VolunteerManagementPage() {
             ) : null}
           </header>
 
-          <section className="mt-[var(--s5)] grid gap-[var(--s4)] md:grid-cols-3">
+          <section className={pegs ? s.tags : 'mt-[var(--s5)] grid gap-[var(--s4)] md:grid-cols-3'}>
             {[
               { label: 'Active', value: counts.active },
               { label: 'Pending', value: counts.pending },
               { label: 'Inactive', value: counts.inactive },
             ].map((item) => (
-              <article key={item.label} className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
+              <article key={item.label} className={pegs ? s.tag : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]'}>
                 <p className="t-eyebrow">{item.label}</p>
                 {/* An em dash where the roster was never read. Printing 0 here
                     would put a measurement on screen that nothing measured. */}
-                <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
+                <p className={pegs ? s.count : 'mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]'}>
                   {item.value === null ? '—' : item.value}
                 </p>
               </article>
@@ -261,13 +273,13 @@ export default function VolunteerManagementPage() {
 
           {/* A form on paper -- the room's Feel line, and the pattern the
               design system's own guardian-portal screen uses. */}
-          <section className="mat-paper mt-[var(--s5)] space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
+          <section {...hang('mat-paper mt-[var(--s5)] space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]', s.form, true)}>
             <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Add Volunteer</h2>
             <label className="field">
               <span className="t-label">Full name</span>
               <input value={draft.full_name} onChange={(event) => setDraft((current) => ({ ...current, full_name: event.target.value }))} placeholder="Full name" className="input" />
             </label>
-            <div className="grid gap-[var(--s4)] md:grid-cols-2">
+            <div className={pegs ? s.flat : 'grid gap-[var(--s4)] md:grid-cols-2'}>
               <label className="field">
                 <span className="t-label">Role focus</span>
                 <input value={draft.role_focus} onChange={(event) => setDraft((current) => ({ ...current, role_focus: event.target.value }))} placeholder="Role focus" className="input" />
@@ -277,7 +289,7 @@ export default function VolunteerManagementPage() {
                 <input value={draft.availability} onChange={(event) => setDraft((current) => ({ ...current, availability: event.target.value }))} placeholder="Availability" className="input" />
               </label>
             </div>
-            <div className="grid gap-[var(--s4)] md:grid-cols-2">
+            <div className={pegs ? s.flat : 'grid gap-[var(--s4)] md:grid-cols-2'}>
               <label className="field">
                 <span className="t-label">Certification status</span>
                 <input value={draft.certification_status} onChange={(event) => setDraft((current) => ({ ...current, certification_status: event.target.value }))} placeholder="Certification status" className="input" />
@@ -308,7 +320,7 @@ export default function VolunteerManagementPage() {
               instead. Same line /admin/compliance-center and
               /admin/escalations already hold. */}
           {items === null && errorMessage ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={pegs ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">✕</div>
               <div className="empty-title">The volunteer roster could not be loaded</div>
               <div className="empty-msg">
@@ -316,43 +328,43 @@ export default function VolunteerManagementPage() {
               </div>
             </div>
           ) : items === null ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={pegs ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Loading the volunteer roster…</div>
             </div>
           ) : items.length === 0 ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={pegs ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">No volunteers on record yet</div>
               <div className="empty-msg">Add the first volunteer above and they&apos;ll show up here.</div>
             </div>
           ) : (
-            <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger">
-                <caption className="text-left">Volunteer roster</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Volunteer</th>
-                    <th scope="col">Role focus</th>
-                    <th scope="col">Availability</th>
-                    <th scope="col">Certification</th>
-                    <th scope="col">Background check</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Set status</th>
+            <section className={pegs ? undefined : 'mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]'}>
+              <table role={part('table')} className={pegs ? s.pegs : 'ledger'}>
+                <caption {...hang('text-left', s.plate, true)}>Volunteer roster</caption>
+                <thead role={part('rowgroup')}>
+                  <tr role={part('row')}>
+                    <th scope="col" role={part('columnheader')}>Volunteer</th>
+                    <th scope="col" role={part('columnheader')}>Role focus</th>
+                    <th scope="col" role={part('columnheader')}>Availability</th>
+                    <th scope="col" role={part('columnheader')}>Certification</th>
+                    <th scope="col" role={part('columnheader')}>Background check</th>
+                    <th scope="col" role={part('columnheader')}>Status</th>
+                    <th scope="col" role={part('columnheader')}>Set status</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role={part('rowgroup')}>
                   {items.map((item) => (
-                    <VolunteerRow key={item.volunteer_id} item={item} onStatusChange={(volunteerId, status) => void handleStatusUpdate(volunteerId, status)} />
+                    <VolunteerRow key={item.volunteer_id} item={item} pegs={pegs} onStatusChange={(volunteerId, status) => void handleStatusUpdate(volunteerId, status)} />
                   ))}
                 </tbody>
               </table>
             </section>
           )}
 
-          {message ? <p className="t-body mt-[var(--s5)] font-semibold text-[color:var(--brass-300)]">{message}</p> : null}
+          {message ? <p {...hang('t-body mt-[var(--s5)] font-semibold text-[color:var(--brass-300)]', s.said, true)}>{message}</p> : null}
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          <div className={pegs ? s.doors : 'mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]'}>
             {/* Staff Credentials is admin-only; this page also admits the platform owner. */}
             <RoleLink href="/admin/credentials" roles={['admin']} className="btn btn--ghost">Staff Credentials</RoleLink>
             <BackHome />

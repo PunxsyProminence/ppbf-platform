@@ -132,3 +132,19 @@ it('points only at pictures that are here, keeps none it does not use, and none 
   expect(here.filter((one) => !used.includes(one))).toEqual([]);
   expect(here.filter((one) => statSync(path.join(PUBLIC, one)).size > 70_000)).toEqual([]);
 });
+
+it('keeps the bar in sight in every window while a safety flag hangs on it', () => {
+  // A flag, a flag that could not be read, and a sign-out that did not happen.
+  const held = ":not(:has(a > .badge, [data-unread], [role='alert']))";
+  expect(readFileSync(path.join(__dirname, '../components/SafetyAttentionBadge.tsx'), 'utf8').match(/>\s*(?:Safety|Clips): unread|data-unread=""/g)).toHaveLength(4);
+  const loose = [...sheet.matchAll(/([^{}]*)\{[^{}]*position:\s*(?:relative|static|absolute)[^{}]*\}/g)].map(([, on]) => on.trim()).filter((on) => on.startsWith('header[data-session-bar]'));
+  expect(loose).toEqual([`header[data-session-bar]${held}`]);
+  expect(readFileSync(path.join(__dirname, '../components/BarSlides.tsx'), 'utf8')).toContain(`const HELD = "a > .badge, [data-unread], [role='alert']";`);
+  // The other way it leaves: up, while a page is read down.
+  const slides = [...sheet.matchAll(/([^{}]*)\{[^{}]*\btop:\s*calc\(-1[^{}]*\}/g)].map(([, on]) => on.trim());
+  expect(slides).toEqual([`&[data-bar-away] header[data-session-bar]${held}`]);
+  // Both flags are a badge straight inside a link, and nothing else on the bar is.
+  const flags = readFileSync(path.join(__dirname, '../components/SafetyAttentionBadge.tsx'), 'utf8');
+  expect(flags.match(/<span className=(?:"badge |\{`badge )/g)).toHaveLength(2);
+  expect(readFileSync(path.join(__dirname, '../components/GlobalRoleHeader.tsx'), 'utf8')).not.toMatch(/className=["{`]+badge/);
+});

@@ -1,0 +1,97 @@
+/* THE FILM LIBRARY: the lending counter next door to the coach's film room (page.tsx), and the shelves behind it
+   (library/page.tsx). A DESK ROOM: a coach sits down to send film out. Every clip is a flat tin seen from its side with its
+   stamp card standing in it: the card says what is in the tin and how it stands, the label on the tin what comes next.
+   A tin is always shut. A strap is buckled round it until it is on the library's shelf, and one that is failed, taken back or
+   kept private stays strapped; the words beside it say which. Drawn here; no photograph, no logo, no still of anybody.
+   It stands on the house look, whose buttons, fields, tags and lettering it keeps. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; margin: 0; }
+.room :is(p, li, h1, h2, label) { overflow-wrap: anywhere; }
+.room :is(a, button, input, select, textarea, .refused) { scroll-margin-block: min(280px, 60vh) min(130px, 20vh); }
+
+@media screen {
+  .room { --night: #17100b; padding: 26px 14px 34px; background: radial-gradient(ellipse 60% 420px at 88% 60px, rgb(255 214 140 / .14), transparent), linear-gradient(rgb(13 10 7 / .74), rgb(13 10 7 / .9) 700px); box-shadow: inset 0 0 0 3px #0d0a07, 0 16px 26px rgb(0 0 0 / .6); }
+  .room.room :is(p, li, label, textarea, select, input) { font-size: 17px; line-height: 1.42; }
+  .room h2 { font-size: 28px; }
+
+  /* The head of the room, with the counter's stamp and pad beside its name. */
+  .top { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 18px; }
+  .top > * { grid-column: 1 / -1; min-width: 0; }
+  .top > p:first-of-type, .top > h1 { grid-column: 1; }
+  .top > .handstamp { grid-column: 2; grid-row: 1 / span 2; align-self: end; width: 104px; height: auto; }
+  .top nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  .top > .lead { max-width: 82ch; margin-top: 14px; }
+
+  /* The way through, printed on a blank stamp card: five ruled boxes, and nothing stamped in any of them. */
+  .steps { display: flex; flex-wrap: wrap; gap: 3px; margin: 20px 0 0; padding: 12px; background: linear-gradient(var(--night), var(--night)) content-box, #ece2c6 url('/look/bone.webp') 0 0 / 512px; border-top: 12px solid #7a1510; box-shadow: 0 10px 18px rgb(0 0 0 / .6); list-style: none; }
+  .steps > li { flex: 1 1 190px; min-width: 0; padding: 12px 14px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; }
+
+  /* What the server said no to, and what could not be read. */
+  .refused.refused, .unread.unread { margin: 20px 0 0; padding: 15px 18px; border: 3px solid var(--night); border-left: 14px solid #6b2a04; background: #ffe2bf; box-shadow: 0 8px 14px rgb(0 0 0 / .55); font-size: 19px; font-weight: 600; }
+  .unread.unread { grid-column: 1 / -1; margin: 0; }
+  .scrap.scrap { grid-column: 1 / -1; justify-self: start; margin: 0; padding: 14px 24px; border-inline: 3px dotted #8a7a58; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 6px 9px rgb(0 0 0 / .5); font: 400 20px/1.4 var(--typed); }
+
+  /* The counter: walnut, with a brass rail along its front. */
+  .counter { position: relative; padding: 22px 14px 34px; background: linear-gradient(#f7dd8e, #b98a35 45%, #6b4a14) 0 100% / 100% 12px no-repeat, linear-gradient(rgb(255 220 160 / .08), rgb(16 8 3 / .5)), #3c2312 url('/look/wall-walnut.webp') center / 900px; box-shadow: inset 0 0 0 3px #1d1008, 0 16px 22px rgb(0 0 0 / .65); }
+  .rail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; }
+  .name.name { margin: 0 0 22px; }
+
+  /* A new one is booked in on a gummed label: its corners cut, a red rule inside its edge. */
+  .slip { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px 26px; margin-top: 22px; padding: 34px 22px 32px; }
+  .slip::before, .slip::after { --cut: 30px; content: ''; position: absolute; z-index: -1; inset: 0; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut)); }
+  .slip::before { background: linear-gradient(#f3eee0, #f3eee0) 50% 50% / calc(100% - 22px) calc(100% - 22px) no-repeat, #7a1510; }
+  .slip::after { inset: 12px; --cut: 25px; }
+  .slip > * { min-width: 0; margin: 0; }
+  .slip :is(input, select, textarea) { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; }
+  .slip label { display: block; margin-bottom: 6px; }
+
+  /* ------------------------------------------------------------ the tins */
+  .tins { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 34px 28px; align-items: end; }
+  .tin { display: grid; min-width: 0; filter: drop-shadow(0 12px 9px rgb(0 0 0 / .55)); }
+  /* The stamp card: stock with a red head, ruled, standing in the tin behind its lip. */
+  .card { min-width: 0; margin: 0 16px; padding: 18px 18px 24px; background: linear-gradient(transparent calc(100% - 22px), rgb(60 40 16 / .5)), #ece2c6 url('/look/bone.webp') 0 0 / 512px; border-top: 12px solid #7a1510; }
+  .title.title { margin: 0 0 6px; font: 400 25px/1.15 var(--head); letter-spacing: .01em; }
+  .marks { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; padding: 14px 0 12px; border-block: 2px solid rgb(23 16 11 / .5); }
+  .marks.marks.marks > span { font-size: 17px; white-space: normal; }
+  /* The tin from its side: a pressed rim, the lid, the seam under it, the drum. */
+  .side { position: relative; min-width: 0; padding: 40px 14px 20px; background: linear-gradient(rgb(255 255 255 / .55) 0 3px, transparent 3px 9px, rgb(0 0 0 / .4) 9px 11px, transparent 11px 27px, rgb(13 10 7 / .85) 27px 30px, rgb(255 255 255 / .4) 30px 32px, transparent 32px), linear-gradient(rgb(0 0 0 / .4), rgb(0 0 0 / .4)) 0 100% / 100% 7px no-repeat, linear-gradient(90deg, #565954, #c9cbc5 9%, #ecede8 17%, #a3a6a0 36%, #c4c6c0 62%, #7b7e79 86%, #4b4e4a); border-radius: 5px 5px 9px 9px; }
+  .label { min-width: 0; padding: 14px 16px 16px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; border: 2px solid var(--night); box-shadow: inset 0 0 0 3px #f3eee0, inset 0 0 0 5px rgb(122 21 16 / .75); }
+  .label > * + * { margin-top: 10px; }
+  .label > button { margin-top: 14px; }
+  /* Not on the shelf: webbing round the tin, and its buckle done up. */
+  .strapped > .side { padding-left: 66px; }
+  .strapped > .side::before { content: ''; position: absolute; inset: -4px auto -4px 16px; width: 34px; background: linear-gradient(90deg, #1f1d0f 0 2px, transparent 2px 5px, #8c8857 5px 6px, transparent 6px 28px, #8c8857 28px 29px, transparent 29px 32px, #1f1d0f 32px), repeating-linear-gradient(#54512f 0 3px, #45432a 3px 6px); box-shadow: 3px 0 5px rgb(0 0 0 / .45); }
+  .strapped > .side::after { content: ''; position: absolute; top: 42px; left: 9px; width: 48px; height: 42px; background: linear-gradient(#8b8e89, #5b5e5a) 50% 50% / 100% 7px no-repeat; border: 7px solid; border-color: #ecede8 #9da09a #6d706b #c4c6c0; border-radius: 6px; box-shadow: 0 0 0 2px #0d0a07, inset 0 0 0 2px #0d0a07, 0 5px 6px rgb(0 0 0 / .5); }
+
+  /* ------------------------------------------- the shelves behind the counter */
+  .stacks { padding: 20px 14px 30px; background: linear-gradient(rgb(16 8 3 / .35), rgb(16 8 3 / .6)), #2a1809 url('/look/wall-walnut.webp') center / 900px; box-shadow: inset 0 0 0 3px #1d1008, inset 0 0 0 14px #4a2c17, inset 0 0 0 16px #1d1008, 0 16px 22px rgb(0 0 0 / .65); }
+  .stacks > * + * { margin-top: 24px; }
+  .stacks > * + :is(.refused, .unread, .scrap):is(.refused, .unread, .scrap) { margin-top: 24px; }
+  /* What the shelves are sorted by, in a steel label frame. */
+  .finder.finder { position: relative; display: grid; gap: 6px; max-width: 520px; margin: 14px 14px 0; padding: 14px 18px 18px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; border: 8px solid; border-color: #d5d6d1 #8b8e89 #6d706b #b1b4ae; box-shadow: 0 0 0 2px #0d0a07, 0 8px 12px rgb(0 0 0 / .6); }
+  .finder > select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; }
+  .stacks > :is(.scrap, .unread) { margin-inline: 14px; }
+  .stacks > .doors { margin-inline: 14px; }
+  .shelves { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 18px 0; margin: 24px 0 0; padding: 0 2px 14px; overflow: hidden; overflow: clip; list-style: none; }
+  .slot { position: relative; display: grid; align-items: end; min-width: 0; padding: 0 16px 34px; }
+  /* A plank under each, run on to the end of the shelf. */
+  .slot::after { content: ''; position: absolute; inset: auto -1500px 0 0; height: 34px; background: linear-gradient(#a87545 0 4px, #7d5230 4px 19px, #3c2312 19px 24px, rgb(8 4 1 / .7) 24px, transparent); }
+  .slot .label > .when { padding-top: 10px; border-top: 2px solid rgb(23 16 11 / .5); font-weight: 600; }
+
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+  .doors:empty { display: none; }
+
+  @media (min-width: 720px) {
+    .room { padding: 34px 28px 40px; }
+    .top > :is(.lead, nav) { grid-column: 1; }
+    .top > .handstamp { grid-row: 1 / span 4; width: 230px; }
+    .counter { padding: 26px 26px 42px; }
+    .stacks { padding: 26px 16px 36px; }
+    .slip { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 42px 40px 40px; }
+    .slip > :is(:first-child, :last-child) { grid-column: 1 / -1; }
+  }
+}
+@media (forced-colors: active) { .steps > li, .refused.refused, .counter, .slip, .card, .side, .label, .stacks, .finder.finder { border: 2px solid; } .strapped > .side { border-left: 12px double; } }
+/* On paper out of a printer: the words, ruled, and none of the wood and tin. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .handstamp { display: none; } .tin, .slot { margin-top: 14px; padding: 8px 0; border-top: 1px solid #000000; break-inside: avoid; } .title { font-weight: 700; } }

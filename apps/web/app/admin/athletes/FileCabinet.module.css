@@ -1,0 +1,96 @@
+/* ATHLETE RECORDS: a steel filing cabinet with its drawer pulled out, a folder tab for each athlete, and beside it the
+   folder that was taken out, with every paper that is in it. A DESK ROOM: the office works here sitting down. Drawn
+   here; no photograph, no logo. The papers, buttons, fields, tags and notices are the house look's. */
+
+.room { --bar: 0px; --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px 30px; align-items: start; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; }
+.top > div > div:first-child { flex: 1 1 420px; min-width: 0; }
+.top p:first-child { font-size: 17px; }
+.top p:last-child { max-width: 68ch; font-size: 18px; line-height: 1.45; }
+
+/* Enamelled steel, worn pale at the edges. The drawer above is shut and has the label; the one below stands open. */
+.cabinet { padding: 16px 16px 0; border: 4px solid #12160f; border-radius: 9px 9px 3px 3px; background: linear-gradient(100deg, rgb(255 255 255 / .2) 0 5px, transparent 26px calc(100% - 22px), rgb(0 0 0 / .4)), linear-gradient(#56614f, #3a4437 55%, #2b332a); box-shadow: inset 0 3px 0 rgb(255 255 255 / .22), 0 16px 26px rgb(0 0 0 / .7); text-shadow: 0 1px 2px #0c0f0a; }
+.cabinet > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+/* The card in its holder, and the lock beside it. */
+.label { position: relative; justify-self: start; margin: 4px 70px 0 0; padding: 11px 20px 9px; border: 5px solid #c3c6b8; border-bottom-color: #8b8f80; border-radius: 4px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 2px #12160f, 0 4px 6px rgb(0 0 0 / .5); text-shadow: none; }
+.label.label.label > h2 { font-size: 25px; }
+.label::after { content: ''; position: absolute; top: 50%; left: calc(100% + 26px); width: 30px; height: 30px; margin-top: -15px; border-radius: 50%; background: linear-gradient(#12160f, #12160f) center / 4px 13px no-repeat, radial-gradient(circle at 36% 30%, #f2f3ea, #a9ad9d 45%, #6a6f60 72%); box-shadow: 0 0 0 2px #12160f, 0 3px 4px rgb(0 0 0 / .6); }
+.find label { color: #fff4d9; font-size: 18px; }
+
+/* The drawer: dark inside, and as long as the window lets it be. A longer list slides in it. */
+.drawer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; max-height: min(74vh, 900px); margin: 0 -8px; padding: 16px 12px 22px; overflow: hidden auto; border: 4px solid #12160f; border-bottom: 0; background: linear-gradient(90deg, #0d100b, #1d221a 8% 92%, #0d100b); box-shadow: inset 0 16px 18px -6px #000; list-style: none; scrollbar-color: #c3c6b8 #12160f; }
+/* Its front, with the pull. Nothing to press: the folders are what is pressed. */
+.cabinet::after { content: ''; display: block; height: 66px; margin: 0 -16px; border-top: 4px solid #12160f; background: radial-gradient(ellipse at 50% 0, rgb(0 0 0 / .55), transparent 70%) center 40px / 190px 14px no-repeat, linear-gradient(#f0f1e8, #a9ad9d 38%, #5c6153 62%, #34392e) center 18px / 170px 20px no-repeat, linear-gradient(#5f6b57, #333c30); box-shadow: inset 0 3px 0 rgb(255 255 255 / .25); }
+
+/* A folder: the tab with the name, cut left, middle or right, and the front of the folder under it. */
+.folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; align-items: center; min-width: 0; --card: #dec48e; color: #17120e; text-shadow: none; }
+.folder:nth-child(3n + 2) { --card: #d2b67c; --cut: 9%; }
+.folder:nth-child(3n) { --card: #e4cfa0; --cut: 18%; }
+.folder::before { content: ''; grid-area: 2 / 1 / span 3 / -1; align-self: stretch; border-top: 2px solid rgb(255 250 230 / .65); background: var(--card) url('/look/manila.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: 0 6px 8px rgb(0 0 0 / .65); }
+.front { display: contents; }
+.folder > *, .front > * { position: relative; }
+.tab { grid-area: 1 / 1 / auto / -1; justify-self: start; max-width: calc(100% - var(--cut, 0%)); margin-left: var(--cut, 0%); padding: 9px 22px 5px 16px; border-radius: 9px 15px 0 0; background: var(--card) url('/look/manila.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: inset 0 2px 0 rgb(255 250 230 / .65); font: 400 22px/1.15 var(--head, Impact, sans-serif); letter-spacing: .01em; overflow-wrap: anywhere; }
+.line { grid-area: 2 / 1; padding: 10px 0 0 16px; font-size: 16.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.line + .line { grid-row: 3; }
+.line:last-child { padding-bottom: 12px; }
+.folder > button { grid-area: 2 / 2 / span 2 / auto; margin: 10px 14px 14px 0; }
+/* What is asked before the open one is put away takes the folder's width. */
+.asked { grid-column: 1 / -1; grid-row: 4; display: grid; gap: 10px; margin: 0 14px 16px; padding: 12px 14px 16px; border: 3px solid #17100b; border-left-width: 12px; background: #fbf6e8; scroll-margin: 30px; }
+.asked > div { gap: 14px 12px; }
+/* The one that is out on the desk, and the ones whose athlete has left. */
+.gone { --card: #bdb6a2; }
+.gone .line > span { font-size: 16px; }
+.gone:nth-child(n) { --card: #bdb6a2; }
+.out:nth-child(n) { --card: #fff3cf; }
+.out > .front > .tab { box-shadow: inset 0 8px 0 #a3211a; padding-top: 15px; }
+.find input, .top a { scroll-margin-block: min(calc(var(--bar) + 24px), 60vh) min(96px, 20vh); }
+.folder.folder button { scroll-margin-block: min(calc(var(--bar) + 76px), 60vh) min(96px, 20vh); }
+
+/* Words that stand where the folders would. */
+.note { padding: 16px 18px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 5px 8px rgb(0 0 0 / .5); font-size: 18px; line-height: 1.45; text-shadow: none; }
+.cabinet > div > .note:last-child { margin-bottom: 18px; }
+.note > button { margin-top: 14px; }
+.warned { border-left: 12px solid #6b2a04; font-size: 17px; font-weight: 700; color: #6b2a04; }
+
+/* The folder on the desk. Its tab stays in sight for as long as any of its papers is, so whose record this is can be
+   read beside every press; it is the name already on the record, so it is not said a second time to a screen reader. */
+.file { --stock: url('/look/white.webp'); --stock-color: #f3eee0; --paper-soft: #3b3126; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; padding: 0 18px 30px; background: linear-gradient(transparent 26px, #b99a5c 26px); }
+.file::before { content: attr(data-name); content: attr(data-name) / ''; position: sticky; z-index: 5; top: var(--bar-now, var(--bar)); justify-self: start; max-width: 100%; margin: 0 0 -8px -18px; padding: 15px 30px 8px 20px; border-radius: 0 16px 0 0; background: #fff3cf url('/look/manila.webp') 0 0 / 512px; background-blend-mode: multiply; box-shadow: inset 0 8px 0 #a3211a, 0 5px 8px rgb(0 0 0 / .45); color: #17120e; font: 400 26px/1.15 var(--head, Impact, sans-serif); letter-spacing: .01em; overflow-wrap: anywhere; text-shadow: none; }
+.file :is(a, button, input, select, textarea, [tabindex]) { scroll-margin-block: min(calc(var(--bar) + 130px), 60vh) min(96px, 20vh); }
+/* A long name keeps to one line of the tab on a phone (it is written out on the record itself), and in a short window
+   the tab scrolls away with its papers: either way it stands over no box somebody is typing in. */
+@media (max-width: 767px) { .file::before { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } }
+@media (max-height: 560px) { .file::before { position: relative; top: 0; } }
+.room.room :is(.file, .tracks) :is(p, label) { font-size: 17px; line-height: 1.45; }
+.tracks :is(button, select) { scroll-margin-block: min(calc(var(--bar) + 24px), 60vh) min(96px, 20vh); }
+
+@media (min-width: 1000px) {
+  .room { grid-template-columns: minmax(360px, 5fr) minmax(0, 8fr); }
+  .room > * { grid-column: 1 / -1; }
+  .room > .cabinet { grid-column: 1; }
+  .room > :is(.file, .tracks) { grid-column: 2; }
+  /* The rest of the cabinet, its drawers shut, while a long file lies beside it. */
+  .room[data-open='true'] .cabinet::after { height: 606px; background: linear-gradient(transparent 20px, #f0f1e8 20px, #a9ad9d 28px, #5c6153 34px, #34392e 40px, transparent 40px) center 0 / 170px 180px repeat-y, linear-gradient(rgb(255 255 255 / .16) 0 3px, transparent 3px 175px, #12160f 175px 180px) 0 0 / 100% 180px, linear-gradient(#5f6b57, #333c30); }
+}
+@media (max-width: 560px) {
+  .cabinet { padding-inline: 10px; }
+  .cabinet::after { margin-inline: -10px; }
+  .drawer { margin-inline: -4px; padding-inline: 7px; max-height: 66vh; }
+  .folder { grid-template-columns: minmax(0, 1fr); }
+  .folder:nth-child(3n + 2) { --cut: 5%; }
+  .folder:nth-child(3n) { --cut: 10%; }
+  .folder::before { grid-area: 2 / 1 / span 4 / auto; }
+  .folder > button { grid-area: 4 / 1; margin: 10px 14px 16px; }
+  .line:last-child { padding-bottom: 0; }
+  .asked { grid-row: 5; margin: 0 6px 12px; }
+  .file { padding-inline: 8px; }
+  .file::before { margin-left: -8px; font-size: 22px; }
+}
+@media print {
+  .room, .drawer, .file { display: block; }
+  .drawer { max-height: none; overflow: visible; }
+  .cabinet, .file, .drawer { padding: 0; border: 0; background: none; box-shadow: none; }
+  .cabinet::after, .label::after, .file::before { content: none; }
+  .folder { break-inside: avoid; }
+}
+@media (forced-colors: active) { .cabinet, .drawer, .folder, .file { border: 2px solid; } .file::before { border: 2px solid; background: Canvas; } }

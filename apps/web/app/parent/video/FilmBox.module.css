@@ -1,0 +1,76 @@
+/* A FAMILY'S FILM: the box of home movies on the kitchen table (page.tsx). The lid carries whose film it is, in marker on a
+   gummed label, and the box itself says the same name again on its end; in it stands a shut carton for every round. A round
+   that is opened is shown on a bed sheet pegged to a line. No carton looks open or running, no sheet hangs until a round is
+   on it, and nothing is drawn over the picture, its captions or its controls: the sheet is a border round it. Drawn here; no
+   photograph, no logo, no still of anybody. Buttons, fields and notices are the house look's. */
+
+.room { max-width: 1180px; margin: 0 auto; }
+.things { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+.things > * { min-width: 0; margin: 0; }
+.things :is(p, li, h1, h2, h3) { overflow-wrap: anywhere; }
+.things :is(a, button, h2, .screen, .refused) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+
+/* A coach's note keeps the lines it was written in. */
+.said { white-space: pre-wrap; }
+
+@media screen {
+  .room { --night: #17100b; --kraft: #c49e6a url('/look/kraft.webp') 0 0 / 512px; padding: 10px 0 24px; }
+  .things.things :is(p, li, h3) { font-size: 19.5px; line-height: 1.42; }
+
+  /* The lid of the box: brown board, taped at its corners, with the label pasted on it. */
+  .lid { position: relative; isolation: isolate; padding: 48px 44px 62px; background: linear-gradient(rgb(255 240 210 / .3), transparent 8px), linear-gradient(transparent calc(100% - 14px), rgb(60 34 10 / .6) calc(100% - 14px) calc(100% - 11px), rgb(60 34 10 / .28) calc(100% - 11px)), var(--kraft); box-shadow: 0 5px 0 #7a5a30, 0 18px 24px rgb(0 0 0 / .6); }
+  .lid::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(238 226 190 / .72) 0 100%) 0 0 / 20px 100% no-repeat, linear-gradient(90deg, rgb(238 226 190 / .72) 0 100%) 100% 0 / 20px 100% no-repeat; pointer-events: none; }
+  /* The label: one sheet behind the words, a red rule along its head and foot. */
+  .lid::after { content: ''; position: absolute; z-index: -1; inset: 26px 30px 40px; border: solid #a3211a; border-width: 7px 0; border-style: double none; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; }
+  .lid > * { margin: 0; color: #17120e; }
+  .kind.kind { font: 800 19.5px/1.2 var(--font-body); letter-spacing: .02em; text-transform: none; }
+  .lid > .whose { margin-block: 2px 12px; font: 700 clamp(38px, 11vw, 80px)/.98 var(--marker); letter-spacing: 0; text-transform: uppercase; -webkit-text-stroke: 1px currentColor; }
+
+  /* Which child: the same labels, standing in a row to pick from. */
+  .which.which { padding: 20px 22px 24px; }
+  .which button { min-height: 55px; font-size: 22px; }
+
+  .note { padding: 26px 24px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 10px 18px rgb(0 0 0 / .55); }
+
+  /* The sheet on the line, held by five wooden pegs. */
+  .screen { position: relative; padding: 66px 18px 34px; background: linear-gradient(96deg, transparent 7%, rgb(70 60 40 / .16) 9%, transparent 13% 30%, rgb(255 255 255 / .6) 33%, rgb(70 60 40 / .12) 36%, transparent 41% 61%, rgb(70 60 40 / .15) 64%, transparent 68% 86%, rgb(70 60 40 / .17) 90%, transparent 95%) 0 30px no-repeat, linear-gradient(#f4f0e4, #dfd8c5) 0 30px no-repeat; filter: drop-shadow(0 16px 14px rgb(0 0 0 / .55)); }
+  .screen::before { content: ''; position: absolute; top: 24px; right: -8px; left: -8px; height: 5px; background: repeating-linear-gradient(115deg, #d9c79b 0 5px, #8a7448 5px 8px); box-shadow: 0 2px 2px rgb(0 0 0 / .5); }
+  .screen::after { --peg: linear-gradient(90deg, #8a5a2a, #d9a76a 35% 60%, #7a4c20); content: ''; position: absolute; top: 6px; right: 22px; left: 22px; height: 46px; background: linear-gradient(90deg, #8a5a2a, #d9a76a 35% 60%, #7a4c20) 0 0 / 15px 100% no-repeat, var(--peg) 25% 0 / 15px 100% no-repeat, var(--peg) 50% 0 / 15px 100% no-repeat, var(--peg) 75% 0 / 15px 100% no-repeat, var(--peg) 100% 0 / 15px 100% no-repeat; pointer-events: none; }
+  .screen > * { position: relative; }
+  .title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; }
+  .title > h2 { flex: 1 1 220px; margin: 0; font-size: 30px; }
+  .picture { display: block; width: 100%; max-height: 68vh; margin-top: 16px; border: 12px solid #0b0806; background: #000000; }
+  .notes { margin-top: 26px; }
+  .notes > h3 { margin: 0; font-size: 26px; }
+  .notes > ul { display: grid; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .notes li { padding: 16px 18px 14px 34px; background: linear-gradient(90deg, transparent 18px, rgb(163 33 26 / .6) 18px 20px, transparent 20px), #f6e7a4; box-shadow: 0 4px 8px rgb(0 0 0 / .4); }
+  .notes li > .said { font-weight: 600; }
+  .notes li > p + p { margin-top: 10px; }
+
+  /* The box: its end toward you with the name pasted on it, and the cartons standing inside. */
+  .box { position: relative; padding: 24px 18px 30px; background: linear-gradient(rgb(255 240 210 / .35) 0 4px, transparent 4px), linear-gradient(transparent, rgb(60 34 10 / .3)), var(--kraft); border: solid #8a6636; border-width: 0 5px 7px; box-shadow: 0 18px 24px rgb(0 0 0 / .6); }
+  .box > .end { --head: var(--marker); position: relative; isolation: isolate; display: inline-block; max-width: 100%; margin: 0; padding: 14px 32px 16px; }
+  .box > .end::before { content: ''; position: absolute; z-index: -1; inset: 0; border: 7px double #a3211a; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; }
+  .box > .end.end.end.end { font-size: 38px; font-weight: 700; line-height: 1; -webkit-text-stroke: .6px currentColor; }
+  .box > .refused { margin-top: 20px; }
+  .slip { margin: 20px 0 0; padding: 18px 20px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 5px 9px rgb(0 0 0 / .45); }
+  .reels { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; margin-top: 20px; padding: 18px 14px; background: linear-gradient(rgb(15 8 3 / .75), rgb(15 8 3 / .35) 40px, rgb(15 8 3 / .5)), #5b3f1e; box-shadow: inset 0 0 0 3px #3c2312, inset 0 12px 18px rgb(0 0 0 / .6); }
+  .reels:empty { display: none; }
+  /* A shut carton: yellow board, a red band round one end, the flap tucked in at the top. */
+  .carton { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 18px; min-width: 0; padding: 26px 16px 18px 40px; background: linear-gradient(90deg, #7a1510 0 20px, #17100b 20px 24px, transparent 24px), linear-gradient(rgb(255 255 255 / .4) 0 2px, transparent 2px 11px, rgb(90 60 10 / .65) 11px 13px, transparent 13px), linear-gradient(100deg, rgb(242 200 84 / .62), rgb(226 172 48 / .7)), #ecc766 url('/look/manila.webp') 0 0 / 420px; box-shadow: 0 6px 9px rgb(0 0 0 / .55); }
+  .carton > div { flex: 1 1 190px; min-width: 0; }
+  .carton p { margin: 0; }
+  .carton p + p { margin-top: 5px; }
+  .carton .name.name { font: 400 25px/1.15 var(--head); }
+
+  @media (min-width: 720px) {
+    .lid { padding: 52px 84px 68px; }
+    .lid::after { inset-inline: 50px; }
+    .screen::before { right: -18px; left: -18px; }
+    .screen { padding: 74px 36px 42px; }
+    .box { padding: 28px 30px 38px; }
+    .reels { padding: 22px 20px; }
+  }
+}
+@media (forced-colors: active) { .lid, .note, .screen, .box, .carton, .notes li { border: 2px solid; } }
+@media print { .things { display: block; } .things > * + * { margin-top: 20px; } .picture { display: none; } .carton { padding: 8px 0; border-top: 1px solid #000000; break-inside: avoid; } }

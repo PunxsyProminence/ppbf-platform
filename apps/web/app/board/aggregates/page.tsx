@@ -6,6 +6,9 @@ import BoardOnlyNotice from '../BoardOnlyNotice';
 import { apiBase } from '@/lib/apiBase';
 import { formatMeasuredAt, type BoardCountMetric } from '../BoardSummaryPanel';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './Scoreboard.module.css';
 
 // Three finished board routes had no reader anywhere in the app: a board seat
 // could only reach volunteer, external-competition and wrestling-league
@@ -233,10 +236,29 @@ function countedDisplay(
    measurement. Same idiom as BoardSummaryPanel and the compliance register,
    so the board surfaces say "Suppressed" the same way (lane BT, BOA-19:
    one wording for a suppressed figure, on the board and platform pages). */
-function AggregateTile({ label, display }: {
+function AggregateTile({ label, display, newLook }: {
   readonly label: string;
   readonly display: TileDisplay;
+  readonly newLook: boolean;
 }) {
+  if (newLook) {
+    // On the scoreboard a figure is a number plate in its slot, a suppressed one is a shut slot with the stamp on a tag
+    // across it, and anything else is an open slot with the words in it. What it is, is always in the words.
+    const counted = !display.withheld && /^\d+$/.test(display.value);
+    return (
+      <article className={s.slot}>
+        <h3 className={s.label}>{label}</h3>
+        {display.withheld ? (
+          <p className={s.shut}><span className={s.tag} data-paper><span className="stamp stamp--flat">{display.value}</span></span></p>
+        ) : counted ? (
+          <p className={s.open}><span className={s.number} data-paper>{display.value}</span></p>
+        ) : (
+          <p className={s.open}><span className={s.words}>{display.value}</span></p>
+        )}
+        <p className={s.note}>{display.note}</p>
+      </article>
+    );
+  }
   return (
     <article className="stat">
       <h3 className="stat-label">{label}</h3>
@@ -252,17 +274,18 @@ function AggregateTile({ label, display }: {
   );
 }
 
-function SectionHeader({ title, blurb, read, measuredAt }: {
+function SectionHeader({ title, blurb, read, measuredAt, newLook }: {
   readonly title: string;
   readonly blurb: string;
   readonly read: AggregateRead<unknown>;
   readonly measuredAt: string | null;
+  readonly newLook: boolean;
 }) {
   return (
-    <div className="space-y-[var(--s2)]">
-      <h2 className="font-display text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{title}</h2>
-      <p className="t-body max-w-[80ch]">{blurb}</p>
-      <p className="t-data">
+    <div className={newLook ? s.head : 'space-y-[var(--s2)]'}>
+      <h2 className={newLook ? s.name : 'font-display text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]'}>{title}</h2>
+      <p className={newLook ? s.says : 't-body max-w-[80ch]'}>{blurb}</p>
+      <p className={newLook ? s.read : 't-data'}>
         {read.isLoading
           ? 'Loading...'
           : measuredAt
@@ -270,8 +293,8 @@ function SectionHeader({ title, blurb, read, measuredAt }: {
             : 'Read time unknown'}
       </p>
       {read.errorMessage ? (
-        <p className="t-body flex items-center gap-[var(--s2)]">
-          <span aria-hidden="true" className="text-[color:var(--brass-400)]">▲</span>
+        <p className={newLook ? s.failed : 't-body flex items-center gap-[var(--s2)]'} {...(newLook ? { 'data-paper': true } : {})}>
+          <span aria-hidden="true" className={newLook ? undefined : 'text-[color:var(--brass-400)]'}>▲</span>
           <span>{read.errorMessage}</span>
         </p>
       ) : null}
@@ -280,6 +303,11 @@ function SectionHeader({ title, blurb, read, measuredAt }: {
 }
 
 function BoardAggregatesContent() {
+  // One page, two drawings: in the new look the totals hang on an old ballpark scoreboard. The three reads, the floors and
+  // the words are the same lines either way.
+  const newLook = useRoomLook('boardTotals') === 'new';
+  const hang = (old: string, board: string, paper = false) =>
+    newLook ? { className: board, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const volunteers = useBoardAggregate<VolunteerSummary>(
     VOLUNTEER_ENDPOINT,
     'Unable to load the volunteer aggregate.',
@@ -346,10 +374,10 @@ function BoardAggregatesContent() {
           ground below is the board room's own ink, the same pair the siblings
           set beside their modifier. */}
       <main className="min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto max-w-7xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+        <div {...hang('mx-auto max-w-7xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header {...hang('space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow tracking-[0.22em]">Board Workspace</p>
-            <h1 className="font-display text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]">Program Aggregates</h1>
+            <h1 className={newLook ? undefined : 'font-display text-[length:var(--t-2xl)] font-black text-[color:var(--bone-100)]'}>Program Aggregates</h1>
             <div className="mt-[var(--s3)]"><BackHome /></div>
             <p className="t-body max-w-[80ch]">
               Volunteers, external competition and the wrestling league, counted across the whole organization. The
@@ -358,9 +386,9 @@ function BoardAggregatesContent() {
             </p>
           </header>
 
-          <section className="mat-paper mt-[var(--s5)] rounded-[var(--r-md)] p-[var(--s5)]">
-            <h2 className="font-display text-[length:var(--t-sm)] font-black uppercase tracking-[0.08em] text-[color:var(--brass-800)]">Three figures, three different meanings</h2>
-            <ul className="mt-[var(--s2)] max-w-[80ch] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[length:var(--t-sm)] leading-6">
+          <section {...hang('mat-paper mt-[var(--s5)] rounded-[var(--r-md)] p-[var(--s5)]', s.key, true)}>
+            <h2 className={newLook ? undefined : 'font-display text-[length:var(--t-sm)] font-black uppercase tracking-[0.08em] text-[color:var(--brass-800)]'}>Three figures, three different meanings</h2>
+            <ul className={newLook ? undefined : 'mt-[var(--s2)] max-w-[80ch] list-disc space-y-[var(--s2)] pl-[var(--s5)] text-[length:var(--t-sm)] leading-6'}>
               <li>
                 <strong>A number, including 0.</strong> A measured count. Season and competition figures are
                 organizational scheduling facts tied to no athlete, so a zero there is a real zero: the register holds
@@ -378,17 +406,19 @@ function BoardAggregatesContent() {
             </ul>
           </section>
 
-          <section className="mt-[var(--s6)] space-y-[var(--s4)]">
+          <section {...hang('mt-[var(--s6)] space-y-[var(--s4)]', s.board)}>
             <SectionHeader
+              newLook={newLook}
               title="Volunteers"
               blurb={`How many volunteers sit in each status, and how many joined in the last 30 days. Every bucket is gated: fewer than ${volunteerFloor} volunteers behind a figure and it is suppressed. The board reads no volunteer record -- no name, no certification, no background-check status, no note.`}
               read={volunteers}
               measuredAt={volunteers.summary ? formatMeasuredAt(volunteers.summary.generatedAt) : null}
             />
-            <div className="grid gap-[var(--s4)] md:grid-cols-2 lg:grid-cols-4">
+            <div {...hang('grid gap-[var(--s4)] md:grid-cols-2 lg:grid-cols-4', s.row)}>
               {volunteerTiles.map((tile) => (
                 <AggregateTile
                   key={tile.label}
+                  newLook={newLook}
                   label={tile.label}
                   display={gatedDisplay(tile.metric, volunteerFloor, volunteers.isLoading, tile.unitLabel, 'volunteers')}
                 />
@@ -396,26 +426,29 @@ function BoardAggregatesContent() {
             </div>
           </section>
 
-          <section className="mt-[var(--s6)] space-y-[var(--s4)]">
+          <section {...hang('mt-[var(--s6)] space-y-[var(--s4)]', s.board)}>
             <SectionHeader
+              newLook={newLook}
               title="External Competition"
               blurb="How many competitions stand in the register by status, and how the entries resolved. Competition counts are scheduling facts and are reported as measured. Result counts are athlete-linked, so each one is gated on the athletes in that result bucket."
               read={competition}
               measuredAt={competition.summary ? formatMeasuredAt(competition.summary.generatedAt) : null}
             />
-            <div className="grid gap-[var(--s4)] md:grid-cols-3">
+            <div {...hang('grid gap-[var(--s4)] md:grid-cols-3', s.row)}>
               {competitionTiles.map((tile) => (
                 <AggregateTile
                   key={tile.label}
+                  newLook={newLook}
                   label={tile.label}
                   display={countedDisplay(tile.count, competition.isLoading, tile.unitLabel)}
                 />
               ))}
             </div>
-            <div className="grid gap-[var(--s4)] md:grid-cols-2 lg:grid-cols-4">
+            <div {...hang('grid gap-[var(--s4)] md:grid-cols-2 lg:grid-cols-4', s.row)}>
               {entryTiles.map((tile) => (
                 <AggregateTile
                   key={tile.label}
+                  newLook={newLook}
                   label={tile.label}
                   display={gatedDisplay(tile.metric, competitionFloor, competition.isLoading, tile.unitLabel, 'athletes')}
                 />
@@ -423,24 +456,27 @@ function BoardAggregatesContent() {
             </div>
           </section>
 
-          <section className="mt-[var(--s6)] space-y-[var(--s4)]">
+          <section {...hang('mt-[var(--s6)] space-y-[var(--s4)]', s.board)}>
             <SectionHeader
+              newLook={newLook}
               title="Wrestling League"
               blurb="Seasons by status, and how many athletes are currently rostered onto one. Season counts are scheduling facts and are reported as measured; the rostered-athlete count is gated like every other athlete figure the board sees."
               read={league}
               measuredAt={league.summary ? formatMeasuredAt(league.summary.generatedAt) : null}
             />
-            <div className="grid gap-[var(--s4)] md:grid-cols-3">
+            <div {...hang('grid gap-[var(--s4)] md:grid-cols-3', s.row)}>
               {seasonTiles.map((tile) => (
                 <AggregateTile
                   key={tile.label}
+                  newLook={newLook}
                   label={tile.label}
                   display={countedDisplay(tile.count, league.isLoading, tile.unitLabel)}
                 />
               ))}
             </div>
-            <div className="grid gap-[var(--s4)] md:grid-cols-2">
+            <div {...hang('grid gap-[var(--s4)] md:grid-cols-2', s.row)}>
               <AggregateTile
+                newLook={newLook}
                 label="Rostered Athletes"
                 display={gatedDisplay(
                   league.summary?.rosteredAthletes,

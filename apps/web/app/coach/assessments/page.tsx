@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -15,6 +15,11 @@ import RetestTrainingPanel from '@/components/RetestTrainingPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
+import { useRoomLook } from '@/components/look/roomLook';
+import { useSaidInSight } from '@/components/useSaidInSight';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
+import { clearOfTheBars } from '../class-plans/clearOfTheBars';
+import s from './JudgesTable.module.css';
 
 /*
  * Jump test and skill ratings for ONE athlete (map items 7-8).
@@ -154,6 +159,11 @@ const RETEST_KINDS = new Set(['physical_test', 'skill_rubric']);
 const SKILL_RATING_PREFIX = 'ppbf-skill-rating-';
 
 export default function CoachAssessmentsPage() {
+  // The judge's table in the new look (JudgesTable.module.css). The parts, their words and their order are the same.
+  const table = useRoomLook('assessments') === 'new';
+  const wear = (old: string, sheet: string) => (table ? sheet : old);
+  const [room, setRoom] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(table ? room : null);
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
@@ -174,6 +184,9 @@ export default function CoachAssessmentsPage() {
   // SKREG-2b: the one pair whose "Mark reviewed" note is open, and its draft.
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState('');
+  // The note as it stands now, read when its save finishes.
+  const liveReviewNote = useRef(reviewNote);
+  useEffect(() => { liveReviewNote.current = reviewNote; }, [reviewNote]);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   // TESTREC-1: the request whose "Close request" list is open, the result picked, and the outcome.
@@ -183,6 +196,7 @@ export default function CoachAssessmentsPage() {
   const [closeError, setCloseError] = useState('');
   // Said once a request is closed: which version of the test the answering result was (32D-F2).
   const [closeNotice, setCloseNotice] = useState('');
+  const closeSaid = useSaidInSight(table, closeNotice || closeError);
   const closeInFlight = useRef(false);
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
@@ -231,52 +245,53 @@ export default function CoachAssessmentsPage() {
   // Each history read is numbered too: only the newest for the chosen athlete may set state, so a
   // slow read begun before a save or a return never lands over the newer one (REREAD-4).
   const latestHistory = useRef(0);
+  // The newest one's own answer. An older read that gives way to it says what it says, so "saved" is never said over a
+  // list that the newer read could not bring.
+  const newestHistory = useRef<Promise<boolean>>(Promise.resolve(true));
   // Non-quiet loads in flight. A return re-read waits its turn (skips) while one is, so it can
   // never supersede a first load and then fail, leaving the screen saying "unavailable".
   const loudLoads = useRef(0);
 
   /** `quiet` is a re-read on return: no loading state, and a failure keeps the history on screen. */
-  const loadAthlete = useCallback(async (id: string, quiet = false): Promise<boolean> => {
+  const loadAthlete = useCallback((id: string, quiet = false): Promise<boolean> => {
     // TESTPANELS-2 (36-F7): a read for an athlete who is no longer chosen is not sent, takes no
     // number and touches no state.
-    if (currentAthlete.current !== id) return false;
+    if (currentAthlete.current !== id) return Promise.resolve(false);
     if (!id) {
       setData(null);
       setDataState('idle');
-      return true;
+      return Promise.resolve(true);
     }
-    if (quiet && loudLoads.current > 0) return true;
     const request = ++latestHistory.current;
     if (!quiet) {
       loudLoads.current += 1;
       setDataState('loading');
     }
-    try {
-      const response = await fetch(
-        `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(id)}`,
-        { method: 'GET', credentials: 'include' },
-      );
-      if (!response.ok) throw new Error('assessments');
-      const payload = (await response.json()) as AssessmentPayload;
-      if (currentAthlete.current !== id) return false;
-      // A newer read for this athlete is on its way and will show; this one is not a failure.
-      if (latestHistory.current !== request) return true;
-      setData(payload);
-      setDataState('loaded');
-      return true;
-    } catch {
-      if (currentAthlete.current !== id) return false;
-      if (latestHistory.current !== request) return true;
-      if (quiet) {
-        setDataState((state) => (state === 'loaded' ? state : 'unavailable'));
+    const read = async () => {
+      try {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(id)}`,
+          { method: 'GET', credentials: 'include' },
+        );
+        if (!response.ok) throw new Error('assessments');
+        const payload = (await response.json()) as AssessmentPayload;
+        if (currentAthlete.current !== id) return false;
+        // A newer read for this athlete is on its way and will show; this one is not a failure.
+        if (latestHistory.current !== request) return newestHistory.current;
+        setData(payload);
+        setDataState('loaded');
+        return true;
+      } catch {
+        if (currentAthlete.current !== id) return false;
+        if (latestHistory.current !== request) return newestHistory.current;
+        setDataState((state) => (quiet && state === 'loaded' ? state : 'unavailable'));
         return false;
+      } finally {
+        if (!quiet) loudLoads.current -= 1;
       }
-      setData(null);
-      setDataState('unavailable');
-      return false;
-    } finally {
-      if (!quiet) loudLoads.current -= 1;
-    }
+    };
+    newestHistory.current = read();
+    return newestHistory.current;
   }, []);
 
   // Each queue load is numbered; only the latest may set state, so a late
@@ -316,7 +331,9 @@ export default function CoachAssessmentsPage() {
   const rereadChosen = useCallback(async () => {
     const id = currentAthlete.current;
     if (!id) return;
-    await Promise.all([loadAthlete(id, true), loadQueue(id, true)]);
+    // Only a return waits its turn. A read asked for by a save never does: what was saved after the
+    // load in flight was begun may not be in its answer.
+    await Promise.all([loudLoads.current > 0 ? undefined : loadAthlete(id, true), loadQueue(id, true)]);
   }, [loadAthlete, loadQueue]);
   useRereadOnReturn(rereadChosen);
 
@@ -417,6 +434,8 @@ export default function CoachAssessmentsPage() {
       if (!stillCurrent()) return null;
       setRetestRevision((count) => count + 1);
       const reloaded = await loadAthlete(forAthlete);
+      // The table keeps its sheets, with what was tapped and typed on them; the slip says the list was not read again.
+      if (!reloaded && !table && stillCurrent()) setData(null);
       return stillCurrent() ? { reloaded } : null;
     } catch {
       if (stillCurrent()) setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
@@ -441,8 +460,9 @@ export default function CoachAssessmentsPage() {
       note: jumpNote,
     });
     if (ok) {
-      setJumpValue('');
-      setJumpNote('');
+      // Here and below, only what was sent is cleared: anything tapped or typed while the save ran stays.
+      setJumpValue((now) => (now === jumpValue ? '' : now));
+      setJumpNote((now) => (now === jumpNote ? '' : now));
       setMessage({ tone: 'ok', text: ok.reloaded ? 'Jump saved.' : 'Jump saved. The history could not be reloaded; refresh to see it.' });
     }
   }
@@ -461,8 +481,8 @@ export default function CoachAssessmentsPage() {
       note: ratingNote,
     });
     if (ok) {
-      setRatings({});
-      setRatingNote('');
+      setRatings((now) => Object.fromEntries(Object.entries(now).filter(([family, level]) => ratings[family] !== level)));
+      setRatingNote((now) => (now === ratingNote ? '' : now));
       const saved = `${entries.length} rating${entries.length === 1 ? '' : 's'} saved.`;
       setMessage({ tone: 'ok', text: ok.reloaded ? saved : `${saved} The history could not be reloaded; refresh to see it.` });
     }
@@ -477,10 +497,19 @@ export default function CoachAssessmentsPage() {
       note: reviewNote,
     });
     if (ok) {
-      setReviewing(null);
-      setReviewNote('');
+      if (liveReviewNote.current === reviewNote) {
+        setReviewing(null);
+        setReviewNote('');
+      }
       setMessage({ tone: 'ok', text: ok.reloaded ? 'Marked reviewed.' : 'Marked reviewed. The list could not be reloaded; refresh to see it.' });
     }
+  }
+
+  function rate(familyId: string, level: string) {
+    const next = { ...ratings };
+    if (level) next[familyId] = Number(level);
+    else delete next[familyId];
+    setRatings(next);
   }
 
   const athleteName = athletes.find((a) => a.athlete_id === athleteId)?.full_name ?? '';
@@ -510,7 +539,7 @@ export default function CoachAssessmentsPage() {
         .map((i) => ({ id: i.assessment_id, on: i.administered_on, text: `${i.value} ${i.unit} (version ${i.protocol_version})` })),
     ];
     if (results.length === 0) {
-      if (!data) return null;
+      if (!data || dataState === 'unavailable') return null;
       return (
         <span className="block t-body text-[color:var(--bone-300)]">
           {!recordedHere
@@ -529,10 +558,10 @@ export default function CoachAssessmentsPage() {
       );
     }
     return (
-      <fieldset className="mt-[var(--s2)] space-y-[var(--s2)]">
+      <fieldset className={wear('mt-[var(--s2)] space-y-[var(--s2)]', s.answers)}>
         <legend className="t-label">Which saved result answers this request?</legend>
         {results.map((h) => (
-          <label key={h.id} className="flex items-center gap-[var(--s2)]">
+          <label key={h.id} className={wear('flex items-center gap-[var(--s2)]', s.pick)}>
             <input type="radio" name={`close-${r.request_id}`} value={h.id} checked={closePick === h.id} onChange={() => setClosePick(h.id)} />
             <span>{day(h.on)} · {h.text}</span>
           </label>
@@ -547,6 +576,24 @@ export default function CoachAssessmentsPage() {
     );
   }
 
+  // While a save's own re-read is out, and if it fails, the table keeps this athlete's sheets where they are: nothing
+  // jumps, Tab goes on from the button that was pressed, and a number typed under Other physical tests is not thrown away.
+  const sheets = dataState === 'loaded' || table;
+  /** What a save answered. */
+  const said = message && (
+    <p
+      role={message.tone === 'error' ? 'alert' : 'status'}
+      className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}${table ? ` ${s.said}` : ''}`}
+    >
+      {message.text}
+    </p>
+  );
+  /** On the table what a save of the page's own answered lies by itself, in sight from whichever button was pressed, and only
+      as far down as the page's own sheets go: a panel answers for itself, and one word never lies over the other. */
+  const ownSheets = (parts: ReactNode) => (table ? athleteId && <div className={s.own}>{parts}</div> : parts);
+  /** On the table a panel's form lies beside what was recorded with it. */
+  const beside = (tool: string, panel: ReactNode) => (table ? <div className={`${s.pair} ${tool}`}>{panel}</div> : panel);
+
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -555,8 +602,8 @@ export default function CoachAssessmentsPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div ref={setRoom} id={table ? s.table : undefined} className={wear('space-y-[var(--s5)]', s.room)} onKeyUp={table ? clearOfTheBars : undefined}>
+        <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Testing</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Jump Test and Skill Ratings</h1>
           <div className="mt-[var(--s3)]"><BackHome /></div>
@@ -569,7 +616,7 @@ export default function CoachAssessmentsPage() {
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.who}`)}>
           <h2 className="t-eyebrow">Athlete</h2>
           <div className="field">
             <label htmlFor="assessAthlete" className="t-label">Which athlete</label>
@@ -602,18 +649,13 @@ export default function CoachAssessmentsPage() {
               This athlete&apos;s tests could not be loaded.
             </p>
           )}
-          {message && (
-            <p
-              role={message.tone === 'error' ? 'alert' : 'status'}
-              className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}
-            >
-              {message.text}
-            </p>
-          )}
+          {!table && said}
         </section>
+        {ownSheets(<>
+        {table && said}
 
         {athleteId && queueState !== 'idle' && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]">
+          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]', `mat-leather ${s.asks}`)}>
             <h2 className="t-eyebrow">Open test and rating requests{athleteName ? ` for ${athleteName}` : ''}</h2>
             {queueState === 'loading' && <p className="t-body">Loading…</p>}
             {queueState === 'unavailable' && (
@@ -638,20 +680,20 @@ export default function CoachAssessmentsPage() {
                 ))}
               </ol>
             )}
-            {closeNotice && <p role="status" className="t-body">{closeNotice}</p>}
-            {closeError && <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
+            {closeNotice && <p ref={closeSaid} role="status" className="t-body">{closeNotice}</p>}
+            {closeError && <p ref={closeSaid} role="alert" className="t-body text-[color:var(--restricted-ink)]">{closeError}</p>}
           </section>
         )}
 
-        {athleteId && data && dataState === 'loaded' && (
+        {athleteId && sheets && data && (
           <>
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+            <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.jump}`)}>
               <h2 className="t-eyebrow">Jump test{athleteName ? ` for ${athleteName}` : ''}</h2>
               <form onSubmit={submitJump} className="space-y-[var(--s4)]">
-                <fieldset className="space-y-[var(--s2)]">
+                <fieldset className={wear('space-y-[var(--s2)]', s.tests)}>
                   <legend className="t-label">Test</legend>
                   {data.jump_protocols.map((p) => (
-                    <label key={p.protocol_id} className="flex items-start gap-[var(--s2)]">
+                    <label key={p.protocol_id} className={wear('flex items-start gap-[var(--s2)]', s.pick)}>
                       <input
                         type="radio"
                         name="jumpProtocol"
@@ -708,15 +750,15 @@ export default function CoachAssessmentsPage() {
               </form>
             </section>
 
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+            <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.card}`)}>
               <h2 className="t-eyebrow">Skill ratings{athleteName ? ` for ${athleteName}` : ''}</h2>
               {/* SKREG-1: a newer rating lower than an earlier one, shown for the
                   coach to judge. Information only: no alert role, no colour state,
                   no count or score. An unchecked answer never reads as "none". */}
-              {(data.history.some((h) => h.kind === 'skill_rating')
+              {dataState !== 'unavailable' && (data.history.some((h) => h.kind === 'skill_rating')
                 || data.history_truncated
                 || (data.skill_ratings_went_back?.length ?? 0) > 0) && (
-                <div data-testid="skill-ratings-went-back" className="space-y-[var(--s2)]">
+                <div data-testid="skill-ratings-went-back" className={wear('space-y-[var(--s2)]', s.lower)}>
                   <h3 className="t-label">Lower than an earlier rating</h3>
                   {Array.isArray(data.skill_ratings_went_back) ? (
                     data.skill_ratings_went_back.length === 0 ? (
@@ -803,35 +845,57 @@ export default function CoachAssessmentsPage() {
                   )}
                 </div>
               )}
-              <ol className="space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+              <ol className={wear('space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]', s.scale)}>
                 {data.rating_levels.map((l) => (
                   <li key={l.level}><span className="font-semibold">{l.level} {l.label}:</span> {l.description}</li>
                 ))}
               </ol>
               <form onSubmit={submitRatings} className="space-y-[var(--s4)]">
-                <div className="grid gap-[var(--s3)] sm:grid-cols-2">
-                  {data.skill_families.map((family) => (
-                    <div key={family.skill_family_id} className="field">
-                      <label htmlFor={`rate-${family.skill_family_id}`} className="t-label">{family.name}</label>
-                      <select
-                        id={`rate-${family.skill_family_id}`}
-                        value={ratings[family.skill_family_id] ?? ''}
-                        onChange={(event) => {
-                          const next = { ...ratings };
-                          if (event.target.value) next[family.skill_family_id] = Number(event.target.value);
-                          else delete next[family.skill_family_id];
-                          setRatings(next);
-                        }}
-                        className="select"
-                      >
-                        <option value="">Not rated</option>
-                        {data.rating_levels.map((l) => (
-                          <option key={l.level} value={l.level}>{l.level} {l.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
+                {table ? (
+                  <div className={s.rows}>
+                    {data.skill_families.map((family) => {
+                      const id = `rate-${family.skill_family_id}`;
+                      const box = (level: string, words: ReactNode) => (
+                        <label key={level} className={level ? s.score : s.unrated}>
+                          <input
+                            type="radio"
+                            name={id}
+                            value={level}
+                            checked={String(ratings[family.skill_family_id] ?? '') === level}
+                            onChange={() => rate(family.skill_family_id, level)}
+                          />
+                          <span>{words}</span>
+                        </label>
+                      );
+                      return (
+                        <div key={family.skill_family_id} role="radiogroup" aria-labelledby={id} className={s.family}>
+                          <p id={id} className={s.name}>{family.name}</p>
+                          {box('', 'Not rated')}
+                          {data.rating_levels.map((l) => box(String(l.level), <><b>{l.level}</b> {l.label}</>))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid gap-[var(--s3)] sm:grid-cols-2">
+                    {data.skill_families.map((family) => (
+                      <div key={family.skill_family_id} className="field">
+                        <label htmlFor={`rate-${family.skill_family_id}`} className="t-label">{family.name}</label>
+                        <select
+                          id={`rate-${family.skill_family_id}`}
+                          value={ratings[family.skill_family_id] ?? ''}
+                          onChange={(event) => rate(family.skill_family_id, event.target.value)}
+                          className="select"
+                        >
+                          <option value="">Not rated</option>
+                          {data.rating_levels.map((l) => (
+                            <option key={l.level} value={l.level}>{l.level} {l.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid gap-[var(--s4)] sm:grid-cols-2">
                   <div className="field">
                     <label htmlFor="ratingDate" className="t-label">Rating date (blank = today)</label>
@@ -858,7 +922,7 @@ export default function CoachAssessmentsPage() {
               </form>
             </section>
 
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+            {dataState !== 'unavailable' && <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `mat-leather ${s.past}`)}>
               <h2 className="t-eyebrow">History{athleteName ? ` for ${athleteName}` : ''}</h2>
               {data.history_truncated && (
                 <p className="t-body text-[color:var(--bone-300)]">
@@ -918,12 +982,13 @@ export default function CoachAssessmentsPage() {
                   })}
                 </>
               )}
-            </section>
+            </section>}
           </>
         )}
+        </>)}
 
-        {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
-        {athleteId && data && dataState === 'loaded' && (
+        {athleteId && beside(s.timed, <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} atTheTable={table} />)}
+        {athleteId && sheets && data && beside(s.other, (
           <ImportedTestsPanel
             key={`imported-${athleteId}`}
             athleteId={athleteId}
@@ -932,10 +997,15 @@ export default function CoachAssessmentsPage() {
             results={data.imported_results ?? []}
             truncated={!!data.imported_results_truncated}
             unavailable={!!data.imported_unavailable}
-            onSaved={async () => { bumpRetest(); await Promise.all([loadAthlete(athleteId, true), loadQueue(athleteId, true)]); }}
+            onSaved={async () => {
+              bumpRetest();
+              const [reread] = await Promise.all([loadAthlete(athleteId, true), loadQueue(athleteId, true)]);
+              return table ? reread : undefined;
+            }}
+            atTheTable={table}
           />
-        )}
-        {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
+        ))}
+        {athleteId && beside(s.mobility, <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} atTheTable={table} />)}
         {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} revision={retestRevision} />}
       </div>
     </RoleStandaloneView>

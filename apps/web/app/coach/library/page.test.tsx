@@ -372,6 +372,12 @@ describe('Library page', () => {
     const path = jest.requireActual('node:path') as typeof import('node:path');
     expect(fs.readFileSync(path.join(__dirname, 'page.tsx'), 'utf8')).not.toMatch(/var\(--locked|--danger|--warn/);
   });
+
+  it('opening a manual, which lies under all the shelves, gives its heading the focus', async () => {
+    mockReads(FIGHT_WEEK);
+    await openFirst(FIGHT_WEEK_SUMMARY.name);
+    expect(await screen.findByRole('heading', { level: 2, name: FIGHT_WEEK.name })).toHaveFocus();
+  });
 });
 
 function thursdayList(): HTMLElement {

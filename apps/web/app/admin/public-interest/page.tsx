@@ -1,10 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymStamp } from '@/src/lib/gymTime';
+
+import s from './MessagePad.module.css';
 
 type ReviewState = 'new' | 'contacted' | 'archived';
 
@@ -31,12 +34,28 @@ function reviewStateBadge(state: ReviewState): { rung: string; glyph: string } {
   return { rung: 'badge--monitor', glyph: '◉' };
 }
 
+/** Where a caller's slip is kept. The word for it is always on it as well. */
+const KEPT: Record<ReviewState, string> = { new: s.onThePad, contacted: s.onTheSpike, archived: s.inTheClip };
+
 export default function PublicInterestReviewPage() {
+  // The page's own drawing in the new look: the telephone message pad on the front desk. One page, two drawings: the
+  // reads, the actions and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('callers') === 'new';
+  const draw = (old: string, slip: string, paper = false) =>
+    newLook ? { className: slip, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [items, setItems] = useState<Submission[]>([]);
   const [filter, setFilter] = useState<'ALL' | ReviewState>('new');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
+  // The slip whose press was refused, or '' for the page itself (a list that could not be read again after a press that
+  // WAS saved is not that press's failure). Only the new look says it on the slip.
+  const [refusedId, setRefusedId] = useState('');
+  const [refusals, setRefusals] = useState(0);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (newLook && refusals > 0) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, refusals]);
 
   const fetchItems = useCallback(async (): Promise<Submission[]> => {
     const params = filter === 'ALL' ? '' : `&review_state=${filter}`;
@@ -59,6 +78,7 @@ export default function PublicInterestReviewPage() {
       },
       (loadError: unknown) => {
         setError(loadError instanceof Error ? loadError.message : 'Unable to load submissions.');
+        setRefusedId('');
       },
     ).finally(() => setLoading(false));
   }, [fetchItems]);
@@ -66,6 +86,7 @@ export default function PublicInterestReviewPage() {
   async function setReviewState(submissionId: string, reviewState: ReviewState) {
     setBusyId(submissionId);
     setError('');
+    let saved = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/public-interest/review`, {
         method: 'PATCH',
@@ -77,13 +98,24 @@ export default function PublicInterestReviewPage() {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? 'Unable to update this submission.');
       }
+      saved = true;
       setItems(await fetchItems());
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : 'Unable to update this submission.');
+      setRefusedId(saved ? '' : submissionId);
+      setRefusals((count) => count + 1);
     } finally {
       setBusyId('');
     }
   }
+
+  const saidAt = newLook && items.some((item) => item.submission_id === refusedId) ? refusedId : '';
+  const refused = error ? (
+    <p ref={errorRef} role="alert" className={newLook ? `alert alert--warning ${s.failed}` : 'alert alert--warning'}>
+      <span className="alert-icon">▲</span>
+      <span className="alert-msg">{error}</span>
+    </p>
+  ) : null;
 
   return (
     <RoleStandaloneView
@@ -98,10 +130,10 @@ export default function PublicInterestReviewPage() {
          somebody works through from a desk. */
       room="office"
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div {...draw('space-y-[var(--s5)]', s.room)}>
+        <header {...draw('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Public Portal</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Public Interest</h1>
+          <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Public Interest</h1>
           <p className="t-body mt-[var(--s3)]">
             Real submissions from the public marketing site&apos;s interest-intake form. This is real contact
             information for prospective members, volunteers, and partners -- follow up, then mark each one
@@ -109,14 +141,14 @@ export default function PublicInterestReviewPage() {
           </p>
         </header>
 
-        <div className="flex flex-wrap gap-[var(--s3)]" role="group" aria-label="Filter submissions by review state">
+        <div {...draw('flex flex-wrap gap-[var(--s3)]', s.tabs)} role="group" aria-label="Filter submissions by review state">
           {(['new', 'contacted', 'archived', 'ALL'] as const).map((state) => (
             <button
               key={state}
               type="button"
               onClick={() => setFilter(state)}
               aria-pressed={filter === state}
-              className={`inline-flex min-h-[44px] items-center rounded-[var(--r-sm)] border px-[var(--s4)] font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.08em] transition ${
+              className={newLook ? s.tab : `inline-flex min-h-[44px] items-center rounded-[var(--r-sm)] border px-[var(--s4)] font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.08em] transition ${
                 filter === state
                   ? 'border-[color:var(--brass-300)] bg-[var(--hide-800)] text-[color:var(--brass-300)]'
                   : 'border-[color:var(--hide-600)] bg-[var(--hide-950)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
@@ -127,37 +159,32 @@ export default function PublicInterestReviewPage() {
           ))}
         </div>
 
-        {error ? (
-          <p role="alert" className="alert alert--warning">
-            <span className="alert-icon">▲</span>
-            <span className="alert-msg">{error}</span>
-          </p>
-        ) : null}
-        {loading ? <p className="t-body">Loading submissions...</p> : null}
+        {saidAt ? null : refused}
+        {loading ? <p {...draw('t-body', s.wait)}>Loading submissions...</p> : null}
         {!loading && items.length === 0 && !error ? (
-          <p className="t-body">No submissions match this filter.</p>
+          <p {...draw('t-body', s.blank, true)}>No submissions match this filter.</p>
         ) : null}
 
-        <section className="space-y-[var(--s4)]">
+        <section {...draw('space-y-[var(--s4)]', s.desk)}>
           {items.map((item) => {
             const badge = reviewStateBadge(item.review_state);
             return (
-              <article key={item.submission_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
-                  <div className="space-y-[var(--s2)]">
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{item.full_name}</h3>
+              <article key={item.submission_id} {...draw('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', `${s.slip} ${KEPT[item.review_state]}`, true)}>
+                <div {...draw('flex flex-wrap items-start justify-between gap-[var(--s4)]', s.form)}>
+                  <div {...draw('space-y-[var(--s2)]', s.lines)}>
+                    <div {...draw('flex flex-wrap items-center gap-[var(--s3)]', s.who)}>
+                      <h3 {...(newLook ? { className: s.name } : { className: 't-command', style: { fontSize: 'var(--t-md)' } })}>{item.full_name}</h3>
                       <span className={`badge ${badge.rung}`}><i>{badge.glyph}</i>{item.review_state}</span>
                     </div>
-                    <p className="t-data">
+                    <p {...draw('t-data', s.reach)}>
                       {item.email}{item.phone ? ` · ${item.phone}` : ''} · Prefers: {item.preferred_contact_method}
                     </p>
-                    <p className="t-muted">
+                    <p {...draw('t-muted', s.about)}>
                       {item.visitor_type} · {item.program_interest} · {formatGymStamp(item.created_at)}
                     </p>
-                    {item.message ? <p className="t-body mt-[var(--s2)] italic">&quot;{item.message}&quot;</p> : null}
+                    {item.message ? <p {...draw('t-body mt-[var(--s2)] italic', s.said)}>&quot;{item.message}&quot;</p> : null}
                   </div>
-                  <div className="flex gap-[var(--s3)]">
+                  <div {...draw('flex gap-[var(--s3)]', s.marks)}>
                     {(['contacted', 'archived'] as const).map((state) => (
                       <button
                         key={state}
@@ -170,6 +197,7 @@ export default function PublicInterestReviewPage() {
                       </button>
                     ))}
                   </div>
+                  {saidAt === item.submission_id ? refused : null}
                 </div>
               </article>
             );
