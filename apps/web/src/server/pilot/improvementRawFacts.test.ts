@@ -161,7 +161,7 @@ describe('behaviour readings: one per session, its share of chances shown', () =
       .toMatchObject({ state: 'read', readings: [{ chances: 1 }] });
     const proposed = report('s1', 'not a time', { interpretation: 'ai_proposed' });
     expect(read([report('s1', '2026-05-04T16:00:00.000Z'), proposed]))
-      .toMatchObject({ state: 'read', readings: [{ chances: 1 }], leftOut: [{ observationId: proposed.observationId, reason: 'INVALID_TIMESTAMP' }] });
+      .toMatchObject({ state: 'read', readings: [{ chances: 1 }], leftOut: [{ observationId: proposed.observationId, reason: 'NOT_HUMAN_OBSERVED' }] });
   });
 
   test('a `day:` session key names the gym day: a report dated another day puts the session on two days', () => {
@@ -171,10 +171,22 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     expect(read([report('day:2026-13-40', '2026-05-04T16:00:00.000Z')])).toEqual({ state: 'unreadable', reasons: ['UNREADABLE_DAY'] });
   });
 
+  test('a report no person made cannot replace or shadow a person\'s: the person\'s still counts', () => {
+    const miss = report('s1', '2026-05-04T16:01:00.000Z', { polarity: 'counterexample' });
+    const replacing = report('s1', '2026-05-04T16:02:00.000Z', { interpretation: 'ai_proposed', supersedesObservationId: miss.observationId });
+    const sameId = { ...report('s1', '2026-05-04T15:00:00.000Z', { interpretation: 'ai_proposed' }), observationId: miss.observationId };
+    for (const proposed of [replacing, sameId]) {
+      expect(read([report('s1', '2026-05-04T16:00:00.000Z'), miss, proposed])).toMatchObject({
+        state: 'read', readings: [{ value: 0.5, chances: 2 }], leftOut: [{ observationId: proposed.observationId, reason: 'NOT_HUMAN_OBSERVED' }],
+      });
+    }
+  });
+
   test('a report no person made is left out and listed: it gives no chance, no observer and no day', () => {
     const proposed = report('s1', '2026-05-06T16:00:00.000Z', { interpretation: 'ai_proposed', observerAccountId: null });
     const alone = report('s2', '2026-05-07T16:00:00.000Z', { interpretation: 'ai_proposed' });
-    expect(read([report('s1', '2026-05-04T16:00:00.000Z', { polarity: 'counterexample' }), proposed, alone])).toEqual({
+    const afterAsOf = report('s3', '2026-06-02T16:00:00.000Z', { interpretation: 'ai_proposed' });
+    expect(read([report('s1', '2026-05-04T16:00:00.000Z', { polarity: 'counterexample' }), proposed, alone, afterAsOf])).toEqual({
       state: 'read',
       readings: [{ day: '2026-05-04', value: 0, observers: ['coach-a'], chances: 1, shown: 0, sessionId: 's1' }],
       leftOut: [
@@ -527,6 +539,33 @@ describe('setting standing: 3.1\'s window, the 2nd to the 6th gym day after the 
     expect(standing([report('day:2026-05-14', '2026-05-15T03:30:00.000Z', { taskContextKey: 'context:open_sparring' })]))
       .toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-14', setting: 'context:open_sparring' }] });
     expect(standing([inTrained('s1', '2026-05-13'), report('day:2026-05-01', on('2026-05-03'))])).toEqual({ standing: 'practice_only' });
+  });
+
+  test('a report no person made cannot replace a person\'s sighting or unknown setting', () => {
+    const sighting = report('s2', on('2026-05-13'), { taskContextKey: 'context:open_sparring' });
+    const filedUnderDrill = report('s3', on('2026-05-14'), { taskContextKey: 'drill:jab-cross' });
+    const replacing = (target: BehaviourObservation) => report(target.sessionId, '2026-05-14T18:00:00.000Z', {
+      taskContextKey: target.taskContextKey, interpretation: 'ai_proposed', supersedesObservationId: target.observationId, polarity: 'counterexample',
+    });
+    expect(standing([inTrained('s1', '2026-05-12'), sighting, replacing(sighting)]))
+      .toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-13', setting: 'context:open_sparring' }] });
+    expect(standing([inTrained('s1', '2026-05-12'), filedUnderDrill, replacing(filedUnderDrill)]))
+      .toEqual({ standing: 'not_known', reasons: ['SETTING_NOT_KNOWN'] });
+  });
+
+  test('the other eight setting keys stay known, as the trained setting and as a report\'s', () => {
+    const eight = ['context:drill_assignment', 'context:assessment', 'context:film_study', 'context:open_floor',
+      'context:technical_sparring', 'context:sparring_games', 'context:sparring_drills', 'context:open_sparring'];
+    for (const key of eight) {
+      const other = key === 'context:open_floor' ? 'context:assessment' : 'context:open_floor';
+      expect(standing([report('s2', on('2026-05-13'), { taskContextKey: other })], { trainedSettingKey: key }))
+        .toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-13', setting: other }] });
+      if (key !== TRAINED) {
+        expect(standing([report('s2', on('2026-05-13'), { taskContextKey: key })]))
+          .toEqual({ standing: 'shown_elsewhere', sightings: [{ day: '2026-05-13', setting: key }] });
+      }
+      expect(standing([report('s1', on('2026-05-12'), { taskContextKey: key })], { trainedSettingKey: key })).toEqual({ standing: 'practice_only' });
+    }
   });
 
   test('only a person\'s report counts; the others, with the evidence rules\' exclusions, are listed in leftOut', () => {

@@ -72,9 +72,9 @@ export interface ImprovementReading {
 }
 
 export const READING_REASONS = [
-  /** A session's reports fall on two gym days, so it has no one day to stand on. */
+  /** A session's reports fall on two gym days, or on a day its `day:` key does not name: it has no one day to stand on. */
   'SESSION_ON_TWO_DAYS',
-  /** A report or an answered check-in whose day cannot be read. */
+  /** A report or an answered check-in whose day cannot be read, or whose time cannot be parsed, or a `day:` key that names no day. */
   'UNREADABLE_DAY',
   /** An answer that is not a whole number on the 1-5 scale. */
   'UNREADABLE_VALUE',
@@ -114,16 +114,17 @@ function requireInstant(value: unknown, name: string): void {
 }
 
 /**
- * The reports that count: admitted as of `asOf` by the evidence rules, and
- * made by a person. Only a coach's report counts here, as design section 10
- * draws the line for pose readings; the store holds nothing else today.
+ * The reports that count: a person's, admitted as of `asOf` by the evidence
+ * rules. Only a coach's report counts here, as design section 10 draws the
+ * line for pose readings; the store holds nothing else today. The others are
+ * set aside before the evidence rules run, so none can supersede or shadow a
+ * person's report, and each one not made after `asOf` is listed.
  */
 function personsReports(scope: { organizationId: string; athleteId: string; behaviourKey: string }, reports: readonly BehaviourObservation[], asOf: string) {
-  const { admitted, excluded } = admitObservations(scope, reports, asOf);
-  const counted = admitted.filter((report) => report.interpretation === 'human_observed');
+  const { admitted: counted, excluded } = admitObservations(scope, reports.filter((report) => report.interpretation === 'human_observed'), asOf);
   const leftOut: LeftOutReport[] = [
     ...excluded.map((entry) => Object.freeze({ ...entry })),
-    ...admitted.filter((report) => report.interpretation !== 'human_observed')
+    ...reports.filter((report) => report.interpretation !== 'human_observed' && !(Date.parse(report.observedAt) > Date.parse(asOf)))
       .map((report) => Object.freeze({ observationId: report.observationId, reason: 'NOT_HUMAN_OBSERVED' as const })),
   ];
   return { counted, excluded, leftOut: Object.freeze(leftOut) };
@@ -151,7 +152,7 @@ function daysOfSession(sessionId: string, reports: readonly BehaviourObservation
  * disagree on counts for neither side and is listed (patterns/episodes.ts
  * collapseToEpisodes; lessons.ts comparedReadings). Each session's share then
  * comes from buildSessionRateSeries. The day and the observers are read from
- * every admitted report of the session, a disputed one included.
+ * every admitted person's report of the session, a disputed one included.
  *
  * A session whose reports fall on two gym days, or on a day its `day:` key
  * does not name, makes the readings unreadable: it is never placed on one of
@@ -172,10 +173,7 @@ export function behaviourReadings(input: {
   requireInstant(input.asOf, 'asOf');
   const scope = { organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey: input.behaviourKey };
   const { counted: admitted, excluded, leftOut } = personsReports(scope, input.reports, input.asOf);
-  const badTime = new Set(excluded.filter((entry) => entry.reason === 'INVALID_TIMESTAMP').map((entry) => entry.observationId));
-  if (input.reports.some((report) => badTime.has(report.observationId) && report.interpretation === 'human_observed')) {
-    return unreadable(['UNREADABLE_DAY']);
-  }
+  if (excluded.some((entry) => entry.reason === 'INVALID_TIMESTAMP')) return unreadable(['UNREADABLE_DAY']);
 
   const bySession = new Map<string, BehaviourObservation[]>();
   for (const report of admitted) bySession.set(report.sessionId, [...(bySession.get(report.sessionId) ?? []), report]);
@@ -437,7 +435,10 @@ export const SETTING_REASONS = [
   'UNREADABLE_LAST_SESSION_DAY',
   /** A report whose gym day cannot be read and whose written date could be in the window, or is not a date. */
   'UNREADABLE_DAY',
-  /** A session with a report in the window has reports on two gym days, or one with no gym day. */
+  /**
+   * A session in the window, by a report's day or by its `day:` key, has reports on two gym days, one with no
+   * gym day, or a `day:` key that names another day than its reports' or no day.
+   */
   'SESSION_ON_TWO_DAYS',
   /** A report in the window has no known setting: filed under a drill or a block, or not filed. */
   'SETTING_NOT_KNOWN',
@@ -511,7 +512,7 @@ export function settingStanding(input: {
     const day = dayOf(report);
     return day !== null && day >= first && day <= last;
   });
-  // A report of this athlete and behaviour with no gym day, admitted or not, is in doubt unless the date written
+  // A person's report of this athlete and behaviour with no gym day, admitted or not, is in doubt unless the date written
   // on it is a day more than one day outside the window: read in any zone, a written day D is the gym's D-1 to D+1.
   const unplaced = input.reports.some((report) => {
     if (report.interpretation !== 'human_observed' || ![null, 'INVALID_TIMESTAMP'].includes(scopeFailure(scope, report))
