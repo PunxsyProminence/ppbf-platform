@@ -5,10 +5,13 @@ import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot } from '@/components/roleSession';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { DEFAULT_ACTIVATION_TTL_HOURS } from '@/src/server/pilot/activationPolicy';
 import { formatGymStamp } from '@/src/lib/gymTime';
 import { STAFF_LIST_NAME_FLOOR } from '@/src/shared/staffListNames';
+
+import s from '../KeyBoard.module.css';
 
 interface OutstandingActivationCodeItem {
   account_id: string;
@@ -29,6 +32,10 @@ interface IssuedCodeState {
 }
 
 function ActivationCodesConsoleContent() {
+  // The page's own drawing in the new look: the board of keys behind the front desk. One page, two drawings: the reads,
+  // the actions and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('keyBoard') === 'new';
+  const hang = (old: string, drawn: string, marks: object = {}) => (newLook ? { className: drawn, ...marks } : { className: old });
   const [codes, setCodes] = useState<OutstandingActivationCodeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -149,8 +156,8 @@ function ActivationCodesConsoleContent() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s5)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-4xl space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-4xl space-y-[var(--s5)]', s.room)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Gym Admin Activation Control</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
             Activation Codes
@@ -168,47 +175,47 @@ function ActivationCodesConsoleContent() {
 
         {error && (
           <div
-            className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--restricted-ink)]"
+            {...hang('rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--restricted-ink)]', s.refused, { 'data-paper': true })}
             role="alert"
           >
             {error}
           </div>
         )}
 
-        <div className="grid gap-[var(--s5)] lg:grid-cols-[1.618fr_1fr]">
-          <section className="frame">
+        <div {...hang('grid gap-[var(--s5)] lg:grid-cols-[1.618fr_1fr]', `${s.sides} ${s.cutFirst}`)}>
+          <section {...hang('frame', s.board)}>
             <span className="rivet rivet--tl" />
             <span className="rivet rivet--tr" />
             <span className="rivet rivet--bl" />
             <span className="rivet rivet--br" />
-            <div className="frame-in mat-leather p-[var(--s4)]">
-              <h2 className="t-eyebrow">Outstanding Activation Codes</h2>
+            <div {...hang('frame-in mat-leather p-[var(--s4)]', s.painted)}>
+              <h2 {...hang('t-eyebrow', s.sign)}>Outstanding Activation Codes</h2>
               {loading ? (
-                <p className="t-body mt-[var(--s4)]">Loading activation codes...</p>
+                <p {...hang('t-body mt-[var(--s4)]', s.note, { 'data-paper': true })}>Loading activation codes...</p>
               ) : (
-                <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
+                <ul {...hang('mt-[var(--s3)] space-y-[var(--s2)]', s.hooks, { 'data-own': true })}>
                   {codes.map((item) => {
                     const statusLabel = item.is_expired ? 'Expired' : 'Pending Redemption';
                     return (
                       <li
                         key={item.account_id}
-                        className="mat-leather rounded-[var(--r-md)] border border-[color:var(--hide-700)] p-[var(--s3)]"
+                        {...hang('mat-leather rounded-[var(--r-md)] border border-[color:var(--hide-700)] p-[var(--s3)]', `${s.tied} ${item.is_expired ? s.snapped : s.cut}`, { 'data-paper': true })}
                       >
-                        <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">
+                        <p {...hang('text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]', s.whose)}>
                           Account: {item.account_id}
                         </p>
                         {item.athlete_id && (
-                          <p className="t-data mt-[var(--s1)] text-[color:var(--bone-400)]">
+                          <p {...hang('t-data mt-[var(--s1)] text-[color:var(--bone-400)]', s.line)}>
                             Athlete Record: {item.athlete_id}
                           </p>
                         )}
-                        <p className="t-data mt-[var(--s1)] text-[color:var(--bone-400)]">
+                        <p {...hang('t-data mt-[var(--s1)] text-[color:var(--bone-400)]', s.line)}>
                           Issued by: {item.issued_by_name ?? STAFF_LIST_NAME_FLOOR}
                         </p>
-                        <p className="t-data mt-[var(--s1)] text-[color:var(--bone-400)]">
+                        <p {...hang('t-data mt-[var(--s1)] text-[color:var(--bone-400)]', s.line)}>
                           Expires: {formatGymStamp(item.expires_at)}
                         </p>
-                        <p className="mt-[var(--s2)]">
+                        <p {...hang('mt-[var(--s2)]', s.how)}>
                           <span
                             className={`badge ${item.is_expired ? 'badge--restricted' : 'badge--cleared'}`}
                           >
@@ -221,7 +228,7 @@ function ActivationCodesConsoleContent() {
                   })}
                   {codes.length === 0 && (
                     /* A failed read is not an empty list: say it could not be read. */
-                    <li className="t-body mt-[var(--s2)]">
+                    <li {...hang('t-body mt-[var(--s2)]', s.note, { 'data-paper': true })}>
                       {loadFailed
                         ? 'Outstanding activation codes could not be loaded, so this is not a list of what is still open.'
                         : 'No outstanding activation codes for this organization.'}
@@ -232,9 +239,9 @@ function ActivationCodesConsoleContent() {
             </div>
           </section>
 
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">Issue New Code</h2>
-            <form className="mt-[var(--s3)] space-y-[var(--s3)]" onSubmit={submitIssueCode}>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.bench, { 'data-paper': true })}>
+            <h2 {...hang('t-eyebrow', s.head)}>Issue New Code</h2>
+            <form {...hang('mt-[var(--s3)] space-y-[var(--s3)]', s.slip)} onSubmit={submitIssueCode}>
               <div className="field">
                 <label htmlFor="issue-account-id" className="t-label">
                   Athlete Account ID
@@ -266,7 +273,7 @@ function ActivationCodesConsoleContent() {
 
               {issueError && (
                 <p
-                  className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--restricted-ink)]"
+                  {...hang('rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--restricted-ink)]', s.refused)}
                   role="alert"
                 >
                   {issueError}
@@ -283,15 +290,15 @@ function ActivationCodesConsoleContent() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="rounded-[var(--r-md)] border border-[color:var(--cleared)] bg-[color-mix(in_srgb,var(--cleared)_16%,var(--hide-950))] p-[var(--s4)] space-y-[var(--s2)]"
+                  {...hang('rounded-[var(--r-md)] border border-[color:var(--cleared)] bg-[color-mix(in_srgb,var(--cleared)_16%,var(--hide-950))] p-[var(--s4)] space-y-[var(--s2)]', s.issued)}
                 >
-                  <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--cleared-ink)]">
+                  <p {...hang('text-[length:var(--t-sm)] font-semibold text-[color:var(--cleared-ink)]', s.done)}>
                     ✓ Code Issued Successfully
                   </p>
-                  <p className="t-data text-[color:var(--bone-300)]">Account: {issuedCode.account_id}</p>
-                  <div className="rounded-[var(--r-sm)] border border-[color:rgba(255,255,255,.2)] bg-[var(--hide-950)] p-[var(--s3)] text-center">
-                    <p className="t-label text-[color:var(--brass-500)]">Activation Code</p>
-                    <p className="mt-[var(--s1)] font-mono text-[length:var(--t-lg)] font-bold tracking-widest text-[color:var(--bone-100)]">
+                  <p {...hang('t-data text-[color:var(--bone-300)]', s.line)}>Account: {issuedCode.account_id}</p>
+                  <div {...hang('rounded-[var(--r-sm)] border border-[color:rgba(255,255,255,.2)] bg-[var(--hide-950)] p-[var(--s3)] text-center', s.fob, { 'data-own': true })}>
+                    <p {...hang('t-label text-[color:var(--brass-500)]', s.etched)}>Activation Code</p>
+                    <p {...hang('mt-[var(--s1)] font-mono text-[length:var(--t-lg)] font-bold tracking-widest text-[color:var(--bone-100)]', s.code)}>
                       {issuedCode.activation_code}
                     </p>
                   </div>
@@ -307,7 +314,7 @@ function ActivationCodesConsoleContent() {
                   >
                     {copyState === 'copied' ? '✓ Copied' : copyState === 'failed' ? 'Copy failed — select it by hand' : 'Copy code'}
                   </button>
-                  <p className="text-[length:var(--t-xs)] text-[color:var(--brass-400)] font-semibold">
+                  <p {...hang('text-[length:var(--t-xs)] text-[color:var(--brass-400)] font-semibold', s.once)}>
                     ▲ Copy or write down this code now. It is shown ONCE and cannot be recovered later.
                   </p>
                 </div>
