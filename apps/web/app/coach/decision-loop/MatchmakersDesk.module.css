@@ -1,0 +1,207 @@
+/* THE DECISION LOOP: a matchmaker's desk, seen from above. His offers came in by wire, and nothing on a wire was a match
+   until he took his own pen to it. So there are two papers here and they never look alike. What SHADOW proposes is on the
+   yellow wire tape, punched down both sides, in type, lying in the wire tray. What a coach decided is on a heavy cream
+   card on the leather-cornered blotter, in a pen. The name block at the desk's edge says whose papers these are and
+   stays in sight. How a proposal or an outcome stands is the word on its tag, never the paper. AN OFFICE ROOM. Drawn
+   here; no photograph, no logo. Buttons, fields, tags and notices are the house look's; the two rubber stamps are ours. */
+
+.room { --t-xs: 19.2px; --t-sm: 20px; --tape: #ecd07f; --bar: 0px; --block: 0px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; max-width: 1360px; margin: 0 auto; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, textarea, summary, [tabindex], [role='alert']) { scroll-margin-block: min(calc(var(--bar) + var(--block) + 14px), 60vh) min(110px, 20vh); }
+.room :is(p, li, span, h2, h3, h4) { overflow-wrap: anywhere; }
+
+@media screen {
+  .top > h1 { margin: 6px 0 0; }
+  .top > p { font-size: 20px; }
+  .top > p:last-child { max-width: 78ch; margin-top: 12px; line-height: 1.45; }
+
+  /* ------------------------------------------------- the name on the desk */
+  .who { display: contents; }
+  .plate { position: sticky; top: var(--bar-now, var(--bar)); z-index: 20; padding: 8px 34px 9px; border: 3px solid #17100b; border-bottom-width: 9px; background: radial-gradient(circle at 16px 50%, #f1dca4 0 3px, #6e5018 4px 6px, transparent 7px), radial-gradient(circle at calc(100% - 16px) 50%, #f1dca4 0 3px, #6e5018 4px 6px, transparent 7px), linear-gradient(rgb(255 226 170 / .16), transparent 30%, rgb(0 0 0 / .3)), #4a2817 url('/look/wall-walnut.webp') center / 900px; box-shadow: inset 0 0 0 2px #b98d3e, 0 14px 18px rgb(0 0 0 / .6); text-shadow: none; }
+  .plate { display: grid; grid-template-columns: minmax(76px, auto) minmax(0, 1fr); grid-template-rows: 1fr auto; column-gap: 16px; align-items: center; scroll-margin-top: var(--bar); }
+  .plate[data-loose] { position: static; }
+  .plate > label { display: contents; }
+  .plate.plate span { grid-area: 1 / 1 / 3 / 2; margin: 0; font-size: 21px; }
+  .plate > label > select { grid-area: 1 / 2 / 3 / 3; }
+  /* Under the word "Athlete", where there is room for it, so that nothing moves when it comes and goes. */
+  .plate:has(> .reading) span { grid-area: 1 / 1 / 2 / 2; align-self: end; }
+  .plate > .reading { grid-area: 2 / 1 / 3 / 2; margin: 0; color: #ffd98c; font: 700 19.2px/1.2 var(--font-body); }
+  .plate > :is(p:not(.reading), button) { grid-column: 1 / -1; justify-self: start; }
+  .plate > button { min-height: 56px; margin: 10px 0 6px; }
+  .plate.plate select { width: 100%; min-height: 56px; font: 400 27px/1.2 var(--head); letter-spacing: .02em; text-overflow: ellipsis; }
+  .plate > p:not(.reading) { --ink: #17120e; --restricted-ink: #17120e; justify-self: stretch; margin: 12px 0 0; padding: 10px 14px; border-left: 12px solid #6b2a04; background: #ffe2bf; color: #17120e; font-size: 20px; line-height: 1.35; }
+  .plate[data-name]::after { content: attr(data-name); content: attr(data-name) / ''; grid-column: 1 / -1; order: 1; margin-top: 6px; overflow-wrap: anywhere; color: #fff4d9; font: 700 20px/1.2 var(--font-body); }
+  /* What there is to say about the roster or a read: a slip under the block, gone when there is nothing. */
+  .said { display: grid; justify-items: start; gap: 14px; padding: 14px 20px 16px; border-left: 12px solid #17100b; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 14px rgb(0 0 0 / .5); }
+  .said:empty { display: none; }
+  .said.said > * { margin-block: 0; }
+  .said p { font-size: 20px; }
+
+  /* ------------------------------------------------------------- the desk */
+  .desk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 38px 28px; align-items: start; padding: 30px 28px 44px; border: 3px solid #17100b; border-bottom: 24px solid #2b170c; background: radial-gradient(ellipse at 30% 0, rgb(255 214 140 / .2), transparent 60%), #5d3a22 url('/look/wall-walnut.webp') center top / 1100px; box-shadow: inset 0 0 70px rgb(0 0 0 / .55), 0 3px 0 #17100b, 0 26px 30px rgb(0 0 0 / .65); text-shadow: none; }
+  .desk > * { min-width: 0; }
+  .desk h2 { font-size: 32px; }
+  .desk h2 + p { max-width: 74ch; }
+  .desk :is(p, li, summary) { font-size: 20px; line-height: 1.4; }
+  .desk :is(p, li) > span { font-size: 19.2px; }
+  /* Nobody chosen: the blotter, with nothing on it but that. */
+  .blank, .blotter { --corner: 58px; background: linear-gradient(135deg, #43220f 0 calc(var(--corner) * .7), #b98d3e calc(var(--corner) * .7) calc(var(--corner) * .7 + 2px), transparent 0) 0 0 / 50% 50% no-repeat, linear-gradient(225deg, #43220f 0 calc(var(--corner) * .7), #b98d3e calc(var(--corner) * .7) calc(var(--corner) * .7 + 2px), transparent 0) 100% 0 / 50% 50% no-repeat, linear-gradient(45deg, #43220f 0 calc(var(--corner) * .7), #b98d3e calc(var(--corner) * .7) calc(var(--corner) * .7 + 2px), transparent 0) 0 100% / 50% 50% no-repeat, linear-gradient(315deg, #43220f 0 calc(var(--corner) * .7), #b98d3e calc(var(--corner) * .7) calc(var(--corner) * .7 + 2px), transparent 0) 100% 100% / 50% 50% no-repeat, radial-gradient(ellipse at 50% 30%, rgb(255 255 255 / .06), rgb(0 0 0 / .25)), #1f3a2e; border: 3px solid #17100b; box-shadow: inset 0 0 0 3px rgb(0 0 0 / .35), 0 12px 18px rgb(0 0 0 / .6); text-shadow: none; }
+  .blank.blank { margin: 0; padding: 78px 60px; font: 400 26px/1.35 var(--typed); text-align: center; }
+
+  /* The clinic's card, under a steel clip. */
+  .chart { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 40px 24px 22px; background: linear-gradient(#2f6b4a, #2f6b4a) 0 28px / 100% 3px no-repeat, #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 16px rgb(0 0 0 / .55); }
+  .chart::before { content: ''; position: absolute; top: -16px; left: 26px; width: 118px; height: 40px; border: 2px solid #17100b; border-radius: 5px 5px 2px 2px; background: radial-gradient(circle at 50% 10px, #17100b 0 4px, transparent 5px), linear-gradient(#f0ede2, #a8a598 45%, #605d53 52%, #c9c5b8); box-shadow: 0 5px 6px rgb(0 0 0 / .45); }
+  .chart.chart > * { margin: 0; }
+  .chart > p:last-child { padding-top: 14px; }
+
+  /* --------------------------------------------- what the machine proposes */
+  .tray { position: relative; padding: 22px 20px 24px; border: 7px solid #a9a698; border-radius: 14px; background: #15130f; box-shadow: 0 0 0 3px #17100b, inset 0 0 0 3px #17100b, inset 0 16px 26px rgb(0 0 0 / .8), 0 14px 18px rgb(0 0 0 / .6); }
+  .tray.tray > div { display: grid; gap: 20px; max-height: 860px; margin: 18px -8px 0; padding: 12px; background: repeating-linear-gradient(90deg, rgb(190 186 172 / .5) 0 2px, transparent 2px 30px), repeating-linear-gradient(rgb(190 186 172 / .5) 0 2px, transparent 2px 30px), #0b0a08; }
+  .desk .tray > div > *, .desk .blotter > div > *, .desk .pad > div > article { margin: 0; }
+  .tray > div > p { padding: 12px 14px; background: #15130f; }
+  .tray > div:empty, .blotter > div:empty, .pad > div:empty { display: none; }
+  .desk section > div[data-reading]:empty { display: block; }
+  .desk section > div[data-reading]::before { content: attr(data-reading); content: attr(data-reading) / ''; display: block; padding: 12px 14px; font: 700 20px/1.4 var(--font-body); }
+  .tray > div[data-reading]::before { background: #15130f; }
+  .slip, .machine { background: radial-gradient(circle at 13px 13px, #15130f 0 5px, transparent 6px) 0 4px / 26px 28px repeat-y, radial-gradient(circle at 13px 13px, #15130f 0 5px, transparent 6px) 100% 4px / 26px 28px repeat-y, linear-gradient(90deg, transparent 28px, rgb(23 16 11 / .35) 28px 29px, transparent 29px calc(100% - 29px), rgb(23 16 11 / .35) calc(100% - 29px) calc(100% - 28px), transparent calc(100% - 28px)), var(--tape); }
+  .slip { padding: 20px 42px 22px; box-shadow: 0 7px 9px rgb(0 0 0 / .55); }
+  .slip.slip > p { margin: 0 0 12px; font: 400 21px/1.42 var(--typed); }
+  .slip.slip > p:first-child { font-size: 23px; }
+  .slip.slip span { letter-spacing: 0; }
+  /* What could not be read is said on a slip of its own, never where "nothing yet" is said. */
+  .desk p.unread.unread.unread { --ink: #17120e; margin: 0; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #ffe2bf; color: #17120e; font: 700 20px/1.4 var(--font-body); }
+  /* A rubber stamp for each of the two answers, the same size and the same ink: neither is the one to press. */
+  .answers { display: flex; flex-wrap: wrap; gap: 56px; padding-top: 40px; }
+  .rubber { position: relative; min-width: 128px; min-height: 84px; padding: 40px 14px 8px; border: 3px solid #17100b; border-bottom-width: 10px; background: linear-gradient(rgb(255 240 210 / .4), transparent 40%), repeating-linear-gradient(2deg, transparent 0 7px, rgb(80 40 10 / .16) 7px 9px), #d9a566; box-shadow: 0 6px 7px rgb(0 0 0 / .5); color: #17100b; font: 400 24px/1.1 var(--head); letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+  .rubber::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 40px; height: 42px; translate: -50% 0; background: radial-gradient(circle at 14px 11px, #d98a5a 0 2px, transparent 5px), radial-gradient(circle at 50% 16px, #8a3b1c 0 13px, #17100b 14px 15.5px, transparent 16.5px), linear-gradient(90deg, transparent 12px, #17100b 12px 15px, #8a3b1c 15px 25px, #17100b 25px 28px, transparent 28px); }
+  /* The mark each one leaves, over its word. The cross is two strokes of a pen, not the mark of a medical stop. */
+  .rubber::after { content: ''; position: absolute; top: 9px; left: 50%; width: 34px; height: 28px; translate: -50% 0; background: center / contain no-repeat; }
+  .yes::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 28'%3E%3Cpath d='M2 15l5-4 7 8L30 2l3 3-18 22z' fill='%2317100b'/%3E%3C/svg%3E"); }
+  .no::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 28'%3E%3Cpath d='M5 3l4-2 9 9 9-8 3 3-9 9 9 9-4 4-9-9-10 9-3-4 9-9z' fill='%2317100b'/%3E%3C/svg%3E"); }
+  .rubber:hover:not(:disabled) { background-color: #e8b87a; }
+  .rubber:active:not(:disabled) { translate: 0 4px; box-shadow: 0 2px 2px rgb(0 0 0 / .5); }
+  .rubber:disabled { border-style: dashed; border-bottom-style: solid; background: #cbbfa2; color: #3b3126; box-shadow: none; opacity: 1; cursor: default; }
+
+  /* The wire machine: black enamel, the tape coming out of it. Gone with the panel itself, for whoever may not ask it. */
+  .machine { position: relative; --stock: none; --stock-color: transparent; --edge: transparent; padding: 62px 32px 20px; box-shadow: 0 12px 16px rgb(0 0 0 / .55); }
+  .machine:empty { display: none; }
+  .machine::before { content: ''; position: absolute; inset: -14px -10px auto; height: 66px; border: 3px solid #17100b; border-radius: 12px 12px 4px 4px; background: linear-gradient(#f1dca4, #f1dca4) 50% 13px / 34% 2px no-repeat, radial-gradient(circle at 20px 20px, #f1dca4 0 4px, transparent 5px), radial-gradient(circle at calc(100% - 20px) 20px, #f1dca4 0 4px, transparent 5px), linear-gradient(transparent 44px, #000 44px 52px, #6d685c 52px 54px, transparent 54px), linear-gradient(#4a453c, #211d18 30%, #0f0c09); box-shadow: 0 8px 9px rgb(0 0 0 / .5); }
+  .machine.machine > section { margin: 0; padding: 8px 4px 0; box-shadow: none !important; }
+  .machine h3 { font: 400 28px/1.15 var(--head); text-transform: uppercase; }
+  .machine p, .machine li { font-family: var(--typed); line-height: 1.42; }
+  .machine :is(details, label) { margin-top: 16px; }
+  .machine section > div { margin-top: 20px; padding-top: 18px; border-color: #17100b; }
+  .machine button { max-width: 100%; margin: 6px 12px 0 0; }
+
+  /* ------------------------------------------------- what the coach decided */
+  .blotter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 28px; padding: 46px 30px 54px; }
+  .blotter.blotter > * { margin: 0; }
+  .blotter.blotter > div { display: grid; gap: 22px; max-height: 900px; padding: 10px; }
+  .blotter > div > p { font-size: 21px; }
+  .card { padding: 22px 24px 24px; border: 2px solid #17100b; outline: 2px solid #17100b; outline-offset: -10px; background: #faf4e2 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 10px 12px rgb(0 0 0 / .6); }
+  /* In the coach's pen. */
+  .card.card > :is(p:first-child, p:nth-child(2)) { margin: 0 0 10px; color: #14204a; font: 700 31px/1.14 var(--marker); }
+  .card.card > p:nth-child(2) { padding-bottom: 12px; border-bottom: 2px solid #17100b; font-size: 28px; }
+  .card > div p { font-size: 20px; }
+  .blotter > .deed { gap: 18px; padding: 24px 24px 28px; border-top: 12px solid #17100b; background: repeating-linear-gradient(transparent 0 38px, rgb(31 61 92 / .13) 38px 40px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 10px 14px rgb(0 0 0 / .55); }
+
+  /* What came of it: the stub that is torn off and sent back when the night is over. */
+  .result { padding: 38px 28px 28px; background: radial-gradient(circle at 12px 0, #3a2213 0 8px, transparent 9px) 0 0 / 24px 12px repeat-x, #f6f2e6 url('/look/news.webp') 0 0 / 512px; box-shadow: 0 12px 16px rgb(0 0 0 / .55); }
+
+  /* ------------------------------------- the pads of forms, down the desk */
+  .pad { position: relative; padding: 44px 22px 26px; background: linear-gradient(var(--gum), var(--gum)) 0 0 / 100% 22px no-repeat, var(--sheet); box-shadow: 0 3px 0 #f3eee0, 0 5px 0 #8f8468, 0 8px 0 #f3eee0, 0 10px 0 #8f8468, 0 22px 20px rgb(0 0 0 / .55); }
+  .pad.pad > div { max-height: none; }
+  .pad.close > div { display: grid; gap: 14px; max-height: 420px; }
+  .close { --gum: #6b3a12; --sheet: #dec48e url('/look/manila.webp') 0 0 / 512px; }
+  .incident { --gum: repeating-linear-gradient(135deg, #17100b 0 14px, #f3eee0 14px 28px); --sheet: #f3eee0 url('/look/white.webp') 0 0 / 512px; border: 4px solid #17100b; }
+  .habit { --gum: #1f3d5c; --sheet: #cbdabe url('/look/ledger.webp') 0 0 / 512px; }
+  .toFamily { --gum: #7a1510; --sheet: #ece2c6 url('/look/bone.webp') 0 0 / 512px; }
+  .toAthlete { --gum: #17100b; --sheet: #c49e6a url('/look/kraft.webp') 0 0 / 512px; --paper-soft: #2a2117; --ink-soft: #2a2117; }
+  .incident { background: var(--gum) 0 0 / 100% 22px no-repeat, var(--sheet); }
+  .entry { padding: 14px 16px; border: 2px solid #17100b; background: rgb(255 253 244 / .6); }
+  .entry.entry > p { font-size: 20px; line-height: 1.4; }
+  .toFamily h3, .toAthlete h4 { font: 400 25px/1.2 var(--head) !important; }
+  .toFamily h4 { font-size: 21px; }
+  .toFamily > div > ul > li, .toAthlete ul > li { padding: 14px 18px 20px; }
+  /* SHADOW's draft of a reply is the machine's too, wherever it lies. */
+  .toFamily section { --stock: linear-gradient(var(--tape), var(--tape)); --stock-color: var(--tape); --edge: #17100b; }
+  .toFamily section { margin-top: 18px; padding: 14px 18px 20px; }
+  .toFamily section p { font-family: var(--typed); }
+  .toFamily { scroll-margin-top: min(calc(var(--bar) + var(--block) + 14px), 60vh); }
+
+  /* --------------------------------------------------------- the forms' parts */
+  .desk form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-block: 18px 0; padding-top: 0; border: 0; }
+  .desk form > * { margin: 0; }
+  .desk form > button { justify-self: start; }
+  .desk form label { font-size: 20px; }
+  .desk label > span { display: block; margin-bottom: 8px; font-size: 20px; line-height: 1.25; }
+  .desk :is(input:not([type='checkbox']), select, textarea) { width: 100%; min-width: 0; min-height: 56px; font-size: 20px; }
+  .desk :is(input, select, textarea):disabled { opacity: 1; }
+  .desk input[type='date'] { max-width: 260px; }
+  .desk :is(textarea, textarea:not([type])) { height: auto; min-height: 112px; max-height: 60vh; padding: 12px 14px; line-height: 1.4; field-sizing: content; }
+  .desk button { min-height: 56px; }
+  .desk.desk :is([role='alert'], [role='status']) { --ink: #17120e; --restricted-ink: #17120e; --brass-300: #17120e; margin-top: 16px; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #fbf6e8; color: #17120e; font: 700 20px/1.4 var(--font-body); }
+  .desk.desk [role='status'] { border-left-color: #17100b; }
+  .told.told { --ink: #17120e; margin: 0; padding: 12px 16px; border: 3px solid #17100b; border-left-width: 12px; background: #fbf6e8; color: #17120e; font: 700 20px/1.4 var(--font-body); }
+}
+
+@media screen and (min-width: 760px) {
+  .desk { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .desk > * { grid-column: 1 / -1; }
+  .desk > :is(.close, .incident) { grid-column: span 6; }
+  .chart { grid-template-columns: minmax(0, 1fr) auto; column-gap: 34px; align-items: center; }
+  .chart > h2 { grid-column: 1 / -1; }
+  .chart > p:last-child { max-width: 330px; padding: 0 0 0 26px; border-top: 0; border-left: 2px solid rgb(23 16 11 / .4); }
+}
+@media screen and (min-width: 768px) { .desk .result > form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media screen and (min-width: 1060px) {
+  .desk { padding: 38px 40px 54px; }
+  .desk > .tray { grid-column: span 7; }
+  .desk > .machine { grid-column: span 5; margin-top: 14px; }
+  .desk:not(:has(> .machine:not(:empty))) > .tray { grid-column: 1 / -1; }
+  .desk > :is(.close, .incident, .habit) { grid-column: span 4; }
+  .blotter { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 52px 56px 60px; --corner: 80px; align-items: start; }
+  .blotter > :is(h2, h2 + p) { grid-column: 1 / -1; }
+  /* Written on the left, read on the right. */
+  .desk .toFamily, .desk .toAthlete > form { display: flow-root; }
+  .toFamily, .toAthlete { padding-inline: 32px; }
+  .toFamily > :is(p, form), .toAthlete > form > :is(p:not(h4 ~ *), label) { float: left; clear: left; width: 41%; }
+  .toAthlete > form > :is(p:not(h4 ~ *), label) { margin-bottom: 18px; }
+  .toAthlete > form > button:not(h4 ~ *) { float: left; clear: left; }
+  .toFamily:has(> form) > div, .toAthlete > form > :is(h4, h4 ~ *) { margin-left: 46%; }
+  .toAthlete > form > h4 ~ * { margin-top: 14px; }
+}
+@media (max-width: 480px) {
+  .room > :is(.desk, .plate, .said) { margin-inline: -8px; }
+  .plate { padding: 5px 8px 6px; border-bottom-width: 6px; background-image: linear-gradient(rgb(255 226 170 / .16), transparent 30%, rgb(0 0 0 / .3)), url('/look/wall-walnut.webp'); }
+  .plate { column-gap: 9px; }
+  .plate.plate span { font-size: 20px; }
+  .plate.plate select { min-height: 56px; font-size: 23px; }
+  .desk { padding: 26px 8px 34px; }
+  .blotter { --corner: 40px; padding: 38px 10px 44px; }
+  .blotter.blotter > div { padding: 4px; }
+  .blank.blank { padding: 60px 26px; }
+  .tray { padding: 18px 12px; }
+  .slip { padding-inline: 36px; }
+  .answers { gap: 56px 34px; justify-content: space-between; }
+  .rubber { min-width: 92px; padding-inline: 6px; font-size: 22px; }
+  .pad, .deed, .card, .result { padding-inline: 16px; }
+}
+/* A phone on its side, or a page zoomed right in: the block goes up the page with everything else. */
+@media (max-height: 600px) { .plate { position: static; } }
+
+@media print {
+  .room, .desk, .blotter, .toFamily { display: block; }
+  .room.room.room.room :is(h1, h2, h3, h4, p, a, li, span, label, input, select, textarea, button) { color: #000; }
+  .desk > *, .said { margin-top: 18px; }
+  .desk section > div { max-height: none; overflow: visible; }
+  .slip, .card, .entry { padding: 10px 12px; border: 1px solid #000; break-inside: avoid; }
+  /* On paper, too, the machine's proposal is not the coach's decision. */
+  .slip { border-style: dashed; }
+  .card { border-width: 3px; }
+}
+@media (forced-colors: active) {
+  .desk > *, .slip, .card, .entry, .plate, .rubber { border: 2px solid; }
+  .slip { border-style: dashed; }
+  .card { border-width: 6px; border-style: double; }
+}
