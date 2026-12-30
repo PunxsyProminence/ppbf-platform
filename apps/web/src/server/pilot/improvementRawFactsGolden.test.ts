@@ -1,6 +1,7 @@
 /**
  * Golden vectors for the setting standing (improvementRawFacts.ts settingStanding; design section 3.1;
- * App Overwatch 8191315834 on #3005, which asks for a golden case for each of the three results).
+ * App Overwatch 8191315834 on #3005, which asks for a golden case for each of the three results, and
+ * 8224441495 on #3187, which makes context:session not a known setting, with a case each way).
  *
  * This suite writes the TypeScript answers for a fixed set of made-up inputs to
  * research/sim/golden/improvement_setting_standing.json and fails when the file no longer matches.
@@ -28,9 +29,9 @@ interface GoldenCase { readonly id: string; readonly covers: string; readonly in
 const TRAINED = 'context:sparring_drills';
 const ELSEWHERE = 'context:open_sparring';
 
-/** One report: [observation id, session, ISO instant, setting key, shown, attempt, coach]. */
-type Row = readonly [string, string, string, string, boolean, string, string?];
-const rows = (...list: Row[]): BehaviourObservation[] => list.map(([id, sessionId, observedAt, taskContextKey, shown, opportunityKey, coach]) => ({
+/** One report: [observation id, session, ISO instant, setting key, shown, attempt, coach, other fields]. */
+type Row = readonly [string, string, string, string, boolean, string, string?, Partial<BehaviourObservation>?];
+const rows = (...list: Row[]): BehaviourObservation[] => list.map(([id, sessionId, observedAt, taskContextKey, shown, opportunityKey, coach, extra]) => ({
   observationId: id,
   organizationId: 'org-g',
   athleteId: 'athlete-g',
@@ -46,6 +47,7 @@ const rows = (...list: Row[]): BehaviourObservation[] => list.map(([id, sessionI
   interpretation: 'human_observed',
   polarity: shown ? 'occurrence' : 'counterexample',
   attribution: { target: 'athlete', certainty: 'probable' },
+  ...extra,
 }));
 
 /** The last delivered session is 2026-05-10, so the window is 2026-05-12 to 2026-05-16 at the gym. */
@@ -92,6 +94,28 @@ const CASES: readonly GoldenCase[] = [
     input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's3', '2025-05-13T16:00:00', ELSEWHERE, true, 'a2'])) },
   { id: 'not-known-two-days', covers: 'not_known: a session in the window with a report on the 1st day gives no sighting',
     input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-12T16:00:00.000Z', ELSEWHERE, true, 'a2'], ['o3', 's2', '2026-05-11T16:00:00.000Z', ELSEWHERE, true, 'a3'])) },
+  { id: 'edge-first-day-late', covers: 'practice_only: a sighting at 03:30Z on 05-12 is 23:30 on 05-11 at the gym, outside the window',
+    input: input(rows(['o1', 's1', '2026-05-13T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-12T03:30:00.000Z', ELSEWHERE, true, 'a2'])) },
+  { id: 'edge-last-day-late', covers: 'shown_elsewhere: a sighting at 03:30Z on 05-17 is 23:30 on 05-16 at the gym, inside the window',
+    input: input(rows(['o1', 's2', '2026-05-17T03:30:00.000Z', ELSEWHERE, true, 'a1'])) },
+  { id: 'replaced-sighting', covers: 'practice_only: the coach replaced the only sighting with "not shown"',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a2'], ['o3', 's2', '2026-05-13T16:10:00.000Z', ELSEWHERE, false, 'a2', 'coach-a', { supersedesObservationId: 'o2' }])) },
+  { id: 'another-athlete', covers: 'practice_only: another athlete\'s sighting is not this athlete\'s',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a2', 'coach-a', { athleteId: 'athlete-other' }])) },
+  { id: 'after-as-of', covers: 'not_known: a sighting made after asOf is not counted, and the window is still open',
+    input: input(rows(['o1', 's2', '2026-05-15T16:00:00.000Z', ELSEWHERE, true, 'a1']), { asOf: '2026-05-14T16:00:00.000Z' }) },
+  { id: 'practice-only-decrease', covers: 'practice_only for decrease: a chance without the behaviour in the trained setting, the behaviour elsewhere',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, false, 'a1'], ['o2', 's2', '2026-05-14T16:00:00.000Z', ELSEWHERE, true, 'a2']), { direction: 'decrease' }) },
+  { id: 'context-session-report', covers: 'not_known: a wanted side filed under context:session is no sighting, and that setting is not known',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-13T16:00:00.000Z', 'context:session', true, 'a2'])) },
+  { id: 'context-session-trained', covers: 'not_known: the trained setting is context:session, which names the whole session',
+    input: input(rows(['o1', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a1']), { trainedSettingKey: 'context:session' }) },
+  { id: 'day-key-other-day', covers: 'not_known: a session keyed day:2026-05-10 whose report is dated 05-12 is not on one day, so no sighting',
+    input: input(rows(['o1', 's1', '2026-05-13T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 'day:2026-05-10', '2026-05-12T16:00:00.000Z', ELSEWHERE, true, 'a2'])) },
+  { id: 'day-key-same-day', covers: 'shown_elsewhere: a session keyed day:2026-05-14 whose report is 23:30 on 05-14 at the gym',
+    input: input(rows(['o1', 'day:2026-05-14', '2026-05-15T03:30:00.000Z', ELSEWHERE, true, 'a1'])) },
+  { id: 'not-a-person', covers: 'practice_only: a sighting no person made does not count, and is listed in leftOut',
+    input: input(rows(['o1', 's1', '2026-05-12T16:00:00.000Z', TRAINED, true, 'a1'], ['o2', 's2', '2026-05-13T16:00:00.000Z', ELSEWHERE, true, 'a2', 'coach-a', { interpretation: 'ai_proposed' }])) },
 ];
 
 const OUTCOMES = CASES.map((c) => ({ ...c, expected: settingStanding(c.input) }));
@@ -102,10 +126,12 @@ function buildGolden(): string {
     sources: ['apps/web/src/server/pilot/improvementRawFacts.ts'],
     generatedBy: 'apps/web/src/server/pilot/improvementRawFactsGolden.test.ts',
     note: 'Synthetic parity fixtures: made-up reports and days. The window is the 2nd to the 6th gym day '
-      + '(America/New_York) after lastSessionDay. A setting is known only as context:<one of the nine attempt '
-      + 'context words>. Reports pass the evidence rules (patterns/evidence.ts) and are collapsed into attempts '
-      + '(patterns/episodes.ts) first. Parity proves equivalence on these inputs, not validity.',
-    trainedSettingKeys: ATTEMPT_CONTEXT_TYPES.map((word) => `context:${word}`),
+      + '(America/New_York) after lastSessionDay. A setting is known only as one of knownSettingKeys: '
+      + 'context:<one of the nine attempt context words> but context:session. A day:<D> session key puts its '
+      + 'session on D as well. Only human_observed reports count. Reports pass the evidence rules '
+      + '(patterns/evidence.ts) and are collapsed into attempts (patterns/episodes.ts) first. Parity proves '
+      + 'equivalence on these inputs, not validity.',
+    knownSettingKeys: ATTEMPT_CONTEXT_TYPES.filter((word) => word !== 'session').map((word) => `context:${word}`),
     reasons: SETTING_REASONS,
   }).slice(0, -1);
   return `${head},\n"cases": [\n${OUTCOMES.map((c) => JSON.stringify(c)).join(',\n')}\n]}\n`;
