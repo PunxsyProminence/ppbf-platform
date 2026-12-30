@@ -1,0 +1,110 @@
+/* SESSION PLANS: the call sheet on a music stand by the ring. Every plan is a typed sheet pinned up on the cork; the open
+   one is put up on the stand, held by two clothespins, with each block a cue: its minutes down the margin, what it is
+   called, and what the coach says, watches for and fixes. What was delivered before lies under it in carbon. Drawn here;
+   no photograph, no logo. Buttons, fields, tags and notices are the house look's.
+
+   #stand is what lets this sheet outrank the house look's paper, which has rules of its own for this page. */
+
+.room { --bar: 0px; }
+
+@media screen {
+.room#stand { --t-xs: 19.2px; --t-sm: 19.2px; --side: clamp(14px, 2.6vw, 34px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1480px; margin: 0 auto; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; overflow-wrap: break-word; }
+/* The old page's clipboard gives way to the cork. */
+.room#stand::before, .room#stand::after { content: none; }
+.room#stand > * { min-width: 0; margin: 0; }
+.room#stand :is(p, li, label, legend) { font-size: 19.2px; line-height: 1.42; }
+.room#stand :is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-block: 56px min(120px, 20vh); }
+
+/* The head of the call sheet. */
+.room#stand > .top { padding: 24px var(--side) 28px; border: 0; border-bottom: 6px double #17100b; background: linear-gradient(#a3211a, #a3211a) 0 0 / 100% 12px no-repeat, #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 12px 20px rgb(0 0 0 / .6); }
+.room#stand > .top > p { max-width: 78ch; font-size: 20px; }
+.room#stand > .top nav ul { row-gap: 0; }
+.room#stand > .top nav a { display: inline-flex; align-items: center; min-height: 55px; }
+
+/* A word from the desk. What was just done to a plan stays under the bar, in sight from the button that was pressed. */
+.room#stand > .notices { display: grid; gap: 16px; justify-items: start; }
+.room#stand > .notices:empty { display: none; }
+.room#stand > .notices > * { max-width: 100%; margin: 0; padding: 14px 20px; border: 4px solid #17100b; border-left-width: 16px; border-radius: 0; background: #fff8e6; box-shadow: 0 10px 16px rgb(0 0 0 / .5); color: #17120e; font-weight: 700; text-shadow: none; }
+.room#stand > .notices > div { border-color: #6b2a04; background: #ffe2bf; }
+.room#stand > .notices > div > p { color: #4d1d02; }
+.room#stand > .notices:has(> [role='status']):not(:has(> div)) { position: sticky; z-index: 6; top: calc(var(--bar) + 8px); }
+.room#stand > .notices > [role='status'] { background: #dcefd9; }
+@media (max-height: 560px) { .room#stand > .notices:has(> [role='status']):not(:has(> div)) { position: relative; top: 0; } }
+
+/* Start: the ring card held up before the bell. */
+.room#stand > :is(.start, .running) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 24px var(--side) 30px; border: 6px solid #17100b; background: #dec48e url('/look/manila.webp') 0 0 / 512px; }
+.room#stand > :is(.start, .running) > * { margin: 0; }
+.room#stand > :is(.start, .running) > :is(a, button) { justify-self: start; min-width: min(100%, 320px); min-height: 72px; font-size: 27px; }
+.room#stand .start fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.room#stand .start fieldset > * { margin: 0; }
+.room#stand .start fieldset > legend { margin-bottom: 12px; font: 400 25px/1.2 var(--head); }
+.room#stand .start fieldset > button { justify-self: start; }
+.room#stand .start fieldset > label { display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 10px 16px; border: 3px solid #17100b; background: #fffaec; cursor: pointer; }
+.room#stand .start fieldset > label:has(input:checked) { padding-left: 24px; background: #fff3cf; box-shadow: inset 9px 0 0 #a3211a; }
+.room#stand .start fieldset > label:has(input:disabled) { border-style: dashed; background: #ddd2b6; cursor: default; }
+.room#stand .start fieldset > label > input { flex: none; width: 28px; height: 28px; }
+.room#stand .start fieldset > [aria-live]:empty { display: none; }
+
+/* The plans, pinned up. */
+.room#stand > .plans > div:first-child > h2 { font-size: 40px; }
+.room#stand > .plans > * + * { margin-top: 20px; }
+.room#stand .sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 34px 26px; align-items: stretch; }
+.room#stand .sheets:empty { display: none; }
+.room#stand .sheet { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 38px 22px 24px; border: 0; background: linear-gradient(rgb(255 255 255 / .3), transparent 40%), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 13px rgb(0 0 0 / .55); }
+.room#stand .sheet::before { content: ''; position: absolute; top: 9px; left: calc(50% - 11px); width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #ffb3a4 0 2px, #d8372a 5px, #8d1610 11px); box-shadow: 3px 6px 5px rgb(0 0 0 / .5); }
+.room#stand .sheet > * { margin: 0; }
+.room#stand .sheet > div { flex-wrap: wrap; width: 100%; gap: 10px 14px; padding-bottom: 10px; border-bottom: 4px solid #17100b; }
+.room#stand .sheet h3 { flex: 1 1 200px; font-size: 27px; }
+.room#stand .sheet > p { font: 400 19.2px/1.4 var(--typed); }
+.room#stand .sheet > button { margin-top: auto; }
+/* The one that is up on the stand: its button says so too. */
+.room#stand .up { background: #fff3cf; box-shadow: 0 0 0 5px #a3211a, 0 9px 13px rgb(0 0 0 / .55); }
+
+/* THE STAND: a black steel desk with a lip, on its post and three legs, and the sheet pinned to it. */
+.room#stand > .music { --rim: clamp(9px, 1.6vw, 22px); position: relative; margin-bottom: 150px; padding: 74px var(--side) 40px; border: var(--rim) solid; border-color: #46433d #201e1b #171513 #302d29; border-bottom-width: 34px; background: #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 0 3px #0b0a09, inset 0 0 40px rgb(120 84 40 / .26), 0 0 0 3px #0b0a09, 0 20px 24px rgb(0 0 0 / .6); }
+.room#stand > .music::before { content: ''; position: absolute; inset: calc(-1 * var(--rim) - 14px) 0 auto; height: 88px; background: url('./clothespin.svg') 9% 0 / auto 88px no-repeat, url('./clothespin.svg') 91% 0 / auto 88px no-repeat; pointer-events: none; }
+.room#stand > .music::after { content: ''; position: absolute; top: calc(100% + 34px); left: 50%; width: min(420px, 90%); height: 150px; translate: -50% 0; background: url('./stand-foot.svg') center top / 100% 100% no-repeat; pointer-events: none; }
+.room#stand .music > h2 { padding-bottom: 12px; border-bottom: 6px double #17100b; font: 400 clamp(32px, 4.4vw, 52px)/1.08 var(--slab); }
+.room#stand .music h3 { font-size: 32px; }
+.room#stand .music h4 { font-size: 26px; }
+/* What brings the room back, boxed so it is found first. */
+.room#stand .reset { margin-top: 22px; padding: 16px 20px 18px; border: 4px solid #17100b; border-left-width: 18px; background: #fff3cf; }
+.room#stand .reset > p:first-child { font: 400 24px/1.2 var(--head); }
+.room#stand .reset > p:last-child { margin-top: 6px; font-size: 21px; font-weight: 600; }
+.room#stand .music :is(.go, form button[type='submit']) { min-height: 66px; font-size: 25px; }
+.room#stand .music form legend { font: 400 24px/1.3 var(--head); }
+
+/* The cues. */
+.room#stand .cues { display: grid; gap: 0; margin: 14px 0 0; border-top: 4px solid #17100b; }
+.room#stand .cues > li { position: relative; margin: 0; padding: 20px 0 22px; border: 0; border-bottom: 2px solid rgb(23 16 11 / .55); border-radius: 0; background: none; }
+.room#stand .cues > li > div { gap: 10px 16px; align-items: center; }
+.room#stand .cues > li > div > span:first-child { border-color: #17100b; background: #17100b; color: #fff4d9; font: 400 23px/1.2 var(--typed); letter-spacing: 0; }
+.room#stand .cues h4 { font-size: 29px; }
+.room#stand .cues > li > p { margin-top: 10px; font-size: 21px; line-height: 1.42; max-width: 76ch; }
+.room#stand .cues > li > p > span:first-child { color: #7a1510; font: 400 21px/1.3 var(--head); letter-spacing: .02em; }
+
+/* What was delivered: carbon copies. */
+.room#stand > .done { padding: 24px var(--side) 34px; background: #e2d7be url('/look/news.webp') 0 0 / 512px; }
+.room#stand > .done > section { margin: 0; }
+
+@media (min-width: 980px) {
+  /* The minutes stand down the margin, so an eye finds the next cue from across the ring. */
+  .room#stand .cues > li { padding-left: 238px; }
+  .room#stand .cues > li::before { content: ''; position: absolute; inset: 0 auto 0 212px; border-left: 3px solid rgb(163 33 26 / .75); }
+  .room#stand .cues > li > div > span:first-child { position: absolute; top: 18px; left: 0; max-width: 196px; text-align: center; }
+  .room#stand > .start:has(fieldset) { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .room#stand > .start > [role='alert'] { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .room#stand .music form label { flex: 1 1 100%; min-width: 0; }
+  .room#stand .music form li label:not(:first-of-type) { flex: 1 1 40%; }
+  .room#stand .music form :is(input, select, textarea) { width: 100%; min-width: 0; }
+  .room#stand .music button, .room#stand > :is(.start, .running) > :is(a, button) { width: 100%; }
+  .room#stand .music form li button { flex: 1 1 auto; width: auto; padding-inline: 10px; }
+}
+}
+@media print {
+  .music::before, .music::after { content: none; }
+  .cues > li { break-inside: avoid; }
+}
+@media (forced-colors: active) { .room#stand :is(.sheet, .music, .start, .done) { border: 2px solid; } }
