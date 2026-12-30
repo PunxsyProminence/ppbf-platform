@@ -8,6 +8,8 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatDurationMs, formatMediaOffset } from '@/src/lib/clipTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from '@/components/TaleOfTheTape.module.css';
 
 /**
  * WHERE THE TWO COACHES DISAGREED. One clip, both readings, side by side.
@@ -165,6 +167,15 @@ function differenceText(disagreement: Disagreement): string {
 }
 
 function CalibrationReviewTable() {
+  // One page, two drawings: the read and the words are the same lines, and only what they are drawn on is chosen here. In
+  // the new look, the tale of the tape: one coach's reading on either side of a tailor's tape.
+  const newLook = useRoomLook('calibrationDesk') === 'new';
+  const hang = (old: string, tape: string, paper = false) =>
+    newLook ? { className: tape, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  // A row drawn as a card is still a row: some browsers drop a table's parts when they are laid out as anything else.
+  const part = (role: string) => (newLook ? { role } : {});
+  /** One fact on a card. Its column's name is written beside it, because the head of the table is not drawn. */
+  const cell = (label: string, tape: string) => (newLook ? { role: 'cell', className: tape, 'data-label': label } : {});
   const searchParams = useSearchParams();
   const clipId = searchParams.get('calibration_clip_id')?.trim() ?? '';
 
@@ -231,13 +242,13 @@ function CalibrationReviewTable() {
           cap is gone (OD-2026-10-02-004). The door in buildingMap.ts still files
           this surface under 'office' as structural metadata, which is the half
           of the taxonomy that decision kept. */}
-      <div className="mx-auto w-full max-w-5xl">
-        <header className="mb-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-5xl', s.room)}>
+        <header {...hang('mb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Front Office · Calibration</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+          <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>
             Calibration Review
           </h1>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.lead}`)}>
             Both independent readings of one study clip, side by side. Read-only: nothing on this
             page settles anything, and no action recorded by one coach and not the other is
             evidence that it did not happen — only that it was not annotated.
@@ -256,7 +267,7 @@ function CalibrationReviewTable() {
             has to keep meaning what it says. Red itself is not reserved
             (OD-2026-09-29-001); the --locked meaning is kept. */}
         {errorMessage && (
-          <div className="alert alert--warning" role="alert">
+          <div {...hang('alert alert--warning', `alert alert--warning ${s.note}`)} role="alert">
             <span className="alert-icon" aria-hidden="true">▲</span>
             <div className="alert-body">
               <p className="alert-title">Not shown</p>
@@ -266,7 +277,7 @@ function CalibrationReviewTable() {
         )}
 
         {loading && !errorMessage && (
-          <div className="flex justify-center py-[var(--s7)]">
+          <div {...hang('flex justify-center py-[var(--s7)]', s.wait, true)}>
             <span className="working">Loading both readings…</span>
           </div>
         )}
@@ -274,21 +285,21 @@ function CalibrationReviewTable() {
         {pairSelectionRequired && (
           <section
             data-testid="pair-selection"
-            className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]"
+            {...hang('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.which, true)}
           >
             {/* NOT the --locked medical stop. A clip waiting on a choice is not
                 a person who may not participate, and borrowing that signal
                 here blunts the one that has to keep meaning what it says. */}
-            <p className="alert alert--warning mb-[var(--s3)]">
+            <p {...hang('alert alert--warning mb-[var(--s3)]', `alert alert--warning ${s.note}`)}>
               <span aria-hidden="true">▲</span>{' '}
               This clip has {candidates.length} submitted readings. A comparison reads exactly
               two, and which two is yours to choose — nothing here picks for you.
             </p>
-            <ul className="flex flex-col gap-[var(--s2)]">
+            <ul {...hang('flex flex-col gap-[var(--s2)]', s.pairs)}>
               {candidatePairs(candidates).map(([a, b]) => (
                 <li key={`${a.annotation_set_id}:${b.annotation_set_id}`}>
                   <a
-                    className="underline"
+                    {...hang('underline', s.pair)}
                     href={`/admin/calibration/review?calibration_clip_id=${encodeURIComponent(clipId)}`
                       + `&set_a=${encodeURIComponent(a.annotation_set_id)}`
                       + `&set_b=${encodeURIComponent(b.annotation_set_id)}`}
@@ -303,18 +314,18 @@ function CalibrationReviewTable() {
 
         {comparison && clip && (
           <>
-            <section className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+            <section {...hang('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.bill, true)}>
+              <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>
                 Clip {clip.clip_code}
               </h2>
-              <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
+              <p {...(newLook ? { className: s.facts } : { className: 't-data mt-[var(--s2)]', style: { fontSize: 'var(--t-xs)' } })}>
                 {formatDurationMs(clip.end_ms - clip.start_ms)} · sampled for{' '}
                 {clip.primary_sampling_reason} · vocabulary {comparison.ontologyVersion}
               </p>
               {/* The matching rule travels with every comparison and is stated
                   here rather than assumed, because it decides which two marks
                   count as the same moment -- and it is not calibrated. */}
-              <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+              <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.rule}`)}>
                 Pairing rule: {comparison.matchingPolicy.policyVersion}, tolerance{' '}
                 {comparison.matchingPolicy.overlapToleranceMs}ms —{' '}
                 {comparison.matchingPolicy.calibrationState}.{' '}
@@ -322,29 +333,32 @@ function CalibrationReviewTable() {
                   ? `Marks whose spans overlap pair first; a mark that overlaps nothing pairs with one within ${comparison.matchingPolicy.overlapToleranceMs}ms, and time differences of ${comparison.matchingPolicy.overlapToleranceMs}ms or less are not disagreements.`
                   : 'Two marks are the same moment only when the spans the coaches actually drew overlap.'}
               </p>
-              <p className="t-data mt-[var(--s3)]" style={{ fontSize: 'var(--t-xs)' }}>
+              <p {...(newLook ? { className: s.corners } : { className: 't-data mt-[var(--s3)]', style: { fontSize: 'var(--t-xs)' } })}>
                 A: {comparison.annotatorAccountIdA} · B: {comparison.annotatorAccountIdB}
               </p>
             </section>
 
-            <section className="mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger">
-                <caption className="text-left">Every action either coach marked</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Pairing</th>
-                    <th scope="col">Coach A read</th>
-                    <th scope="col">Coach B read</th>
-                    <th scope="col">What differs</th>
+            <section {...hang('mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.tale)}>
+              <table {...hang('ledger', s.rounds)} {...part('table')}>
+                <caption {...hang('text-left', s.caption)}>Every action either coach marked</caption>
+                <thead {...part('rowgroup')}>
+                  <tr {...part('row')}>
+                    <th scope="col" {...part('columnheader')}>Pairing</th>
+                    <th scope="col" {...part('columnheader')}>Coach A read</th>
+                    <th scope="col" {...part('columnheader')}>Coach B read</th>
+                    <th scope="col" {...part('columnheader')}>What differs</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody {...part('rowgroup')}>
                   {comparison.pairings.map((pairing) => (
-                    <tr key={pairing.eventA?.event_id ?? pairing.eventB?.event_id}>
-                      <td>{outcomeLabel(pairing)}</td>
-                      <td>{readingText(pairing.eventA)}</td>
-                      <td>{readingText(pairing.eventB)}</td>
-                      <td>
+                    <tr
+                      key={pairing.eventA?.event_id ?? pairing.eventB?.event_id}
+                      {...(newLook ? { role: 'row', className: s.round, 'data-paper': true } : {})}
+                    >
+                      <td {...cell('Pairing', s.outcome)}>{outcomeLabel(pairing)}</td>
+                      <td {...cell('Coach A read', pairing.eventA ? s.read : s.blank)}>{readingText(pairing.eventA)}</td>
+                      <td {...cell('Coach B read', pairing.eventB ? s.read : s.blank)}>{readingText(pairing.eventB)}</td>
+                      <td {...cell('What differs', s.differs)}>
                         {pairing.disagreements.length === 0 ? (
                           pairing.outcome === 'MATCHED'
                             ? 'Nothing — both readings agree on every field'
@@ -365,16 +379,16 @@ function CalibrationReviewTable() {
               </table>
 
               {comparison.pairings.length === 0 && (
-                <p className="t-body mt-[var(--s3)]">
+                <p {...hang('t-body mt-[var(--s3)]', `t-body ${s.none}`, true)}>
                   Both coaches submitted and neither marked anything on this clip.
                 </p>
               )}
             </section>
 
             {counts && (
-              <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-                <table className="ledger">
-                  <caption className="text-left">
+              <section {...hang('mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.tally, true)}>
+                <table {...hang('ledger', s.ruled)}>
+                  <caption {...hang('text-left', s.head)}>
                     Disagreements by category — counts, with no denominator
                   </caption>
                   <thead>
@@ -395,7 +409,7 @@ function CalibrationReviewTable() {
                     ))}
                   </tbody>
                 </table>
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.rule}`)}>
                   There is no overall agreement figure here, and that is deliberate. A rate needs
                   a decision about what it is a rate of, and the weights that would collapse
                   fifteen categories into one number have not been measured.
@@ -405,7 +419,7 @@ function CalibrationReviewTable() {
           </>
         )}
 
-        <div className="mt-[var(--s6)]">
+        <div {...hang('mt-[var(--s6)]', s.doors)}>
           <BackHome />
         </div>
       </div>

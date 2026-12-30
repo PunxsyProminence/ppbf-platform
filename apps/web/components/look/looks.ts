@@ -80,6 +80,7 @@ export const LOOK_FOR_EVERYBODY = {
   attemptLog: 'new',
   portraits: 'new',
   learningRules: 'new',
+  calibrationDesk: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
