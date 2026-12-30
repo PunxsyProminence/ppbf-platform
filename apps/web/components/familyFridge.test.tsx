@@ -301,3 +301,22 @@ describe('a note that does not know says so', () => {
     expect(note(/From the coach/)).toHaveTextContent('No messages yet.');
   });
 });
+
+/* The words are as large as the gym floor's in the new look alone, on every tab: jsdom reads no stylesheet, so what is held
+   is the mark the sizes hang on, and that the old look has neither it nor anything new round its parts. */
+it('is written large in the new look, and the old look keeps its own sizes and its own boxes', async () => {
+  for (const tab of ['Overview', 'Messages']) {
+    const hub = async (look: Look) => {
+      const box = await open(look);
+      if (tab !== 'Overview') await press(tab, box.querySelector('.ge-family__rail') as HTMLElement);
+      return box.firstElementChild as HTMLElement;
+    };
+    const large = await hub('new');
+    expect(large).toHaveAttribute('data-surface', 'kiosk');
+    expect(within(large).getByText('Parent Floor tasks').closest('.tiles')).not.toBeNull();
+    const old = await hub('old');
+    expect(old).not.toHaveAttribute('data-surface');
+    expect(old.className).toBe('ge-family on-canvas min-h-screen rounded-[var(--r-lg)] font-sans text-[color:var(--hide-900)]');
+    expect(within(old).getByText('Parent Floor tasks').closest('.tiles')).toBeNull();
+  }
+});

@@ -39,12 +39,12 @@
   .goals > .goal:nth-child(even) { translate: 8px 0; }
 
   /* The cue. */
-  .cue.cue { justify-self: stretch; display: grid; place-items: center; min-height: 170px; margin: 0; padding: 26px 48px 30px; background: url('/look/tape.webp') center / 100% 100% no-repeat; filter: drop-shadow(0 8px 8px rgb(0 0 0 / .45)); font: 700 clamp(40px, 5vw, 70px)/1.02 var(--marker); text-align: center; text-wrap: balance; overflow-wrap: anywhere; rotate: -1.4deg; }
+  .cue.cue { justify-self: stretch; display: grid; place-items: center; min-height: 170px; margin: 0; padding: 26px 48px 30px; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; filter: drop-shadow(0 8px 8px rgb(0 0 0 / .45)); font: 700 clamp(40px, 5vw, 70px)/1.02 var(--marker); text-align: center; text-wrap: balance; overflow-wrap: anywhere; rotate: -1.4deg; }
   .kind.kind { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0; padding: 10px 18px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .5); font-size: 20px; font-weight: 700; line-height: 1.35; }
   .kind > button, .strip > button { flex: none; margin-left: auto; }
 
   .strips { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; margin: 0; padding: 0; list-style: none; }
-  .strips > .strip { display: flex; align-items: center; gap: 12px; min-height: 78px; padding: 10px 26px 14px; background: url('/look/tape.webp') center / 100% 100% no-repeat; font: 700 28px/1.1 var(--marker); }
+  .strips > .strip { display: flex; align-items: center; gap: 12px; min-height: 78px; padding: 10px 26px 14px; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; font: 700 28px/1.1 var(--marker); }
 
   /* Where a cue is written: a sheet by the mirror, and the roll it will go on. */
   .write.write, .see.see { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: start; gap: 18px; padding: 30px 28px 34px; box-shadow: inset 0 0 30px rgb(120 84 40 / .22), 0 14px 20px rgb(0 0 0 / .6); font-size: 20px; line-height: 1.45; }

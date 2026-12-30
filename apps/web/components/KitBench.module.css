@@ -24,7 +24,7 @@
 
   /* Whose stall it is: a strip off the trainer's roll, stuck over it and written on. */
   .tape { --head: var(--marker); position: relative; isolation: isolate; justify-self: start; max-width: 100%; margin: 0 0 14px; padding: 12px 40px 13px 30px; font-size: 38px; -webkit-text-stroke: .9px currentColor; overflow-wrap: anywhere; rotate: -.6deg; }
-  .tape::before { content: ''; position: absolute; inset: 0; z-index: -1; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
+  .tape::before { content: ''; position: absolute; inset: 0; z-index: -1; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; }
   .place { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .lines { display: grid; justify-items: start; }
   .slip.slip { justify-self: start; max-width: 62ch; margin: 0; padding: 14px 22px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .55); font-size: 20px; line-height: 1.42; }
@@ -54,7 +54,7 @@
   .card:has(.finishes) { width: 100%; }
   .cardName.cardName { padding-bottom: 8px; border-bottom: 5px solid #17100b; font-size: 32px; line-height: 1.1; }
   .finish { font-size: 21px; font-weight: 700; }
-  .pinned.pinned { justify-self: start; margin-inline: -10px; padding: 14px 36px 15px 32px; background: url('/look/tape.webp') center / 100% 100% no-repeat; font: 700 30px/1.12 var(--marker); rotate: -.7deg; }
+  .pinned.pinned { justify-self: start; margin-inline: -10px; padding: 14px 36px 15px 32px; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; font: 700 30px/1.12 var(--marker); rotate: -.7deg; }
   .small.small { display: block; margin-bottom: 12px; padding: 0; font: 800 22px/1.2 var(--font-body); }
   .finishes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
   .finishes > :is(legend, p) { grid-column: 1 / -1; }

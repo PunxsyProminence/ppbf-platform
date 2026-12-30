@@ -44,6 +44,8 @@
   .kind { flex: 1 1 150px; font-size: 18px; line-height: 1.25; }
   .says { --ink: var(--ink-of); order: 1; flex: 1 1 100%; margin: 0; font: 400 var(--set, 30px)/1.1 var(--face); }
   .by { order: 2; flex: 1 1 100%; margin: 0; padding-top: 9px; border-top: 3px solid currentColor; font: 700 18px/1.35 var(--font-body); }
+  .line > span:first-child { font-size: 17px; line-height: 1.2; }
+  .line > span:first-child > i { font-size: 1em; }
   .line > button { order: 3; margin-top: auto; }
   .big { --set: clamp(38px, 4.4vw, 50px); }
   .middling { --set: 31px; }
