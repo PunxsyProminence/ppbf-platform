@@ -6,9 +6,12 @@ import { useEffect, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import OnTheFloorClassesLine from '@/components/OnTheFloorClassesLine';
+import { useRoomLook } from '@/components/look/roomLook';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
+
+import s from './KeyCabinet.module.css';
 
 interface WorkspaceNotice {
   announcement_id: string;
@@ -73,6 +76,11 @@ function formatNoticeDate(value: string): string {
 }
 
 function WorkspaceContent() {
+  // One page, two drawings: the panels, or the key cabinet of the new look. Reads, words and links are the same lines.
+  const newLook = useRoomLook('myWorkspace') === 'new';
+  const on = (panel: string, cabinet: string) => (newLook ? cabinet : panel);
+  const paper = newLook ? { 'data-paper': true } : {};
+  const titled = (size: string) => (newLook ? { className: s.title } : { className: 't-command', style: { fontSize: size } });
   const session = usePilotSession();
   const [notices, setNotices] = useState<WorkspaceNotice[]>([]);
   const [noticesLoading, setNoticesLoading] = useState(true);
@@ -124,14 +132,14 @@ function WorkspaceContent() {
     /* Law 6: a staff/volunteer workspace is a staff surface -- ink leather,
        the front-office room, not the family canvas it wore before. */
     <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto flex min-h-screen w-full max-w-[1200px] flex-col gap-[var(--s6)] px-[var(--s5)] py-[var(--s6)]">
-        <header className="flex flex-col gap-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] md:flex-row md:items-end md:justify-between">
+      <div className={on('mx-auto flex min-h-screen w-full max-w-[1200px] flex-col gap-[var(--s6)] px-[var(--s5)] py-[var(--s6)]', s.room)}>
+        <header className={on('flex flex-col gap-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] md:flex-row md:items-end md:justify-between', s.top)}>
           <div>
-            <p className="t-eyebrow">Workspace</p>
+            <p className={on('t-eyebrow', `t-eyebrow ${s.where}`)}>Workspace</p>
             <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-2xl)' }}>
               {roleLabel ? `${roleLabel} Workspace` : 'Workspace'}
             </h1>
-            <p className="t-body mt-[var(--s3)] max-w-[64ch]">
+            <p className={on('t-body mt-[var(--s3)] max-w-[64ch]', s.lead)}>
               Your account is active at the gym. This page holds the notices you can see and the
               surfaces your role can open.
             </p>
@@ -144,45 +152,45 @@ function WorkspaceContent() {
         </header>
 
         {/* What is running on the floor now, and how many are here (lane W4-3, FN-4b). */}
-        <OnTheFloorClassesLine reader="staff" />
+        <OnTheFloorClassesLine reader="staff" className={on('', s.floor)} />
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Your Account</h2>
+        <section className={on('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.plate)}>
+          <h2 {...titled('var(--t-md)')}>Your Account</h2>
           {/* The role in words. The raw account and organization ids are not
               shown (lane AS-10, AS10-6a, OFF-18; Overwatch Q14 A): they meant
               nothing to the person reading, and the session route sends no
               name to show instead. No server change. */}
-          <dl className="mt-[var(--s4)]">
+          <dl className={on('mt-[var(--s4)]', '')}>
             <div>
-              <dt className="t-label">Role</dt>
-              <dd className="t-body mt-[var(--s2)]">
+              <dt className={on('t-label', '')}>Role</dt>
+              <dd className={on('t-body mt-[var(--s2)]', '')}>
                 {session.loading ? 'Loading...' : roleLabel || 'Unknown'}
               </dd>
             </div>
           </dl>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Gym Notices</h2>
-          <p className="t-muted mt-[var(--s2)]">
+        <section className={on('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.slips)} {...paper}>
+          <h2 {...titled('var(--t-md)')}>Gym Notices</h2>
+          <p className={on('t-muted mt-[var(--s2)]', '')}>
             Posted by coaches, admins, and the board for your organization.
           </p>
 
           {noticesLoading ? (
-            <p className="t-label mt-[var(--s4)]">Loading notices...</p>
+            <p className={on('t-label mt-[var(--s4)]', s.state)}>Loading notices...</p>
           ) : noticesError ? (
-            <p role="status" className="t-body mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] px-[var(--s4)] py-[var(--s3)]">
+            <p role="status" className={on('t-body mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] px-[var(--s4)] py-[var(--s3)]', `${s.state} ${s.unread}`)}>
               {noticesError}
             </p>
           ) : notices.length === 0 ? (
-            <p className="t-muted mt-[var(--s4)]">No notices have been posted yet.</p>
+            <p className={on('t-muted mt-[var(--s4)]', s.state)}>No notices have been posted yet.</p>
           ) : (
-            <ul className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <ul className={on('mt-[var(--s4)] space-y-[var(--s3)]', '')}>
               {/* Each notice is a paper slip tacked to the leather board. */}
               {notices.map((notice) => (
-                <li key={notice.announcement_id} className="mat-paper rounded-[var(--r-sm)] p-[var(--s4)]">
-                  <p className="t-typed text-[length:var(--t-sm)] leading-relaxed">{notice.message}</p>
-                  <p className="mt-[var(--s2)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--hide-600)]">
+                <li key={notice.announcement_id} className={on('mat-paper rounded-[var(--r-sm)] p-[var(--s4)]', s.slip)}>
+                  <p className={on('t-typed text-[length:var(--t-sm)] leading-relaxed', '')}>{notice.message}</p>
+                  <p className={on('mt-[var(--s2)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--hide-600)]', s.by)}>
                     {notice.author_name} · {notice.author_role} · {formatNoticeDate(notice.created_at)}
                   </p>
                 </li>
@@ -191,16 +199,16 @@ function WorkspaceContent() {
           )}
         </section>
 
-        <section className="space-y-[var(--s4)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>What You Can Open</h2>
-          <div className="grid gap-[var(--s4)] md:grid-cols-2">
+        <section className={on('space-y-[var(--s4)]', s.cabinet)}>
+          <h2 {...titled('var(--t-md)')}>What You Can Open</h2>
+          <div className={on('grid gap-[var(--s4)] md:grid-cols-2', s.keys)}>
             {WORKSPACE_SURFACES.map((surface) => (
-              <article key={surface.href} className="mat-leather--raised flex flex-col justify-between rounded-[var(--r-lg)] p-[var(--s5)]">
+              <article key={surface.href} className={on('mat-leather--raised flex flex-col justify-between rounded-[var(--r-lg)] p-[var(--s5)]', s.key)}>
                 <div>
-                  <h3 className="t-command" style={{ fontSize: 'var(--t-sm)' }}>{surface.label}</h3>
-                  <p className="t-body mt-[var(--s3)]">{surface.description}</p>
+                  <h3 {...(newLook ? { className: s.tag } : titled('var(--t-sm)'))}>{surface.label}</h3>
+                  <p className={on('t-body mt-[var(--s3)]', '')}>{surface.description}</p>
                 </div>
-                <Link href={surface.href} className="btn btn--ghost mt-[var(--s4)] self-start">
+                <Link href={surface.href} className={on('btn btn--ghost mt-[var(--s4)] self-start', 'btn btn--ghost')}>
                   Open {surface.label}
                 </Link>
               </article>
@@ -208,12 +216,12 @@ function WorkspaceContent() {
           </div>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section className={on('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.bare)}>
           {/* The body underneath was already kind and procedural; only the
               heading was filing-cabinet language for "here is what your sign-in
               does not open". */}
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>What Your Sign-In Does Not Open</h2>
-          <p className="t-body mt-[var(--s3)] max-w-[64ch]">
+          <h2 {...titled('var(--t-md)')}>What Your Sign-In Does Not Open</h2>
+          <p className={on('t-body mt-[var(--s3)] max-w-[64ch]', '')}>
             {/* Reworded for the line above (lane W4-3, FN-4b; QH, GO on #2192, 7206014991; QK B, 7210837384). */}
             Athlete records, the class schedule and attendance records, video, intake review, and the admin
             and board consoles are not part of staff or volunteer access. The line above shows only the

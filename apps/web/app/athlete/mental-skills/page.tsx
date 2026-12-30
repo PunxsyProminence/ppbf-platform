@@ -8,6 +8,8 @@ import MentalSkillsView, {
   type MentalGoal,
   type MentalSkillsData,
 } from '@/components/MentalSkillsView';
+import m from '@/components/HeadGameMirror.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import {
@@ -56,6 +58,11 @@ interface FamilyBlock {
 }
 
 export default function AthleteMentalSkillsPage() {
+  // The page's own drawing in the new look: the mirror fighters shadow-box in. One page, two drawings: the reads, the
+  // actions and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('headGame') === 'new';
+  const hang = (old: string, glass: string, paper = false) =>
+    newLook ? { className: glass, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [data, setData] = useState<MentalSkillsData | null>(null);
   const [state, setState] = useState<LoadState>('loading');
   const [goals, setGoals] = useState<MentalGoal[]>([]);
@@ -195,19 +202,19 @@ export default function AthleteMentalSkillsPage() {
       allowedRoles={['athlete']}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', `${m.page} ${m.own}`)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', m.top)}>
           <p className="t-eyebrow">Athlete Development</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Mental Skills</h1>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Mental Skills</h1>
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', m.seen, true)}>
             Your self-talk cue and your imagery sessions. {VISIBILITY_LINES.athlete}
           </p>
-          <Link href="/athlete/dashboard" className="btn btn--ghost mt-[var(--s4)]">
+          <Link href="/athlete/dashboard" className={newLook ? 'btn btn--ghost' : 'btn btn--ghost mt-[var(--s4)]'}>
             Back to your workspace
           </Link>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', m.mirror)}>
           <MentalSkillsView
             state={state}
             data={data}
@@ -216,24 +223,25 @@ export default function AthleteMentalSkillsPage() {
             subjectLabel="your"
             onRemove={(entryId) => void removeEntry(entryId)}
             removing={saving}
+            mirror={newLook}
           />
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="cue-form-heading">
-          <h2 id="cue-form-heading" className="t-eyebrow">Choose a self-talk cue</h2>
-          <p className="t-body">{SELF_TALK_EXPLAINER}</p>
-          <label htmlFor="cue-text" className="t-label">Your cue, in your own words</label>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]', m.write, true)} aria-labelledby="cue-form-heading">
+          <h2 id="cue-form-heading" {...hang('t-eyebrow', m.heading)}>Choose a self-talk cue</h2>
+          <p {...hang('t-body', m.words)}>{SELF_TALK_EXPLAINER}</p>
+          <label htmlFor="cue-text" {...hang('t-label', m.label)}>Your cue, in your own words</label>
           <input
             id="cue-text"
             value={cueText}
             maxLength={CUE_MAX}
             onChange={(event) => { setCueText(event.target.value); setMessage(''); }}
-            className="input input--kiosk"
+            {...hang('input input--kiosk', `input input--kiosk ${m.typed}`)}
           />
-          <fieldset className="space-y-[var(--s2)]">
-            <legend className="t-label">Which kind is it?</legend>
+          <fieldset {...hang('space-y-[var(--s2)]', m.kinds)}>
+            <legend {...hang('t-label', m.label)}>Which kind is it?</legend>
             {(Object.keys(CUE_KIND_LABELS) as SelfTalkCueKind[]).map((kind) => (
-              <label key={kind} className="t-data flex items-center gap-[var(--s2)] min-h-[var(--tap)]">
+              <label key={kind} {...hang('t-data flex items-center gap-[var(--s2)] min-h-[var(--tap)]', m.choice)}>
                 <input
                   type="radio"
                   name="cue-kind"
@@ -250,16 +258,16 @@ export default function AthleteMentalSkillsPage() {
           </button>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="imagery-heading">
-          <h2 id="imagery-heading" className="t-eyebrow">Imagery session</h2>
-          <p className="t-label m-0">From the drill {IMAGERY_SOURCE.drillName}</p>
-          <ol className="list-decimal pl-[var(--s5)] space-y-[var(--s2)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]', m.see, true)} aria-labelledby="imagery-heading">
+          <h2 id="imagery-heading" {...hang('t-eyebrow', m.heading)}>Imagery session</h2>
+          <p {...hang('t-label m-0', m.label)}>From the drill {IMAGERY_SOURCE.drillName}</p>
+          <ol {...hang('list-decimal pl-[var(--s5)] space-y-[var(--s2)]', m.steps)}>
             {IMAGERY_STEPS.map((step) => (
-              <li key={step} className="t-body">{step}</li>
+              <li key={step} {...hang('t-body', m.step)}>{step}</li>
             ))}
           </ol>
-          <p className="t-body">{IMAGERY_AFTER}</p>
-          <label htmlFor="imagery-minutes" className="t-label">Minutes</label>
+          <p {...hang('t-body', m.words)}>{IMAGERY_AFTER}</p>
+          <label htmlFor="imagery-minutes" {...hang('t-label', m.label)}>Minutes</label>
           <input
             id="imagery-minutes"
             type="number"
@@ -269,7 +277,7 @@ export default function AthleteMentalSkillsPage() {
             step={1}
             value={minutes}
             onChange={(event) => { setMinutes(event.target.value); setMessage(''); }}
-            className="input input--kiosk"
+            {...hang('input input--kiosk', `input input--kiosk ${m.minutes}`)}
           />
           <button type="button" onClick={() => void logSession()} disabled={saving} className="btn btn--kiosk disabled:opacity-50">
             Log session
@@ -277,7 +285,7 @@ export default function AthleteMentalSkillsPage() {
         </section>
 
         {/* Always mounted: a live region inserted already filled is often not announced. */}
-        <p className="t-body" role="status">{message}</p>
+        <p {...hang('t-body', m.sticky, true)} role="status">{message}</p>
       </div>
     </RoleStandaloneView>
   );

@@ -12,6 +12,8 @@ jest.mock('@/src/server/pilot/pageGuard', () => ({ requirePageRole: (...args: un
 jest.mock('@/src/server/pilot/gymSetupStatus', () => ({ readGymSetupStatus: (...args: unknown[]) => mockReadGymSetupStatus(...args) }));
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a> }));
 
+import { LOOK_KEY } from '@/components/look/looks';
+
 import GymSetupPage from './page';
 
 beforeEach(() => {
@@ -110,4 +112,27 @@ test('a step with a second screen shows both links, in order; other steps show o
     ['Add a guardian', '/admin/people?tab=invite-staff'],
     ['Media Consent Audit', '/admin/athlete-consent'],
   ]);
+});
+
+/* The new look is the same page written larger: no word, link or order is its own. */
+test('in the new look it is the same page, larger', async () => {
+  mockReadGymSetupStatus.mockResolvedValue([
+    { key: 'class', title: 'A class on the schedule', state: 'to_do', detail: 'No upcoming class yet.', href: '/schedule', linkLabel: 'Schedule a class' },
+    { key: 'tv', title: 'A gym TV paired', state: 'optional', detail: 'No TV paired.', href: null, linkLabel: null },
+  ]);
+  const draw = async (look: 'old' | 'new') => {
+    window.localStorage.setItem(LOOK_KEY, look);
+    const page = render(await GymSetupPage());
+    const main = page.container.querySelector('main') as HTMLElement;
+    const seen = { words: main.textContent, links: [...main.querySelectorAll('a')].map((one) => one.getAttribute('href')), large: main.getAttribute('data-surface') };
+    page.unmount();
+    return seen;
+  };
+  const old = await draw('old');
+  const now = await draw('new');
+  window.localStorage.clear();
+  expect(old.words).toContain('No upcoming class yet.');
+  expect(old.links).toEqual(['/schedule']);
+  expect(old.large).toBeNull();
+  expect(now).toEqual({ ...old, large: 'kiosk' });
 });

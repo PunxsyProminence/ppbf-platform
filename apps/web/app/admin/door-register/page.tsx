@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
 import ChromeLink from '@/components/ChromeLink';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -13,6 +13,9 @@ import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleS
 import type { ClubRole } from '@/components/roleRoutes';
 import BackHome from '@/components/BackHome';
 import { useRoomNames } from '@/src/client/roomNames';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './BoundBook.module.css';
 
 /**
  * THE DOOR REGISTER — a map of the building, NOT a window into an account.
@@ -132,7 +135,18 @@ function subjectRole(subject: Subject): ClubRole | null {
   return subject === SIGNED_OUT ? null : subject;
 }
 
+/** In the new look the tabs and the pages are one bound book: shut until a role is picked, and then open. */
+function BoundBook({ bound, open, children }: Readonly<{ bound: boolean; open: boolean; children: ReactNode }>) {
+  return bound ? <div className={`${s.book} ${open ? s.open : s.shut}`}>{children}</div> : <>{children}</>;
+}
+
 export default function DoorRegisterPage() {
+  /* One page, two drawings: what is read, what is a link and every word are the same lines below, and only what they are
+     drawn on is chosen here. */
+  const newLook = useRoomLook('doorRegister') === 'new';
+  const hang = (old: string | undefined, drawn: string | undefined, marks: object = {}) => (newLook ? { className: drawn, ...marks } : { className: old });
+  // On a phone each row of the register is drawn as an entry of its own, so the table says in words that it is one.
+  const part = (role: string) => (newLook ? { role } : {});
   /* The reader's own session, read the way the corridor and the card catalog
      read it -- from the store, not from a request. This decides which rows are
      links and nothing else. */
@@ -165,10 +179,10 @@ export default function DoorRegisterPage() {
   return (
     <RoleSessionGate allowedRoles={['admin', 'platform_owner']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-        <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-5xl space-y-[var(--s5)]', s.room)}>
           {/* The desk lamp — the office's own fixture, over the desk you are
               standing at (Room DNA: plank wall, desk lamp, paper forms). */}
-          <header className="relative mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          <header {...hang('relative mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
             <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
             <p className="t-eyebrow">Admin Workspace</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Door Register</h1>
@@ -187,16 +201,17 @@ export default function DoorRegisterPage() {
             </div>
           </header>
 
+          <BoundBook bound={newLook} open={subject !== null}>
           {/* The form on the desk. Levers rather than a <select>, because the
               set is small and the whole point of the page is to move between
               roles quickly; aria-pressed carries which one is pulled, the same
               way the tab rail on /admin/people states its current tab. */}
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-eyebrow" id="register-subject-label">Read the register for</h2>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.index)}>
+            <h2 {...hang('t-eyebrow', s.asks)} id="register-subject-label">Read the register for</h2>
             <div
               role="group"
               aria-labelledby="register-subject-label"
-              className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]"
+              {...hang('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.tabs, { 'data-own': true })}
             >
               {SUBJECTS.map((option) => (
                 <button
@@ -204,9 +219,9 @@ export default function DoorRegisterPage() {
                   type="button"
                   aria-pressed={subject === option}
                   onClick={() => setSubject(option)}
-                  className={`btn--lever min-h-[44px] ${
+                  {...hang(`btn--lever min-h-[44px] ${
                     subject === option ? 'border-[color:var(--brass-400)] text-[color:var(--bone-100)]' : ''
-                  }`}
+                  }`, s.tab)}
                 >
                   {SUBJECT_LABEL[option]}
                 </button>
@@ -214,7 +229,7 @@ export default function DoorRegisterPage() {
             </div>
 
             {subject !== null && SUBJECT_NOTE[subject] ? (
-              <p className="t-body mt-[var(--s4)] max-w-3xl" style={{ fontSize: 'var(--t-sm)' }}>
+              <p {...hang('t-body mt-[var(--s4)] max-w-3xl', s.note, { 'data-paper': true })} style={{ fontSize: 'var(--t-sm)' }}>
                 {SUBJECT_NOTE[subject]}
               </p>
             ) : null}
@@ -223,7 +238,7 @@ export default function DoorRegisterPage() {
           {subject === null ? (
             /* The desk before anybody has asked for anything. The DNA's own
                named motion for an office surface with nothing on it yet. */
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div {...hang('mat-leather rounded-[var(--r-lg)]', s.cover)}>
               <div className="empty">
                 <div className="empty-glyph" aria-hidden="true">▤</div>
                 <div className="empty-title">No role picked yet</div>
@@ -243,8 +258,8 @@ export default function DoorRegisterPage() {
             <>
               {/* Stated before the register rather than after it, because it is
                   the one thing a reader can get wrong here. */}
-              <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-                <h2 className="t-eyebrow">About the links below</h2>
+              <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.pasted, { 'data-paper': true })}>
+                <h2 {...hang('t-eyebrow', s.asks)}>About the links below</h2>
                 <p className="t-body mt-[var(--s3)] max-w-3xl">
                   A link opens the real page <strong>with your own permissions</strong>, never with{' '}
                   {SUBJECT_LABEL[subject]}&rsquo;s. There is no way to walk through a door as somebody
@@ -254,7 +269,7 @@ export default function DoorRegisterPage() {
                 </p>
               </section>
 
-              <section className="mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
+              <section {...hang('mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', `mat-paper ${s.page}`)}>
                 <div className="mb-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
                   <span className="stamp stamp--brass stamp--flat stamp--sm">Structure only</span>
                   <span className="t-label">
@@ -268,9 +283,9 @@ export default function DoorRegisterPage() {
                     here rather than repeated down forty rows of the sheet.
                     There is no empty branch under this: every role sees at
                     least the OPEN surfaces, so a register is never blank. */}
-                <dl className="mb-[var(--s4)] grid gap-[var(--s2)] sm:grid-cols-2">
+                <dl {...hang('mb-[var(--s4)] grid gap-[var(--s2)] sm:grid-cols-2', s.contents)}>
                   {groups.map((group) => (
-                    <div key={group.room} className="flex flex-wrap items-baseline gap-[var(--s2)]">
+                    <div key={group.room} {...hang('flex flex-wrap items-baseline gap-[var(--s2)]', undefined)}>
                       <dt className="t-label">
                         {roomNames.room(group.room)} · {group.doors.length}
                       </dt>
@@ -288,26 +303,26 @@ export default function DoorRegisterPage() {
                     the page. The Room column then repeats that per row on
                     purpose, so a single row lifted out of the sheet still says
                     which room it belongs to. */}
-                <table className="ledger">
-                  <caption className="text-left">
+                <table {...hang('ledger', `ledger ${s.ruled}`, part('table'))}>
+                  <caption {...hang('text-left', s.caption)}>
                     Doors open to {SUBJECT_LABEL[subject]}
                   </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Room</th>
-                      <th scope="col">Door</th>
-                      <th scope="col">Path</th>
-                      <th scope="col">Opens for you</th>
+                  <thead {...part('rowgroup')}>
+                    <tr {...part('row')}>
+                      <th scope="col" {...part('columnheader')}>Room</th>
+                      <th scope="col" {...part('columnheader')}>Door</th>
+                      <th scope="col" {...part('columnheader')}>Path</th>
+                      <th scope="col" {...part('columnheader')}>Opens for you</th>
                     </tr>
                   </thead>
                   {groups.map((group) => (
-                    <tbody key={group.room}>
+                    <tbody key={group.room} {...part('rowgroup')}>
                       {group.doors.map((door) => {
                         const readerCanOpen = openToViewer.has(door.href);
                         return (
-                          <tr key={door.href}>
-                            <td>{roomNames.room(group.room)}</td>
-                            <td>
+                          <tr key={door.href} {...part('row')}>
+                            <td {...hang(undefined, s.inRoom, part('cell'))}>{roomNames.room(group.room)}</td>
+                            <td {...hang(undefined, s.door, part('cell'))}>
                               {readerCanOpen ? (
                                 /* Underline stated, ink inherited. The base
                                    `a` rule already resolves to --brass-800 on
@@ -333,8 +348,8 @@ export default function DoorRegisterPage() {
                               )}
                               {door.hint ? <span className="ledger-id block">{door.hint}</span> : null}
                             </td>
-                            <td className="rule-v">{door.href}</td>
-                            <td className="rule-v">
+                            <td {...hang('rule-v', s.path, part('cell'))}>{door.href}</td>
+                            <td {...hang('rule-v', readerCanOpen ? s.ajar : s.barred, part('cell'))}>
                               {readerCanOpen ? 'Yes — with your own access' : 'No — not a door you hold'}
                             </td>
                           </tr>
@@ -346,6 +361,7 @@ export default function DoorRegisterPage() {
               </section>
             </>
           )}
+          </BoundBook>
         </div>
       </main>
     </RoleSessionGate>

@@ -198,7 +198,7 @@ export default function AdminCustomizePage() {
 
   if (shownAccess === 'checking') {
     return (
-      <main className="room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]">
+      <main className="room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]" data-surface={newLook ? 'kiosk' : undefined}>
         <p className="working">Opening the customization drawer</p>
       </main>
     );
@@ -206,7 +206,7 @@ export default function AdminCustomizePage() {
 
   if (shownAccess === 'denied') {
     return (
-      <main className="room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]">
+      <main className="room room--office min-h-screen px-[var(--s5)] py-[var(--s6)]" data-surface={newLook ? 'kiosk' : undefined}>
         <div className="mat-leather max-w-[610px] p-[var(--s5)]">
           <p className="t-eyebrow">Customize the gym</p>
           <p className="t-body mt-[var(--s3)]">

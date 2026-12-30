@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import AdminShadowConsolePage from './page';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
 import { usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
 
 jest.mock('@/components/RoleStandaloneView', () => ({
@@ -219,6 +220,7 @@ function consoleFetchMock({ withMetrics = false, reads = {} as ReadOverrides } =
 afterEach(() => {
   global.fetch = originalFetch;
   jest.clearAllMocks();
+  window.localStorage.clear();
 });
 
 async function renderConsole(role: PilotSessionState['role'], options?: { withMetrics: boolean }) {
@@ -353,7 +355,9 @@ it('reads its rates off the room instrument and its counts off .stat', async () 
   expect(document.querySelectorAll('.stat-val').length).toBeGreaterThan(0);
 });
 
+// How the OLD look draws it; the new one hangs its orders under glass (shadowDeskNewLook.test.tsx).
 it('wears the slate instrument panel, not the Front Office rivets', async () => {
+  wearTheOldLook();
   await renderConsole('organization_admin');
 
   expect(await screen.findByText('SHADOW Data Intake + Command Console')).toBeTruthy();
