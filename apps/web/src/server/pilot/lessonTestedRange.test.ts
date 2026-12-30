@@ -174,6 +174,9 @@ describe('the baseline window', () => {
     // Three days in a row: the first and the last are not next to each other. Whatever the order.
     expect(dated(at(102), at(100), at(101))).toBe(true);
     expect(dated(at(100), at(100), at(-300))).toBe(true);
+    // A year below 1000 gives a day that cannot be counted, whichever chance has it (8230344996).
+    expect(dated(at(100), '0026-09-09T22:00:00.000Z')).toBe(true);
+    expect(dated(at(100, '09:00:00'), at(100), '0999-09-09T22:00:00.000Z')).toBe(true);
     // Read from the window's first moment on; a session wholly before it is not.
     expect(dated(at(80), at(90, '00:00:00'))).toBe(true);
     expect(dated(at(80), new Date(Date.parse(at(90, '00:00:00')) - 1).toISOString())).toBe(false);

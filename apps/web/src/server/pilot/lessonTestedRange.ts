@@ -284,11 +284,12 @@ export function sessionDatedAcrossStart(readings: readonly CodedReading[], start
  * Whether a session the lesson reads has readings on two gym days that are not next to each other. One session was not held on
  * both, so one of its dates is wrong, and nothing shows which. Two days in a row are no contradiction: it can have run past
  * midnight. The lesson reads every session with a reading from its baseline window's start on: in the window, up to its look, or
- * in the watch after it. A session wholly before the window does not count against it (8187870826).
+ * any session coded after it. A session wholly before the window does not count against it (8187870826). A day that cannot be
+ * told from the next, as in a year below 1000, is a contradiction too (8230344996).
  */
 export function sessionDatedDaysApart(readings: readonly CodedReading[], baselineFrom: string): boolean {
   const from = instant(baselineFrom);
-  return sessionsOf(readings).some(({ last, day }) => last >= from && gymDayOf(last) - day > 1);
+  return sessionsOf(readings).some(({ last, day }) => last >= from && !(gymDayOf(last) - day <= 1));
 }
 
 /** Why the judging gives a lesson no label whatever its numbers are: the record contradicts itself. */
