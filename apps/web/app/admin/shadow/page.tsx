@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
@@ -14,6 +15,9 @@ import {
   isShadowFeedbackResolvable,
   selectShadowFeedbackReviewQueue,
 } from '@/lib/shadowFeedbackReview';
+
+import { useAnswerInSight } from '../answerInSight';
+import o from './HouseOrders.module.css';
 
 // 'Classified' and 'Staged' were client-side theater with no backend state
 // (audit AS-2): the real workflow is document review -> approve/reject ->
@@ -321,6 +325,23 @@ function reviewStateBadge(state: DocumentReviewState): { rung: string; glyph: st
   return { rung: 'badge--restricted', glyph: '▲' };
 }
 
+/** What went wrong with a row, by the row's id, and what that row is called where it is said away from it. */
+type RowErrors = Record<string, { readonly name: string; readonly text: string }>;
+const without = <T,>(record: Record<string, T>, id: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([one]) => one !== id));
+
+/** The new look's word on the row it is about. */
+function RowError({ said, answered }: { readonly said: RowErrors[string] | undefined; readonly answered: (said: HTMLElement | null) => void }) {
+  if (!said) return null;
+  return <p ref={answered} role="alert" className={`alert alert--warning ${o.told}`}><span className="alert-icon">▲</span><span className="alert-msg">{said.text}</span></p>;
+}
+
+/** The same, once its row is no longer listed: over the list, with the row's name before it. */
+function UnlistedErrors({ errors, listed }: { readonly errors: RowErrors; readonly listed: readonly string[] }) {
+  return Object.entries(errors).filter(([id]) => !listed.includes(id)).map(([id, said]) => (
+    <p key={id} role="alert" className={`alert alert--warning ${o.told}`}><span className="alert-icon">▲</span><span className="alert-msg">{said.name}: {said.text}</span></p>
+  ));
+}
+
 // Per-case document security review: every uploaded file must be opened and
 // attested clean by a human before case approval unblocks. This panel is that
 // workflow -- open the document (short-lived signed link), then record the
@@ -330,8 +351,24 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
   const [expanded, setExpanded] = useState(false);
   const [documents, setDocuments] = useState<CaseDocumentRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const [busyDocumentId, setBusyDocumentId] = useState('');
+  const glass = useRoomLook('shadowDesk') === 'new';
+  const { pressed, answered } = useAnswerInSight();
+  /** The documents whose press is out: more than one can be, and each waits for its own answer. */
+  const [busyDocumentIds, setBusyDocumentIds] = useState<readonly string[]>([]);
   const [error, setError] = useState('');
+  /** The new look says what went wrong with a document on that document. */
+  const [documentErrors, setDocumentErrors] = useState<RowErrors>({});
+  function documentPressed(id: string) {
+    pressed();
+    setBusyDocumentIds((current) => [...current, id]);
+    setError('');
+    setDocumentErrors((current) => without(current, id));
+  }
+  function documentFailed(id: string, name: string, text: string) {
+    setDocumentErrors((current) => ({ ...current, [id]: { name, text } }));
+    if (!glass) setError(text);
+  }
+  const documentAnswered = (id: string) => setBusyDocumentIds((current) => current.filter((one) => one !== id));
 
   async function loadDocuments() {
     setLoading(true);
@@ -363,9 +400,8 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
     }
   }
 
-  async function handleOpenDocument(intakeDocumentId: string) {
-    setBusyDocumentId(intakeDocumentId);
-    setError('');
+  async function handleOpenDocument(intakeDocumentId: string, name: string) {
+    documentPressed(intakeDocumentId);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/intake/document-link`, {
         method: 'POST',
@@ -379,15 +415,14 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
       }
       window.open(payload.url as string, '_blank', 'noopener');
     } catch (linkError) {
-      setError(linkError instanceof Error ? linkError.message : 'Failed to issue document link');
+      documentFailed(intakeDocumentId, name, linkError instanceof Error ? linkError.message : 'Failed to issue document link');
     } finally {
-      setBusyDocumentId('');
+      documentAnswered(intakeDocumentId);
     }
   }
 
-  async function handleReviewDocument(intakeDocumentId: string, decision: 'clean' | 'quarantined') {
-    setBusyDocumentId(intakeDocumentId);
-    setError('');
+  async function handleReviewDocument(intakeDocumentId: string, name: string, decision: 'clean' | 'quarantined') {
+    documentPressed(intakeDocumentId);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/intake/document-review`, {
         method: 'POST',
@@ -401,14 +436,14 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
       }
       await loadDocuments();
     } catch (reviewError) {
-      setError(reviewError instanceof Error ? reviewError.message : 'Failed to record document review');
+      documentFailed(intakeDocumentId, name, reviewError instanceof Error ? reviewError.message : 'Failed to record document review');
     } finally {
-      setBusyDocumentId('');
+      documentAnswered(intakeDocumentId);
     }
   }
 
   return (
-    <div className="mt-[var(--s4)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.28)] pt-[var(--s4)]">
+    <div className={glass ? o.documents : 'mt-[var(--s4)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.28)] pt-[var(--s4)]'}>
       <button
         type="button"
         onClick={() => void handleToggle()}
@@ -426,19 +461,19 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
           ) : null}
           {documents.map((doc) => {
             const state = documentReviewState(doc.metadata);
-            const busy = busyDocumentId === doc.intake_document_id;
+            const busy = busyDocumentIds.includes(doc.intake_document_id);
             return (
               <div
                 key={doc.intake_document_id}
-                className="flex flex-wrap items-center gap-[var(--s3)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]"
+                className={glass ? o.document : 'flex flex-wrap items-center gap-[var(--s3)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}
               >
-                <span className="t-data min-w-0 flex-1 truncate">{doc.file_name}</span>
+                <span className={glass ? `t-data ${o.filed}` : 't-data min-w-0 flex-1 truncate'}>{doc.file_name}</span>
                 <span className={`badge ${reviewStateBadge(state).rung}`}>
                   <i>{reviewStateBadge(state).glyph}</i>{state}
                 </span>
                 <button
                   type="button"
-                  onClick={() => void handleOpenDocument(doc.intake_document_id)}
+                  onClick={() => void handleOpenDocument(doc.intake_document_id, doc.file_name)}
                   disabled={busy}
                   className="btn--lever"
                 >
@@ -446,7 +481,7 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleReviewDocument(doc.intake_document_id, 'clean')}
+                  onClick={() => void handleReviewDocument(doc.intake_document_id, doc.file_name, 'clean')}
                   disabled={busy}
                   className="btn--lever"
                 >
@@ -454,12 +489,13 @@ function CaseDocumentsPanel({ intakeCaseId }: { intakeCaseId: string }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleReviewDocument(doc.intake_document_id, 'quarantined')}
+                  onClick={() => void handleReviewDocument(doc.intake_document_id, doc.file_name, 'quarantined')}
                   disabled={busy}
                   className="btn--lever"
                 >
                   Quarantine
                 </button>
+                {glass ? <RowError said={documentErrors[doc.intake_document_id]} answered={answered} /> : null}
               </div>
             );
           })}
@@ -493,6 +529,8 @@ const STATUS_WORDS: Record<IntakeStatus, string> = {
 };
 
 type RowAction = 'approve' | 'reject' | 'promote';
+
+const NOTES_NEEDED = 'To promote, set Notes to a valid JSON promotion payload.';
 
 /** What the record shows after a result that is not known. Approved after a Promote means not imported yet. */
 function recordSays(action: RowAction, status: IntakeStatus | null): string {
@@ -584,10 +622,11 @@ function renderMetricsPanel(
   growthMetrics: OrgMetrics | null,
   metricsLoading: boolean,
   metricsError: string,
+  glass: boolean,
 ) {
   return (
-    <section className="mat-leather col-span-full rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
-      <div className="mb-3 flex items-center justify-between">
+    <section className={glass ? `${o.order} ${o.wide}` : 'mat-leather col-span-full rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
+      <div className={glass ? o.head : 'mb-3 flex items-center justify-between'}>
         <p className="t-eyebrow">SHADOW Intelligence — Last 30 Days</p>
         {metricsLoading && <span className="t-muted">Loading…</span>}
       </div>
@@ -596,7 +635,7 @@ function renderMetricsPanel(
           {/* Rate readings on the room's instrument face, counts on .stat.
               Both shipped in ppbf.css with no consumer in this room at all,
               while the console hand-rolled the same centred tile twice. */}
-          <div className="flex flex-wrap gap-[var(--s4)]">
+          <div className={glass ? o.dials : 'flex flex-wrap gap-[var(--s4)]'}>
             <RateGauge
               caption="Filter Rate"
               percent={growthMetrics.growth.filterRate != null ? growthMetrics.growth.filterRate * 100 : null}
@@ -614,7 +653,7 @@ function renderMetricsPanel(
               }
             />
           </div>
-          <div className="grid grid-cols-2 gap-[var(--s3)] sm:grid-cols-3 lg:grid-cols-6">
+          <div className={glass ? o.figures : 'grid grid-cols-2 gap-[var(--s3)] sm:grid-cols-3 lg:grid-cols-6'}>
             {([
               ['Interactions', growthMetrics.growth.totalInteractions],
               // AVG(rating) on the feedback rows, not a percentage -- so it is
@@ -641,7 +680,7 @@ function renderMetricsPanel(
         // admit coaches. A coach saw an unexplained blank here and working
         // panels beside it.
         <p role="status" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{metricsError}</span></p>
-      ) : (
+      ) : glass && metricsLoading ? null : (
         <p className="t-muted">Metrics unavailable</p>
       )}
     </section>
@@ -726,10 +765,18 @@ function LibraryReviewFlagsPanel() {
   // `error` also carries a failed verdict, so it cannot say whether the count
   // in the heading was read.
   const [flagsRead, setFlagsRead] = useState<ReadState>('loading');
-  const [busyFlagId, setBusyFlagId] = useState('');
+  const glass = useRoomLook('shadowDesk') === 'new';
+  const { pressed, answered } = useAnswerInSight();
+  const [busyFlagIds, setBusyFlagIds] = useState<readonly string[]>([]);
   const [error, setError] = useState('');
+  /** The new look says a refused verdict on the flag that was refused. */
+  const [flagErrors, setFlagErrors] = useState<RowErrors>({});
+  /** Two verdicts can be out, and each reads the list again: only the newest read is believed. */
+  const flagsReadSeq = useRef(0);
 
   const loadFlags = useCallback(async () => {
+    flagsReadSeq.current += 1;
+    const seq = flagsReadSeq.current;
     setLoading(true);
     setError('');
     try {
@@ -742,13 +789,15 @@ function LibraryReviewFlagsPanel() {
       if (!response.ok || payload?.ok !== true || !Array.isArray(payload.flags)) {
         throw new Error(payload?.error || 'Failed to load library review flags');
       }
+      if (seq !== flagsReadSeq.current) return;
       setFlags(payload.flags as LibraryReviewFlag[]);
       setFlagsRead('loaded');
     } catch (loadError) {
+      if (seq !== flagsReadSeq.current) return;
       setError(loadError instanceof Error ? loadError.message : 'Failed to load library review flags');
       setFlagsRead('unavailable');
     } finally {
-      setLoading(false);
+      if (seq === flagsReadSeq.current) setLoading(false);
     }
   }, []);
 
@@ -757,9 +806,11 @@ function LibraryReviewFlagsPanel() {
     void loadFlags();
   }, [loadFlags]);
 
-  async function handleVerdict(flagId: string, reviewState: 'resolved' | 'rejected') {
-    setBusyFlagId(flagId);
+  async function handleVerdict(flagId: string, topic: string, reviewState: 'resolved' | 'rejected') {
+    pressed();
+    setBusyFlagIds((current) => [...current, flagId]);
     setError('');
+    setFlagErrors((current) => without(current, flagId));
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/library/review-flags`, {
         method: 'PATCH',
@@ -773,15 +824,17 @@ function LibraryReviewFlagsPanel() {
       }
       await loadFlags();
     } catch (verdictError) {
-      setError(verdictError instanceof Error ? verdictError.message : 'Failed to record verdict');
+      const text = verdictError instanceof Error ? verdictError.message : 'Failed to record verdict';
+      setFlagErrors((current) => ({ ...current, [flagId]: { name: topic, text } }));
+      if (!glass) setError(text);
     } finally {
-      setBusyFlagId('');
+      setBusyFlagIds((current) => current.filter((one) => one !== flagId));
     }
   }
 
   return (
-    <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
-      <div className="flex items-center justify-between gap-2">
+    <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
+      <div className={glass ? o.head : 'flex items-center justify-between gap-2'}>
         <div>
           <p className="t-eyebrow">Library Quality</p>
           <h3 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>
@@ -790,7 +843,7 @@ function LibraryReviewFlagsPanel() {
         </div>
         <button
           type="button"
-          onClick={() => void loadFlags()}
+          onClick={() => { setFlagErrors({}); void loadFlags(); }}
           className="btn--lever"
         >
           Refresh
@@ -802,13 +855,14 @@ function LibraryReviewFlagsPanel() {
       <div className="mt-3 space-y-2">
         {loading ? <p className="t-muted">Loading flags…</p> : null}
         {error ? <p role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{error}</span></p> : null}
+        {glass ? <UnlistedErrors errors={flagErrors} listed={flags.map((flag) => flag.flag_id)} /> : null}
         {!loading && !error && flags.length === 0 ? (
           <p className="t-muted">No pending flags. The Library has no unreviewed negative-outcome reports.</p>
         ) : null}
         {flags.map((flag) => {
-          const busy = busyFlagId === flag.flag_id;
+          const busy = busyFlagIds.includes(flag.flag_id);
           return (
-            <div key={flag.flag_id} className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]">
+            <div key={flag.flag_id} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold">{flag.topic}</span>
                 <span className="badge badge--restricted">
@@ -817,10 +871,10 @@ function LibraryReviewFlagsPanel() {
                 <span className="t-muted font-mono">
                   ×{flag.flag_count} · last {formatGymDateShort(flag.last_flagged_at) ?? flag.last_flagged_at}
                 </span>
-                <span className="ml-auto flex gap-2">
+                <span className={glass ? o.verdicts : 'ml-auto flex gap-2'}>
                   <button
                     type="button"
-                    onClick={() => void handleVerdict(flag.flag_id, 'resolved')}
+                    onClick={() => void handleVerdict(flag.flag_id, flag.topic, 'resolved')}
                     disabled={busy}
                     className="btn--lever"
                   >
@@ -828,7 +882,7 @@ function LibraryReviewFlagsPanel() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleVerdict(flag.flag_id, 'rejected')}
+                    onClick={() => void handleVerdict(flag.flag_id, flag.topic, 'rejected')}
                     disabled={busy}
                     className="btn--lever"
                   >
@@ -839,6 +893,7 @@ function LibraryReviewFlagsPanel() {
               {flag.user_note ? (
                 <p className="t-muted mt-[var(--s3)]">&ldquo;{flag.user_note}&rdquo;</p>
               ) : null}
+              {glass ? <RowError said={flagErrors[flag.flag_id]} answered={answered} /> : null}
             </div>
           );
         })}
@@ -861,11 +916,21 @@ function LibraryReviewFlagsPanel() {
 function FeatureUnlockPanel() {
   const [rows, setRows] = useState<UnlockAdminRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busyFeatureKey, setBusyFeatureKey] = useState('');
+  const glass = useRoomLook('shadowDesk') === 'new';
+  const { pressed, answered } = useAnswerInSight();
+  const [busyFeatureKeys, setBusyFeatureKeys] = useState<readonly string[]>([]);
   const [error, setError] = useState('');
+  /** The new look says a refused Save on the feature that was refused. */
+  const [saveErrors, setSaveErrors] = useState<RowErrors>({});
+  const thresholdsSeq = useRef(0);
+  const rowsRead = useRef<UnlockAdminRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, { minValue: string; activationMode: ActivationModeValue }>>({});
 
-  const loadThresholds = useCallback(async () => {
+  // After a Save the new look keeps what was typed meanwhile, on the other features and on this one: only what was
+  // sent gives way to what the server holds. Refresh reads everything over, as it always has.
+  const loadThresholds = useCallback(async (saved?: { featureKey: string; minValue: string; activationMode: ActivationModeValue }) => {
+    thresholdsSeq.current += 1;
+    const seq = thresholdsSeq.current;
     setLoading(true);
     setError('');
     try {
@@ -876,6 +941,7 @@ function FeatureUnlockPanel() {
       if (!response.ok || !payload?.ok) {
         throw new Error(payload?.error || 'Failed to load feature thresholds');
       }
+      if (seq !== thresholdsSeq.current) return;
       const thresholds = (payload.thresholds ?? []) as UnlockThresholdRow[];
       const features = (payload.state?.features ?? {}) as Record<string, UnlockStatusRow>;
       const merged: UnlockAdminRow[] = thresholds.map((threshold) => ({
@@ -883,16 +949,23 @@ function FeatureUnlockPanel() {
         status: features[threshold.featureKey] ?? null,
       }));
       setRows(merged);
-      setDrafts(Object.fromEntries(merged.map((row) => [
-        row.featureKey,
-        { minValue: String(row.minValue), activationMode: row.activationMode },
-      ])));
+      const before = rowsRead.current;
+      rowsRead.current = merged;
+      setDrafts((typed) => Object.fromEntries(merged.map((row) => {
+        const draft = typed[row.featureKey];
+        const was = before.find((one) => one.featureKey === row.featureKey);
+        const same = (one: { minValue: string | number; activationMode: ActivationModeValue } | undefined) =>
+          one !== undefined && draft !== undefined && draft.minValue === String(one.minValue) && draft.activationMode === one.activationMode;
+        const keep = glass && saved !== undefined && draft !== undefined && !same(was) && !(saved.featureKey === row.featureKey && same(saved));
+        return [row.featureKey, keep ? draft : { minValue: String(row.minValue), activationMode: row.activationMode }];
+      })));
     } catch (loadError) {
+      if (seq !== thresholdsSeq.current) return;
       setError(loadError instanceof Error ? loadError.message : 'Failed to load feature thresholds');
     } finally {
-      setLoading(false);
+      if (seq === thresholdsSeq.current) setLoading(false);
     }
-  }, []);
+  }, [glass]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -903,12 +976,18 @@ function FeatureUnlockPanel() {
     const draft = drafts[row.featureKey];
     if (!draft) return;
     const parsedMinValue = Number.parseInt(draft.minValue, 10);
+    const refuse = (text: string) => {
+      setSaveErrors((current) => ({ ...current, [row.featureKey]: { name: row.featureKey, text } }));
+      if (!glass) setError(text);
+    };
+    pressed();
+    setSaveErrors((current) => without(current, row.featureKey));
     if (!Number.isFinite(parsedMinValue) || parsedMinValue < 0) {
-      setError(`Threshold for ${row.featureKey} must be a whole number of 0 or more.`);
+      refuse(`Threshold for ${row.featureKey} must be a whole number of 0 or more.`);
       return;
     }
 
-    setBusyFeatureKey(row.featureKey);
+    setBusyFeatureKeys((current) => [...current, row.featureKey]);
     setError('');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/unlocks`, {
@@ -927,24 +1006,24 @@ function FeatureUnlockPanel() {
       if (!response.ok || !payload?.ok) {
         throw new Error(payload?.error || 'Failed to save threshold');
       }
-      await loadThresholds();
+      await loadThresholds({ featureKey: row.featureKey, minValue: draft.minValue, activationMode: draft.activationMode });
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Failed to save threshold');
+      refuse(saveError instanceof Error ? saveError.message : 'Failed to save threshold');
     } finally {
-      setBusyFeatureKey('');
+      setBusyFeatureKeys((current) => current.filter((one) => one !== row.featureKey));
     }
   }
 
   return (
-    <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
-      <div className="flex items-center justify-between gap-2">
+    <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
+      <div className={glass ? o.head : 'flex items-center justify-between gap-2'}>
         <div>
           <p className="t-eyebrow">Capability Governance</p>
           <h3 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Feature Unlock Thresholds</h3>
         </div>
         <button
           type="button"
-          onClick={() => void loadThresholds()}
+          onClick={() => { setSaveErrors({}); void loadThresholds(); }}
           className="btn--lever"
         >
           Refresh
@@ -956,8 +1035,9 @@ function FeatureUnlockPanel() {
       <div className="mt-3 space-y-2">
         {loading ? <p className="t-muted">Loading thresholds…</p> : null}
         {error ? <p role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{error}</span></p> : null}
+        {glass ? <UnlistedErrors errors={saveErrors} listed={rows.map((row) => row.featureKey)} /> : null}
         {rows.map((row) => {
-          const busy = busyFeatureKey === row.featureKey;
+          const busy = busyFeatureKeys.includes(row.featureKey);
           const draft = drafts[row.featureKey] ?? { minValue: String(row.minValue), activationMode: row.activationMode };
           const status = row.status;
           const dirty = draft.minValue !== String(row.minValue) || draft.activationMode !== row.activationMode;
@@ -974,7 +1054,7 @@ function FeatureUnlockPanel() {
                 : 'Counter has not reached the threshold.';
 
           return (
-            <div key={row.featureKey} className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]">
+            <div key={row.featureKey} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold">{row.featureKey}</span>
                 <span className={`badge ${status?.unlocked ? 'badge--cleared' : 'badge--restricted'}`}>
@@ -1008,7 +1088,7 @@ function FeatureUnlockPanel() {
                       ...previous,
                       [row.featureKey]: { ...draft, activationMode: event.target.value as ActivationModeValue },
                     }))}
-                    className="select w-auto"
+                    className={glass ? `select ${o.mode}` : 'select w-auto'}
                   >
                     <option value="disabled">disabled</option>
                     <option value="observation">observation</option>
@@ -1026,7 +1106,7 @@ function FeatureUnlockPanel() {
                       ...previous,
                       [row.featureKey]: { ...draft, minValue: event.target.value },
                     }))}
-                    className="input w-24"
+                    className={glass ? `input ${o.figure}` : 'input w-24'}
                   />
                 </label>
                 <button
@@ -1038,6 +1118,7 @@ function FeatureUnlockPanel() {
                   {busy ? 'Saving…' : 'Save'}
                 </button>
               </div>
+              {glass ? <RowError said={saveErrors[row.featureKey]} answered={answered} /> : null}
             </div>
           );
         })}
@@ -1056,21 +1137,24 @@ function renderFeedbackReviewPanel(props: {
   queueRead: ReadState;
   loading: boolean;
   error: string;
-  pendingFeedbackId: number | null;
+  pendingFeedbackIds: readonly number[];
+  itemErrors: RowErrors;
+  glass: boolean;
+  answered: (said: HTMLElement | null) => void;
   reviewRefusal: string;
   onReview: (item: ShadowFeedbackItem, decision: 'approve' | 'reject') => void;
   onRefresh: () => void;
 }) {
-  const { summary, reviewQueue, retryQueue, queueRead, loading, error, pendingFeedbackId, reviewRefusal, onReview, onRefresh } = props;
+  const { summary, reviewQueue, retryQueue, queueRead, loading, error, pendingFeedbackIds, itemErrors, glass, answered, reviewRefusal, onReview, onRefresh } = props;
 
   const renderItem = (item: ShadowFeedbackItem, mode: 'review' | 'retry') => {
-    const busy = pendingFeedbackId === item.feedback_id;
+    const busy = pendingFeedbackIds.includes(item.feedback_id);
     const resolvable = isShadowFeedbackResolvable(item);
     const reviewable = resolvable && !reviewRefusal;
 
     return (
-      <article key={`${mode}-${item.feedback_id}`} className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--bone-400)]">
+      <article key={`${mode}-${item.feedback_id}`} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]'}>
+        <div className={glass ? o.facts : 'flex flex-wrap items-center gap-2 font-mono text-[length:var(--t-xs)] uppercase tracking-[0.12em] text-[color:var(--bone-400)]'}>
           <span>#{item.feedback_id}</span>
           <span>{item.role}</span>
           <span className={`badge ${item.helpful ? 'badge--cleared' : 'badge--restricted'}`}>
@@ -1120,13 +1204,14 @@ function renderFeedbackReviewPanel(props: {
             </button>
           )}
         </div>
+        {glass ? <RowError said={itemErrors[item.feedback_id]} answered={answered} /> : null}
       </article>
     );
   };
 
   return (
-    <section className="mat-leather col-span-full rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <section className={glass ? `${o.order} ${o.wide}` : 'mat-leather col-span-full rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
+      <div className={glass ? o.head : 'mb-3 flex flex-wrap items-center justify-between gap-2'}>
         <div>
           <p className="t-eyebrow">
             SHADOW Learning Review — Human Approval Gate
@@ -1152,7 +1237,7 @@ function renderFeedbackReviewPanel(props: {
       </div>
 
       {summary && (
-        <div className="mb-[var(--s4)] flex flex-wrap items-end gap-[var(--s4)]">
+        <div className={glass ? o.tally : 'mb-[var(--s4)] flex flex-wrap items-end gap-[var(--s4)]'}>
           {([
             ['Responses (30d)', summary.total_responses],
             ['Helpful', summary.helpful_count],
@@ -1170,6 +1255,13 @@ function renderFeedbackReviewPanel(props: {
       {error && (
         <p role="alert" className="alert alert--warning mb-[var(--s4)]"><span className="alert-icon">▲</span><span className="alert-msg">{error}</span></p>
       )}
+
+      {glass ? (
+        <UnlistedErrors
+          errors={itemErrors}
+          listed={[...retryQueue, ...(queueRead === 'unavailable' ? [] : reviewQueue)].map((item) => String(item.feedback_id))}
+        />
+      ) : null}
 
       {retryQueue.length > 0 && (
         <div className="mb-4">
@@ -1194,7 +1286,7 @@ function renderFeedbackReviewPanel(props: {
           {loading || queueRead === 'loading' ? 'Loading feedback…' : 'No feedback is awaiting human review.'}
         </p>
       ) : (
-        <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">
+        <div className={glass ? `space-y-3 ${o.pile}` : 'max-h-[420px] space-y-3 overflow-y-auto pr-1'}>
           {reviewQueue.map((item) => renderItem(item, 'review'))}
         </div>
       )}
@@ -1203,6 +1295,10 @@ function renderFeedbackReviewPanel(props: {
 }
 
 export default function AdminShadowConsolePage() {
+  const glass = useRoomLook('shadowDesk') === 'new';
+  const onFeedback = useAnswerInSight();
+  const onCase = useAnswerInSight();
+  const onLog = useAnswerInSight();
   const pilotSession = usePilotSession();
   const intakeWriteRefusal = pilotSession.role === 'platform_owner' ? INTAKE_WRITE_REFUSAL : '';
   // The gym-only reads on this console -- authority, the intake queue
@@ -1301,7 +1397,9 @@ export default function AdminShadowConsolePage() {
   const [feedbackRetryQueue, setFeedbackRetryQueue] = useState<ShadowFeedbackItem[]>([]);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
-  const [feedbackPendingId, setFeedbackPendingId] = useState<number | null>(null);
+  const [feedbackPendingIds, setFeedbackPendingIds] = useState<readonly number[]>([]);
+  /** The new look says a refused review on the item that was refused. */
+  const [feedbackItemErrors, setFeedbackItemErrors] = useState<RowErrors>({});
   const logsEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const handleItemActionRef = useRef(handleItemAction);
@@ -1310,9 +1408,17 @@ export default function AdminShadowConsolePage() {
     handleItemActionRef.current = handleItemAction;
   });
 
+  const logAnswered = onLog.answered;
   useEffect(() => {
-    logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [consoleLogs]);
+    if (!glass) {
+      logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    // The log goes to its own last line, and the page stays where it is, except for whoever has just sent a command.
+    const box = logsEndRef.current?.parentElement;
+    if (box) box.scrollTop = box.scrollHeight;
+    logAnswered(logsEndRef.current);
+  }, [consoleLogs, glass, logAnswered]);
 
   useEffect(() => {
     if (gymReads === null) return;
@@ -1526,8 +1632,12 @@ export default function AdminShadowConsolePage() {
   }
 
   async function handleFeedbackReview(item: ShadowFeedbackItem, decision: 'approve' | 'reject') {
-    setFeedbackPendingId(item.feedback_id);
+    onFeedback.pressed();
+    setFeedbackPendingIds((current) => [...current, item.feedback_id]);
     setFeedbackError('');
+    setFeedbackItemErrors((current) => without(current, String(item.feedback_id)));
+    // Once the server has taken the review, whatever fails after it is the list's failure and not the review's.
+    let taken = false;
 
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/feedback`, {
@@ -1547,6 +1657,7 @@ export default function AdminShadowConsolePage() {
       // The review landed but downstream learning promotion did not. Keep the
       // item actionable instead of letting the failure disappear.
       if (outcome.kind === 'retry_required') {
+        taken = true;
         setFeedbackRetryQueue((prev) => (
           prev.some((entry) => entry.feedback_id === item.feedback_id) ? prev : [item, ...prev]
         ));
@@ -1566,6 +1677,7 @@ export default function AdminShadowConsolePage() {
         throw new Error(outcome.message);
       }
 
+      taken = true;
       setFeedbackRetryQueue((prev) => prev.filter((entry) => entry.feedback_id !== item.feedback_id));
       appendConsoleLog({
         source: 'Admin',
@@ -1580,7 +1692,12 @@ export default function AdminShadowConsolePage() {
       await refreshShadowFeedbackReviews();
     } catch (error) {
       const message = error instanceof Error ? error.message : `Failed to ${decision} feedback`;
-      setFeedbackError(message);
+      if (glass && taken) {
+        setFeedbackError(message);
+        return;
+      }
+      setFeedbackItemErrors((current) => ({ ...current, [item.feedback_id]: { name: `#${item.feedback_id}`, text: message } }));
+      if (!glass) setFeedbackError(message);
       appendConsoleLog({
         source: 'SHADOW',
         dataType: 'System',
@@ -1589,7 +1706,7 @@ export default function AdminShadowConsolePage() {
         destination: 'SHADOW Local State',
       });
     } finally {
-      setFeedbackPendingId(null);
+      setFeedbackPendingIds((current) => current.filter((one) => one !== item.feedback_id));
     }
   }
 
@@ -1756,9 +1873,10 @@ export default function AdminShadowConsolePage() {
         source: 'SHADOW',
         dataType: item.dataType,
         status: 'Promotion Blocked',
-        message: 'To promote, set Notes to a valid JSON promotion payload.',
+        message: NOTES_NEEDED,
         destination: item.suggestedDestination,
       });
+      sayOnRow(item, NOTES_NEEDED);
       return null;
     }
 
@@ -1775,6 +1893,12 @@ export default function AdminShadowConsolePage() {
       () => clearNotesIfUnchanged(item.intakeCaseId, sentNotes),
     );
     return promotePayload;
+  }
+
+  // Some answers are only a line in the log. The old look moves the page to the log for every line; the new one leaves
+  // the page still, and says such an answer on its row as well.
+  function sayOnRow(item: IntakeItem, text: string) {
+    if (glass) setRowNotices((current) => ({ ...current, [item.id]: { name: item.itemName, text } }));
   }
 
   function handleViewAction(item: IntakeItem, itemId: string) {
@@ -1842,6 +1966,7 @@ export default function AdminShadowConsolePage() {
         message: `Import blocked for ${item.itemName}. Item requires Jason/Admin approval first.`,
         destination: item.suggestedDestination,
       });
+      sayOnRow(item, `Import blocked for ${item.itemName}. Item requires Jason/Admin approval first.`);
       return;
     }
 
@@ -1904,6 +2029,7 @@ export default function AdminShadowConsolePage() {
     if (!item) {
       return;
     }
+    onCase.pressed();
 
     if (action === 'VIEW') {
       handleViewAction(item, itemId);
@@ -1922,6 +2048,9 @@ export default function AdminShadowConsolePage() {
       });
       return;
     }
+
+    // With no row on screen, only a key or a typed command gets here, and the log is where it is answered.
+    if (!backendQueueReadyRef.current || queueFilterRef.current !== queueReadFilterRef.current) onLog.pressed();
 
     // The queue's last read failed, so the queue list is no longer on screen. Refuse
     // here, where the keys and the typed commands arrive, and say so: the
@@ -1979,6 +2108,7 @@ export default function AdminShadowConsolePage() {
     if (!submitted) {
       return;
     }
+    onLog.pressed();
 
     appendTelemetry('command submitted', { command: submitted });
     appendConsoleLog({
@@ -2063,6 +2193,7 @@ export default function AdminShadowConsolePage() {
   }
 
   async function processUploadedPdf(file: File) {
+    onCase.pressed();
     setUploadError('');
 
     if (!file.name.toLowerCase().endsWith('.pdf')) {
@@ -2336,12 +2467,12 @@ export default function AdminShadowConsolePage() {
           was added, removed, renamed or re-gated; SHADOW decision authority,
           the intake-write refusal and every review gate are untouched.
           FUNCTIONAL_CHANGES: NONE. */}
-      <main className="ge-afterhours grid gap-[var(--s5)] xl:grid-cols-[1.25fr_0.95fr]">
+      <main className={glass ? o.room : 'ge-afterhours grid gap-[var(--s5)] xl:grid-cols-[1.25fr_0.95fr]'}>
         {/* The page had no heading at all: the shell header is off for this
             room (F-024). Same words as the shell's role label. */}
-        <h1 className="t-command col-span-full m-0" style={{ fontSize: 'var(--t-xl)' }}>SHADOW Admin Console</h1>
+        <h1 className={glass ? undefined : 't-command col-span-full m-0'} style={glass ? undefined : { fontSize: 'var(--t-xl)' }}>SHADOW Admin Console</h1>
         {/* ── SHADOW Growth Metrics ─────────────────────────────────── */}
-        {gymReads === true ? renderMetricsPanel(growthMetrics, metricsLoading, metricsError) : null}
+        {gymReads === true ? renderMetricsPanel(growthMetrics, metricsLoading, metricsError, glass) : null}
         {/* ── SHADOW Learning Review (human approval gate) ──────────── */}
         {renderFeedbackReviewPanel({
           summary: feedbackSummary,
@@ -2350,12 +2481,16 @@ export default function AdminShadowConsolePage() {
           queueRead: feedbackQueueRead,
           loading: feedbackLoading,
           error: feedbackError,
-          pendingFeedbackId: feedbackPendingId,
+          pendingFeedbackIds: feedbackPendingIds,
+          itemErrors: feedbackItemErrors,
+          glass,
+          answered: onFeedback.answered,
           reviewRefusal: intakeWriteRefusal,
           onReview: (item, decision) => {
             void handleFeedbackReview(item, decision);
           },
           onRefresh: () => {
+            setFeedbackItemErrors({});
             void refreshShadowFeedbackReviews().catch((error) => {
               setFeedbackError(
                 error instanceof Error ? error.message : 'Failed to load SHADOW feedback review queue',
@@ -2374,8 +2509,8 @@ export default function AdminShadowConsolePage() {
             carried four. The instrument panel the log stream already uses is
             the right material for the room, so it is extended to hold the
             whole console. */}
-        <section className="mat-slate space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
-          <div className="mb-[var(--s5)] border-b border-[color:rgb(var(--brass-400-rgb)_/_.2)] pb-[var(--s4)]">
+        <section className={glass ? o.order : 'mat-slate space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]'} data-paper={glass ? '' : undefined}>
+          <div className={glass ? `${o.head} ${o.title}` : 'mb-[var(--s5)] border-b border-[color:rgb(var(--brass-400-rgb)_/_.2)] pb-[var(--s4)]'}>
             <p className="t-eyebrow">AI/ML Telemetry Scout</p>
             <h2 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>SHADOW Data Intake + Command Console</h2>
             <p className="t-body mt-[var(--s3)]">
@@ -2383,14 +2518,14 @@ export default function AdminShadowConsolePage() {
             </p>
           </div>
 
-          <section className="rounded-[var(--r-md)] border border-[color:rgba(230,227,214,.16)] bg-[rgba(0,0,0,.25)] p-[var(--s4)]">
-            <div className="mb-[var(--s4)] flex flex-wrap gap-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-300)]">
+          <section className={glass ? o.part : 'rounded-[var(--r-md)] border border-[color:rgba(230,227,214,.16)] bg-[rgba(0,0,0,.25)] p-[var(--s4)]'}>
+            <div className={glass ? o.counts : 'mb-[var(--s4)] flex flex-wrap gap-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-300)]'}>
               <span>Pending: {countWords(statusTotals.pending)}</span>
               <span>Approved: {countWords(statusTotals.approved)}</span>
             </div>
-            <div className="max-h-[500px] space-y-3 overflow-y-auto pr-1">
+            <div className={glass ? o.book : 'max-h-[500px] space-y-3 overflow-y-auto pr-1'}>
               {consoleLogs.map((log) => (
-                <article key={log.id} className="t-data border border-[color:rgba(230,227,214,.16)] bg-[rgba(0,0,0,.25)] p-[var(--s4)] leading-6">
+                <article key={log.id} className={glass ? `t-data ${o.line}` : 't-data border border-[color:rgba(230,227,214,.16)] bg-[rgba(0,0,0,.25)] p-[var(--s4)] leading-6'}>
                   <p className="text-[color:var(--brass-300)]">[{log.timestamp}]</p>
                   <p>SOURCE: {log.source}</p>
                   <p>TYPE: {log.dataType}</p>
@@ -2403,7 +2538,7 @@ export default function AdminShadowConsolePage() {
             </div>
           </section>
 
-          <section className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+          <section className={glass ? o.part : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
             <p className="t-command mb-[var(--s4)]">Command Bar</p>
             <div className="mb-3 flex flex-wrap gap-2">
               {commandHints.map((hint) => (
@@ -2435,7 +2570,7 @@ export default function AdminShadowConsolePage() {
                   }
                 }}
                 placeholder="merge | status | list | clear | summarize | approve | reject"
-                className="input min-w-[280px] flex-1 font-mono"
+                className={glass ? `input font-mono ${o.command}` : 'input min-w-[280px] flex-1 font-mono'}
               />
               <button
                 type="submit"
@@ -2447,8 +2582,8 @@ export default function AdminShadowConsolePage() {
           </section>
 
           {gymReads === true ? (
-          <section className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-            <div className="mb-[var(--s4)] flex items-center justify-between gap-[var(--s4)]">
+          <section className={glass ? o.part : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
+            <div className={glass ? o.head : 'mb-[var(--s4)] flex items-center justify-between gap-[var(--s4)]'}>
               <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>PENDING IMPORT QUEUE</h3>
               <p className="t-eyebrow">Backed by SHADOW review projection</p>
             </div>
@@ -2487,7 +2622,7 @@ export default function AdminShadowConsolePage() {
                 <p className="t-body">{intakeQueueNotRead}</p>
                 {/* The rows are not on screen, so what an Approve, Reject or Import just said shows here. */}
                 {Object.entries(rowNotices).map(([caseId, notice]) => (
-                  <p key={caseId} role="alert" data-testid="row-notice" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                  <p key={caseId} ref={glass ? onCase.answered : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                     {notice.name}: {notice.text}
                   </p>
                 ))}
@@ -2503,7 +2638,7 @@ export default function AdminShadowConsolePage() {
                   : ''}
               </p>
               {unlistedNotices.map((notice) => (
-                <p key={notice.id} role="alert" data-testid="row-notice" className="mb-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                <p key={notice.id} ref={glass ? onCase.answered : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mb-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                   {notice.text}
                 </p>
               ))}
@@ -2520,7 +2655,7 @@ export default function AdminShadowConsolePage() {
                     key={item.id}
                     data-row-key={item.id}
                     tabIndex={-1}
-                    className={`rounded-[var(--r-md)] border p-[var(--s4)] ${selectedItemId === item.id ? 'border-[color:var(--brass-300)] bg-[var(--hide-800)]' : 'border-[color:var(--hide-700)] bg-[var(--hide-900)]'}`}
+                    className={glass ? `${o.item} ${selectedItemId === item.id ? o.picked : ''}` : `rounded-[var(--r-md)] border p-[var(--s4)] ${selectedItemId === item.id ? 'border-[color:var(--brass-300)] bg-[var(--hide-800)]' : 'border-[color:var(--hide-700)] bg-[var(--hide-900)]'}`}
                   >
                     <div className="grid gap-2 text-[length:var(--t-sm)] text-[color:var(--bone-200)] md:grid-cols-2">
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Item Name:</span> {item.itemName}</p>
@@ -2550,15 +2685,15 @@ export default function AdminShadowConsolePage() {
                       ))}
                     </div>
                     {intakeWriteRefusal ? (
-                      <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">{intakeWriteRefusal}</p>
+                      <p className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>{intakeWriteRefusal}</p>
                     ) : null}
                     {promoteRefusals[item.id] ? (
-                      <p role="alert" data-testid="promote-refusal" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                      <p ref={glass ? onCase.answered : undefined} role="alert" data-testid="promote-refusal" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                         Promotion refused: {promoteRefusals[item.id]}
                       </p>
                     ) : null}
                     {rowNotices[item.id] ? (
-                      <p role="alert" data-testid="row-notice" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                      <p ref={glass ? onCase.answered : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                         {rowNotices[item.id].text}
                       </p>
                     ) : null}
@@ -2578,7 +2713,7 @@ export default function AdminShadowConsolePage() {
                     {olderRead === 'loading' ? 'Reading older cases…' : 'Show older'}
                   </button>
                   {olderRead === 'failed' ? (
-                    <p role="alert" className="text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                    <p role="alert" className={glass ? o.says : 'text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                       The older cases could not be read. The cases above are still as read.
                     </p>
                   ) : null}
@@ -2590,18 +2725,18 @@ export default function AdminShadowConsolePage() {
           ) : null}
         </section>
 
-        <aside className="space-y-[var(--s4)]">
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
+        <aside className={glass ? o.side : 'space-y-[var(--s4)]'}>
+          <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
             <p className="t-eyebrow">Data Intake Sources</p>
             <h3 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-lg)' }}>External Sources</h3>
 
             {intakeWriteRefusal ? (
-              <p className="mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-dashed border-[color:rgb(var(--brass-400-rgb)_/_.42)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] leading-6 text-[color:var(--brass-300)]">
+              <p className={glass ? o.drop : 'mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-dashed border-[color:rgb(var(--brass-400-rgb)_/_.42)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] leading-6 text-[color:var(--brass-300)]'}>
                 {intakeWriteRefusal}
               </p>
             ) : (
               <div
-                className={`mt-[var(--s4)] space-y-[var(--s3)] rounded-[var(--r-md)] border-2 border-dashed p-[var(--s4)] transition ${
+                className={glass ? `${o.drop} ${isDragOver ? o.over : ''}` : `mt-[var(--s4)] space-y-[var(--s3)] rounded-[var(--r-md)] border-2 border-dashed p-[var(--s4)] transition ${
                   isDragOver ? 'border-[color:var(--brass-300)] bg-[var(--hide-700)]' : 'border-[color:rgb(var(--brass-400-rgb)_/_.42)] bg-[var(--hide-900)]'
                 }`}
                 onDragOver={(event) => {
@@ -2630,10 +2765,10 @@ export default function AdminShadowConsolePage() {
                   {isUploading ? 'Processing PDF...' : 'Upload PDF'}
                 </button>
                 {uploadedFileName && <p className="t-body">Last staged file: {uploadedFileName}</p>}
-                {uploadError && <p role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadError}</span></p>}
-                {uploadNotice && <p role="status" data-testid="upload-notice" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadNotice}</span></p>}
+                {uploadError && <p ref={glass ? onCase.answered : undefined} role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadError}</span></p>}
+                {uploadNotice && <p ref={glass ? onCase.answered : undefined} role="status" data-testid="upload-notice" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{uploadNotice}</span></p>}
                 {lastIngestSummary && (
-                  <div className="t-data border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)]">
+                  <div className={glass ? `t-data ${o.item}` : 't-data border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)]'}>
                     <p>Intake Case: {lastIngestSummary.intake_case_id}</p>
                     <p>Intake Document: {lastIngestSummary.intake_document_id}</p>
                     <p>Classification: {lastIngestSummary.classification}</p>
@@ -2645,7 +2780,7 @@ export default function AdminShadowConsolePage() {
             )}
           </section>
 
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
+          <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
             <h3 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Classification Panel</h3>
             {!selectedItem ? (
               <p className="t-body mt-[var(--s4)]">Select an intake item via VIEW to classify and route it.</p>
@@ -2683,7 +2818,7 @@ export default function AdminShadowConsolePage() {
             )}
           </section>
 
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
+          <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
             <button
               type="button"
               onClick={() => setShowTelemetry((current) => !current)}
@@ -2692,10 +2827,10 @@ export default function AdminShadowConsolePage() {
               {showTelemetry ? 'Hide' : 'Show'} {gymReads === true ? 'telemetry and authority streams' : 'telemetry stream'}
             </button>
             {showTelemetry && (
-              <div className="mt-[var(--s4)] max-h-[220px] space-y-[var(--s3)] overflow-y-auto border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)] font-mono text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+              <div className={glass ? o.streams : 'mt-[var(--s4)] max-h-[220px] space-y-[var(--s3)] overflow-y-auto border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s3)] font-mono text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                 {telemetryEvents.length === 0 && <p className="t-muted p-[var(--s3)]">No telemetry events yet.</p>}
                 {telemetryEvents.map((event, index) => (
-                  <pre key={`${event.timestamp}-${index}`} className="t-data whitespace-pre-wrap border border-[color:var(--hide-600)] bg-[var(--hide-950)] p-[var(--s3)]">
+                  <pre key={`${event.timestamp}-${index}`} className={glass ? `t-data ${o.printed}` : 't-data whitespace-pre-wrap border border-[color:var(--hide-600)] bg-[var(--hide-950)] p-[var(--s3)]'}>
 {JSON.stringify(event, null, 2)}
                   </pre>
                 ))}
@@ -2710,7 +2845,7 @@ export default function AdminShadowConsolePage() {
                     <p className="t-muted p-[var(--s3)]">No SHADOW telemetry events returned.</p>
                   ) : null}
                   {shadowTelemetryRead === 'loaded' && shadowTelemetry.map((event) => (
-                    <pre key={`shadow-telemetry-${event.shadow_telemetry_event_id}`} className="t-data whitespace-pre-wrap border border-[color:var(--hide-600)] bg-[var(--hide-950)] p-[var(--s3)]">
+                    <pre key={`shadow-telemetry-${event.shadow_telemetry_event_id}`} className={glass ? `t-data ${o.printed}` : 't-data whitespace-pre-wrap border border-[color:var(--hide-600)] bg-[var(--hide-950)] p-[var(--s3)]'}>
 {JSON.stringify(event, null, 2)}
                     </pre>
                   ))}
@@ -2727,7 +2862,7 @@ export default function AdminShadowConsolePage() {
                     <p className="t-muted p-[var(--s3)]">No SHADOW authority checks returned.</p>
                   ) : null}
                   {shadowAuthorityRead === 'loaded' && shadowAuthorityChecks.map((check) => (
-                    <pre key={`shadow-authority-${check.authority_check_id}`} className="t-data whitespace-pre-wrap border border-[color:var(--hide-600)] bg-[var(--hide-950)] p-[var(--s3)]">
+                    <pre key={`shadow-authority-${check.authority_check_id}`} className={glass ? `t-data ${o.printed}` : 't-data whitespace-pre-wrap border border-[color:var(--hide-600)] bg-[var(--hide-950)] p-[var(--s3)]'}>
 {JSON.stringify(check, null, 2)}
                     </pre>
                   ))}
@@ -2737,7 +2872,7 @@ export default function AdminShadowConsolePage() {
             )}
           </section>
 
-          <div className="flex gap-[var(--s3)] pt-[var(--s3)]">
+          <div className={glass ? o.doors : 'flex gap-[var(--s3)] pt-[var(--s3)]'}>
             {/* /admin is a per-gym notice for the platform owner; its exit is its own desk. */}
             {pilotSession.role === 'platform_owner' ? (
               <Link

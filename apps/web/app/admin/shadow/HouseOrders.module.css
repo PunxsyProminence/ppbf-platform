@@ -1,0 +1,91 @@
+/* SHADOW ADMIN CONSOLE: the office wall where the house orders hang under glass. How the gym's second pair of eyes may
+   behave is typed on order sheets, and each sheet hangs by its wire from a nail, in a black frame with a glass over it.
+   Every panel is one order; what is on, off, in force or only proposed is said in its words and its tags, as before, and
+   no frame, wire or glass says it for them. The console's log is the day book beside the orders. A DESK ROOM. Drawn
+   here; no photograph, no logo. Buttons, fields, tags, dials and notices are the house look's. */
+
+.room { isolation: isolate; --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 74px 36px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 6px clamp(4px, 2vw, 28px) 70px; }
+.room > *, .side > *, .order > * { min-width: 0; }
+.room :is(a, button, input, select, textarea, [tabindex]), .told, .says { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.order { overflow-wrap: anywhere; }
+.printed { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media screen {
+  .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 74px; }
+
+  /* An order: the wire and its nail, the black frame with its brass slip, the sheet, and the light on the glass. */
+  .order.order { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 28px 24px 28px; border: 14px solid; border-color: #3a3029 #1b1511 #0b0806 #2a221c; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 0 4px #b48d3f, inset 0 0 0 6px #4a3512, inset 0 8px 18px 4px rgb(23 16 11 / .4), 0 0 0 2px #0b0806, 0 20px 24px rgb(0 0 0 / .65); }
+  .order::before { content: ''; position: absolute; top: -56px; left: calc(50% - 130px); width: 260px; height: 42px; pointer-events: none;
+    background: radial-gradient(circle at 50% 5px, #fffbe8 0 1px, #c9a24f 2px 4px, #4a3512 5px, transparent 6px),
+      linear-gradient(to bottom right, transparent calc(50% - 1.5px), #cbb98a calc(50% - 1px) calc(50% + .5px), transparent calc(50% + 1px)) 0 5px / 50% 37px no-repeat,
+      linear-gradient(to bottom left, transparent calc(50% - 1.5px), #cbb98a calc(50% - 1px) calc(50% + .5px), transparent calc(50% + 1px)) 100% 5px / 50% 37px no-repeat; }
+  .order::after { content: ''; position: absolute; inset: 6px; pointer-events: none; background: linear-gradient(118deg, transparent 58%, rgb(255 255 255 / .09) 58% 66%, transparent 66% 69%, rgb(255 255 255 / .06) 69% 71%, transparent 71%) 0 0 / 100% 420px no-repeat; }
+
+  .order :is(p, label, label > span) { font-size: 17.5px; line-height: 1.45; }
+
+  /* The sheet's own heading. */
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding-bottom: 12px; border-bottom: 5px double #17100b; }
+  .head > :first-child { flex: 1 1 260px; min-width: 0; }
+  .head span { font-size: 17.5px; }
+  .title { display: block; }
+  .title.title > p:last-child { margin-top: 10px; font-size: 19px; }
+
+  /* An article of the order: one flag, one feature, one review, one case. */
+  .item.item { min-width: 0; padding: 16px 18px 18px; border: 2px solid #17100b; background: rgb(255 253 244 / .7); font-size: 18px; line-height: 1.45; }
+  .item p { line-height: 1.45; }
+  .item span { font-size: 17.5px; }
+  .picked.picked { border-width: 5px; box-shadow: inset 12px 0 0 #a3211a; padding-left: 28px; background: #fff8e6; }
+  .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font: 400 18px/1.3 var(--typed); }
+  .verdicts.verdicts { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
+  .order button { min-height: 48px; }
+  .told.told { margin: 14px 0 0; }
+  /* What came of a press on a case, on that case. */
+  .says.says { margin: 14px 0 0; padding: 11px 14px 12px; border: 2px solid #17100b; border-left-width: 12px; background: #ffe2bf; color: #17120e; font-weight: 700; }
+  /* The figures: a card for each, and room for a dial's name under it. */
+  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 14px; }
+  .tally { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
+  .dials { display: flex; flex-wrap: wrap; gap: 18px; }
+  .figures.figures > div, .tally.tally > div:not(:last-child) { padding: 10px 14px 12px; }
+  .figures.figures > div > span:first-child, .tally.tally > div > span:first-child { font: 800 17px/1.25 var(--font-body); letter-spacing: 0; text-transform: none; }
+  .dials > div, .tally > div:last-child { flex: none; width: 196px; max-width: 100%; }
+  .dials > div > div, .tally > div:last-child > div { margin-inline: auto; }
+  .mode { width: auto; min-width: 172px; font-size: 19px; }
+  .figure { width: 148px; font-size: 19px; }
+  .pile { max-height: min(76vh, 820px); padding: 4px 8px 4px 4px; overflow-y: auto; }
+
+  .documents { margin-top: 18px; padding-top: 16px; border-top: 2px dashed #17100b; }
+  .document { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border: 2px solid #17100b; background: #fffaec; font-size: 18px; }
+  .filed { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .document > .told { flex: 1 1 100%; }
+
+  /* The parts of the console. */
+  .part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 18px; border: 2px solid #17100b; background: rgb(255 253 244 / .5); }
+  .part > * { margin: 0; }
+  .counts { display: flex; flex-wrap: wrap; gap: 8px 28px; color: #17120e; font: 400 21px/1.25 var(--head); letter-spacing: .02em; }
+  /* The day book: ledger paper, a ruled entry to every line of the log. */
+  .book { max-height: min(60vh, 520px); overflow-y: auto; border: 2px solid #17100b; border-left: 16px solid #4f1a14; background: #e4ecd9 url('/look/ledger.webp') 0 0 / 512px; }
+  .line.line { padding: 12px 16px; border-bottom: 1px solid rgb(23 16 11 / .55); color: #17120e; font: 400 17px/1.5 var(--typed); overflow-wrap: anywhere; }
+  .command { flex: 1 1 240px; min-width: 0; font-size: 18px; }
+
+  .drop.drop { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 4px; padding: 20px 18px; border: 3px dashed #17100b; background: rgb(255 253 244 / .5); color: #17120e; font-size: 18px; line-height: 1.45; }
+  .over.over { border-style: solid; background: #ffe2bf; }
+  .streams { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: min(60vh, 560px); margin-top: 4px; padding: 14px; overflow-y: auto; border: 2px solid #17100b; background: rgb(255 253 244 / .5); }
+  .printed.printed { margin: 10px 0 0; padding: 12px; border: 1px solid #17100b; background: #fffaec; color: #17120e; font: 400 16.5px/1.45 var(--typed); }
+  .doors { display: flex; flex-wrap: wrap; gap: 14px; }
+  .doors > a { flex: 1 1 150px; }
+
+  @media (min-width: 1240px) {
+    .room { grid-template-columns: minmax(0, 1.25fr) minmax(0, .95fr); }
+    .room > h1, .wide { grid-column: 1 / -1; }
+  }
+  @media (max-width: 620px) {
+    .room { gap: 66px; padding-inline: 0; }
+    .side { gap: 66px; }
+    .order.order { padding: 22px 14px 24px; border-width: 10px; }
+    .part, .item.item { padding-inline: 12px; }
+    .picked.picked { padding-left: 24px; }
+    .verdicts.verdicts { margin-left: 0; }
+  }
+}
+@media (forced-colors: active) { .order.order { border: 4px double; } }
+@media print { .order { margin-top: 16px; padding: 10px; border: 1px solid #000; } .item, .line, .document, .part { margin-top: 8px; padding: 6px; border: 1px solid #000; break-inside: avoid; } .book, .pile, .streams { max-height: none; overflow: visible; } }

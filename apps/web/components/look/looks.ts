@@ -110,7 +110,7 @@ export const LOOK_FOR_EVERYBODY = {
   paperwork: 'new',
   contentImport: 'new',
   shadowReviews: 'new',
-  shadowDesk: 'old',
+  shadowDesk: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
