@@ -1,6 +1,6 @@
 # SHADOW repeated lessons: can a good lesson earn the two stronger labels? (results and a proposal)
 
-**Status: research. Nothing is adopted and no app code changed.** This is item 22 of the algorithm queue. Issue 3013 holds the plan (comment 8140783833), its GO (8140853768) and the approved corrections (8141169598). **All data is synthetic: made-up athletes, not a gym's. No rate here is a forecast.**
+**Status: research. Nothing is adopted and no app code changed; one test was added.** This is item 22 of the algorithm queue. Issue 3013 holds the plan (comment 8140783833), its GO (8140853768) and the approved corrections (8141169598). **All data is synthetic: made-up athletes, not a gym's. No rate here is a forecast.**
 
 Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/results/repeat_lesson/`. Lines were read on main at `373e5e4b`. INFERRED marks what I concluded and did not measure. **Every percentage from these runs is in `results/tables.md`**, which `python -I research/sim/repeat_lesson_tables.py` builds from the result files; "table 3" means a table there.
 
@@ -10,18 +10,21 @@ The app plans three labels for a lesson that seems to have fixed a habit. "Impro
 
 A simulation asked which rule would let a good lesson earn the two stronger labels, without giving them to a lesson that did nothing. It tested today's rules and four other ways.
 
-- **Under today's rules, nobody earns the two stronger labels.** In the test where every lesson works, not one of 384,000 made-up athletes got either in two years.
+- **Under today's rules, nobody in the test earned the two stronger labels.** With every lesson working, not one of 384,000 made-up athletes got either in two years.
+  - *"Likely worked" can be earned, but expect to see it almost never.* A hand-made record earns it in the app's own judging code (`pilot/lessonJudgement.test.ts`, "what repeated lessons can earn"). It is an unusual one: the third setting is first used in session 16, so the habit is confirmed late; the same drill then helps twice, and between the two lessons the habit comes back for one session.
+  - *"Worked, replicated" cannot be reached under today's rules.* A lesson must start within 8 sessions of the habit being confirmed, each check takes 5 sessions, and lessons may not overlap. The first starts after 0 sessions at the earliest, the second after 5, the third after 10, and 10 is more than 8.
 - **The other four ways seldom give a stronger label wrongly.** Each was tested twice, on new athletes the second time. In the worst group, 9 of 5,000 made-up athletes got a false "Likely worked" in a year (0.18%). The limit, set before any run, was 5%.
-- **But almost nobody earns those labels that way either.** Even when every lesson works, about 3 made-up athletes in 100 earn "Likely worked" in two years under the best of the four, and fewer than 1 in 100 under the others. The best one also assumes the most: an athlete with three confirmed habits that one drill can fix. With two such habits it is about half. "Worked, replicated" stays at or under about 3 in 1,000. These are averages over all the groups tested. The easiest group reached 40 in 100, with a drill that cuts the habit to 1 try in 10.
-- **Three things stand in the way.**
-  1. *A habit that is fixed for good cannot be fixed again.* The second good result must come from the same drill on the same habit. If the first lesson lasts, there is nothing left to show it on, whatever the other rules say. Only the ways that count another setting or another habit get past this.
-  2. *The 8-session limit.* When the habit does come back, a lesson counts only if it starts soon after the habit was first confirmed. So there is no second chance.
+- **But almost nobody earns those labels that way either.** Even when every lesson works, about 3 made-up athletes in 100 earn "Likely worked" in two years under the best of the four, and fewer than 1 in 100 under the others. The best one also assumes the most: an athlete with three confirmed habits that one drill can fix. On the groups run with both, two such habits instead of three brought it from 7.92% down to 3.86%. "Worked, replicated" stays at or under about 3 in 1,000. These are averages over all the groups tested. The easiest group reached 40 in 100, with a drill that cuts the habit to 1 try in 10.
+- **Four things stand in the way.**
+  1. *A habit that is fixed for good cannot be fixed again.* The second good result must come from the same drill on the same habit. If the first lesson removes the habit for good, there is nothing left to show it on, whatever the other rules say. Only the ways that count another setting or another habit get past this.
+  2. *The 8-session limit.* When the habit does come back, a lesson counts only if it starts within 8 sessions of the habit first being confirmed. In the test, dropping one or two of the other rules never got round this one (3d).
   3. *The one-fault rule.* One slip in the trained setting, between the lesson and its check, and the lesson gets no label at all. It hurts the first label too: in the test where every lesson works, 6.8% of athletes earn "Improved after lesson" with it, and 33.3% without it. It also works backwards: the more tries a coach records, the fewer good lessons get credit.
-- **Dropping the one-fault rule outright is not the answer.** Then too many lessons that did nothing get "Improved after lesson". And under today's rules nobody truly earns the two stronger labels, with it or without it. A softer version has not been tested.
+  4. *The bar itself, for a drill that helps in part.* It asks for a clear change. Even with three habits to show it on and the one-fault rule off, a drill that leaves the habit in half of the chances earned "Likely worked" for 7.38% of athletes.
+- **Dropping the one-fault rule outright is not the answer.** Then too many lessons that did nothing get "Improved after lesson". And under today's rules nobody in the test truly earned the two stronger labels, with it or without it. A softer version has not been tested.
 
-**Recommendation: keep today's rules, say on the page that the two stronger labels cannot be earned under them, and study the one-fault rule next.** That study decides how many good lessons get the first label, and whether any of the four ways is worth building. Section 6 has the one question for the owner.
+**Recommendation: keep today's rules, say on the page how rare the two stronger labels are under them, and study the one-fault rule next.** That study decides how many good lessons get the first label, and whether any of the four ways is worth building. Section 6 has the one question for the owner.
 
-| what | result | false "Likely worked", worst group | truly earn "Likely worked" | truly earn "Worked, replicated" | who decides |
+| what (made-up athletes) | result | false "Likely worked", worst group | truly earn "Likely worked" | truly earn "Worked, replicated" | who decides |
 |---|---|---|---|---|---|
 | 0. today's rules | never given | none | 0% | 0% | |
 | 1. again after a relapse | confirmed | 0.04% | 0.54% | 0.11% | AI call |
@@ -29,7 +32,7 @@ A simulation asked which rule would let a good lesson earn the two stronger labe
 | 3. staggered across settings | confirmed | 0.02% | 0.54% | 0.02% | owner |
 | 4. staggered across habits (athletes with three) | confirmed | 0.18% | 2.84% | 0.29% | owner |
 
-*Hold-out for options 1 to 4, the exploration for option 0, a start at most 8 sessions after the count begins. False: of athletes who had a lesson looked at in one year. Earned: of all athletes in two years, when every lesson works. "Improved after lesson" is a weaker claim, and it is not always within 5%: section 3a. Tables 1 and 2.*
+*Made-up athletes; no figure is a forecast. Hold-out for options 1 to 4, the exploration for option 0, a start at most 8 sessions after the count begins. False: of athletes who had a lesson looked at in one year. Earned: of all athletes in two years, when every lesson works. "Improved after lesson" is a weaker claim, and it is not always within 5%: section 3a. Tables 1 and 2.*
 
 ## 2. How it was tested
 
@@ -54,8 +57,8 @@ The rule, the cells and the seeds were fixed first: `results/PREREGISTRATION.md`
 - No cell reached the cap on athletes drawn (table 1).
 
 **Worth knowing, though the rule allows them:**
-- The PC shut down during part 5 of option 4's hold-out. By the runner's log no result had been written, so the part was given again, as the README says.
-- The runs used 6 processes, not the README's 12, because the benchmark was faster with 6. Each chunk has its own seed, so the number of processes changes no count.
+- The PC shut down during part 5 of option 4's hold-out. By the runner's log, which is not committed, the part began at 16:02Z on 29 December and left an empty unfinished file. That was deleted and the part was given again at 14:37Z on 30 December, as the README says.
+- The runs used 6 processes, not the README's 12. The benchmark, in the same log, put one command at 17 to 24 minutes with 6 and 19 to 26 with 12. Each chunk has its own seed, so the number of processes changes no count.
 - Five commands took 32 to 39 minutes, over the GO's guide of about 30.
 - Commit `6c22ae6ff` says "the switches and the exploration" but holds parts 1 to 4 of option 4's hold-out.
 
@@ -127,7 +130,7 @@ The hold-out agrees with the exploration throughout.
 | highest cell | 13.05% (54.00%) | 20.60% (49.10%) | 6.50% (46.70%) | 39.75% (76.10%) |
 | cells where nobody earned it | 156 of 192 (108) | 155 of 192 (106) | 253 of 384 (148) | 206 of 384 (20) |
 
-- **Options 1 and 2 never credit a lesson that sticks.** That is by definition: once a gain lasts for good, a second lesson on the same habit has nothing left to do, so a label on it counts as false. Those labels go only to lessons whose gain was lost.
+- **Options 1 and 2 never credit a lesson that sticks.** In the simulator a second lesson adds nothing while the first one's gain still holds, so a label on it counts as false. For a habit that is almost gone that is a fact; for one that is only halved it is a choice (section 7). Those labels go only to lessons whose gain was lost.
 - **Option 3 works better when the lesson does not spread:** 0.80% when it changes the trained setting only, 0.28% when it changes them all. Yet every label also asks for improvement in another setting.
 - **As built, more recorded chances mean fewer labels.** With 2, 5 and 10 chances a session, today's rules give a true "Improved after lesson" to 13.91%, 4.99% and 1.50% of athletes. With the one-fault rule off it is 26.36%, 35.21% and 38.24%. More chances are more chances for the one slip.
 
@@ -152,11 +155,11 @@ As built, hold-out (option 0: exploration). Table 6 has the rest.
 | 3 | 0.001 | 9 of 2,376 (0.38%) | 11 of 4,283 (0.26%) |
 | 4 | 0.022 | 53 of 31,634 (0.17%) | 26 of 24,090 (0.11%) |
 
-So the labels would be rare and nearly always right. A lesson that works can still have a false one: when it is given while an earlier gain already does all it could, crediting it would count one change twice.
+In these mixes nearly every label given was right. That is no promise for a gym: where no lesson works, every label is false, so it depends on how many lessons work, which nobody knows. A lesson that works can still have a false one: when it is given while an earlier gain already does all it could, crediting it would count one change twice.
 
 ### 3d. What blocks a second lesson, ranked
 
-Today's rules with pieces switched off one at a time, in every pair, and all together: 12 cells of 1,000 athletes, two years (table 7). Deciding nothing. **When the lesson sticks** (to 0.1 or to 0.5), no switch and no pair gives a single true "Likely worked", by the definition above; all eight off gives 41.24% and 21.43% false. So this ranking is only about a habit that comes back. True "Likely worked" when the lesson works and the habit comes back after 8 weeks:
+Today's rules with pieces switched off one at a time, in every pair, and all together: 12 cells of 1,000 athletes, two years (table 7). Deciding nothing. **When the lesson sticks** (to 0.1 or to 0.5), no switch and no pair gives a single true "Likely worked", for the reason in 3b; all eight off gives 41.24% and 21.43% false. So this ranking is only about a habit that comes back. True "Likely worked" when the lesson works and the habit comes back after 8 weeks:
 
 | rank | switched off | truly earn "Likely worked" | false ones, of those taught |
 |---|---|---|---|
@@ -171,6 +174,7 @@ Today's rules with pieces switched off one at a time, in every pair, and all tog
 | | any pair without the limit | 0% | 0% to 1.93% |
 | | all eight | 0% | **42.30%** |
 
+- **"False" here means one gain credited twice.** Every lesson works in these 12 cells, so the column says nothing about drills that do nothing.
 - **For a habit that comes back, the 8-session limit is the first lock.** No other single piece, and no pair without it, gives one true "Likely worked".
 - **The one-fault rule is the second,** and the biggest once the limit is open.
 - **Dropping D23, SIA-23 or the no-overlap rule does not help.** Without D23 or SIA-23, and with no limit, this untiring coach gives about 37 lessons an athlete, one straight after the other. The habit never comes back, so no second lesson can show anything (INFERRED from the lesson counts). Without the no-overlap rule one gain is credited twice.
@@ -195,17 +199,17 @@ False "Likely worked" (the cell with the highest rate, and that cell's bound) an
 - **No cell went over 5% for either stronger label,** in any of the 28 runs, with the one-fault rule on or off, and no cell's bound did: the highest was 4.00%, in a cell with 65 athletes taught and no false label. Option 0 gave none.
 - **"Improved after lesson" did,** as built: with one habit (options 0 to 2), at trend 0.1 (5 of 24 cells, highest 10.09%), with a snapshot saved once (4 of 32, 5.69%) and at start level 0.85 (1 of 16, 5.48%); in option 3 at trend 0.1 (1 of 24, 7.06%); in option 4 in every run (2 to 16 cells, highest 10.64%). Table 8 names the cells and gives the rule off.
 - Some cells had few athletes taught (as few as 65 of 2,000), so a rate of 0 there says little.
-- With two habits, "Worked, replicated" is never given: it needs three.
+- No made-up athlete with two habits earned "Worked, replicated".
 
 ## 4. What each option would mean
 
 | option | what would change in the app | whose call | what it costs |
 |---|---|---|---|
-| **0. today** | nothing | | the two stronger labels are never earned |
-| **1. again after a relapse** | the count of sessions since the tier (`sessionsSinceTier`, `pilot/lessonTestedRange.ts:202`) starts again once a passed lesson's label was taken back and the tier is reached again | AI call | small to build, but it needs saved take-backs, which nothing stores yet. Only lessons whose gain was lost can earn the label. Half of those who do wait 36 weeks |
+| **0. today** | nothing | | "Likely worked" stays as rare as in the test, where nobody earned it, and "Worked, replicated" out of reach |
+| **1. again after a relapse** | the count of sessions since the tier (`sessionsSinceTier`, `pilot/lessonTestedRange.ts:202`) starts again once a passed lesson's label was taken back and the tier is reached again | AI call | small to build, but it needs saved take-backs, which nothing stores yet. In the test only lessons whose gain was lost earned the label. Half of those who do wait 36 weeks |
 | **2. a fresh window** | as 1, and for that lesson the pattern and the baseline read only sessions from the one the relapse was found in | AI call | as 1, and the baseline window (`lessonBaselineWindows`, `lessonTestedRange.ts:124`) starts at the relapse, not 84 days back. Needs the relapse's session kept. The app also turns down a baseline under 9 sessions (`:23`, `:310`), and the simulation let one start on 7. So its reach in the app would be lower than shown, or its lessons would start later (INFERRED) |
 | **3. across settings** | a standing, a baseline and a look for each setting of a habit | **owner's** | changes the standing a lesson is held to: today there is one for each habit, and D23 asks that it be `established`. The `established` tier asks for 3 settings (`pilot/learningPolicyApprovedV1.ts:54`) and one setting's standing can never have them, so that number goes, for this use |
-| **4. across habits** | two or three habits, the same drill, no two lessons open at once | **owner's** | below |
+| **4. across habits** | results from the same drill on different habits count too, beside repeats on one habit; no two lessons open at once | **owner's** | below |
 
 **Which of the card's numbers option 2 touches: none.** The owner's card (OD-2026-10-17-027) names 3, 5 and 7 sessions, 80% or more of at least 8 chances, 2 or more settings, 14 or more days and a second coach's check. Option 2 keeps them all, and the tier's stricter code values too: 7 sessions, 12 chances, a 0.9 share, 28 days, 3 settings. They must be met inside the shorter window. It changes two things that are not on the card: the 84 days (`learningPolicyApprovedV1.ts:29`), and the baseline the lesson bar was tested with, an AI call. The ruling's record says that detail from the research report which is not on the card is "not his words" (`OWNER_DECISIONS.md:10621`). It does not name the 84 days among its examples, so putting them there is my reading, which App Overwatch's corrections share (8141169598).
 
@@ -233,10 +237,11 @@ More on that rule, which item 12 should know:
 
 **Recommended:**
 1. **Keep today's rules.** Do not build options 1 to 4 now. They seldom label wrongly, but a label that between 0.5 and 3 made-up athletes in 100 earn, in a test where every lesson works, is not worth its cost.
-2. **Say so on the page.** Wherever lesson labels are first shown, say that "Likely worked" and "Worked, replicated" cannot be earned under the rules in force, and that this says nothing about the lesson. An AI call.
+2. **Say so on the page.** Wherever lesson labels are first shown, say: in our test with made-up athletes nobody earned "Likely worked" under the rules in force, so expect to see it almost never; "Worked, replicated" cannot be reached under them. Say too that this says nothing about the lesson. An AI call.
 3. **Study the one-fault rule next,** in its own pre-registered run with new seeds. An AI call, for App Overwatch to queue.
-   - *What it can do:* under today's rules it can only raise "Improved after lesson", from 6.80% towards the 33.27% reached with no such rule. The two stronger labels stay at 0% until one of options 1 to 4, or a longer limit, is adopted too. So run it with today's rules and with options 2 and 4.
-   - *What to test:* the approved bar's own 3 in a row, and versions that read a whole session. 3 in a row has a known cost: used after the look at 2 chances a session and a fault share of 0.3, it took back 10.1% of labels that still held within 5 sessions and 32.9% within 20 (`SHADOW_LESSON_CONVERTER_DESIGN.md`, 8c).
+   - *What it can do:* under today's rules it can only raise "Improved after lesson", from 6.80% towards the 33.27% reached with no such rule. In the test the two stronger labels stayed at 0% with the rule on or off. They need one of options 1 to 4, or a longer limit, as well. So run it with today's rules and with options 2 and 4.
+   - *What caps it:* the bar. With the rule off, today's rules give "Improved after lesson" to 64.29%, 41.83%, 20.69% and 6.27% for a habit cut to 0.1, 0.3, 0.5 and 0.7 of chances (table 3). In the switch runs, dropping the trend ceiling as well lifts it from 62.70% to 85.70% for a habit cut to 0.1 for good (table 7).
+   - *What to test:* the approved bar's own 3 in a row, and versions that read a whole session. 3 in a row has a known cost: used after the look at 2 chances a session and a fault share of 0.3, it took back 10.1% of labels that still held within 5 sessions and 32.9% within 20; at a share of 0.5, where a softer rule would matter most, 34.9% and 80.1% (`SHADOW_LESSON_CONVERTER_DESIGN.md`, 8c).
    - *What must decide:* "Improved after lesson" has to be a deciding label there, because dropping the rule outright failed on it. Include the trained-setting guard the app now has.
 4. **Ask the owner one thing: what the label may mean.** That does not depend on the reach, so it can be ruled once. Nothing waits for the answer.
 
@@ -245,13 +250,22 @@ More on that rule, which item 12 should know:
 **Why ask about option 4 at all?**
 - It credits lessons that stick as often as those that do not (2.85% and 2.82%). Option 3 also credits them, but less often (0.43%), and it changes a number of the tier.
 - It has the most room if a better one-fault rule is found: 22.92% with that rule off, against 4.40% to 6.98% for the others. That is a ceiling. No rule that could be adopted has reached it.
-- Repeating a result across habits is a recognised way to show that a lesson works, with limits (section 8).
+- Repeating a result across habits is a recognised kind of evidence that a lesson works, with limits (section 8).
 
-> **QUESTION FOR the owner: may a drill earn "Likely worked" by fixing two different habits in the same athlete?**
-> - **A (recommended): yes.** Two different habits, taught with the same drill at different times, each with a delayed re-check, count as "2 staggered". Three count as "Worked, replicated". A habit where the drill showed no result does not count against it, as today. Synthetic test, with athletes who each have three habits: a false "Likely worked" for at most 0.18% of athletes a year in the worst group (one-sided 95% upper bound 0.31%, so the true rate is very likely no higher; limit 5%), and at most 0.41% when one thing about the athletes was changed (table 8). When every lesson works, 2.84% of them truly earn "Likely worked" in two years, and 0.29% "Worked, replicated". With two habits it is about half, and "Worked, replicated" never. **Nothing changes in the app now.** It is built only after the one-fault rule is settled, and only if false labels then still stay under 5%.
-> - **B: no.** Only the same habit counts, as today. A drill that fixes a habit for good stays at "Improved after lesson", however many of that athlete's other habits it fixes. A habit that comes back is not affected by this choice.
+> **QUESTION FOR the owner: when the same drill fixes different habits in one athlete, is that enough for the label "Likely worked"?**
 >
-> *In plain English:* when a drill fixes a habit for good, you cannot fix that habit again to prove it. If the same drill later fixes a second habit in the same boxer, is that proof enough to say "Likely worked"? We tried it on made-up boxers. Saying yes almost never gave credit to a drill that did nothing: fewer than 1 in 200 a year, in every group we tried. But it would seldom show up either. Among made-up boxers who each had three habits the drill could fix, about 3 in 100 earned it over two years, even when every lesson worked; with two habits, about half that. One reason is another rule we want to look at first: one slip after the lesson and the drill gets no credit. So "yes" settles what the label means and switches nothing on yet. "No" means that a drill that fixes habits for good stays at the first label under the rules in force.
+> **Today, whichever you pick:** in the test with made-up athletes nobody earned "Likely worked" or "Worked, replicated", and that stays so until something is built. You are ruling on what the label may mean, not on building it.
+>
+> - **A (recommended): yes, that also counts.** Good results from the same drill on different habits of one athlete count beside repeats on one habit. Two make "2 staggered", three make "Worked, replicated"; each lesson has its own time, no two at once, and its own delayed re-check.
+>   - *What it costs:* the label would speak about a drill, no longer about one lesson; somebody records which lessons are the same drill; and other habits taught with it wait their turn. A habit where the drill showed no result does not count against it, as today.
+>   - *How often it would show,* in two years when every lesson works, for made-up athletes with three habits the drill can fix: "Likely worked" for 10.54% if the drill cuts the habit to 1 chance in 10, 0.77% to 3 in 10, 0.04% to 5 in 10, and 2.84% over all strengths tried; "Worked, replicated" for 0.29%. Two habits instead of three, compared on the same groups: 3.86% against 7.92%, and nobody with two earned "Worked, replicated".
+>   - *How often it would be wrong,* of the made-up athletes who had a lesson judged in a year, in the worst group of the main runs: a false "Likely worked" for 0.18% with today's one-fault rule (one-sided 95% upper bound 0.31%), and at most 0.86% with no such rule (1.10%). In the side runs, where one thing was changed, one group reached 0.41% with today's rule (0.73%). Each bound is for that one group. None of this is the chance that a label given in the gym is right.
+>   - *The condition:* it is built only after the one-fault rule is settled, and only if false "Likely worked" and "Worked, replicated" labels stay under 5%. Apart from that, "Improved after lesson" is already false for over 5% of athletes in 48 of the 984 groups, with today's one-fault rule.
+> - **B: no.** Only repeats on the same habit count, as today. A drill that fixes a habit for good stays at "Improved after lesson", however many of that athlete's other habits it fixes. A habit that comes back did not earn the label in the test under today's rules either.
+>
+> *In plain English:* When a drill fixes a habit for good, you can't fix it again to show the drill works. If the drill then fixes a second habit in the same boxer, is that enough to say "Likely worked"? Nothing changes yet either way: under today's rules none of our made-up boxers earned it. If we build it, about 1 in 10 made-up boxers with three such habits would earn it in two years when the drill nearly removes them, almost none when it only halves them. Fewer than 1 in 100 a year would get it wrongly. The label would be about the drill. Someone notes which lessons share a drill, and other habits taught with it wait. We recommend yes.
+
+**Option 3 (counting each setting of one habit) is the owner's too.** It is not recommended: it earned "Likely worked" for 0.54% and "Worked, replicated" for 0.02%, less than option 4, and it gives up the tier's 3 settings.
 
 Searched for an earlier answer, by subject and by other wordings (staggered, replicated, likely worked, different or second habit, same drill): `OWNER_DECISIONS.md` has the card itself (`:10611`) and nothing on two habits.
 
@@ -262,6 +276,9 @@ Searched for an earlier answer, by subject and by other wordings (staggered, rep
 - **No data on two things that drive the result:** how many athletes have two or three confirmed habits at once, and how often one drill works on several.
 - **An untiring coach.** Lessons start whenever the rules allow, nobody misses a session, delivery and review are always recorded, and the two coaches `established` needs are taken as met. A gym would see fewer lessons and fewer labels.
 - **The app is now stricter than the simulation.** It also checks the time of day, coach calibration, improvement in the trained setting, a baseline of at least 9 sessions and no more than 2 coded sessions in any week. Each can only take labels away or make a lesson wait (INFERRED), so reach in the app would be lower. The simulation lets a lesson start on 7 sessions, so the 9 matter to every option, and most to option 2, whose baseline starts again at the relapse, and option 3, whose settings have shorter series.
+- **Two choices of the simulator that shape the result.**
+  - *Gains do not add up.* A second lesson on a habit the first still helps changes nothing: the larger gain counts (`research/sim/repeat_sim/season.py`, `_shifts`). For a habit cut to half that is a choice, because it could be cut again. A reviewer let gains add up in a small run of options 0 to 2, outside the registered runs, with a habit cut to half, and still saw no true "Likely worked" under any of them (#3214, comment 8232682719, C-06).
+  - *Every athlete uses all three settings from the first day.* So nobody's habit is confirmed late because a setting was missing, which is how the record in section 1 earns "Likely worked".
 - **Not run:** a softer one-fault rule; three or more sessions a week; options 1 to 4 with a longer limit than 8; the bar's second way to take a label back (the effect rule failing at a follow-up), which would reopen the count somewhat more often in options 1 and 2; gains that fade slowly.
 - **Not held to app code by a test:** the 8-session count and the take-back. They have hand-worked cases only.
 - Identical draws on another operating system are not promised.
@@ -272,16 +289,17 @@ One was opened for this document: Kratochwill and others (2010), *Single-case de
 
 - **Across habits is a standard way.** "The multiple baseline design involves an effect replication option across participants, settings, or behaviors" (p. 7). The lesson then starts at a different time in each.
 - **It suits what cannot be undone.** Where a change is unlikely to go back after the first lesson, it finds a staggered design more fitting than taking the lesson away again. Its example staggers across cases (p. 3).
+- **It also looks at the habits not yet taught.** If they change when the first one is taught, the rating drops (p. 17). Option 4 does not check that.
 - **It asks for three, and it counts failures.** At least three attempts to show an effect, at three different times (p. 15); its footnote 9 calls three a professional convention. Fewer than three shown effects it rates as no evidence, and three with one clear non-effect get a lower rating (p. 16).
 
-So our labels ask less than it does. "Likely worked" rests on two results. And a lesson that showed no result lowers no label, which is today's design for one habit too: the bar misses most lessons that work, so "no effect" is not read as failure (`SHADOW_LESSON_CONVERTER_DESIGN.md`, section 8). With option 4 it matters more, because one drill could show nothing on several habits and still carry the label for two (INFERRED).
+So it supports counting other habits as evidence, not as proof, and our labels ask less than it does. "Likely worked" rests on two results. And a lesson that showed no result lowers no label, which is today's design for one habit too: the bar misses most lessons that work, so "no effect" is not read as failure (`SHADOW_LESSON_CONVERTER_DESIGN.md`, section 8). With option 4 it matters more, because one drill could show nothing on several habits and still carry the label for two (INFERRED).
 
 It is a standard for research studies, not for a gym's records, and it does not speak about our rules. A newer edition exists (handbook 5.0, 2022); I did not open it, nor the 2022 review the plan names.
 
 ## 9. Reviews and how to re-run
 
-**Reviews.** The rule and the code were reviewed before any run (#3126). Two reviewers with fresh context read this document: one worked out its numbers from the result files with a script of its own, the other attacked the conclusions. What they found is in the pull request. The calls above are proposals until App Overwatch's reviewers agree.
+**Reviews.** The rule and the code were reviewed before any run (#3126). Two reviewers with fresh context read this document: one worked out its numbers from the result files with a script of its own, the other attacked the conclusions. Two outside reviews followed (#3214, comments 8232163466 and 8232682719), and this text has their fixes. What each found is in the pull request. The calls above are proposals until App Overwatch's reviewers agree.
 
 **The tables:** `python -I research/sim/repeat_lesson_tables.py` writes `results/tables.md` again; `git diff` should show nothing.
 
-**The runs:** the README's section on repeated lessons has the order. A new run needs an empty `results/` folder at `f1fcd8ec2`, because no file is written over. Compare the `results` part of each file; the header holds the time and the machine.
+**The runs:** the README's section on repeated lessons has the order. A new run needs an empty `results/` folder at `f1fcd8ec2`, because no file is written over. They were made with Python 3.14.6 on Windows 11. Compare the `results` part of each file; the header holds the time and the machine.
