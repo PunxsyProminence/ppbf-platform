@@ -22,7 +22,7 @@
   .cover > a { margin-block: 20px 14px; }
 
   /* A word back from the server keeps its place at the head of the window while the page is read lower down. */
-  .said { position: sticky; z-index: 6; top: calc(var(--bar) + 8px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .said { position: sticky; z-index: 6; top: calc(var(--bar-now, var(--bar)) + 8px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .said:empty { margin-bottom: -34px; }
   .word { padding: 13px 18px; border: 3px solid #17100b; border-left-width: 14px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 14px rgb(0 0 0 / .65); font-size: 20px; font-weight: 700; line-height: 1.4; }
   .kept { border-left-color: #1c5230; color: #1c5230; }
