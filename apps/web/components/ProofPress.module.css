@@ -33,7 +33,10 @@
   /* The feed board, and the lever that pulls a sheet. */
   .feed.feed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: stretch; }
   .pick.pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; color: #fff4d9; font: 800 20px/1.2 var(--font-body); }
-  .which.which { width: 100%; min-width: 0; min-height: 60px; padding: 10px 12px; border: 3px solid #17100b; border-radius: 0; background-color: #fffaec; color: #17120e; color-scheme: light; font: 600 20px/1.3 var(--font-body); }
+  .which.which { grid-area: 2 / 1; width: 100%; min-width: 0; min-height: 60px; padding: 10px 12px; border: 3px solid #17100b; border-radius: 0; background-color: #fffaec; color: transparent; color-scheme: light; font: 600 20px/1.3 var(--font-body); }
+  .which option { background: #fffaec; color: #17120e; }
+  /* The name that is picked, on as many lines as it needs; the list under it grows with it, and is still what is pressed. */
+  .pick::after { content: attr(data-chosen); content: attr(data-chosen) / ''; grid-area: 2 / 1; align-self: center; min-width: 0; padding: 12px 38px 12px 16px; color: #17120e; font: 600 20px/1.3 var(--font-body); overflow-wrap: anywhere; pointer-events: none; }
   .lever.lever {
     position: relative; min-height: 88px; padding: 14px 24px 14px 92px; border: 4px solid #17100b; border-radius: 0; background: #a3211a; box-shadow: inset 0 3px 0 rgb(255 226 200 / .3), 0 9px 0 #17100b; color: #fff8e6;
     font: 400 32px/1.1 var(--head); letter-spacing: .03em; text-align: left; text-transform: uppercase; cursor: pointer;
@@ -73,5 +76,5 @@
     .bed::before { inset-inline: -4px; }
   }
 }
-@media screen and (forced-colors: active) { .chase.chase, .slug.slug, .slip.slip, .bed.bed { border: 2px solid; } }
+@media screen and (forced-colors: active) { .which.which { color: FieldText; } .pick::after { content: none; } .chase.chase, .slug.slug, .slip.slip, .bed.bed { border: 2px solid; } }
 @media screen and (prefers-reduced-motion: reduce) { .lever.lever { translate: none; } }

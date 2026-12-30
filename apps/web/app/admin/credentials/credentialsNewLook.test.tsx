@@ -6,6 +6,9 @@
 // requests. On the counter each refusal lies on the paper it is about, and nothing looks verified that the page does not
 // call current.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -181,12 +184,106 @@ describe('on the counter', () => {
     expect(within(paper('Sam Reyes')).getByRole('alert').textContent).toContain('Already sent back.');
   });
 
-  it('a queue that cannot be read after a paper was recorded is the queue\'s failure, not the paper\'s', async () => {
-    await open('new', { reads: [LIST, { status: 500, body: {} }] });
+});
+
+describe.each(['old', 'new'] as const)('a queue that cannot be read after a paper was recorded, in the %s look', (look) => {
+  const lost: Server = { reads: [LIST, { status: 500, body: {} }] };
+
+  it('is the queue\'s failure and not the paper\'s, and takes no paper and nothing typed away', async () => {
+    const box = await open(look, lost);
+    reason('Sam Reyes', 'Too dark to read.');
+    fireEvent.change(within(paper('Bo Demo')).getByLabelText('Note (optional)'), { target: { value: 'Ask for the back.' } });
     await press('Jane Okafor', 'Verify');
     expect(screen.getByRole('status').textContent).toContain('Jane Okafor\'s SafeSport Training is now current.');
-    expect(screen.getByRole('alert').textContent).toContain('Unable to load the credential queue.');
+    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual(['▲FailedUnable to load the credential queue.']);
     expect(screen.getByText('The credential queue could not be loaded, so this is not a list of what is on file.')).toBeTruthy();
     expect(screen.queryByText('Verifying…')).toBeNull();
+    expect(box.querySelectorAll('li')).toHaveLength(BANDS.length);
+    expect(screen.getByDisplayValue('Too dark to read.')).toBeTruthy();
+    expect(screen.getByDisplayValue('Ask for the back.')).toBeTruthy();
   });
+
+  it('leaves the recorded paper as it was sent, and shut: a second press would write over what is now on file', async () => {
+    await open(look, lost);
+    fireEvent.change(within(paper('Jane Okafor')).getByLabelText('Issued on'), { target: { value: '2026-01-02' } });
+    await press('Jane Okafor', 'Verify');
+    const card = within(paper('Jane Okafor'));
+    expect(card.getByLabelText('Issued on')).toHaveProperty('value', '2026-01-02');
+    for (const one of card.getAllByRole('button')) expect(one).toHaveProperty('disabled', true);
+    for (const one of paper('Jane Okafor').querySelectorAll('input')) expect(one.readOnly).toBe(true);
+    if (look === 'new') expect(paper('Jane Okafor').textContent).toContain('RecordedJane Okafor\'s SafeSport Training is now current.');
+    expect(paper('Jane Okafor').querySelector('.alert--success, .badge--cleared')).toBeNull();
+    for (const one of within(paper('Sam Reyes')).getAllByRole('button')) expect(one).toHaveProperty('disabled', false);
+  });
+
+  it('still says what is refused on another paper after it, and opens up again with the next read that comes', async () => {
+    const posts: Answer[] = [ok({ ok: true }), { status: 409, body: { error: 'Already sent back.' } }, ok({ ok: true })];
+    const server: Server = { reads: [LIST, { status: 500, body: {} }, LIST] };
+    await open(look, server);
+    const read = global.fetch;
+    global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
+      if (init?.method !== 'POST') return read(input as string, init);
+      const answer = posts.shift() as { status: number; body: object };
+      return Promise.resolve({ ok: answer.status < 400, status: answer.status, json: async () => answer.body });
+    }) as unknown as typeof fetch;
+    await press('Jane Okafor', 'Verify');
+    reason('Sam Reyes', 'Too dark.');
+    await press('Sam Reyes', 'Reject');
+    const said = screen.getAllByRole('alert').map((one) => one.textContent);
+    expect(said).toContain('▲FailedAlready sent back.');
+    if (look === 'new') expect(within(paper('Sam Reyes')).getByRole('alert').textContent).toContain('Already sent back.');
+    await press('Bo Demo', 'Verify');
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect(within(paper('Jane Okafor')).getByRole('button', { name: 'Verify' })).toHaveProperty('disabled', false);
+  });
+});
+
+describe('a refusal on a paper', () => {
+  const after = (changed: Record<string, object>) => ok({ items: QUEUE.map((one) => ({ ...one, ...changed[one.person_display_name] })) });
+  /** The first press never hears back; the second paper is recorded, and the queue is read again. */
+  async function lostThenSaved(next: Answer) {
+    await open('new', { reads: [LIST, next] });
+    const read = global.fetch;
+    let first = true;
+    global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
+      if (init?.method !== 'POST' || !first) return read(input as string, init);
+      first = false;
+      return Promise.reject(new TypeError('Failed to fetch'));
+    }) as unknown as typeof fetch;
+    await press('Jane Okafor', 'Verify');
+    expect(within(paper('Jane Okafor')).getByRole('alert').textContent).toContain('Failed to fetch');
+    await press('Sam Reyes', 'Verify');
+  }
+
+  it('goes when a fresh read shows that the paper was recorded after all', async () => {
+    await lostThenSaved(after({ 'Jane Okafor': { status: 'current', band: 'current', verified_at: '2026-12-30T00:00:00Z' } }));
+    expect(paper('Jane Okafor').className).toBe('paper current');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('goes, too, when it was recorded with a day so near that it still needs attention', async () => {
+    await lostThenSaved(after({ 'Jane Okafor': { status: 'current', band: 'expiring_soon', verified_at: '2026-12-30T00:00:00Z' } }));
+    expect(paper('Jane Okafor').className).toBe('paper ending');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('stays when the paper is as it was', async () => {
+    await lostThenSaved(LIST);
+    expect(within(paper('Jane Okafor')).getByRole('alert').textContent).toContain('Failed to fetch');
+  });
+});
+
+it('draws nothing green but a paper the page calls current', () => {
+  const css = readFileSync(path.join(__dirname, 'StampCounter.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const green: string[] = [];
+  let colours = 0;
+  for (const [, on, says] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const [, hex] of says.matchAll(/(?:#|%23)([0-9a-f]{6})\b/gi)) {
+      colours += 1;
+      const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
+      if (g > Math.max(r, b) + 3) green.push(on.trim());
+    }
+  }
+  expect(colours).toBeGreaterThan(40);
+  expect([...new Set(green)]).toEqual(['.current::before']);
 });

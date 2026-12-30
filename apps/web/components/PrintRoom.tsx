@@ -209,7 +209,9 @@ export default function PrintRoom() {
 
         <div className={lay('print-room-controls', s.feed)}>
           {earned.length > 1 && (
-            <label className={lay('print-room-pick', s.pick)}>
+            /* A closed list cannot break its line, and some of these names are longer than a phone is wide: the press
+               writes the one that is picked over it, in full (ProofPress.module.css, .pick::after). */
+            <label className={lay('print-room-pick', s.pick)} data-chosen={newLook ? chosen?.family : undefined}>
               <span className={newLook ? undefined : 't-label'}>Which one</span>
               <select
                 className={newLook ? s.which : 'input'}

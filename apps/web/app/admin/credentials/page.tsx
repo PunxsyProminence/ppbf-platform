@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FocusEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import Link from 'next/link';
@@ -54,20 +54,6 @@ const PAPER_OF_BAND: Record<string, string> = {
   current: s.current, expiring_soon: s.ending, expired: s.over, submitted: s.waiting, revoked: s.refused,
 };
 
-/**
- * A day field reached going backwards has the keyboard on its own little calendar, and is then not :focus-visible itself,
- * so the bar that slides back does not make way for it (components/BarSlides.tsx). The page moves it out from under.
- */
-function clearOfTheBar({ currentTarget: field }: FocusEvent<HTMLInputElement>) {
-  window.requestAnimationFrame(() => {
-    const bar = document.querySelector('header[data-session-bar]');
-    if (!bar || field.matches(':focus-visible') || window.getComputedStyle(bar).position !== 'sticky') return;
-    const under = bar.getBoundingClientRect().bottom + 12;
-    const { top, bottom } = field.getBoundingClientRect();
-    if (bottom > 0 && top < under) window.scrollBy(0, top - under);
-  });
-}
-
 /** `inSight`: it lies under the buttons of a paper anywhere down the counter, so it is brought into sight as it is said. */
 function Failed({ message, inSight = false }: { readonly message: string; readonly inSight?: boolean }) {
   const said = useRef<HTMLDivElement | null>(null);
@@ -85,6 +71,24 @@ function Failed({ message, inSight = false }: { readonly message: string; readon
   );
 }
 
+interface VerifyForm { issued_on: string; expires_on: string; note: string }
+const rowKey = (row: Pick<QueueRow, 'person_account_id' | 'clearance_type_id'>) =>
+  `${row.person_account_id}::${row.clearance_type_id}`;
+const isReviewable = (row: QueueRow) => row.status === 'submitted' || row.band === 'expired' || row.band === 'expiring_soon';
+
+/** `head`: the one at the head of the page, which is read out. The one on a paper is not green: only a paper that is current has green on it. */
+function Recorded({ says, head }: { readonly says: string; readonly head?: RefObject<HTMLDivElement | null> }) {
+  return (
+    <div ref={head} className={head ? 'alert alert--success' : 'alert alert--info'} role={head ? 'status' : undefined}>
+      <span className="alert-icon" aria-hidden="true">✓</span>
+      <div className="alert-body">
+        <p className="alert-title">Recorded</p>
+        <p className="alert-msg">{says}</p>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminCredentialsPage() {
   // One page, two drawings. In the new look the queue is the office counter where papers are stamped in: each record is a
   // paper on it. The read, the two requests, the refusals and the words are the same lines below.
@@ -97,16 +101,17 @@ export default function AdminCredentialsPage() {
   // By paper: two can be on their way at once, and neither lets go of the other's buttons.
   const [busyRows, setBusyRows] = useState<Record<string, 'verify' | 'reject'>>({});
   const newestRead = useRef(0);
+  const lastRead = useRef<QueueRow[]>([]);
+  // What was recorded since the queue was last read, with what was sent. Until a read shows it, the paper on the page is
+  // the one from before: it keeps what was sent, and cannot be sent a second time over what is now on file.
+  const [recorded, setRecorded] = useState<Record<string, { says: string; form?: VerifyForm; reason?: string }>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Which paper each refusal is about: several can be open at once, and on the counter a refusal lies on its own.
   const [refusals, setRefusals] = useState<Record<string, string>>({});
   const saidRef = useRef<HTMLDivElement | null>(null);
-  const [verifyForms, setVerifyForms] = useState<Record<string, { issued_on: string; expires_on: string; note: string }>>({});
+  const [verifyForms, setVerifyForms] = useState<Record<string, VerifyForm>>({});
   const [rejectNotes, setRejectNotes] = useState<Record<string, string>>({});
-
-  const rowKey = (row: Pick<QueueRow, 'person_account_id' | 'clearance_type_id'>) =>
-    `${row.person_account_id}::${row.clearance_type_id}`;
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const thisRead = (newestRead.current += 1);
@@ -115,9 +120,16 @@ export default function AdminCredentialsPage() {
     const payload = (await response.json()) as { items?: QueueRow[] };
     // An older answer that comes in after a newer one would put a paper back where it was.
     if (thisRead !== newestRead.current) return;
-    setItems(payload.items ?? []);
+    const fresh = payload.items ?? [];
+    // A refusal stands for as long as its paper does. One that has changed since, or needs nobody any more, was recorded
+    // after all (an answer can be lost on the way back), and a "Failed" on it would be false.
+    const before = new Map(lastRead.current.map((row) => [rowKey(row), JSON.stringify(row)]));
+    const asItWas = new Set(fresh.filter((row) => isReviewable(row) && before.get(rowKey(row)) === JSON.stringify(row)).map(rowKey));
+    lastRead.current = fresh;
+    setItems(fresh);
     setLoadFailed(false);
-    setRefusals((all) => { const next = { ...all }; delete next[THE_READ]; return next; });
+    setRecorded({});
+    setRefusals((all) => Object.fromEntries(Object.entries(all).filter(([key]) => asItWas.has(key))));
   }, []);
 
   const say = (key: string, message: string | null) => {
@@ -133,7 +145,7 @@ export default function AdminCredentialsPage() {
     say(THE_READ, error instanceof Error ? error.message : 'Unable to load the credential queue.');
     setLoadFailed(true);
   };
-  /** After a paper was recorded. A read that fails now says so for the queue: the paper stays recorded. */
+  /** After a paper was recorded. A read that fails now says so for the queue: the paper stays recorded, and the rest stay on the page with what was typed on them. */
   const readAgain = async () => {
     const thisRead = newestRead.current + 1;
     try {
@@ -203,7 +215,9 @@ export default function AdminCredentialsPage() {
       note: form.note || undefined,
     }, 'Unable to verify this credential.');
     if (ok) {
-      setNotice(`${row.person_display_name}'s ${row.clearance_name} is now current.`);
+      const says = `${row.person_display_name}'s ${row.clearance_name} is now current.`;
+      setNotice(says);
+      setRecorded((all) => ({ ...all, [key]: { says, form } }));
       setVerifyForms((f) => { const next = { ...f }; delete next[key]; return next; });
       await readAgain();
     }
@@ -225,7 +239,9 @@ export default function AdminCredentialsPage() {
       note,
     }, 'Unable to reject this submission.');
     if (ok) {
-      setNotice(`${row.person_display_name}'s ${row.clearance_name} was sent back for resubmission.`);
+      const says = `${row.person_display_name}'s ${row.clearance_name} was sent back for resubmission.`;
+      setNotice(says);
+      setRecorded((all) => ({ ...all, [key]: { says, reason: rejectNotes[key] } }));
       setRejectNotes((f) => { const next = { ...f }; delete next[key]; return next; });
       await readAgain();
     }
@@ -246,12 +262,16 @@ export default function AdminCredentialsPage() {
   // On the counter only the read's own failure stands at the head: a refused paper has its refusal on it.
   const headError = newLook ? refusals[THE_READ] : errorMessage;
 
+  /* A failed read is not an empty queue: say it could not be read. */
+  const notRead = <p {...lay('empty-msg', `${s.word} ${s.unread}`, true)}>The credential queue could not be loaded, so this is not a list of what is on file.</p>;
+
   const renderRow = (row: QueueRow) => {
     const key = rowKey(row);
     const busy = busyRows[key] !== undefined;
     const verifying = newLook ? busyRows[key] === 'verify' : busy;
-    const isReviewable = row.status === 'submitted' || row.band === 'expired' || row.band === 'expiring_soon';
-    const form = verifyForms[key] ?? { issued_on: today(), expires_on: '', note: '' };
+    const done = recorded[key];
+    const shut = busy || done !== undefined;
+    const form = done?.form ?? verifyForms[key] ?? { issued_on: today(), expires_on: '', note: '' };
     const suggestedExpiry = form.issued_on && row.validity_months
       ? addMonths(form.issued_on, row.validity_months)
       : '';
@@ -299,7 +319,7 @@ export default function AdminCredentialsPage() {
             </p>
           )}
 
-          {isReviewable && (
+          {isReviewable(row) && (
             <div {...lay('mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-3', s.dates)}>
               <div className="field">
                 <label className="t-label" htmlFor={`issued-${key}`}>Issued on</label>
@@ -307,8 +327,7 @@ export default function AdminCredentialsPage() {
                   id={`issued-${key}`}
                   type="date"
                   className="input"
-                  readOnly={newLook && busy}
-                  onFocus={newLook ? clearOfTheBar : undefined}
+                  readOnly={newLook ? shut : done !== undefined}
                   value={form.issued_on}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, issued_on: e.target.value } }))}
                 />
@@ -320,8 +339,7 @@ export default function AdminCredentialsPage() {
                   type="date"
                   className="input"
                   placeholder={suggestedExpiry}
-                  readOnly={newLook && busy}
-                  onFocus={newLook ? clearOfTheBar : undefined}
+                  readOnly={newLook ? shut : done !== undefined}
                   value={form.expires_on}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, expires_on: e.target.value } }))}
                 />
@@ -331,7 +349,7 @@ export default function AdminCredentialsPage() {
                 <input
                   id={`note-${key}`}
                   className="input"
-                  readOnly={newLook && busy}
+                  readOnly={newLook ? shut : done !== undefined}
                   value={form.note}
                   onChange={(e) => setVerifyForms((f) => ({ ...f, [key]: { ...form, note: e.target.value } }))}
                 />
@@ -339,24 +357,26 @@ export default function AdminCredentialsPage() {
             </div>
           )}
 
-          {isReviewable && (
+          {isReviewable(row) && (
             <div {...lay('mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]', s.press)}>
-              <button type="button" className="btn" disabled={busy} onClick={() => void handleVerify(row)}>
+              <button type="button" className="btn" disabled={shut} onClick={() => void handleVerify(row)}>
                 {verifying ? 'Verifying…' : 'Verify'}
               </button>
               <input
                 className="input"
                 placeholder="Reason for rejecting (required)"
-                readOnly={newLook && busy}
-                value={rejectNotes[key] ?? ''}
+                readOnly={newLook ? shut : done !== undefined}
+                value={done?.reason ?? rejectNotes[key] ?? ''}
                 onChange={(e) => setRejectNotes((f) => ({ ...f, [key]: e.target.value }))}
               />
-              <button type="button" className="btn--lever" disabled={busy} onClick={() => void handleReject(row)}>
+              <button type="button" className="btn--lever" disabled={shut} onClick={() => void handleReject(row)}>
                 Reject
               </button>
             </div>
           )}
           {newLook && refusals[key] ? <Failed message={refusals[key]} inSight /> : null}
+          {/* Said aloud once, at the head of the counter; here it is why this paper is shut. */}
+          {newLook && done && !busy ? <Recorded says={done.says} /> : null}
         </div>
       </li>
     );
@@ -379,27 +399,20 @@ export default function AdminCredentialsPage() {
 
           {headError && <Failed message={headError} />}
 
-          {notice && (
-            <div ref={saidRef} className="alert alert--success" role="status">
-              <span className="alert-icon" aria-hidden="true">✓</span>
-              <div className="alert-body">
-                <p className="alert-title">Recorded</p>
-                <p className="alert-msg">{notice}</p>
-              </div>
-            </div>
-          )}
+          {notice && <Recorded says={notice} head={saidRef} />}
 
           {loading ? (
             <div {...lay('flex justify-center py-[var(--s6)]', s.word, true)}>
               <span className={newLook ? undefined : 'working'}>Loading the credential queue...</span>
             </div>
-          ) : loadFailed ? (
-            /* A failed read is not an empty queue: say it could not be read. */
-            <p {...lay('empty-msg', `${s.word} ${s.unread}`, true)}>The credential queue could not be loaded, so this is not a list of what is on file.</p>
+          ) : loadFailed && items.length === 0 ? (
+            notRead
           ) : items.length === 0 ? (
             <p {...lay('empty-msg', s.word, true)}>No staff credential records yet.</p>
           ) : (
             <>
+              {/* After a save: what was there before stays, under a word that it is not what is on file now. */}
+              {loadFailed && notRead}
               <h2 {...lay('t-label mb-[var(--s3)]', s.plate)}>Needs attention</h2>
               {needsAttention.length === 0 ? (
                 <p {...lay('t-body mb-[var(--s4)]', s.word, true)}>Nothing needs review right now.</p>

@@ -95,6 +95,17 @@ describe('says, offers, asks for and lays out what the old look does', () => {
     expect(seen.offers.some((one) => one.includes('Print these') && one.endsWith(count === 0 ? 'true' : 'false'))).toBe(true);
   });
 
+  it('writes the picked certificate over its list, in full, and the new one when it changes', async () => {
+    const box = await open('new', {});
+    const list = screen.getByLabelText('Which one') as HTMLSelectElement;
+    const written = () => box.querySelector('label')?.getAttribute('data-chosen');
+    expect(written()).toBe('Helped a newer kid settle in');
+    fireEvent.change(list, { target: { value: 'craft.wraps_own_hands' } });
+    expect(written()).toBe('Wraps their own hands properly');
+    expect(written()).toBe(list.selectedOptions[0].textContent);
+    expect((await open('old', {})).querySelector('label')?.hasAttribute('data-chosen')).toBe(false);
+  });
+
   it('prints once for one press, in either look', async () => {
     await bothWays({}, () => fireEvent.click(screen.getByRole('button', { name: 'Print these' })));
     expect(print).toHaveBeenCalledTimes(2);
