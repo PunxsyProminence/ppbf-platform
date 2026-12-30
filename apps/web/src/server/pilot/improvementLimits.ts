@@ -66,6 +66,11 @@ export interface WorkoutItemContact extends DrillContact {
   freeText: boolean;
 }
 
+/**
+ * One option to list. `key` is what a confirmation is matched on, so it must change whenever what was confirmed does:
+ * a drill's key carries its demand level, and a workout's its template version. A "fits" given at demand level A
+ * must never clear level C.
+ */
 export type ImprovementOption =
   | ({ key: string; kind: 'drill' } & DrillContact)
   | { key: string; kind: 'workout'; items: readonly WorkoutItemContact[] }

@@ -146,6 +146,11 @@ describe('what cannot be read stays unread, never "none" and never a throw', () 
     expect(optionContactLevel(unpicked({ A: 'none', B: undefined }))).toBe('not_known');
     expect(only(minor, unpicked({ A: 'none' })).status).toBe('clear');
     expect(only(minor, unpicked({ A: 'none', B: undefined }))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
+    // The same in a workout step whose demand level is picked at delivery.
+    const unpickedStep = { ...STEP, scaleLevel: null, demandLevels: { A: 'none', B: undefined } };
+    expect(optionContactLevel(workout([{ ...unpickedStep, demandLevels: { A: 'none' } }]))).toBe('none');
+    expect(optionContactLevel(workout([unpickedStep]))).toBe('not_known');
+    expect(only(minor, workout([unpickedStep]))).toMatchObject({ status: 'not_ordered', notOrdered: [{ reason: 'contact_level_not_known' }] });
   });
 
   it('R3188-02: a hole in a workout\'s steps, or a step that is not one, is a step that cannot be read', () => {
