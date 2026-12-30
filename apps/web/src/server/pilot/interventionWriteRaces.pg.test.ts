@@ -1370,6 +1370,26 @@ describe('the option and the session days, saved by two coaches at once (slice 9
     expect(await deliveryOf(second)).toEqual([{ status: 'completed', adherence: 'not_delivered', level: null, days: null }]);
   });
 
+  test("a save naming another athlete neither waits on that record's class nor touches it", async () => {
+    const id = await startInClass();
+    const loaded = await rowVersionOf(id);
+    const classHolder = new Client({ connectionString: connectionStringFor(DB_NAME) });
+    await classHolder.connect();
+    try {
+      // Someone holds the class's row (as the idle sweep does when it closes a class).
+      await classHolder.query('begin');
+      await classHolder.query('select 1 from pilot.session_script_runs where organization_id = $1 and run_id = $2 for update', [ORG_ID, RUN_ID]);
+      const other = answer(executionsRoute.PATCH(send('PATCH', EXECUTIONS, {
+        action: 'record_delivery', execution_id: id, athlete_id: OTHER_ATHLETE_ID, expected_row_version: loaded, option: drill('B'),
+      })));
+      expect(await finishedOrWaitingOnALock(other)).toBe('finished');
+      expect((await other).status).toBe(404);
+    } finally {
+      await classHolder.query('rollback');
+      await classHolder.end();
+    }
+  });
+
   test("through the route: another athlete's record is not found; another gym's option and a day after today are refused", async () => {
     const id = await startInClass();
     const loaded = await rowVersionOf(id);

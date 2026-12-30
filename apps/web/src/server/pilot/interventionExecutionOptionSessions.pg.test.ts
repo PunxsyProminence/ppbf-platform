@@ -222,7 +222,8 @@ const JAB_B: ExecutionOption = { kind: 'drill', lineage_id: 'lin-jab-ladder', ve
 const PADS: ExecutionOption = { kind: 'workout', lineage_id: 'wtp-pads', version: 1, demand_level: null };
 
 /** This gym's library: the jab ladder at version 3 (A, B, C; since superseded) and version 4 (A and B only),
- * and the pads workout at version 1. Another gym's drill at A, B and C. And a second athlete of this gym. */
+ * and the pads workout at version 1. Another gym's drill at A, B and C, and its own workout. And a second
+ * athlete of this gym. */
 async function seedLibrary(client: Client): Promise<void> {
   await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [OTHER_ORG]);
   for (const org of [ORG, OTHER_ORG]) {
@@ -256,8 +257,9 @@ async function seedLibrary(client: Client): Promise<void> {
   await client.query(
     `insert into pilot.workout_templates
        (organization_id, template_id, lineage_id, version, name, session_type, difficulty, age_band, active, duration_minutes, intent)
-     values ($1, 'wtp-pads-1', 'wtp-pads', 1, 'Pads', 'technical', 'intermediate', 'any', true, 30, 'Pads intent')`,
-    [ORG],
+     values ($1, 'wtp-pads-1', 'wtp-pads', 1, 'Pads', 'technical', 'intermediate', 'any', true, 30, 'Pads intent'),
+            ($2, 'wtp-other-1', 'wtp-other', 1, 'Pads', 'technical', 'intermediate', 'any', true, 30, 'Pads intent')`,
+    [ORG, OTHER_ORG],
   );
   await client.query(
     `insert into pilot.athletes
@@ -754,6 +756,23 @@ describe('a correction', () => {
     }
   });
 
+  test('on a table with only some of the six, a correction is refused whole instead of dropping the rest (C-01)', async () => {
+    const client = await freshDatabase('iopt_correct_some_columns');
+    activeClient = client;
+    try {
+      const id = await insertExecution(client, { ...DRILL_B, delivered_session_days: null });
+      await client.query('alter table pilot.intervention_executions drop column delivered_session_days');
+      const before = await everyRow(client);
+      const refused = await refusal(correctExecution({
+        organizationId: ORG, executionId: id, correctionReason: 'typo', notes: 'fixed', correctedByAccountId: COACH,
+      }));
+      expect(refused.code).toBe('42703');
+      expect(await everyRow(client)).toBe(before);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('carries nothing it did not have, and still corrects on a database without the columns', async () => {
     const client = await freshDatabase('iopt_correct_without');
     activeClient = client;
@@ -766,6 +785,14 @@ describe('a correction', () => {
 
       await withoutTheMigration(client);
       const old = await insertExecution(client);
+      // Naming the days there fails whole rather than dropping them; the record is as it was.
+      const before = await everyRow(client);
+      const named = await refusal(correctExecution({
+        organizationId: ORG, executionId: old, correctionReason: 'typo', correctedByAccountId: COACH,
+        expectedRowVersion: await rowVersion(client, old), deliveredSessionDays: null,
+      }));
+      expect(named.code).toBe('42703');
+      expect(await everyRow(client)).toBe(before);
       await expect(correctExecution({
         organizationId: ORG, executionId: old, correctionReason: 'typo', notes: 'fixed', correctedByAccountId: COACH,
       })).resolves.toMatchObject({ version: 2, notes: 'fixed', option: null, delivered_session_days: null });
@@ -776,6 +803,29 @@ describe('a correction', () => {
 });
 
 describe('not delivered, with session days', () => {
+  test('a stale or closed record is told it changed, not "not delivered"', async () => {
+    const client = await freshDatabase('iopt_not_delivered_stale');
+    activeClient = client;
+    try {
+      const id = await insertExecution(client, DRILL_B);
+      const stale = await rowVersion(client, id);
+      await recordExecutionFacts({ organizationId: ORG, executionId: id, notes: 'a fact since' });
+      const closed = await insertExecution(client, { ...DRILL_B, status: 'completed', actual_end: '2026-12-05T23:00:00Z' });
+      const before = await everyRow(client);
+      for (const run of [
+        () => recordExecutionFacts({ organizationId: ORG, executionId: id, adherence: 'not_delivered', expectedRowVersion: stale }),
+        () => closeExecution({ organizationId: ORG, executionId: id, outcome: 'completed', adherence: 'not_delivered', expectedRowVersion: stale }),
+        () => recordExecutionFacts({ organizationId: ORG, executionId: closed, adherence: 'not_delivered' }),
+        () => closeExecution({ organizationId: ORG, executionId: closed, outcome: 'completed', adherence: 'not_delivered' }),
+      ]) {
+        expect((await refusal(run())).code).toBe('INTERVENTION_RECORD_CHANGED');
+      }
+      expect(await everyRow(client)).toBe(before);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a correction, a record and a close-out are each refused in words, before anything is written', async () => {
     const client = await freshDatabase('iopt_not_delivered_writers');
     activeClient = client;
@@ -968,6 +1018,7 @@ describe('the writer: the option, and the days it was delivered on', () => {
       for (const option of [
         { ...JAB_B, version: 4, demand_level: 'C' }, // version 4 has A and B only
         { kind: 'drill', lineage_id: 'lin-other', version: 1, demand_level: 'B' }, // another gym's
+        { kind: 'workout', lineage_id: 'wtp-other', version: 1, demand_level: null }, // another gym's
         { kind: 'drill', lineage_id: 'lin-missing', version: 1, demand_level: 'A' },
         { ...PADS, version: 2 },
         { kind: 'workout', lineage_id: 'lin-jab-ladder', version: 3, demand_level: null }, // a drill named as a workout
