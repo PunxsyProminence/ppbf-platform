@@ -190,8 +190,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   });
 
   // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded seven head_movement drills into
-  // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
-  it('covers twenty-two drills in the shipped library', () => {
+  // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES), then eleven footwork drills
+  // (seven SK-STANCE-01, four SK-STANCE-02; lane ALGO-IMPROVE-S5B-FOOTWORK).
+  it('covers thirty-three drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -203,7 +204,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(22);
+    expect(drills).toHaveLength(33);
   });
 });
 
@@ -214,9 +215,10 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   lists, behaviourObservations.ts createBehaviourKey), and the label still names the code the
   row carries, so a later edit of the code cannot keep a label written for another one.
 */
-describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', () => {
-  // By the lane, not the whole marker: a later PR of the slice with another date is checked too.
-  const isS5Draft = (draft: unknown) => typeof draft === 'string' && draft.startsWith('AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, ');
+describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, ALGO-IMPROVE-S5B-FOOTWORK)', () => {
+  // By the slice's lane names (S5-, S5B-, ...), not the whole marker: a later PR of the slice, in a lane or on a date of
+  // its own, is checked too.
+  const isS5Draft = (draft: unknown) => typeof draft === 'string' && /^AI draft, lane ALGO-IMPROVE-S5[A-Z]?-[A-Z]+, /.test(draft);
   const read = () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
@@ -236,11 +238,33 @@ describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', ()
     expect(headMovement.filter((r) => r[at('skill_id')] !== '' && !isS5Draft(labelOf(r)?.draft)).map((r) => r[at('drill_id')])).toEqual([]);
   });
 
+  it('labels every footwork code it drafted, and only the twelve established footwork drills carry a code without that label', () => {
+    // Twelve footwork drills had a code before slice 5, two under each of SK-FW-01 to SK-FW-06. Written out, so a code
+    // given to another footwork drill with no label is found. A later PR that codes one updates this case.
+    const { at, library, labelOf } = read();
+    const footwork = library.filter((r) => r[at('category')] === 'footwork');
+    expect(footwork).toHaveLength(84);
+    const drafted = footwork.filter((r) => isS5Draft(labelOf(r)?.draft));
+    const perCode: Record<string, number> = {};
+    for (const r of drafted) perCode[r[at('skill_id')]] = (perCode[r[at('skill_id')]] ?? 0) + 1;
+    expect(perCode).toEqual({
+      'SK-COMBO-03': 1, 'SK-FW-01': 3, 'SK-FW-02': 1, 'SK-FW-03': 6, 'SK-FW-04': 1, 'SK-FW-05': 4, 'SK-FW-07': 5,
+      'SK-OUT-01': 2, 'SK-STANCE-01': 7, 'SK-STANCE-02': 4,
+    });
+    const unlabelled = footwork.filter((r) => r[at('skill_id')] !== '' && !isS5Draft(labelOf(r)?.draft));
+    expect(unlabelled.map((r) => `${r[at('drill_id')]} ${r[at('skill_id')]}`).sort()).toEqual([
+      'drl_087353a71f3b4e SK-FW-03', 'drl_1d6e36f12d7c87 SK-FW-02', 'drl_4347e2c1a20806 SK-FW-01',
+      'drl_87f94622479ae5 SK-FW-05', 'drl_b37c52526817b7 SK-FW-01', 'drl_c339eeabf109d4 SK-FW-03',
+      'drl_cae76c934d4067 SK-FW-04', 'drl_d54f831b93ec55 SK-FW-05', 'drl_d79b33ee316e09 SK-FW-02',
+      'drl_e0428b3066b8c2 SK-FW-04', 'drl_e87143cad096a4 SK-FW-06', 'drl_ff1c5f67a3635b SK-FW-06',
+    ]);
+  });
+
   it('each drill it coded carries a family code, labelled as an AI draft that names the code and drills that already use it', () => {
     const { at, library, labelOf } = read();
     const byId = new Map(library.map((r) => [r[at('drill_id')], r]));
-    // Every category's drafts: the first PR of slice 5 coded 20 of the 40 head_movement drills and
-    // left twenty uncoded, and a later category's PR adds its own rows here.
+    // Every category's drafts: the first PR of slice 5 coded 20 of the 40 head_movement drills, the second
+    // 34 of the 72 uncoded footwork drills, and a later category's PR adds its own rows here.
     const drafted = library.filter((r) => isS5Draft(labelOf(r)?.draft));
     expect(drafted.length).toBeGreaterThan(0);
 
