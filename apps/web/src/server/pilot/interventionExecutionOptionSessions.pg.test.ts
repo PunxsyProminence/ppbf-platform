@@ -674,6 +674,18 @@ describe('not delivered, with session days', () => {
 });
 
 describe('the runner', () => {
+  test('reads the checks the same whatever DateStyle the session has', async () => {
+    const client = await freshDatabase('iopt_runner_datestyle');
+    try {
+      // The catalog would print the checks' days as 01/01/0001 here; the runner reads them in ISO.
+      await client.query(`set datestyle = 'SQL, DMY'`);
+      await expect(applyRunner(client, migrationSql)).resolves.toBeUndefined();
+      expect((await client.query('show datestyle')).rows).toEqual([{ DateStyle: 'SQL, DMY' }]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('refuses a same-named check with another rule', async () => {
     const client = await freshDatabase('iopt_runner_wide_check');
     try {

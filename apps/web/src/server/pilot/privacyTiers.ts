@@ -460,13 +460,15 @@ const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
     '../../../app/api/pilot/coach/intervention-review/route.ts#REVIEW_ROLES',
   ],
   note:
-    'On a child\'s intervention execution: which drill or workout version the work was and at what level, the gym day '
-    + 'that was recorded, and one gym day per delivered session. Ids, levels and days, no free text. STAFF ONLY: '
+    'On an athlete\'s intervention execution: which drill or workout version the work was and at what level, the gym '
+    + 'day that was recorded, and one gym day per delivered session. A lineage id, a version, a level and days; the '
+    + 'database does not check the lineage against the library, so it holds whatever text its writer gives. STAFF ONLY: '
     + 'every reader goes through interventionExecutions.ts (getExecution, listExecutions), and its two routes, '
     + 'coach/intervention-executions and coach/intervention-review, refuse all but coach, organization admin and admin, '
     + 'take the gym from the session, and drop every row whose athlete the caller may not reach before anything is '
     + 'returned (assertActorCanAccessAthlete for one athlete, accessibleAthleteIds for a list). Athletes, guardians, '
-    + 'the board and platform_owner are refused. Append-only: a correction copies them onto its new version. Deleted '
+    + 'the board and platform_owner are refused. A correction copies them onto its new version and leaves the old '
+    + 'version as it was; nothing in the database stops a writer changing them in place. Deleted '
     + 'with the athlete (ON DELETE CASCADE), as the rest of the record is.',
 };
 

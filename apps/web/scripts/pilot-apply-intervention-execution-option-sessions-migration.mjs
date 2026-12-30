@@ -107,6 +107,10 @@ export async function applyMigrationTransaction(client, sql) {
     // adds nothing that is already there, comments included, and takes no lock on the table; readiness
     // reads the catalog, and printing a check takes only the lock any SELECT takes.
     await client.query("set local lock_timeout = '10s'");
+    // The catalog prints a check's date constants in the session's DateStyle, and readiness compares
+    // that text with EXPECTED_CHECKS, written in ISO. A database or role set to another style would
+    // otherwise read a correct migration as not ready.
+    await client.query("set local datestyle = 'ISO, MDY'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     const row = readiness.rows[0];
