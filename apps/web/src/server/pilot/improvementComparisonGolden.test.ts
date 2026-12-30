@@ -1092,6 +1092,25 @@ const CASES: GoldenCase[] = [
   },
   { id: 'pull-missing', why: 'K0 has no default', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, order: 'pulled' }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'pull-on-other-arm', why: 'K0 belongs to the pulled arm only', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, pull: 2 }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
+  // Slice 2c (App Overwatch, #3005 comment 8233117649).
+  {
+    id: 'not-ordered-word-stops-practice-only', why: 'one band: A up and B flat, both seen only in practice, and C flat, seen elsewhere, whose limit could not be checked. C is not compared, but its word counts, so the pieces are not all the same and A is not named (C3-01)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, settings: marks('practice_only', 'practice_only', 'shown_elsewhere'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC], comparable: { '0|0|0': [KA, KB] }, bandNamed: { '0|0|0': null } },
+  },
+  {
+    id: 'leader-need-not-beat-not-ordered', why: 'A leads the short band; in the long band B rises, A is flat and C is flat with a limit that could not be checked. C is not compared, so B leads the long band without beating it, and the bands disagree (C3-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, { option: C, ...FLAT, sessions: 10 }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, values: review(), arms: ARMS,
+    want: { named: null, abstain: 'BANDS_DISAGREE', comparable: { '0|0|0': [KA, KB], '1|0|0': [KA, KB] } },
+  },
+  {
+    id: 'leader-must-beat-ruling-c-rival', why: 'as leader-need-not-beat-not-ordered, with C compared and its long piece rising before the work, so ruling C abstains on it. By the numbers C rises as much as B, so B beats no other there, the long band has no leader, and A is named (C3-02)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, { option: C, ...RISING, sessions: 10 }]),
+    standings: allClear(KA, KB, KC), values: review(), arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null }, episodeAnswers: { w5: 'not_known' } },
+  },
   { id: 'confidence-just-above-bound', why: 'the next number above 0.999 is refused, so with confidence-at-bound the bound is held exactly (C2 review, a bound of 0.9990999)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9990000000000001 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'confidence-above-bound', why: 'a confidence above 0.999 is refused: the t multiple cannot carry it (R3191-02)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9991 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'allowance-below-one', why: 'the allowance is at least one', episodes: TWO, standings: {}, values: { ...VALUES, allowance: 0.5 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
@@ -1118,7 +1137,7 @@ function run(c: GoldenCase): unknown {
 
 function buildGolden(): string {
   const head = JSON.stringify({
-    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces; setting standings by execution id; the setting of an option in a band is the one its episodes there reduce to. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of options, except those to or from an option with a limit to confirm, which has none: the figures the naming test reads.',
+    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces; setting standings by execution id; the setting of an option in a band is the one its episodes there reduce to. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of compared options with a spread, except those to or from an option with a limit to confirm, which has none: the figures the naming test reads.',
     answers: ANSWERS,
     not_known_reasons: NOT_KNOWN_REASONS,
     abstain_reasons: ABSTAIN_REASONS,

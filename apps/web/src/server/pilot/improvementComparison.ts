@@ -69,8 +69,9 @@
 //     for work whose setting is context:session, on either side (8224442011); nothing here changes for it;
 //   * section 5's guard ("An option marked 'in practice only', or whose settings are not known, cannot be named,
 //     unless every compared option is the same") lets an option be named only when its mark in the band is
-//     shown_elsewhere, or when every usable episode of every compared option in the band has one and the same
-//     standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633, in place of 8224226694 there).
+//     shown_elsewhere, or when every usable episode of every compared option in the band, and of every option in it
+//     whose limit could not be checked (not_ordered), has one and the same standing, so a mix is never the same (App
+//     Overwatch, #3191 comment 8228030633, in place of 8224226694 there; not_ordered, #3005 comment 8233117649).
 //     That one standing may be not_known only when no usable episode of any option in any band has a known standing
 //     (#3005 comment 8229971673): where settings were recorded, one that was not is missing, not a match. Only an
 //     option past a limit is left out of that, a known fact; a not_ordered option's word counts, since its limit could
@@ -80,9 +81,9 @@
 //     abstention; a short band, or one with fewer than two options to compare, has none (8228030633);
 //   * two properties are told apart (8232384674). A setting not known makes no name that the same piece with a known
 //     setting would not, unless that was the last known word. A new piece may make a name through its readings, which
-//     are evidence, whatever its setting. Slice 3b measures the two ways what is not known still makes one: the last
-//     known word becomes not_known in place (8229971673), or the episode that holds it becomes unusable and is used for
-//     nothing (4.1);
+//     are evidence, whatever its setting. Slice 3b measures the two ways the last known word can
+//     still be lost: it becomes not_known in place (8229971673), or the episode that holds it becomes unusable and is
+//     used for nothing (4.1);
 //   * an option still to confirm has no difference to or from it (section 6, "An option is not compared or named until
 //     its uncheckable limits are confirmed"), and stays comparable, so the coach is asked about it (8228030633);
 //   * confidence above 0.999 is refused: a numerical bound, not a policy (MAX_CONFIDENCE);
@@ -440,8 +441,11 @@ export function compareOptions(
     }));
     // Section 5's "unless every compared option is the same": every usable episode of every compared option in the band
     // has one standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633); not_known only when
-    // nothing anywhere is known but past a limit (#3005 comment 8229971673, #3191 comment 8232384674).
-    const words = new Set(members.filter((r) => compared.some((o) => o.option === r.key)).map((r) => settingOf(r.episode.executionId)));
+    // nothing anywhere is known but past a limit (#3005 comment 8229971673, #3191 comment 8232384674). A not_ordered
+    // option's word counts too: its limit could not be checked, so it can only stop a name (8233117649); one past its
+    // limit does not.
+    const words = new Set(members.filter((r) => compared.some((o) => o.option === r.key) || limitOf(r.key) === 'not_ordered')
+      .map((r) => settingOf(r.episode.executionId)));
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
       && (o.setting === 'shown_elsewhere' || (words.size === 1 && (!words.has('not_known') || nothingKnown)));
     const beats = (x: BandOption, y: BandOption) => differences.some((d) => d.option === x.option && d.against === y.option && d.low > 0);
