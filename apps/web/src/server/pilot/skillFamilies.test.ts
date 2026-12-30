@@ -213,9 +213,10 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   Slice 5 of SHADOW_IMPROVE_DESIGN section 10 gives library drills a skill code, one category per PR.
   Each code is an AI judgment, and the drill's field_labels says so. Three things are held here:
   a drafted code sits in a family (a behaviour name can only sit under a code skillFamilies.ts
-  lists, behaviourObservations.ts createBehaviourKey), and the label still names the code the
-  row carries, so a later edit of the code cannot keep a label written for another one; and which
-  drill has which code is written out, for the drafts and for the 91 codes that were there before.
+  lists, behaviourObservations.ts createBehaviourKey), and the label is whole: its lane's marker,
+  the drill's own text, and every established drill under the code the row carries, so a later
+  edit of the code cannot keep a label written for another one; and which drill has which code is
+  written out, for the drafts and for the 91 codes that were there before.
 */
 describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5B-FOOTWORK, -S5C-TECHNICAL)', () => {
   // By the slice's lane names (S5-, S5B-, ...), not the whole marker: a later PR of the slice, in a lane or on a date of
@@ -308,7 +309,13 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
     'SK-WT-01': ['drl_105923e88c4fff', 'drl_8590c60fd782a8', 'drl_f98704fda3b068'],
   };
 
-  // Slice 5's drafts, by category. A later category's PR adds its own table.
+  // The marker of the lane that drafted each category's codes, and the drafts themselves. A later category's PR adds its
+  // own line and its own table.
+  const MARKERS: Record<string, string> = {
+    head_movement: 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    footwork: 'AI draft, lane ALGO-IMPROVE-S5B-FOOTWORK, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    technical: 'AI draft, lane ALGO-IMPROVE-S5C-TECHNICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+  };
   const DRAFTED: Record<string, Record<string, string[]>> = {
     head_movement: {
       'SK-CTR-02': ['drl_fd8ab0a761b558'],
@@ -338,13 +345,12 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
     },
     technical: {
       'SK-BODY-01': ['drl_e1fb33d27969c6', 'drl_e6287d27087f43'],
-      'SK-COMBO-03': ['drl_1018aaf93ab01e', 'drl_45e3aa3d653dec', 'drl_72ef6e618606cf'],
+      'SK-COMBO-03': ['drl_45e3aa3d653dec'],
       'SK-CROSS-01': ['drl_28a5de0def862e', 'drl_7288d58dc1ed47', 'drl_fe922e22017bd0'],
-      'SK-CTR-02': ['drl_3a97c9c9fe1e9d', 'drl_4b7253cfe8577a', 'drl_a144ad94d6f48d', 'drl_c9cf91e3139518'],
+      'SK-CTR-02': ['drl_3a97c9c9fe1e9d', 'drl_4b7253cfe8577a', 'drl_a144ad94d6f48d'],
       'SK-DIST-01': ['drl_23835f8d11d82c', 'drl_dd2ea2579a20a3'],
       'SK-FEINT-01': ['drl_094befdb483578'],
       'SK-FW-03': ['drl_4b07e8c1f3c6b1', 'drl_5ff7db8ae359c1'],
-      'SK-FW-04': ['drl_8aabee41f71840'],
       'SK-IN-02': ['drl_e90c6f58aa44eb'],
       'SK-JAB-01': ['drl_73fdc4c1546d8f', 'drl_bd94a18badaf22', 'drl_c5d3ce0676247e'],
       'SK-JAB-02': ['drl_1d6dcdeb8b8013', 'drl_74ec4aa5a0ef22', 'drl_c933404c933b35'],
@@ -373,9 +379,8 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
     expect(drafted).toEqual(Object.fromEntries(Object.entries(DRAFTED).map(([category, table]) => [category, pairs(table)])));
   });
 
-  it('each drill it coded carries a family code, labelled as an AI draft that names the code and drills that already use it', () => {
+  it('each drill it coded carries a family code, labelled as its lane\'s AI draft, from its own text and every established drill under the code', () => {
     const { at, library, labelOf } = read();
-    const byId = new Map(library.map((r) => [r[at('drill_id')], r]));
     // Every category's drafts, the ones DRAFTED names.
     const drafted = library.filter((r) => isS5Draft(labelOf(r)?.draft));
     expect(drafted.length).toBeGreaterThan(0);
@@ -387,21 +392,17 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       const label = labelOf(r)!;
       if (!MAPPED_CODES.includes(code)) problems.push(`${id}: ${code || '(blank)'} is in no family`);
       if (label.status !== 'INFERRED') problems.push(`${id}: status ${JSON.stringify(label.status)}`);
-      const prefix = `${code} as the library drills already under it use it: `;
-      const sources = Array.isArray(label.sources) ? (label.sources as unknown[]) : [];
-      const named = sources.find((source): source is string => typeof source === 'string' && source.startsWith(prefix));
-      if (!named) {
-        problems.push(`${id}: the label does not name ${code}`);
-        continue;
-      }
-      // The drills the label cites must still carry the code, and must not be drafts of this slice themselves.
-      const cited = [...named.slice(prefix.length).matchAll(/drl_[0-9a-f]+/g)].map((m) => m[0]);
-      if (cited.length === 0) problems.push(`${id}: the label cites no drill`);
-      for (const citedId of cited) {
-        const citedRow = byId.get(citedId);
-        if (!citedRow) problems.push(`${id}: cites ${citedId}, which is not in the library`);
-        else if (citedRow[at('skill_id')] !== code) problems.push(`${id}: cites ${citedId}, which carries ${citedRow[at('skill_id')] || '(blank)'}`);
-        else if (isS5Draft(labelOf(citedRow)?.draft)) problems.push(`${id}: cites ${citedId}, another slice-5 draft`);
+      if (label.draft !== MARKERS[r[at('category')]]) problems.push(`${id}: ${r[at('category')]} drill marked ${JSON.stringify(label.draft)}`);
+      // The whole list (R3215-06): the drill's own text, then every established drill that carries the code, by its name in
+      // the library and in the library's order, and nothing else, so never another draft of this slice.
+      const established = library.filter((d) => d[at('skill_id')] === code && !isS5Draft(labelOf(d)?.draft));
+      if (established.length === 0) problems.push(`${id}: no established drill carries ${code || '(blank)'}`);
+      const expected = [
+        "this drill's own target_behavior, purpose and exit_condition",
+        `${code} as the library drills already under it use it: ${established.map((d) => `${d[at('drill_id')]} (${d[at('name')]})`).join('; ')}`,
+      ];
+      if (JSON.stringify(label.sources) !== JSON.stringify(expected)) {
+        problems.push(`${id}: sources ${JSON.stringify(label.sources)}, expected ${JSON.stringify(expected)}`);
       }
     }
     expect(problems).toEqual([]);
