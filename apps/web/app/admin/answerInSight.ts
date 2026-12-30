@@ -34,11 +34,23 @@ export function useAnswerInSight() {
   const moves = useRef(0);
   const clicked = useRef<Element | null>(null);
   const last = useRef<Press | null>(null);
+  /** Somebody writes in the row they pressed: it is held still for them, and they are not taken from their words. */
+  const writes = useRef(false);
 
   useEffect(() => {
     const here = (event: Event) => event.target instanceof Node && (last.current?.row?.contains(event.target) ?? false);
     // Before the page answers it. A form sent with Enter clicks its button, too.
-    const elsewhere = (event: Event) => { if (!here(event)) moves.current += 1; };
+    // Somebody at work in the row they pressed is still with it, wherever they have brought it on the screen.
+    const stays = () => {
+      const at = last.current;
+      if (!at) return;
+      at.top = topOf(at.row);
+      at.scrolled = scrolledOf(at.row);
+    };
+    const elsewhere = (event: Event) => {
+      if (here(event)) stays();
+      else moves.current += 1;
+    };
     const click = (event: Event) => {
       elsewhere(event);
       clicked.current = event.target instanceof Element ? event.target.closest('button') : null;
@@ -47,7 +59,10 @@ export function useAnswerInSight() {
       const again = (event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLButtonElement;
       if (again || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
       clicked.current = null;
-      moves.current += 1;
+      if (here(event)) {
+        writes.current = true;
+        stays();
+      } else moves.current += 1;
     };
     document.addEventListener('click', click, true);
     document.addEventListener('pointerdown', elsewhere, true);
@@ -78,12 +93,13 @@ export function useAnswerInSight() {
 
   const pressed = useCallback((about: string) => {
     const row = clicked.current?.closest('[data-row], [data-row-key]') ?? clicked.current;
+    writes.current = false;
     last.current = { about, row, top: topOf(row), scrolled: scrolledOf(row), moves: moves.current };
   }, []);
   const answered = useCallback((said: HTMLElement | null) => {
     if (!said || said.dataset.about !== last.current?.about) return;
     const at = stillThere();
-    if (!at || inSight(said)) return;
+    if (!at || writes.current || inSight(said)) return;
     said.scrollIntoView?.({ block: 'nearest' });
     at.top = topOf(at.row);
     at.scrolled = scrolledOf(at.row);

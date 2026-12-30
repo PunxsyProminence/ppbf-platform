@@ -22,6 +22,7 @@ function Rows({ said }: { readonly said: readonly string[] }) {
       {['a', 'b'].map((id, index) => (
         <div key={id} data-row="" data-place={index}>
           <button type="button" onClick={() => pressed(id)}>{`Press ${id}`}</button>
+          <textarea aria-label={`Notes of ${id}`} />
           {said.includes(id) ? <p ref={answered} data-about={id}>{`No to ${id}`}</p> : null}
         </div>
       ))}
@@ -84,6 +85,25 @@ it('holds the pressed row where it is on the screen when something comes in over
   answer('b');
   expect(by).toHaveBeenLastCalledWith({ top: -120, behavior: 'instant' });
   expect(into).toHaveBeenCalledTimes(1);
+});
+
+it('holds the row somebody types in where it is, and does not take them from their words to an answer', () => {
+  press('b');
+  screen.getByLabelText('Notes of b').focus();
+  fireEvent.keyDown(screen.getByLabelText('Notes of b'), { key: 'x' });
+  above = 160;
+  answer('b');
+  expect(by).toHaveBeenCalledWith({ top: 160, behavior: 'instant' });
+  expect(into).not.toHaveBeenCalled();
+});
+
+it('holds it where they have brought it since, by scrolling to it', () => {
+  press('b');
+  scrolled = 240;
+  screen.getByLabelText('Notes of b').focus();
+  above = 90;
+  redraw();
+  expect(by).toHaveBeenCalledWith({ top: 90, behavior: 'instant' });
 });
 
 it('does not move the page back for somebody who has scrolled', () => {

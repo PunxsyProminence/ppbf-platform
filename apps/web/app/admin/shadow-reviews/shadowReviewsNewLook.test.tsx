@@ -271,6 +271,47 @@ describe('the clipboards', () => {
     expect(moved.mock.instances).toEqual([within(row('one')).getByRole('alert')]);
   });
 
+  it.each([
+    ['I am looking at this', 'In review'], ['Resolved — acted on in the gym', 'Resolved'], ['Dismiss — nothing to act on', 'Dismissed'],
+  ])('a second "%s" where the first was pressed never reaches the next ticket', async (button, says) => {
+    const left = new Set(['one', 'three', 'seven']);
+    const now = () => list(['one', 'three', 'seven'].filter((id) => left.has(id)).map((id) => ticket(id)));
+    await open('new', { list: now(), write: (id) => { left.delete(id); return { ok: true }; } });
+    const read = (global.fetch as jest.Mock).getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<unknown>;
+    (global.fetch as jest.Mock).mockImplementation((input: unknown, init?: RequestInit) => (init?.method === 'PATCH' || String(input).includes('reviewId=') ? read(input, init) : Promise.resolve({ ok: true, json: async () => now() })));
+    const order = () => screen.getAllByRole('listitem').map((one) => /Summary of (\w+)/.exec(one.textContent ?? '')?.[1]);
+    // Opened first, so its words stand over the buttons: they stay, and nothing below comes up.
+    await press(/Read the flagged exchange/, row('one'));
+    await press(button, row('one'));
+    expect(order()).toEqual(['one', 'three', 'seven']);
+    expect(within(row('one')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row('one')).getByRole('status').textContent).toBe(says);
+    expect(within(row('one')).getByText('A made-up answer.')).toBeTruthy();
+    expect(screen.getAllByRole('status')[0].textContent).toContain('2 critical tickets waiting.');
+    expect(within(row('three')).getAllByRole('button')).toHaveLength(4);
+    await press(button, row('three'));
+    await press(button, row('seven'));
+    expect(order()).toEqual(['one', 'three', 'seven']);
+    expect(screen.getByText(/^Nothing waiting\./)).toBeTruthy();
+    expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => (JSON.parse(one.slice(one.indexOf('{'))) as { reviewId: string }).reviewId)).toEqual(['one', 'three', 'seven']);
+    // Another status reads them away.
+    await press('Dismissed');
+    await press('Open');
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+  });
+
+  it('a decision that was taken is still said on its ticket when the list cannot be read after it', async () => {
+    let read = 0;
+    await open('new', {});
+    const answer = (global.fetch as jest.Mock).getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<unknown>;
+    (global.fetch as jest.Mock).mockImplementation((input: unknown, init?: RequestInit) => { if (init?.method === 'PATCH') return answer(input, init); read += 1; return Promise.reject(new TypeError('Failed to fetch')); });
+    await press(/^Resolved — /, row('one'));
+    expect(read).toBe(1);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(within(row('one')).getByRole('status').textContent).toBe('Resolved');
+    expect(screen.getByRole('alert').textContent).toBe('▲Could not reach the review queue.');
+  });
+
   it('the list and the status that are picked are drawn apart from the others, and each severity has its own tag', async () => {
     const box = await open('new', {});
     const filled = (nav: string) => within(screen.getByRole('navigation', { name: nav })).getAllByRole('button').filter((one) => one.className === 'btn').map((one) => one.textContent);

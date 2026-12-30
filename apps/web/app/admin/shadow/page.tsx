@@ -8,7 +8,7 @@ import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateShort, formatGymDateTime, formatGymDateTimeShort } from '@/src/lib/gymTime';
 import { safeShadowUploadName } from '@/src/shared/shadowUploadName';
-import { beginOlderRead, endOlderRead, findAddedRow, nothingHoldsFocus, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 import type { OrgMetrics } from '@/app/api/pilot/shadow/metrics/route';
 import {
   interpretShadowFeedbackReviewResponse,
@@ -17,6 +17,7 @@ import {
 } from '@/lib/shadowFeedbackReview';
 
 import { useAnswerInSight } from '../answerInSight';
+import { type Held, inPlace, useKeyboardOnRow } from '../heldRows';
 import o from './HouseOrders.module.css';
 
 // 'Classified' and 'Staged' were client-side theater with no backend state
@@ -336,28 +337,6 @@ function RowError({ about, errors, answered }: { readonly about: string; readonl
   return <p ref={answered} data-about={about} role="alert" className={`alert alert--warning ${o.told}`}><span className="alert-icon">▲</span><span className="alert-msg">{said.text}</span></p>;
 }
 
-/**
- * A row that was pressed keeps its place in its list until the list is read afresh. Once it is answered it may leave the
- * list, or sort elsewhere, and the row after it would come up under a finger that is already coming down again.
- */
-interface Held<T> { readonly row: T; /** The rows on screen as it was pressed, by id. */ readonly order: readonly string[] }
-function inPlace<T>(rows: readonly T[], idOf: (row: T) => string, held: Record<string, Held<T>>, stays: (id: string) => boolean): { readonly id: string; readonly row: T; readonly gone: boolean }[] {
-  const laid = rows.map((row) => ({ id: idOf(row), row, gone: false }));
-  const pressed = Object.entries(held)
-    .filter(([id]) => stays(id) || laid.some((one) => one.id === id))
-    .sort(([a, { order: one }], [b, { order: two }]) => one.indexOf(a) - two.indexOf(b));
-  const out = laid.filter((one) => held[one.id] === undefined);
-  for (const [id, { row, order }] of pressed) {
-    const at = order.indexOf(id);
-    const find = (near: string) => out.findIndex((one) => one.id === near);
-    const before = order.slice(0, at).reverse().find((near) => find(near) >= 0);
-    const after = order.slice(at + 1).find((near) => find(near) >= 0);
-    const place = before !== undefined ? find(before) + 1 : after !== undefined ? find(after) : out.length;
-    out.splice(place, 0, laid.find((one) => one.id === id) ?? { id, row, gone: true });
-  }
-  return out;
-}
-
 /** The same, once its row is no longer listed: over the list, with the row's name before it. */
 function UnlistedErrors({ errors, listed }: { readonly errors: RowErrors; readonly listed: readonly string[] }) {
   return Object.entries(errors).filter(([id]) => !listed.includes(id)).map(([id, said]) => (
@@ -554,7 +533,13 @@ const STATUS_WORDS: Record<IntakeStatus, string> = {
 
 type RowAction = 'approve' | 'reject' | 'promote';
 /** A case that was pressed, and what the server made of it once it has said so. */
-type HeldCase = Held<IntakeItem> & { readonly result: { readonly status: IntakeStatus; readonly text: string } | null };
+type HeldCase = Held<IntakeItem> & {
+  readonly result: { readonly status: IntakeStatus; readonly text: string } | null;
+  /** It left the list while somebody was writing its Notes: it stays, with them, as long as it is held. */
+  readonly kept?: boolean;
+};
+const DONE = { APPROVE: 'Approved', REJECT: 'Rejected', IMPORT: 'Imported' } as const;
+
 
 const NOTES_NEEDED = 'To promote, set Notes to a valid JSON promotion payload.';
 
@@ -797,6 +782,9 @@ function LibraryReviewFlagsPanel() {
   const [error, setError] = useState('');
   /** The new look says a refused verdict on the flag that was refused. */
   const [flagErrors, setFlagErrors] = useState<RowErrors>({});
+  /** New look: each flag that was pressed in its place, with the verdict on it once that is taken. */
+  const [heldFlags, setHeldFlags] = useState<Record<string, Held<LibraryReviewFlag> & { readonly verdict: string | null }>>({});
+  const flagList = useRef<HTMLElement>(null);
   /** Two verdicts can be out, and each reads the list again: only the newest read is believed. */
   const flagsReadSeq = useRef(0);
 
@@ -816,7 +804,10 @@ function LibraryReviewFlagsPanel() {
         throw new Error(payload?.error || 'Failed to load library review flags');
       }
       if (seq !== flagsReadSeq.current) return;
-      setFlags(payload.flags as LibraryReviewFlag[]);
+      const listed = payload.flags as LibraryReviewFlag[];
+      setFlags(listed);
+      // One that is listed again after its verdict is open again.
+      setHeldFlags((current) => Object.fromEntries(Object.entries(current).filter(([id, one]) => one.verdict === null || !listed.some((flag) => flag.flag_id === id))));
       setFlagsRead('loaded');
     } catch (loadError) {
       if (seq !== flagsReadSeq.current) return;
@@ -832,8 +823,13 @@ function LibraryReviewFlagsPanel() {
     void loadFlags();
   }, [loadFlags]);
 
-  async function handleVerdict(flagId: string, topic: string, reviewState: 'resolved' | 'rejected') {
+  const laidFlags = inPlace(flags, (flag) => flag.flag_id, heldFlags, (id) => heldFlags[id].verdict !== null || busyFlagIds.includes(id) || id in flagErrors);
+  useKeyboardOnRow(flagList, laidFlags.filter((one) => heldFlags[one.id]?.verdict).map((one) => one.id));
+
+  async function handleVerdict(flag: LibraryReviewFlag, reviewState: 'resolved' | 'rejected') {
+    const { flag_id: flagId, topic } = flag;
     pressed(flagId);
+    if (glass) setHeldFlags((current) => ({ ...current, [flagId]: { row: flag, order: laidFlags.map((one) => one.id), verdict: null } }));
     setBusyFlagIds((current) => [...current, flagId]);
     setError('');
     setFlagErrors((current) => without(current, flagId));
@@ -848,6 +844,7 @@ function LibraryReviewFlagsPanel() {
       if (!response.ok || !payload?.ok) {
         throw new Error(payload?.error || 'Failed to record verdict');
       }
+      setHeldFlags((current) => (current[flagId] ? { ...current, [flagId]: { ...current[flagId], verdict: reviewState === 'resolved' ? 'Resolved' : 'Rejected' } } : current));
       await loadFlags();
     } catch (verdictError) {
       const text = verdictError instanceof Error ? verdictError.message : 'Failed to record verdict';
@@ -859,7 +856,7 @@ function LibraryReviewFlagsPanel() {
   }
 
   return (
-    <section className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
+    <section ref={flagList} className={glass ? o.order : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]'} data-paper={glass ? '' : undefined}>
       <div className={glass ? o.head : 'flex items-center justify-between gap-2'}>
         <div>
           <p className="t-eyebrow">Library Quality</p>
@@ -869,7 +866,7 @@ function LibraryReviewFlagsPanel() {
         </div>
         <button
           type="button"
-          onClick={() => { setFlagErrors({}); void loadFlags(); }}
+          onClick={() => { setFlagErrors({}); setHeldFlags((current) => Object.fromEntries(Object.entries(current).filter(([id]) => busyFlagIds.includes(id)))); void loadFlags(); }}
           className="btn--lever"
         >
           Refresh
@@ -881,14 +878,12 @@ function LibraryReviewFlagsPanel() {
       <div className="mt-3 space-y-2">
         {loading ? <p className="t-muted">Loading flags…</p> : null}
         {error ? <p role="alert" className="alert alert--warning"><span className="alert-icon">▲</span><span className="alert-msg">{error}</span></p> : null}
-        {glass ? <UnlistedErrors errors={flagErrors} listed={flags.map((flag) => flag.flag_id)} /> : null}
-        {!loading && !error && flags.length === 0 ? (
-          <p className="t-muted">No pending flags. The Library has no unreviewed negative-outcome reports.</p>
-        ) : null}
-        {flags.map((flag) => {
+        {glass ? <UnlistedErrors errors={flagErrors} listed={laidFlags.map((one) => one.id)} /> : null}
+        {laidFlags.map(({ row: flag, gone }) => {
           const busy = busyFlagIds.includes(flag.flag_id);
+          const verdict = heldFlags[flag.flag_id]?.verdict;
           return (
-            <div key={flag.flag_id} data-row={glass ? '' : undefined} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
+            <div key={flag.flag_id} data-row-key={glass ? flag.flag_id : undefined} tabIndex={glass ? -1 : undefined} className={glass ? o.item : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]'}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold">{flag.topic}</span>
                 <span className="badge badge--restricted">
@@ -897,10 +892,11 @@ function LibraryReviewFlagsPanel() {
                 <span className="t-muted font-mono">
                   ×{flag.flag_count} · last {formatGymDateShort(flag.last_flagged_at) ?? flag.last_flagged_at}
                 </span>
+                {verdict || gone ? null : (
                 <span className={glass ? o.verdicts : 'ml-auto flex gap-2'}>
                   <button
                     type="button"
-                    onClick={() => void handleVerdict(flag.flag_id, flag.topic, 'resolved')}
+                    onClick={() => void handleVerdict(flag, 'resolved')}
                     disabled={busy}
                     className="btn--lever"
                   >
@@ -908,21 +904,26 @@ function LibraryReviewFlagsPanel() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleVerdict(flag.flag_id, flag.topic, 'rejected')}
+                    onClick={() => void handleVerdict(flag, 'rejected')}
                     disabled={busy}
                     className="btn--lever"
                   >
                     Reject
                   </button>
                 </span>
+                )}
               </div>
               {flag.user_note ? (
                 <p className="t-muted mt-[var(--s3)]">&ldquo;{flag.user_note}&rdquo;</p>
               ) : null}
+              {verdict ? <p ref={answered} data-about={flag.flag_id} role="status" className={o.noted}>{verdict}</p> : null}
               {glass ? <RowError about={flag.flag_id} errors={flagErrors} answered={answered} /> : null}
             </div>
           );
         })}
+        {!loading && !error && flags.length === 0 ? (
+          <p className="t-muted">No pending flags. The Library has no unreviewed negative-outcome reports.</p>
+        ) : null}
       </div>
     </section>
   );
@@ -1376,6 +1377,19 @@ export default function AdminShadowConsolePage() {
   const casesOutRef = useRef(new Set<string>());
   const [casesOut, setCasesOut] = useState<readonly string[]>([]);
   const [heldCases, setHeldCases] = useState<Record<string, HeldCase>>({});
+  // NOTES HOLDS STILL WHILE SOMEBODY WRITES IN IT. A box that is built again somewhere else drops the keyboard in the middle
+  // of a word, and the letters after that are the A, R and I keys. So where the panel stands is settled as a read lands,
+  // and then only: a panel being written in stays where it is, in its row or in its own place, and so does its row.
+  const notesRef = useRef<HTMLTextAreaElement>(null);
+  const [panelStays, setPanelStays] = useState(false);
+  const [rowStays, setRowStays] = useState(false);
+  const laidRef = useRef<readonly { id: string; row: IntakeItem }[]>([]);
+  /** Whether Notes is being written in, and in which case's row (null: in the panel's own place). */
+  function writing(): { row: string | null } | null {
+    const box = notesRef.current;
+    if (!glass || !box || document.activeElement !== box) return null;
+    return { row: box.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey ?? null };
+  }
   // What the admin typed in the Notes box, by case id. Kept here, not on the
   // queue item, because every read rebuilds the items. The ref is the same
   // value for code that runs after an await.
@@ -1561,6 +1575,14 @@ export default function AdminShadowConsolePage() {
       } while (rows.length < Math.min(target, total));
 
       if (seq === queueReadSeqRef.current) {
+        const box = writing();
+        setPanelStays(box !== null && box.row === null);
+        setRowStays(false);
+        const written = box?.row ? laidRef.current.find((one) => one.id === box.row) : undefined;
+        if (written && !rows.some((row) => row.id === written.id)) {
+          const order = laidRef.current.map((one) => one.id);
+          setHeldCases((current) => ({ ...current, [written.id]: { ...(current[written.id] ?? { row: written.row, order, result: null }), kept: true } }));
+        }
         setPendingQueue(rows);
         setQueueTotal(total);
         setQueueReadFilter(filter);
@@ -1580,6 +1602,7 @@ export default function AdminShadowConsolePage() {
       return rows;
     } catch (error) {
       if (seq === queueReadSeqRef.current) {
+        setRowStays(Boolean(writing()?.row));
         setIntakeQueueRead('unavailable');
         // The list is no longer on screen, so the review and promotion writes
         // are refused until a read comes back: the A / R / I keys would
@@ -1653,6 +1676,8 @@ export default function AdminShadowConsolePage() {
     queueFilterRef.current = next;
     queueTargetRef.current = QUEUE_PAGE;
     setHeldCases({});
+    setPanelStays(false);
+    setRowStays(false);
     setQueueFilterStatus(next);
     void refreshBackendQueue().catch(() => {
       // The read marks the queue unavailable itself.
@@ -1975,6 +2000,9 @@ export default function AdminShadowConsolePage() {
   function holdCase(item: IntakeItem) {
     if (glass) setHeldCases((current) => ({ ...current, [item.id]: { row: item, order: current[item.id]?.order ?? laidQueue.map((one) => one.id), result: null } }));
   }
+  /** Done to it by its last press here, and still so. */
+  const isDone = (item: IntakeItem, action: keyof typeof DONE) =>
+    heldCases[item.id]?.result?.status === DONE[action] && item.status === DONE[action];
   function cameOfCase(item: IntakeItem, status: IntakeStatus, text: string) {
     setHeldCases((current) => (current[item.id] ? { ...current, [item.id]: { ...current[item.id], result: { status, text } } } : current));
   }
@@ -1985,6 +2013,7 @@ export default function AdminShadowConsolePage() {
 
   function handleViewAction(item: IntakeItem, itemId: string) {
     setSelectedItemId(itemId);
+    setPanelStays(false);
     appendConsoleLog({
       source: 'Admin',
       dataType: item.dataType,
@@ -2172,8 +2201,9 @@ export default function AdminShadowConsolePage() {
       await act();
       return;
     }
-    // One press at a time for a case, however it is pressed. Its buttons say so.
-    if (casesOutRef.current.has(itemId)) return;
+    // One press at a time for a case, however it is pressed, and what was done to it is not done again by a second press in
+    // the same place. Its buttons say so. A typed command is never a second press.
+    if (casesOutRef.current.has(itemId) || (!byCommand && isDone(item, action))) return;
     casesOutRef.current.add(itemId);
     setCasesOut([...casesOutRef.current]);
     setRowSays((current) => without(current, itemId));
@@ -2387,7 +2417,8 @@ export default function AdminShadowConsolePage() {
           },
         }));
         setPendingQueue((prev) => [newItem, ...prev.filter((entry) => entry.intakeCaseId !== newItem.intakeCaseId)]);
-        setSelectedItemId(newItem.id);
+        // Not from under somebody's pen: the words would go on in another case's Notes.
+        if (writing() === null) setSelectedItemId(newItem.id);
         setLastIngestSummary(answered);
       } else {
         setUploadNotice(`${file.name} is in. Its case number could not be read from the answer.`);
@@ -2484,11 +2515,24 @@ export default function AdminShadowConsolePage() {
   }
 
   useEffect(() => {
+    // New look: letters typed in a box are never a shortcut, not even once the box has gone from under the keyboard. Only
+    // somebody who moves from it themselves, by hand or with Tab, is done writing.
+    const isBox = (on: EventTarget | null) => on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement;
+    let wasWriting = isBox(document.activeElement);
+    const enters = (event: FocusEvent) => { if (isBox(event.target)) wasWriting = true; };
+    const moves = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== 'Tab') return;
+      wasWriting = isBox(event.type === 'pointerdown' ? event.target : document.activeElement);
+    };
     function onGlobalKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       const tagName = target?.tagName;
       const isTypingElement = tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT';
       if (isTypingElement) {
+        wasWriting = true;
+        return;
+      }
+      if (glass && wasWriting) {
         return;
       }
 
@@ -2516,8 +2560,15 @@ export default function AdminShadowConsolePage() {
     }
 
     window.addEventListener('keydown', onGlobalKeyDown);
-    return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, [selectedItemId]);
+    document.addEventListener('focusin', enters, true);
+    const ways = ['pointerdown', 'click', 'keyup'] as const;
+    ways.forEach((way) => document.addEventListener(way, moves, true));
+    return () => {
+      window.removeEventListener('keydown', onGlobalKeyDown);
+      document.removeEventListener('focusin', enters, true);
+      ways.forEach((way) => document.removeEventListener(way, moves, true));
+    };
+  }, [selectedItemId, glass]);
 
   const filteredSortedQueue = useMemo(() => {
     const filtered = pendingQueue.filter((item) => queueFilterStatus === 'ALL' || item.status === queueFilterStatus);
@@ -2534,16 +2585,10 @@ export default function AdminShadowConsolePage() {
   }, [pendingQueue, queueFilterStatus, queueSort]);
 
   const laidQueue = inPlace(filteredSortedQueue, (item) => item.id, heldCases, (id) =>
-    heldCases[id].result !== null || casesOut.includes(id) || id in rowNotices || id in promoteRefusals || id in rowSays);
+    heldCases[id].result !== null || heldCases[id].kept === true || casesOut.includes(id) || id in rowNotices || id in promoteRefusals || id in rowSays);
 
-  // The case that was pressed has no buttons once it has left the list. A keyboard that was on one of them is left on its row.
-  const goneIds = laidQueue.filter((one) => one.gone).map((one) => one.id).join(' ');
-  const goneBefore = useRef('');
-  useEffect(() => {
-    const fresh = goneIds.split(' ').filter((id) => id !== '' && !goneBefore.current.split(' ').includes(id));
-    goneBefore.current = goneIds;
-    if (fresh.length > 0 && nothingHoldsFocus()) findAddedRow(queueListRef.current, fresh[0])?.focus({ preventScroll: true });
-  }, [goneIds]);
+  useKeyboardOnRow(queueListRef, laidQueue.filter((one) => one.gone).map((one) => one.id));
+  useEffect(() => { laidRef.current = laidQueue; });
 
   // Notices whose row is not listed (it left the filter, or is not loaded) are
   // drawn above the list, so a 409's words are not lost with their row.
@@ -2562,39 +2607,44 @@ export default function AdminShadowConsolePage() {
 
   // The picked case's panel, with its Notes. In the new look it stands in that case's own row, a finger from the buttons
   // that use the notes; it is in its own place while no case is picked, or the picked one is not on the screen.
-  const panelInRow = glass && !intakeQueueNotRead && !readingNewFilter && laidQueue.some((one) => one.id === selectedItemId && !one.gone);
+  const onScreen = !intakeQueueNotRead && !readingNewFilter ? laidQueue : laidQueue.filter((one) => rowStays && one.id === selectedItemId);
+  const panelInRow = glass && !panelStays && onScreen.some((one) => one.id === selectedItemId && (!one.gone || heldCases[one.id]?.kept));
+  const picked = selectedItem ?? (panelInRow && selectedItemId ? heldCases[selectedItemId]?.row ?? null : null);
+  /** The picked case's status, or null for one that has left the list and was not answered here. */
+  const pickedStatus = selectedItem?.status ?? (selectedItemId ? heldCases[selectedItemId]?.result?.status : undefined) ?? null;
   const classificationPanel = () => (
     <>
       <h3 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Classification Panel</h3>
-      {!selectedItem ? (
+      {!picked ? (
         <p className="t-body mt-[var(--s4)]">Select an intake item via VIEW to classify and route it.</p>
       ) : (
         <div className="mt-[var(--s4)] space-y-[var(--s4)] text-[length:var(--t-sm)] text-[color:var(--bone-200)]">
-          <p className="font-semibold text-[color:var(--brass-300)]">Selected: {selectedItem.itemName}</p>
+          <p className="font-semibold text-[color:var(--brass-300)]">Selected: {picked.itemName}</p>
           {intakeQueueNotRead ? (
             // The item on screen is from an older read; its status is not known now.
             <p data-testid="panel-not-read">The queue could not be read just now, so the status of this case is not known here.</p>
-          ) : (
-            <p className={`badge ${statusBadge(selectedItem.status).rung}`} data-testid="record-status">
-              <i>{statusBadge(selectedItem.status).glyph}</i>{STATUS_WORDS[selectedItem.status]}
+          ) : pickedStatus === null ? null : (
+            <p className={`badge ${statusBadge(pickedStatus).rung}`} data-testid="record-status">
+              <i>{statusBadge(pickedStatus).glyph}</i>{STATUS_WORDS[pickedStatus]}
             </p>
           )}
 
-          {selectedItem.caseFacts ? <p data-testid="case-facts">{selectedItem.caseFacts}</p> : null}
+          {picked.caseFacts ? <p data-testid="case-facts">{picked.caseFacts}</p> : null}
 
-          {uploadAnswers[selectedItem.intakeCaseId] ? (
+          {uploadAnswers[picked.intakeCaseId] ? (
             <div data-testid="upload-answer">
-              <p>Classification: {uploadAnswers[selectedItem.intakeCaseId].classification}</p>
-              <p>Queue: {uploadAnswers[selectedItem.intakeCaseId].routed_queue}</p>
-              <p>Document type: {uploadAnswers[selectedItem.intakeCaseId].document_type}</p>
+              <p>Classification: {uploadAnswers[picked.intakeCaseId].classification}</p>
+              <p>Queue: {uploadAnswers[picked.intakeCaseId].routed_queue}</p>
+              <p>Document type: {uploadAnswers[picked.intakeCaseId].document_type}</p>
             </div>
           ) : null}
 
           <label className="field">
             <span className="t-label mb-[var(--s2)] block">Notes</span>
             <textarea
-              value={typedNotes[selectedItem.intakeCaseId] ?? ''}
-              onChange={(event) => setNotesFor(selectedItem.intakeCaseId, event.target.value)}
+                    ref={notesRef}
+              value={typedNotes[picked.intakeCaseId] ?? ''}
+              onChange={(event) => setNotesFor(picked.intakeCaseId, event.target.value)}
               className="textarea min-h-[89px]"
             />
           </label>
@@ -2792,9 +2842,11 @@ export default function AdminShadowConsolePage() {
                   {notice.text}
                 </p>
               ))}
-              {!readingNewFilter && laidQueue.length > 0 ? (
+              </>
+            )}
+            {onScreen.length > 0 ? (
               <div ref={queueListRef} className="space-y-3">
-                {laidQueue.map(({ row: item, gone }) => (
+                {onScreen.map(({ row: item, gone }) => (
                   <article
                     key={item.id}
                     data-row-key={item.id}
@@ -2805,7 +2857,7 @@ export default function AdminShadowConsolePage() {
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Item Name:</span> {item.itemName}</p>
                       <p><span className="font-semibold text-[color:var(--brass-300)]">Source:</span> {item.source}</p>
                       {/* A case that has left the list has the status the server gave it, or none that is known here. */}
-                      {!gone || heldCases[item.id]?.result ? (
+                      {!intakeQueueNotRead && (!gone || heldCases[item.id]?.result) ? (
                       <>
                       <p>
                         <span className="font-semibold text-[color:var(--brass-300)]">Status:</span>{' '}
@@ -2817,7 +2869,7 @@ export default function AdminShadowConsolePage() {
                       <p className="md:col-span-2"><span className="font-semibold text-[color:var(--brass-300)]">Timestamp:</span> {item.timestamp}</p>
                     </div>
 
-                    {gone ? null : (
+                    {gone || intakeQueueNotRead ? null : (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {(['VIEW', 'APPROVE', 'REJECT', 'IMPORT'] as const).map((action) => (
                         <button
@@ -2828,7 +2880,7 @@ export default function AdminShadowConsolePage() {
                             (action !== 'VIEW' && Boolean(intakeWriteRefusal))
                             || (action === 'IMPORT' && item.status !== 'Approved')
                           }
-                          aria-disabled={glass && action !== 'VIEW' ? casesOut.includes(item.id) : undefined}
+                          aria-disabled={glass && action !== 'VIEW' ? casesOut.includes(item.id) || isDone(item, action) : undefined}
                           className="btn--lever min-h-[44px]"
                         >
                           {action}
@@ -2842,25 +2894,27 @@ export default function AdminShadowConsolePage() {
                     {intakeWriteRefusal && !gone ? (
                       <p className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>{intakeWriteRefusal}</p>
                     ) : null}
-                    {promoteRefusals[item.id] ? (
+                    {promoteRefusals[item.id] && !intakeQueueNotRead ? (
                       <p ref={glass ? onCase.answered : undefined} data-about={glass ? item.id : undefined} role="alert" data-testid="promote-refusal" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                         {gone ? `${item.itemName}: ` : ''}Promotion refused: {promoteRefusals[item.id]}
                       </p>
                     ) : null}
-                    {rowNotices[item.id] ? (
+                    {rowNotices[item.id] && !intakeQueueNotRead ? (
                       <p ref={glass ? onCase.answered : undefined} data-about={glass ? item.id : undefined} role="alert" data-testid="row-notice" className={glass ? o.says : 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]'}>
                         {gone ? `${item.itemName}: ` : ''}{rowNotices[item.id].text}
                       </p>
                     ) : null}
-                    {rowSays[item.id] ? (
+                    {rowSays[item.id] && !intakeQueueNotRead ? (
                       <p ref={onCase.answered} data-about={item.id} role="alert" className={o.says}>{rowSays[item.id].text}</p>
                     ) : null}
                     {panelInRow && item.id === selectedItemId ? <div className={o.panel}>{classificationPanel()}</div> : null}
-                    {item.reviewNeeded && !gone && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
+                    {item.reviewNeeded && !gone && !intakeQueueNotRead && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
                   </article>
                 ))}
               </div>
               ) : null}
+            {intakeQueueNotRead ? null : (
+              <>
               {!readingNewFilter && filteredSortedQueue.length === 0 ? (
                 <p className="t-body">
                   {queueFilterStatus === 'ALL'

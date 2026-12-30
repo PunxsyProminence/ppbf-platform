@@ -52,7 +52,7 @@ const DOCUMENTS = { found: true, aggregate: { documents: [
 ] } };
 type Answer = object | 'fails' | 'lost' | 'waiting';
 type Write = (sent: { url: string; body: Record<string, unknown> }) => Answer | Promise<Answer>;
-interface Server { role?: string; loading?: boolean; read?: (url: string, body: Record<string, unknown>) => Answer | undefined; write?: Write }
+interface Server { role?: string; loading?: boolean; read?: (url: string, body: Record<string, unknown>) => Answer | undefined | Promise<Answer | undefined>; write?: Write }
 const LISTS: [RegExp, object, object][] = [
   [/metrics/, METRICS, { metrics: null }], [/feedback/, FEEDBACK, { ok: true, summary: null, items: [] }], [/review-flags/, FLAGS, { ok: true, flags: [] }], [/unlocks/, UNLOCKS, { ok: true, thresholds: [] }],
   [/review-projection/, QUEUE, { ok: true, total: 0, queue: [] }], [/cases\/get/, DOCUMENTS, { found: true, aggregate: { documents: [] } }],
@@ -73,7 +73,7 @@ async function open(look: 'old' | 'new', server: Server = {}) {
     const isWrite = init?.method === 'PATCH' || (init?.method === 'POST' && /unlocks|review-action|document-review|document-link/.test(url));
     const how: Answer = isWrite
       ? await (server.write ?? (() => ({ ok: true })))({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> })
-      : server.read?.(url, typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}) ?? LISTS.find(([one]) => one.test(url))?.[1] ?? {};
+      : (await server.read?.(url, typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {})) ?? LISTS.find(([one]) => one.test(url))?.[1] ?? {};
     if (how === 'waiting') return new Promise(() => {});
     if (how === 'lost') throw new TypeError('Failed to fetch');
     if (how === 'fails') return { ok: false, status: 500, json: async () => ({}) };
@@ -107,7 +107,11 @@ async function bothWays(server: Server, then: () => Promise<void> = async () => 
     const box = await open(look, server);
     await then();
     const one = told(box);
-    if (look === 'new') for (const text of adds) for (const list of [one.words, one.notices]) list.splice(list.findIndex((said) => said.endsWith(text)), 1);
+    if (look === 'new') for (const text of adds) for (const list of [one.words, one.notices]) {
+      const at = list.findIndex((said) => said.endsWith(text));
+      expect(at).toBeGreaterThanOrEqual(0);
+      list.splice(at, 1);
+    }
     seen.push(moved ? { ...one, words: one.words.sort(), offers: one.offers.sort(), notices: one.notices.sort() } : one);
   }
   expect(seen[1]).toEqual(seen[0]);
@@ -248,7 +252,7 @@ describe('the orders under glass', () => {
     expect(number('strong_personalization').value).toBe('50');
   });
 
-  it('a refused verdict whose flag is no longer listed is said over the list, with its topic', async () => {
+  it('a refused verdict whose flag is no longer listed still stands on it, in its place, with nothing to press', async () => {
     const { say, write } = held();
     let flags = FLAGS.flags;
     await open('new', { write, read: (url) => (url.includes('review-flags') ? { ok: true, flags } : undefined) });
@@ -259,8 +263,10 @@ describe('the orders under glass', () => {
     flags = [];
     say.f2({ ok: true });
     await settle();
-    expect(screen.queryByText('Topic f1')).toBeNull();
-    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual([`▲Topic f1: ${REFUSED}`]);
+    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual([`▲${REFUSED}`]);
+    expect(within(row('Topic f1')).getByRole('alert')).toBeTruthy();
+    expect(within(row('Topic f1')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row('Topic f2')).getByRole('status').textContent).toBe('Resolved');
   });
 
   it('a review that was taken is not called failed when the list cannot be read after it', async () => {
@@ -322,7 +328,7 @@ describe('the orders under glass', () => {
     const sent = () => asked.filter((one) => one.includes('review-action')).map((one) => (JSON.parse(one.slice(one.indexOf('{'))) as { intake_case_id: string }).intake_case_id);
     return { server, sent, answer: async () => { answers.shift()?.(); await settle(); } };
   }
-  const cases = () => [...document.querySelectorAll<HTMLElement>('[data-row-key]')].map((one) => /Case (one|two|three)/.exec(one.textContent ?? '')?.[0]);
+  const cases = () => [...document.querySelectorAll<HTMLElement>('article[data-row-key]')].map((one) => /Case (one|two|three)/.exec(one.textContent ?? '')?.[0]);
   const pick = async (label: string, value: string) => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); await settle(); };
 
   it.each([
@@ -467,6 +473,158 @@ describe('the orders under glass', () => {
     await press('VIEW', row('Case three'));
     expect(within(row('Case three')).getByLabelText<HTMLTextAreaElement>('Notes').value).toBe('Mine.');
     expect(box.querySelectorAll('textarea')).toHaveLength(1);
+  });
+
+  describe('letters typed in Notes stay in Notes, whatever the list does meanwhile', () => {
+    const notes = () => screen.getByLabelText<HTMLTextAreaElement>('Notes');
+    /** A letter goes to whatever has the keyboard, as it does in a browser: into a box, or else to the page. */
+    const type = async (letters: string) => {
+      for (const key of letters) {
+        const on = document.activeElement ?? document.body;
+        fireEvent.keyDown(on, { key });
+        if (on instanceof HTMLTextAreaElement) fireEvent.change(on, { target: { value: on.value + key } });
+        await settle();
+      }
+    };
+    const sent = () => asked.filter((one) => one.includes('review-action')).map((one) => (JSON.parse(one.slice(one.indexOf('{'))) as { intake_case_id: string }).intake_case_id);
+    const begin = async (letters: string) => { act(() => notes().focus()); await type(letters); };
+    const held = () => { let go: () => void = () => {}; const until = new Promise<void>((resolve) => { go = resolve; }); return { until, go: async () => { go(); await settle(); } }; };
+    /** The same box, with the keyboard still in it and every letter, and nothing sent for any case but those that were pressed. */
+    const whole = (box: HTMLTextAreaElement, text: string, pressed: string[] = []) => {
+      expect(notes()).toBe(box);
+      expect(document.activeElement).toBe(box);
+      expect(box.value).toBe(text);
+      expect(screen.getByText(/^Selected:/).textContent).toBe('Selected: Case one');
+      expect(sent()).toEqual(pressed);
+    };
+
+    it('while an upload lands: the picked case stays picked', async () => {
+      const upload = held();
+      let there = false;
+      await open('new', { read: async (url) => {
+        if (url.includes('/upload')) { await upload.until; there = true; return { ok: true, intake_id: 'i', intake_case_id: 'three', intake_document_id: 'd', document_type: 'g', classification: 'c', routed_queue: 'q', review_status: 'pending_review' }; }
+        const rows = [...(there ? [entry('three', 'pending_review')] : []), entry('one', 'pending_review'), entry('two', 'pending_review')];
+        return url.includes('review-projection') ? { ok: true, total: rows.length, queue: rows } : undefined;
+      } });
+      await press('VIEW', row('Case one'));
+      fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(['x'], 'roster.pdf')] } });
+      await begin('b');
+      const box = notes();
+      await upload.go();
+      await type('ar air');
+      whole(box, 'bar air');
+      expect(cases()).toEqual(['Case three', 'Case one', 'Case two']);
+    });
+
+    it('while a slow filter is read, and after it has landed', async () => {
+      const read = held();
+      await open('new', { read: async (url, body) => { if (url.includes('review-projection') && body.status === 'pending_review' && body.limit === 25) await read.until; return undefined; } });
+      await press('VIEW', row('Case one'));
+      fireEvent.change(screen.getByLabelText('Filter Status'), { target: { value: 'Pending' } });
+      await begin('b');
+      const box = notes();
+      await read.go();
+      expect(cases()).toContain('Case one');
+      await type('ar air');
+      whole(box, 'bar air');
+      // Picked again, the panel goes to its row.
+      await press('VIEW', row('Case one'));
+      expect(within(row('Case one')).getByLabelText<HTMLTextAreaElement>('Notes').value).toBe('bar air');
+    });
+
+    it('while the queue is read again and cannot be', async () => {
+      const read = held();
+      let fails = false;
+      await open('new', { read: async (url) => { if (!fails || !url.includes('review-projection')) return undefined; await read.until; return 'fails'; } });
+      await press('VIEW', row('Case one'));
+      fails = true;
+      await press('APPROVE', row('Case two'));
+      await begin('b');
+      const box = notes();
+      await read.go();
+      await type('ar air');
+      whole(box, 'bar air', ['two']);
+      expect(screen.getByTestId('panel-not-read')).toBeTruthy();
+      expect(cases()).toEqual(['Case one']);
+      expect(within(row('Case one')).queryAllByRole('button')).toHaveLength(0);
+      expect(within(row('Case one')).queryByText('Pending', { selector: '.badge' })).toBeNull();
+    });
+
+    it('while the picked case itself leaves the list', async () => {
+      const read = held();
+      let gone = false;
+      await open('new', { read: async (url) => { if (!gone || !url.includes('review-projection')) return undefined; await read.until; return { ok: true, total: 1, queue: [entry('two', 'approved')] }; } });
+      await press('VIEW', row('Case one'));
+      gone = true;
+      await press('APPROVE', row('Case two'));
+      await begin('b');
+      const box = notes();
+      await read.go();
+      await type('ar air');
+      whole(box, 'bar air', ['two']);
+      expect(within(row('Case one')).queryAllByRole('button')).toHaveLength(0);
+      expect(within(row('Case one')).queryByText(/^Pending/, { selector: '.badge' })).toBeNull();
+    });
+
+    it('and if the box is ever taken from under the keyboard, its letters still press nothing until somebody moves', async () => {
+      await open('new');
+      await press('VIEW', row('Case one'));
+      await begin('b');
+      notes().remove();
+      expect(document.activeElement).toBe(document.body);
+      await type('ari');
+      expect(sent()).toEqual([]);
+      fireEvent.pointerDown(document.body);
+      await type('r');
+      expect(sent()).toEqual(['one']);
+    });
+  });
+
+  it.each([['REJECT', 'r'], ['APPROVE', 'a']])('under ALL, what was done to a case is not sent for it again by a second %s', async (button, key) => {
+    const { server, sent, answer } = gym(['one', 'two']);
+    await open('new', server);
+    await press('VIEW', row('Case one'));
+    await press(button, row('Case one'));
+    await answer();
+    expect(within(row('Case one')).getByRole('button', { name: button }).getAttribute('aria-disabled')).toBe('true');
+    await press(button, row('Case one'));
+    fireEvent.keyDown(document.body, { key });
+    await settle();
+    expect(sent()).toEqual(['one']);
+    // The other decision is still there to take.
+    const other = button === 'REJECT' ? 'APPROVE' : 'REJECT';
+    expect(within(row('Case one')).getByRole('button', { name: other }).getAttribute('aria-disabled')).toBe('false');
+    await pick('Sort', 'oldest');
+    expect(within(row('Case one')).getByRole('button', { name: button }).getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it.each([['Resolve', 'Resolved'], ['Reject', 'Rejected']])('a second "%s" where the first was pressed never reaches the next flag', async (button, says) => {
+    const left = new Set(['f1', 'f2']);
+    const topics = () => [...row('Library Quality').querySelectorAll('.item')].map((one) => /Topic f\d/.exec(one.textContent ?? '')?.[0]);
+    await open('new', {
+      read: (url) => (url.includes('review-flags') ? { ok: true, flags: FLAGS.flags.filter((one) => left.has(one.flag_id)) } : undefined),
+      write: ({ body }) => { left.delete(String(body.flag_id)); return { ok: true }; },
+    });
+    await press(button, row('Topic f1'));
+    expect(topics()).toEqual(['Topic f1', 'Topic f2']);
+    expect(screen.getByText('Review Flags (1)')).toBeTruthy();
+    expect(within(row('Topic f1')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row('Topic f1')).getByRole('status').textContent).toBe(says);
+    await press(button, row('Topic f2'));
+    expect(topics()).toEqual(['Topic f1', 'Topic f2']);
+    expect(screen.getByText('No pending flags. The Library has no unreviewed negative-outcome reports.')).toBeTruthy();
+    await press('Refresh', row('Library Quality'));
+    expect(topics()).toEqual([]);
+  });
+
+  it('a verdict that was taken is not offered again while the flags cannot be read after it', async () => {
+    let read = 0;
+    await open('new', { write: () => ({ ok: true }), read: (url) => { if (!url.includes('review-flags')) return undefined; read += 1; return read > 1 ? 'fails' : undefined; } });
+    await press('Resolve', row('Topic f1'));
+    expect(within(row('Topic f1')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row('Topic f1')).getByRole('status').textContent).toBe('Resolved');
+    expect(within(row('Topic f2')).getAllByRole('button')).toHaveLength(2);
+    expect(screen.getByRole('alert').textContent).toBe('▲Failed to load library review flags');
   });
 
   it('every button is a button of the house, every state has its own tag, and the picked case alone is marked', async () => {

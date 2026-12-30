@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 
 import { useAnswerInSight } from '../answerInSight';
+import { type Held, inPlace, useKeyboardOnRow } from '../heldRows';
 import s from './Clipboards.module.css';
 
 /**
@@ -225,6 +226,9 @@ function ShadowReviewsConsole() {
   /** The tickets whose decision is out. More than one can be, and each waits for its own answer. */
   const [pending, setPending] = useState<readonly string[]>([]);
   /** The new look says a refused decision on the ticket that was refused, so each keeps its own. */
+  /** New look: each ticket that was pressed in its place, and the status it was given once that is taken. */
+  const [held, setHeld] = useState<Record<string, Held<HumanReview> & { readonly given: ReviewStatus | null; readonly tall: number }>>({});
+  const wall = useRef<HTMLUListElement>(null);
   const [refused, setRefused] = useState<Record<string, { readonly name: string; readonly text: string }>>({});
   /** The last shown ticket's id when the server says more may follow; null when the list is complete. */
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -281,7 +285,9 @@ function ShadowReviewsConsole() {
         setNextCursor(null);
         return;
       }
-      setReviews(payload.reviews ?? []);
+      const listed = payload.reviews ?? [];
+      setReviews(listed);
+      setHeld((current) => Object.fromEntries(Object.entries(current).filter(([id, one]) => one.given === null || !listed.some((review) => review.review_id === id))));
       setNextCursor(payload.nextCursor ?? null);
       setError(null);
     } catch {
@@ -353,6 +359,7 @@ function ShadowReviewsConsole() {
     setNextCursor(null);
     setError(null);
     setRefused({});
+    setHeld({});
     exchangeEpochRef.current += 1;
     setExchanges({});
   }
@@ -431,6 +438,7 @@ function ShadowReviewsConsole() {
           refuse(payload.error ?? 'That change was refused.');
           return;
         }
+        setHeld((current) => (current[reviewId] ? { ...current, [reviewId]: { ...current[reviewId], given: next } } : current));
         // The list on screen now, not the one chosen at click time (selectionRef).
         await load(selectionRef.current.status, selectionRef.current.list);
       } catch {
@@ -444,12 +452,24 @@ function ShadowReviewsConsole() {
 
   // While another list or status is being read, the tickets still held are the last one's. The new look hangs none of
   // them under a name that is not theirs, and counts none of them.
-  const hung = boards && loading ? [] : reviews;
-  const criticalCount = hung.filter((r) => r.severity === 'critical').length;
+  const shown = boards && loading ? [] : reviews;
+  const criticalCount = shown.filter((r) => r.severity === 'critical').length;
+  // A ticket that was answered hangs where it hung, with the status it was given and nothing to press, until another list
+  // or status is picked. The page counts it no more.
+  const hung = inPlace(shown, (review) => review.review_id, held, (id) => held[id].given !== null || pending.includes(id) || id in refused);
+  useKeyboardOnRow(wall, hung.filter((one) => held[one.id]?.given).map((one) => one.id));
+  function press(review: HumanReview, next: 'in_review' | 'resolved' | 'dismissed') {
+    if (boards) {
+      const board = [...(wall.current?.children ?? [])].find((one) => one instanceof HTMLElement && one.dataset.rowKey === review.review_id);
+      const tall = board instanceof HTMLElement ? board.offsetHeight : 0;
+      setHeld((current) => ({ ...current, [review.review_id]: { row: review, order: hung.map((one) => one.id), given: null, tall } }));
+    }
+    void decide(review, next);
+  }
   // The new look says a refusal where it was earned: on its ticket, or by "Show the next 200". One whose ticket is no
   // longer hung here (it was picked in another list, or the list was read again without it) stands above the list, named.
   const listError = boards && error?.about !== 'list' ? null : error;
-  const unhung = boards ? Object.entries(refused).filter(([id]) => !hung.some((review) => review.review_id === id)) : [];
+  const unhung = boards ? Object.entries(refused).filter(([id]) => !hung.some((one) => one.id === id)) : [];
 
   return (
     <div className={boards ? s.room : 'space-y-[var(--s5)]'}>
@@ -528,12 +548,11 @@ function ShadowReviewsConsole() {
 
       {loading && <p className={boards ? s.bare : 't-muted'} data-paper={boards ? '' : undefined}>Loading…</p>}
 
-      {!loading && reviews.length === 0 && !listError && (
-        <p className={boards ? s.bare : 't-muted'} data-paper={boards ? '' : undefined}>{emptyText(status, list)}</p>
-      )}
 
-      <ul className={boards ? s.wall : 'space-y-[var(--s4)]'}>
-        {hung.map((review) => {
+      <ul ref={wall} className={boards ? s.wall : 'space-y-[var(--s4)]'}>
+        {hung.map(({ row: review, gone }) => {
+          const given = held[review.review_id]?.given ?? null;
+          const open = given === null && !gone && (review.status === 'open' || review.status === 'in_review');
           const severity = SEVERITY_STYLE[review.severity] ?? SEVERITY_STYLE.moderate;
           const busy = pending.includes(review.review_id);
           const exchange = exchanges[review.review_id];
@@ -542,7 +561,10 @@ function ShadowReviewsConsole() {
               key={review.review_id}
               className={boards ? s.form : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}
               data-paper={boards ? '' : undefined}
-              data-row={boards ? '' : undefined}
+              data-row-key={boards ? review.review_id : undefined}
+              tabIndex={boards ? -1 : undefined}
+              // As tall as when it was pressed, so that no other ticket comes up into its place.
+              style={given ? { minHeight: held[review.review_id].tall } : undefined}
             >
               <div className={boards ? s.head : 'flex flex-wrap items-center gap-[var(--s3)]'}>
                 <span className={`badge ${severity.rung}`}>
@@ -595,7 +617,7 @@ function ShadowReviewsConsole() {
                 the route returned and the asker's role and age band -- no
                 conversation link, no neighbours, no transcript.
               */}
-              {(review.status === 'open' || review.status === 'in_review') && (
+              {(open || (given !== null && exchange)) && (
               <section className={boards ? s.exchange : 'mt-[var(--s3)]'} aria-label="Flagged exchange">
                 {!exchange && (
                   <button
@@ -647,14 +669,18 @@ function ShadowReviewsConsole() {
               </section>
               )}
 
-              {(review.status === 'open' || review.status === 'in_review') && (
+              {given && (
+                <p ref={answered} data-about={review.review_id} role="status" className={s.given}>{STATUS_TABS.find((tab) => tab.value === given)?.label}</p>
+              )}
+
+              {open && (
                 <div className={boards ? s.acts : 'mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]'}>
                   {review.status === 'open' && (
                     <button
                       type="button"
                       className="btn btn--secondary"
                       disabled={busy}
-                      onClick={() => void decide(review, 'in_review')}
+                      onClick={() => press(review, 'in_review')}
                     >
                       I am looking at this
                     </button>
@@ -663,7 +689,7 @@ function ShadowReviewsConsole() {
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() => void decide(review, 'resolved')}
+                    onClick={() => press(review, 'resolved')}
                   >
                     Resolved — acted on in the gym
                   </button>
@@ -671,7 +697,7 @@ function ShadowReviewsConsole() {
                     type="button"
                     className="btn btn--ghost"
                     disabled={busy}
-                    onClick={() => void decide(review, 'dismissed')}
+                    onClick={() => press(review, 'dismissed')}
                   >
                     Dismiss — nothing to act on
                   </button>
@@ -688,6 +714,10 @@ function ShadowReviewsConsole() {
           );
         })}
       </ul>
+
+      {!loading && reviews.length === 0 && !listError && (
+        <p className={boards ? s.bare : 't-muted'} data-paper={boards ? '' : undefined}>{emptyText(status, list)}</p>
+      )}
 
       {!loading && nextCursor !== null && (
         <button

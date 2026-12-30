@@ -5,7 +5,7 @@
    no photograph, no logo. Buttons, tags and notices are the house look's. */
 
 .room { isolation: isolate; --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 1180px; margin: 0 auto; padding: 6px clamp(8px, 3vw, 36px) 70px; }
-.room :is(a, button, summary), .refused { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room :is(a, button, summary), .refused, .given { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
 .form, .slip, .bare { min-width: 0; overflow-wrap: anywhere; }
 .recorded pre, .carbon dd { white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -69,6 +69,8 @@
 
   .acts { display: flex; flex-wrap: wrap; gap: 16px 14px; margin-top: 22px; padding-top: 18px; border-top: 2px dashed #17100b; }
   .refused.refused { margin-top: 20px; }
+  /* The status an answered ticket was given, where its buttons were. */
+  .given.given { align-self: start; margin: 22px 0 0; padding: 12px 16px; border: 2px solid #17100b; border-left-width: 12px; background: #fffaec; font: 400 22px/1.25 var(--head); letter-spacing: .02em; }
 
   .next { justify-self: start; }
 
@@ -78,7 +80,7 @@
     .side { grid-area: 2 / 1 / -1 / auto; }
     .what { grid-area: 2 / 2; }
     .exchange { grid-area: 3 / 2; }
-    .acts { grid-area: 4 / 2; }
+    .acts, .given { grid-area: 4 / 2; }
     .refused { grid-area: 5 / 2; }
   }
   @media (max-width: 620px) {
