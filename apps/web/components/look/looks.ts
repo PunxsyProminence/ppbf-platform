@@ -81,6 +81,8 @@ export const LOOK_FOR_EVERYBODY = {
   evidence: 'new',
   redString: 'new',
   retroLab: 'new',
+  cornerNotes: 'new',
+  coachPath: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
