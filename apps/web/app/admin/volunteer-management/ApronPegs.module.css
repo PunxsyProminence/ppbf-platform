@@ -64,7 +64,7 @@
   /* The pocket: a second piece of the same cloth, sewn on. */
   .apron > .pocket { grid-area: 6 / 1 / auto / -1; align-self: end; margin: 4px 14px 30px; padding: 12px 12px 16px; border: 2px dashed #6b4a24; border-top: 6px solid #7d5a30; border-radius: 0 0 14px 14px; background: rgb(255 250 230 / .34); }
   .pocket > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
-  .pocket button { flex: 1 1 auto; min-height: 44px; justify-content: center; text-align: center; }
+  .pocket button { flex: 1 1 auto; min-height: 44px; justify-content: center; overflow-wrap: normal; text-align: center; }
 
   /* What the page last said, and what it says while it reads. */
   .said { justify-self: start; max-width: 74ch; padding: 14px 20px; border-left: 12px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 13px rgb(0 0 0 / .55); font-size: 18px; font-weight: 700; line-height: 1.45; text-shadow: none; }
@@ -87,7 +87,7 @@
   @media (max-width: 767px) {
     .room { gap: 28px; }
     .tags { gap: 12px; }
-    .tag { flex-basis: 92px; padding-inline: 8px; }
+    .tag { flex-basis: 76px; padding-inline: 6px; }
     .tag > p { font-size: 17px; }
     .form { padding: 26px 16px 26px 58px; background-position: 40px 0, 0 0; }
     .form::before { left: 7px; }

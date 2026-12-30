@@ -38,7 +38,7 @@
   .slot > .figure { padding: 7px 4px 12px 10px; border-top: 2px solid #17100b; font-variant-numeric: tabular-nums; }
   .slot > .figure + .figure { border-left: 2px solid rgb(23 16 11 / .5); }
   .slot > .lip { grid-column: 1 / -1; margin-inline: -8px; padding: 9px 12px 14px; border: 2px solid #12160f; border-radius: 0 0 4px 4px; background: linear-gradient(#eceee3, #a9ad9d 12%, #7b8074 60%, #575c51); box-shadow: 0 -5px 7px rgb(0 0 0 / .35), 0 6px 8px rgb(0 0 0 / .6); }
-  .lip > button { width: 100%; min-height: 44px; justify-content: center; text-align: center; }
+  .lip > button { width: 100%; min-height: 44px; justify-content: center; overflow-wrap: normal; text-align: center; }
   /* The one that is out on the desk stands up in its slot. */
   .slot.out { padding-top: 32px; }
   .out::before { top: -12px; background: linear-gradient(#a3211a, #a3211a) 0 0 / 100% 32px no-repeat, linear-gradient(rgb(255 248 224 / .78), rgb(255 248 224 / .78)), #dec48e url('/look/manila.webp') 0 0 / 512px; }
