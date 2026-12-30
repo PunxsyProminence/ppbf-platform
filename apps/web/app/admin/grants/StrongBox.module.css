@@ -118,4 +118,4 @@
 }
 @media screen and (forced-colors: active) { .book.book, .box, .ticket.ticket, .blank.blank, .slip.slip { border: 2px solid; } .stub.stub { border-right: 2px dashed; } }
 /* On paper the book's page is a plain ruled table, and nothing else of the room is there. */
-@media print { .room { display: block; } .top h1 { font-size: 26px; } .scope { font-weight: 700; } .label { margin-top: 18px; font-weight: 700; } .columns { width: 100%; margin-top: 12px; border-collapse: collapse; } .columns :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .columns tr { break-inside: avoid; } }
+@media print { .room { display: block; } .words { overflow-wrap: break-word; } .top h1 { font-size: 26px; } .scope { font-weight: 700; } .label { margin-top: 18px; font-weight: 700; } .columns { width: 100%; margin-top: 12px; border-collapse: collapse; } .columns :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .columns tr { break-inside: avoid; } }
