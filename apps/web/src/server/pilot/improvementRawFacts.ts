@@ -7,9 +7,12 @@
  * WHAT IT GIVES
  *   readings  -- one athlete's records of one target, as the readings an
  *                episode is cut from (slice 2 takes them as
- *                `{ day, value, observers }`, oldest first). A behaviour gives
- *                one reading per session, its share of chances shown; energy
- *                gives one gym day's check-in answer.
+ *                `{ day, value, observers, times }`, oldest first). A behaviour
+ *                gives one reading per session, its share of chances shown;
+ *                energy gives one gym day's check-in answer. Each carries its
+ *                gym clock times for TIMING-4, or null when any is not known.
+ *                A session on two gym days gives no reading and is listed
+ *                with its days, in a list every result carries.
  *   costs     -- what a piece of work cost: delivered sessions, recorded
  *                minutes and session load, each a number or "not known" with
  *                its reason. Nothing is divided by a cost here.
@@ -35,7 +38,7 @@
  * in: it is "not known", or the readings are `unreadable`.
  */
 
-import { gymDayIso } from '../../lib/gymTime';
+import { formatGymClock24, gymDayIso } from '../../lib/gymTime';
 import { daysBefore, type GapOutcomeReading, gymDayOf, isDay, isEnergy } from './gapOutcome';
 import { collapseToEpisodes } from './patterns/episodes';
 import { trainedSettingError } from './interventionExecutions';
@@ -69,11 +72,22 @@ export interface ImprovementReading {
   readonly chances: number | null;
   readonly shown: number | null;
   readonly sessionId: string | null;
+  /**
+   * Gym clock times, "HH:MM:SS", sorted. A behaviour: one for each report the
+   * day and observers are read from, because TIMING-4 reads every one (App
+   * Overwatch 8227183934, item 1). Energy: the check-in's. Null when any one
+   * is not known (gymClock); a time is never filled in.
+   */
+  readonly times: readonly string[] | null;
+}
+
+/** A session whose reports fall on two gym days, or on a day its `day:` key does not name, with those days, sorted. */
+export interface SplitSession {
+  readonly sessionId: string;
+  readonly days: readonly string[];
 }
 
 export const READING_REASONS = [
-  /** A session's reports fall on two gym days, or on a day its `day:` key does not name: it has no one day to stand on. */
-  'SESSION_ON_TWO_DAYS',
   /** A report or an answered check-in whose day cannot be read, or whose time cannot be parsed, or a `day:` key that names no day. */
   'UNREADABLE_DAY',
   /** An answer that is not a whole number on the 1-5 scale. */
@@ -94,6 +108,13 @@ export type ReadingsResult =
     readonly leftOut: readonly LeftOutReport[];
     /** Attempts the coaches disagree on (shown and not shown), by attempt key: counted as neither. */
     readonly disputedAttempts: readonly string[];
+    /**
+     * Sessions with no one gym day to stand on, by session id. Each gives no
+     * reading and is never placed on one of its days. Always present, so a
+     * caller cannot miss one: an episode whose span touches a listed day is
+     * the caller's to refuse (App Overwatch 8227183934, item 3).
+     */
+    readonly splitSessions: readonly SplitSession[];
   }
   | { readonly state: 'unreadable'; readonly reasons: readonly ReadingReason[] };
 
@@ -105,6 +126,27 @@ const unreadable = (reasons: ReadingReason[]): ReadingsResult => Object.freeze({
 /** Every report reaching it is a person's (personsReports); it must also name the coach. */
 const named = (report: BehaviourObservation): boolean => typeof report.observerAccountId === 'string'
   && report.observerAccountId.trim().length > 0;
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
+
+/**
+ * A record's clock at the gym, to the second, as the lesson path reads it for
+ * TIMING-4 (lessons.ts seriesTimingBlockers; gymTime.ts formatGymClock24).
+ * Null when it is not known: a bare day, which has no time; a time that cannot
+ * be placed; or 00:00:00 at the gym, the time a record that knew only its day
+ * was written with (midnight-only). Never filled in.
+ */
+function gymClock(observedAt: unknown): string | null {
+  if (typeof observedAt !== 'string' || isDay(observedAt) || gymDayOf(observedAt) === null) return null;
+  const clock = formatGymClock24(observedAt, { seconds: true });
+  return clock !== null && CLOCK.test(clock) && clock !== '00:00:00' ? clock : null;
+}
+
+/** Every record's gym clock, sorted, or null when any one is not known. */
+function clocksOf(observedAts: readonly unknown[]): readonly string[] | null {
+  const clocks = observedAts.map(gymClock);
+  return clocks.every((clock): clock is string => clock !== null) ? Object.freeze([...clocks].sort()) : null;
+}
 
 /** Throws unless the value is an ISO instant with a zone: it is the caller's clock, not a record (8224441495). */
 function requireInstant(value: unknown, name: string): void {
@@ -153,15 +195,20 @@ function daysOfSession(sessionId: string, reports: readonly BehaviourObservation
  * disagree on counts for neither side and is listed (patterns/episodes.ts
  * collapseToEpisodes; lessons.ts comparedReadings). Each session's share then
  * comes from buildSessionRateSeries. The day and the observers are read from
- * every admitted person's report of the session, a disputed one included.
+ * every admitted person's report of the session, a disputed one included, and
+ * so are its clock times.
  *
  * A session whose reports fall on two gym days, or on a day its `day:` key
- * does not name, makes the readings unreadable: it is never placed on one of
- * them. So does a report whose time cannot be read. Its cost is a session
- * whose reports were dated either side of midnight, one typed after midnight
- * and dated then included (behaviourObservations.ts dates a report without a
- * time when it is saved), and nothing here can repair one. A `run:` session
- * whose reports were all misdated alike is not caught here.
+ * does not name, gives no reading: it is never placed on one of them, and is
+ * listed in `splitSessions` with its days, as the lesson path drops one
+ * (lessons.ts splitSessions; App Overwatch 8225780499 LOW 5, 8227183934 item
+ * 3). Such a session is one whose reports were dated either side of midnight,
+ * one typed after midnight and dated then included (behaviourObservations.ts
+ * dates a report without a time when it is saved), and nothing here can
+ * repair one. A report whose time cannot be read, or a `day:` key that names no
+ * day, still makes the readings unreadable. Not caught here: a `run:` session
+ * whose reports were all misdated alike, and a report saved with no time,
+ * whose clock is the time it was saved.
  */
 export function behaviourReadings(input: {
   readonly organizationId: string;
@@ -179,14 +226,15 @@ export function behaviourReadings(input: {
   const bySession = new Map<string, BehaviourObservation[]>();
   for (const report of admitted) bySession.set(report.sessionId, [...(bySession.get(report.sessionId) ?? []), report]);
   const dayOf = new Map<string, string>();
+  const splitSessions: SplitSession[] = [];
   for (const [sessionId, reports] of bySession) {
     const days = daysOfSession(sessionId, reports);
     if (days.has(null)) return unreadable(['UNREADABLE_DAY']);
-    if (days.size !== 1) return unreadable(['SESSION_ON_TWO_DAYS']);
-    dayOf.set(sessionId, [...days][0] as string);
+    if (days.size === 1) dayOf.set(sessionId, [...days][0] as string);
+    else splitSessions.push(Object.freeze({ sessionId, days: Object.freeze(([...days] as string[]).sort()) }));
   }
 
-  const { episodes, disputedEpisodeKeys } = collapseToEpisodes(admitted);
+  const { episodes, disputedEpisodeKeys } = collapseToEpisodes(admitted.filter((report) => dayOf.has(report.sessionId)));
   const readings = buildSessionRateSeries(episodes).map((point) => {
     const reports = bySession.get(point.sessionId) ?? [];
     return Object.freeze({
@@ -198,6 +246,7 @@ export function behaviourReadings(input: {
       chances: point.trials,
       shown: point.occurrences,
       sessionId: point.sessionId,
+      times: clocksOf(reports.map((report) => report.observedAt)),
     });
   });
 
@@ -206,6 +255,7 @@ export function behaviourReadings(input: {
     readings: Object.freeze(readings),
     leftOut,
     disputedAttempts: Object.freeze([...disputedEpisodeKeys].sort()),
+    splitSessions: Object.freeze(splitSessions.sort((left, right) => left.sessionId.localeCompare(right.sessionId))),
   });
 }
 
@@ -215,17 +265,19 @@ export function behaviourReadings(input: {
  * reading. An answered one that cannot be placed or read, or two answers on one
  * gym day, makes them all unreadable. That is stricter than the gap verdict,
  * which checks values and days only inside its two phases; the check-in table
- * itself allows only 1-5 and one answer a day.
+ * itself allows only 1-5 and one answer a day. Its time is the check-in's gym
+ * clock. A bare day has none (null), and the gap read gives a bare day
+ * (gapOutcomeResults.ts reads `checked_in_on`).
  */
 export function energyReadings(checkIns: readonly GapOutcomeReading[]): ReadingsResult {
   const reasons: ReadingReason[] = [];
-  const answered: { day: string; value: number }[] = [];
+  const answered: { day: string; value: number; observedAt: string }[] = [];
   for (const checkIn of checkIns) {
     if (checkIn.value === null || checkIn.value === undefined) continue;
     const day = typeof checkIn.observedAt === 'string' ? gymDayOf(checkIn.observedAt) : null;
     if (day === null) reasons.push('UNREADABLE_DAY');
     if (typeof checkIn.value !== 'number' || !isEnergy(checkIn.value)) reasons.push('UNREADABLE_VALUE');
-    if (day !== null) answered.push({ day, value: checkIn.value });
+    if (day !== null) answered.push({ day, value: checkIn.value, observedAt: checkIn.observedAt as string });
   }
   const days = answered.map((reading) => reading.day);
   if (new Set(days).size < days.length) reasons.push('DUPLICATE_DAY');
@@ -234,11 +286,12 @@ export function energyReadings(checkIns: readonly GapOutcomeReading[]): Readings
   answered.sort((left, right) => left.day.localeCompare(right.day));
   return Object.freeze({
     state: 'read' as const,
-    readings: Object.freeze(answered.map(({ day, value }) => Object.freeze({
-      day, value, observers: null, chances: null, shown: null, sessionId: null,
+    readings: Object.freeze(answered.map(({ day, value, observedAt }) => Object.freeze({
+      day, value, observers: null, chances: null, shown: null, sessionId: null, times: clocksOf([observedAt]),
     }))),
     leftOut: Object.freeze([]),
     disputedAttempts: Object.freeze([]),
+    splitSessions: Object.freeze([]),
   });
 }
 
