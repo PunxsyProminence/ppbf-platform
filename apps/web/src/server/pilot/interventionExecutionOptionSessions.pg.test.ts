@@ -6,7 +6,7 @@
 // valid; that each of the three checks refuses what it names and nothing else; that a second run
 // changes nothing and takes no lock on the table at all; that the runner's readiness refuses a
 // result it did not produce; that a read returns the option, its day and the session days as stored
-// (two sessions on one day are two), and slices 2 and 6 read them back; that a correction carries
+// (two sessions on one day are two), and the mapper gives them in the shape slices 2 and 6 take; that a correction carries
 // all six onto its new version, and still corrects on a database without them; and that every
 // writer answers "not delivered, with session days" with a plain refusal and writes nothing.
 // Spins up the disposable local embedded Postgres the other migration suites use. It never connects
@@ -99,6 +99,38 @@ let migrationSql: string;
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+const FAIL_LINE = 'PILOT INTERVENTION EXECUTION OPTION SESSIONS MIGRATION FAIL';
+
+/** The runner as the workflow starts it: its own process, given only the environment. */
+async function runCli(connectionString: string, expectedDatabase: string): Promise<{ code: number | null; output: string }> {
+  const child = spawn(process.execPath, [RUNNER_PATH], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PPBF_POSTGRES_DISABLE_SSL: 'true',
+      AZURE_POSTGRES_CONNECTION_STRING: connectionString,
+      PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+      PPBF_EXPECTED_POSTGRES_DATABASE: expectedDatabase,
+    },
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+  child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+  const code = await new Promise<number | null>((resolve) => { child.once('close', resolve); });
+  return { code, output };
+}
+
+/** The six columns the table has now, by name. */
+async function deliveryColumns(client: Client): Promise<string[]> {
+  return (await client.query<{ attname: string }>(
+    `select attname from pg_attribute
+      where attrelid = 'pilot.intervention_executions'::regclass and not attisdropped
+        and (attname like 'option\\_%' or attname = 'delivered_session_days')
+      order by attname`,
+  )).rows.map((row) => row.attname);
 }
 
 async function findFreePort(): Promise<number> {
@@ -466,8 +498,8 @@ describe('the checks', () => {
   });
 });
 
-describe('reads and slices 2 and 6', () => {
-  test('a read returns the option, its day and every session as stored; the facts read back as slices 2 and 6 take them', async () => {
+describe('reads, in the shape slices 2 and 6 take', () => {
+  test('a read returns the option, its day and every session as stored; the mapper gives the facts in the shape slices 2 and 6 take', async () => {
     const client = await freshDatabase('iopt_reads');
     activeClient = client;
     try {
@@ -526,7 +558,7 @@ describe('reads and slices 2 and 6', () => {
 });
 
 describe('a correction', () => {
-  test('carries all six onto its new version; the original keeps them; slices 2 and 6 read the same facts', async () => {
+  test('carries all six onto its new version; the original keeps them; the mapper gives the same facts for both', async () => {
     const client = await freshDatabase('iopt_correct_carry');
     activeClient = client;
     try {
@@ -674,6 +706,56 @@ describe('not delivered, with session days', () => {
 });
 
 describe('the runner', () => {
+  test('applies it from the command line; its failures print fixed text, never the driver\'s', async () => {
+    const client = await freshDatabase('iopt_cli');
+    try {
+      await withoutTheMigration(client);
+      const applied = await runCli(connectionStringFor('iopt_cli'), 'iopt_cli');
+      expect(applied.output).toContain('PILOT INTERVENTION EXECUTION OPTION SESSIONS MIGRATION PASS');
+      expect(applied.code).toBe(0);
+      expect(await deliveryColumns(client)).toHaveLength(6);
+      // PostgreSQL's own words here would be: database "iopt_cli_missing" does not exist.
+      expect(await runCli(connectionStringFor('iopt_cli_missing'), 'iopt_cli_missing'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nINTERVENTION_EXECUTION_OPTION_SESSIONS_CONNECT_FAILED (SQLSTATE 3D000)\n` });
+      // The database the workflow was told to write to is not the one the connection names.
+      expect(await runCli(connectionStringFor('iopt_cli'), 'another_database'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nPOSTGRES_TARGET_MISMATCH\n` });
+      expect(await runCli('', 'postgres'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nMISSING_AZURE_POSTGRES_CONNECTION_STRING\n` });
+      // A failure PostgreSQL words itself: a day list of text cannot be compared with a date.
+      await withoutTheMigration(client);
+      await client.query('alter table pilot.intervention_executions add column delivered_session_days text[] null');
+      expect(await runCli(connectionStringFor('iopt_cli'), 'iopt_cli'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nINTERVENTION_EXECUTION_OPTION_SESSIONS_APPLY_FAILED (SQLSTATE 42883)\n` });
+      expect(await deliveryColumns(client)).toEqual(['delivered_session_days']);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a first run behind an open transaction gives up after 10 seconds and applies nothing', async () => {
+    const client = await freshDatabase('iopt_cli_wait');
+    const reader = new Client({ connectionString: connectionStringFor('iopt_cli_wait') });
+    await reader.connect();
+    try {
+      await withoutTheMigration(client);
+      // A read that has not finished: adding a column waits for it, and every read and write
+      // queued behind the add would wait too, so the runner stops waiting instead.
+      await reader.query('begin');
+      await reader.query('select count(*) from pilot.intervention_executions');
+      const started = Date.now();
+      expect(await runCli(connectionStringFor('iopt_cli_wait'), 'iopt_cli_wait'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nINTERVENTION_EXECUTION_OPTION_SESSIONS_APPLY_FAILED (SQLSTATE 55P03)\n` });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(9_500);
+      await reader.query('rollback');
+      expect(await deliveryColumns(client)).toEqual([]);
+    } finally {
+      await reader.query('rollback').catch(() => {});
+      await reader.end();
+      await client.end();
+    }
+  });
+
   test('reads the checks the same whatever DateStyle the session has', async () => {
     const client = await freshDatabase('iopt_runner_datestyle');
     try {
