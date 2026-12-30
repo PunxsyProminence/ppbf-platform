@@ -8,6 +8,9 @@ import { canCarryStaffDisplayName } from '@/src/shared/staffDisplayName';
 import { STAFF_LIST_NAME_FLOOR, staffListLabels, staffListNameFor, type StaffListSource } from '@/src/shared/staffListNames';
 import Link from 'next/link';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './RotaSlate.module.css';
 
 interface ActiveCoverageRow {
   coverage_id: string;
@@ -39,6 +42,7 @@ interface CoachOption {
 }
 
 export default function CoachCoveragePage() {
+  const slate = useRoomLook('coachCover') === 'new';
   const [items, setItems] = useState<ActiveCoverageRow[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
@@ -226,12 +230,18 @@ export default function CoachCoveragePage() {
   }
 
   const isLoading = items === null;
+  /** How a part is drawn: as before, or in the new look, where a sheet of the room's own says it is paper. */
+  const hang = (old: string, own: string, paper = false) =>
+    slate ? { className: own, 'data-paper': paper || undefined } : { className: old };
+  /** A grant's cell. On a phone the row is a block of its own, so its column's name is chalked over it. */
+  const cell = (label: string, own?: string) => (slate ? { role: 'cell', className: own, 'data-label': label } : {});
+  const part = (role: string) => (slate ? role : undefined);
 
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <div className={slate ? s.room : 'mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
+          <header className={slate ? s.top : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
             <p className="t-eyebrow">Members &amp; staff</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Coach Coverage</h1>
             <p className="t-body mt-[var(--s3)] max-w-4xl">
@@ -245,14 +255,14 @@ export default function CoachCoveragePage() {
                 <span className="alert-msg">{errorMessage}</span>
               </p>
             ) : null}
-            {actionMessage ? <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p> : null}
+            {actionMessage ? <p {...hang('t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]', s.said, true)}>{actionMessage}</p> : null}
           </header>
 
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-eyebrow">Grant coverage</h2>
-            <form onSubmit={(event) => void grant(event)} className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)]">
-              <label className="flex flex-col gap-[var(--s1)]">
-                <span className="t-eyebrow">Athlete</span>
+          <section {...hang('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.note, true)}>
+            <h2 className={slate ? undefined : 't-eyebrow'}>Grant coverage</h2>
+            <form onSubmit={(event) => void grant(event)} className={slate ? s.form : 'mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)]'}>
+              <label className={slate ? s.field : 'flex flex-col gap-[var(--s1)]'}>
+                <span className={slate ? undefined : 't-eyebrow'}>Athlete</span>
                 <select
                   required
                   value={athleteId}
@@ -270,8 +280,8 @@ export default function CoachCoveragePage() {
                   ))}
                 </select>
               </label>
-              <label className="flex flex-col gap-[var(--s1)]">
-                <span className="t-eyebrow">Covering coach</span>
+              <label className={slate ? s.field : 'flex flex-col gap-[var(--s1)]'}>
+                <span className={slate ? undefined : 't-eyebrow'}>Covering coach</span>
                 <select
                   required
                   value={coveringCoachId}
@@ -289,8 +299,8 @@ export default function CoachCoveragePage() {
                   ))}
                 </select>
               </label>
-              <label className="flex flex-col gap-[var(--s1)]">
-                <span className="t-eyebrow">Hours (default 24, max 336)</span>
+              <label className={slate ? s.field : 'flex flex-col gap-[var(--s1)]'}>
+                <span className={slate ? undefined : 't-eyebrow'}>Hours (default 24, max 336)</span>
                 <input
                   type="number"
                   min={1}
@@ -300,14 +310,14 @@ export default function CoachCoveragePage() {
                   /* Width is page-level control per design-system/README.md, and
                      `.input { width: 100% }` in the unlayered sheet defeats
                      `w-32`, so it is stated here rather than in the sheet. */
-                  style={{ width: 128 }}
+                  style={slate ? undefined : { width: 128 }}
                   className="input min-h-[44px]"
                 />
               </label>
               <button
                 type="submit"
                 disabled={granting || rosterState !== 'loaded' || coachesState !== 'loaded'}
-                className="btn--lever min-h-[44px] disabled:opacity-50"
+                className={slate ? 'btn' : 'btn--lever min-h-[44px] disabled:opacity-50'}
               >
                 Grant
               </button>
@@ -323,7 +333,7 @@ export default function CoachCoveragePage() {
               </p>
             )}
             {coachesState === 'loaded' && coaches.length === 0 && (
-              <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+              <p className={slate ? undefined : 't-body mt-[var(--s3)] text-[color:var(--bone-300)]'}>
                 No active coach accounts exist in this organization, so there is nobody to grant
                 coverage to.
               </p>
@@ -337,18 +347,18 @@ export default function CoachCoveragePage() {
           </section>
 
           {isLoading ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={slate ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Loading active grants…</div>
             </div>
           ) : errorMessage ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={slate ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">✕</div>
               <div className="empty-title">The list could not be loaded</div>
               <div className="empty-msg">The list above is unavailable, not empty. Reload to retry.</div>
             </div>
           ) : items.length === 0 ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={slate ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">No active coverage grants</div>
               <div className="empty-msg">Nobody is currently covering another coach&rsquo;s athlete.</div>
@@ -358,26 +368,26 @@ export default function CoachCoveragePage() {
                 furniture -- rules, head rule, and the mono voice Law 4 gives
                 anything auditable -- so every hand-rolled px/py/border on the
                 rows below is gone with it. */
-            <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger">
-                <caption className="text-left">Active coverage grants</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Athlete</th>
-                    <th scope="col">Covering coach</th>
-                    <th scope="col">Granted by</th>
-                    <th scope="col">Expires</th>
-                    <th scope="col">Actions</th>
+            <section className={slate ? s.slate : 'mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]'}>
+              <table role={part('table')} className={slate ? s.rota : 'ledger'}>
+                <caption className={slate ? undefined : 'text-left'}>Active coverage grants</caption>
+                <thead role={part('rowgroup')}>
+                  <tr role={part('row')}>
+                    <th scope="col" role={part('columnheader')}>Athlete</th>
+                    <th scope="col" role={part('columnheader')}>Covering coach</th>
+                    <th scope="col" role={part('columnheader')}>Granted by</th>
+                    <th scope="col" role={part('columnheader')}>Expires</th>
+                    <th scope="col" role={part('columnheader')}>Actions</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role={part('rowgroup')}>
                   {items.map((item) => (
-                    <tr key={item.coverage_id}>
-                      <td>{item.athlete_full_name}</td>
-                      <td>{nameFor(item.covering_coach_id, item.covering_coach_email)}</td>
-                      <td>{nameFor(item.granted_by_account_id, item.granted_by_email)}</td>
-                      <td>{formatDate(item.expires_at)}</td>
-                      <td>
+                    <tr key={item.coverage_id} role={part('row')}>
+                      <td {...cell('Athlete', s.chalked)}>{item.athlete_full_name}</td>
+                      <td {...cell('Covering coach', s.chalked)}>{nameFor(item.covering_coach_id, item.covering_coach_email)}</td>
+                      <td {...cell('Granted by')}>{nameFor(item.granted_by_account_id, item.granted_by_email)}</td>
+                      <td {...cell('Expires', s.until)}>{formatDate(item.expires_at)}</td>
+                      <td {...cell('Actions')}>
                         <button
                           type="button"
                           disabled={pendingCoverageIds.has(item.coverage_id)}
@@ -394,7 +404,7 @@ export default function CoachCoveragePage() {
             </section>
           )}
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          <div className={slate ? s.doors : 'mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]'}>
             {/* A covering coach's papers are checked there (lane AS-10, OFF-17). */}
             <Link href="/admin/credentials" className="btn btn--ghost">Staff Credentials</Link>
             <BackHome />

@@ -164,7 +164,12 @@ describe.each(Object.entries(STATES))('%s', (_state, props) => {
     fireEvent.click(old.container.querySelector('.cb-home__more') as HTMLElement);
     const list = (heading: HTMLElement) => {
       const box = heading.closest('section') as HTMLElement;
-      return { words: within(box).queryAllByRole('paragraph').map((one) => one.textContent), rows: within(box).getAllByRole('button').map((one) => one.getAttribute('aria-label') ?? one.textContent) };
+      return { words: within(box).queryAllByRole('paragraph').map((one) => one.textContent), rows: within(box).getAllByRole('button').map((one) => {
+        // What is on the row, and what it is called: "Not your athlete" is only in the first. The old board draws initials too.
+        const seen = one.cloneNode(true) as HTMLElement;
+        seen.querySelectorAll('.coach-floor-focus__medal').forEach((medal) => medal.remove());
+        return [one.getAttribute('aria-label'), seen.textContent];
+      }) };
     };
     const before = list(screen.getByRole('heading', { name: 'Readings' }));
     old.unmount();

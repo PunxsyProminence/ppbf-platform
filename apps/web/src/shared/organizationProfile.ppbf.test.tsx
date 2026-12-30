@@ -107,7 +107,7 @@ test('the wall and the names board name PPBF as they did', async () => {
     expect(wall.querySelector('.wall-eyebrow')?.textContent).toBe('Punxsy Prominence Boxing & Fitness');
     expect(wall.querySelector('.wall-standing-crest')?.textContent).toBe('PPBF');
     const names = render(withGym(<WallOfNames />)).container;
-    expect(names.querySelector('.wall-names-eyebrow')?.textContent).toBe('Punxsy Prominence Boxing & Fitness');
+    expect(names.querySelector('main header p')?.textContent).toBe('Punxsy Prominence Boxing & Fitness');
 
     const wallPage = await import('@/app/wall/page');
     const namesPage = await import('@/app/names/page');

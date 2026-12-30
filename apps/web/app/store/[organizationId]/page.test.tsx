@@ -19,6 +19,7 @@ jest.mock('next/link', () => ({
 const originalFetch = global.fetch;
 afterEach(() => {
   global.fetch = originalFetch;
+  window.localStorage.clear();
 });
 
 const product = (overrides: Record<string, unknown>) => ({
@@ -157,6 +158,8 @@ test('the store is laid out by what a person came for, the newcomer\'s shelf fir
 });
 
 test('a link to a whole store shows no price or stock of ours, opens on its own, and says so when it is shut', async () => {
+  // The old drawing, which folds with a class of its own; the new one's is read in storeNewLook.test.tsx.
+  window.localStorage.setItem('ppbf.look', 'old');
   const store = { name: 'Our team shop', brand: 'Loom', retail_price_cents: 0, checkout_url: `https://${'long'.repeat(9)}.loom.example/ppbf` };
   await renderStore([product({ product_id: 'a', ...store }), product({ product_id: 'b', ...store, name: 'Shut shop', availability: 'unavailable' })]);
   const [open, shut] = (await screen.findAllByRole('listitem')).map((one) => one);

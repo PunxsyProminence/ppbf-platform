@@ -5,6 +5,9 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './BallotBox.module.css';
 
 // 1% Club (module 127). Owner design, verbatim: "1,2,3 with the majority of
 // coach and admin on the list vote to confirm".
@@ -48,6 +51,12 @@ function formatDate(value: string): string {
 }
 
 export default function OnePercentClubPage() {
+  // THE BALLOT BOX (BallotBox.module.css) or the page from before it: one
+  // drawing, dressed twice, so no word, control or refusal can differ.
+  const newLook = useRoomLook('onePercent') === 'new';
+  const hang = (old: string, club: string, paper = false) =>
+    newLook ? { className: club, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+
   const [nominations, setNominations] = useState<NominationRow[]>([]);
   const [members, setMembers] = useState<NominationRow[]>([]);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
@@ -174,10 +183,10 @@ export default function OnePercentClubPage() {
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...hang('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>1% Club</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>1% Club</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               A coach nominates directly, an athlete nominates themselves or a teammate, or a real
               earned milestone is cited as the reason. Every path still needs a majority of this
@@ -207,14 +216,14 @@ export default function OnePercentClubPage() {
           )}
 
           {loading ? (
-            <div className="flex justify-center py-[var(--s6)]">
+            <div {...hang('flex justify-center py-[var(--s6)]', s.wait)}>
               <span className="working">Loading the 1% Club...</span>
             </div>
           ) : (
             <>
-              <section className="mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]">
-                <h2 className="t-label mb-[var(--s3)]">Nominate</h2>
-                <div className="grid gap-[var(--s3)] md:grid-cols-3">
+              <section {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]', s.box)}>
+                <h2 {...hang('t-label mb-[var(--s3)]', s.brass)}>Nominate</h2>
+                <div {...hang('grid gap-[var(--s3)] md:grid-cols-3', s.fields)}>
                   <div className="field">
                     <label className="t-label" htmlFor="nom-athlete">Athlete</label>
                     <select id="nom-athlete" className="select" value={nominateForm.athlete_id}
@@ -236,7 +245,7 @@ export default function OnePercentClubPage() {
                       onChange={(e) => setNominateForm((f) => ({ ...f, milestone_key: e.target.value }))} />
                   </div>
                 </div>
-                <p className="t-body mt-[var(--s2)]">
+                <p {...hang('t-body mt-[var(--s2)]', s.small)}>
                   A milestone is only kept if the athlete actually holds that award -- an unearned
                   one is dropped and the nomination is filed as an ordinary nomination instead.
                 </p>
@@ -247,39 +256,39 @@ export default function OnePercentClubPage() {
                 </div>
               </section>
 
-              <section className="mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]">
-                <h2 className="t-label mb-[var(--s3)]">Open nominations</h2>
+              <section {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]', s.ballots)}>
+                <h2 {...hang('t-label mb-[var(--s3)]', s.sign)}>Open nominations</h2>
                 {clubUnreadable ? (
-                  <p className="t-body" data-testid="nominations-unreadable">
+                  <p {...hang('t-body', `${s.word} ${s.unread}`, true)} data-testid="nominations-unreadable">
                     The nominations could not be read, so this page cannot say whether any are open.
                     Reload to try again.
                   </p>
                 ) : openNominations.length === 0 ? (
-                  <p className="t-body">No open nominations. File one above, or wait for a peer or coach to.</p>
+                  <p {...hang('t-body', s.word, true)}>No open nominations. File one above, or wait for a peer or coach to.</p>
                 ) : (
-                  <ul className="space-y-[var(--s3)]">
+                  <ul {...hang('space-y-[var(--s3)]', s.papers)}>
                     {openNominations.map((nomination) => (
-                      <li key={nomination.nomination_id} className="rounded-[var(--r-md)] p-[var(--s3)]" style={{ border: '1px solid var(--brass-800)' }}>
-                        <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-                          <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                      <li key={nomination.nomination_id} {...hang('rounded-[var(--r-md)] p-[var(--s3)]', s.ballot, true)} style={newLook ? undefined : { border: '1px solid var(--brass-800)' }}>
+                        <div {...hang('flex flex-wrap items-baseline gap-[var(--s3)]', s.head)}>
+                          <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.who)}>
                             {nomination.athlete_name ?? nomination.athlete_id}
                           </span>
                           <span className="badge badge--filed">
                             <i aria-hidden="true">▣</i>{SOURCE_LABEL[nomination.source]}
                           </span>
-                          <span className="t-body">
+                          <span {...hang('t-body', s.filed)}>
                             filed by {nomination.nominated_by_display_name} · voting closes {formatDate(nomination.expires_at)}
                           </span>
                         </div>
                         {nomination.milestone_key ? (
-                          <p className="t-body mt-[var(--s2)]">
+                          <p {...hang('t-body mt-[var(--s2)]', s.line)}>
                             Milestone cited: <span style={{ fontFamily: 'var(--font-mono)' }}>{nomination.milestone_key}</span>
                           </p>
                         ) : null}
                         {nomination.nominator_note ? (
-                          <p className="t-body mt-[var(--s2)]">{nomination.nominator_note}</p>
+                          <p {...hang('t-body mt-[var(--s2)]', s.why)}>{nomination.nominator_note}</p>
                         ) : null}
-                        <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                        <div {...hang('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.votes)}>
                           <button type="button" className="btn" disabled={busy} onClick={() => void handleVote(nomination.nomination_id, 'yes')}>
                             Vote yes
                           </button>
@@ -287,7 +296,7 @@ export default function OnePercentClubPage() {
                             Vote no
                           </button>
                         </div>
-                        <div className="mt-[var(--s3)] grid gap-[var(--s2)] md:grid-cols-[1fr_auto]">
+                        <div {...hang('mt-[var(--s3)] grid gap-[var(--s2)] md:grid-cols-[1fr_auto]', s.stub)}>
                           <input
                             className="input"
                             placeholder="Reason to withdraw this nomination"
@@ -305,24 +314,24 @@ export default function OnePercentClubPage() {
                 )}
               </section>
 
-              <section className="mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]">
-                <h2 className="t-label mb-[var(--s3)]">1% Club members</h2>
+              <section {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]', s.board)}>
+                <h2 {...hang('t-label mb-[var(--s3)]', s.sign)}>1% Club members</h2>
                 {clubUnreadable ? (
-                  <p className="t-body" data-testid="members-unreadable">
+                  <p {...hang('t-body', `${s.word} ${s.unread}`, true)} data-testid="members-unreadable">
                     The members could not be read, so this page cannot say who is in the club.
                     Reload to try again.
                   </p>
                 ) : members.length === 0 ? (
-                  <p className="t-body">No confirmed members yet.</p>
+                  <p {...hang('t-body', s.word, true)}>No confirmed members yet.</p>
                 ) : (
-                  <ul className="space-y-[var(--s2)]">
+                  <ul {...hang('space-y-[var(--s2)]', s.plates)}>
                     {members.map((member) => (
-                      <li key={member.nomination_id} className="flex flex-wrap items-baseline gap-[var(--s3)]">
+                      <li key={member.nomination_id} {...hang('flex flex-wrap items-baseline gap-[var(--s3)]', s.plate, true)}>
                         <span className="badge badge--cleared"><i aria-hidden="true">✓</i>Member</span>
-                        <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                        <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.who)}>
                           {member.athlete_name ?? member.athlete_id}
                         </span>
-                        <span className="t-body">
+                        <span {...hang('t-body', s.filed)}>
                           confirmed {member.decided_at ? formatDate(member.decided_at) : ''}
                         </span>
                       </li>
@@ -332,17 +341,17 @@ export default function OnePercentClubPage() {
               </section>
 
               {closedNominations.length > 0 ? (
-                <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                  <h2 className="t-label mb-[var(--s3)]">Closed nominations</h2>
-                  <ul className="space-y-[var(--s2)]">
+                <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.closed)}>
+                  <h2 {...hang('t-label mb-[var(--s3)]', s.sign)}>Closed nominations</h2>
+                  <ul {...hang('space-y-[var(--s2)]', s.spiked)}>
                     {closedNominations.filter((n) => n.status !== 'confirmed').map((nomination) => (
-                      <li key={nomination.nomination_id} className="flex flex-wrap items-baseline gap-[var(--s3)]">
+                      <li key={nomination.nomination_id} {...hang('flex flex-wrap items-baseline gap-[var(--s3)]', s.slip, true)}>
                         <span className="badge badge--restricted">
                           <i aria-hidden="true">▲</i>{nomination.status}
                         </span>
-                        <span className="t-body">{nomination.athlete_name ?? nomination.athlete_id}</span>
+                        <span {...hang('t-body', s.who)}>{nomination.athlete_name ?? nomination.athlete_id}</span>
                         {nomination.withdrawal_reason ? (
-                          <span className="t-body">{nomination.withdrawal_reason}</span>
+                          <span {...hang('t-body', s.filed)}>{nomination.withdrawal_reason}</span>
                         ) : null}
                       </li>
                     ))}
@@ -352,7 +361,7 @@ export default function OnePercentClubPage() {
             </>
           )}
 
-          <div className="mt-[var(--s5)]">
+          <div {...hang('mt-[var(--s5)]', s.doors)}>
             <BackHome />
           </div>
         </div>

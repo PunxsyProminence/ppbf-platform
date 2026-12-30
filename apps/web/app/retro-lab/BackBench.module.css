@@ -1,0 +1,75 @@
+/* THE BACK BENCH: a valve radio in pieces, and the app's shared parts laid out beside it to be tried. The samples (stamps,
+   tickets, plates, the lock, the tape) are the shared parts themselves and keep their own sheet; this one only says what
+   they lie on. The radio's window shows the line the page writes, and nothing on it is a reading of anything. Drawn here:
+   no photograph, no logo. Buttons are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 38px; max-width: 1400px; margin: 0 auto; padding: 24px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.title, .note, .glass, .lines { overflow-wrap: anywhere; }
+
+@media screen {
+  .top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+  .head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 20px 34px; }
+  .head > div { min-width: 0; }
+  /* What this page is, on a card nobody misses. */
+  .tag.tag { display: inline-block; margin: 0 0 16px; padding: 11px 18px 10px; border-left: 12px solid #a3211a; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .55); font: 400 20px/1.35 var(--typed); }
+  .lead { max-width: 760px; margin: 12px 0 0; font: 600 20px/1.5 var(--font-body); }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; }
+
+  /* The set itself: a walnut case, cloth over the speaker, a lit window, two knobs. */
+  .radio.radio { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; min-width: 0; min-height: 176px; padding: 44px 228px 44px 250px; border: 0; border-radius: 34px 34px 6px 6px; background: none; box-shadow: none; text-shadow: none; }
+  .radio::before {
+    content: ''; position: absolute; z-index: -1; inset: 0; border: 14px solid; border-color: #7a4a26 #54301a #3a1f0f #643a1e; border-radius: 34px 34px 6px 6px;
+    background: radial-gradient(circle at calc(100% - 148px) 50%, #6b4a30 0 5px, #17100b 6px 32px, #8a6a45 33px 36px, transparent 37px), radial-gradient(circle at calc(100% - 60px) 50%, #6b4a30 0 5px, #17100b 6px 32px, #8a6a45 33px 36px, transparent 37px), linear-gradient(90deg, #2a170b 0 6px, transparent 6px calc(100% - 6px), #2a170b calc(100% - 6px)) 20px 50% / 186px 74% no-repeat, repeating-linear-gradient(45deg, rgb(58 31 15 / .55) 0 2px, transparent 2px 6px) 20px 50% / 186px 74% no-repeat, repeating-linear-gradient(-45deg, #a5814f 0 3px, #8a6a3d 3px 6px) 20px 50% / 186px 74% no-repeat, linear-gradient(rgb(40 20 8 / .35), rgb(40 20 8 / .6)), #54301a url('/look/wall-walnut.webp') center / 700px;
+    box-shadow: inset 0 3px 0 rgb(255 226 170 / .25), 0 18px 22px rgb(0 0 0 / .65);
+  }
+  .glass { flex: 1 1 260px; min-width: 0; padding: 24px 20px 20px; border: 4px solid #17100b; background: repeating-linear-gradient(90deg, rgb(58 31 15 / .8) 0 2px, transparent 2px 18px) 0 0 / 100% 12px no-repeat, radial-gradient(120% 130% at 50% 20%, #ffe9ae, #eeb95a); box-shadow: inset 0 0 18px rgb(120 60 0 / .5); color: #17120e; font: 400 23px/1.4 var(--typed); letter-spacing: 0; }
+
+  /* The bench top: thick planks, the insides of the set along its back edge. */
+  .bench { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px 34px; align-items: start; min-width: 0; padding: 156px 30px 42px; border-bottom: 26px solid #3a1f0f; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='620' height='112' fill='none'%3E%3Cg transform='translate(0 4)'%3E%3Cpath d='M8 74V30C8 4 44 4 44 30V74Z' fill='%23dfe9e2' fill-opacity='.34' stroke='%23f2efe2' stroke-width='2'/%3E%3Cpath d='M17 14C22 9 30 9 35 14' stroke='%2387908a' stroke-width='6'/%3E%3Crect x='18' y='28' width='16' height='38' fill='%23555b57' stroke='%2317100b'/%3E%3Cpath d='M22 30V64M26 30V64M30 30V64' stroke='%238f9893'/%3E%3Crect x='5' y='72' width='42' height='18' fill='%233a1d10' stroke='%2317100b' stroke-width='2'/%3E%3Cpath d='M12 90V100M22 90V100M32 90V100M40 90V100' stroke='%23b9b4a4' stroke-width='3'/%3E%3C/g%3E%3Cg transform='translate(70 4)'%3E%3Cpath d='M8 74V30C8 4 44 4 44 30V74Z' fill='%23dfe9e2' fill-opacity='.34' stroke='%23f2efe2' stroke-width='2'/%3E%3Cpath d='M17 14C22 9 30 9 35 14' stroke='%2387908a' stroke-width='6'/%3E%3Crect x='18' y='28' width='16' height='38' fill='%23555b57' stroke='%2317100b'/%3E%3Cpath d='M22 30V64M26 30V64M30 30V64' stroke='%238f9893'/%3E%3Crect x='5' y='72' width='42' height='18' fill='%233a1d10' stroke='%2317100b' stroke-width='2'/%3E%3Cpath d='M12 90V100M22 90V100M32 90V100M40 90V100' stroke='%23b9b4a4' stroke-width='3'/%3E%3C/g%3E%3Cg transform='translate(140 4)'%3E%3Cpath d='M8 74V30C8 4 44 4 44 30V74Z' fill='%23dfe9e2' fill-opacity='.34' stroke='%23f2efe2' stroke-width='2'/%3E%3Cpath d='M17 14C22 9 30 9 35 14' stroke='%2387908a' stroke-width='6'/%3E%3Crect x='18' y='28' width='16' height='38' fill='%23555b57' stroke='%2317100b'/%3E%3Cpath d='M22 30V64M26 30V64M30 30V64' stroke='%238f9893'/%3E%3Crect x='5' y='72' width='42' height='18' fill='%233a1d10' stroke='%2317100b' stroke-width='2'/%3E%3Cpath d='M12 90V100M22 90V100M32 90V100M40 90V100' stroke='%23b9b4a4' stroke-width='3'/%3E%3C/g%3E%3Cg transform='translate(250 40)'%3E%3Crect x='0' y='14' width='92' height='34' fill='%236b3a1c' stroke='%2317100b' stroke-width='2'/%3E%3Cpath d='M14 13V49M20 13V49M26 13V49M32 13V49M38 13V49M44 13V49M50 13V49M56 13V49M62 13V49M68 13V49M74 13V49M80 13V49' stroke='%23d98a4a' stroke-width='4'/%3E%3Cpath d='M92 30C112 30 104 58 126 56' stroke='%23d98a4a' stroke-width='3'/%3E%3C/g%3E%3Cg transform='translate(440 58)'%3E%3Ccircle r='34' fill='%2317100b'/%3E%3Ccircle r='26' fill='%23302018' stroke='%23000'/%3E%3Cpath d='M0 -24V-8' stroke='%23f2efe2' stroke-width='4'/%3E%3C/g%3E%3Cg transform='translate(500 70)'%3E%3Cpath d='M0 10H100' stroke='%23b9b4a4' stroke-width='3'/%3E%3Crect x='24' width='52' height='20' fill='%23c9a26a' stroke='%2317100b' stroke-width='2'/%3E%3Cpath d='M36 0V20' stroke='%23a3211a' stroke-width='6'/%3E%3Cpath d='M48 0V20' stroke='%2317100b' stroke-width='6'/%3E%3Cpath d='M60 0V20' stroke='%23d9a400' stroke-width='6'/%3E%3C/g%3E%3C/svg%3E") 34px 26px no-repeat, linear-gradient(rgb(255 214 150 / .16), rgb(20 10 4 / .2)), #8a5f35 url('/class-board/wood-wall.webp') 50% 0 / 100% auto; box-shadow: inset 0 3px 0 rgb(255 226 170 / .4), 0 3px 0 #17100b, 0 26px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; min-width: 0; }
+  /* A parts tray in pressed tin, its name in punched tape. */
+  .tray { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; padding: 24px 22px 28px; border: 9px solid; border-color: #c3c8c1 #858c86 #6a716b #aab0a9; background: repeating-linear-gradient(115deg, rgb(255 255 255 / .06) 0 2px, transparent 2px 9px), linear-gradient(#59625d, #3f4743); box-shadow: inset 0 9px 14px rgb(0 0 0 / .5), 0 10px 14px rgb(0 0 0 / .55); }
+  .tray > .note { color: #fff4d9; }
+  .tray > .parts { gap: 18px; }
+  .label { position: relative; isolation: isolate; justify-self: start; max-width: 100%; padding: 8px 18px 9px; font-size: 25px; letter-spacing: .07em; }
+  .label::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgb(255 255 255 / .22), transparent 24% 76%, rgb(0 0 0 / .4)), #8d1610; box-shadow: 0 4px 6px rgb(0 0 0 / .5); rotate: -.6deg; }
+
+  .ticket.ticket { min-width: 0; padding: 18px 18px 20px; box-shadow: 0 8px 11px rgb(0 0 0 / .5); }
+  .heads.heads { flex-wrap: wrap; gap: 10px 16px; }
+  .title { font-size: 24px; font-weight: 400; font-family: var(--head); letter-spacing: .01em; }
+  .note.note { margin: 6px 0 0; font: 600 19.5px/1.4 var(--font-body); letter-spacing: 0; text-transform: none; }
+  .still.still { position: static; gap: 12px; margin-top: 16px; padding-top: 0; background: none; }
+  .plate.plate { min-height: 55px; border: 3px solid #eadbb8; font-size: 20px; }
+  .plate.plate:disabled { border-style: dashed; background: #cbbfa2; color: #3b3126; box-shadow: none; }
+  .lock { max-width: 330px; padding: 16px; border: 4px solid #17100b; background: #ddd0ab; box-shadow: 0 8px 11px rgb(0 0 0 / .5); }
+  .lock button:not(.plate) { border: 2px solid #17100b; background: linear-gradient(#4a4238, #17100b); color: #fff8e6; font-size: 22px; box-shadow: 0 3px 0 #17100b; }
+  .lockers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 16px; }
+  .locker.locker { min-width: 0; padding: 14px; border: 3px solid #17100b; }
+  /* The tag of a locker nobody but some may open stands over its name, not on it. */
+  .locker.locker > span:first-child:nth-last-child(3) { position: static; justify-self: start; align-self: flex-start; margin-bottom: 8px; }
+  .locker.locker > span:first-child:nth-last-child(3) { padding: 3px 7px; border: 2px solid #17100b; background: #ffe2bf; color: #6b2a04; font: 800 19.5px/1.2 var(--font-body); white-space: nowrap; }
+  .locker.locker > span { font-size: 19.5px; letter-spacing: 0; }
+
+  /* The tape, and the card pinned over the bench. */
+  .side { position: sticky; top: calc(var(--bar-now, var(--bar, 210px)) + 18px); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 24px; min-width: 0; }
+  .tape.tape { width: 100%; border: 0; box-shadow: 0 9px 13px rgb(0 0 0 / .55); }
+  .lines.lines { padding: 10px 16px 14px; font: 400 19.5px/1.4 var(--typed); }
+  .how.how { padding: 16px 18px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 13px rgb(0 0 0 / .55); font: 600 19.5px/1.5 var(--font-body); }
+
+  @media (max-width: 1100px) {
+    .radio.radio { padding-right: 40px; }
+    .radio::before { background-position: -400px 0, -400px 0, 20px 50%, 20px 50%, 20px 50%, 0 0, center; background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, repeat; }
+  }
+  @media (max-width: 1023px) { .bench { grid-template-columns: minmax(0, 1fr); } .side { position: static; } }
+  @media (max-height: 560px) { .side { position: static; } }
+  @media (max-width: 700px) {
+    .radio.radio { padding: 30px 26px; }
+    .radio::before { border-width: 10px; background: linear-gradient(rgb(40 20 8 / .35), rgb(40 20 8 / .6)), #54301a url('/look/wall-walnut.webp') center / 700px; }
+    .glass { flex-basis: 100%; font-size: 20px; }
+    .bench { margin-inline: -4px; padding: 104px 12px 30px; background-size: 330px auto, auto, 900px; background-position: 12px 22px, 0 0, 50% 0; }
+    .tray { padding: 20px 12px 24px; border-width: 7px; }
+  }
+}
+@media (forced-colors: active) { .tray, .bench, .glass, .tape.tape, .how.how, .label { border: 2px solid; } }
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .tray, .ticket { margin-top: 10px; break-inside: avoid; } }

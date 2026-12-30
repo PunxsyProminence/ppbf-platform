@@ -1,0 +1,176 @@
+/* TEACH SHADOW: marking a clip, on the wrapping bench (../TapeBench.module.css, whose parts this page stands on).
+   THE CLIP LIES IN THE BENCH'S OWN TOP, in black vinyl held down with tacks, and what was seen in it is laid out under it:
+   one length of tape torn off for each event, written on, in the order they came. Under that is a sheet for the points of
+   the body, one for the moment that is open, one for the event being written, and one for the sealing.
+   THE PICTURE IS NOBODY'S TO DECORATE. It is as large, as sharp and as true as it was, to the pixel: the page keeps the old
+   measures around it, and nothing lies on it but the marks, in the inks they had. The buttons that mark it stand as near to
+   it as they did or nearer: that is why this page is tighter than its sisters. */
+
+.marking.marking { max-width: 64rem; gap: 27px; padding: var(--s5); }
+.said { max-width: none; }
+.said p { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
+
+/* A phone on its side: the app's bar goes with the page there, and the one at its foot stays. */
+@media (max-height: 560px) { .marking.marking :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .said) { scroll-margin-block: 12px 72px; } }
+
+@media screen {
+  /* The head is laid across, not in halves, so that the clip starts higher up. */
+  .marking > header { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 34px 36px 46px; }
+  .marking > header h1 { overflow-wrap: normal; }
+  .marking > .carton { padding: 20px 24px 22px; }
+  .carton > * + * { margin-top: 10px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 22px; }
+  .two > * { min-width: 0; }
+  .marking :is(select, input:not([type='range'])) { display: block; width: 100%; min-width: 0; font-size: 20px; }
+  .marking label { display: block; margin-bottom: 5px; line-height: 1.25; overflow-wrap: anywhere; }
+  .marking :is(p, li) { font-size: 19.5px; line-height: 1.4; }
+
+  /* THE CLIP. The sides are the old sheet's (--s4) so that the picture is not one pixel smaller, larger or elsewhere. */
+  .bed { position: relative; padding: 22px var(--s4) 24px; background: radial-gradient(circle at 12px 8px, #ffe3a6 0 2px, #a87a34 3px 5px, #0c0805 6px, transparent 7px) 0 0 / 24px 16px repeat-x, linear-gradient(#0f0b08, #0f0b08) 0 0 / 100% 16px no-repeat, linear-gradient(#241d18, #181310); box-shadow: 0 0 0 3px #0c0805, inset 0 -8px 0 #0c0805, 0 14px 22px rgb(0 0 0 / .65); text-shadow: none; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  .head h2 { overflow-wrap: anywhere; }
+  /* The word for how a reading stands is read as easily as the heading beside it. */
+  .head > span, .points > div:first-child > span, .moment > div:first-child > span { font-size: 19.5px; }
+  .bed .head { margin-top: 8px; }
+  .bed .head h2 { font-size: 26px; }
+  .bed [role='alert'] { margin-top: 12px; }
+  .picture { position: relative; display: block; width: 100%; margin-top: 12px; }
+  .picture video { display: block; width: 100%; max-height: 440px; background: #0c0805; outline: 3px solid #0c0805; }
+  .bed .said { margin-top: 12px; }
+  .bed .playhead { margin-top: 6px; font: 700 19.5px/1.25 var(--font-body); font-variant-numeric: tabular-nums; }
+  .deck { display: flex; flex-wrap: wrap; gap: 5px 8px; margin-top: 8px; }
+  .deck button { padding-inline: 11px; }
+  .wind { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 26px; margin-top: 11px; }
+  .wind label { margin-bottom: 0; }
+  .wind > :first-child label { margin-bottom: -9px; }
+  .wind select { max-width: 220px; }
+  /* The clip's own length laid out, the same length for every clip; the block on it stands at the playhead. */
+  .wind input { appearance: none; display: block; width: 100%; height: 55px; margin: 0; background: none; cursor: pointer; }
+  .wind input::-webkit-slider-runnable-track { height: 24px; border: 2px solid #0c0805; background: var(--weave), var(--cloth); }
+  .wind input::-moz-range-track { height: 24px; border: 2px solid #0c0805; background: var(--weave), var(--cloth); }
+  .wind input::-webkit-slider-thumb { appearance: none; width: 30px; height: 48px; margin-top: -14px; border: 3px solid #0c0805; border-radius: 0; background: linear-gradient(90deg, transparent 10px, #0c0805 10px 14px, transparent 14px), linear-gradient(#ffe3a6, #c8923c); }
+  .wind input::-moz-range-thumb { box-sizing: border-box; width: 30px; height: 48px; border: 3px solid #0c0805; border-radius: 0; background: linear-gradient(90deg, transparent 10px, #0c0805 10px 14px, transparent 14px), linear-gradient(#ffe3a6, #c8923c); }
+
+  /* WHAT WAS SEEN: a length torn off for each, all as long as each other. */
+  .near.near { padding: 22px 22px 20px; }
+  .near.near::before { left: 34px; }
+  .presses { display: flex; flex-wrap: wrap; gap: 10px; }
+  .marks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+  .mark { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 24px; min-width: 0; padding: 9px 24px 11px; overflow-wrap: anywhere; }
+  .mark::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--weave), var(--cloth); clip-path: var(--both); }
+  .mark > .what { font: 700 27px/1.08 var(--marker); color: #17120e; }
+  .mark > .seen { font-weight: 700; }
+  .does { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 4px; }
+  .mark > div:not(.does) { margin-top: 8px; }
+  .small { font: 800 20px/1.3 var(--font-body); }
+  .tally { margin-top: 16px; }
+  .tally table { width: 100%; margin-top: 8px; border-collapse: collapse; text-align: left; }
+  .tally :is(th, td) { padding: 5px 12px 5px 0; border-bottom: 2px solid rgb(23 16 11 / .34); font-size: 19.5px; line-height: 1.25; overflow-wrap: break-word; text-align: left; vertical-align: bottom; }
+  .tally thead :is(th, td) { border-bottom: 4px solid #17100b; }
+  .tally p { margin-top: 10px; }
+
+  /* THE POINTS OF THE BODY, event by event, and the moment that is open. */
+  .points.points, .moment.moment, .form.form { padding: 22px 22px 20px; }
+  .points.points > * + *, .moment.moment > * + * { margin-top: 10px; }
+  .points li > span, .moment li > span { font-size: 19.5px; line-height: 1.3; }
+  .moment li > span > span { font-size: inherit; }
+  .points > div:first-child, .moment > div:first-child { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  .points.points > ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .points > ul > li { min-width: 0; margin: 0; padding: 9px 14px 9px; border: 3px solid #17100b; border-radius: 0; background: rgb(255 253 244 / .6); overflow-wrap: anywhere; }
+  .points > ul > li > p { font-weight: 800; }
+  .points > ul ul { margin: 4px 0 0; padding: 0; list-style: none; }
+  .points ul ul > li { margin: 0; padding: 4px 0 7px; border-top: 2px solid rgb(23 16 11 / .28); }
+  .points ul ul > li > span + span { flex-wrap: wrap; }
+  /* As wide when it says Marking as when it says Mark: no row grows taller under a finger because of a press. */
+  .points ul ul [aria-pressed] { min-width: 172px; }
+  .points ul ul > li > div { max-width: none; }
+  .points.points > div:last-child:not(:first-child) { margin-top: 14px; padding-top: 10px; border-top: 4px solid #17100b; }
+  .points > div:last-child ul { margin: 6px 0 0; padding: 0; list-style: none; }
+  .points > div:last-child li { margin: 0; padding: 3px 0; border-bottom: 2px solid rgb(23 16 11 / .28); overflow-wrap: anywhere; }
+  .moment.moment > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .moment > ol > li { min-width: 0; margin: 0; padding: 4px 10px 9px 14px; border: 2px solid rgb(23 16 11 / .5); border-radius: 0; background: rgb(255 253 244 / .5); }
+  /* The point the next tap is for has the heavy frame, and its own button says Placing. */
+  .moment > ol > li:has([aria-pressed='true']) { padding: 3px 9px 8px 8px; border: 3px solid #17100b; border-left-width: 9px; background: #fff8e6; }
+  .moment ol > li > span + span { flex-wrap: wrap; }
+  .moment ol > li > .said { flex: 1 0 100%; }
+  .points .said, .moment .said { margin-top: 10px; }
+
+  /* THE EVENT BEING WRITTEN: a time and the button that takes it from the playhead stand side by side. */
+  .form > .two, .form > .landed { margin-top: 14px; }
+  .form > p { margin-top: 8px; }
+  .timed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 10px; align-items: center; align-content: start; }
+  .timed.timed > * { margin-top: 0; }
+  .timed label { grid-column: 1 / -1; margin-bottom: -3px; }
+  .more { margin-top: 16px; }
+  .more summary { display: list-item; padding: 12px 0; font: 800 20px/1.5 var(--font-body); cursor: pointer; }
+  .more > .two { margin-top: 6px; }
+
+  /* The labelling tablet: whose hand is on it, on a length across the top. */
+  .hand.hand { gap: 0; max-width: 64rem; padding: 14px var(--s5) 0; }
+  .hand > div { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px 24px 15px; }
+  .hand > div::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--weave), var(--cloth); clip-path: var(--both); }
+  .hand p { min-width: 0; font: 800 21px/1.3 var(--font-body); overflow-wrap: anywhere; }
+
+  @media (min-width: 620px) {
+    .wind { grid-template-columns: minmax(0, 1fr) 200px; }
+    .points ul ul > li > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 16px; align-items: center; }
+    .points ul ul > li > div label { margin: 0; }
+    .mark { grid-template-columns: minmax(0, 1fr) auto; }
+    .mark > p { grid-column: 1; }
+    .mark > .does { grid-area: 1 / 2 / 5 / 3; align-self: center; margin: 0; }
+    .mark:not(:has(> .does)) > p, .mark > div:not(.does) { grid-column: 1 / -1; }
+  }
+  /* Beside its button a time still has room for every figure of it: not in half of a small tablet's sheet. */
+  @media (min-width: 540px) and (max-width: 767px), (min-width: 1000px) { .timed { grid-template-columns: minmax(0, 1fr) auto; } }
+  @media (min-width: 768px) { .two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1000px) {
+    .mark { grid-template-columns: 236px minmax(0, 1fr) auto; }
+    .mark > .what, .mark:not(:has(> .does)) > .what { grid-area: 1 / 1 / 5 / 2; align-self: center; }
+    .mark > p:not(.what) { grid-column: 2; }
+    .mark:not(:has(> .does)) > p:not(.what) { grid-column: 2 / -1; }
+    .mark > .does { grid-area: 1 / 3 / 5 / 4; }
+    /* Two abreast and read down, then across: the marking order, and the keyboard's. */
+    .points.points > ul { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .moment.moment > ol { display: block; columns: 2; column-gap: 16px; }
+    .moment > ol > li { break-inside: avoid; margin-bottom: 6px; }
+  }
+  /* The tally, turned: a line for each count and a column for each fighter, so that it fits a phone. */
+  @media (max-width: 719px) {
+    .tally table { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(8, auto); grid-auto-flow: column; }
+    .tally :is(thead, tbody) { display: contents; }
+    .tally tr { display: grid; grid-row: span 8; grid-template-rows: subgrid; }
+    .tally :is(th, td), .tally thead :is(th, td) { padding: 4px 8px 4px 0; border-bottom: 2px solid rgb(23 16 11 / .34); }
+  }
+  @media (max-width: 619px) {
+    .marking > header { padding: 26px 22px 40px; }
+    /* A smaller roll, so that the longer word of the page's name stands whole on what is pulled off it. */
+    .marking > header > div > div { margin-left: 2px; padding: 10px 16px 11px 72px; }
+    .marking > header > div > div::before, .marking > header > div > div::after { left: -4px; width: 62px; }
+    .marking > header > div > div::after { top: -12px; height: 25px; }
+    .marking > .carton { padding: 16px 14px 18px; }
+    .presses button { padding-inline: 11px; }
+    .moment ol button { padding-inline: 6px; }
+    .marking.marking { gap: 22px; }
+    .bed { padding-bottom: 17px; }
+    .near.near, .points.points, .moment.moment, .form.form { padding: 12px 14px 16px; }
+    /* The scrap that holds a sheet stays clear of the heading under it. */
+    .near.near::before, .points.points::before, .moment.moment::before, .form.form::before { top: -20px; height: 27px; }
+    .head, .points > div:first-child, .moment > div:first-child { gap: 5px 14px; }
+    .near .head h2, .points.points h2, .moment.moment h2, .form.form h2 { font-size: 27px; }
+    .mark { padding: 7px 18px 9px; margin-inline: -8px; }
+    .mark > .what { font-size: 25px; }
+    .mark p { line-height: 1.32; }
+    .does { margin-top: 5px; }
+    .two { gap: 9px; }
+    .marking label { margin-bottom: 1px; }
+    .timed { gap: 5px; }
+    .timed label { margin-bottom: -2px; }
+    .more { margin-top: 8px; }
+    /* A point's three buttons on one line, so that a marked point is no taller than one that is not. */
+    .moment > ol > li { padding-inline: 8px; }
+    .moment > ol > li:has([aria-pressed='true']) { padding-inline: 3px 7px; }
+    .points > ul > li { padding-inline: 10px; }
+  }
+}
+@media (forced-colors: active) { .bed, .mark, .hand > div { border: 2px solid; } .picture video { outline-color: CanvasText; } }
+@media print { .marking.marking { max-width: none; padding: 0; } }
