@@ -217,6 +217,8 @@
   [data-room][data-room] a[class*='currentColor_38%']:not(.btn, .job-bar *) { background: #17100b; border-color: #ffd98c; color: #ffd98c; text-shadow: none; text-decoration: none; }
 
   /* The rows of links to a page's neighbours: big enough to read, and to hit with a thumb. */
+  /* The strip of the knowledge pipeline, on five pages: its words were 11 and 14.5px on paper beside words of 19. */
+  [data-room][data-room] [aria-label='Knowledge development pipeline'] :is(p, li > a, li > span:not([aria-hidden])) { font-size: var(--t-sm); letter-spacing: 0; max-width: 66ch; }
   ul:has(> li > .tap-link) { font-size: var(--t-md); font-family: var(--font-body); letter-spacing: 0; text-transform: none; }
   .tap-link:not([data-surface='kiosk'] *) { display: inline-block; padding-block: 8px; }
 

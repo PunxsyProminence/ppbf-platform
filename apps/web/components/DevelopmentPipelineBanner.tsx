@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useSyncExternalStore } from 'react';
 import { visibleDoors } from './buildingMap';
 import { getRoleSessionSnapshot, subscribeRoleSession } from './roleSession';
-import s from './DevelopmentPipelineBanner.module.css';
 
 export type PipelineStageKey = 'research' | 'evidence' | 'knowledge' | 'simulator' | 'audit';
 
@@ -61,7 +60,7 @@ export default function DevelopmentPipelineBanner({ currentStage }: DevelopmentP
   return (
     <section
       aria-label="Knowledge development pipeline"
-      className={`${s.strip} mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] p-[var(--s5)]`}
+      className="mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] p-[var(--s5)]"
     >
       <p className="t-eyebrow">PPBF Knowledge Development Pipeline</p>
 
