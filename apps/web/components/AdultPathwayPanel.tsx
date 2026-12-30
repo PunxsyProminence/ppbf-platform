@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import {
@@ -175,6 +176,13 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // The answer stands at the foot of the panel, and the goal that was pressed can be a screen above it: the new look
+  // brings it into sight once the panel has been read again.
+  const newLook = useRoomLook('adultPath') === 'new';
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (newLook && error && !busy) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, error, busy]);
 
   // `quiet` re-reads after a save without dropping back to "Reading…", so the
   // panel (and the control the coach just pressed) stays on screen.
@@ -296,12 +304,13 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
               reason={reason}
               setReason={setReason}
               busy={busy}
+              newLook={newLook}
               send={send}
             />
           ) : null}
 
           {error ? (
-            <p className="t-body mt-[var(--s3)] text-[var(--restricted-ink)]" role="alert">{error}</p>
+            <p ref={errorRef} className="t-body mt-[var(--s3)] text-[var(--restricted-ink)]" role="alert">{error}</p>
           ) : null}
         </div>
       ) : null}
@@ -319,6 +328,7 @@ function PathwayBody(props: {
   reason: string;
   setReason: (value: string) => void;
   busy: boolean;
+  newLook: boolean;
   send: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const { data, panelId, busy, send } = props;
@@ -403,6 +413,7 @@ function PathwayBody(props: {
             <>
               <label className="t-label mt-[var(--s2)]" htmlFor={`${panelId}-reason`}>{REASON_LABEL}</label>
               <textarea id={`${panelId}-reason`} className="textarea" value={props.reason}
+                onFocus={props.newLook ? (event) => event.currentTarget.scrollIntoView?.({ block: 'nearest' }) : undefined}
                 onChange={(event) => props.setReason(event.target.value)} />
             </>
           ) : null}
