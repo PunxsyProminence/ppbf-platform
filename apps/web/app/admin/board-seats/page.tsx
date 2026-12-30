@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 // The same eight slugs the /board/[seat] pages route on and the
@@ -13,6 +14,8 @@ import { apiBase } from '@/lib/apiBase';
 import { boardSeatConfigs, type BoardSeatSlug } from '@/app/board/boardWorkspaceConfig';
 import BackHome from '@/components/BackHome';
 import { staffListLabels } from '@/src/shared/staffListNames';
+
+import s from './BoardChairs.module.css';
 
 /**
  * The roster read carries the appointment and nothing else about the person --
@@ -100,6 +103,12 @@ function seatLabelFor(slug: string): string {
 }
 
 function BoardSeatsConsole() {
+  // One page, two drawings. In the new look the eight seats are eight chairs along the board room's wall, a brass plate
+  // on each back; a seat nobody holds stands under its dust sheet. The reads, the writes and the words are the same
+  // lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('boardSeats') === 'new';
+  const draw = (old: string, oak: string, paper = false) =>
+    newLook ? { className: oak, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const session = usePilotSession();
   const [holders, setHolders] = useState<SeatHolder[]>([]);
   const [members, setMembers] = useState<DirectoryMember[]>([]);
@@ -114,6 +123,15 @@ function BoardSeatsConsole() {
   const [draftSeat, setDraftSeat] = useState<BoardSeatSlug>(boardSeatConfigs[0].slug);
   const [draftAccountId, setDraftAccountId] = useState('');
   const [draftKind, setDraftKind] = useState<AssignmentKind>('primary');
+
+  // What a press came to is said at the top of the page, and the chairs run a long way down a phone: the new look
+  // brings that word into sight, each time.
+  const [said, setSaid] = useState(0);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (newLook && said > 0) (errorRef.current ?? noticeRef.current)?.scrollIntoView?.({ block: 'center' });
+  }, [newLook, said]);
 
   const load = useCallback(async () => {
     setError('');
@@ -275,6 +293,7 @@ function BoardSeatsConsole() {
       const message = await work();
       await load();
       setNotice(message);
+      setSaid((count) => count + 1);
       return true;
     } catch (workError) {
       // The roster may have moved under this action -- a 409 means someone else
@@ -282,6 +301,7 @@ function BoardSeatsConsole() {
       // holder who is no longer there.
       await load();
       setError(workError instanceof Error ? workError.message : failureMessage);
+      setSaid((count) => count + 1);
       return false;
     } finally {
       setBusy(false);
@@ -352,12 +372,12 @@ function BoardSeatsConsole() {
 
   return (
     <main className="room room--board min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div {...draw('mx-auto w-full max-w-5xl space-y-[var(--s5)]', s.room)}>
+        <header {...draw('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
           <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
             <div>
               <p className="t-eyebrow">Governance</p>
-              <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Board Seats</h1>
+              <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Board Seats</h1>
               <p className="t-body mt-[var(--s3)] max-w-2xl">
                 Who holds each of the eight governing seats.{' '}
                 {rosterAvailable ? `${filledSeatCount} of ${boardSeatConfigs.length} filled.` : ''}
@@ -373,7 +393,7 @@ function BoardSeatsConsole() {
         </header>
 
         {error && (
-          <div role="alert" className="alert alert--warning">
+          <div ref={errorRef} role="alert" className="alert alert--warning">
             <span className="alert-icon" aria-hidden="true">▲</span>
             <div className="alert-body">
               <p className="alert-msg">{error}</p>
@@ -381,7 +401,7 @@ function BoardSeatsConsole() {
           </div>
         )}
         {notice && (
-          <div className="alert alert--success">
+          <div ref={noticeRef} className="alert alert--success">
             <span className="alert-icon" aria-hidden="true">✓</span>
             <div className="alert-body">
               <p className="alert-msg">{notice}</p>
@@ -390,39 +410,43 @@ function BoardSeatsConsole() {
         )}
 
         {rosterAvailable && !canManage && (
-          <p className="mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)]">
+          <p {...draw('mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-300)]', s.framed, true)}>
             You can see the roster but not change it. Seats are assigned by a gym admin, or by the board member holding
             the President seat.
           </p>
         )}
 
-        <section className="frame">
-          <span className="rivet rivet--tl" />
-          <span className="rivet rivet--tr" />
-          <span className="rivet rivet--bl" />
-          <span className="rivet rivet--br" />
-          <div className="frame-in mat-leather">
+        <section {...draw('frame', s.wall)}>
+          {newLook ? null : (
+            <>
+              <span className="rivet rivet--tl" />
+              <span className="rivet rivet--tr" />
+              <span className="rivet rivet--bl" />
+              <span className="rivet rivet--br" />
+            </>
+          )}
+          <div className={newLook ? undefined : 'frame-in mat-leather'}>
           {loading ? (
-            <p className="t-body p-[var(--s5)]">Loading the board roster...</p>
+            <p {...draw('t-body p-[var(--s5)]', s.word, true)}>Loading the board roster...</p>
           ) : !rosterAvailable ? (
             /* A failed read is not eight empty seats: say it could not be read. */
-            <p className="t-body p-[var(--s5)]">
+            <p {...draw('t-body p-[var(--s5)]', s.word, true)}>
               The board roster could not be loaded, so who holds each seat is not known here.
             </p>
           ) : (
-            <ul className="divide-y divide-[color:var(--hide-700)]">
+            <ul {...draw('divide-y divide-[color:var(--hide-700)]', s.chairs)}>
               {seatRoster.map(({ config, primary, additional }) => (
-                <li key={config.slug} className="px-[var(--s4)] py-[var(--s4)]">
-                  <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
-                    <div className="min-w-0 flex-1">
-                      <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>{config.seatLabel}</p>
+                <li key={config.slug} {...draw('px-[var(--s4)] py-[var(--s4)]', `${s.chair} ${primary ? '' : s.sheeted}`)}>
+                  <div {...draw('flex flex-wrap items-start justify-between gap-[var(--s3)]', s.back)}>
+                    <div {...draw('min-w-0 flex-1', s.who)}>
+                      <p {...draw('t-command', s.brass, true)} style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>{config.seatLabel}</p>
                       {primary ? (
-                        <p className="mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s2)]">
-                          <span className="t-data text-[color:var(--bone-100)]">{nameFor(primary.account_id)}</span>
+                        <p {...draw('mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s2)]', s.card, true)}>
+                          <span {...draw('t-data text-[color:var(--bone-100)]', s.name)}>{nameFor(primary.account_id)}</span>
                           <span className="badge badge--cleared"><i>✓</i>Holds the seat</span>
                         </p>
                       ) : (
-                        <p className="mt-[var(--s2)]">
+                        <p {...draw('mt-[var(--s2)]', s.pinned)}>
                           <span className="badge badge--filed"><i>◌</i>Unfilled</span>
                         </p>
                       )}
@@ -433,7 +457,7 @@ function BoardSeatsConsole() {
                         type="button"
                         disabled={busy}
                         onClick={() => void remove(config.slug, primary.account_id)}
-                        className="btn btn--ghost shrink-0 disabled:opacity-50"
+                        {...draw('btn btn--ghost shrink-0 disabled:opacity-50', 'btn btn--ghost')}
                       >
                         Remove
                       </button>
@@ -441,15 +465,15 @@ function BoardSeatsConsole() {
                   </div>
 
                   {additional.length > 0 && (
-                    <ul className="mt-[var(--s3)] space-y-[var(--s2)] border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]">
+                    <ul {...draw('mt-[var(--s3)] space-y-[var(--s2)] border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]', s.beside)}>
                       {additional.map((holder) => (
-                        <li key={holder.account_id} className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
-                          <p className="text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
-                            <span className="t-data">{nameFor(holder.account_id)}</span>
-                            <span className="t-label ml-[var(--s2)]">Additional holder</span>
+                        <li key={holder.account_id} {...draw('flex flex-wrap items-center justify-between gap-[var(--s2)]', s.other, true)}>
+                          <p {...draw('text-[length:var(--t-sm)] text-[color:var(--bone-300)]', s.named)}>
+                            <span {...draw('t-data', s.name)}>{nameFor(holder.account_id)}</span>
+                            <span {...draw('t-label ml-[var(--s2)]', s.how)}>Additional holder</span>
                           </p>
                           {canManage && (
-                            <div className="flex flex-wrap gap-[var(--s2)]">
+                            <div {...draw('flex flex-wrap gap-[var(--s2)]', s.presses)}>
                               <button
                                 type="button"
                                 disabled={busy}
@@ -481,9 +505,9 @@ function BoardSeatsConsole() {
 
         {/* Its seat picker would list every seat as unfilled on a failed read. */}
         {canManage && rosterAvailable && (
-          <form onSubmit={assign} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <form onSubmit={assign} {...draw('mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.blotter, true)}>
             <div>
-              <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Assign a seat</h2>
+              <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>Assign a seat</h2>
               <p className="t-body mt-[var(--s3)]">
                 A seat has one officer of record and any number of additional holders. Seats carry governance
                 responsibility only — nothing here changes what a board member can see, which stays gym-wide figures.
@@ -545,7 +569,7 @@ function BoardSeatsConsole() {
                 first; the PPBF platform desk creates it.
               </p>
               {alreadyOnSeat && (
-                <p className="mat-leather--raised mt-[var(--s2)] rounded-[var(--r-md)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] font-semibold text-[color:var(--bone-200)]">
+                <p {...draw('mat-leather--raised mt-[var(--s2)] rounded-[var(--r-md)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] font-semibold text-[color:var(--bone-200)]', s.already)}>
                   {nameFor(trimmedAccountId)} is already on {seatLabelFor(draftSeat)}. Use the buttons on that seat to
                   change how they hold it.
                 </p>
@@ -554,15 +578,15 @@ function BoardSeatsConsole() {
 
             <fieldset>
               <legend className="t-label">How do they hold it?</legend>
-              <div className="mt-[var(--s2)] space-y-[var(--s2)]">
+              <div {...draw('mt-[var(--s2)] space-y-[var(--s2)]', s.ways)}>
                 {ASSIGNMENT_KINDS.map((option) => (
                   <label
                     key={option.value}
-                    className={`flex cursor-pointer items-start gap-[var(--s3)] rounded-[var(--r-md)] border p-[var(--s3)] transition ${
-                      draftKind === option.value
-                        ? 'mat-leather--raised border-[color:var(--brass-400)] bg-[rgb(var(--brass-400-rgb)_/_.07)]'
-                        : 'mat-leather border-[color:var(--hide-700)] hover:border-[color:var(--brass-700)]'
-                    }`}
+                    {...draw(`flex cursor-pointer items-start gap-[var(--s3)] rounded-[var(--r-md)] border p-[var(--s3)] transition ${
+                        draftKind === option.value
+                          ? 'mat-leather--raised border-[color:var(--brass-400)] bg-[rgb(var(--brass-400-rgb)_/_.07)]'
+                          : 'mat-leather border-[color:var(--hide-700)] hover:border-[color:var(--brass-700)]'
+                      }`, `${s.way} ${draftKind === option.value ? s.picked : ''}`)}
                   >
                     <input
                       type="radio"
@@ -570,11 +594,11 @@ function BoardSeatsConsole() {
                       value={option.value}
                       checked={draftKind === option.value}
                       onChange={() => setDraftKind(option.value)}
-                      className="mt-1 accent-[var(--brass-500)]"
+                      className={newLook ? undefined : 'mt-1 accent-[var(--brass-500)]'}
                     />
                     <span>
-                      <span className="block text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{option.label}</span>
-                      <span className="t-muted mt-[var(--s1)] block">{option.blurb}</span>
+                      <span {...draw('block text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]', s.wayName)}>{option.label}</span>
+                      <span {...draw('t-muted mt-[var(--s1)] block', s.wayWords)}>{option.blurb}</span>
                     </span>
                   </label>
                 ))}
@@ -582,8 +606,8 @@ function BoardSeatsConsole() {
             </fieldset>
 
             {primaryConflict && currentPrimary && (
-              <div role="alert" className="space-y-[var(--s3)] rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] p-[var(--s4)]">
-                <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
+              <div role="alert" {...draw('space-y-[var(--s3)] rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] p-[var(--s4)]', s.clash)}>
+                <p {...draw('text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]', s.clashSays)}>
                   ▲ {seatLabelFor(draftSeat)} is held by {nameFor(currentPrimary.account_id)}. A seat has one officer of
                   record, so this cannot be a second — choose which one you meant.
                 </p>
@@ -605,7 +629,7 @@ function BoardSeatsConsole() {
                     Add As Additional Holder
                   </button>
                 </div>
-                <p className="text-[length:var(--t-xs)] leading-5 text-[color:var(--bone-300)]">
+                <p {...draw('text-[length:var(--t-xs)] leading-5 text-[color:var(--bone-300)]', s.clashNote)}>
                   Handing the seat over steps {nameFor(currentPrimary.account_id)} back to an additional holder in the
                   same action, so the seat is never held by two people at once.
                 </p>
@@ -623,7 +647,7 @@ function BoardSeatsConsole() {
         )}
 
         {/* The one thing a governance surface must not imply. */}
-        <p className="mat-leather--raised t-muted rounded-[var(--r-lg)] px-[var(--s5)] py-[var(--s4)]">
+        <p {...draw('mat-leather--raised t-muted rounded-[var(--r-lg)] px-[var(--s5)] py-[var(--s4)]', s.framed, true)}>
           A board seat records an adult board member&apos;s appointment. It carries no athlete record and grants no
           access to one: the board role sees gym-wide figures, and any figure covering fewer than five athletes is
           suppressed rather than shown.

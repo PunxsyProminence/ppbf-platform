@@ -1,0 +1,94 @@
+/* BOARD SEATS. A DESK ROOM, for the office and the board. The eight seats are eight chairs along the board room's
+   panelled wall: walnut frames, buttoned oxblood leather, a brass plate on each back with the seat's name. Whoever holds
+   the seat has a card on it, anyone holding it with them has a smaller card below, and a seat nobody holds stands under
+   its dust sheet, beside the word for it. The seating is written on the desk blotter under them. Brass, walnut and the
+   black frame are the ones the Board Hub wears (app/board/BoardRoom.module.css). Drawn here; no photograph, no logo.
+   Buttons, fields, tags and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 34px; max-width: 1360px; margin: 0 auto; }
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.brass, .name, .named, .already, .clash, .top { overflow-wrap: anywhere; }
+
+@media screen {
+  .top > div { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 20px; }
+  .top p:first-child { font-size: 18px; }
+  .top p:last-child > span { font-size: 18px; }
+  .top p:last-child { max-width: 760px; font-size: 19px; line-height: 1.5; }
+
+  /* A notice in a black frame, as in the hub. */
+  .framed.framed { max-width: 1000px; margin: 10px 14px; padding: 20px 26px; background: #f3eee2 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 3px #fbf6e8, 0 0 0 12px #17100b, 0 0 0 14px #5a4326, 0 14px 18px 8px rgb(0 0 0 / .5); color: #17120e; font-size: 18px; line-height: 1.5; }
+  .word.word { padding: 18px 24px; background: #f3eee0 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 9px 14px rgb(0 0 0 / .6); color: #17120e; font: 400 20px/1.4 var(--typed); }
+
+  /* ---------------------------------------------------------- the chairs */
+  .wall { min-width: 0; }
+  .chairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); gap: 44px 26px; align-items: end; margin: 0; padding: 0; list-style: none; text-shadow: none; }
+  .chair { position: relative; isolation: isolate; min-width: 0; min-height: 416px; padding: 26px 26px 112px; }
+  /* The back: walnut round leather, drawn in by its buttons, with brass nails along the frame. */
+  .chair::before { content: ''; position: absolute; inset: 0 0 76px; z-index: -1; border: 13px solid; border-color: #8a552c #6b3e1d #4c2a12 #7b4a25; border-radius: 34px 34px 8px 8px; background: radial-gradient(circle, #2a0704 0 2px, #8f3a2c 3px 4px, transparent 6px) 0 0 / 52px 52px, radial-gradient(circle, #2a0704 0 2px, #8f3a2c 3px 4px, transparent 6px) 26px 26px / 52px 52px, repeating-linear-gradient(45deg, transparent 0 17.4px, rgb(20 0 0 / .42) 18px 18.8px), repeating-linear-gradient(-45deg, transparent 0 17.4px, rgb(20 0 0 / .42) 18px 18.8px), radial-gradient(ellipse at 40% 12%, #8c2f24, #5a1611 62%, #3d0c08); box-shadow: inset 0 0 0 3px #1d1008, inset 0 0 0 5px #a8803a, inset 0 10px 26px rgb(0 0 0 / .55), inset 0 -2px 0 rgb(255 220 160 / .2), 0 0 0 2px #1d1008, 0 14px 18px rgb(0 0 0 / .55); }
+  /* The seat of it, its front rail and its two front legs, on the floor. */
+  .chair::after { content: ''; position: absolute; inset: auto -5px 0; z-index: -2; height: 90px; border-radius: 14px 14px 0 0; background: linear-gradient(90deg, #8a552c, #53301a) 12px 100% / 20px 38px no-repeat, linear-gradient(90deg, #8a552c, #53301a) calc(100% - 12px) 100% / 20px 38px no-repeat, linear-gradient(#8a552c, #4c2a12) 0 38px / 100% 16px no-repeat, linear-gradient(#97382b, #4d110c) 0 0 / 100% 38px no-repeat; filter: drop-shadow(0 7px 5px rgb(0 0 0 / .7)); }
+  .back, .who { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+  .brass.brass { display: grid; place-content: center; min-height: 82px; margin: 0; padding: 10px 24px; border: 2px solid #5b4312; background: radial-gradient(circle at 11px 50%, #6b4f14 0 3px, #f7e3a2 4px, transparent 5px), radial-gradient(circle at calc(100% - 11px) 50%, #6b4f14 0 3px, #f7e3a2 4px, transparent 5px), linear-gradient(#f0d68c, #cfa347 46%, #e6c469); box-shadow: inset 0 1px 0 #fff3c4, 0 4px 6px rgb(0 0 0 / .6); color: #17120e; font: 400 23px/1.16 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; }
+  .card.card { display: grid; justify-items: center; gap: 10px; margin: 0; padding: 16px 14px 15px; background: linear-gradient(rgb(255 255 255 / .6) 0 9px, rgb(0 0 0 / .14) 9px 11px, transparent 11px), #f6f0df url('/look/white.webp') 0 0 / 512px; box-shadow: 0 2px 0 #cbbf9c, 0 10px 12px rgb(0 0 0 / .6); text-align: center; }
+  .name.name { max-width: 100%; color: #17120e; font: 400 24px/1.25 var(--typed); }
+  .card > span + span, .pinned > span { font-size: 16px; }
+  .back > button { justify-self: center; }
+
+  /* Whoever holds it with them. */
+  .beside { display: grid; gap: 14px; margin: 18px 0 0; padding: 0; list-style: none; }
+  .other.other { display: grid; justify-items: center; gap: 12px; margin: 0; padding: 13px 12px 16px; border-top: 4px solid #a8803a; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 8px 10px rgb(0 0 0 / .55); text-align: center; }
+  .named.named { display: grid; gap: 3px; min-width: 0; margin: 0; color: #17120e; }
+  .named > .name { font-size: 20px; }
+  .how.how { color: #3b3126; font: 800 17px/1.3 var(--font-body); }
+  .presses { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+
+  /* Nobody holds it: the sheet is over the chair, down to the feet. */
+  .sheeted::before { inset: -7px -9px 16px; border: 0; border-radius: 40px 40px 0 0; background: linear-gradient(100deg, transparent 12%, rgb(60 44 20 / .26) 16%, transparent 23%), linear-gradient(82deg, transparent 30%, rgb(255 255 255 / .34) 35%, rgb(60 44 20 / .2) 39%, transparent 45%), linear-gradient(97deg, transparent 58%, rgb(60 44 20 / .28) 63%, rgb(255 255 255 / .26) 67%, transparent 73%), linear-gradient(86deg, transparent 80%, rgb(60 44 20 / .24) 85%, transparent 92%), linear-gradient(rgb(255 255 255 / .3), transparent 60px, rgb(60 44 20 / .22)), #cfc3a2 url('/look/bone.webp') 0 0 / 512px; box-shadow: none; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), 93% 100%, 84% calc(100% - 11px), 73% calc(100% - 2px), 62% calc(100% - 13px), 50% calc(100% - 3px), 39% calc(100% - 12px), 27% 100%, 15% calc(100% - 10px), 7% calc(100% - 1px), 0 calc(100% - 12px)); }
+  .pinned { margin: 6px 0 0; text-align: center; }
+
+  /* --------------------------------------------------------- the blotter */
+  /* A sheet held at its corners by the leather of a desk blotter. */
+  .blotter.blotter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 30px; min-width: 0; margin: 12px; padding: 46px 60px 48px; background: linear-gradient(135deg, #5a1611 0 48%, #a8803a 48.5% 50%, transparent 50.5%) 0 0 / 74px 74px no-repeat, linear-gradient(225deg, #5a1611 0 48%, #a8803a 48.5% 50%, transparent 50.5%) 100% 0 / 74px 74px no-repeat, linear-gradient(45deg, #5a1611 0 48%, #a8803a 48.5% 50%, transparent 50.5%) 0 100% / 74px 74px no-repeat, linear-gradient(315deg, #5a1611 0 48%, #a8803a 48.5% 50%, transparent 50.5%) 100% 100% / 74px 74px no-repeat, #f6f0df url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 12px #3a120d, 0 0 0 14px #170605, 0 24px 26px 8px rgb(0 0 0 / .65); }
+  .blotter > * { grid-column: 1 / -1; min-width: 0; }
+  .blotter > div:nth-of-type(2) { grid-column: 1; }
+  .blotter > div:nth-of-type(3) { grid-column: 2; }
+  .blotter > div:first-child { max-width: 900px; }
+  .blotter h2 { font-size: 34px; }
+  .blotter > div > label, .blotter legend { font-size: 18px; }
+  .blotter p { font-size: 18px; line-height: 1.5; }
+  .blotter :is(input, select) { font-size: 18px; }
+  .blotter > div:is(:nth-of-type(2), :nth-of-type(3)) > :is(input, select) { width: 100%; min-width: 0; }
+  .already.already { margin-top: 12px; padding: 12px 16px; border: 3px solid #17100b; border-left: 12px solid #6b2a04; background: #fffaec; color: #17120e; font-weight: 700; }
+  .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 30px; margin-top: 10px; }
+  .way { display: flex; align-items: flex-start; gap: 14px; min-height: 44px; padding: 16px 18px; border: 3px solid #17100b; background: #fffaec; cursor: pointer; }
+  .way > input { flex: none; width: 24px; height: 24px; margin: 2px 0 0; }
+  .way > span { min-width: 0; }
+  .picked.picked { background: #ffe9b8; box-shadow: inset 9px 0 0 #a3211a; }
+  .wayName { display: block; color: #17120e; font: 400 22px/1.2 var(--head); letter-spacing: .01em; }
+  .wayWords { display: block; margin-top: 5px; color: #3b3126; font-size: 18px; line-height: 1.45; }
+  .clash { display: grid; gap: 18px; padding: 20px 22px; border: 3px solid #17100b; border-left: 14px solid #6b2a04; background: #ffe2bf; }
+  .clash > div { display: flex; flex-wrap: wrap; gap: 14px; }
+  .clash.clash p { margin: 0; color: #17120e; }
+  .clash.clash > .clashSays { color: #5a2203; font-weight: 800; }
+  .clash.clash > .clashNote { font-weight: 500; }
+
+  @media (max-width: 860px) {
+    .blotter.blotter { grid-template-columns: minmax(0, 1fr); padding: 44px 30px 46px; background-size: 54px 54px, 54px 54px, 54px 54px, 54px 54px, 512px; }
+    .blotter > div:is(:nth-of-type(2), :nth-of-type(3)) { grid-column: 1; }
+    .ways { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 350px) { .blotter.blotter select { height: 94px; } }
+  @media (max-width: 560px) {
+    .blotter.blotter { margin: 8px; padding: 40px 14px 42px; background-size: 38px 38px, 38px 38px, 38px 38px, 38px 38px, 512px; box-shadow: 0 0 0 8px #3a120d, 0 0 0 10px #170605, 0 20px 22px 4px rgb(0 0 0 / .65); }
+    .blotter :is(input, select) { padding-inline: 9px; font-size: 16px; }
+    /* The longest seat and who holds it: on as many lines as it takes. */
+    .blotter select { height: 74px; padding-block: 8px; white-space: normal; line-height: 1.3; }
+    .way { padding: 14px 12px 14px 20px; }
+    .clash { padding: 18px 14px; }
+    .framed.framed { padding: 18px; }
+    .chairs { gap: 36px; padding-inline: 6px; }
+  }
+}
+@media screen and (forced-colors: active) { .chair, .blotter.blotter, .framed.framed, .card.card, .other.other { border: 2px solid; } .chair::before, .chair::after { content: none; } }
+/* On paper: a plain list of who holds which seat. */
+@media print { .room { display: block; } .top h1 { font-size: 26px; } .brass { font-weight: 700; } .name { margin-right: 12px; } .way, .wayName, .wayWords { display: block; } .room > * + * { margin-top: 18px; } .chair { padding: 8px 0; border-bottom: 1px solid #000; break-inside: avoid; } .beside { margin: 6px 0 0 24px; } }
