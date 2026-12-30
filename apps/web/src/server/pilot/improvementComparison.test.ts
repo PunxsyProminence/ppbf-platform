@@ -1,6 +1,7 @@
 /**
  * Unit checks for the comparison (SHADOW item 21, slice 2b): the arithmetic of each arm against figures worked by hand,
- * that a bad value or arm throws, and that nothing in the app calls the module yet (slice 2 is not wired to anything).
+ * that a bad value or arm throws, two seeded random-input checks that what is not known never names an option (App
+ * Overwatch, #3191 comment 8228030633), and that nothing in the app calls the module yet (slice 2 is not wired).
  * The golden suite (improvementComparisonGolden.test.ts) holds the cases the Python copy must match.
  */
 
@@ -340,9 +341,10 @@ describe('what is not known can stop a name, never make one (8228030633)', () =>
     };
   }
   /**
-   * Two or three options, with an effect for each option and number of sessions, so that bands can disagree; two to
-   * six pieces of work, one to three sessions each; and one piece more on an option that already has one with as many
-   * sessions, so in the same band.
+   * Two or three options, with an effect for each option and number of sessions, so that bands can disagree; three to
+   * seven pieces of work, one to three sessions each, with one band edge; and one piece more on an option that already
+   * has a piece, so that the option has a word of its own: half the time with as many sessions as that piece, so beside
+   * it in its band, and otherwise, where the option has a band with no piece of its own, alone there.
    */
   function draw(next: () => number) {
     const pick = <T>(from: readonly T[]): T => from[Math.floor(next() * from.length)];
@@ -358,13 +360,16 @@ describe('what is not known can stop a name, never make one (8228030633)', () =>
       before: Array.from({ length: 5 }, () => 2 + Math.floor(next() * 2)),
       after: Array.from({ length: 5 }, () => Math.min(5, 2 + effect(o, sessions) + Math.floor(next() * 2))),
     });
-    const works = Array.from({ length: 2 + Math.floor(next() * 5) }, () => work(pick(options)));
+    const works = Array.from({ length: 3 + Math.floor(next() * 5) }, () => work(pick(options)));
     const beside = pick(works);
+    const edge = pick([2, 3]);
+    const side = (sessions: number) => (sessions >= edge ? 1 : 0);
+    const empty = [1, 2, 3].filter((n) => !works.some((w) => w.option === beside.option && side(w.sessions) === side(n)));
     const word = new Map(options.map((o) => [optionKey(o), pick(WORDS)]));
     const order = pick(['difference', 'per_session', 'pulled'] as const);
     return {
-      works, word, extra: work(beside.option, beside.sessions),
-      values: { ...VALUES, confidence: pick([0.8, 0.9]), bandEdges: { ...VALUES.bandEdges, sessions: pick([[], [2], [3]]) } },
+      works, word, extra: next() < 0.5 || empty.length === 0 ? work(beside.option, beside.sessions) : work(beside.option, pick(empty)),
+      values: { ...VALUES, confidence: pick([0.8, 0.9]), bandEdges: { ...VALUES.bandEdges, sessions: [edge] } },
       arms: { order, pull: order === 'pulled' ? pick([1, 3]) : null, range: pick(['simple', 'wider'] as const) },
     };
   }
@@ -372,26 +377,38 @@ describe('what is not known can stop a name, never make one (8228030633)', () =>
   const settingsOf = (result: EpisodesResult, wordOf: (id: string, key: string) => (typeof WORDS)[number]) => Object.fromEntries(
     result.episodes.map((e) => [e.executionId, { standing: wordOf(e.executionId, optionKey(e.option!)) }]));
 
-  // Beside the option's own pieces in that band, an added piece not known makes its mark not known and the band a mix.
-  // Alone there, it would be a known word become not known in place, which can still name one (slice 3b measures it).
-  it('a piece of work added beside the option\'s own in a band names nothing its own word would not', () => {
+  // Beside the option's own piece in its band, or alone there, an added piece not known names nothing its option's own
+  // word would not (#3005 comment 8229971673). Only the last known word turned not known in place still can (1(d)):
+  // a first piece for an option has no word of its own to compare with, so the added piece is never one.
+  it('a piece of work added, not known, alone in its band or beside its option\'s own, names nothing its own word would not', () => {
     const next = random(21);
     let named = 0;
+    let disagree = 0;
+    let alone = 0;
     for (let i = 0; i < 800; i += 1) {
       const d = draw(next);
       const result = episodes([...d.works, d.extra]);
       const extraId = `w${d.works.length + 1}`;
       const own = compareKind(result, standings, settingsOf(result, (_id, key) => d.word.get(key)!), d.values, d.arms, 'drill');
       const doubt = compareKind(result, standings, settingsOf(result, (id, key) => (id === extraId ? 'not_known' : d.word.get(key)!)), d.values, d.arms, 'drill');
+      const added = own.episodes.find((e) => e.executionId === extraId)!;
+      if (!own.episodes.some((e) => e !== added && e.option === added.option && e.band === added.band)) alone += 1;
       if (own.named !== null) named += 1;
+      if (own.abstain === 'BANDS_DISAGREE') disagree += 1;
       if (doubt.named !== null) expect([i, doubt.named]).toEqual([i, own.named]);
     }
+    // Both kinds of added piece are reached: alone in its band, and beside one of its own option.
+    expect(alone).toBeGreaterThan(150);
+    expect(800 - alone).toBeGreaterThan(150);
+    // Enough draws name an option, and enough have bands that disagree, for both halves of the rule to be reached.
     expect(named).toBeGreaterThan(100);
+    expect(disagree).toBeGreaterThan(20);
   });
 
   it('ruling C abstaining on one piece of work, with every number the same, never names an option', () => {
     const next = random(42);
     let named = 0;
+    let disagree = 0;
     for (let i = 0; i < 800; i += 1) {
       const d = draw(next);
       const result = episodes([...d.works, d.extra]);
@@ -403,9 +420,11 @@ describe('what is not known can stop a name, never make one (8228030633)', () =>
       mockAbstainOn.delete(piece.beforeValues);
       expect(abstained.episodes.find((e) => e.executionId === piece.executionId)?.rulingC).toBe('insufficient_evidence');
       if (plain.named !== null) named += 1;
+      if (plain.abstain === 'BANDS_DISAGREE') disagree += 1;
       if (abstained.named !== null) expect([i, abstained.named]).toEqual([i, plain.named]);
     }
     expect(named).toBeGreaterThan(100);
+    expect(disagree).toBeGreaterThan(20);
   });
 });
 

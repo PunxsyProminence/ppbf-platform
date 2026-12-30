@@ -70,12 +70,14 @@
 //   * section 5's guard ("An option marked 'in practice only', or whose settings are not known, cannot be named,
 //     unless every compared option is the same") lets an option be named only when its mark in the band is
 //     shown_elsewhere, or when every usable episode of every compared option in the band has one and the same
-//     standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633, in place of 8224226694 there);
+//     standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633, in place of 8224226694 there).
+//     That one standing may be not_known only when no usable episode of any option compared in any band has a known
+//     standing (#3005 comment 8229971673): where settings were recorded, one that was not is missing, not a match;
 //   * bands disagree (4.3, two bands that "would name different options") when their leaders differ. A band's leader
 //     is the option it would name from its numbers alone, before the practice-only guard and before ruling C's
 //     abstention; a short band, or one with fewer than two options to compare, has none. So what is not known can
-//     stop a name but never make one (8228030633). It can still make one when a known word becomes not_known in
-//     place, which slice 3b measures;
+//     stop a name but never make one (8228030633). It can still make one when the last known word becomes not_known
+//     in place, which slice 3b measures (8229971673);
 //   * an option still to confirm has no difference to or from it (section 6, "An option is not compared or named until
 //     its uncheckable limits are confirmed"), and stays comparable, so the coach is asked about it (8228030633);
 //   * confidence above 0.999 is refused: a numerical bound, not a policy (MAX_CONFIDENCE);
@@ -378,6 +380,9 @@ export function compareOptions(
   const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => limitRead(key) === null
     || ofKind.some((r) => r.key === key && settingOf(r.episode.executionId) === null)).sort();
   const limitOf = (key: string) => (unreadable.includes(key) ? null : limitRead(key));
+  // "Not known" is "the same" only when no usable episode of any option compared in any band has a known standing.
+  const nothingKnown = ofKind.filter((r) => limitOf(r.key) !== null && !OUT.some((limit) => limit === limitRead(r.key)))
+    .every((r) => settingOf(r.episode.executionId) === 'not_known');
   const episodes: EpisodeAnswer[] = ofKind.map((r) => {
     const answered = answerOf(estimate(r.episode.change, 1, betweenChange, 1), notKnown([r]), values);
     return {
@@ -428,10 +433,11 @@ export function compareOptions(
       return [{ option: x.option, against: y.option, value, low: value - half, high: value + half, df }];
     }));
     // Section 5's "unless every compared option is the same": every usable episode of every compared option in the band
-    // has one standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633).
+    // has one standing, so a mix is never the same (App Overwatch, #3191 comment 8228030633); not_known only when
+    // nothing compared anywhere is known (#3005 comment 8229971673).
     const words = new Set(members.filter((r) => compared.some((o) => o.option === r.key)).map((r) => settingOf(r.episode.executionId)));
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
-      && (words.size === 1 || o.setting === 'shown_elsewhere');
+      && (o.setting === 'shown_elsewhere' || (words.size === 1 && (!words.has('not_known') || nothingKnown)));
     const beats = (x: BandOption, y: BandOption) => differences.some((d) => d.option === x.option && d.against === y.option && d.low > 0);
     // A short band, or one with fewer than two options to compare, names nothing, so it cannot make the bands disagree.
     // Below, a short band also stops naming in every band (TOO_FEW_EPISODES), and so does any limit to confirm.

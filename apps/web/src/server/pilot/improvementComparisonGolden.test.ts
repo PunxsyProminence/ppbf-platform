@@ -388,6 +388,42 @@ const CASES: GoldenCase[] = [
     },
   },
   {
+    id: 'not-known-alone-in-band', why: 'A, not known, alone in the long band and B, seen elsewhere, alone in the short one; then B\'s second piece, not known, joins A in the long band. Its pieces are all not known, but B\'s other piece is known, so not known is not the same and nothing is named (App Overwatch, #3005 comment 8229971673)',
+    episodes: episodes([{ option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 2 }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB),
+    settings: { w1: { standing: 'not_known' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'not_known' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'not-known-all-two-bands', why: 'every piece of work in both bands not known: nothing compared anywhere is known, so not known is the same, and A, leading in both, is named (8229971673)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB),
+    settings: { w1: { standing: 'not_known' }, w2: { standing: 'not_known' }, w3: { standing: 'not_known' }, w4: { standing: 'not_known' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': KA } },
+  },
+  {
+    id: 'known-piece-in-other-band', why: 'the long band\'s pieces are all not known and A leads there, but A\'s piece in the short band was seen elsewhere: something compared is known, so not known is not the same and nothing is named (8229971673)',
+    episodes: episodes([{ option: A, ...FLAT }, { option: B, ...FLAT }, { option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]), standings: allClear(KA, KB),
+    settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'not_known' }, w3: { standing: 'not_known' }, w4: { standing: 'not_known' } }, values: twoBands([5]), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'not-known-out-option-known', why: 'A and B not known; C seen elsewhere but past a limit, so not compared: nothing compared is known, and A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]), standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } },
+    settings: { w1: { standing: 'not_known' }, w2: { standing: 'not_known' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, leftOutForLimit: [KC] },
+  },
+  {
+    id: 'not-known-unusable-known', why: 'A and B not known; A\'s unusable episode seen elsewhere is used for nothing (4.1), so nothing usable is known, and A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...STRONG, confounded: true }]), standings: allClear(KA, KB),
+    settings: { w1: { standing: 'not_known' }, w2: { standing: 'not_known' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null },
+  },
+  {
+    id: 'not-known-other-kind-known', why: 'drills A and B not known; a workout seen elsewhere is another kind, never compared with drills, so A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: W, ...FLAT }]), standings: allClear(KA, KB, KW),
+    settings: { w1: { standing: 'not_known' }, w2: { standing: 'not_known' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null },
+  },
+  {
     id: 'bands-disagree-fifth-elsewhere', why: 'A leads the short band, and B the long one, where B has a second piece of work, seen elsewhere: the bands disagree',
     episodes: crossed({ option: B, ...STRONG, sessions: 10 }), standings: allClear(KA, KB), values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'BANDS_DISAGREE' },
@@ -418,6 +454,11 @@ const CASES: GoldenCase[] = [
     id: 'bands-no-episode-bar', why: 'the crossed bands with no ruling C values for episodes: every answer is not known, so no band has a leader. Only ruling C\'s abstention is set aside, not its missing values, so nothing is named and the bands do not disagree',
     episodes: crossed(), standings: allClear(KA, KB), values: { ...twoBands([5]), episodeBar: null }, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
+    id: 'bands-disagree-per-session-shown', why: 'the crossed bands under (d) with a smallest change of 0.6: B\'s long-band change per session is little change, but its answer, which is (c)\'s under every order arm, is higher after. The leader is read from that answer, as naming is, so the bands still disagree',
+    episodes: crossed(), standings: allClear(KA, KB), values: { ...twoBands([5]), smallestChange: 0.6 }, arms: { ...ARMS, order: 'per_session' },
+    want: { named: null, abstain: 'BANDS_DISAGREE' },
   },
   {
     id: 'practice-and-not-known-three', why: 'three options: A and C seen only in practice, B not known. The pieces of work are not all one standing, so A, practice-only, is not named',
@@ -848,9 +889,20 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
   },
   {
+    id: 'own-low-exactly-zero', why: 'named-clear with an allowance of 10.935738998648915: A\'s own low is exactly 0, which is not above zero, so A is either way, not higher after',
+    episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, allowance: 10.935738998648915 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
+  },
+  {
     id: 'little-change-high-on-edge', why: 'named-clear with the smallest change at A\'s own high, 2.604791846283622: A\'s range is not inside it, so A is higher after and named; B is little change (R3191-04)',
     episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, smallestChange: 2.604791846283622 }, arms: ARMS,
     want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'little_change' } },
+  },
+  {
+    id: 'little-change-low-on-edge', why: 'A falls by 0.2, with the smallest change at minus its own low, 0.8983534705110792: A\'s range is not inside it, so A is either way, not little change; B is little change',
+    episodes: episodes([{ option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 1] }, { option: B, ...FLAT }]), standings: allClear(KA, KB),
+    values: { ...VALUES, smallestChange: 0.8983534705110792 }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'little_change' } },
   },
   {
     id: 'per-session-allowance', why: '(d) with an allowance of 2: near-zero-above\'s low falls below zero once the allowance is in the order figure, so nothing is named',
@@ -900,6 +952,7 @@ const CASES: GoldenCase[] = [
   },
   { id: 'pull-missing', why: 'K0 has no default', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, order: 'pulled' }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'pull-on-other-arm', why: 'K0 belongs to the pulled arm only', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, pull: 2 }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
+  { id: 'confidence-above-bound', why: 'a confidence above 0.999 is refused: the t multiple cannot carry it (R3191-02)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9991 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'allowance-below-one', why: 'the allowance is at least one', episodes: TWO, standings: {}, values: { ...VALUES, allowance: 0.5 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'edges-not-ascending', why: 'band edges ascend', episodes: TWO, standings: {}, values: twoBands([5, 5]), arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
 ];
