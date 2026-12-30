@@ -498,10 +498,11 @@ function isAnswerPending(sessionType: string, stored: StoredShadowConversationMe
   return sessionType === 'heavy_bag' && stored.length > 0 && stored[stored.length - 1]!.role === 'user';
 }
 
-/** New look: tells the sheet how much of the screen the box to write in keeps, so that nothing the keyboard is on stops
+/** New look: tells the sheet how much of the screen the box to write in and the phone's foot bar keep, so that nothing the keyboard is on stops
  *  behind it. Answers with that, and with all that stands from the end of the talk to the end of that box. */
 function measureTheStool(corner: HTMLElement, stool: HTMLElement, log: HTMLElement | null): { stool: number; toTheEnd: number } {
   corner.style.setProperty('--stool', `${stool.offsetHeight}px`);
+  corner.style.setProperty('--foot', `${document.querySelector<HTMLElement>('.job-bar--phone')?.offsetHeight ?? 0}px`);
   let toTheEnd = 0;
   for (let one = log?.nextElementSibling; one; one = one.nextElementSibling) {
     for (const part of one.contains(stool) ? [...one.children] : [one]) toTheEnd += (part as HTMLElement).offsetHeight + 16;
@@ -515,6 +516,8 @@ function ShadowChatPageContent() {
      `hang` picks a part's classes for the look this device wears; `paper` marks a sheet the room draws itself. */
   const newLook = useRoomLook('ringCorner') === 'new';
   const hang = (old: string, rebuilt: string, paper = false) => (newLook ? { className: rebuilt, ...(paper ? { 'data-paper': true } : {}) } : { className: old });
+  // Running text, larger in the new look.
+  const words = newLook ? ` ${s.words}` : '';
   const [corner, setCorner] = useState<HTMLElement | null>(null);
   useUnderTheBar(newLook ? corner : null);
   const [userRole, setUserRole] = useState<string>(() => (typeof window !== 'undefined' ? readRoleSession()?.role ?? '' : ''));
@@ -874,6 +877,8 @@ function ShadowChatPageContent() {
     if (!newLook || !corner || !stool || typeof ResizeObserver === 'undefined') return undefined;
     const watch = new ResizeObserver(() => measureTheStool(corner, stool, null));
     watch.observe(stool);
+    // The bar along a phone's foot comes when the app knows who is signed in, and the page grows by it.
+    watch.observe(document.body);
     return () => watch.disconnect();
   }, [newLook, corner]);
 
@@ -2003,7 +2008,7 @@ function ShadowChatPageContent() {
                         >
                           {/* Not .t-command: a session title is the user's own
                               sentence, and the stencil voice uppercases it. */}
-                          <span className="t-body block truncate font-semibold text-[color:var(--bone-100)]">
+                          <span {...hang('t-body block truncate font-semibold text-[color:var(--bone-100)]', 't-body block font-semibold')}>
                             {restoring ? 'Restoring…' : session.title}
                           </span>
                           <span className="t-label mt-[var(--s1)] block">
@@ -2107,10 +2112,10 @@ function ShadowChatPageContent() {
                   {msg.type === 'shadow' ? (
                     <ShadowStructuredProse
                       text={msg.text}
-                      className="max-w-[66ch] space-y-[var(--s3)] text-[16px] leading-[1.6]"
+                      className={`max-w-[66ch] space-y-[var(--s3)] text-[16px] leading-[1.6]${words}`}
                     />
                   ) : (
-                    <p className="max-w-[66ch] text-[16px] leading-[1.6]">{msg.text}</p>
+                    <p className={`max-w-[66ch] text-[16px] leading-[1.6]${words}`}>{msg.text}</p>
                   )}
                   {/* "Strongest source" names a source, so it appears only when
                       a cited source graded the answer; a graded answer with no
@@ -2148,7 +2153,7 @@ function ShadowChatPageContent() {
                       reads as fine print, which is exactly what a limitation
                       must not read as. */}
                   {msg.type === 'shadow' && msg.evidenceNotice === 'NO_VERIFIED_EVIDENCE' ? (
-                    <p className="mt-[var(--s2)] max-w-[66ch] text-[16px] leading-[1.6] text-[color:var(--restricted)]">
+                    <p className={`mt-[var(--s2)] max-w-[66ch] text-[16px] leading-[1.6] text-[color:var(--restricted)]${words}`}>
                       No verified Library evidence matched this question. Treat the answer above as
                       unsourced -- confirm it with a coach before acting on it.
                     </p>
@@ -2216,7 +2221,7 @@ function ShadowChatPageContent() {
                         <i aria-hidden="true">▲</i>
                         Talk to someone about this
                       </span>
-                      <p className="mt-[var(--s2)] max-w-[66ch] text-[16px] leading-[1.6] text-[color:var(--bone-300)]">
+                      <p className={`mt-[var(--s2)] max-w-[66ch] text-[16px] leading-[1.6] text-[color:var(--bone-300)]${words}`}>
                         {msg.handoff}
                       </p>
                     </div>
@@ -2302,7 +2307,7 @@ function ShadowChatPageContent() {
                       where it always was. A disclosure holding one timestamp
                       would be furniture. */}
                   {msg.type === 'user' || !(msg.tier || msg.modelUsed) ? (
-                    <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">{msg.timestamp}</p>
+                    <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-400)]', `t-data mt-[var(--s2)] ${s.hour}`)}>{msg.timestamp}</p>
                   ) : null}
                 </div>
               </div>
@@ -2330,7 +2335,7 @@ function ShadowChatPageContent() {
               {Object.values(modelStatus).map((model) => (
                 <span
                   key={model.displayName}
-                  className={`t-data rounded-[var(--r-md)] border px-[var(--s3)] py-[var(--s1)] uppercase ${model.available ? 'border-[color:var(--brass-700)] text-[color:var(--bone-300)]' : 'border-[color:var(--brass-800)] text-[color:var(--bone-400)]'}`}
+                  {...hang(`t-data rounded-[var(--r-md)] border px-[var(--s3)] py-[var(--s1)] uppercase ${model.available ? 'border-[color:var(--brass-700)] text-[color:var(--bone-300)]' : 'border-[color:var(--brass-800)] text-[color:var(--bone-400)]'}`, `t-data px-[var(--s3)] py-[var(--s1)] uppercase ${s.lamp}`)}
                   title={`${model.tier} tier -- ${model.available ? 'live' : 'not deployed yet'}`}
                 >
                   {model.available ? '● ' : '○ '}{model.displayName}

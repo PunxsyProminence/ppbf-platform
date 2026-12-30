@@ -1,0 +1,48 @@
+/* SCOUT REPORTS: the wire desk. The scout is on the road and his reports come in over the wire: each one is a folded
+   telegram in the pile, opened with a press, its words pasted on in strips. What is asked of him goes out on a blank
+   from the same pad. Two wires run in over the name of the page. Tags, readings and dials are the house look's, so how
+   a report stands is told in its own words, as before. Drawn here; no photograph, no logo. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; max-width: 1240px; margin: 0 auto; padding: 30px clamp(12px, 3vw, 36px) 56px; }
+.room :is(a, button, input), .mast a { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.room { overflow-wrap: break-word; }
+
+@media screen {
+  .wires { padding: 26px clamp(12px, 3vw, 36px) 0; }
+  /* The wires, and the two glass knobs they are tied to. */
+  .mast { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; max-width: 1168px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 34px) 20px; border-block: 12px solid #17100b; background: repeating-linear-gradient(transparent 0 39px, rgb(90 60 10 / .16) 39px 40px), linear-gradient(rgb(255 240 190 / .4), transparent), #e9c86f url('/look/manila.webp') 0 0 / 512px; background-blend-mode: normal, normal, multiply; box-shadow: 0 14px 20px rgb(0 0 0 / .6); text-shadow: none; }
+  .mast::before { content: ''; position: absolute; inset: -28px 0 auto; height: 14px; background: radial-gradient(circle at 34px 7px, #d9f0ea 0 2px, #3f8a80 4px 6px, #0f2f2b 7px, transparent 8px), radial-gradient(circle at calc(100% - 34px) 7px, #d9f0ea 0 2px, #3f8a80 4px 6px, #0f2f2b 7px, transparent 8px), linear-gradient(transparent 2px, #c48a4a 2px 4px, transparent 4px 9px, #c48a4a 9px 11px, transparent 11px); pointer-events: none; }
+  .mast h1 { margin-block: 4px 6px; }
+  .mast p { margin: 0; }
+
+  /* A form off the pad: yellow, ruled, torn along its top. */
+  .form, .wire { background: linear-gradient(rgb(255 243 200 / .5), rgb(255 243 200 / .22)), #ecd083 url('/look/manila.webp') 0 0 / 512px; background-blend-mode: normal, multiply; color: #17120e; text-shadow: none; }
+  .form { min-width: 0; padding: 26px clamp(14px, 2.4vw, 28px) 24px; border-top: 4px dotted #17100b; box-shadow: inset 0 9px 0 -6px #a3211a, 0 12px 18px rgb(0 0 0 / .55); }
+  .desk { min-width: 0; }
+  .blank { margin-top: 18px; }
+  .blank input { font-size: 19.2px; }
+  /* Tags and readings keep their words whole, and big enough to read beside the rest. */
+  .room .reading { font-size: clamp(27px, 3.4vw, 40px); }
+  .room .dial { font: 800 20px/1.3 var(--font-body); letter-spacing: 0; }
+  .room .topic { max-width: 100%; font-size: 19.2px; }
+
+  .pile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 22px; }
+  .wire { position: relative; display: block; width: 100%; min-width: 0; padding: 16px 20px; border: 3px solid #17100b; border-radius: 0; box-shadow: 0 5px 0 #17100b, 0 12px 14px rgb(0 0 0 / .5); text-align: left; }
+  .folded, .open { min-height: 64px; padding-right: 64px; cursor: pointer; }
+  .folded:hover, .open:hover { background-color: #f4dd9a; translate: 0 1px; box-shadow: 0 4px 0 #17100b, 0 10px 12px rgb(0 0 0 / .5); }
+  /* Folded or opened out: the corner turned up, or laid flat. */
+  .folded::after, .open::after { content: '+'; content: '+' / ''; position: absolute; top: 12px; right: 14px; width: 38px; height: 38px; border: 3px solid #17100b; background: #fff8e6; color: #17120e; font: 400 26px/32px var(--head, Impact, sans-serif); text-align: center; }
+  .open::after { content: '\2212'; content: '\2212' / ''; background: #17100b; color: #ffd98c; }
+  .open { border-left-width: 14px; border-left-color: #a3211a; }
+  .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+
+  /* The words as they came off the machine, pasted on. */
+  .typed { display: grid; gap: 16px; margin-top: 18px; }
+  .strip.strip { padding: 7px 14px 5px; background: linear-gradient(#fffdf4, #f4edda); box-shadow: 0 2px 3px rgb(40 24 8 / .45); font: 400 19.2px/1.45 var(--typed, 'Special Elite', monospace); }
+  .typed ul { display: grid; gap: 8px; }
+  .wire > .strip.strip { margin-top: 14px; }
+
+  @media (max-width: 480px) { .blank input { padding-inline: 9px; } .folded, .open { padding: 14px 56px 14px 14px; } .folded::after, .open::after { right: 9px; } .mast { padding-inline: 14px; } }
+}
+@media (forced-colors: active) { .form, .mast { border: 2px solid; } }
+@media print { .form, .wire { width: 100%; padding: 10px; border: 1px solid #000; text-align: left; break-inside: avoid; } .room { display: block; } .room > * + * { margin-top: 18px; } }

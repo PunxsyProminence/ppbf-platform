@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import RefusalStamp from '@/components/RefusalStamp';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import type { ClubRole } from '@/components/roleRoutes';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, formatGymStamp } from '@/src/lib/gymTime';
+import s from './WireDesk.module.css';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -114,6 +116,10 @@ function ScoutReportView() {
   // platform_owner both map to 'admin' for routing, but only the first two of
   // the three may read organization metrics.
   const pilotSession = usePilotSession();
+  /* THE NEW LOOK is the wire desk (WireDesk.module.css): the same parts in the same order. `hang` picks a part's classes
+     for the look this device wears; each is a sheet of the room's own paper. */
+  const newLook = useRoomLook('wireDesk') === 'new';
+  const hang = (old: string, rebuilt: string, paper = true) => (newLook ? { className: rebuilt, ...(paper ? { 'data-paper': true } : {}) } : { className: old });
   const userRole = pilotSession.role ?? '';
 
   const [jobs, setJobs] = useState<JobStatusResult[]>([]);
@@ -289,8 +295,8 @@ function ScoutReportView() {
   return (
     <main className="room room--night min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
       {/* HEADER */}
-      <header className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]">
+      <header {...hang('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.wires, false)}>
+        <div {...hang('mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]', s.mast)}>
           <div>
             <p className="t-eyebrow">SHADOW Intelligence</p>
             <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
@@ -306,11 +312,11 @@ function ScoutReportView() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]', s.room, false)}>
         {/* The same authority boundary /shadow states. This page renders
             model-generated assessment of a person -- strengths, growth areas,
             recommended topics -- and had no boundary line anywhere on it. */}
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.form)}>
           <p className="t-eyebrow">Authority Boundary</p>
           <p className="t-body mt-[var(--s2)]">
             SHADOW can improve learning and generate research. SHADOW cannot clear, diagnose,
@@ -335,7 +341,7 @@ function ScoutReportView() {
 
         {/* METRICS DASHBOARD */}
         {scoreboard ? (
-          <section className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          <section {...hang('mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', `space-y-[var(--s4)] ${s.form}`)}>
             <p className="t-eyebrow">SHADOW Observed — {scoreboard.period}</p>
 
             {/* Profile tiers */}
@@ -372,16 +378,18 @@ function ScoutReportView() {
                 <p className="t-label mb-[var(--s3)]">Outcome Readings</p>
                 <div className="flex flex-wrap gap-[var(--s4)]">
                   <RateGauge
+                    dial={newLook ? s.dial : undefined}
                     caption="Rated Helpful (Reviewed)"
                     percent={scoreboard.growth.reviewedHelpfulRate == null ? null : scoreboard.growth.reviewedHelpfulRate * 100}
                   />
                   <RateGauge
+                    dial={newLook ? s.dial : undefined}
                     caption="Reviewed Score"
                     percent={scoreboard.effectiveness.avgRecommendationScore}
                   />
                   <div className="stat">
                     <span className="stat-label">Human Escalations</span>
-                    <span className="stat-val">{scoreboard.safety.escalationsToHuman}</span>
+                    <span {...hang('stat-val', `stat-val ${s.reading}`, false)}>{scoreboard.safety.escalationsToHuman}</span>
                   </div>
                 </div>
               </div>
@@ -398,7 +406,7 @@ function ScoutReportView() {
                 ].map(({ label, value }) => (
                   <div key={label} className="stat">
                     <span className="stat-label">{label}</span>
-                    <span className="stat-val">{value}</span>
+                    <span {...hang('stat-val', `stat-val ${s.reading}`, false)}>{value}</span>
                   </div>
                 ))}
               </div>
@@ -411,7 +419,7 @@ function ScoutReportView() {
                 <p className="t-label mb-[var(--s3)]">Topics Needing Review</p>
                 <div className="flex flex-wrap gap-[var(--s3)]">
                   {scoreboard.effectiveness.concernedTopics.map((topic, idx) => (
-                    <span key={topic} className="plaque">
+                    <span key={topic} {...hang('plaque', `plaque ${s.topic}`, false)}>
                       #{idx + 1} {topic.toUpperCase()}
                     </span>
                   ))}
@@ -423,7 +431,7 @@ function ScoutReportView() {
 
         {/* THE SCORECARD */}
         {scoreboard ? (
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.form)}>
             <p className="t-eyebrow">The Scorecard — {scoreboard.period}</p>
             <div className="mt-[var(--s4)] flex flex-wrap items-end gap-[var(--s4)]">
               {[
@@ -433,10 +441,11 @@ function ScoutReportView() {
               ].map(({ label, value }) => (
                 <div key={label} className="stat flex-1 basis-[233px]">
                   <span className="stat-label">{label}</span>
-                  <span className="stat-val">{value}</span>
+                  <span {...hang('stat-val', `stat-val ${s.reading}`, false)}>{value}</span>
                 </div>
               ))}
               <RateGauge
+                dial={newLook ? s.dial : undefined}
                 caption="Rated Helpful (Reviewed)"
                 percent={scoreboard.growth.reviewedHelpfulRate == null ? null : scoreboard.growth.reviewedHelpfulRate * 100}
               />
@@ -461,14 +470,14 @@ function ScoutReportView() {
         ) : null}
 
         {/* SCOUT REPORTS */}
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.desk, false)}>
           <div className="flex items-center justify-between gap-[var(--s3)]">
             <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
               Scout Reports ({loadingJobs || jobsUnavailable ? '--' : scoutJobs.length})
             </h2>
           </div>
 
-          <div className="mat-leather--raised mt-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]">
+          <div {...hang('mat-leather--raised mt-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]', `${s.form} ${s.blank}`)}>
             <label htmlFor="generate-focus" className="t-label block">
               Generate (optional focus)
             </label>
@@ -528,15 +537,15 @@ function ScoutReportView() {
           ) : scoutJobs.length === 0 ? (
             <p className="t-muted mt-[var(--s4)]">No Scout Reports yet. Generate one above — it is processed by the background worker and listed here when complete.</p>
           ) : (
-            <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <div {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.pile, false)}>
               {scoutJobs.map((job) => (
                 <button
                   key={job.jobId}
-                  className={`mat-leather--raised w-full cursor-pointer rounded-[var(--r-md)] p-[var(--s4)] text-left transition ${
+                  {...hang(`mat-leather--raised w-full cursor-pointer rounded-[var(--r-md)] p-[var(--s4)] text-left transition ${
                     selectedJob?.jobId === job.jobId
                       ? 'border-2 border-[color:var(--brass-400)]'
                       : 'border border-[color:rgb(var(--brass-400-rgb)_/_.18)] hover:border-[color:var(--brass-500)]'
-                  }`}
+                  }`, `${s.wire} ${selectedJob?.jobId === job.jobId ? s.open : s.folded}`)}
                   onClick={() => setSelectedJob(selectedJob?.jobId === job.jobId ? null : job)}
                 >
                   <div className="flex items-center justify-between gap-[var(--s3)]">
@@ -546,24 +555,24 @@ function ScoutReportView() {
                       <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">{job.jobId.slice(0, 8)}... · {formatGymDateNumeric(job.createdAt)}</p>
                     </div>
                     {safeCompleted(job) && job.output?.profileTier ? (
-                      <span className="plaque">{job.output.profileTier.toUpperCase()}</span>
+                      <span {...hang('plaque', `plaque ${s.topic}`, false)}>{job.output.profileTier.toUpperCase()}</span>
                     ) : null}
                   </div>
 
                   {/* Expanded report */}
                   {selectedJob?.jobId === job.jobId && safeCompleted(job) && job.output ? (
-                    <div className="mt-[var(--s4)] space-y-[var(--s4)]">
+                    <div {...hang('mt-[var(--s4)] space-y-[var(--s4)]', s.typed, false)}>
                       {job.output.summary ? (
                         <div>
                           <p className="t-label">Summary</p>
-                          <p className="t-body mt-[var(--s2)]">{job.output.summary}</p>
+                          <p {...hang('t-body mt-[var(--s2)]', `t-body mt-[var(--s2)] ${s.strip}`, false)}>{job.output.summary}</p>
                         </div>
                       ) : null}
                       {job.output.strengths?.length ? (
                         <div>
                           <p className="t-label">Strengths</p>
                           <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
-                            {job.output.strengths.map((s) => <li key={s} className="t-body">→ {s}</li>)}
+                            {job.output.strengths.map((one) => <li key={one} {...hang('t-body', `t-body ${s.strip}`, false)}>→ {one}</li>)}
                           </ul>
                         </div>
                       ) : null}
@@ -571,7 +580,7 @@ function ScoutReportView() {
                         <div>
                           <p className="t-label">Growth Areas</p>
                           <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
-                            {job.output.growthAreas.map((a) => <li key={a} className="t-body">→ {a}</li>)}
+                            {job.output.growthAreas.map((a) => <li key={a} {...hang('t-body', `t-body ${s.strip}`, false)}>→ {a}</li>)}
                           </ul>
                         </div>
                       ) : null}
@@ -580,7 +589,7 @@ function ScoutReportView() {
                           <p className="t-label">Recommended Topics</p>
                           <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
                             {job.output.recommendedTopics.map((t) => (
-                              <span key={t} className="plaque">{t.toUpperCase()}</span>
+                              <span key={t} {...hang('plaque', `plaque ${s.topic}`, false)}>{t.toUpperCase()}</span>
                             ))}
                           </div>
                         </div>
@@ -588,7 +597,7 @@ function ScoutReportView() {
                       {job.output.insightNotes ? (
                         <div>
                           <p className="t-label">Insight Notes</p>
-                          <p className="t-body mt-[var(--s2)]">{job.output.insightNotes}</p>
+                          <p {...hang('t-body mt-[var(--s2)]', `t-body mt-[var(--s2)] ${s.strip}`, false)}>{job.output.insightNotes}</p>
                         </div>
                       ) : null}
                     </div>
@@ -628,19 +637,19 @@ function ScoutReportView() {
 
         {/* BOARD SUMMARIES */}
         {canViewOrgMetrics && boardJobs.length > 0 ? (
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.desk, false)}>
             <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
               Board Summaries ({boardJobs.length})
             </h2>
-            <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <div {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.pile, false)}>
               {boardJobs.slice(0, 10).map((job) => (
-                <div key={job.jobId} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                <div key={job.jobId} {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.wire)}>
                   <div className="flex items-center justify-between gap-[var(--s3)]">
                     <StatusBadge status={job.status} />
                     <p className="t-data text-[color:var(--bone-400)]">{job.jobId.slice(0, 8)}… · {formatGymDateNumeric(job.createdAt)}</p>
                   </div>
                   {safeCompleted(job) && typeof job.output?.summary === 'string' ? (
-                    <p className="t-body mt-[var(--s3)] whitespace-pre-wrap">{job.output.summary}</p>
+                    <p {...hang('t-body mt-[var(--s3)] whitespace-pre-wrap', `t-body whitespace-pre-wrap ${s.strip}`, false)}>{job.output.summary}</p>
                   ) : job.status === 'completed' ? (
                     <div className="mt-[var(--s3)]">
                       <span className="stamp">Withheld</span>
@@ -655,15 +664,15 @@ function ScoutReportView() {
 
         {/* HEAVY BAG HISTORY */}
         {heavyBagJobs.length > 0 ? (
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.desk, false)}>
             <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
               Heavy Bag Session History ({heavyBagJobs.length})
             </h2>
-            <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <div {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.pile, false)}>
               {heavyBagJobs.slice(0, 10).map((job) => (
                 <div
                   key={job.jobId}
-                  className="mat-leather--raised flex items-center justify-between gap-[var(--s3)] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)]"
+                  {...hang('mat-leather--raised flex items-center justify-between gap-[var(--s3)] rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s3)]', `${s.wire} ${s.line}`)}
                 >
                   <div className="flex items-center gap-[var(--s3)]">
                     <StatusBadge status={job.status} />
@@ -695,7 +704,7 @@ function ScoutReportView() {
  * rates. A null reading draws no needle at all and says Unavailable, rather
  * than parking the needle at zero and reporting a measurement nobody took.
  */
-function RateGauge({ caption, percent }: { readonly caption: string; readonly percent: number | null }) {
+function RateGauge({ caption, percent, dial }: { readonly caption: string; readonly percent: number | null; readonly dial?: string }) {
   const known = percent != null && Number.isFinite(percent);
   const clamped = known ? Math.min(Math.max(percent, 0), 100) : 0;
   return (
@@ -710,7 +719,7 @@ function RateGauge({ caption, percent }: { readonly caption: string; readonly pe
         </div>
       </div>
       <div className="gauge-cap">{caption}</div>
-      <div className="gauge-val">{known ? `${Math.round(clamped)}%` : 'Unavailable'}</div>
+      <div className={dial ? `gauge-val ${dial}` : 'gauge-val'}>{known ? `${Math.round(clamped)}%` : 'Unavailable'}</div>
     </div>
   );
 }

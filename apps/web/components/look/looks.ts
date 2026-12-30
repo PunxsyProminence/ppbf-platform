@@ -90,6 +90,7 @@ export const LOOK_FOR_EVERYBODY = {
   assessments: 'new',
   sessionScripts: 'new',
   ringCorner: 'new',
+  wireDesk: 'new',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
