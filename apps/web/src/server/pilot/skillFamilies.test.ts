@@ -11,6 +11,7 @@ import {
   memberCodesForFamily,
   type SkillFamilyId,
 } from './skillFamilies';
+import { drillFieldDrafts } from './drillLibraryV3';
 
 /*
   The crosswalk in skillFamilies.ts is static authority. Static authority drifts
@@ -188,7 +189,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
     expect(members).not.toContain('SK-RET-02');
   });
 
-  it('covers fifteen drills in the shipped library', () => {
+  // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded seven head_movement drills into
+  // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES).
+  it('covers twenty-two drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -200,7 +203,81 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(15);
+    expect(drills).toHaveLength(22);
+  });
+});
+
+/*
+  Slice 5 of SHADOW_IMPROVE_DESIGN section 10 gives library drills a skill code, one category per PR.
+  Each code is an AI judgment, and the drill's field_labels says so. Two things are held here:
+  a drafted code sits in a family (a behaviour name can only sit under a code skillFamilies.ts
+  lists, behaviourObservations.ts createBehaviourKey), and the label still names the code the
+  row carries, so a later edit of the code cannot keep a label written for another one.
+*/
+describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', () => {
+  // By the lane, not the whole marker: a later PR of the slice with another date is checked too.
+  const isS5Draft = (draft: unknown) => typeof draft === 'string' && draft.startsWith('AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, ');
+  const read = () => {
+    const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
+    const header = rows[0];
+    const at = (name: string) => header.indexOf(name);
+    const library = rows.slice(1).filter((r) => r.length >= header.length && r[at('drill_id')] !== '');
+    const labelOf = (r: string[]) =>
+      (JSON.parse(r[at('field_labels')] || '{}') as Record<string, { draft?: unknown; status?: unknown; sources?: unknown }>).skill_id;
+    return { at, library, labelOf };
+  };
+
+  it('labels every head_movement code it drafted, and no head_movement drill has a code without that label', () => {
+    // head_movement had no code before slice 5, so a code there without the label is a code no one labelled.
+    // A later PR that codes a head_movement drill another way updates this case.
+    const { at, library, labelOf } = read();
+    const headMovement = library.filter((r) => r[at('category')] === 'head_movement');
+    expect(headMovement.filter((r) => isS5Draft(labelOf(r)?.draft))).toHaveLength(20);
+    expect(headMovement.filter((r) => r[at('skill_id')] !== '' && !isS5Draft(labelOf(r)?.draft)).map((r) => r[at('drill_id')])).toEqual([]);
+  });
+
+  it('each drill it coded carries a family code, labelled as an AI draft that names the code and drills that already use it', () => {
+    const { at, library, labelOf } = read();
+    const byId = new Map(library.map((r) => [r[at('drill_id')], r]));
+    // Every category's drafts: the first PR of slice 5 coded 20 of the 40 head_movement drills and
+    // left twenty uncoded, and a later category's PR adds its own rows here.
+    const drafted = library.filter((r) => isS5Draft(labelOf(r)?.draft));
+    expect(drafted.length).toBeGreaterThan(0);
+
+    const problems: string[] = [];
+    for (const r of drafted) {
+      const id = r[at('drill_id')];
+      const code = r[at('skill_id')];
+      const label = labelOf(r)!;
+      if (!MAPPED_CODES.includes(code)) problems.push(`${id}: ${code || '(blank)'} is in no family`);
+      if (label.status !== 'INFERRED') problems.push(`${id}: status ${JSON.stringify(label.status)}`);
+      const prefix = `${code} as the library drills already under it use it: `;
+      const sources = Array.isArray(label.sources) ? (label.sources as unknown[]) : [];
+      const named = sources.find((source): source is string => typeof source === 'string' && source.startsWith(prefix));
+      if (!named) {
+        problems.push(`${id}: the label does not name ${code}`);
+        continue;
+      }
+      // The drills the label cites must still carry the code, and must not be drafts of this slice themselves.
+      const cited = [...named.slice(prefix.length).matchAll(/drl_[0-9a-f]+/g)].map((m) => m[0]);
+      if (cited.length === 0) problems.push(`${id}: the label cites no drill`);
+      for (const citedId of cited) {
+        const citedRow = byId.get(citedId);
+        if (!citedRow) problems.push(`${id}: cites ${citedId}, which is not in the library`);
+        else if (citedRow[at('skill_id')] !== code) problems.push(`${id}: cites ${citedId}, which carries ${citedRow[at('skill_id')] || '(blank)'}`);
+        else if (isS5Draft(labelOf(citedRow)?.draft)) problems.push(`${id}: cites ${citedId}, another slice-5 draft`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('the coach\'s drill screen reads each code it drafted as an AI draft (R3190-01)', () => {
+    // drillFieldDrafts is the reader behind the mark on the Skill line (DrillDetail.tsx).
+    const { at, library, labelOf } = read();
+    const drafted = library.filter((r) => isS5Draft(labelOf(r)?.draft));
+    expect(drafted.length).toBeGreaterThan(0);
+    const unmarked = drafted.filter((r) => drillFieldDrafts(JSON.parse(r[at('field_labels')])).skill_id !== true);
+    expect(unmarked.map((r) => r[at('drill_id')])).toEqual([]);
   });
 });
 
