@@ -88,4 +88,4 @@
   }
 }
 @media (forced-colors: active) { .order.order { border: 4px double; } }
-@media print { .order { margin-top: 16px; padding: 10px; border: 1px solid #000; } .item, .line, .document, .part { margin-top: 8px; padding: 6px; border: 1px solid #000; break-inside: avoid; } .book, .pile, .streams { max-height: none; overflow: visible; } }
+@media print { .head, .facts, .counts, .figures, .tally, .dials, .document { display: flex; flex-wrap: wrap; gap: 4px 18px; } .order label { overflow-wrap: normal; } .order { margin-top: 16px; padding: 10px; border: 1px solid #000; } .item, .line, .document, .part { margin-top: 8px; padding: 6px; border: 1px solid #000; break-inside: avoid; } .book, .pile, .streams { max-height: none; overflow: visible; } }

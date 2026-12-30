@@ -94,4 +94,4 @@
 }
 @media (forced-colors: active) { .form.form, .bare.bare, .slip.slip, .carbon.carbon { border: 2px solid; } }
 /* On paper each ticket is a ruled form. */
-@media print { .form { margin-top: 14px; padding: 10px; border: 1px solid #000; list-style: none; break-inside: avoid; } .facts, .carbon { margin: 8px 0; } }
+@media print { .head { display: flex; flex-wrap: wrap; gap: 4px 14px; } .form { margin-top: 14px; padding: 10px; border: 1px solid #000; list-style: none; break-inside: avoid; } .facts, .carbon { margin: 8px 0; } }
