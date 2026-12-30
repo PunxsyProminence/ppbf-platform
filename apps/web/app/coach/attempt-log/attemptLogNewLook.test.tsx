@@ -31,7 +31,7 @@ const EVERY_KIND = [
   attempt(6, { attempted_at: 'not a time' }),
 ];
 type Read = object[] | 'fails' | 'waiting';
-interface Server { role?: string; roster?: Read; attempts?: Read; older?: Read; assignments?: Read; sessions?: Read; history?: Read; record?: 'saved' | 'refused' | 'waiting' }
+interface Server { role?: string; roster?: Read; attempts?: Read; older?: Read; assignments?: Read; sessions?: Read; history?: Read; record?: 'saved' | 'refused' | 'waiting'; rereadFails?: true }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 30; i += 1) await Promise.resolve(); });
 
@@ -49,6 +49,7 @@ async function open(look: 'old' | 'new', server: Server) {
     if (url.includes('/athletes/list')) return read(server.roster ?? [{ athlete_id: 'ath-1', full_name: 'Ana Boxer' }, { athlete_id: 'ath-2', full_name: 'Ben Boxer' }]);
     if (url.includes('/training-attempts/review')) return read(server.history ?? [{ review_id: 'r1', review_state: 'corrected', corrected_target_value: '10', corrected_achieved_value: '9', corrected_made: false, reason: 'counted again', reviewed_at: '2026-08-20T22:00:00.000Z' }]);
     if (url.includes('before_id')) return read(server.older ?? [attempt(7)]);
+    if (server.rereadFails && /\/training-attempts\?/.test(url) && asked.some((one) => one.startsWith('POST'))) return read('fails');
     if (/\/training-attempts\?/.test(url)) return read(server.attempts ?? EVERY_KIND, { has_more: server.older !== undefined });
     if (url.includes('/progression/assignments')) return read(server.assignments ?? [{ assignment_id: 'as-1', drill_name: 'Slip line', status: 'assigned', due_date: '2026-09-01' }]);
     if (url.includes('/sessions/list')) return read(server.sessions ?? [{ session_id: 's1', date: '2026-08-10', session_type: 'bag_work' }]);
@@ -151,6 +152,35 @@ describe('the pad', () => {
     // A press of save after that is answered under its button, and nothing is said twice.
     await press('Record attempt');
     expect(screen.getByRole('button', { name: 'Record attempt' }).nextElementSibling).toBe(screen.getByRole('alert'));
+  });
+
+  it('never says under the button that an attempt failed when it was saved and only the list was not read again', async () => {
+    const box = await open('new', { rereadFails: true });
+    await enter();
+    await press('Record attempt');
+    expect(screen.getByRole('alert').textContent).toContain('Unable to load attempts.');
+    expect(screen.getByRole('alert').nextElementSibling).toBe(box.querySelector('.pad'));
+    expect(screen.getByRole('button', { name: 'Record attempt' }).nextElementSibling).toBeNull();
+  });
+
+  it('leaves a list that could not be read where it is said, while a save is on its way', async () => {
+    const box = await open('new', { attempts: 'fails', record: 'waiting' });
+    await enter();
+    await press('Record attempt');
+    expect(screen.getByRole('button', { name: 'Recording…' }).nextElementSibling).toBeNull();
+    expect(screen.getByRole('alert').nextElementSibling).toBe(box.querySelector('.pad'));
+  });
+
+  it.each([['a refused save', { record: 'refused' }], ['a list that could not be read', { attempts: 'fails' }]] as const)('brings %s into sight', async (_, server) => {
+    const seen: string[] = [];
+    Element.prototype.scrollIntoView = function into(this: Element) { seen.push(this.textContent ?? ''); };
+    await open('new', server);
+    await enter();
+    if ('record' in server) await press('Record attempt');
+    await act(async () => { await new Promise((done) => { window.requestAnimationFrame(() => done(null)); }); });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.at(-1)).toBe(screen.getByRole('alert').textContent);
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
   it('has a line of the tally for each attempt read, its verdict in a word on its tag, and a clean page until somebody is picked', async () => {

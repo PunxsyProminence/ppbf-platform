@@ -199,7 +199,7 @@ function ActivatePageContent() {
           )}
         </header>
 
-        {rebuilt && <KeyWindow cuts={stage === 'done' ? 'all' : pin.length} tagged={stage === 'done'} />}
+        {rebuilt && <KeyWindow cuts={stage === 'done' ? 'all' : stage === 'pin' ? pin.length : 0} tagged={stage === 'done'} />}
 
         {stage !== 'done' && (
           /* The step marker is real sequence -- you cannot choose a PIN before

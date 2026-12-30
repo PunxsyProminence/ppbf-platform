@@ -21,9 +21,10 @@
   /* The glass: silvered, gone dark at the edges, cracked in one corner, held by clips. */
   .mirror { position: relative; padding: 58px 40px 84px; border: 12px solid; border-color: #5d6361 #2c302f #191c1b #434947; background: url('./head-game/crack.svg') 100% 100% / 210px no-repeat, linear-gradient(90deg, transparent calc(33.4% - 2px), rgb(12 18 17 / .7) calc(33.4% - 2px) 33.4%, rgb(255 255 255 / .55) 33.4% calc(33.4% + 2px), transparent calc(33.4% + 2px) calc(66.7% - 2px), rgb(12 18 17 / .7) calc(66.7% - 2px) 66.7%, rgb(255 255 255 / .55) 66.7% calc(66.7% + 2px), transparent calc(66.7% + 2px)), linear-gradient(112deg, rgb(255 255 255 / .3) 0 9%, transparent 9% 13%, rgb(255 255 255 / .2) 13% 19%, transparent 19% 62%, rgb(255 255 255 / .18) 62% 76%, transparent 76%), url('./head-game/reflection.svg') 50% 0 / cover no-repeat, linear-gradient(#a5b0ab, #7c8884 60%, #5f6a66); box-shadow: inset 0 0 0 3px #0e1110, inset 0 0 60px 16px rgb(24 20 10 / .7), 0 0 0 3px #0e1110, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none; }
   .mirror::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle, #f4e3b4 0 3px, #6b4a1a 4px 10px, #1d1206 11px 13px, transparent 14px) -13px 22% / 52px 52px no-repeat, radial-gradient(circle, #f4e3b4 0 3px, #6b4a1a 4px 10px, #1d1206 11px 13px, transparent 14px) calc(100% + 13px) 22% / 52px 52px no-repeat, radial-gradient(circle, #f4e3b4 0 3px, #6b4a1a 4px 10px, #1d1206 11px 13px, transparent 14px) -13px 82% / 52px 52px no-repeat, radial-gradient(circle, #f4e3b4 0 3px, #6b4a1a 4px 10px, #1d1206 11px 13px, transparent 14px) calc(100% + 13px) 82% / 52px 52px no-repeat; }
-  /* Whose glass it is, written over it: the same name the section goes by. */
+  /* Whose glass it is, on tape over its top edge: the same name the section goes by. It stands in the flow, so a long one
+     grows down the glass and never up over the picker. */
   .named { margin-top: 50px; }
-  .named::before { content: attr(aria-label); content: attr(aria-label) / ''; position: absolute; left: 14px; bottom: calc(100% - 16px); max-width: calc(100% - 28px); padding: 12px 44px 13px 38px; background: url('/look/tape.webp') center / 100% 100% no-repeat; color: #17120e; font: 700 34px/1.1 var(--marker); overflow-wrap: anywhere; rotate: -.6deg; z-index: 1; }
+  .named::before { content: attr(aria-label); content: attr(aria-label) / ''; position: relative; display: block; width: fit-content; left: -26px; margin: -72px 0 22px; max-width: calc(100% + 52px); padding: 12px 44px 13px 38px; background: url('/look/tape.webp') center / 100% 100% no-repeat; color: #17120e; font: 700 34px/1.1 var(--marker); overflow-wrap: anywhere; rotate: -.6deg; z-index: 1; }
 
   .glass { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 34px; align-items: start; }
   .part { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 16px; min-width: 0; }
@@ -81,7 +82,7 @@
     .page { gap: 30px; }
     .mirror { margin-inline: -4px; padding: 40px 14px 76px; border-width: 8px; background-size: 150px, 100% 100%, 100% 100%, cover, auto; }
     .named { margin-top: 44px; }
-    .named::before { left: 4px; max-width: calc(100% - 8px); padding: 11px 32px 12px 28px; font-size: 28px; }
+    .named::before { left: -8px; margin: -56px 0 18px; max-width: calc(100% + 16px); padding: 11px 32px 12px 28px; font-size: 28px; }
     .goals > .goal:nth-child(even) { translate: none; }
     .strips > .strip { padding-inline: 22px 20px; font-size: 26px; }
     .cue.cue { min-height: 140px; padding: 32px 30px 38px; font-size: 38px; }

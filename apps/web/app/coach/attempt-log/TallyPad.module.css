@@ -5,12 +5,11 @@
 
 .room { --t-xs: 19.2px; --t-sm: 20px; --page: #dbe5cc url('/look/ledger.webp') 0 0 / 512px; --bar: linear-gradient(90deg, transparent 5px, #a3211a 5px 7px, transparent 7px 10px, #a3211a 10px 12px, transparent 12px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 30px; max-width: 1320px; margin: 0 auto; align-items: start; }
 .room > * { min-width: 0; }
-.room :is(a, button, input, select, [tabindex]) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room :is(a, button, input, select, [tabindex], [role='alert']) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
 
-/* The name, and the old count somebody cut into the planks beside it. */
+/* The name. */
 .top > p { max-width: 74ch; margin-top: 12px; line-height: 1.45; }
 .top > h1 { margin: 6px 0 0; font-size: clamp(46px, 8vw, 92px) !important; line-height: .98 !important; }
-.top::after { content: ''; display: block; width: min(100%, 420px); height: 80px; margin-top: 20px; background: url('./scratched.svg') 0 0 / contain no-repeat; opacity: .82; }
 
 /* The pad. */
 .pad { position: relative; padding: 58px 20px 24px; background: var(--page); border: 3px solid #17100b; border-width: 0 0 3px; box-shadow: 0 3px 0 #eef2e2, 0 6px 0 #9fb08d, 0 9px 0 #eef2e2, 0 12px 0 #9fb08d, 0 30px 30px rgb(0 0 0 / .7); }

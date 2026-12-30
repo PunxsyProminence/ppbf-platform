@@ -379,6 +379,11 @@ function Pages({ on, clean, children }: { on: boolean; clean: boolean; children:
 
 export default function AttemptLogPage() {
   const pad = useRoomLook('attemptLog') === 'new';
+  const failureRef = useRef<HTMLDivElement>(null);
+  /** Brings what went wrong into sight, clear of the bars: in the new look it stands beside what was pressed or picked, and that can be at the edge of the screen. */
+  const showFailure = useCallback(() => {
+    if (pad) window.requestAnimationFrame(() => failureRef.current?.scrollIntoView?.({ block: 'nearest' }));
+  }, [pad]);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
@@ -649,10 +654,11 @@ export default function AttemptLogPage() {
       if (first) {
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
         setListFailed(true);
+        showFailure();
       }
       setListLoading(false);
     }
-  }, [athleteId, reloadAttempts]);
+  }, [athleteId, reloadAttempts, showFailure]);
   useRereadOnReturn(readList);
 
   useEffect(() => {
@@ -660,14 +666,19 @@ export default function AttemptLogPage() {
   });
 
   const handleRecord = async () => {
-    setListFailed(false);
+    // What a press of save says stands under the button. A list that could not be read keeps its own place until then.
+    const refuse = (words: string) => {
+      setListFailed(false);
+      setErrorMessage(words);
+      showFailure();
+    };
     if (!athleteId) {
-      setErrorMessage('Pick an athlete first.');
+      refuse('Pick an athlete first.');
       return;
     }
     const achieved = Number(form.achieved_value);
     if (form.achieved_value.trim() === '' || !Number.isFinite(achieved) || achieved < 0) {
-      setErrorMessage('Achieved must be a non-negative number.');
+      refuse('Achieved must be a non-negative number.');
       return;
     }
     // A blank target is an intentional target-less measurement. A non-blank
@@ -678,7 +689,7 @@ export default function AttemptLogPage() {
     if (form.target_value.trim() !== '') {
       target = Number(form.target_value);
       if (!Number.isFinite(target) || target <= 0) {
-        setErrorMessage('Target must be a number above 0, or leave it blank for a measurement.');
+        refuse('Target must be a number above 0, or leave it blank for a measurement.');
         return;
       }
     }
@@ -687,11 +698,11 @@ export default function AttemptLogPage() {
       const heldText = held.trim();
       const didNotHoldText = didNotHold.trim();
       if (!heldText || !didNotHoldText) {
-        setErrorMessage('A partly-done attempt needs what held and what did not hold.');
+        refuse('A partly-done attempt needs what held and what did not hold.');
         return;
       }
       if (heldText.length > MAX_PARTIAL_TEXT_LENGTH || didNotHoldText.length > MAX_PARTIAL_TEXT_LENGTH) {
-        setErrorMessage(`What held and what did not hold are each at most ${MAX_PARTIAL_TEXT_LENGTH} characters.`);
+        refuse(`What held and what did not hold are each at most ${MAX_PARTIAL_TEXT_LENGTH} characters.`);
         return;
       }
       partial = { held: heldText, did_not_hold: didNotHoldText };
@@ -699,18 +710,18 @@ export default function AttemptLogPage() {
     let contextId: string | null = null;
     if (form.context_type === 'drill_assignment') {
       if (!assignmentId || !openAssignments.some((a) => a.assignment_id === assignmentId)) {
-        setErrorMessage('Pick which drill assignment this attempt was for.');
+        refuse('Pick which drill assignment this attempt was for.');
         return;
       }
       contextId = assignmentId;
     }
     if (form.context_type === 'session') {
       if (!sessions?.items) {
-        setErrorMessage('The sessions could not be read. Try again, or choose open floor.');
+        refuse('The sessions could not be read. Try again, or choose open floor.');
         return;
       }
       if (!sessionId || !sessionOptions.some((x) => x.session_id === sessionId)) {
-        setErrorMessage('Pick which session this attempt was for.');
+        refuse('Pick which session this attempt was for.');
         return;
       }
       contextId = sessionId;
@@ -759,17 +770,24 @@ export default function AttemptLogPage() {
           setDidNotHold('');
         }
       }
-      await reloadAttempts(athleteId);
-      setErrorMessage(null);
+      try {
+        await reloadAttempts(athleteId);
+        setErrorMessage(null);
+      } catch (error) {
+        // The attempt is saved; only the list was not read again. Under the button it would read as a save that failed.
+        setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+        setListFailed(true);
+        showFailure();
+      }
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to record the attempt.');
+      refuse(error instanceof Error ? error.message : 'Unable to record the attempt.');
     } finally {
       setBusy(false);
     }
   };
 
   const failure = errorMessage && (
-    <div className="alert alert--warning" role="alert">
+    <div ref={failureRef} className="alert alert--warning" role="alert">
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
         <p className="alert-title">Failed</p>

@@ -12,6 +12,7 @@ import {
 import { apiBase } from '@/lib/apiBase';
 import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import { roleWords } from '@/src/shared/roleWords';
+import { useRoomLook } from "./look/roomLook";
 import { isRefusalSurface } from "./buildingMap";
 import BarSlides from "./BarSlides";
 import ChromeLink from "./ChromeLink";
@@ -85,6 +86,7 @@ export default function GlobalRoleHeader() {
   const router = useRouter();
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  const house = useRoomLook("house");
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
   /* Held against the signed-in stretch it was pressed in. The stretch ends
      whenever the cache goes empty (a sign-out, the idle sign-out), so a later
@@ -328,11 +330,11 @@ export default function GlobalRoleHeader() {
             may wrap, so a long role name moves the corridor to a row of its own
             rather than clipping it. The caption is `hidden` on its own element,
             which has no competing display class. PROPOSED.
-            2026-12-29: it steps off tablets and laptops too, for the same
+            2026-12-29: in the new look it steps off tablets and laptops too, for the same
             reason. It was the 150px that broke an administrator's bar onto a
             second row at 1280. */}
         <div className="flex flex-wrap items-center gap-[var(--s4)]">
-          <span className={`${EYEBROW} hidden min-[1600px]:inline`}>Session active</span>
+          <span className={`${EYEBROW} hidden ${house === "new" ? "min-[1600px]:inline" : "sm:inline"}`}>Session active</span>
           {/* An engraved plate, not a painted one. This badge was
               .mat-brass--patina with ink type, which reads fine in a mockup and
               fails in pixels: patina is a mottled material, and its gradient
