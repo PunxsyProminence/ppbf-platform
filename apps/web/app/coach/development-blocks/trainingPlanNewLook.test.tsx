@@ -34,7 +34,7 @@ const OUTCOME = { outcome_id: 'out-1', run_id: 'run-1', objective_id: 'obj-1', b
 const GAP = { gap_id: 'gap-1', gap_type: 'technique', gap_description: 'Drops the right hand after the jab.', severity: 'medium', status: 'identified', created_at: '2026-09-10T16:00:00.000Z' };
 const TEMPLATE = { id: 'power', name: 'Power', title: 'Power block', emphasis: 'Strength into speed.', evidence: [{ tag: 'PS', text: 'A strike can happen in under 300 ms.' }] };
 
-type Answered = 'saved' | 'refused' | 'lost' | 'waiting';
+type Answered = 'saved' | 'refused' | 'lost' | 'waiting' | 'broken';
 interface Server { write?: Answered; fails?: RegExp; waits?: RegExp; failsAfterWrite?: boolean; empty?: boolean; noBlocks?: boolean; adult?: boolean; arrives?: object; roster?: object[]; blocks?: object[] }
 let server: Server = {};
 let asked: string[] = [];
@@ -62,6 +62,7 @@ async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
       wrote = true;
       if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (server.write === 'refused') return answer({ error: 'The server says no.' }, 400);
+      if (server.write === 'broken') return answer({ error: 'Internal error.' }, 500);
       if (server.write === 'waiting') return new Promise((resolve, reject) => {
         const as = (how: 'saved' | 'refused' | 'lost') => (how === 'lost' ? reject(new TypeError('Failed to fetch')) : resolve(how === 'saved' ? answer({ ok: true }) : answer({ error: 'The server says no.' }, 400)));
         writesOut.push(as);
@@ -186,6 +187,7 @@ const WRITES: [string, string, () => Promise<void>][] = [
   ['a proposed objective', 'route', async () => { await choose('Domain for this objective', 'mental'); await press('Apply: add draft objective'); }],
 ];
 
+const MAY_BE_IN = ['an edit', 'an event chosen', 'an event cleared', 'a proposed end date', 'a proposed objective'];
 describe.each(WRITES)('%s', (what, _where, send) => {
   it.each([
     ['saved', { write: 'saved' }], ['refused', { write: 'refused' }], ['not answered', { write: 'lost' }],
@@ -198,7 +200,12 @@ describe.each(WRITES)('%s', (what, _where, send) => {
     const typed = { 'a new plan': '|Spring block|', 'an edit': '|Winter block|', 'a review': '|Snow again.|', 'a new objective': '|Breathes out.|' }[what];
     if (typed && !how.startsWith('saved')) expect(seen.controls.join()).toContain(typed);
     if (how === 'refused') expect(seen.answered).toEqual(['The server says no.']);
-    if (how.startsWith('not answered')) expect(seen.answered[0]).toMatch(/reply was lost|could not be saved/);
+    if (how.startsWith('not answered')) expect(seen.answered[0]).toMatch(MAY_BE_IN.includes(what) ? /^It is not known whether that was saved\./ : /reply was lost|could not be saved/);
+  });
+  // The server can fail after it has saved, so its error says no more than no answer does.
+  if (MAY_BE_IN.includes(what)) it('met with a server error: not known, and never that the block is unchanged', async () => {
+    const seen = await bothWays({ write: 'broken' }, send);
+    expect(seen.answered).toEqual(['It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
   });
 });
 
@@ -369,6 +376,19 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', title: 'Typed here' });
   });
 
+  it('nor a status that was changed and put back, or an end date that was applied from a proposal and read again since', async () => {
+    await open(look, { write: 'saved' });
+    await press('Edit block');
+    type('Title', 'Typed here', 1);
+    fireEvent.change(box('edit-status-blk-1'), { target: { value: 'completed' } });
+    fireEvent.change(box('edit-status-blk-1'), { target: { value: 'active' } });
+    server = { write: 'saved', blocks: [{ ...BLOCKS[0], ends_on: '2026-10-20' }, ...BLOCKS.slice(1)] };
+    await press('Apply: change end date');
+    asked = [];
+    await press('Save changes');
+    expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', title: 'Typed here' });
+  });
+
   it('an edit that is open while another coach completes the block shows the rest as it is now, and sends only what was typed in it', async () => {
     await open(look, {});
     await press('Edit block');
@@ -400,8 +420,8 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     await choose('Which athlete', 'ath-2');
     if (then === 'ath-1') await choose('Which athlete', 'ath-1');
     await answerOldest('lost');
-    expect(answered()).toEqual([then === 'ath-2' ? RULED : 'That change could not be saved. The block is unchanged.']);
-    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|The block is unchanged/);
+    expect(answered()).toEqual([then === 'ath-2' ? RULED : 'It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
+    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|not known whether/);
   });
 
   it('an objective that is sent says so on its own block, and on no other', async () => {

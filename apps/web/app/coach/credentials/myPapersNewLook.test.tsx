@@ -34,7 +34,7 @@ const STAFF = [
 ];
 
 type How = 'fails' | 'lost' | 'waiting';
-interface Server { list?: unknown[] | How; write?: 'saved' | 'refused' | 'lost' | 'waiting'; again?: 'fails' }
+interface Server { list?: unknown[] | How; write?: 'saved' | 'refused' | 'fails' | 'lost' | 'waiting'; again?: 'fails' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
@@ -116,6 +116,7 @@ describe('My Credentials says, offers and asks for what the old look does', () =
   it.each([
     ['saved', 'alert alert--success ✓UploadedUploaded. An administrator verifies it before it shows as current.'],
     ['refused', 'alert alert--warning ▲FailedThat file is too big.'],
+    ['fails', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card before you upload it again.'],
     ['lost', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card before you upload it again.'],
     ['waiting', undefined],
   ] as const)('with an upload that is %s', async (how, says) => {

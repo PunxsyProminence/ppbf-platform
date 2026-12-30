@@ -121,7 +121,8 @@ export default function StaffCredentialsUploadPage() {
         credentials: 'include',
         body: formData,
       });
-      answered = true;
+      // A server error is no answer: the route writes its log after the save, so it may be in.
+      answered = response.status < 500;
 
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };

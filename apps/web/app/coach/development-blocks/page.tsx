@@ -286,6 +286,9 @@ interface BlockTemplate {
   evidence: { tag: 'SR/MA' | 'PS' | 'AI-H'; text: string }[];
 }
 
+/** Sent, and no answer came, or a server error did: it may be in. */
+const NOT_KNOWN = 'It is not known whether that was saved. Reload the page and look at this block before you send it again.';
+
 const EMPTY_FORM = {
   title: '',
   training_emphasis: '',
@@ -1622,9 +1625,10 @@ export default function CoachDevelopmentBlocksPage() {
     const tell = tellAtBlock(blockId, 'edit');
     const { setMessage, setErrorMessage } = tell;
     if (editBusyId || !editForms[blockId]) return;
-    /* Only what was typed. What is left out the route keeps as it is stored, so a Save cannot put back a status, a date or
-       words that another coach has changed since this page last read the block. */
-    const typed = editForms[blockId];
+    /* Only what was typed, and is not what this page read already. What is left out the route keeps as it is stored, so a
+       Save cannot put back a status, a date or words that another coach has changed since this page last read the block. */
+    const typed = Object.fromEntries(Object.entries(editForms[blockId])
+      .filter(([part, value]) => value !== block[part as keyof typeof EMPTY_FORM]));
     setEditBusyId(blockId);
     setMessage('');
     setErrorMessage('');
@@ -1637,14 +1641,14 @@ export default function CoachDevelopmentBlocksPage() {
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
-        setErrorMessage(payload.error ?? 'That change could not be saved.');
+        setErrorMessage(response.status >= 500 ? NOT_KNOWN : payload.error ?? 'That change could not be saved.');
         return;
       }
       closeEdit(blockId);
       setMessage('Block updated.');
       await loadBlocks(athleteId);
     } catch {
-      setErrorMessage('That change could not be saved. The block is unchanged.');
+      setErrorMessage(NOT_KNOWN);
     } finally {
       setEditBusyId(null);
     }
@@ -1676,13 +1680,13 @@ export default function CoachDevelopmentBlocksPage() {
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
-        setErrorMessage(payload.error ?? 'That target could not be saved.');
+        setErrorMessage(response.status >= 500 ? NOT_KNOWN : payload.error ?? 'That target could not be saved.');
         return;
       }
       setMessage(option ? 'Target saved.' : 'Target cleared.');
       await loadBlocks(athleteId);
     } catch {
-      setErrorMessage('That target could not be saved. The block is unchanged.');
+      setErrorMessage(NOT_KNOWN);
     } finally {
       setTargetBusyId(null);
     }
@@ -1725,7 +1729,7 @@ export default function CoachDevelopmentBlocksPage() {
       // The coach moved to another athlete mid-save: say nothing under them.
       if (blocksAthleteRef.current !== forAthleteId) return;
       if (!response.ok) {
-        setErrorMessage(payload.error ?? 'That change could not be saved. The block is unchanged.');
+        setErrorMessage(response.status >= 500 ? NOT_KNOWN : payload.error ?? 'That change could not be saved. The block is unchanged.');
         return;
       }
       setMessage(change.kind === 'set_ends_on'
@@ -1748,7 +1752,7 @@ export default function CoachDevelopmentBlocksPage() {
     } catch {
       // The coach moved on: the ruled words, under the next athlete's name, and not this block's title.
       if (blocksAthleteRef.current !== forAthleteId) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
-      else setErrorMessage('That change could not be saved. The block is unchanged.');
+      else setErrorMessage(NOT_KNOWN);
     } finally {
       setProposalBusyKey(null);
     }

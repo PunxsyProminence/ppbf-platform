@@ -271,7 +271,8 @@ export default function InterventionProtocolsPage() {
           intended_exposure: intendedExposure,
         }),
       });
-      answered = true;
+      // A server error is no answer: the routes write their log after the save, so it may be in.
+      answered = response.status < 500;
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `${revising ? 'Revision' : 'Create'} failed (${response.status})`);
@@ -316,7 +317,8 @@ export default function InterventionProtocolsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'retire', protocol_id: protocolId }),
       });
-      answered = true;
+      // A server error is no answer: the routes write their log after the save, so it may be in.
+      answered = response.status < 500;
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Retire failed (${response.status})`);

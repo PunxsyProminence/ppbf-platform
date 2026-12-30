@@ -428,7 +428,11 @@ function AdjudicationDesk() {
         adjudication?: Adjudication;
       };
 
-      if (!response.ok) {
+      if (response.status >= 500) {
+        // No answer to go by: the route writes its log after the decision, so it may be on the record.
+        setSubmitUnknown(true);
+        setSubmitError(NOT_KNOWN);
+      } else if (!response.ok) {
         setSubmitError(body.error ?? 'This decision could not be recorded.');
         /* Somebody answered this disagreement first. Re-read the clip so
            their answer is in the settled list below, next to the sentence
@@ -453,7 +457,7 @@ function AdjudicationDesk() {
     } catch {
       // Every answer is dealt with above, so nothing came back at all.
       setSubmitUnknown(true);
-      setSubmitError('It is not known whether this decision was recorded. Reload this clip and look at what is settled before you send it again.');
+      setSubmitError(NOT_KNOWN);
     } finally {
       setSubmitting(false);
     }
@@ -897,6 +901,8 @@ function DeskAtThisAddress() {
   const at = useSearchParams();
   return <AdjudicationDesk key={['calibration_clip_id', 'set_a', 'set_b'].map((one) => at.get(one) ?? '').join(' ')} />;
 }
+
+const NOT_KNOWN = 'It is not known whether this decision was recorded. Reload this clip and look at what is settled before you send it again.';
 
 export default function CalibrationAdjudicationPage() {
   return (
