@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import WorkAxis from '@/components/WorkAxis';
@@ -17,6 +17,9 @@ import { isMinor } from '@/src/lib/minorAge';
 import { isPainReportNearMiss, painReportLabel, painScoreFromMetadata } from '@/src/shared/painScoreLabel';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './MatchmakersDesk.module.css';
 
 type MedicalStatusValue = 'cleared' | 'restricted' | 'not_cleared' | 'pending';
 /* What the gates act on, as the route reports it beside the stored row: the
@@ -426,12 +429,66 @@ const ROSTER_TIMEOUT_MS = 15_000;
 const PREVIOUS_ATHLETE_WRITE_FAILED =
   'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
 
+/** A box of the new look's own around part of the page. The old look has none there. */
+function Box({ className, paper = false, name, children }: { readonly className: string | null; readonly paper?: boolean; readonly name?: string; readonly children: ReactNode }) {
+  return className === null ? <>{children}</> : <div className={className} data-paper={paper ? '' : undefined} data-name={name}>{children}</div>;
+}
+/** A name longer than this may be cut short in the picker on a phone, so the name block writes it out under it. */
+const LONG_NAME = 20;
+
+/** What is stuck to the screen's edges is only in the way while it is stuck there. */
+const stuck = (one: Element | null | undefined): one is Element => !!one && /sticky|fixed/.test(window.getComputedStyle(one).position);
+/**
+ * The name block of the new look stops under the app's bar, which is one row high or three, and what the keyboard moves
+ * to never stops behind either of them, or behind the phone's foot bar. The browser alone leaves a half of a tall text
+ * box there: it only sees to the line that is typed on. Never for a finger or a wheel.
+ */
+function useClearOfTheNameBlock(room: RefObject<HTMLDivElement | null>, desk: boolean, athleteId: string) {
+  useEffect(() => {
+    if (!desk) return undefined;
+    // Looked for each time: signing in puts another bar in the place of the first one.
+    const theBar = () => document.querySelector('header[data-session-bar]');
+    const measure = () => room.current?.style.setProperty('--bar', `${theBar()?.getBoundingClientRect().height ?? 0}px`);
+    const makeWay = () => {
+      const on = document.activeElement;
+      const block = room.current?.querySelector(`.${s.plate}`);
+      if (!on || !room.current?.contains(on) || block?.contains(on)) return;
+      const at = on.getBoundingClientRect();
+      const top = Math.max(0, ...[theBar(), block].filter(stuck).map((one) => one.getBoundingClientRect().bottom)) + 12;
+      const foot = document.querySelector('.job-bar--phone');
+      const footTop = stuck(foot) ? foot.getBoundingClientRect() : null;
+      const end = (footTop && footTop.height > 0 ? footTop.top : window.innerHeight) - 12;
+      const by = at.top < top ? at.top - top : Math.min(Math.max(0, at.bottom - end), at.top - top);
+      if (Math.abs(by) > 1) window.scrollBy(0, by);
+    };
+    // Two frames on: the browser has moved the page to what was reached by then, and the app's bar has answered.
+    const tabbed = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') window.requestAnimationFrame(() => window.requestAnimationFrame(makeWay));
+    };
+    measure();
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    const bar = theBar();
+    if (bar) watch?.observe(bar);
+    document.addEventListener('keydown', tabbed);
+    return () => {
+      watch?.disconnect();
+      document.removeEventListener('keydown', tabbed);
+    };
+  }, [room, desk, athleteId]);
+}
+
 export default function DecisionLoopReviewPage() {
+  const desk = useRoomLook('decisionLoop') === 'new';
+  const room = useRef<HTMLDivElement | null>(null);
+  /** What a section is drawn as: a thing on the desk in the new look (`data-paper`: dark ink on it), a leather panel in the old one. */
+  const drawn = (as: string, { paper = true, old = 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]' } = {}) =>
+    (desk ? { className: as, 'data-paper': paper ? '' : undefined } : { className: old });
   const [athletes, setAthletes] = useState<AthleteListItem[]>([]);
   const [athleteId, setAthleteId] = useState('');
   // OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an adult's family page reaches no
   // guardian. No roster row, or no readable dob, counts as a minor (OD-2026-10-04-010).
   const chosenAthlete = athletes.find((a) => a.athlete_id === athleteId);
+  useClearOfTheNameBlock(room, desk, athleteId);
   const chosenIsAdult = !!chosenAthlete && !isMinor(chosenAthlete.dob, new Date());
   const [loading, setLoading] = useState(false);
   /* THE RECORDS ON SCREEN CARRY THE ATHLETE THEY WERE READ FOR. They used to
@@ -1290,7 +1347,77 @@ export default function DecisionLoopReviewPage() {
     }
   }
 
+  const chosenName = chosenAthlete?.full_name?.trim() ?? '';
+  const longName = chosenName.length > LONG_NAME ? chosenName : undefined;
+  const athleteBefore = previousAthleteNotice && (
+    <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{previousAthleteNotice}</p>
+  );
+  /** "Incident filed" and the like: over the form in the old look, under the button that was pressed in the new one. */
+  const said = (words: string) => words && <p className={desk ? s.told : 't-body mt-[var(--s3)] text-[color:var(--brass-300)]'}>{words}</p>;
+  const drawnCard = (as: string) => drawn(as, { old: 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)] text-[length:var(--t-sm)]' });
   const actionableRecommendations = recommendations.filter((rec) => rec.status === 'provisional' || rec.status === 'accepted');
+
+  /* Decision Outcomes. In the new look it lies under the decisions it is about; in the old one it is the last panel. */
+  const outcomes = (
+    <section {...drawn(s.result, { old: 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)] xl:col-span-2' })}>
+      <h2 className="t-command text-[length:var(--t-lg)]">Evaluate a Decision Outcome</h2>
+      <p className="t-muted mt-[var(--s2)]">
+        Always a human judgment: compare the decision&apos;s expected outcome against what actually happened.
+      </p>
+      <form onSubmit={handleEvaluateOutcome} className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
+        <label className="field block">
+          <span className="t-label">Decision</span>
+          <select
+            value={outcomeDecisionId}
+            onChange={(event) => editDraft('outcomeDecisionId', event.target.value)}
+            className="select"
+          >
+            <option value="">Select a decision…</option>
+            {decisions.map((decision) => (
+              <option key={decision.decision_id} value={decision.decision_id}>
+                {decision.decision_text.slice(0, 60)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field block">
+          <span className="t-label">Match state</span>
+          <select
+            value={outcomeMatchState}
+            onChange={(event) => editDraft('outcomeMatchState', event.target.value as MatchState)}
+            className="select"
+          >
+            <option value="match">Match</option>
+            <option value="partial">Partial</option>
+            <option value="miss">Miss</option>
+            <option value="confounded">Confounded</option>
+          </select>
+        </label>
+        <label className="field block md:col-span-2">
+          <span className="t-label">Observation IDs (comma-separated)</span>
+          <input
+            value={outcomeObservationIds}
+            onChange={(event) => editDraft('outcomeObservationIds', event.target.value)}
+            placeholder="obs-1, obs-2"
+            className="input"
+          />
+        </label>
+        <label className="field block md:col-span-2">
+          <span className="t-label">Notes</span>
+          <textarea
+            value={outcomeNotes}
+            onChange={(event) => editDraft('outcomeNotes', event.target.value)}
+            className="textarea min-h-[56px]"
+          />
+        </label>
+        <button type="submit" className="btn w-fit md:col-span-2" disabled={isSubmitting('outcome')}>
+          {isSubmitting('outcome') ? 'Recording…' : 'Evaluate Outcome'}
+        </button>
+        {doneLines.outcome && <p role="status" className="t-body text-[color:var(--brass-300)] md:col-span-2">{doneLines.outcome}</p>}
+        {errorLines.outcome && <div className="md:col-span-2">{errorUnder('outcome')}</div>}
+      </form>
+    </section>
+  );
 
   return (
     <RoleStandaloneView
@@ -1301,8 +1428,8 @@ export default function DecisionLoopReviewPage() {
       room="floor"
     >
       <div className="text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl">
-          <header className="space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+        <div ref={room} className={desk ? s.room : 'mx-auto w-full max-w-6xl'}>
+          <header className={desk ? s.top : 'space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
             <p className="t-eyebrow">Coach Workspace</p>
             <h1 className="t-command text-[length:var(--t-2xl)]">SHADOW Decision Loop</h1>
             <ClusterNav cluster="who-needs-me" />
@@ -1313,97 +1440,104 @@ export default function DecisionLoopReviewPage() {
             </p>
           </header>
 
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-            <label className="field block">
-              <span className="t-label">Athlete</span>
-              <select
-                value={athleteId}
-                onChange={(event) => {
-                  // A coach's own pick is not the arrival: a scroll still
-                  // waiting for the arriving athlete's records is dropped.
-                  scrollToFamilyRef.current = false;
-                  selectAthlete(event.target.value);
-                }}
-                disabled={rosterState === 'loading'}
-                className="select max-w-md"
-              >
-                <option value="">Select an athlete…</option>
-                {athletes.map((athlete) => (
-                  <option key={athlete.athlete_id} value={athlete.athlete_id}>
-                    {/* Never the raw id: an athlete with no name on file is named as such. */}
-                    {athlete.full_name?.trim() || 'Unnamed athlete'}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {rosterState === 'loading' && <p className="t-muted mt-[var(--s3)]">Loading your athletes…</p>}
-            {rosterState === 'failed' && (
-              <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
-                <p className="t-body">Couldn&apos;t load your athletes.</p>
+          <section className={desk ? s.who : 'mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]'}>
+            {/* The name block on the desk: whose papers these are. In the new look it stays in sight down the page, with the
+                line about the athlete before, which would otherwise be said far above where the coach is by then. */}
+            <Box className={desk ? s.plate : null} name={longName}>
+              <label className="field block">
+                <span className="t-label">Athlete</span>
+                <select
+                  value={athleteId}
+                  onChange={(event) => {
+                    // A coach's own pick is not the arrival: a scroll still
+                    // waiting for the arriving athlete's records is dropped.
+                    scrollToFamilyRef.current = false;
+                    selectAthlete(event.target.value);
+                  }}
+                  disabled={rosterState === 'loading'}
+                  className={desk ? 'select' : 'select max-w-md'}
+                >
+                  <option value="">Select an athlete…</option>
+                  {athletes.map((athlete) => (
+                    <option key={athlete.athlete_id} value={athlete.athlete_id}>
+                      {/* Never the raw id: an athlete with no name on file is named as such. */}
+                      {athlete.full_name?.trim() || 'Unnamed athlete'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {desk && athleteBefore}
+            </Box>
+            <Box className={desk ? s.said : null} paper>
+              {rosterState === 'loading' && <p className="t-muted mt-[var(--s3)]">Loading your athletes…</p>}
+              {rosterState === 'failed' && (
+                <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
+                  <p className="t-body">Couldn&apos;t load your athletes.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRosterState('loading');
+                      void loadRoster();
+                    }}
+                    className="btn btn--ghost"
+                  >
+                    Check again
+                  </button>
+                </div>
+              )}
+              {rosterState === 'loaded' && athletes.length === 0 && (
+                <p className="t-body mt-[var(--s3)]">No athletes on your roster.</p>
+              )}
+              {/* Guardian messages this staff member has not seen (W4 item 4): a tap chooses the
+                  athlete and, once their records are read, scrolls to the family section. */}
+              {rosterState === 'loaded' && (
+                <FamilyThreadsUnread
+                  athletes={athletes}
+                  refreshKey={`${athleteId}:${familyThreadsSeen}`}
+                  onChoose={(chosen) => {
+                    // The athlete already on screen is not chosen again (that would drop their
+                    // records' read and the notices): the page only goes to the family section,
+                    // once their records are read, as for any other choice.
+                    if (chosen === athleteId) {
+                      if (loadState === 'loading') scrollToFamilyRef.current = true;
+                      else document.getElementById(POST_TO_FAMILY_SECTION)?.scrollIntoView?.({ block: 'start' });
+                      return;
+                    }
+                    scrollToFamilyRef.current = true;
+                    selectAthlete(chosen);
+                  }}
+                />
+              )}
+              {loading && <p className="t-muted mt-[var(--s3)]">Loading…</p>}
+              {/* --restricted-ink, not --locked-ink. A roster that would not
+                  load is a network fact, not a medical one; sports-medicine
+                  already made this correction and states the reason -- red is
+                  left to mean a child is in danger. */}
+              {errorLines.records && (
+                <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{errorLines.records}</p>
+              )}
+              {/* The athlete's records would not read: the same read again, with
+                  every draft on the page kept (UXB-13). */}
+              {athleteId && (loadFailed || statusUnread) && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setRosterState('loading');
-                    void loadRoster();
-                  }}
-                  className="btn btn--ghost"
+                  onClick={() => void refreshAll(athleteId)}
+                  disabled={loading}
+                  className="btn btn--ghost mt-[var(--s3)]"
                 >
-                  Check again
+                  {loading ? 'Checking…' : 'Check again'}
                 </button>
-              </div>
-            )}
-            {rosterState === 'loaded' && athletes.length === 0 && (
-              <p className="t-body mt-[var(--s3)]">No athletes on your roster.</p>
-            )}
-            {/* Guardian messages this staff member has not seen (W4 item 4): a tap chooses the
-                athlete and, once their records are read, scrolls to the family section. */}
-            {rosterState === 'loaded' && (
-              <FamilyThreadsUnread
-                athletes={athletes}
-                refreshKey={`${athleteId}:${familyThreadsSeen}`}
-                onChoose={(chosen) => {
-                  // The athlete already on screen is not chosen again (that would drop their
-                  // records' read and the notices): the page only goes to the family section,
-                  // once their records are read, as for any other choice.
-                  if (chosen === athleteId) {
-                    if (loadState === 'loading') scrollToFamilyRef.current = true;
-                    else document.getElementById(POST_TO_FAMILY_SECTION)?.scrollIntoView?.({ block: 'start' });
-                    return;
-                  }
-                  scrollToFamilyRef.current = true;
-                  selectAthlete(chosen);
-                }}
-              />
-            )}
-            {loading && <p className="t-muted mt-[var(--s3)]">Loading…</p>}
-            {/* --restricted-ink, not --locked-ink. A roster that would not
-                load is a network fact, not a medical one; sports-medicine
-                already made this correction and states the reason -- red is
-                left to mean a child is in danger. */}
-            {errorLines.records && (
-              <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{errorLines.records}</p>
-            )}
-            {/* The athlete's records would not read: the same read again, with
-                every draft on the page kept (UXB-13). */}
-            {athleteId && (loadFailed || statusUnread) && (
-              <button
-                type="button"
-                onClick={() => void refreshAll(athleteId)}
-                disabled={loading}
-                className="btn btn--ghost mt-[var(--s3)]"
-              >
-                {loading ? 'Checking…' : 'Check again'}
-              </button>
-            )}
-            {previousAthleteNotice && <p className="mt-[var(--s3)] text-[length:var(--t-sm)] font-bold text-[var(--restricted-ink)]">{previousAthleteNotice}</p>}
+              )}
+              {!desk && athleteBefore}
+            </Box>
           </section>
 
           {!athleteId ? (
-            <p className="t-body mt-[var(--s5)] text-[color:var(--bone-300)]">Select an athlete to review their decision loop.</p>
+            <p className={desk ? s.blank : 't-body mt-[var(--s5)] text-[color:var(--bone-300)]'}>Select an athlete to review their decision loop.</p>
           ) : (
-            <div className="mt-[var(--s5)] grid gap-[var(--s5)] xl:grid-cols-2">
+            <div className={desk ? s.desk : 'mt-[var(--s5)] grid gap-[var(--s5)] xl:grid-cols-2'}>
               {/* Medical Administrative Status */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(s.chart)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Medical Administrative Status</h2>
                 {medicalStatus && !statusUnread ? (
                   <div className="mt-[var(--s3)] space-y-[var(--s2)] text-[length:var(--t-sm)]">
@@ -1423,7 +1557,7 @@ export default function DecisionLoopReviewPage() {
                     )}
                   </div>
                 ) : loadFailed || statusUnread ? (
-                  <p className="t-body mt-[var(--s3)] text-[var(--restricted-ink)]">
+                  <p className={desk ? s.unread : 't-body mt-[var(--s3)] text-[var(--restricted-ink)]'}>
                     This athlete&apos;s medical administrative status could not be read. UNKNOWN —
                     not &quot;no restriction on record&quot;.
                   </p>
@@ -1444,17 +1578,17 @@ export default function DecisionLoopReviewPage() {
               </section>
 
               {/* Recommendations */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(s.tray, { paper: false })}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Recommendations</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   Always created provisional. Only a human decision below can move one to accepted or rejected.
                 </p>
                 <div className="mt-[var(--s3)] max-h-[360px] space-y-[var(--s3)] overflow-y-auto">
                   {recommendations.length === 0 && loadState !== 'loading' && (loadFailed
-                    ? <p className="t-body text-[var(--restricted-ink)]">Recommendations could not be read — not a statement that there are none.</p>
+                    ? <p className={desk ? s.unread : 't-body text-[var(--restricted-ink)]'}>Recommendations could not be read — not a statement that there are none.</p>
                     : <p className="t-body text-[color:var(--bone-300)]">No recommendations yet.</p>)}
                   {recommendations.map((rec) => (
-                    <article key={rec.recommendation_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)] text-[length:var(--t-sm)]">
+                    <article key={rec.recommendation_id} {...drawnCard(s.slip)}>
                       <p className="font-semibold text-[color:var(--bone-100)]">{rec.recommendation_text}</p>
                       <p className="t-muted mt-[var(--s2)]">Expected: {rec.expected_outcome}</p>
                       <p className="mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s3)]">
@@ -1462,12 +1596,12 @@ export default function DecisionLoopReviewPage() {
                         <span className="t-data text-[color:var(--bone-400)]">expires {gymStamp(rec.expires_at)}</span>
                       </p>
                       {rec.status === 'provisional' && (
-                        <div className="mt-[var(--s3)] flex gap-[var(--s3)]">
+                        <div data-own={desk ? '' : undefined} className={desk ? s.answers : 'mt-[var(--s3)] flex gap-[var(--s3)]'}>
                           <button
                             type="button"
                             onClick={() => void handleDecideRecommendation(rec.recommendation_id, 'accepted')}
                             disabled={isSubmitting('recommendation')}
-                            className="btn"
+                            className={desk ? s.rubber : 'btn'}
                           >
                             Accept
                           </button>
@@ -1475,7 +1609,7 @@ export default function DecisionLoopReviewPage() {
                             type="button"
                             onClick={() => void handleDecideRecommendation(rec.recommendation_id, 'rejected')}
                             disabled={isSubmitting('recommendation')}
-                            className="btn btn--ghost"
+                            className={desk ? s.rubber : 'btn btn--ghost'}
                           >
                             Reject
                           </button>
@@ -1489,25 +1623,27 @@ export default function DecisionLoopReviewPage() {
               </section>
 
               {athleteId && (
-                <ShadowCoachRecommendationDraft
-                  key={athleteId}
-                  athleteId={athleteId}
-                  onSaved={() => { void refreshAll(athleteId); }}
-                />
+                <Box className={desk ? s.machine : null} paper>
+                  <ShadowCoachRecommendationDraft
+                    key={athleteId}
+                    athleteId={athleteId}
+                    onSaved={() => { void refreshAll(athleteId); }}
+                  />
+                </Box>
               )}
 
               {/* Decisions */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(s.blotter, { paper: false })}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Decisions</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   A decision always requires a human. It may reference a still-live recommendation, or be logged directly.
                 </p>
                 <div className="mt-[var(--s3)] max-h-[280px] space-y-[var(--s3)] overflow-y-auto">
                   {decisions.length === 0 && loadState !== 'loading' && (loadFailed
-                    ? <p className="t-body text-[var(--restricted-ink)]">Decisions could not be read — not a statement that none were recorded.</p>
+                    ? <p className={desk ? s.unread : 't-body text-[var(--restricted-ink)]'}>Decisions could not be read — not a statement that none were recorded.</p>
                     : <p className="t-body text-[color:var(--bone-300)]">No decisions recorded yet.</p>)}
                   {decisions.map((decision) => (
-                    <article key={decision.decision_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)] text-[length:var(--t-sm)]">
+                    <article key={decision.decision_id} {...drawnCard(s.card)}>
                       <p className="font-semibold text-[color:var(--bone-100)]">{decision.decision_text}</p>
                       <p className="t-muted mt-[var(--s2)]">Expected: {decision.expected_outcome}</p>
                       <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">
@@ -1546,7 +1682,7 @@ export default function DecisionLoopReviewPage() {
                   ))}
                 </div>
 
-                <form onSubmit={handleRecordDecision} className="mt-[var(--s4)] space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]">
+                <form onSubmit={handleRecordDecision} {...drawn(s.deed, { old: 'mt-[var(--s4)] space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]' })}>
                   <label className="field block">
                     <span className="t-label">Link to recommendation (optional)</span>
                     <select
@@ -1598,18 +1734,20 @@ export default function DecisionLoopReviewPage() {
                 </form>
               </section>
 
+              {desk && outcomes}
+
               {/* Near-Misses */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(`${s.pad} ${s.close}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Near-Misses</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   Human-flagged only. Use this when something almost went wrong that a Decision didn&apos;t already cover.
                 </p>
                 <div className="mt-[var(--s3)] max-h-[220px] space-y-[var(--s3)] overflow-y-auto">
                   {nearMisses.length === 0 && loadState !== 'loading' && (loadFailed
-                    ? <p className="t-body text-[var(--restricted-ink)]">Near-misses could not be read — not a statement that none were flagged.</p>
+                    ? <p className={desk ? s.unread : 't-body text-[var(--restricted-ink)]'}>Near-misses could not be read — not a statement that none were flagged.</p>
                     : <p className="t-body text-[color:var(--bone-300)]">No near-misses flagged yet.</p>)}
                   {nearMisses.map((nearMiss) => (
-                    <article key={nearMiss.near_miss_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)] text-[length:var(--t-sm)]">
+                    <article key={nearMiss.near_miss_id} {...drawnCard(s.entry)}>
                       <p className="text-[color:var(--bone-100)]">{nearMiss.description}</p>
                       <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">
                         {/* A pain report reads as its number only (#1528). */}
@@ -1667,16 +1805,14 @@ export default function DecisionLoopReviewPage() {
               </section>
 
               {/* Report Incident */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(`${s.pad} ${s.incident}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Report Incident</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   Use this when something actually happened -- an injury, a broken rule with a real
                   consequence -- not a close call. This files directly into the safety escalation queue.
                 </p>
 
-                {incidentFiledMessage && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{incidentFiledMessage}</p>
-                )}
+                {!desk && said(incidentFiledMessage)}
 
                 <form onSubmit={handleReportIncident} className="mt-[var(--s4)] space-y-[var(--s3)]">
                   <label className="field block">
@@ -1711,21 +1847,20 @@ export default function DecisionLoopReviewPage() {
                   <button type="submit" className="btn btn--ghost" disabled={incidentSubmitting}>
                     {incidentSubmitting ? 'Filing…' : 'File Incident Report'}
                   </button>
+                  {desk && said(incidentFiledMessage)}
                   {errorUnder('incident')}
                 </form>
               </section>
 
               {/* Behavior & Habit Note */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(`${s.pad} ${s.habit}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Behavior &amp; Habit Note</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   A quick note on behavior, discipline, or a habit you noticed -- not a safety concern (use
                   Near-Misses or Report Incident for those). This just records it; nothing acts on it yet.
                 </p>
 
-                {behaviorNoteMessage && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{behaviorNoteMessage}</p>
-                )}
+                {!desk && said(behaviorNoteMessage)}
 
                 <form onSubmit={handleLogBehaviorNote} className="mt-[var(--s4)] space-y-[var(--s3)]">
                   <label className="field block">
@@ -1739,12 +1874,13 @@ export default function DecisionLoopReviewPage() {
                   <button type="submit" className="btn btn--ghost" disabled={behaviorNoteSubmitting}>
                     {behaviorNoteSubmitting ? 'Logging…' : 'Log Note'}
                   </button>
+                  {desk && said(behaviorNoteMessage)}
                   {errorUnder('behaviorNote')}
                 </form>
               </section>
 
               {/* Post to the family's page */}
-              <section id={POST_TO_FAMILY_SECTION} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section id={POST_TO_FAMILY_SECTION} {...drawn(`${s.pad} ${s.toFamily}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Post to the Family&apos;s Page</h2>
                 {!chosenIsAdult && (
                   <>
@@ -1754,9 +1890,7 @@ export default function DecisionLoopReviewPage() {
                     The family can reply under each message, and their replies show below it.
                   </p>
 
-                  {messageHomeMessage && (
-                    <p className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{messageHomeMessage}</p>
-                  )}
+                  {!desk && said(messageHomeMessage)}
 
                   <form onSubmit={handleMessageHome} className="mt-[var(--s4)] space-y-[var(--s3)]">
                     <label className="field block">
@@ -1780,6 +1914,7 @@ export default function DecisionLoopReviewPage() {
                     <button type="submit" className="btn btn--ghost" disabled={messageHomeSubmitting}>
                       {messageHomeSubmitting ? 'Posting…' : 'Post to Family'}
                     </button>
+                    {desk && said(messageHomeMessage)}
                     {errorUnder('messageHome')}
                   </form>
                   </>
@@ -1792,73 +1927,15 @@ export default function DecisionLoopReviewPage() {
               </section>
 
               {/* Message the athlete (#1542, FC-06): read on their Dashboard. */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+              <section {...drawn(`${s.pad} ${s.toAthlete}`)}>
                 <MessageAthlete key={athleteId} athleteId={athleteId} />
               </section>
 
-              {/* Decision Outcomes */}
-              <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)] xl:col-span-2">
-                <h2 className="t-command text-[length:var(--t-lg)]">Evaluate a Decision Outcome</h2>
-                <p className="t-muted mt-[var(--s2)]">
-                  Always a human judgment: compare the decision&apos;s expected outcome against what actually happened.
-                </p>
-                <form onSubmit={handleEvaluateOutcome} className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
-                  <label className="field block">
-                    <span className="t-label">Decision</span>
-                    <select
-                      value={outcomeDecisionId}
-                      onChange={(event) => editDraft('outcomeDecisionId', event.target.value)}
-                      className="select"
-                    >
-                      <option value="">Select a decision…</option>
-                      {decisions.map((decision) => (
-                        <option key={decision.decision_id} value={decision.decision_id}>
-                          {decision.decision_text.slice(0, 60)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field block">
-                    <span className="t-label">Match state</span>
-                    <select
-                      value={outcomeMatchState}
-                      onChange={(event) => editDraft('outcomeMatchState', event.target.value as MatchState)}
-                      className="select"
-                    >
-                      <option value="match">Match</option>
-                      <option value="partial">Partial</option>
-                      <option value="miss">Miss</option>
-                      <option value="confounded">Confounded</option>
-                    </select>
-                  </label>
-                  <label className="field block md:col-span-2">
-                    <span className="t-label">Observation IDs (comma-separated)</span>
-                    <input
-                      value={outcomeObservationIds}
-                      onChange={(event) => editDraft('outcomeObservationIds', event.target.value)}
-                      placeholder="obs-1, obs-2"
-                      className="input"
-                    />
-                  </label>
-                  <label className="field block md:col-span-2">
-                    <span className="t-label">Notes</span>
-                    <textarea
-                      value={outcomeNotes}
-                      onChange={(event) => editDraft('outcomeNotes', event.target.value)}
-                      className="textarea min-h-[56px]"
-                    />
-                  </label>
-                  <button type="submit" className="btn w-fit md:col-span-2" disabled={isSubmitting('outcome')}>
-                    {isSubmitting('outcome') ? 'Recording…' : 'Evaluate Outcome'}
-                  </button>
-                  {doneLines.outcome && <p role="status" className="t-body text-[color:var(--brass-300)] md:col-span-2">{doneLines.outcome}</p>}
-                  {errorLines.outcome && <div className="md:col-span-2">{errorUnder('outcome')}</div>}
-                </form>
-              </section>
+              {!desk && outcomes}
             </div>
           )}
 
-          <div className="mt-[var(--s6)]">
+          <div className={desk ? undefined : 'mt-[var(--s6)]'}>
             <BackHome />
           </div>
 
