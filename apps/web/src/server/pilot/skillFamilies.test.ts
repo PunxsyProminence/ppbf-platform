@@ -11,6 +11,7 @@ import {
   memberCodesForFamily,
   type SkillFamilyId,
 } from './skillFamilies';
+import { drillFieldDrafts } from './drillLibraryV3';
 
 /*
   The crosswalk in skillFamilies.ts is static authority. Static authority drifts
@@ -268,6 +269,15 @@ describe('skill codes drafted for slice 5 (lane ALGO-IMPROVE-S5-SKILLCODES)', ()
       }
     }
     expect(problems).toEqual([]);
+  });
+
+  it('the coach\'s drill screen reads each code it drafted as an AI draft (R3190-01)', () => {
+    // drillFieldDrafts is the reader behind the mark on the Skill line (DrillDetail.tsx).
+    const { at, library, labelOf } = read();
+    const drafted = library.filter((r) => isS5Draft(labelOf(r)?.draft));
+    expect(drafted.length).toBeGreaterThan(0);
+    const unmarked = drafted.filter((r) => drillFieldDrafts(JSON.parse(r[at('field_labels')])).skill_id !== true);
+    expect(unmarked.map((r) => r[at('drill_id')])).toEqual([]);
   });
 });
 

@@ -158,6 +158,12 @@ describe('drillFieldDrafts: every shown field and each scale level (lane ED-UI P
     expect(drafts).toMatchObject({ name: true, difficulty: false, purpose: true, transfer: false, category: null, labelled: true });
   });
 
+  test('the skill code is read by its own key: a drafted code, an established one, and none recorded (R3190-01)', () => {
+    expect(drillFieldDrafts({ skill_id: AI_DRAFT }).skill_id).toBe(true);
+    expect(drillFieldDrafts({ skill_id: { status: 'SOURCE-ANCHORED', sources: ['seed'] } }).skill_id).toBe(false);
+    expect(drillFieldDrafts({ name: AI_DRAFT }).skill_id).toBeNull();
+  });
+
   test('the drill\'s own stop-rule list is one unit: a drafted kind makes the list a draft', () => {
     expect(drillFieldDrafts({ stop_rules: IN_APP_EDIT }).stop_rules).toBe(false);
     expect(drillFieldDrafts({ stop_rules: IN_APP_EDIT, 'stop_rules.rule_kind': AI_DRAFT }).stop_rules).toBe(true);
