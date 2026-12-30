@@ -550,6 +550,37 @@ describe('the orders under glass', () => {
       expect(within(row('Case one')).queryByText('Pending', { selector: '.badge' })).toBeNull();
     });
 
+    it('while a slow filter is read that leaves the picked case out', async () => {
+      const read = held();
+      await open('new', { read: async (url, body) => {
+        if (!url.includes('review-projection') || body.status !== 'approved' || body.limit !== 25) return undefined;
+        await read.until;
+        return { ok: true, total: 1, queue: [entry('two', 'approved')] };
+      } });
+      await press('VIEW', row('Case one'));
+      fireEvent.change(screen.getByLabelText('Filter Status'), { target: { value: 'Approved' } });
+      await begin('b');
+      const box = notes();
+      await read.go();
+      expect(cases()).toContain('Case two');
+      await type('ar air');
+      whole(box, 'bar air');
+    });
+
+    it('and the box is brought back into sight when the list above it goes', async () => {
+      const read = held();
+      let fails = false;
+      await open('new', { read: async (url) => { if (!fails || !url.includes('review-projection')) return undefined; await read.until; return 'fails'; } });
+      await press('VIEW', row('Case one'));
+      fails = true;
+      await press('APPROVE', row('Case two'));
+      await begin('b');
+      const seen: string[] = [];
+      notes().scrollIntoView = () => { seen.push('Notes'); };
+      await read.go();
+      expect(seen).toEqual(['Notes']);
+    });
+
     it('while the picked case itself leaves the list', async () => {
       const read = held();
       let gone = false;

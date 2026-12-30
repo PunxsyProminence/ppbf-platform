@@ -1384,6 +1384,7 @@ export default function AdminShadowConsolePage() {
   const [panelStays, setPanelStays] = useState(false);
   const [rowStays, setRowStays] = useState(false);
   const laidRef = useRef<readonly { id: string; row: IntakeItem }[]>([]);
+  const pickedRef = useRef<IntakeItem | null>(null);
   /** Whether Notes is being written in, and in which case's row (null: in the panel's own place). */
   function writing(): { row: string | null } | null {
     const box = notesRef.current;
@@ -1578,9 +1579,12 @@ export default function AdminShadowConsolePage() {
         const box = writing();
         setPanelStays(box !== null && box.row === null);
         setRowStays(false);
-        const written = box?.row ? laidRef.current.find((one) => one.id === box.row) : undefined;
+        // In the panel's own place it is about the picked case, which a new filter may have taken off the list already.
+        const written = box === null ? undefined
+          : box.row !== null ? laidRef.current.find((one) => one.id === box.row)
+          : pickedRef.current ? { id: pickedRef.current.id, row: pickedRef.current } : undefined;
         if (written && !rows.some((row) => row.id === written.id)) {
-          const order = laidRef.current.map((one) => one.id);
+          const order = [...new Set([...laidRef.current.map((one) => one.id), written.id])];
           setHeldCases((current) => ({ ...current, [written.id]: { ...(current[written.id] ?? { row: written.row, order, result: null }), kept: true } }));
         }
         setPendingQueue(rows);
@@ -2588,7 +2592,12 @@ export default function AdminShadowConsolePage() {
     heldCases[id].result !== null || heldCases[id].kept === true || casesOut.includes(id) || id in rowNotices || id in promoteRefusals || id in rowSays);
 
   useKeyboardOnRow(queueListRef, laidQueue.filter((one) => one.gone).map((one) => one.id));
-  useEffect(() => { laidRef.current = laidQueue; });
+  useEffect(() => { laidRef.current = laidQueue; pickedRef.current = selectedItem ?? pickedRef.current; });
+  // A list that could not be read goes from the page, and on a phone what is being written would go up under the bar with it.
+  useEffect(() => {
+    if (intakeQueueRead === 'unavailable' && writing()) notesRef.current?.scrollIntoView?.({ block: 'nearest' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each read that fails
+  }, [intakeQueueRead]);
 
   // Notices whose row is not listed (it left the filter, or is not loaded) are
   // drawn above the list, so a 409's words are not lost with their row.
@@ -2609,7 +2618,7 @@ export default function AdminShadowConsolePage() {
   // that use the notes; it is in its own place while no case is picked, or the picked one is not on the screen.
   const onScreen = !intakeQueueNotRead && !readingNewFilter ? laidQueue : laidQueue.filter((one) => rowStays && one.id === selectedItemId);
   const panelInRow = glass && !panelStays && onScreen.some((one) => one.id === selectedItemId && (!one.gone || heldCases[one.id]?.kept));
-  const picked = selectedItem ?? (panelInRow && selectedItemId ? heldCases[selectedItemId]?.row ?? null : null);
+  const picked = selectedItem ?? ((panelInRow || (glass && panelStays)) && selectedItemId ? heldCases[selectedItemId]?.row ?? null : null);
   /** The picked case's status, or null for one that has left the list and was not answered here. */
   const pickedStatus = selectedItem?.status ?? (selectedItemId ? heldCases[selectedItemId]?.result?.status : undefined) ?? null;
   const classificationPanel = () => (
