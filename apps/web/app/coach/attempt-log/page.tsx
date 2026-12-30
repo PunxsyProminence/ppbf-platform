@@ -380,10 +380,13 @@ function Pages({ on, clean, children }: { on: boolean; clean: boolean; children:
 export default function AttemptLogPage() {
   const pad = useRoomLook('attemptLog') === 'new';
   const failureRef = useRef<HTMLDivElement>(null);
-  /** Brings what went wrong into sight, clear of the bars: in the new look it stands beside what was pressed or picked, and that can be at the edge of the screen. */
-  const showFailure = useCallback(() => {
-    if (pad) window.requestAnimationFrame(() => failureRef.current?.scrollIntoView?.({ block: 'nearest' }));
-  }, [pad]);
+  /** Brings what went wrong into sight, clear of the bars: in the new look it stands beside what was pressed or picked, and
+      that can be at the edge of the screen. Counted, and done in an effect, so the notice is on the page before it is looked for. */
+  const [failuresSaid, setFailuresSaid] = useState(0);
+  const showFailure = useCallback(() => setFailuresSaid((said) => said + 1), []);
+  useEffect(() => {
+    if (pad && failuresSaid > 0) failureRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [pad, failuresSaid]);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);

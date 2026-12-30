@@ -172,12 +172,12 @@ describe('the pad', () => {
   });
 
   it.each([['a refused save', { record: 'refused' }], ['a list that could not be read', { attempts: 'fails' }]] as const)('brings %s into sight', async (_, server) => {
+    // At once, and never on a later frame: a frame can come before the notice is on the page, and then nothing moved.
     const seen: string[] = [];
     Element.prototype.scrollIntoView = function into(this: Element) { seen.push(this.textContent ?? ''); };
     await open('new', server);
     await enter();
     if ('record' in server) await press('Record attempt');
-    await act(async () => { await new Promise((done) => { window.requestAnimationFrame(() => done(null)); }); });
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.at(-1)).toBe(screen.getByRole('alert').textContent);
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
