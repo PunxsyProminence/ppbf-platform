@@ -59,6 +59,12 @@
     .pair b { font-size: clamp(19.2px, 5.2vw, 27px); }
     .session { margin-inline: -8px; padding: 20px 14px 22px; }
   }
+  @media (max-width: 359px) {
+    .glass { padding-inline: 4px; }
+    .card { padding-inline: 6px; }
+    .pair { grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr); overflow-wrap: normal; }
+    .practice, .live { padding-inline: 0; }
+  }
 }
 @media (forced-colors: active) { .box, .glass, .card, .slip { border: 2px solid; } }
 @media print {
