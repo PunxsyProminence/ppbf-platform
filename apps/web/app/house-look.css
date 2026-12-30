@@ -353,4 +353,15 @@
   [data-room][data-room] :is(td, th) { color: var(--ink); border-color: var(--line); }
   [data-room][data-room] summary { color: var(--ink); }
 }
+
+/* THE SMALLEST PRINT. The shared voices carry desk sizes of 11 to 14px as plain
+   numbers, so no token reaches them. This says a larger one with the same weight
+   the design system uses, no more: a page's own size, and the tablet's, still win. */
+:where(:root[data-look='new']:not(:has([data-room='plain']))) {
+  .t-eyebrow, .t-label, .badge, .plaque, .working { font-size: 14.5px; line-height: 1.2; }
+  .t-muted { font-size: 15px; line-height: 1.5; }
+  .t-body { font-size: 16.5px; line-height: 1.5; }
+  .t-data:where(:not([class*='t-data--'])) { font-size: 16px; }
+  .alert-title { font-size: 16.5px; }
+}
 }
