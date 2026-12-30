@@ -121,6 +121,12 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     expect(withSplit.splitSessions).toEqual([{ sessionId: 's2', days: ['2026-05-11', '2026-05-12'] }]);
   });
 
+  test('split sessions are in code-point order of their ids, not a locale\'s: run:B before run:a', () => {
+    const twoDays = (sessionId: string) => [report(sessionId, '2026-05-04T16:00:00.000Z'), report(sessionId, '2026-05-06T16:00:00.000Z')];
+    const result = read([...twoDays('run:a'), ...twoDays('run:B')]);
+    expect(result.state === 'read' && result.splitSessions.map((split) => split.sessionId)).toEqual(['run:B', 'run:a']);
+  });
+
   test('observers are the coaches named, sorted; one report that names no coach empties the list', () => {
     const named = read([
       report('s1', '2026-05-04T16:00:00.000Z', { observerAccountId: 'coach-b' }),

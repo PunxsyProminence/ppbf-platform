@@ -11,8 +11,8 @@
  *                gives one reading per session, its share of chances shown;
  *                energy gives one gym day's check-in answer. Each carries its
  *                gym clock times for TIMING-4, or null when any is not known.
- *                A session on two gym days gives no reading and is listed
- *                with its days, in a list every result carries.
+ *                A session on more than one gym day gives no reading and is
+ *                listed with its days, in a list every `read` result carries.
  *   costs     -- what a piece of work cost: delivered sessions, recorded
  *                minutes and session load, each a number or "not known" with
  *                its reason. Nothing is divided by a cost here.
@@ -81,7 +81,7 @@ export interface ImprovementReading {
   readonly times: readonly string[] | null;
 }
 
-/** A session whose reports fall on two gym days, or on a day its `day:` key does not name, with those days, sorted. */
+/** A session whose reports fall on more than one gym day, or on a day its `day:` key does not name, with those days, sorted. */
 export interface SplitSession {
   readonly sessionId: string;
   readonly days: readonly string[];
@@ -198,11 +198,13 @@ function daysOfSession(sessionId: string, reports: readonly BehaviourObservation
  * every admitted person's report of the session, a disputed one included, and
  * so are its clock times.
  *
- * A session whose reports fall on two gym days, or on a day its `day:` key
- * does not name, gives no reading: it is never placed on one of them, and is
- * listed in `splitSessions` with its days, as the lesson path drops one
- * (lessons.ts splitSessions; App Overwatch 8225780499 LOW 5, 8227183934 item
- * 3). Such a session is one whose reports were dated either side of midnight,
+ * A session whose reports fall on more than one gym day, or on a day its
+ * `day:` key does not name, gives no reading: it is never placed on one of
+ * them, and is listed in `splitSessions` with its days, sorted by session id
+ * in code-point order, whatever the host's locale. The lesson path drops a
+ * session too when it cannot be placed, one that straddles the work's start
+ * (lessons.ts splitSessions); App Overwatch 8225780499 LOW 5, 8227183934 item
+ * 3. Such a session is one whose reports were dated either side of midnight,
  * one typed after midnight and dated then included (behaviourObservations.ts
  * dates a report without a time when it is saved), and nothing here can
  * repair one. A report whose time cannot be read, or a `day:` key that names no
@@ -255,7 +257,7 @@ export function behaviourReadings(input: {
     readings: Object.freeze(readings),
     leftOut,
     disputedAttempts: Object.freeze([...disputedEpisodeKeys].sort()),
-    splitSessions: Object.freeze(splitSessions.sort((left, right) => left.sessionId.localeCompare(right.sessionId))),
+    splitSessions: Object.freeze(splitSessions.sort((left, right) => (left.sessionId < right.sessionId ? -1 : left.sessionId > right.sessionId ? 1 : 0))),
   });
 }
 
