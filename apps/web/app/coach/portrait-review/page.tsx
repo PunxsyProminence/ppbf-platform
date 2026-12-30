@@ -3,8 +3,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
+
+import s from '@/app/admin/portrait-review/ProofEnvelopes.module.css';
 
 /**
  * THE COACH'S PORTRAIT REVIEW (lane PRIV).
@@ -58,9 +61,20 @@ function reviewPortraitUrl(item: WaitingPortrait): string {
 }
 
 export default function CoachPortraitReviewPage() {
+  // One page, two drawings: the reads, the locks, the decisions and the words are the same lines, and only what they
+  // are drawn on is chosen here. In the new look, the photographer's proof envelopes on his bench.
+  const newLook = useRoomLook('portraits') === 'new';
+  const hang = (old: string, bench: string, paper = false) =>
+    newLook ? { className: bench, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  // A row drawn as an envelope is still a row: some browsers drop a table's parts when they are laid out as anything else.
+  const part = (role: string) => (newLook ? { role } : {});
+  /** One line on an envelope. Its column's name is written beside it, because the head of the list is not drawn. */
+  const cell = (label: string, bench: string) => (newLook ? { role: 'cell', className: bench, 'data-label': label } : {});
   const [items, setItems] = useState<WaitingPortrait[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
+  // Whose portrait the line above is about, and which way it went. Drawn in the new look only.
+  const [said, setSaid] = useState<{ whose: string; how: Decision | 'failed' }>({ whose: '', how: 'failed' });
   const [busy, setBusy] = useState<Set<string>>(new Set());
   // One face on screen at a time, and none until the coach asks. Keyed on the
   // photograph: a replacement arriving on a reload stays hidden until asked
@@ -118,10 +132,12 @@ export default function CoachPortraitReviewPage() {
         throw new Error(payload.error || 'Unable to record the decision.');
       }
       setActionMessage(decision === 'release' ? 'Portrait released.' : 'Portrait blocked.');
+      setSaid({ whose: item.full_name, how: decision });
     } catch (error) {
       // A refused decision leaves the face up while it is still the same
       // photograph: the coach is still working on it.
       setActionMessage(error instanceof Error ? error.message : 'Unable to record the decision.');
+      setSaid({ whose: item.full_name, how: 'failed' });
     } finally {
       setBusy((prev) => {
         const next = new Set(prev);
@@ -137,11 +153,11 @@ export default function CoachPortraitReviewPage() {
   return (
     <RoleSessionGate allowedRoles={['coach']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Safety</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Portrait Review</h1>
-            <p className="t-body mt-[var(--s3)] max-w-4xl text-[length:var(--t-md)]">
+            <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>Portrait Review</h1>
+            <p {...hang('t-body mt-[var(--s3)] max-w-4xl text-[length:var(--t-md)]', `t-body ${s.lead}`)}>
               Photos your gym&rsquo;s athletes upload wait here until a coach or the gym admin decides. Show a portrait
               and look at it, then release or block it. Blocking deletes the photo.
             </p>
@@ -151,40 +167,40 @@ export default function CoachPortraitReviewPage() {
                 <span className="alert-msg">{errorMessage}</span>
               </p>
             ) : null}
-            {actionMessage ? (
+            {actionMessage && !newLook ? (
               <p role="status" className="t-body mt-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p>
             ) : null}
           </header>
 
           {items === null ? (
-            <div className="empty mt-[var(--s5)]">
+            <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Loading…</div>
             </div>
           ) : errorMessage ? (
-            <div className="empty mt-[var(--s5)]">
+            <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank} ${s.unread}`)}>
               <div className="empty-glyph" aria-hidden="true">✕</div>
               <div className="empty-title">The list could not be loaded</div>
               <div className="empty-msg">The list above is unavailable, not empty. Reload to retry.</div>
             </div>
           ) : items.length === 0 ? (
-            <div className="empty mt-[var(--s5)]">
+            <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Nothing waiting</div>
               <div className="empty-msg">No portraits are waiting for review right now.</div>
             </div>
           ) : (
-            <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger text-[length:var(--t-md)]">
-                <caption className="text-left">Portraits waiting for review</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Uploaded</th>
-                    <th scope="col">Actions</th>
+            <section {...hang('mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.bench)}>
+              <table {...hang('ledger text-[length:var(--t-md)]', s.list)} {...part('table')}>
+                <caption {...hang('text-left', s.tape)}>Portraits waiting for review</caption>
+                <thead {...part('rowgroup')}>
+                  <tr {...part('row')}>
+                    <th scope="col" {...part('columnheader')}>Name</th>
+                    <th scope="col" {...part('columnheader')}>Uploaded</th>
+                    <th scope="col" {...part('columnheader')}>Actions</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody {...part('rowgroup')}>
                   {items.map((item) => {
                     const key = portraitKey(item);
                     const isShown = shownKey === key;
@@ -192,22 +208,22 @@ export default function CoachPortraitReviewPage() {
                     const isBusy = busy.has(item.account_id);
                     return (
                       <Fragment key={item.account_id}>
-                        <tr>
-                          <td>{item.full_name}</td>
-                          <td>{formatGymDateTimeShort(item.pending_since) ?? item.pending_since}</td>
-                          <td>
-                            <div className="flex flex-col gap-[var(--s2)]">
+                        <tr {...(newLook ? { role: 'row', className: `${s.envelope} ${isShown ? s.open : ''}`, 'data-paper': true } : {})}>
+                          <td {...cell('Name', s.whose)}>{item.full_name}</td>
+                          <td {...cell('Uploaded', s.when)}>{formatGymDateTimeShort(item.pending_since) ?? item.pending_since}</td>
+                          <td {...cell('Actions', s.act)}>
+                            <div {...(newLook ? { className: s.levers, 'data-own': true } : { className: 'flex flex-col gap-[var(--s2)]' })}>
                               <button
                                 type="button"
                                 onClick={() => setShownKey(isShown ? null : key)}
-                                className={`btn--lever ${TAP}`}
+                                {...hang(`btn--lever ${TAP}`, `${s.show} ${TAP}`)}
                               >
                                 {isShown ? 'Hide portrait' : 'Show portrait'}
                               </button>
                               {isInspected ? null : (
                                 <>
-                                  <span className="stamp stamp--sm stamp--flat">Not viewed</span>
-                                  <p className="t-body max-w-[34ch] text-[length:var(--t-md)]">
+                                  <span {...hang('stamp stamp--sm stamp--flat', `stamp ${s.unseen}`)}>Not viewed</span>
+                                  <p {...hang('t-body max-w-[34ch] text-[length:var(--t-md)]', s.why)}>
                                     Look at this portrait before releasing it. Blocking does not require it.
                                   </p>
                                 </>
@@ -216,7 +232,7 @@ export default function CoachPortraitReviewPage() {
                                 type="button"
                                 disabled={isBusy || !isInspected}
                                 onClick={() => void decide(item, 'release')}
-                                className={`btn--lever ${TAP} disabled:opacity-50`}
+                                {...hang(`btn--lever ${TAP} disabled:opacity-50`, `${s.yes} ${TAP}`)}
                               >
                                 Release
                               </button>
@@ -224,7 +240,7 @@ export default function CoachPortraitReviewPage() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void decide(item, 'block')}
-                                className={`btn--lever ${TAP} disabled:opacity-50`}
+                                {...hang(`btn--lever ${TAP} disabled:opacity-50`, `${s.no} ${TAP}`)}
                               >
                                 Block
                               </button>
@@ -232,10 +248,10 @@ export default function CoachPortraitReviewPage() {
                           </td>
                         </tr>
                         {isShown ? (
-                          <tr>
-                            <td colSpan={3}>
-                              <div className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_.28)] p-[var(--s4)]">
-                                <p className="t-label">Portrait under review — {item.full_name}</p>
+                          <tr {...(newLook ? { role: 'row', className: s.print } : {})}>
+                            <td colSpan={3} {...part('cell')}>
+                              <div {...hang('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_.28)] p-[var(--s4)]', `${s.mount} ${isInspected && !unavailable.has(key) ? s.seen : ''}`, true)}>
+                                <p {...hang('t-label', `t-label ${s.of}`)}>Portrait under review — {item.full_name}</p>
                                 {/* A bare <img>, never next/image: the optimizer would keep a
                                     server-side copy of an undecided athlete's face. */}
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -266,7 +282,7 @@ export default function CoachPortraitReviewPage() {
                                   }}
                                 />
                                 {unavailable.has(key) ? (
-                                  <div className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                                  <div {...hang('mt-[var(--s3)] flex flex-col gap-[var(--s2)]', s.gone)}>
                                     <span className="stamp stamp--sm stamp--flat">Portrait unavailable</span>
                                     <p className="t-body max-w-[60ch] text-[length:var(--t-md)]">
                                       This photo could not be loaded, so it cannot be released. Someone may already
@@ -287,7 +303,20 @@ export default function CoachPortraitReviewPage() {
             </section>
           )}
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          {/* What became of the last decision, held in sight at the foot of the window, with whose portrait it was: it can
+              land while somebody else's is open. */}
+          {newLook ? (
+            <div role="status" className={s.said}>
+              {actionMessage ? (
+                <div className={`${s.word} ${s[said.how]}`} data-paper>
+                  {said.whose ? <b>{said.whose}:</b> : null}
+                  <p>{actionMessage}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div {...hang('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome className={`btn btn--ghost ${TAP}`} />
           </div>
         </div>
