@@ -406,6 +406,11 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'BANDS_DISAGREE', episodeAnswers: { w4: 'not_known' } },
   },
   {
+    id: 'bands-no-episode-bar', why: 'the crossed bands with no ruling C values for episodes: every answer is not known, so no band has a leader. Only ruling C\'s abstention is set aside, not its missing values, so nothing is named and the bands do not disagree',
+    episodes: crossed(), standings: allClear(KA, KB), values: { ...twoBands([5]), episodeBar: null }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null } },
+  },
+  {
     id: 'practice-and-not-known-three', why: 'three options: A and C seen only in practice, B not known. The pieces of work are not all one standing, so A, practice-only, is not named',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }]), standings: allClear(KA, KB, KC),
     settings: { w1: { standing: 'practice_only' }, w2: { standing: 'not_known' }, w3: { standing: 'practice_only' } }, values: VALUES, arms: ARMS,

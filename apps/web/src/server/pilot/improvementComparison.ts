@@ -269,8 +269,9 @@ const ascending = (edges: unknown): boolean => Array.isArray(edges)
 
 /**
  * The highest confidence taken: a numerical bound, not a policy (App Overwatch, #3191 comment 8228030633). From 0.5 up
- * to it the t multiple is within 1e-7 of the exact figure (measured on a 0.0001 grid at 1 to 200 degrees of freedom);
- * above it betaQuantile's stop at an absolute 1e-12 makes the range too narrow, by up to 3.6e-6 at 0.9999 and df 1.
+ * to it the t multiple is within 1e-7 of the exact figure (measured in steps of 0.0001 at 17 degrees of freedom from 1
+ * to 200). Above it, betaQuantile's stop at an absolute 1e-12 leaves t too small, by up to 3.6e-6 of it at one degree
+ * of freedom below 0.9999, so the range is too narrow.
  */
 const MAX_CONFIDENCE = 0.999;
 
