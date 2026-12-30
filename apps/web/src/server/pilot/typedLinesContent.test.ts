@@ -290,6 +290,7 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       const isS5 = (field: string) => field === 'skill_id' && [
         'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
         'AI draft, lane ALGO-IMPROVE-S5B-FOOTWORK, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+        'AI draft, lane ALGO-IMPROVE-S5C-TECHNICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
       ].includes(labels[field]?.draft);
       expect({ drill: drill.drill_id, fields: Object.keys(labels).filter((field) => !isR7(field) && !isS5(field)).sort() }).toEqual({ drill: drill.drill_id, fields: LABELLED });
       for (const field of LABELLED) {
