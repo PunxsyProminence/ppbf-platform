@@ -44,7 +44,11 @@ import {
   msFromMediaSeconds,
 } from '@/src/lib/clipTime';
 import ClusterNav from '@/components/ClusterNav';
+import { Laid, Pulled, useBench } from '../bench';
+import s from '../TapeBench.module.css';
+import t from './MarkBench.module.css';
 import RemarkStart from './RemarkStart';
+import { Said, useSaid, type Place, type Word } from './Said';
 
 /**
  * THE ANNOTATION BENCH -- one coach, one clip, one independent reading.
@@ -452,35 +456,38 @@ function withReceiver(draft: EventDraft, actorTrack: string, events: readonly An
  * either athlete.
  */
 function ReceivedTally({ events }: { readonly events: readonly AnnotationEvent[] }) {
+  const { newLook, lay } = useBench('teachShadow');
+  // Turned on its side on a narrow screen (MarkBench.module.css), it is still a table to a screen reader.
+  const is = (role: string) => (newLook ? { role } : {});
   const tallies = tallyReceivedContacts(events);
   const unreadable = tallies.reduce((sum, row) => sum + row.unreadable, 0);
   return (
-    <div className="mt-[var(--s4)]" data-testid="received-tally">
-      <h3 className="t-label">Contacts taken, in your labels of this clip</h3>
-      <table className="mt-[var(--s2)] w-full text-left">
-        <thead>
-          <tr>
-            <th scope="col" className="t-eyebrow">Fighter</th>
-            <th scope="col" className="t-eyebrow">All taken</th>
-            <th scope="col" className="t-eyebrow">Head, all</th>
-            <th scope="col" className="t-eyebrow">Torso, all</th>
-            <th scope="col" className="t-eyebrow">Clean: head / torso / elsewhere</th>
-            <th scope="col" className="t-eyebrow">Guard or arms</th>
-            <th scope="col" className="t-eyebrow">Non-target</th>
-            <th scope="col" className="t-eyebrow">Place not seen</th>
+    <div {...lay('mt-[var(--s4)]', t.tally)} data-testid="received-tally">
+      <h3 {...lay('t-label', t.small)}>Contacts taken, in your labels of this clip</h3>
+      <table {...lay('mt-[var(--s2)] w-full text-left', undefined)} {...is('table')}>
+        <thead {...is('rowgroup')}>
+          <tr {...is('row')}>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Fighter</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>All taken</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Head, all</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Torso, all</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Clean: head / torso / elsewhere</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Guard or arms</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Non-target</th>
+            <th scope="col" className="t-eyebrow" {...is('columnheader')}>Place not seen</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody {...is('rowgroup')}>
           {tallies.map((row) => (
-            <tr key={row.receiver}>
-              <th scope="row" className="t-body">{actorLabel(row.receiver)}</th>
-              <td className="t-data">{row.total}</td>
-              <td className="t-data">{row.head}</td>
-              <td className="t-data">{row.torso}</td>
-              <td className="t-data">{row.clean.head} / {row.clean.torso} / {row.clean.elsewhere}</td>
-              <td className="t-data">{row.guardOrArms}</td>
-              <td className="t-data">{row.nonTarget}</td>
-              <td className="t-data">{row.placeNotSeen}</td>
+            <tr key={row.receiver} {...is('row')}>
+              <th scope="row" className="t-body" {...is('rowheader')}>{actorLabel(row.receiver)}</th>
+              <td className="t-data" {...is('cell')}>{row.total}</td>
+              <td className="t-data" {...is('cell')}>{row.head}</td>
+              <td className="t-data" {...is('cell')}>{row.torso}</td>
+              <td className="t-data" {...is('cell')}>{row.clean.head} / {row.clean.torso} / {row.clean.elsewhere}</td>
+              <td className="t-data" {...is('cell')}>{row.guardOrArms}</td>
+              <td className="t-data" {...is('cell')}>{row.nonTarget}</td>
+              <td className="t-data" {...is('cell')}>{row.placeNotSeen}</td>
             </tr>
           ))}
         </tbody>
@@ -545,8 +552,8 @@ export default function CoachCalibrationPage() {
 
   const [streamUrl, setStreamUrl] = useState('');
   const [streamNotice, setStreamNotice] = useState('');
-  const [refusal, setRefusal] = useState('');
-  const [notice, setNotice] = useState('');
+  const { newLook, lay } = useBench('teachShadow');
+  const { refusal, setRefusal, notice, setNotice, from, stayed } = useSaid();
   const [busy, setBusy] = useState(false);
 
   const [currentMs, setCurrentMs] = useState(0);
@@ -554,6 +561,9 @@ export default function CoachCalibrationPage() {
   const [rate, setRate] = useState(1);
   const [draft, setDraft] = useState<EventDraft | null>(null);
   const [confirmingSubmit, setConfirmingSubmit] = useState(false);
+  /** Which form this is, of those opened since the page was: a refusal belongs to one of them. */
+  const [formNumber, setFormNumber] = useState(0);
+  const openForm = (next: EventDraft) => { setDraft(next); setFormNumber((n) => n + 1); };
 
   /* Body-point marking: which moment is open on the picture, which point the
      next tap is for, and the placements the coach can take back (local, per
@@ -655,7 +665,7 @@ export default function CoachCalibrationPage() {
       }
     })();
     return () => controller.abort();
-  }, []);
+  }, [setRefusal]);
 
   const loadClips = useCallback(async (nextProjectId: string) => {
     const request = ++clipsRequestRef.current;
@@ -685,7 +695,7 @@ export default function CoachCalibrationPage() {
       // Offline: no line is shown, because no clips were read.
       if (!stale()) setClipsRead('unread');
     }
-  }, []);
+  }, [setRefusal]);
 
   /**
    * The stream, from teaching's own playback door -- never the Film Study
@@ -820,7 +830,7 @@ export default function CoachCalibrationPage() {
     await loadStream(payload.clip.video_session_id);
     if (passShown.current !== shownBefore) return;
     await loadBodyData(payload.set ?? null);
-  }, [loadBodyData, loadStream]);
+  }, [loadBodyData, loadStream, setNotice, setRefusal]);
 
   /** The caller's latest pass on a clip and its events, read again, or the
    * refusal's sentence. Nothing on screen changes. */
@@ -853,7 +863,7 @@ export default function CoachCalibrationPage() {
       return;
     }
     await showPass(latest.set, latest.events);
-  }, [readLatestPass, showPass]);
+  }, [readLatestPass, showPass, setRefusal]);
 
   /* ------------------------------------------------------------------ *
    * Transport. Every position that reaches the media element or a form
@@ -971,7 +981,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [clip, loadBodyData]);
+  }, [clip, loadBodyData, setNotice, setRefusal]);
 
   /* A re-mark (item 3). The server opens the next pass, empty, and from then
      on serves its annotator only that pass (blinding.ts rule 1). So:
@@ -1038,7 +1048,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, readLatestPass, showPass]);
+  }, [annotationSet, clip, readLatestPass, showPass, setNotice, setRefusal]);
 
   const saveDraft = useCallback(async () => {
     if (!draft || !annotationSet || !clip) return;
@@ -1134,7 +1144,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, draft, isBodyPointSet, editsInPlace, reloadEvents]);
+  }, [annotationSet, clip, draft, isBodyPointSet, editsInPlace, reloadEvents, setNotice, setRefusal]);
 
   const removeEvent = useCallback(async (eventId: string) => {
     if (!annotationSet || !clip) return;
@@ -1160,7 +1170,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, reloadEvents]);
+  }, [annotationSet, clip, reloadEvents, setNotice, setRefusal]);
 
   /* ------------------------------------------------------------------ *
    * Body-point writes. Each goes to its own route; the response is folded
@@ -1219,7 +1229,7 @@ export default function CoachCalibrationPage() {
       return { ok: false, code: refusal.code, message: refusal.message };
     }
     return { ok: true, payload: (await response.json()) as Record<string, unknown> };
-  }, [annotationSet, clip, reloadEvents]);
+  }, [annotationSet, clip, reloadEvents, setNotice]);
 
   /** Pause on the moment's time: the picture the coach marks. The browser
    * shows its nearest frame to that time; the stored time is the moment's. */
@@ -1301,7 +1311,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, bodyWrite, currentMs, loadBodyData, selectMoment]);
+  }, [annotationSet, bodyWrite, currentMs, loadBodyData, selectMoment, setNotice, setRefusal]);
 
   const closeMoment = useCallback(async () => {
     if (busy) return;
@@ -1332,7 +1342,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeMomentId, annotationSet, bodyWrite, loadBodyData]);
+  }, [activeMomentId, annotationSet, bodyWrite, loadBodyData, setNotice, setRefusal]);
 
   /** One point, one request: placed with its picture fraction, or not
    * visible with none. The server answers with every point on the moment.
@@ -1368,7 +1378,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeMoment, bodyWrite, replaceMoment]);
+  }, [activeMoment, bodyWrite, replaceMoment, setRefusal]);
 
   /** Unmarks a point. On the undo stack like a placement, so that undoing
    * after a Clear puts the mark back rather than resurrecting an older one. */
@@ -1396,7 +1406,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeMoment, bodyWrite, replaceMoment]);
+  }, [activeMoment, bodyWrite, replaceMoment, setRefusal]);
 
   /** Takes back the last change to a point on this moment: the point goes
    * back to what it was before (its earlier mark, or no mark at all). The
@@ -1436,7 +1446,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeMoment, bodyWrite, replaceMoment]);
+  }, [activeMoment, bodyWrite, replaceMoment, setRefusal]);
 
   const setStanceType = useCallback(async (eventId: string, stanceType: string) => {
     if (!annotationSet) return;
@@ -1454,7 +1464,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, bodyWrite, loadBodyData]);
+  }, [annotationSet, bodyWrite, loadBodyData, setRefusal]);
 
   const submitSet = useCallback(async () => {
     if (!annotationSet || !clip) return;
@@ -1498,7 +1508,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, events, loadBodyData, reloadEvents]);
+  }, [annotationSet, clip, events, loadBodyData, reloadEvents, setNotice, setRefusal]);
 
   /**
    * THE SUBMIT GATE, driven by the server's missing list and nothing else.
@@ -1539,7 +1549,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, isBodyPointSet, loadBodyData]);
+  }, [annotationSet, isBodyPointSet, loadBodyData, setNotice, setRefusal]);
 
   /* Whether the Submit button may be pressed on a body-point set: never while
      the marks are unread (nothing to gate on), and not while the last read's
@@ -1561,6 +1571,29 @@ export default function CoachCalibrationPage() {
   }, [streamUrl]);
 
   const selectedClipRow = clips.find((row) => row.calibration_clip_id === clipId) ?? null;
+
+  /* On the bench a word stands where the press it answers was made, or, when that part of the page has gone (a removed
+     event, a closed moment, a clip that could not be opened), at the head of the reading, or of the page. */
+  const placeOf = ({ at }: Word, worked: boolean): Place => {
+    if (!clip) return 'top';
+    const id = at.slice(at.indexOf(':') + 1);
+    const pointed = bodyDataForSet?.expected_points ?? null;
+    if (at === 'clip') return streamUrl ? at : 'pass';
+    if (at.startsWith('event:')) return !worked && events.some((row) => row.event_id === id) ? at : 'pass';
+    if (at.startsWith('points:')) return pointed && events.some((row) => row.event_id === id) ? at : 'pass';
+    if (at.startsWith('moment:') || at.startsWith('row:')) return activeMoment && pointed && id.split('/')[0] === activeMoment.body_moment_id ? at : 'pass';
+    // A refusal is about the form that was refused, never about the next one opened in its place.
+    if (at.startsWith('form:')) return worked || id === String(formNumber) ? 'form' : 'pass';
+    return at;
+  };
+  const refusedAt = placeOf(refusal, false);
+  // What an event's own buttons say when they worked is that it is gone, or changed: it is about the reading, not that row.
+  const noticedAt = placeOf(notice, true);
+  const said = (...places: Place[]) => {
+    const refused = newLook && places.includes(refusedAt) ? refusal.text : '';
+    const noticed = newLook && places.includes(noticedAt) ? notice.text : '';
+    return refused || noticed ? <Said refusal={refused} notice={noticed} stayed={stayed} className={`${s.alarms} ${t.said}`} /> : null;
+  };
 
   return (
     /* The gym-floor shell, not a hand-rolled <main>. It supplies the room --
@@ -1602,16 +1635,21 @@ export default function CoachCalibrationPage() {
 
   function renderBench(labelling: boolean) {
     return (
-      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)] p-[var(--s5)]">
-          <header>
-            <p className="t-eyebrow">Teach Shadow</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+      <div {...lay('mx-auto w-full max-w-5xl space-y-[var(--s5)] p-[var(--s5)]', `${s.room} ${t.marking}`)}>
+          <header {...lay(undefined, s.bench)}>
+            <Laid on={newLook}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Teach Shadow</p>
+            <Pulled on={newLook}>
+            <h1 {...lay('t-command mt-[var(--s3)]', undefined)} style={{ fontSize: newLook ? 'clamp(26px, 8vw, 54px)' : 'var(--t-xl)' }}>
               Clip Annotation
             </h1>
+            </Pulled>
             {/* The other Teach Shadow pages refuse a labelling session, so
                 their doors are not drawn for one. */}
             {labelling ? null : <ClusterNav cluster="teach-shadow" />}
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            </Laid>
+            <Laid on={newLook} className={s.told}>
+            <p {...lay('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', undefined)}>
               Watch the clip and label what you saw, from the fixed vocabulary. Two coaches label
               the same clip separately, and neither sees the other&apos;s answers -- the point is to
               measure where trained people disagree, not to grade a boxer. Nothing recorded here
@@ -1624,28 +1662,30 @@ export default function CoachCalibrationPage() {
                 <Link href="/coach/video-analysis" className="btn btn--ghost">Coach video console</Link>
               </p>
             )}
+            </Laid>
           </header>
 
-          {refusal ? (
+          {said('top')}
+          {!newLook && refusal.text ? (
             <div className="alert alert--warning" role="alert">
               <div className="alert-body">
                 <p className="alert-title">Refused</p>
-                <p className="t-body">{refusal}</p>
+                <p className="t-body">{refusal.text}</p>
               </div>
             </div>
           ) : null}
 
-          {notice ? (
+          {!newLook && notice.text ? (
             <div className="alert alert--info" role="status">
               <div className="alert-body">
-                <p className="t-body">{notice}</p>
+                <p className="t-body">{notice.text}</p>
               </div>
             </div>
           ) : null}
 
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">Study and clip</h2>
-            <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
+          <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.carton} ${t.carton}`, true)}>
+            <h2 {...lay('t-eyebrow', s.name)}>Study and clip</h2>
+            <div {...lay('mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2', t.two)}>
               <div className="field">
                 <label htmlFor="calibration-project" className="t-label">Calibration project</label>
                 <select
@@ -1654,6 +1694,7 @@ export default function CoachCalibrationPage() {
                   value={projectId}
                   onChange={(e) => {
                     const next = e.target.value;
+                    from('top');
                     setProjectId(next);
                     setClip(null);
                     setAnnotationSet(null);
@@ -1679,6 +1720,7 @@ export default function CoachCalibrationPage() {
                   disabled={clips.length === 0}
                   onChange={(e) => {
                     const next = e.target.value;
+                    from('top');
                     setClipId(next);
                     void loadWorkspace(next);
                   }}
@@ -1711,7 +1753,7 @@ export default function CoachCalibrationPage() {
               </p>
             ) : null}
             {projectsRead === 'unread' ? (
-              <p role="alert" className="t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]">
+              <p role="alert" {...lay('t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]', s.refused)}>
                 The studies could not be read. Reload and try again.
               </p>
             ) : null}
@@ -1736,14 +1778,14 @@ export default function CoachCalibrationPage() {
           </section>
 
           {clip ? (
-            <section className="frame">
+            <section {...lay('frame', t.bed)}>
               <div className="rivet rivet--tl" />
               <div className="rivet rivet--tr" />
               <div className="rivet rivet--bl" />
               <div className="rivet rivet--br" />
-              <div className="frame-in mat-leather p-[var(--s4)]">
-                <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-                  <h2 className="t-eyebrow">
+              <div {...lay('frame-in mat-leather p-[var(--s4)]', undefined)}>
+                <div {...lay('flex flex-wrap items-center justify-between gap-[var(--s3)]', t.head)}>
+                  <h2 {...lay('t-eyebrow', s.name)}>
                     Clip {clip.clip_code} · {formatMediaOffset(clip.start_ms)} to{' '}
                     {formatMediaOffset(clip.end_ms)}
                   </h2>
@@ -1774,11 +1816,11 @@ export default function CoachCalibrationPage() {
                   /* The wrapper is the tap layer's frame: it hugs the video
                      (inline-block, no margin of its own) so the overlay's
                      picture offsets are measured from the video's own box. */
-                  <div className="relative mt-[var(--s3)] inline-block w-full">
+                  <div {...lay('relative mt-[var(--s3)] inline-block w-full', t.picture, true)}>
                     <video
                       ref={videoRef}
                       data-testid="calibration-player"
-                      className="block w-full max-h-[440px] rounded-[var(--r-sm)] bg-[var(--hide-950)]"
+                      {...lay('block w-full max-h-[440px] rounded-[var(--r-sm)] bg-[var(--hide-950)]', undefined)}
                       src={streamUrl}
                       preload="metadata"
                       onLoadedMetadata={() => seekTo(clip.start_ms)}
@@ -1802,20 +1844,22 @@ export default function CoachCalibrationPage() {
                         activePointCode={canEdit ? pointToPlace : null}
                         disabled={!canEdit || busy || !heldOnMoment}
                         onPlace={(at) => {
+                          from('clip');
                           if (pointToPlace) void markPoint(pointToPlace, { state: 'placed', ...at }, true);
                         }}
-                        onTapOutsidePicture={() => setNotice('That tap was outside the picture. Nothing was placed.')}
+                        onTapOutsidePicture={() => { from('clip'); setNotice('That tap was outside the picture. Nothing was placed.'); }}
                       />
                     ) : null}
                   </div>
                 ) : null}
+                {said('clip')}
 
-                <p className="t-data mt-[var(--s3)]" data-testid="playhead">
+                <p {...lay('t-data mt-[var(--s3)]', t.playhead)} data-testid="playhead">
                   Playhead {formatMediaOffset(currentMs)} (video time) ·{' '}
                   {formatMediaOffset(currentMs - clip.start_ms)} into the clip
                 </p>
 
-                <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+                <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]', t.deck)}>
                   <button type="button" className="btn" onClick={togglePlay}>
                     {playing ? 'Pause' : 'Play'}
                   </button>
@@ -1842,7 +1886,8 @@ export default function CoachCalibrationPage() {
                   </button>
                 </div>
 
-                <div className="field mt-[var(--s3)]">
+                <Laid on={newLook} className={t.wind}>
+                <div {...lay('field mt-[var(--s3)]', undefined)}>
                   <label htmlFor="clip-scrub" className="t-label">Seek within the clip</label>
                   <input
                     id="clip-scrub"
@@ -1856,7 +1901,7 @@ export default function CoachCalibrationPage() {
                   />
                 </div>
 
-                <div className="field mt-[var(--s3)] max-w-[220px]">
+                <div {...lay('field mt-[var(--s3)] max-w-[220px]', undefined)}>
                   <label htmlFor="playback-rate" className="t-label">Playback speed</label>
                   <select
                     id="playback-rate"
@@ -1869,40 +1914,42 @@ export default function CoachCalibrationPage() {
                     ))}
                   </select>
                 </div>
+                </Laid>
               </div>
             </section>
           ) : null}
 
+          {said('pass')}
           {clip && !annotationSet ? (
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h2 className="t-eyebrow">Your pass</h2>
-              <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.sheet, true)}>
+              <h2 {...lay('t-eyebrow', s.name)}>Your pass</h2>
+              <p {...lay('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', undefined)}>
                 You have not opened a set for this clip. Opening one records that this reading is
                 yours; it is not visible to the other annotator, and it can be submitted only once.
               </p>
-              <button type="button" className="btn mt-[var(--s3)]" disabled={busy} onClick={() => { void startSet(); }}>
+              <button type="button" className="btn mt-[var(--s3)]" disabled={busy} onClick={() => { from('pass'); void startSet(); }}>
                 Open my annotation set
               </button>
             </section>
           ) : null}
 
           {annotationSet ? (
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-              <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-                <h2 className="t-eyebrow">What you saw ({events.length})</h2>
+            <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.sheet} ${t.near}`, true)}>
+              <div {...lay('flex flex-wrap items-center justify-between gap-[var(--s3)]', t.head)}>
+                <h2 {...lay('t-eyebrow', s.name)}>What you saw ({events.length})</h2>
                 {canEdit ? (
-                  <div className="flex gap-[var(--s2)]">
+                  <div {...lay('flex gap-[var(--s2)]', t.presses)}>
                     <button
                       type="button"
                       className="btn"
-                      onClick={() => clip && setDraft(blankDraft('punch', currentMs, clip))}
+                      onClick={() => clip && openForm(blankDraft('punch', currentMs, clip))}
                     >
                       Add punch
                     </button>
                     <button
                       type="button"
                       className="btn"
-                      onClick={() => clip && setDraft(blankDraft('defense', currentMs, clip))}
+                      onClick={() => clip && openForm(blankDraft('defense', currentMs, clip))}
                     >
                       Add defense
                     </button>
@@ -1910,7 +1957,7 @@ export default function CoachCalibrationPage() {
                       <button
                         type="button"
                         className="btn"
-                        onClick={() => clip && setDraft(blankDraft(RECEIVED_PUNCH_EVENT_CLASS, currentMs, clip))}
+                        onClick={() => clip && openForm(blankDraft(RECEIVED_PUNCH_EVENT_CLASS, currentMs, clip))}
                       >
                         Add received punch
                       </button>
@@ -1920,7 +1967,7 @@ export default function CoachCalibrationPage() {
               </div>
 
               {!canEdit ? (
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                <p {...lay('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', undefined)}>
                   This set was submitted{annotationSet.submitted_at ? '' : ''} and is read-only. It
                   cannot be reopened, here or anywhere else -- a pass that could be revised after
                   seeing the other annotator&apos;s work would not be an independent reading.
@@ -1934,7 +1981,7 @@ export default function CoachCalibrationPage() {
                     stamped {project.ontology_version}, so it cannot be re-marked.
                   </p>
                 ) : (
-                  <RemarkStart passNumber={passNumber} busy={busy} onRemark={() => { void remarkSet(); }} />
+                  <RemarkStart passNumber={passNumber} busy={busy} onRemark={() => { from('pass'); void remarkSet(); }} />
                 )
               ) : null}
 
@@ -1944,18 +1991,18 @@ export default function CoachCalibrationPage() {
                   saw nothing to label&quot; -- and may be submitted as one.
                 </p>
               ) : (
-                <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
+                <ul {...lay('mt-[var(--s3)] space-y-[var(--s2)]', t.marks)}>
                   {events.map((event) => (
                     <li
                       key={event.event_id}
                       data-testid="annotation-event"
-                      className="rounded-[var(--r-sm)] border border-[color:rgba(255,255,255,.12)] p-[var(--s3)]"
+                      {...lay('rounded-[var(--r-sm)] border border-[color:rgba(255,255,255,.12)] p-[var(--s3)]', t.mark)}
                     >
-                      <p className="t-data">
+                      <p {...lay('t-data', t.what)}>
                         {label(event.event_class)} · {formatMediaOffset(event.start_ms)} to{' '}
                         {formatMediaOffset(event.end_ms)} · {actorLabel(event.actor_track)}
                       </p>
-                      <p className="t-body mt-[var(--s2)]">{describeEvent(event)}</p>
+                      <p {...lay('t-body mt-[var(--s2)]', t.seen)}>{describeEvent(event)}</p>
                       {event.event_class === RECEIVED_PUNCH_EVENT_CLASS ? (
                         <p className="t-muted mt-[var(--s2)]">{receivedFromText(event, events)}</p>
                       ) : null}
@@ -1984,13 +2031,13 @@ export default function CoachCalibrationPage() {
                           : null;
                         return (
                           <>
-                            <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
+                            <div {...lay('mt-[var(--s2)] flex gap-[var(--s2)]', t.does)}>
                               <button
                                 type="button"
                                 className="btn btn--ghost"
                                 disabled={busy || marksUnread}
                                 onClick={() => {
-                                  setDraft(draftFromEvent(event));
+                                  openForm(draftFromEvent(event));
                                 }}
                               >
                                 Edit
@@ -2001,7 +2048,7 @@ export default function CoachCalibrationPage() {
                                 disabled={busy || marksUnread}
                                 onClick={() => {
                                   if (holdsMarks || namedByReceived) setConfirmingEventAction({ eventId: event.event_id, action: 'delete' });
-                                  else void removeEvent(event.event_id);
+                                  else { from(`event:${event.event_id}`); void removeEvent(event.event_id); }
                                 }}
                               >
                                 Delete
@@ -2040,6 +2087,7 @@ export default function CoachCalibrationPage() {
                                       disabled={busy}
                                       onClick={() => {
                                         setConfirmingEventAction(null);
+                                        from(`event:${event.event_id}`);
                                         void removeEvent(event.event_id);
                                       }}
                                     >
@@ -2055,6 +2103,7 @@ export default function CoachCalibrationPage() {
                           </>
                         );
                       })() : null}
+                      {said(`event:${event.event_id}`)}
                     </li>
                   ))}
                 </ul>
@@ -2065,7 +2114,7 @@ export default function CoachCalibrationPage() {
           ) : null}
 
           {annotationSet && bodyNotice ? (
-            <div className="alert alert--warning" role="alert">
+            <div {...lay('alert alert--warning', `alert alert--warning ${s.alarm}`)} role="alert">
               <div className="alert-body">
                 <p className="alert-title">Body points could not be read</p>
                 <p className="t-body">{bodyNotice}</p>
@@ -2080,19 +2129,26 @@ export default function CoachCalibrationPage() {
               moments={bodyDataForSet.moments}
               stanceLabels={bodyDataForSet.stance_labels}
               missing={bodyDataForSet.missing}
+              wear={newLook ? { sheet: `${s.sheet} ${t.points}`, name: s.name } : undefined}
+              said={(eventId) => said(`points:${eventId}`)}
               controls={canEdit ? {
                 busy,
                 activeMomentId,
                 onOpenMoment: (event, slot) => {
                   const row = events.find((e) => e.event_id === event.event_id);
+                  from(`points:${event.event_id}`);
                   if (row) void openMoment(row, slot);
                 },
                 onSelectMoment: (momentId) => {
                   const moment = bodyDataForSet.moments.find((row) => row.body_moment_id === momentId);
+                  if (moment) from(`points:${moment.event_id}`);
                   if (moment) void selectMoment(moment);
                 },
-                onRemoveMoment: (momentId) => { void removeMoment(momentId); },
-                onSetStance: (eventId, stanceType) => { void setStanceType(eventId, stanceType); },
+                onRemoveMoment: (momentId) => {
+                  from(`points:${bodyDataForSet.moments.find((row) => row.body_moment_id === momentId)?.event_id ?? ''}`);
+                  void removeMoment(momentId);
+                },
+                onSetStance: (eventId, stanceType) => { from(`points:${eventId}`); void setStanceType(eventId, stanceType); },
               } : undefined}
             />
           ) : null}
@@ -2106,20 +2162,22 @@ export default function CoachCalibrationPage() {
               disabled={!canEdit || busy}
               canUndo={undoStack.length > 0}
               awayFromMoment={!heldOnMoment}
+              wear={newLook ? { sheet: `${s.sheet} ${t.moment}`, name: s.name } : undefined}
+              said={(code) => said(code === null ? `moment:${activeMoment.body_moment_id}` : `row:${activeMoment.body_moment_id}/${code}`)}
               onSelectPoint={(code) => { if (!busy) setActivePointCode(code); }}
-              onNotVisible={(code) => { void markPoint(code, { state: 'not_visible' }, true); }}
-              onClearPoint={(code) => { void clearPoint(code, true); }}
-              onUndo={() => { void undoPlacement(); }}
-              onSetLeadSide={(value) => { void relabelMoment('lead_side', value); }}
-              onSetGuard={(value) => { void relabelMoment('guard_type', value); }}
+              onNotVisible={(code) => { from(`row:${activeMoment.body_moment_id}/${code}`); void markPoint(code, { state: 'not_visible' }, true); }}
+              onClearPoint={(code) => { from(`row:${activeMoment.body_moment_id}/${code}`); void clearPoint(code, true); }}
+              onUndo={() => { from(`moment:${activeMoment.body_moment_id}`); void undoPlacement(); }}
+              onSetLeadSide={(value) => { from(`moment:${activeMoment.body_moment_id}`); void relabelMoment('lead_side', value); }}
+              onSetGuard={(value) => { from(`moment:${activeMoment.body_moment_id}`); void relabelMoment('guard_type', value); }}
               onGoToMoment={() => holdOnMoment(activeMoment.observation_ms)}
               onClose={() => { void closeMoment(); }}
             />
           ) : null}
 
           {draft && clip && canEdit ? (
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h2 className="t-eyebrow">
+            <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.sheet} ${t.form}`, true)}>
+              <h2 {...lay('t-eyebrow', s.name)}>
                 {draft.replacingEventId ? (editsInPlace ? 'Edit event' : 'Replace event') : `New ${label(draft.eventClass)}`}
               </h2>
               {draft.replacingEventId && editsInPlace ? (
@@ -2136,7 +2194,7 @@ export default function CoachCalibrationPage() {
                 </p>
               ) : null}
 
-              <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
+              <div {...lay('mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2', t.two)}>
                 {/* On a body-point set the two fighters are a fixed choice
                     (OD-2026-10-08-005 A-Q10a), and each person's actions go
                     on their own events (OD-2026-10-03-006); the server refuses
@@ -2201,7 +2259,7 @@ export default function CoachCalibrationPage() {
                   </>
                 )}
 
-                <div className="field">
+                <div {...lay('field', `field ${t.timed}`)}>
                   <label htmlFor="draft-start" className="t-label">Start (ms, video time)</label>
                   <input
                     id="draft-start"
@@ -2225,7 +2283,7 @@ export default function CoachCalibrationPage() {
                   </button>
                 </div>
 
-                <div className="field">
+                <div {...lay('field', `field ${t.timed}`)}>
                   <label htmlFor="draft-end" className="t-label">End (ms, video time)</label>
                   <input
                     id="draft-end"
@@ -2431,7 +2489,7 @@ export default function CoachCalibrationPage() {
                   (OD-2026-10-02-011 3a), so the database requires contact_ms
                   on a contact result and the field is asked in the open. */}
               {isBodyPointSet && draft.eventClass !== 'defense' ? (
-                <div className="field mt-[var(--s3)] md:max-w-[50%]">
+                <div {...lay('field mt-[var(--s3)] md:max-w-[50%]', `field ${t.timed} ${t.landed}`)}>
                   <label htmlFor="draft-contact-ms" className="t-label">
                     {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS
                       ? 'Contact (ms, video time) — required: when it landed'
@@ -2460,9 +2518,9 @@ export default function CoachCalibrationPage() {
               ) : null}
 
               {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS ? null : (
-              <details className="mt-[var(--s3)]">
+              <details {...lay('mt-[var(--s3)]', t.more)}>
                 <summary className="t-label">Optional detail</summary>
-                <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
+                <div {...lay('mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2', t.two)}>
                   {/* Stance and peak are 0.1's. On a body-point set the lead
                       side is recorded at each marked moment instead, and
                       there is no peak (OD-2026-10-02-008 3A); the database
@@ -2586,8 +2644,8 @@ export default function CoachCalibrationPage() {
               </details>
               )}
 
-              <div className="mt-[var(--s4)] flex gap-[var(--s2)]">
-                <button type="button" className="btn" disabled={busy} onClick={() => { void saveDraft(); }}>
+              <div {...lay('mt-[var(--s4)] flex gap-[var(--s2)]', s.presses)}>
+                <button type="button" className="btn" disabled={busy} onClick={() => { from(`form:${formNumber}`); void saveDraft(); }}>
                   {draft.replacingEventId ? (editsInPlace ? 'Save changes' : 'Save replacement') : 'Save event'}
                 </button>
                 <button type="button" className="btn btn--ghost" onClick={() => setDraft(null)}>
@@ -2596,11 +2654,12 @@ export default function CoachCalibrationPage() {
               </div>
             </section>
           ) : null}
+          {said('form')}
 
           {annotationSet && canEdit ? (
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h2 className="t-eyebrow">Submit</h2>
-              <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.sheet, true)}>
+              <h2 {...lay('t-eyebrow', s.name)}>Submit</h2>
+              <p {...lay('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', undefined)}>
                 Submitting closes this pass for good. You will not be able to add, change or remove
                 an event afterwards, and there is no un-submit anywhere in the platform.
                 {isBodyPointSet
@@ -2613,8 +2672,8 @@ export default function CoachCalibrationPage() {
                 </p>
               ) : null}
               {confirmingSubmit && !submitHeld ? (
-                <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
-                  <button type="button" className="btn" disabled={busy} onClick={() => { void submitSet(); }}>
+                <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]', s.presses)}>
+                  <button type="button" className="btn" disabled={busy} onClick={() => { from('seal'); void submitSet(); }}>
                     Yes, submit {events.length} event{events.length === 1 ? '' : 's'} and lock this set
                   </button>
                   <button type="button" className="btn btn--ghost" onClick={() => setConfirmingSubmit(false)}>
@@ -2626,13 +2685,14 @@ export default function CoachCalibrationPage() {
                   type="button"
                   className="btn mt-[var(--s3)]"
                   disabled={submitHeld || (isBodyPointSet && busy)}
-                  onClick={() => { void requestSubmit(); }}
+                  onClick={() => { from('seal'); void requestSubmit(); }}
                 >
                   Submit annotation set
                 </button>
               )}
             </section>
           ) : null}
+          {said('seal')}
       </div>
     );
   }
@@ -2640,9 +2700,11 @@ export default function CoachCalibrationPage() {
 
 /** Labelling mode with nobody chosen yet: the way to the hand-over screen, and no bench. */
 function ChooseLabellerFirst() {
+  const { newLook, lay, sized } = useBench('teachShadow');
   return (
-    <div className="mx-auto w-full max-w-3xl px-[var(--s5)] py-[var(--s6)]">
-      <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>Choose who is labelling</h1>
+    <div {...lay('mx-auto w-full max-w-3xl px-[var(--s5)] py-[var(--s6)]', `${s.room} ${s.narrow}`)}>
+      <Laid on={newLook} className={s.sheet} paper>
+      <h1 {...lay('t-command', undefined)} style={sized('var(--t-xl)')}>Choose who is labelling</h1>
       <p className="t-body mt-[var(--s3)]">
         Nobody is chosen to label on this tablet yet. Each label is saved under the labeller&apos;s own name, so
         pick your name and enter your PIN first.
@@ -2653,6 +2715,7 @@ function ChooseLabellerFirst() {
       >
         ☰ Choose who is labelling
       </Link>
+      </Laid>
     </div>
   );
 }
@@ -2669,9 +2732,10 @@ function LabellingBar({ mode }: { readonly mode: LabellingModeState }) {
     return () => window.clearInterval(timer);
   }, []);
   const left = minutesLeft(mode.endsAtLocalMs, now);
+  const { lay } = useBench('teachShadow');
   return (
-    <div className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s3)]">
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-[var(--s3)]">
+    <div {...lay('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s3)]', `${s.room} ${t.hand}`)}>
+      <div {...lay('mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-[var(--s3)]', undefined, true)}>
         <p className="t-body">
           {`Labelling: ${mode.displayName} · ends in ${left} ${left === 1 ? 'minute' : 'minutes'}`}
         </p>
