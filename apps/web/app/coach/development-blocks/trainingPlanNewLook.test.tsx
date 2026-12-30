@@ -359,6 +359,20 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => /"ends_on":"([^"]+)"/.exec(one)?.[1])).toEqual(['2026-10-20', '2026-10-20']);
   });
 
+  it('an edit that is open while another coach completes the block sends what was typed in it, and the rest as it is now', async () => {
+    await open(look, {});
+    await press('Edit block');
+    type('Title', 'Typed here', 1);
+    // Another coach completes it; the list is read again because of something else on this page.
+    server = { blocks: BLOCKS.map((one) => (one.block_id === 'blk-1' ? { ...one, status: 'completed', training_emphasis: 'Words of another coach.' } : one)) };
+    await choose('Change what this block is preparing for', '');
+    const at = (part: string) => (document.getElementById(`edit-${part}-blk-1`) as HTMLInputElement).value;
+    expect([at('title'), at('emphasis'), at('status')]).toEqual(['Typed here', 'Words of another coach.', 'completed']);
+    asked = [];
+    await press('Save changes');
+    const sent = JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '));
+    expect(sent).toMatchObject({ block_id: 'blk-1', title: 'Typed here', training_emphasis: 'Words of another coach.', status: 'completed' });
+  });
   it('nor the words and the status another coach has changed meanwhile', async () => {
     await open(look, {});
     await press('Edit block');

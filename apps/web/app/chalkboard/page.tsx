@@ -5,6 +5,9 @@ import Link from 'next/link';
 import Chalkboard from '@/components/Chalkboard';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import type { AnnouncementPlacement } from '@/components/AnnouncementBanner';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './SashBoards.module.css';
 
 /**
  * /chalkboard -- the boards, from behind the desk.
@@ -50,33 +53,37 @@ const BOARDS: ReadonlyArray<{ placement: AnnouncementPlacement; where: string; w
 ];
 
 function ChalkboardDesk() {
+  // One page, two drawings: in the new look the four boards ride in oak sashes, as a schoolroom's did. Chalkboard.tsx is
+  // the same board either way, and as it hangs on the other pages; SashBoards.module.css only writes on it larger.
+  const newLook = useRoomLook('chalkBoards') === 'new';
+  const hang = (old: string, sash: string) => (newLook ? sash : old);
   return (
     <main className="room room--office min-h-screen">
-      <div className="mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s7)]">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div className={hang('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s7)]', s.room)}>
+        <header className={hang('border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Gym Communications</p>
-          <h1 className="mt-[var(--s3)] font-display text-[length:var(--t-xl)] text-[color:var(--bone-100)]">
+          <h1 className={newLook ? undefined : 'mt-[var(--s3)] font-display text-[length:var(--t-xl)] text-[color:var(--bone-100)]'}>
             Chalkboard
           </h1>
-          <p className="mt-[var(--s4)] max-w-[62ch] text-[length:var(--t-sm)] leading-7 text-[color:var(--bone-300)]">
+          <p className={hang('mt-[var(--s4)] max-w-[62ch] text-[length:var(--t-sm)] leading-7 text-[color:var(--bone-300)]', s.says)}>
             One line each, in your own words, changed whenever you feel like it. Writing on a board rubs out
             whatever was on it for everybody who sees it — there is no history on the wall, and that is the point.
           </p>
         </header>
 
-        <div className="mt-[var(--s6)] flex flex-col gap-[var(--s7)]">
+        <div className={hang('mt-[var(--s6)] flex flex-col gap-[var(--s7)]', s.boards)}>
           {BOARDS.map((board) => (
-            <section key={board.placement}>
-              <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{board.where}</p>
-              <p className="mt-[var(--s2)] max-w-[62ch] text-[length:var(--t-xs)] leading-6 text-[color:var(--bone-400)]">
+            <section key={board.placement} className={newLook ? s.sash : undefined}>
+              <p className={hang('text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]', s.name)}>{board.where}</p>
+              <p className={hang('mt-[var(--s2)] max-w-[62ch] text-[length:var(--t-xs)] leading-6 text-[color:var(--bone-400)]', s.who)}>
                 {board.who}
               </p>
-              <Chalkboard placement={board.placement} className="mt-[var(--s4)]" />
+              <Chalkboard placement={board.placement} className={hang('mt-[var(--s4)]', s.slate)} />
             </section>
           ))}
         </div>
 
-        <p className="mt-[var(--s7)] flex flex-wrap gap-[var(--s3)]">
+        <p className={hang('mt-[var(--s7)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
           <Link href="/notices" className="btn btn--ghost">
             The full record, with windows and retiring
           </Link>

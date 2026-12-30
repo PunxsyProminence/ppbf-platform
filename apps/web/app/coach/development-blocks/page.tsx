@@ -563,8 +563,18 @@ export default function CoachDevelopmentBlocksPage() {
   const [reviewBusyBlockId, setReviewBusyBlockId] = useState<string | null>(null);
 
   /* The open edit forms, by block. The old drawing has one at a time; in the new one a second does not take
-     away what was typed in the first. A change of athlete shuts them all (selectAthlete). */
-  const [editForms, setEditForms] = useState<Record<string, typeof EMPTY_FORM>>({});
+     away what was typed in the first. A change of athlete shuts them all (selectAthlete).
+     Each holds only what was typed in it. The rest is the block as it was last read: another coach can complete a block
+     while an edit of it is open here, and a Save that sent the form as it was opened would make it active again. */
+  const [editForms, setEditForms] = useState<Record<string, Partial<typeof EMPTY_FORM>>>({});
+  const editOf = (block: DevelopmentBlock): typeof EMPTY_FORM => ({
+    title: block.title,
+    training_emphasis: block.training_emphasis,
+    starts_on: block.starts_on,
+    ends_on: block.ends_on,
+    status: block.status,
+    ...editForms[block.block_id],
+  });
   const closeEdit = (blockId: string) => setEditForms((prior) => (
     Object.fromEntries(Object.entries(prior).filter(([id]) => id !== blockId))
   ));
@@ -1598,14 +1608,7 @@ export default function CoachDevelopmentBlocksPage() {
   }
 
   function beginEdit(block: DevelopmentBlock) {
-    const stored = {
-      title: block.title,
-      training_emphasis: block.training_emphasis,
-      starts_on: block.starts_on,
-      ends_on: block.ends_on,
-      status: block.status,
-    };
-    setEditForms((prior) => (made ? { ...prior, [block.block_id]: stored } : { [block.block_id]: stored }));
+    setEditForms((prior) => (made ? { ...prior, [block.block_id]: {} } : { [block.block_id]: {} }));
     setMessage('');
     setErrorMessage('');
   }
@@ -1614,11 +1617,12 @@ export default function CoachDevelopmentBlocksPage() {
     setEditForms((prior) => (prior[blockId] ? { ...prior, [blockId]: { ...prior[blockId], ...change } } : prior));
   }
 
-  async function saveEdit(blockId: string) {
+  async function saveEdit(block: DevelopmentBlock) {
+    const blockId = block.block_id;
     const tell = tellAtBlock(blockId, 'edit');
     const { setMessage, setErrorMessage } = tell;
-    const editForm = editForms[blockId];
-    if (editBusyId || !editForm) return;
+    if (editBusyId || !editForms[blockId]) return;
+    const editForm = editOf(block);
     setEditBusyId(blockId);
     setMessage('');
     setErrorMessage('');
@@ -1736,8 +1740,9 @@ export default function CoachDevelopmentBlocksPage() {
         void loadObjectives(proposal.block_id);
       }
       // ROUTE-1b: keep an open edit form in step, or its next Save would put the
-      // old end date back. Only the date moves; unsaved typing is kept. No form
-      // can be opened or saved until this Apply's re-read finishes (buttons below).
+      // old end date back, typed or not (the re-read may not come). Only the date
+      // moves; unsaved typing is kept. No form can be opened or saved until this
+      // Apply's re-read finishes (buttons below).
       if (change.kind === 'set_ends_on') {
         setEditForms((prior) => (prior[proposal.block_id]
           ? { ...prior, [proposal.block_id]: { ...prior[proposal.block_id], ends_on: change.to } }
@@ -2641,7 +2646,7 @@ export default function CoachDevelopmentBlocksPage() {
                           <input
                             id={`edit-title-${block.block_id}`}
                             readOnly={made && editIsOut(block.block_id)}
-                            value={editForms[block.block_id].title}
+                            value={editOf(block).title}
                             onChange={(event) => updateEditForm(block.block_id, { title: event.target.value })}
                             className="input"
                           />
@@ -2651,7 +2656,7 @@ export default function CoachDevelopmentBlocksPage() {
                           <textarea
                             id={`edit-emphasis-${block.block_id}`}
                             readOnly={made && editIsOut(block.block_id)}
-                            value={editForms[block.block_id].training_emphasis}
+                            value={editOf(block).training_emphasis}
                             onChange={(event) => updateEditForm(block.block_id, { training_emphasis: event.target.value })}
                             rows={3}
                             className="textarea"
@@ -2664,7 +2669,7 @@ export default function CoachDevelopmentBlocksPage() {
                               id={`edit-start-${block.block_id}`}
                               readOnly={made && editIsOut(block.block_id)}
                               type="date"
-                              value={editForms[block.block_id].starts_on}
+                              value={editOf(block).starts_on}
                               onChange={(event) => updateEditForm(block.block_id, { starts_on: event.target.value })}
                               className="input"
                             />
@@ -2675,7 +2680,7 @@ export default function CoachDevelopmentBlocksPage() {
                               id={`edit-end-${block.block_id}`}
                               readOnly={made && editIsOut(block.block_id)}
                               type="date"
-                              value={editForms[block.block_id].ends_on}
+                              value={editOf(block).ends_on}
                               onChange={(event) => updateEditForm(block.block_id, { ends_on: event.target.value })}
                               className="input"
                             />
@@ -2686,7 +2691,7 @@ export default function CoachDevelopmentBlocksPage() {
                           <select
                             id={`edit-status-${block.block_id}`}
                             disabled={made && editIsOut(block.block_id)}
-                            value={editForms[block.block_id].status}
+                            value={editOf(block).status}
                             onChange={(event) => updateEditForm(block.block_id, { status: event.target.value as BlockStatus })}
                             className="select"
                           >
@@ -2698,7 +2703,7 @@ export default function CoachDevelopmentBlocksPage() {
                         <div className="flex flex-wrap gap-[var(--s3)]">
                           <button
                             type="button"
-                            onClick={() => void saveEdit(block.block_id)}
+                            onClick={() => void saveEdit(block)}
                             /* ROUTE-1b: also held while a proposal saves and re-reads, so the
                                form cannot send a date the proposal has just replaced. */
                             disabled={editBusyId !== null || proposalBusyKey !== null || rereading}

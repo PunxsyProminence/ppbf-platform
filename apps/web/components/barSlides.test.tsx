@@ -89,6 +89,26 @@ it('makes way for what the keyboard is on, when it comes back over it', () => {
   for (const one of [by, frame, clock]) one.mockRestore();
 });
 
+it.each(['date', 'time', 'datetime-local', 'month', 'week', 'text'])('makes way at once for a %s field reached going backwards behind it: a day or time field is not :focus-visible then', (type) => {
+  const by = jest.spyOn(window, 'scrollBy').mockImplementation(() => {});
+  const frame = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => { run(0); return 0; });
+  const { container } = page();
+  container.querySelector('header')!.style.position = 'sticky';
+  const field = document.body.appendChild(document.createElement('input'));
+  field.type = type;
+  field.getBoundingClientRect = () => ({ top: 150, bottom: 204, height: 54 }) as DOMRect;
+  // The browser puts the keyboard on the field's own calendar button: the field has the focus, and does not match :focus-visible.
+  const real = Element.prototype.matches;
+  jest.spyOn(field, 'matches').mockImplementation((selector) => real.call(field, selector.replace(':focus-visible', '.not-now')));
+  expect(field.matches(':focus-visible')).toBe(false);
+  field.focus();
+  // A field with no buttons of its own that is not :focus-visible was reached with a finger, and is left where it is.
+  if (type === 'text') expect(by).not.toHaveBeenCalled();
+  else expect(by).toHaveBeenLastCalledWith(0, 150 - 200 - 12);
+  field.remove();
+  for (const one of [by, frame]) one.mockRestore();
+});
+
 it.each([
   ['an open menu', <button key="m" type="button" aria-expanded="true">Rooms</button>],
   ['a safety flag', <a key="a" href="/x"><span className="badge">1 high</span></a>],
