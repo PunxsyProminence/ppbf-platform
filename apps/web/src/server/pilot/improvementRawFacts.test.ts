@@ -258,6 +258,10 @@ describe('behaviour readings: every report\'s gym clock, for TIMING-4 (App Overw
     expect(timesOf([report('s1', '2026-01-15T04:30:00.000Z')], '2026-02-01T00:00:00.000Z')).toEqual([['23:30:00']]);
   });
 
+  test('clocks are sorted by the gym\'s clock, not by how the times are written: 12:30 in the gym\'s offset is after 16:00Z', () => {
+    expect(timesOf([report('s1', '2026-05-04T12:30:00-04:00'), report('s1', '2026-05-04T16:00:00.000Z')])).toEqual([['12:00:00', '12:30:00']]);
+  });
+
   test.each([
     ['a bare day, which has no time (not 20:00, the gym\'s clock at UTC midnight)', '2026-05-04'],
     ['midnight at the gym in summer', '2026-05-04T04:00:00.000Z'],
