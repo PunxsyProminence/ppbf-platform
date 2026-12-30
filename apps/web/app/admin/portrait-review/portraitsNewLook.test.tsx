@@ -79,6 +79,8 @@ const picture = () => document.querySelector('img') as HTMLImageElement;
 const paint = async () => { fireEvent.load(picture()); await settle(); };
 const breaks = async () => { fireEvent.error(picture()); await settle(); };
 
+/** What a screen reader has in a row. One role at a time: a pattern for a role finds nothing, and says nothing. */
+const cellsOf = (row: HTMLElement) => ['columnheader', 'cell'].flatMap((role) => within(row).queryAllByRole(role)).map((one) => one.textContent);
 /** The row a picture stands under: the one before its own, but for the slip a decision leaves between the two. */
 function envelopeOf(one: Element): Element | null | undefined {
   const before = one.closest('tr')?.previousElementSibling;
@@ -105,7 +107,7 @@ function told(box: HTMLElement, word = '') {
       one.getAttribute('src'), one.alt, one.getAttribute('decoding'), one.className, one.previousElementSibling?.textContent, envelopeOf(one)?.querySelector('td')?.textContent,
     ].join('|')),
     drawn: box.querySelectorAll('picture, svg, canvas, video, [style*="url("]').length,
-    rows: screen.queryAllByRole('row').filter((one) => !one.classList.contains('slip')).map((one) => within(one).queryAllByRole(/^(cell|columnheader)$/ as unknown as 'cell').map((cell) => cell.textContent)),
+    rows: screen.queryAllByRole('row').filter((one) => !one.classList.contains('slip')).map((one) => cellsOf(one)),
     asked: [...asked],
   };
 }
@@ -124,6 +126,7 @@ async function bothWays(which: Which, server: Server, steps: (() => Promise<void
   const last = visits[1][visits[1].length - 1];
   expect(last.words.length).toBeGreaterThan(5);
   expect(last.drawn).toBe(0);
+  for (const cells of last.rows) expect(cells.length).toBeGreaterThan(0);
   return { all: visits[1], last };
 }
 
