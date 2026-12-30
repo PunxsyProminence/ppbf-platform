@@ -192,8 +192,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   // Fifteen until slice 5 of SHADOW_IMPROVE_DESIGN section 10 coded seven head_movement drills into
   // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES), then eleven footwork drills
   // (seven SK-STANCE-01, four SK-STANCE-02; lane ALGO-IMPROVE-S5B-FOOTWORK), then four technical drills
-  // (one SK-STANCE-01, three SK-STANCE-02; lane ALGO-IMPROVE-S5C-TECHNICAL).
-  it('covers thirty-seven drills in the shipped library', () => {
+  // (one SK-STANCE-01, three SK-STANCE-02; lane ALGO-IMPROVE-S5C-TECHNICAL), then one tactical drill
+  // (SK-STANCE-02; lane ALGO-IMPROVE-S5D-TACTICAL).
+  it('covers thirty-eight drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -205,7 +206,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(37);
+    expect(drills).toHaveLength(38);
   });
 });
 
@@ -218,7 +219,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   edit of the code cannot keep a label written for another one; and which drill has which code is
   written out, for the drafts and for the 91 codes that were there before.
 */
-describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5B-FOOTWORK, -S5C-TECHNICAL)', () => {
+describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5B-FOOTWORK, -S5C-TECHNICAL, -S5D-TACTICAL)', () => {
   // By the slice's lane names (S5-, S5B-, ...), not the whole marker: a later PR of the slice, in a lane or on a date of
   // its own, is checked too.
   const isS5Draft = (draft: unknown) => typeof draft === 'string' && /^AI draft, lane ALGO-IMPROVE-S5[A-Z]?-[A-Z]+, /.test(draft);
@@ -315,10 +316,10 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
     head_movement: 'AI draft, lane ALGO-IMPROVE-S5-SKILLCODES, 2026-12-29 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
     footwork: 'AI draft, lane ALGO-IMPROVE-S5B-FOOTWORK, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
     technical: 'AI draft, lane ALGO-IMPROVE-S5C-TECHNICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
+    tactical: 'AI draft, lane ALGO-IMPROVE-S5D-TACTICAL, 2026-12-30 (SHADOW_IMPROVE_DESIGN section 10, slice 5; OD-2026-11-15-011)',
   };
   const DRAFTED: Record<string, Record<string, string[]>> = {
     head_movement: {
-      'SK-CTR-02': ['drl_fd8ab0a761b558'],
       'SK-DEF-03': ['drl_18ad51de202998', 'drl_1a52ed01c90646', 'drl_2970403ca76ea3', 'drl_989a9ccf4d20d5',
         'drl_b7fefd1d00bf64', 'drl_bae413a2338d17', 'drl_d21b7f5ad30817', 'drl_d4fcaf8feca2db', 'drl_f2ac7bda9131cb',
         'drl_fb2e0145f160f4'],
@@ -359,6 +360,18 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       'SK-STANCE-01': ['drl_47f8b78c42171a'],
       'SK-STANCE-02': ['drl_4803fcc892043a', 'drl_97a8551d02514a', 'drl_f842afc719f2c6'],
     },
+    tactical: {
+      'SK-BODY-01': ['drl_6596a2711e549c'],
+      'SK-COMBO-03': ['drl_7b3072bdcc91f6', 'drl_930b1bf20b997a', 'drl_d3d85f78276536'],
+      'SK-DIST-01': ['drl_04a676403515ae'],
+      'SK-FEINT-01': [
+        'drl_3dc78e96160ee8', 'drl_5c41d88c641246', 'drl_5e8d1e08db9348', 'drl_659a3e3609094a', 'drl_8a92d5f1b49f9f',
+        'drl_936dda713f06d7', 'drl_94ddb11b6696e2', 'drl_9e2321080691bd'],
+      'SK-FW-04': ['drl_81950b7109357f'],
+      'SK-RHY-01': ['drl_21a751e31b9c94'],
+      'SK-STANCE-02': ['drl_7474ad3b744c34'],
+      'SK-TAC-04': ['drl_2e8fe39dcf7746', 'drl_57bc1c356f8ab7'],
+    },
   };
 
   it('the 91 established drills keep their codes, and no other drill in the library has a code without the slice-5 label', () => {
@@ -391,6 +404,9 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       const code = r[at('skill_id')];
       const label = labelOf(r)!;
       if (!MAPPED_CODES.includes(code)) problems.push(`${id}: ${code || '(blank)'} is in no family`);
+      // Exactly these three keys (D-01 on #3215): nothing else, such as a confirmed_by, sits in a draft label.
+      const keys = Object.keys(label).sort().join(' ');
+      if (keys !== 'draft sources status') problems.push(`${id}: label keys ${keys}`);
       if (label.status !== 'INFERRED') problems.push(`${id}: status ${JSON.stringify(label.status)}`);
       if (label.draft !== MARKERS[r[at('category')]]) problems.push(`${id}: ${r[at('category')]} drill marked ${JSON.stringify(label.draft)}`);
       // The whole list (R3215-06): the drill's own text, then every established drill that carries the code, by its name in
