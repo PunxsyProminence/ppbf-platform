@@ -441,6 +441,26 @@ describe('what is said can be read, where the coach is', () => {
       Object.defineProperty(window, 'innerHeight', { value: real, configurable: true });
     });
 
+    it.each([['stayed put', 0, 1], ['read on with the wheel', -400, 0]])('and with nothing touched since the pick it goes to that line only for a coach who %s', async (_what, top, times) => {
+      const real = window.innerHeight;
+      Object.defineProperty(window, 'innerHeight', { value: 300, configurable: true });
+      let grew = () => {};
+      Object.assign(globalThis, { ResizeObserver: class { constructor(then: () => void) { grew = then; } observe() {} disconnect() {} } });
+      const box = await open('new', { write: 'waiting' });
+      await pick();
+      await press('Accept');
+      await pick('ath-2');
+      const page = jest.spyOn(document.body, 'getBoundingClientRect').mockReturnValue({ top } as DOMRect);
+      await readAgain();
+      const block = box.querySelector('.plate') as HTMLElement;
+      block.getBoundingClientRect = () => ({ height: 200 }) as DOMRect;
+      act(() => grew());
+      expect(shown).toHaveLength(times);
+      page.mockRestore();
+      delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+      Object.defineProperty(window, 'innerHeight', { value: real, configurable: true });
+    });
+
     it('is where it always was in the old look', async () => {
       await open('old', { write: 'refused' });
       await pick();
