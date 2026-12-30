@@ -152,7 +152,7 @@ describe('a loss is put down to misses only when nothing else in the saves can e
   test.each<[string, LadderEvaluation, Partial<StoredPatternSave>]>([
     ['lapsed with another shortfall', evaluation({ established: ['lapsed', 'span'] }), {}],
     ['a shortfall other than lapsed', evaluation({ established: ['observers'] }), {}],
-    ['withheld after', evaluation({}, { withheld: ['VIDEO_CONTRADICTS_OBSERVER'] }), {}],
+    ['lapsed, and withheld after', evaluation({ established: ['lapsed'] }, { withheld: ['VIDEO_CONTRADICTS_OBSERVER'] }), {}],
     ['a report held for a ruling conflict', evaluation({ established: ['lapsed'] }, { heldForRulingConflictObservationIds: [id(2)] }), {}],
     ['a report newly disputed', evaluation({ established: ['lapsed'] }, { disputedObservationIds: [id(1)] }), {}],
     ['a report newly an uncounted dissent', evaluation({ established: ['lapsed'] }, { uncountedDissentObservationIds: [id(1)] }), {}],
@@ -214,6 +214,11 @@ describe('which saves are read (item 4)', () => {
       .toEqual([id(101), null]);
   });
 
+  test('a save made by asOf but cut off after it is not read', () => {
+    const ahead = save(3, '2026-05-21T03:59:59.999999Z', evaluation(UP_TO.established), { createdAt: '2026-05-20T06:00:00.000Z' });
+    expect(tiers(move([save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern)), ahead]))).toEqual([id(101), id(102)]);
+  });
+
   test('a cutoff exactly at the end of the last session day is after the work; a millisecond before is on it', () => {
     expect(move([save(1, START, evaluation(UP_TO.none)), save(2, '2026-05-11T03:59:59.998Z', evaluation(UP_TO.pattern))]))
       .toMatchObject({ state: 'not_stated', reasons: ['NO_SAVE_SINCE_WORK'] });
@@ -226,13 +231,16 @@ describe('which saves are read (item 4)', () => {
     expect(move(saves, { work }).state).toBe('stated');
   });
 
-  test('the start follows the gym clock across the spring change: the end of 2026-03-08 is 03:59:59.999Z on 03-09', () => {
-    const work = { organizationId: ORG, athleteId: ATHLETE, sessionDays: ['2026-03-09', '2026-03-12'] };
-    const saves = [save(1, '2026-03-09T03:59:59.999999Z', evaluation(UP_TO.none)), save(2, '2026-03-13T03:59:59.999999Z', evaluation(UP_TO.emerging))];
+  test('the ends of days follow the gym clock across the spring change: EST before it, EDT after', () => {
+    // Sessions on 2026-03-08 (the change) and 03-09: the start is the end of 03-07 (EST), the end the end of 03-09 (EDT).
+    const work = { organizationId: ORG, athleteId: ATHLETE, sessionDays: ['2026-03-08', '2026-03-09'] };
+    const saves = [save(1, '2026-03-08T04:59:59.999999Z', evaluation(UP_TO.none)), save(2, '2026-03-10T03:59:59.999999Z', evaluation(UP_TO.emerging))];
     expect(move(saves, { work }).state).toBe('stated');
-    // The end of 2026-03-07, in EST, is 04:59:59.999Z on 03-08: a day earlier than the start.
-    expect(move([save(1, '2026-03-08T04:59:59.999999Z', evaluation(UP_TO.none)), saves[1]], { work }))
+    expect(move([save(1, '2026-03-08T03:59:59.999999Z', evaluation(UP_TO.none)), saves[1]], { work }))
       .toMatchObject({ state: 'not_stated', reasons: ['START_NOT_SAVED'] });
+    expect(move([saves[0], save(2, '2026-03-10T04:59:59.998Z', evaluation(UP_TO.emerging))], { work }).state).toBe('stated');
+    expect(move([saves[0], save(2, '2026-03-10T03:59:59.998Z', evaluation(UP_TO.emerging))], { work }))
+      .toMatchObject({ state: 'not_stated', reasons: ['NO_SAVE_SINCE_WORK'] });
   });
 });
 
@@ -300,6 +308,8 @@ describe('refused by name, the whole answer (item 9)', () => {
     ['a sequence of 0', { ladderSequence: '0' }],
     ['a sequence with a leading zero', { ladderSequence: '07' }],
     ['a calibration bar with no version', { calibrationPolicyVersion: null }],
+    ['a calibration bar version of 0', { calibrationPolicyVersion: 0 }],
+    ['a calibration version with no bar', { calibrationPolicyId: null }],
     ['a bar version that is not a whole number', { policyVersion: 1.5 }],
     ['an admitted id that is not text', { admittedObservationIds: [id(1), 7 as unknown as string] }],
     ['no snapshot id', { snapshotId: '' }],
