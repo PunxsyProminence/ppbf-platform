@@ -9,6 +9,8 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
 import TransferCheckPage from './page';
 
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -46,9 +48,13 @@ function mockFetch() {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  window.localStorage.clear();
 });
 
+// The old look says both counts in one line. The new look's two windows, and the same counts in them, are held in
+// transferCheckNewLook.test.tsx.
 test('flags render with raw counts, and untested-live reads as unknown rather than failure', async () => {
+  wearTheOldLook();
   global.fetch = mockFetch();
 
   await act(async () => {
@@ -147,6 +153,7 @@ test('a slow answer for the athlete before never renders under the athlete picke
 });
 
 test('each of the four states reads as itself, and insufficient evidence stays true when the counts are not thin', async () => {
+  wearTheOldLook();
   global.fetch = mockRosterFetch(() => okJson({
     items: [
       { metric_kind: 'reps', controlled_makes: 8, controlled_misses: 1, live_makes: 1, live_misses: 5, state: 'not_transferring' },
