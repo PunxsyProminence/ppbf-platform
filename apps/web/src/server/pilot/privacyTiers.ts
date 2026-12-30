@@ -454,6 +454,26 @@ const NUTRITION_RECOVERY_RULE_RUN_TIER: FieldTierEntry = {
  * The SHADOW knowledge ladder, pilot.knowledge_ladder_snapshots and _supersessions (build item 13, reader item 16).
  * One entry, shared by every column of both tables.
  */
+// Slice 9 of item 21 (WORK ITEM ALGO-IMPROVE-S9-DELIVERED): which option the work was, and its sessions.
+const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: [
+    'access.ts#assertActorCanAccessAthlete',
+    'access.ts#accessibleAthleteIds',
+    '../../../app/api/pilot/coach/intervention-executions/route.ts#EXECUTION_ROLES',
+    '../../../app/api/pilot/coach/intervention-review/route.ts#REVIEW_ROLES',
+  ],
+  note:
+    'On a child\'s intervention execution: which drill or workout version the work was and at what level, the gym day '
+    + 'that was recorded, and one gym day per delivered session. Ids, levels and days, no free text. STAFF ONLY: '
+    + 'every reader goes through interventionExecutions.ts (getExecution, listExecutions), and its two routes, '
+    + 'coach/intervention-executions and coach/intervention-review, refuse all but coach, organization admin and admin, '
+    + 'take the gym from the session, and drop every row whose athlete the caller may not reach before anything is '
+    + 'returned (assertActorCanAccessAthlete for one athlete, accessibleAthleteIds for a list). Athletes, guardians, '
+    + 'the board and platform_owner are refused. Append-only: a correction copies them onto its new version. Deleted '
+    + 'with the athlete (ON DELETE CASCADE), as the rest of the record is.',
+};
+
 const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
   tier: 'organization',
   enforcedBy: [
@@ -1363,6 +1383,12 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'before selecting: self, linked guardian, any coach of the athlete\'s gym (issue #1480), org admin. '
       + 'Writes are self-only. The text is kept out of audit details.',
   },
+  'intervention_executions.option_kind': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_lineage_id': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_version': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_demand_level': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_recorded_on': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.delivered_session_days': EXECUTION_DELIVERY_TIER,
   // The SHADOW knowledge ladder (build items 13 and 16): every column of both tables, one rule.
   'knowledge_ladder_snapshots.organization_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_snapshots.snapshot_id': KNOWLEDGE_LADDER_TIER,

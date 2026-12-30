@@ -120,6 +120,8 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_intervention_evidence_migration.sql',
   // pilot.athletes.deleted_at, which the real athlete-access check reads.
   'pilot_slice_postgres_data_retention_deletion_migration.sql',
+  // The option and the session days (slice 9), so "a refused write changed nothing" covers them too.
+  'pilot_slice_postgres_intervention_execution_option_sessions_migration.sql',
 ];
 
 const ORG_ID = 'org-races';
