@@ -10,6 +10,11 @@ const UP = 6;
 /** Room left under the bar, and how long after a control is reached the bar still makes way for it. */
 const ROOM = 12;
 const JUST_REACHED = 500;
+/** Whether something is pinned to the screen, itself or by what it is in: scrolling the page never moves it out from under the bar. */
+function pinned(one: Element | null): boolean {
+  for (let at = one; at && at !== document.body; at = at.parentElement) if (/fixed|sticky/.test(window.getComputedStyle(at).position)) return true;
+  return false;
+}
 /** What keeps the bar in sight, as app/house-look.css has it: a flag, a flag that could not be read, a sign-out that did not happen. */
 const HELD = "a > .badge, [data-unread], [role='alert']";
 
@@ -48,7 +53,9 @@ export default function BarSlides() {
       if (gone || window.getComputedStyle(bar).position !== 'sticky') return;
       const at = on.getBoundingClientRect();
       const under = bar.offsetHeight + ROOM;
-      if (at.bottom > 0 && at.top < under && at.height < window.innerHeight - under) window.scrollBy(0, at.top - under);
+      if (at.bottom <= 0 || at.top >= under || at.height >= window.innerHeight - under || pinned(on)) return;
+      reached = -Infinity; // once for each move of the keyboard, however the page answers
+      window.scrollBy(0, at.top - under);
     };
     const focused = () => {
       reached = performance.now();

@@ -72,6 +72,15 @@ it('makes way for what the keyboard is on, when it comes back over it', () => {
   expect(away()).toBe(false);
   expect(by).toHaveBeenLastCalledWith(0, 40 - 200 - 12);
   by.mockClear();
+  scrollTo(500, 460); // the page answered with more scrolling: it was moved once, and is left alone
+  expect(by).not.toHaveBeenCalled();
+  // In a box pinned to the screen nothing is gained by moving the page, which would run away behind it.
+  const box = document.body.appendChild(document.createElement('div'));
+  box.style.position = 'fixed';
+  field.blur();
+  box.append(field);
+  field.focus();
+  expect(by).not.toHaveBeenCalled();
   // Later on, a wheel or a finger moves the page: it is never pulled out from under them.
   clock.mockReturnValue(9000);
   scrollTo(620, 580);
