@@ -843,7 +843,7 @@ He was replying to this line from a research summary: "Drills with no published 
 
 **Ruling:** the drills named there come out of the app for now, and he will have them researched further.
 
-**How it was applied (the session's reading, open to his correction):** Roll Under, Slip the Line, Base Under Light Push, Off-Balance Recovery, Loaded Transfer Hold, Weight Shift Metronome, Touch to Reposition, Chaos Recognition and Single-Arm Adaptation are hidden from every list by `parkedDrills.ts`. They are not withdrawn, because a withdrawal cannot be undone. Work already issued on one still opens.
+**How it was applied (the session's reading, open to his correction):** Roll Under, Slip the Line, Base Under Light Push, Off-Balance Recovery, Loaded Transfer Hold, Weight Shift Metronome, Touch to Reposition, Chaos Recognition and Single-Arm Adaptation are hidden from every list of the reference library by `parkedDrills.ts`. They are not withdrawn, because a withdrawal cannot be undone. Work already issued on one still opens. One the gym had already promoted stays in the gym's own drills until a coach retires it. One training track, the Drill Assignment Matrix, still names Touch to Reposition and Chaos Recognition in its text.
 
 **Not ruled here:** the neck drills. The list names a beginner neck protocol. Several neck cards exist, among them Neck Preparation, Cervical Endurance Hold and Cervical holds into stance cues, and neck work is also in many warm-ups. None were hidden; he has not been asked which he meant.
 

@@ -3,9 +3,11 @@
 // Outside research found no published source for how these are run. They are hidden, not withdrawn:
 // a withdrawal (drillLibraryWithdraw.ts) cannot be undone, and this is "for now". Nothing is deleted.
 //
-// HIDDEN FROM every list a drill is found in: the coach library and its pickers, the cue library, the
-// athlete library, the constraint library, recorded easier-drill links and the content-import prompt. STILL READ BY ID, on purpose: work already issued on
-// one, with its stop rules, keeps opening (OD-2026-09-19-002).
+// HIDDEN FROM every list of the reference library: the coach library and its pickers, the cue library, the
+// athlete library, the constraint library, recorded easier-drill links and the content-import prompt.
+// STILL READ BY ID, on purpose: work already issued on one, with its stop rules, keeps opening (OD-2026-09-19-002).
+// NOT HIDDEN: a drill the gym had already promoted stays in the gym's own drills, and can be assigned from
+// there, until a coach retires it.
 //
 // TO BRING ONE BACK, delete its line. Keyed by LINEAGE, so an edited or re-imported version stays hidden.
 
