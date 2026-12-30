@@ -620,7 +620,8 @@ describe('the runner', () => {
     for (const [name, column, ready] of [
       ['iopt_runner_type', 'delivered_session_days text[] null', 'delivered_session_days_ready'],
       ['iopt_runner_default', "option_kind text default 'drill'", 'option_kind_ready'],
-      ['iopt_runner_not_null', 'option_version integer not null default 1', 'option_version_ready'],
+      // NOT NULL with no default (the table here has no rows), so only the NOT NULL rule can refuse it.
+      ['iopt_runner_not_null', 'option_version integer not null', 'option_version_ready'],
     ] as const) {
       const client = await freshDatabase(name);
       try {
