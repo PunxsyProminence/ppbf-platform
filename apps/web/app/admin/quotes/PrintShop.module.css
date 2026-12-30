@@ -5,7 +5,7 @@
 
 .room { --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px 34px; align-items: start; max-width: 1320px; margin: 0 auto; }
 .room > * { min-width: 0; }
-.room :is(a, button, input, select, textarea, h2) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room :is(a, button, input, select, textarea, h2, .failed) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
 .says, .by, .kind { overflow-wrap: anywhere; }
 
 @media screen {
