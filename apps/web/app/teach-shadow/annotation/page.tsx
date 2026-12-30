@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import BodyPointCanvas from '@/components/BodyPointCanvas';
 import BodyPointMomentPanel from '@/components/BodyPointMomentPanel';
@@ -522,6 +522,15 @@ async function readError(response: Response): Promise<string> {
   return (await readRefusal(response)).message;
 }
 
+/** What an answer carries. Null when it was cut off on its way: a write answered so is no more known than one not answered. */
+async function readAnswer<Payload>(response: Response): Promise<Payload | null> {
+  try {
+    return (await response.json()) as Payload;
+  } catch {
+    return null;
+  }
+}
+
 /** Sends a write. Null when no answer came back: then nobody knows whether it was saved, and the page must say that. */
 async function send(url: string, init: RequestInit): Promise<Response | null> {
   try {
@@ -601,6 +610,39 @@ export default function CoachCalibrationPage() {
   const openingRef = useRef(0);
   const streamRequestRef = useRef(0);
   const leaveClip = useCallback(() => { openingRef.current += 1; streamRequestRef.current += 1; }, []);
+  /* On the bench the open moment and the form lie over the list of points, and come and go when an answer does. Whoever is
+     in that list by then keeps it where it was, or another point's button comes under the finger: where the row they are
+     at stood is noted just before the change (holdList) and made good after the draw. That is the row under the finger;
+     with none, the last event that begins in the upper half of the screen, or over it; and none at all where the list
+     only shows at the foot of the screen, for there it is what lies over it that is being read. The old look has nothing
+     over its list, and no ref to it. */
+  const pointsList = useRef<HTMLElement>(null);
+  const stood = useRef<{ at: Element; top: number } | null>(null);
+  const finger = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const on = (event: MouseEvent) => { finger.current = { x: event.clientX, y: event.clientY }; };
+    const signs = ['pointerdown', 'pointermove', 'wheel'] as const;
+    for (const sign of signs) window.addEventListener(sign, on, { capture: true, passive: true });
+    return () => { for (const sign of signs) window.removeEventListener(sign, on, { capture: true }); };
+  }, []);
+  const holdList = useCallback(() => {
+    const list = pointsList.current;
+    stood.current = null;
+    if (!list) return;
+    const under = finger.current ? document.elementFromPoint?.(finger.current.x, finger.current.y) : null;
+    const at = under && list.contains(under)
+      ? under.closest('li') ?? list
+      : [list, ...list.querySelectorAll('[data-testid="body-point-event"]')]
+        .filter((one) => one.getBoundingClientRect().top <= window.innerHeight / 2).pop();
+    if (at) stood.current = { at, top: at.getBoundingClientRect().top };
+  }, []);
+  useLayoutEffect(() => {
+    const was = stood.current;
+    stood.current = null;
+    if (!was?.at.isConnected) return;
+    const moved = was.at.getBoundingClientRect().top - was.top;
+    if (moved !== 0) window.scrollBy(0, moved);
+  });
   /** Bumped whenever a pass is shown again after a read (showPass). The clip
    * load reads its body points only after the stream link, and skips them if a
    * re-mark or a re-read has shown a pass in the meantime: that pass's own
@@ -796,6 +838,7 @@ export default function CoachCalibrationPage() {
         missing: payload.missing ?? [],
         marks_changed_since_read: false,
       };
+      holdList();
       setBodyData(data);
       setConfirmingSubmit(false);
       // Returned as well as stored, for a caller that must act on the fresh
@@ -808,7 +851,7 @@ export default function CoachCalibrationPage() {
       setBodyNotice('The body-point marks could not be read. Reload the clip to try again.');
       return null;
     }
-  }, []);
+  }, [holdList]);
 
   const loadWorkspace = useCallback(async (nextClipId: string) => {
     leaveClip();
@@ -1027,7 +1070,11 @@ export default function CoachCalibrationPage() {
         setRefusal(await readError(response));
         return;
       }
-      const payload = (await response.json()) as { set?: AnnotationSet };
+      const payload = await readAnswer<{ set?: AnnotationSet }>(response);
+      if (!payload) {
+        await notKnown('your annotation set was opened', clip.calibration_clip_id);
+        return;
+      }
       setAnnotationSet(payload.set ?? null);
       setNotice('Your annotation set is open. Nobody else can see it until you submit.');
       await loadBodyData(payload.set ?? null);
@@ -1199,13 +1246,14 @@ export default function CoachCalibrationPage() {
         setRefusal(await readError(response));
         return;
       }
+      holdList();
       setDraft(null);
       setNotice(!draft.replacingEventId ? 'Event recorded.' : editsInPlace ? 'Event corrected.' : 'Event replaced.');
       await reloadEvents(clip.calibration_clip_id);
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, draft, isBodyPointSet, editsInPlace, notKnown, reloadEvents, setNotice, setRefusal]);
+  }, [annotationSet, clip, draft, isBodyPointSet, editsInPlace, holdList, notKnown, reloadEvents, setNotice, setRefusal]);
 
   const removeEvent = useCallback(async (eventId: string) => {
     if (!annotationSet || !clip) return;
@@ -1285,6 +1333,10 @@ export default function CoachCalibrationPage() {
       const fresh = await loadBodyData(annotationSet, { keep: true });
       return { ok: false as const, code: null, message: `${words} ${fresh ? 'The marks have been read again.' : 'The marks could not be read again.'}`, notKnown: true as const };
     };
+    const landed = async (answer: Response) => {
+      const payload = await readAnswer<Record<string, unknown>>(answer);
+      return payload ? { ok: true as const, payload } : lost();
+    };
     let response = await put();
     if (!response) return lost();
     if (!response.ok) {
@@ -1293,7 +1345,7 @@ export default function CoachCalibrationPage() {
       if (refusal.code === 'CALIBRATION_BODY_POINTS_WRITE_RACE') {
         response = await put();
         if (!response) return lost();
-        if (response.ok) return { ok: true, payload: (await response.json()) as Record<string, unknown> };
+        if (response.ok) return landed(response);
         refusal = await readRefusal(response);
       }
       if (refusal.code === 'CALIBRATION_BODY_MOMENT_EVENT_CHANGED' && clip) {
@@ -1306,7 +1358,7 @@ export default function CoachCalibrationPage() {
       }
       return { ok: false, code: refusal.code, message: refusal.message };
     }
-    return { ok: true, payload: (await response.json()) as Record<string, unknown> };
+    return landed(response);
   }, [annotationSet, clip, loadBodyData, reloadEvents, sayNotKnown, setNotice]);
 
   /** What a body-point write that did not go through says: a refusal, or that nobody knows. */
@@ -1336,11 +1388,12 @@ export default function CoachCalibrationPage() {
     await loadBodyData(annotationSet, { keep: true });
     // Another clip was picked meanwhile: its film is not wound to this one's moment.
     if (openingRef.current !== opening) return;
+    holdList();
     setActiveMomentId(moment.body_moment_id);
     setUndoStack([]);
     setActivePointCode(null);
     holdOnMoment(moment.observation_ms);
-  }, [annotationSet, holdOnMoment, loadBodyData]);
+  }, [annotationSet, holdList, holdOnMoment, loadBodyData]);
 
   /* THE HOLD. A tap is a mark AT THE MOMENT (OD-2026-10-02-011 3a), so the
      picture must be the moment's. "Held" means paused with the playhead on
@@ -1419,6 +1472,7 @@ export default function CoachCalibrationPage() {
         sayWhy(result);
         return;
       }
+      holdList();
       if (activeMomentId === momentId) {
         setActiveMomentId(null);
         setActivePointCode(null);
@@ -1429,7 +1483,7 @@ export default function CoachCalibrationPage() {
     } finally {
       setBusy(false);
     }
-  }, [activeMomentId, annotationSet, bodyWrite, loadBodyData, setNotice, setRefusal, sayWhy]);
+  }, [activeMomentId, annotationSet, bodyWrite, holdList, loadBodyData, setNotice, setRefusal, sayWhy]);
 
   /** One point, one request: placed with its picture fraction, or not
    * visible with none. The server answers with every point on the moment.
@@ -1591,7 +1645,12 @@ export default function CoachCalibrationPage() {
         setRefusal(refusal.message);
         return;
       }
-      const payload = (await response.json()) as { set?: AnnotationSet };
+      const payload = await readAnswer<{ set?: AnnotationSet }>(response);
+      if (!payload) {
+        setConfirmingSubmit(false);
+        await notKnown('this set was submitted', clip.calibration_clip_id);
+        return;
+      }
       setAnnotationSet(payload.set ?? null);
       setDraft(null);
       setConfirmingSubmit(false);
@@ -2741,7 +2800,7 @@ export default function CoachCalibrationPage() {
               moments={bodyDataForSet.moments}
               stanceLabels={bodyDataForSet.stance_labels}
               missing={bodyDataForSet.missing}
-              wear={newLook ? { sheet: `${s.sheet} ${t.points}`, name: s.name } : undefined}
+              wear={newLook ? { sheet: `${s.sheet} ${t.points}`, name: s.name, box: pointsList } : undefined}
               said={(eventId) => said(`points:${eventId}`)}
               controls={canEdit ? {
                 busy,

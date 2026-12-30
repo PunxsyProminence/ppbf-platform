@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 
 import {
   GUARD_TYPE_SOURCES,
@@ -82,8 +82,8 @@ export interface BodyPointProgressProps {
   missing: readonly string[];
   /** Absent on a read-only set: the progress is shown, nothing can change. */
   controls?: BodyPointControls;
-  /** What the sheet and its heading wear in the page's new look; absent, they look as they always have. */
-  wear?: { sheet: string | undefined; name: string | undefined };
+  /** What the sheet and its heading wear in the page's new look, where the page also keeps the sheet in its place; absent, they look as they always have. */
+  wear?: { sheet: string | undefined; name: string | undefined; box: Ref<HTMLElement> };
   /** What the page has to say about a press beside one event, drawn with that event. */
   said?: (eventId: string) => ReactNode;
 }
@@ -200,7 +200,7 @@ export default function BodyPointProgress({
   }
 
   return (
-    <section className={wear ? wear.sheet : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]'} data-paper={wear ? true : undefined} data-testid="body-point-progress">
+    <section ref={wear?.box} className={wear ? wear.sheet : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]'} data-paper={wear ? true : undefined} data-testid="body-point-progress">
       <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
         <h2 className={wear ? wear.name : 't-eyebrow'}>Body points</h2>
         <span className={badge.className}>{badge.text}</span>

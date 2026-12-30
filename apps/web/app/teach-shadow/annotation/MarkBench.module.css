@@ -81,6 +81,8 @@
   .points > ul ul { margin: 4px 0 0; padding: 0; list-style: none; }
   .points ul ul > li { margin: 0; padding: 4px 0 7px; border-top: 2px solid rgb(23 16 11 / .28); }
   .points ul ul > li > span + span { flex-wrap: wrap; }
+  /* As wide when it says Marking as when it says Mark: no row grows taller under a finger because of a press. */
+  .points ul ul [aria-pressed] { min-width: 172px; }
   .points ul ul > li > div { max-width: none; }
   .points.points > div:last-child:not(:first-child) { margin-top: 14px; padding-top: 10px; border-top: 4px solid #17100b; }
   .points > div:last-child ul { margin: 6px 0 0; padding: 0; list-style: none; }

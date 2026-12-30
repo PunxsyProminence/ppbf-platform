@@ -71,7 +71,7 @@ async function open(look: 'old' | 'new', server: Server) {
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     const as = (one: object) => {
       const { status, body } = 'body' in one && 'status' in one ? one as { status: number; body: object } : { status: 200, body: one };
-      return { ok: status < 400, status, headers: { get: () => null }, json: async () => body };
+      return { ok: status < 400, status, headers: { get: () => null }, json: async () => { if (body as unknown === 'cut off') throw new SyntaxError('Unexpected end of JSON input'); return body; } };
     };
     return how instanceof Promise ? how.then(as) : Promise.resolve(as(how as object));
   }) as unknown as typeof fetch;
@@ -335,10 +335,9 @@ describe.each(['old', 'new'] as const)('an answer that comes late, or never, in 
   });
   it('a moment opened on the clip before does not wind the film of this one', async () => {
     const marks = held(BODY);
-    let reads = 0;
-    const server = { ...TWO, get [`GET ${C}/body-points?annotation_set_id=s-1`]() { reads += 1; return reads === 1 ? BODY : marks.comes; } } as Server;
-    await open(look, server);
+    await open(look, { ...TWO, [`GET ${C}/body-points?annotation_set_id=s-1`]: [BODY, marks.comes] });
     await openClip(); await press('Mark end'); await pick('Clip', 'c-2');
+    expect(screen.queryByTestId('body-point-moment-panel')).toBeNull();
     await marks.now();
     expect(screen.getByTestId('playhead').textContent).toContain('Playhead 0:04.000');
     expect(screen.queryByTestId('body-point-moment-panel')).toBeNull();
@@ -398,5 +397,88 @@ describe('near the clip', () => {
     expect(into).not.toHaveBeenCalled();
     low(window.innerHeight - 40); await press('Delete', 2);
     expect(into).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what comes and goes over the list of points', () => {
+  // The bench as it lies: an open moment 2030 high and a form 1300 high, over a list whose top is `top` on the screen.
+  let wound = 0;
+  const lie = (top: number) => {
+    wound = 0;
+    window.scrollBy = ((_x: number, y: number) => { wound += y; }) as typeof window.scrollBy;
+    jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function at(this: Element) {
+      const over = (screen.queryByTestId('body-point-moment-panel') ? 2030 : 0) + (document.querySelector('#draft-actor') ? 1300 : 0);
+      // What a removed moment says stands with the first event, and is 90 high over the ones below it.
+      const said = this.previousElementSibling?.parentElement?.firstElementChild?.textContent?.includes('Moment removed') ? 90 : 0;
+      const listed = this.closest('[data-testid="body-point-progress"]');
+      const y = listed ? top + over + said - wound : top - 300 - wound;
+      return { top: y, bottom: y + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y, toJSON: () => ({}) };
+    });
+  };
+  const listTop = () => screen.getAllByTestId('body-point-event')[1].getBoundingClientRect().top;
+  /** The marks are read at once with the clip, and slowly when a moment is opened. */
+  const slowRead = (): [Server, () => Promise<void>] => {
+    const marks = held(BODY);
+    return [{ ...OPEN, [`${C}/body-points`]: [BODY, marks.comes] }, marks.now];
+  };
+  it('a moment that opens late leaves the list under the finger of somebody who has moved on in it', async () => {
+    const [server, answer] = slowRead();
+    await open('new', server); await openClip();
+    lie(100);
+    await press('Mark start');
+    expect(screen.queryByTestId('body-point-moment-panel')).toBeNull();
+    fireEvent.wheel(window);
+    await answer();
+    expect(screen.getByTestId('body-point-moment-panel')).toBeTruthy();
+    expect([listTop(), wound]).toEqual([100, 2030]);
+    expect(screen.getByRole('heading', { name: /^Marking Fighter 1, start moment/ })).not.toBe(document.activeElement);
+  });
+  it('somebody who stayed is taken to the moment, and nobody is moved whose eyes are on what lies over the list', async () => {
+    const [server, answer] = slowRead();
+    await open('new', server); await openClip();
+    lie(100);
+    await press('Mark start'); await answer();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: /^Marking Fighter 1, start moment/ }));
+    const [again, comes] = slowRead();
+    await open('new', again); await openClip();
+    lie(window.innerHeight * 0.75);
+    await press('Mark start'); fireEvent.wheel(window); await comes();
+    expect(screen.getByTestId('body-point-moment-panel')).toBeTruthy();
+    expect(wound).toBe(0);
+  });
+  it('nor does the list jump when an open moment is removed, or a form is saved, over it', async () => {
+    const gone = held({ ok: true });
+    await open('new', { ...OPEN, [`DELETE ${C}/body-points/moments`]: gone.comes });
+    await markStart();
+    lie(-1930);
+    // The last event begins lower down the screen than the one the finger is at.
+    await press('Remove start moment'); await press(/^Yes, remove it/); fireEvent.wheel(window);
+    expect(listTop()).toBe(100);
+    await gone.now();
+    expect(screen.queryByTestId('body-point-moment-panel')).toBeNull();
+    // 2030 of the moment that went, less 90 of what is said about it over the event the finger is at.
+    expect([listTop(), wound]).toEqual([100, -1940]);
+
+    const saved = held({ ok: true });
+    await open('new', { ...OPEN, [`POST ${C}/events`]: saved.comes, [`GET ${C}/annotation-set`]: [work(SET), 'waits'] });
+    await openClip(); await press('Add defense');
+    lie(-1200);
+    await press('Save event'); fireEvent.wheel(window); await saved.now();
+    expect(screen.queryByRole('heading', { name: 'New defense' })).toBeNull();
+    expect([listTop(), wound]).toEqual([100, -1300]);
+  });
+});
+
+describe.each(['old', 'new'] as const)('an answer that was cut off, in the %s look', (look) => {
+  const cut = (): Answer => ({ status: 200, body: 'cut off' as unknown as object });
+  it.each([
+    ['a submission', { [`${C}/annotation-set/submit`]: cut(), [`${C}/body-points`]: { ...BODY, missing: [] } }, async () => { await openClip(); await press('Submit annotation set'); await press(/^Yes, submit/); }, 'It is not known whether this set was submitted. The clip has been read again.'],
+    ['an opening', { [`POST ${C}/annotation-set`]: cut(), [`GET ${C}/annotation-set`]: work(null, []) }, async () => { await openClip(); await press('Open my annotation set'); }, 'It is not known whether your annotation set was opened. The clip has been read again.'],
+    ['a point', { [`PUT ${C}/body-points/points`]: cut() }, async () => { await markStart(); await notVisible('neck'); }, 'It is not known whether that was saved. The marks have been read again.'],
+  ] as [string, Server, () => Promise<void>, string][])('%s is not known either', async (_what, server, then, words) => {
+    await open(look, { ...OPEN, ...server });
+    await then();
+    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual([`Attention${words}`]);
+    expect(screen.queryByText(/^Submitted\. |^Your annotation set is open\./)).toBeNull();
   });
 });
