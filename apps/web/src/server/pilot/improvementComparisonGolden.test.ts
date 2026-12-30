@@ -356,6 +356,16 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null, bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'not_known' } } },
   },
   {
+    id: 'setting-mix-not-known', why: 'A\'s two pieces of work were seen elsewhere and not known: that mix is not known too, so A is not named over B, seen elsewhere',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'not_known' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'shown_elsewhere' } } },
+  },
+  {
+    id: 'setting-mix-practice-not-known', why: 'A\'s two pieces of work were seen only in practice and not known: not known, so A is not named over B, seen only in practice',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'practice_only' }, w2: { standing: 'not_known' }, w3: { standing: 'practice_only' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'practice_only' } } },
+  },
+  {
     id: 'setting-differs-between-bands', why: 'A was seen elsewhere in the short band and only in practice in the long one: the short band names A, the long band names nothing, so A is named',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
     standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'practice_only' }, w4: { standing: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
@@ -420,6 +430,29 @@ const CASES: GoldenCase[] = [
     id: 'work-setting-missing', why: 'B\'s piece of work has no setting standing: it is not taken as not known',
     episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
+  },
+  {
+    id: 'work-setting-missing-second', why: 'B\'s first piece of work has a setting standing and its second has none: B is still a missing input',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
+  },
+  {
+    id: 'past-limit-setting-missing', why: 'C is past a limit that can be read and its piece of work has no setting standing: nothing is named, and C is still listed as past a limit (section 6; section 8, row 9)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } }, settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [KC], comparable: { '0|0|0': [KA, KB] } },
+  },
+  {
+    id: 'confirm-first-setting-missing', why: 'C has a limit to confirm and its piece of work has no setting standing: a missing input, so the coach is not asked to confirm it',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'confirm_first' } }, settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [], comparable: { '0|0|0': [KA, KB] } },
+  },
+  {
+    id: 'unusable-needs-no-setting', why: 'C\'s one episode is confounded, and its piece of work has no setting standing and C no limit: an unusable episode is used for nothing else (4.1), so A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, confounded: true }]),
+    standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, unreadable: [], comparedWith: [KB] },
   },
   {
     id: 'worse-below-smallest-change', why: 'B\'s whole range is below minus the smallest change, so it is worse after, not little change (3.2: smaller, in both directions)',

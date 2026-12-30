@@ -30,8 +30,8 @@
 //
 // Readings of the design kept here:
 //   * when two or more of a band's options could be compared (section 6, "at least two options in a band could be
-//     compared": not out for a limit, with a standing that can be read) and one has an unconfirmed limit, no option is
-//     named anywhere (4.5: "No option is named");
+//     compared": not out for a limit, and not a missing input) and one has an unconfirmed limit, no option is named
+//     anywhere (4.5: "No option is named");
 //   * a band where any option that could be compared has fewer episodes than the least (4.3, "of each option in the band"),
 //     and at least two could be compared, names nothing, and then no option is named anywhere, as with a limit, so the
 //     option tried more often cannot win by habit (section 8: "Familiar options must not win by habit"); when nothing is
@@ -46,8 +46,10 @@
 //     included), not_ordered and confirm_first;
 //   * an option whose limit is missing or cannot be read here, or with a usable episode of the kind ordered whose piece
 //     of work has a setting standing missing or not read here, is a missing input: nothing is named (INPUT_UNREADABLE;
-//     4.3, "Abstains ... when any input is missing"), the coach is not asked to confirm it, and it is not listed as out
-//     for a limit;
+//     4.3, "Abstains ... when any input is missing"), and the coach is not asked to confirm it. It is listed as out
+//     for a limit only when its limit can be read and is past_limit or not_ordered (section 6, an option past a limit
+//     is "listed under its own heading"; section 8, row 9, "an option left out because of a limit is always
+//     mentioned");
 //   * when nothing is named, no band names an option either;
 //   * readings all the same add exactly no scatter, so a spread of zero is found as zero (4.3, "Abstains: when the
 //     spread is zero"), whatever the rounding of their average;
@@ -66,7 +68,8 @@
 //     every one is, and not_known for anything else, a mix included. Section 5's guard reads that mark in each band
 //     ("An option marked 'in practice only', or whose settings are not known, cannot be named, unless every compared
 //     option is the same"), so one episode's mark never lifts another's (as in 8191315834). Limits stay per option.
-//     Work trained in context:session is not_known there (8224442011); nothing here changes for it;
+//     Slice 6 gives not_known for work whose setting is context:session, on either side (8224442011); nothing here
+//     changes for it;
 //   * energy gets no setting standing (8191315834), so the caller passes not_known for each piece of work and the
 //     practice-only guard does nothing; a setting standing with no standing that can be read cannot be read.
 
@@ -349,10 +352,11 @@ export function compareOptions(
 
   // Only the kind ordered is rated from here on; the spread and the scatter above are over every kind.
   const ofKind = rated.filter((r) => r.episode.option.kind === kind);
-  // One that cannot be read is in no band's comparison, is not listed as out for a limit, and nothing is named.
-  const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => read(standings, key, 'limit', LIMITS) === null
+  // One that cannot be read is in no band's comparison and nothing is named; a limit it has still leaves it out.
+  const limitRead = (key: string) => read(standings, key, 'limit', LIMITS);
+  const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => limitRead(key) === null
     || ofKind.some((r) => r.key === key && settingOf(r.episode.executionId) === null)).sort();
-  const limitOf = (key: string) => (unreadable.includes(key) ? null : read(standings, key, 'limit', LIMITS));
+  const limitOf = (key: string) => (unreadable.includes(key) ? null : limitRead(key));
   const episodes: EpisodeAnswer[] = ofKind.map((r) => {
     const answered = answerOf(estimate(r.episode.change, 1, betweenChange, 1), notKnown([r]), values);
     return {
@@ -388,7 +392,7 @@ export function compareOptions(
           : marks.every((mark) => mark === 'practice_only') ? 'practice_only' : 'not_known';
       return { option: key, episodes: m, setting, change, order, ...answerOf(shown, notKnown(group), values) };
     });
-    const out = keys.filter((key) => OUT.some((limit) => limit === limitOf(key)));
+    const out = keys.filter((key) => OUT.some((limit) => limit === limitRead(key)));
     const compared = options.filter((o) => !out.includes(o.option) && limitOf(o.option) !== null);
     const unconfirmed = compared.length >= 2 ? compared.filter((o) => limitOf(o.option) === 'confirm_first').map((o) => o.option) : [];
     const tooFewEpisodes = compared.filter((o) => o.episodes < values.minEpisodesPerOption).map((o) => o.option);
