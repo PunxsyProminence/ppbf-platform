@@ -166,6 +166,7 @@ function recordText(record: { recorded_on: string | null; description: string })
 /** A text box is brought into sight by its first line, so a phone's foot bar could stand over the rest of it. */
 function clearOfTheFoot({ currentTarget: box }: FocusEvent<HTMLTextAreaElement>) {
   window.requestAnimationFrame(() => {
+    if (document.activeElement !== box) return; // the keyboard has moved on
     const under = box.getBoundingClientRect().bottom + Math.min(96, window.innerHeight * 0.2) - window.innerHeight;
     if (under > 0) window.scrollBy(0, under);
   });
