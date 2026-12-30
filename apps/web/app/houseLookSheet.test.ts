@@ -38,8 +38,21 @@ it('keeps every rule behind the switch, off the gym TV and the print sheets', ()
   expect(switches.map((one) => one.opens)).toEqual([
     `:root${NEW.repeat(5)}:not(:has([data-room='plain']))`,
     `:root${NEW.repeat(3)}:not(:has([data-room='plain'], main${NEW}))`,
+    `:where(:root${NEW}:not(:has([data-room='plain'])))`,
   ]);
-  expect(switches.every((one) => blocks(one.inside.replace(/^[^{}]*;(?=[^;{}]*\{)/, '')).length > 20)).toBe(true);
+  expect(switches.slice(0, 2).every((one) => blocks(one.inside.replace(/^[^{}]*;(?=[^;{}]*\{)/, '')).length > 20)).toBe(true);
+});
+
+it('says the smallest print a size up, and only a size, lightly enough for a page to say its own', () => {
+  // With any weight in its switch it would beat the tablet's sizes and every room's own.
+  const print = [...switches[2].inside.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.trim(), says }));
+  expect(print.map((rule) => rule.on)).toEqual([
+    '.t-eyebrow, .t-label, .badge, .plaque, .working', '.t-muted', '.t-body', ".t-data:where(:not([class*='t-data--']))", '.alert-title',
+  ]);
+  for (const { says } of print) {
+    expect(says.replace(/(?:font-size|line-height): [\d.]+(?:px)?;/g, '').trim()).toBe('');
+    expect(Number(/font-size: ([\d.]+)px/.exec(says)?.[1])).toBeGreaterThanOrEqual(14.5);
+  }
 });
 
 /** Every rule of the sheet: its selector, and what it says. */
@@ -116,7 +129,10 @@ it('hides no words: what it drops is a rivet, an unlit lamp or a pseudo-element'
 it('sets type nobody has to squint at, and none under the gym tablet\'s floor on a gym tablet', () => {
   // Everything under 19.1px, by name. None of it is on a gym tablet: levers and table buttons have a size of their own there, two lines down.
   const small = rules.filter((rule) => [...rule.says.matchAll(/(?:font-size:|font:[^;]*?|--t-[a-z]+:)\s*(?:clamp\()?(\d+(?:\.\d+)?)px/g)].some(([, px]) => Number(px) < 19.1));
-  expect(small.map((rule) => rule.on)).toEqual(['.catalog-row-hint, .catalog-foot, .catalog-empty span', '[data-room][data-room] :is(.btn--lever, td .btn):not(:is(.cb, [data-own]) *)']);
+  // The smallest print's own block, last in the sheet, is lighter than the tablet's rules, so on a tablet it says nothing.
+  const light = blocks(switches[2].inside).map((one) => one.opens);
+  expect(small.slice(-light.length).map((rule) => rule.on)).toEqual(light);
+  expect(small.slice(0, -light.length).map((rule) => rule.on)).toEqual(['.catalog-row-hint, .catalog-foot, .catalog-empty span', '[data-room][data-room] :is(.btn--lever, td .btn):not(:is(.cb, [data-own]) *)']);
   expect(sheet.match(/--t-xs: 14\.5px; --t-sm: 16\.5px;/g)).toHaveLength(1);
   expect(sheet.match(/--t-(?:xs|sm|md|lg)\b\s*:/g)).toHaveLength(2);
   // The rows of links to a page's neighbours are on 17 tablet pages; levers and table buttons are smaller at a desk only.
