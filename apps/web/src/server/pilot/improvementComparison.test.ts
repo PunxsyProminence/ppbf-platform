@@ -28,14 +28,17 @@ const VALUES: ComparisonValues = {
   smallestChange: null, episodeBar: { singleCasePolicy: POLICY, dualCriterionRule: RULE },
 };
 const ARMS: ComparisonArms = { order: 'difference', pull: null, range: 'simple' };
-/** Orders drills: every fixture option is one, except the workout W where a test says so. */
-const compareOptions = (...args: Parameters<typeof compareKind> extends [...infer Head, string] ? Head : never) => compareKind(...args, 'drill');
+/** Every piece of work's setting standing shown elsewhere. */
+const shownElsewhere = (result: EpisodesResult) => Object.fromEntries(result.episodes.map((e) => [e.executionId, { standing: 'shown_elsewhere' as const }]));
+/** Orders drills, every piece of work shown elsewhere: every fixture option is a drill, except the workout W where a test says so. */
+const compareOptions = (result: EpisodesResult, standings: Parameters<typeof compareKind>[1], values: ComparisonValues, arms: ComparisonArms) => (
+  compareKind(result, standings, shownElsewhere(result), values, arms, 'drill'));
 
 const option = (lineage: string): RecordedOption => ({ kind: 'drill', lineage, version: 1, demandLevel: 'A' });
 const [A, B] = [option('drill-a'), option('drill-b')];
 const [KA, KB] = [A, B].map(optionKey);
 const W: RecordedOption = { kind: 'workout', lineage: 'workout-w', version: 1, demandLevel: 'A' };
-const CLEAR = { limit: 'clear', setting: 'shown_elsewhere' } as const;
+const CLEAR = { limit: 'clear' } as const;
 const STANDINGS = { [KA]: CLEAR, [KB]: CLEAR, [optionKey(W)]: CLEAR };
 const D = (n: number): string => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10);
 
@@ -273,9 +276,9 @@ describe('a bad value or arm is a caller\'s bug and throws', () => {
 
   it('refuses a kind that is not given', () => {
     const two = episodes([{ option: A, before: LOW, after: HIGH }, { option: B, before: LOW, after: LOW }]);
-    expect(() => compareKind(two, STANDINGS, VALUES, ARMS, '')).toThrow(/^COMPARISON_SETUP_INVALID: /);
-    expect(() => compareKind(two, STANDINGS, VALUES, ARMS, '  ')).toThrow(/^COMPARISON_SETUP_INVALID: /);
-    expect(() => compareKind(two, STANDINGS, VALUES, ARMS, undefined as unknown as string)).toThrow(/^COMPARISON_SETUP_INVALID: /);
+    expect(() => compareKind(two, STANDINGS, shownElsewhere(two), VALUES, ARMS, '')).toThrow(/^COMPARISON_SETUP_INVALID: /);
+    expect(() => compareKind(two, STANDINGS, shownElsewhere(two), VALUES, ARMS, '  ')).toThrow(/^COMPARISON_SETUP_INVALID: /);
+    expect(() => compareKind(two, STANDINGS, shownElsewhere(two), VALUES, ARMS, undefined as unknown as string)).toThrow(/^COMPARISON_SETUP_INVALID: /);
   });
 
   it('checks the episode bar with ruling C\'s own guards', () => {

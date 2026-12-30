@@ -32,6 +32,8 @@ import {
   type ComparisonArms,
   type ComparisonValues,
   type OptionStanding,
+  type Setting,
+  type WorkSetting,
 } from './improvementComparison';
 import { buildEpisodes, type EpisodeExecution, type EpisodeReading, type EpisodesResult, type RecordedOption } from './improvementEpisodes';
 import type { DualCriterionRule, SingleCaseDesignPolicy } from './patterns/inference/singleCase';
@@ -57,7 +59,7 @@ const DRILL_D = option('drill-d');
 const KD = optionKey(DRILL_D);
 const W: RecordedOption = { kind: 'workout', lineage: 'workout-w', version: 1, demandLevel: 'A' };
 const KW = optionKey(W);
-const CLEAR: OptionStanding = { limit: 'clear', setting: 'shown_elsewhere' };
+const CLEAR: OptionStanding = { limit: 'clear' };
 const allClear = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, CLEAR]));
 
 /** One piece of work: its option, five readings before, five after, its sessions, the days from first to last, and
@@ -131,6 +133,8 @@ interface Want {
   readonly bandOrder?: readonly string[];
   /** Episodes' own answers, by execution id: only the ids given are checked. */
   readonly episodeAnswers?: Readonly<Record<string, Answer>>;
+  /** Each option's setting standing in each band, by band key and option key. */
+  readonly bandSettings?: Readonly<Record<string, Readonly<Record<string, Setting | null>>>>;
   /** Lows of the difference test, [option, against, low], in the first band that has the pair, worked out apart from this code (scipy's t), to 9 places. */
   readonly lows?: readonly (readonly [string, string, number])[];
 }
@@ -140,6 +144,8 @@ interface GoldenCase {
   readonly why: string;
   readonly episodes: EpisodesResult;
   readonly standings: Readonly<Record<string, OptionStanding>>;
+  /** Setting standings by execution id: every piece of work shown elsewhere, unless the case says. */
+  readonly settings?: Readonly<Record<string, WorkSetting>>;
   readonly values: ComparisonValues;
   readonly arms: ComparisonArms;
   /** The kind ordered: drill, unless the case says. */
@@ -236,18 +242,18 @@ const CASES: GoldenCase[] = [
   {
     id: 'past-limit-left-out', why: 'C would tie A, but C is past a limit: it is left out and mentioned, and A is named',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } }, values: VALUES, arms: ARMS,
     want: { named: KA, abstain: null, leftOutForLimit: [KC], comparedWith: [KB] },
   },
   {
     id: 'limit-not-slice-1', why: 'does_not_fit is not one of slice 1\'s statuses (its "does not fit" is past_limit), so the standing cannot be read',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'does_not_fit', setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'does_not_fit' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KC], leftOutForLimit: [] },
   },
   {
     id: 'unconfirmed-blocks', why: 'B\'s heat or supervision limit is not confirmed: nothing is named until it is',
-    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
   },
   {
@@ -258,19 +264,19 @@ const CASES: GoldenCase[] = [
   {
     id: 'unconfirmed-alone-in-band', why: 'an unconfirmed option with nothing to be compared with asks for no confirmation',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT, sessions: 10 }]),
-    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first' } }, values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'DIFFERENT_CONDITIONS', confirm: [] },
   },
   {
     id: 'unconfirmed-beside-past-limit', why: 'in the long band C is unconfirmed beside D, past a limit: nothing there could be compared, so nothing is asked, and A is named in the short band',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: option('drill-d'), ...FLAT, sessions: 10 }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' }, [optionKey(option('drill-d'))]: { limit: 'past_limit', setting: 'shown_elsewhere' } },
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'confirm_first' }, [optionKey(option('drill-d'))]: { limit: 'past_limit' } },
     values: twoBands([5]), arms: ARMS, want: { named: KA, abstain: null, confirm: [] },
   },
   {
     id: 'limit-unreadable', why: 'a limit value this module cannot read is never read as none: nothing is named, and the coach is not asked to confirm it',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'unreadable', setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'unreadable' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
     want: {
       named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [], bandNamed: { '0|0|0': null },
       comparable: { '0|0|0': [KA, KB] },
@@ -293,41 +299,70 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KB] },
   },
   {
-    id: 'setting-unreadable', why: 'a setting that cannot be read makes the standing unreadable, so A is not named',
-    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'shown elsewhere' } as unknown as OptionStanding, [KB]: CLEAR }, values: VALUES, arms: ARMS,
-    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KA] },
+    id: 'setting-unreadable', why: 'the setting standing of A\'s piece of work cannot be read, so A is not named',
+    episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'shown elsewhere' } as unknown as WorkSetting, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KA], bandSettings: { '0|0|0': { [KA]: null, [KB]: 'shown_elsewhere' } } },
   },
   {
     id: 'not-ordered-left-out', why: 'slice 1 could not read a limit on C, for an adult: C is not ordered, and A is named against B',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, values: VALUES, arms: ARMS,
     want: { named: KA, abstain: null, confirm: [], unreadable: [], leftOutForLimit: [KC] },
   },
   {
     id: 'one-left-after-limit', why: 'B is past a limit, so nothing in the band is compared: both have a usable episode, so this is not "fewer than two options"',
-    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'past_limit' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KB] },
   },
   {
     id: 'confirm-blocks-other-band', why: 'in the long band C is unconfirmed beside D: the short band would name A, but nothing is named anywhere',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, sessions: 10 }, { option: DRILL_D, ...FLAT, sessions: 10 }]),
-    standings: { ...allClear(KA, KB, KD), [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    standings: { ...allClear(KA, KB, KD), [KC]: { limit: 'confirm_first' } }, values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC], bandComparedWith: { '0|0|0': [], '1|0|0': [] } },
   },
   {
     id: 'practice-only-not-named', why: 'A\'s change was seen only where it was trained, and B\'s elsewhere',
-    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'practice_only' }, [KB]: CLEAR }, values: VALUES, arms: ARMS,
+    episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'practice_only' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
   },
   {
     id: 'setting-not-known-not-named', why: 'nobody knows where A\'s change was seen',
-    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'not_known' }, [KB]: CLEAR }, values: VALUES, arms: ARMS,
+    episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'not_known' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
   },
   {
     id: 'practice-only-all-same', why: 'every compared option is practice-only, so the guard does not apply',
-    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'practice_only' }, [KB]: { limit: 'clear', setting: 'practice_only' } }, values: VALUES, arms: ARMS,
+    episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'practice_only' }, w2: { standing: 'practice_only' } }, values: VALUES, arms: ARMS,
     want: { named: KA, abstain: null },
+  },
+  {
+    id: 'setting-mix', why: 'A\'s two pieces of work were seen elsewhere and only in practice: a mix is not known, so A is not named over B, seen elsewhere (App Overwatch, #3005 comment 8224226694)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'practice_only' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'shown_elsewhere' } } },
+  },
+  {
+    id: 'setting-all-elsewhere', why: 'both of A\'s pieces of work were seen elsewhere, so A is shown elsewhere and named, though B was seen only in practice',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'practice_only' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, bandSettings: { '0|0|0': { [KA]: 'shown_elsewhere', [KB]: 'practice_only' } } },
+  },
+  {
+    id: 'setting-all-practice', why: 'both of A\'s pieces of work were seen only in practice, and B elsewhere: A is practice-only and not named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'practice_only' }, w2: { standing: 'practice_only' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandSettings: { '0|0|0': { [KA]: 'practice_only', [KB]: 'shown_elsewhere' } } },
+  },
+  {
+    id: 'setting-mix-all-same', why: 'A\'s mix is not known, and so is B: every compared option is the same, so the guard does not apply and A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'practice_only' }, w3: { standing: 'not_known' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, bandSettings: { '0|0|0': { [KA]: 'not_known', [KB]: 'not_known' } } },
+  },
+  {
+    id: 'setting-differs-between-bands', why: 'A was seen elsewhere in the short band and only in practice in the long one: the short band names A, the long band names nothing, so A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
+    standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' }, w3: { standing: 'practice_only' }, w4: { standing: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    want: {
+      named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null },
+      bandSettings: { '0|0|0': { [KA]: 'shown_elsewhere', [KB]: 'shown_elsewhere' }, '1|0|0': { [KA]: 'practice_only', [KB]: 'shown_elsewhere' } },
+    },
   },
   {
     id: 'too-few-episodes', why: 'at least two episodes each: B has one, so the band names nothing',
@@ -377,13 +412,13 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'not_known', [KC]: 'either_way' }, comparedWith: [KB, KC] },
   },
   {
-    id: 'standing-setting-no-limit', why: 'B\'s standing has a setting and no limit: a limit that cannot be read is never read as none (section 6)',
+    id: 'standing-setting-no-limit', why: 'B\'s standing has a setting, which is read per piece of work, and no limit: a limit that cannot be read is never read as none (section 6)',
     episodes: TWO, standings: { [KA]: CLEAR, [KB]: { setting: 'shown_elsewhere' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
   },
   {
-    id: 'standing-limit-no-setting', why: 'B\'s standing has a limit and no setting: the setting is not taken as not known',
-    episodes: TWO, standings: { [KA]: CLEAR, [KB]: { limit: 'clear' } as unknown as OptionStanding }, values: VALUES, arms: ARMS,
+    id: 'work-setting-missing', why: 'B\'s piece of work has no setting standing: it is not taken as not known',
+    episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB] },
   },
   {
@@ -394,7 +429,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'wider-pools-left-out', why: 'under the wider range, C\'s scatter counts though C is past a limit: the scatter is over all this athlete\'s options, so A\'s range is wide and nothing is named',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG }, { option: C, ...FLAT }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: { ...ARMS, range: 'wider' },
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } }, values: VALUES, arms: { ...ARMS, range: 'wider' },
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC] },
   },
   {
@@ -450,7 +485,7 @@ const CASES: GoldenCase[] = [
       { option: A, ...STRONG }, { option: C, ...FLAT },
       { option: A, ...STRONG, sessions: 10 }, { option: B, ...FLAT, sessions: 10 },
     ]),
-    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' }, [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } },
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first' }, [KC]: { limit: 'confirm_first' } },
     values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB, KC].sort() },
   },
@@ -490,7 +525,7 @@ const CASES: GoldenCase[] = [
   {
     id: 'spread-includes-left-out', why: 'C is past a limit, but its scatter is in the spread (4.3, "all the athlete\'s usable episodes"): spread 1.8, so A does not clear B',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, before: [1, 5, 1, 5, 1], after: [5, 1, 5, 1, 5] }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } }, values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC] },
   },
   {
@@ -499,7 +534,7 @@ const CASES: GoldenCase[] = [
       { option: A, ...STRONG }, { option: C, ...FLAT },
       { option: A, ...STRONG, sessions: 10 }, { option: C, ...FLAT, sessions: 10 },
     ]),
-    standings: { [KA]: CLEAR, [KC]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: twoBands([5]), arms: ARMS,
+    standings: { [KA]: CLEAR, [KC]: { limit: 'confirm_first' } }, values: twoBands([5]), arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC] },
   },
   {
@@ -518,25 +553,25 @@ const CASES: GoldenCase[] = [
       { option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT },
       { option: C, ...STRONG, sessions: 10 }, { option: DRILL_D, ...FLAT, sessions: 10 },
     ]),
-    standings: { ...allClear(KA, KB, KC), [KD]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
+    standings: { ...allClear(KA, KB, KC), [KD]: { limit: 'past_limit' } }, values: { ...twoBands([5]), minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: KA, abstain: null, leftOutForLimit: [KD] },
   },
   {
     id: 'too-few-out-not-counted', why: 'C, once and past a limit, is out, so it does not make the band short: A is named',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }, { option: B, ...FLAT }, { option: C, ...STRONG }]),
-    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: KA, abstain: null, leftOutForLimit: [KC] },
   },
   {
     id: 'settings-out-not-counted', why: 'A and B are practice-only, C, shown elsewhere, is past a limit: the compared options share one setting, so A is named',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }]),
-    standings: { [KA]: { limit: 'clear', setting: 'practice_only' }, [KB]: { limit: 'clear', setting: 'practice_only' }, [KC]: { limit: 'past_limit', setting: 'shown_elsewhere' } },
-    values: VALUES, arms: ARMS, want: { named: KA, abstain: null, leftOutForLimit: [KC] },
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'past_limit' } },
+    settings: { w1: { standing: 'practice_only' }, w2: { standing: 'practice_only' }, w3: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS, want: { named: KA, abstain: null, leftOutForLimit: [KC] },
   },
   {
     id: 'unconfirmed-and-too-few', why: 'B is short and its limit is not confirmed: the limit is asked first',
     episodes: episodes([{ option: A, ...STRONG }, { option: A, ...STRONG }, { option: B, ...FLAT }]),
-    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first', setting: 'shown_elsewhere' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
+    standings: { [KA]: CLEAR, [KB]: { limit: 'confirm_first' } }, values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
     want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KB] },
   },
   {
@@ -621,8 +656,8 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null, answers: { [KA]: 'after_better', [KB]: 'either_way' }, episodeAnswers: { w2: 'either_way' } },
   },
   {
-    id: 'energy-all-not-known', why: 'energy, every option with its setting not known (8191315834): one setting for all, so the guard does nothing and A is named',
-    episodes: TWO, standings: { [KA]: { limit: 'clear', setting: 'not_known' }, [KB]: { limit: 'clear', setting: 'not_known' } }, values: VALUES, arms: ARMS,
+    id: 'energy-all-not-known', why: 'energy, every piece of work with its setting not known (8191315834): one setting for all, so the guard does nothing and A is named',
+    episodes: TWO, standings: allClear(KA, KB), settings: { w1: { standing: 'not_known' }, w2: { standing: 'not_known' } }, values: VALUES, arms: ARMS,
     want: { named: KA, abstain: null },
   },
   {
@@ -735,9 +770,13 @@ const T_TABLE: readonly (readonly [number, number, number])[] = [
   [1, 0.95, 12.706205], [4, 0.95, 2.776445], [8, 0.9, 1.859548], [16, 0.9, 1.745884], [30, 0.99, 2.749996], [120, 0.95, 1.979930],
 ];
 
+/** The case's setting standings, or every piece of work shown elsewhere. */
+const settingsOf = (c: GoldenCase): Readonly<Record<string, WorkSetting>> => c.settings
+  ?? Object.fromEntries(c.episodes.episodes.map((e) => [e.executionId, { standing: 'shown_elsewhere' as const }]));
+
 function run(c: GoldenCase): unknown {
   try {
-    return compareOptions(c.episodes, c.standings, c.values, c.arms, c.kind ?? 'drill');
+    return compareOptions(c.episodes, c.standings, settingsOf(c), c.values, c.arms, c.kind ?? 'drill');
   } catch (error) {
     return { throws: (error as Error).message.split(':')[0] };
   }
@@ -745,14 +784,14 @@ function run(c: GoldenCase): unknown {
 
 function buildGolden(): string {
   const head = JSON.stringify({
-    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of options, the figures the naming test reads.',
+    note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces; setting standings by execution id; the setting of an option in a band is the one its episodes there reduce to. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of options, the figures the naming test reads.',
     answers: ANSWERS,
     not_known_reasons: NOT_KNOWN_REASONS,
     abstain_reasons: ABSTAIN_REASONS,
     tolerance: { relative: 1e-12, absolute: 1e-12 },
     t_multiples: T_TABLE.map(([df, confidence]) => ({ df, confidence, t: tMultiple(df, confidence) })),
   }).slice(0, -1);
-  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, values: c.values, arms: c.arms, kind: c.kind ?? 'drill' }, expected: run(c) }));
+  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, settings: settingsOf(c), values: c.values, arms: c.arms, kind: c.kind ?? 'drill' }, expected: run(c) }));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
 }
 
@@ -796,6 +835,9 @@ describe('comparison golden vectors', () => {
     if (want.comparedWith) expect(got.bands.find((b) => b.named !== null)?.comparedWith).toEqual(want.comparedWith);
     for (const [band, keys] of Object.entries(want.bandComparedWith ?? {})) expect(got.bands.find((b) => b.band === band)?.comparedWith).toEqual(keys);
     for (const [id, answer] of Object.entries(want.episodeAnswers ?? {})) expect(got.episodes.find((e) => e.executionId === id)?.answer).toBe(answer);
+    for (const [band, marks] of Object.entries(want.bandSettings ?? {})) {
+      expect(Object.fromEntries(got.bands.find((b) => b.band === band)!.options.map((o) => [o.option, o.setting]))).toEqual(marks);
+    }
     for (const [x, y, low] of want.lows ?? []) {
       const found = got.bands.flatMap((b) => b.differences).find((d) => d.option === x && d.against === y);
       expect(found?.low).toBeCloseTo(low, 9);

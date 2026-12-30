@@ -1,10 +1,11 @@
 // SHADOW item 21, slice 2b: the comparison (docs/current/SHADOW_IMPROVE_DESIGN.md sections 3.2, 3.3, 4.3 and 4.5).
 //
 // Pure, and nothing in the app calls it. It takes one athlete's episodes on one target (improvementEpisodes.ts), each
-// option's limit and setting (slices 1 and 6 produce them), the values and the arms, and gives each option's answer, each
-// episode's answer and "Improved after", and the one option that may be named, or why none is. Closed-form arithmetic on
-// this athlete's own readings only: no language model, no other athlete, nothing stored. Nothing here is shown until the
-// simulation passes (section 8); research/sim/golden/improvement_comparison.json holds it for the slice 3 Python copy.
+// option's limit (slice 1), each piece of work's setting standing (slice 6), the values and the arms, and gives each
+// option's answer, each episode's answer and "Improved after", and the one option that may be named, or why none is.
+// Closed-form arithmetic on this athlete's own readings only: no language model, no other athlete, nothing stored.
+// Nothing here is shown until the simulation passes (section 8); research/sim/golden/improvement_comparison.json holds
+// it for the slice 3 Python copy.
 //
 // The spread is pooled over every usable episode's five-and-five, four degrees of freedom a group. An option's average
 // over m episodes in a band has reading-error variance spread² x allowance x (1/5 + 1/5) / m. A range is the value plus
@@ -43,9 +44,10 @@
 //     band: section 6 asks the confirmation only of "each option that could be compared";
 //   * the limit names are slice 1's OptionLimitStatus (#3188) as it is: clear, past_limit (a coach's "does not fit"
 //     included), not_ordered and confirm_first;
-//   * a standing that is missing or cannot be read here is a missing input: nothing is named (INPUT_UNREADABLE; 4.3,
-//     "Abstains ... when any input is missing"), the coach is not asked to confirm it, and it is not listed as out for
-//     a limit;
+//   * an option whose limit is missing or cannot be read here, or with a usable episode of the kind ordered whose piece
+//     of work has a setting standing missing or not read here, is a missing input: nothing is named (INPUT_UNREADABLE;
+//     4.3, "Abstains ... when any input is missing"), the coach is not asked to confirm it, and it is not listed as out
+//     for a limit;
 //   * when nothing is named, no band names an option either;
 //   * readings all the same add exactly no scatter, so a spread of zero is found as zero (4.3, "Abstains: when the
 //     spread is zero"), whatever the rounding of their average;
@@ -58,8 +60,15 @@
 //   * at a tie between the wider range's scatter and the simple figure, the scatter is used, with its fewer degrees of
 //     freedom, so the range is the wider of the two: the scatter is set aside only when smaller by more than TIE of the
 //     simple figure, so the order a sum ran in cannot decide which;
-//   * energy gets no setting standing (App Overwatch, #3005 comment 8191315834), so the caller passes not_known for it
-//     and the practice-only guard does nothing; a standing with no setting cannot be read.
+//   * the setting standing comes per piece of work, keyed by execution id, as slice 6's settingStanding makes it
+//     (#3187), and is reduced per option in each band (App Overwatch, #3005 comment 8224226694, answer A):
+//     shown_elsewhere only when every one of the option's usable episodes in that band is, practice_only only when
+//     every one is, and not_known for anything else, a mix included. Section 5's guard reads that mark in each band
+//     ("An option marked 'in practice only', or whose settings are not known, cannot be named, unless every compared
+//     option is the same"), so one episode's mark never lifts another's (as in 8191315834). Limits stay per option.
+//     Work trained in context:session is not_known there (8224442011); nothing here changes for it;
+//   * energy gets no setting standing (8191315834), so the caller passes not_known for each piece of work and the
+//     practice-only guard does nothing; a setting standing with no standing that can be read cannot be read.
 
 import type { Episode, EpisodesResult, RecordedOption } from './improvementEpisodes';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
@@ -93,12 +102,17 @@ const LIMITS = ['clear', 'past_limit', 'not_ordered', 'confirm_first'] as const;
 /** Out of the comparison, and named on the screen as left out because of a limit. */
 const OUT: readonly OptionStanding['limit'][] = ['past_limit', 'not_ordered'];
 const SETTINGS = ['shown_elsewhere', 'practice_only', 'not_known'] as const;
+export type Setting = (typeof SETTINGS)[number];
 
 export interface OptionStanding {
   /** From the limits (slice 1): past a limit and not ordered are out of the comparison and mentioned; confirm_first blocks. */
   readonly limit: (typeof LIMITS)[number];
-  /** From the settings (slice 6). */
-  readonly setting: (typeof SETTINGS)[number];
+}
+
+/** One piece of work's setting standing, keyed by its execution id, as slice 6's settingStanding makes it (#3187). Only
+ * `standing` is read here. */
+export interface WorkSetting {
+  readonly standing: Setting;
 }
 
 /** The values the simulation chooses. None is approved here. */
@@ -138,6 +152,8 @@ export interface Answered {
 export interface BandOption extends Answered {
   readonly option: string;
   readonly episodes: number;
+  /** Its setting standing in this band, reduced from its episodes' pieces of work; null when one cannot be read. */
+  readonly setting: Setting | null;
   /** Average change in the better direction. */
   readonly change: number;
   /** What the difference test uses under the order arm; null when there is no spread. */
@@ -185,7 +201,7 @@ export interface Comparison {
   readonly abstain: AbstainReason | null;
   /** Options to confirm before anything can be named. */
   readonly confirm: readonly string[];
-  /** Options with a usable episode whose standing is missing or cannot be read: nothing is named. */
+  /** Options whose limit, or a setting standing behind one of their usable episodes, cannot be read: nothing is named. */
   readonly unreadable: readonly string[];
   readonly spread: { readonly variance: number; readonly df: number } | null;
   readonly bands: readonly Band[];
@@ -273,6 +289,7 @@ function answerOf(estimate: Estimate | null, reasons: NotKnownReason[], values: 
 export function compareOptions(
   result: EpisodesResult,
   standings: Readonly<Record<string, OptionStanding>>,
+  settings: Readonly<Record<string, WorkSetting>>,
   values: ComparisonValues,
   arms: ComparisonArms,
   kind: string,
@@ -283,13 +300,11 @@ export function compareOptions(
     return { state: 'unreadable', named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [], spread: null, bands: [], episodes: [] };
   }
   const usable = result.episodes.filter((e): e is Episode & { option: RecordedOption; change: number; startingLevel: number } => e.usable);
-  // One that cannot be read is in no band's comparison, is not listed as out for a limit, and nothing is named.
-  const standing = (key: string): OptionStanding | null => {
-    const given = (Object.hasOwn(standings, key) ? standings[key] : null) as Partial<Record<keyof OptionStanding, unknown>> | null;
-    const limit = LIMITS.find((known) => known === given?.limit);
-    const setting = SETTINGS.find((known) => known === given?.setting);
-    return limit === undefined || setting === undefined ? null : { limit, setting };
+  const read = <T>(from: Readonly<Record<string, unknown>>, key: string, field: string, known: readonly T[]): T | null => {
+    const given = (Object.hasOwn(from, key) ? from[key] : null) as Record<string, unknown> | null;
+    return known.find((k) => k === given?.[field]) ?? null;
   };
+  const settingOf = (executionId: string): Setting | null => read(settings, executionId, 'standing', SETTINGS);
   const spreadFit = pooled(usable.flatMap((e) => [e.beforeValues, e.afterValues]));
   const spread = spreadFit !== null && spreadFit.variance > 0 ? spreadFit : null;
   const bar = values.episodeBar;
@@ -334,6 +349,10 @@ export function compareOptions(
 
   // Only the kind ordered is rated from here on; the spread and the scatter above are over every kind.
   const ofKind = rated.filter((r) => r.episode.option.kind === kind);
+  // One that cannot be read is in no band's comparison, is not listed as out for a limit, and nothing is named.
+  const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => read(standings, key, 'limit', LIMITS) === null
+    || ofKind.some((r) => r.key === key && settingOf(r.episode.executionId) === null)).sort();
+  const limitOf = (key: string) => (unreadable.includes(key) ? null : read(standings, key, 'limit', LIMITS));
   const episodes: EpisodeAnswer[] = ofKind.map((r) => {
     const answered = answerOf(estimate(r.episode.change, 1, betweenChange, 1), notKnown([r]), values);
     return {
@@ -363,9 +382,12 @@ export function compareOptions(
         const f = m / (m + (arms.pull as number));
         order = { value: f * change, variance: f * f * shown.variance, df: shown.df };
       }
-      return { option: key, episodes: m, change, order, ...answerOf(shown, notKnown(group), values) };
+      const marks = group.map((r) => settingOf(r.episode.executionId));
+      const setting = marks.includes(null) ? null
+        : marks.every((mark) => mark === 'shown_elsewhere') ? 'shown_elsewhere'
+          : marks.every((mark) => mark === 'practice_only') ? 'practice_only' : 'not_known';
+      return { option: key, episodes: m, setting, change, order, ...answerOf(shown, notKnown(group), values) };
     });
-    const limitOf = (key: string) => standing(key)?.limit ?? null;
     const out = keys.filter((key) => OUT.some((limit) => limit === limitOf(key)));
     const compared = options.filter((o) => !out.includes(o.option) && limitOf(o.option) !== null);
     const unconfirmed = compared.length >= 2 ? compared.filter((o) => limitOf(o.option) === 'confirm_first').map((o) => o.option) : [];
@@ -377,9 +399,9 @@ export function compareOptions(
       const half = tMultiple(df, values.confidence) * Math.sqrt(x.order.variance + y.order.variance);
       return [{ option: x.option, against: y.option, value, low: value - half, high: value + half, df }];
     }));
-    const settings = new Set(compared.map((o) => standing(o.option)?.setting));
+    const marks = new Set(compared.map((o) => o.setting));
     const canBeNamed = (o: BandOption) => o.answer === 'after_better' && o.order !== null
-      && (settings.size === 1 || standing(o.option)?.setting === 'shown_elsewhere');
+      && (marks.size === 1 || o.setting === 'shown_elsewhere');
     const beats = (x: BandOption, y: BandOption) => differences.some((d) => d.option === x.option && d.against === y.option && d.low > 0);
     // A short band, or one with fewer than two options to compare, names nothing, so it cannot make the bands disagree.
     // Below, a short band also stops naming in every band (TOO_FEW_EPISODES), and so does any limit to confirm.
@@ -399,7 +421,6 @@ export function compareOptions(
   });
 
   const confirm = [...new Set(bands.flatMap((b) => b.unconfirmed))].sort();
-  const unreadable = [...new Set(ofKind.map((r) => r.key))].filter((key) => standing(key) === null).sort();
   const named = [...new Set(bands.flatMap((b) => (b.named === null ? [] : [b.named])))];
   let abstain: AbstainReason | null = null;
   if (unreadable.length > 0) abstain = 'INPUT_UNREADABLE';
