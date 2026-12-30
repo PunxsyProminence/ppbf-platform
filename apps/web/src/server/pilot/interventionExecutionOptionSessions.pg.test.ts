@@ -746,7 +746,10 @@ describe('the runner', () => {
       const started = Date.now();
       expect(await runCli(connectionStringFor('iopt_cli_wait'), 'iopt_cli_wait'))
         .toEqual({ code: 1, output: `${FAIL_LINE}\nINTERVENTION_EXECUTION_OPTION_SESSIONS_APPLY_FAILED (SQLSTATE 55P03)\n` });
-      expect(Date.now() - started).toBeGreaterThanOrEqual(9_500);
+      // About the runner's 10 seconds, not more: every read and write of the table queues behind a wait.
+      const waited = Date.now() - started;
+      expect(waited).toBeGreaterThanOrEqual(9_500);
+      expect(waited).toBeLessThan(25_000);
       await reader.query('rollback');
       expect(await deliveryColumns(client)).toEqual([]);
     } finally {
