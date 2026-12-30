@@ -13,6 +13,8 @@
 .desk { --t-xs: 17px; --t-sm: 18px; }
 /* What the sheets on this desk say: written small elsewhere, one size here. */
 .desk :is(p, label, legend) { font-size: 19.2px; line-height: 1.4; }
+.desk :is(h2, h3) { font-size: 24px; line-height: 1.2; }
+.desk summary { font-size: 21px; }
 .desk :is(p + span, span > span) { font-size: 19.2px; line-height: 1.3; }
 .desk button > span { font-size: 1em; }
 .desk > * { min-width: 0; grid-column: 1; }
