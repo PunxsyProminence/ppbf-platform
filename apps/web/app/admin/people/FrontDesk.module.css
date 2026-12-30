@@ -52,7 +52,7 @@
 .rack td[data-what='Person'] > span:first-child { display: block; font: 400 25px/1.12 var(--head); letter-spacing: .01em; }
 .rack td[data-what='Role'] { grid-column: 1; border-top: 0; }
 .rack td[data-what='Sign-in'] { grid-column: 2; border-top: 0; border-left: 1px solid rgb(23 16 11 / .42); }
-.rack td[data-what='Sign-in'] span { font-size: 16px; line-height: 1.2; }
+.rack td[data-what='Sign-in'] span { font-size: 16px; line-height: 1.2; overflow-wrap: normal; }
 .rack td i { font-size: 1em; }
 /* The presses side by side; what an armed one says, and its two answers, take the card's width. */
 .rack td[data-what='Actions'] > div { flex-flow: row wrap; gap: 10px 12px; }
