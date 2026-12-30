@@ -1014,6 +1014,15 @@ const CASES: GoldenCase[] = [
     want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null } },
   },
   {
+    id: 'leader-largest-change-not-enough', why: 'A leads the short band; in the long band B rises most, 2.0 to C\'s 1.6, but not by a whole range, so B is no leader there, and A is named (C2-02, a leader with only the largest change)',
+    episodes: episodes([
+      { option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 },
+      { option: C, before: [2, 3, 2, 3, 2], after: [4, 4, 4, 4, 4], sessions: 10 },
+    ]),
+    standings: allClear(KA, KB, KC), values: review(), arms: ARMS,
+    want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null } },
+  },
+  {
     id: 'leader-either-way', why: 'A leads the short band; in the long band B beats a falling A, but B\'s own answer is either way, so B is no leader, and A is named (C2-02)',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...HARMFUL, sessions: 10 }, { option: B, ...FLAT, sessions: 10 }]),
     standings: allClear(KA, KB), values: review(), arms: ARMS,
