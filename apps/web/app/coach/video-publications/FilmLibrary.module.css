@@ -67,6 +67,7 @@
   /* ------------------------------------------- the shelves behind the counter */
   .stacks { padding: 20px 14px 30px; background: linear-gradient(rgb(16 8 3 / .35), rgb(16 8 3 / .6)), #2a1809 url('/look/wall-walnut.webp') center / 900px; box-shadow: inset 0 0 0 3px #1d1008, inset 0 0 0 14px #4a2c17, inset 0 0 0 16px #1d1008, 0 16px 22px rgb(0 0 0 / .65); }
   .stacks > * + * { margin-top: 24px; }
+  .stacks > * + :is(.refused, .unread, .scrap):is(.refused, .unread, .scrap) { margin-top: 24px; }
   /* What the shelves are sorted by, in a steel label frame. */
   .finder.finder { position: relative; display: grid; gap: 6px; max-width: 520px; margin: 14px 14px 0; padding: 14px 18px 18px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; border: 8px solid; border-color: #d5d6d1 #8b8e89 #6d706b #b1b4ae; box-shadow: 0 0 0 2px #0d0a07, 0 8px 12px rgb(0 0 0 / .6); }
   .finder > select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; }
