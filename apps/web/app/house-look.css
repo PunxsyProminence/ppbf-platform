@@ -107,8 +107,9 @@
   &[data-bar-away]:not(:has(header[data-session-bar] :is(a > .badge, [data-unread], [role='alert']))) { --bar-now: 0px; }
   @media (prefers-reduced-motion: reduce) { header[data-session-bar] { transition: none; } }
   /* On a phone lying on its side, or a page zoomed right in, the bar would be most of the window: there it scrolls away
-     with the page. Not while a safety flag hangs on it: that one nobody walks past. */
-  @media (max-height: 560px) { header[data-session-bar]:not(:has(a > .badge, [data-unread], [role='alert'])) { position: relative; } }
+     with the page. Not while a safety flag hangs on it: that one nobody walks past. Nor on a gym tablet, however low its
+     window: the next person has to find Logout. */
+  @media (max-height: 560px) { &:not([data-gym-tablet]) header[data-session-bar]:not(:has(a > .badge, [data-unread], [role='alert'])) { position: relative; } }
   /* The links on a page's own masthead, and the chat link over it, reached going backwards, stop under the bar and not behind it. */
   main header a, main a[href^='/shadow'] { scroll-margin-top: min(290px, 60vh); }
   .job-bar--rail { border-top: 0; }
