@@ -449,8 +449,8 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'INPUT_UNREADABLE', confirm: [], unreadable: [KC], leftOutForLimit: [], comparable: { '0|0|0': [KA, KB] } },
   },
   {
-    id: 'unusable-needs-no-setting', why: 'C\'s one episode is confounded, and its piece of work has no setting standing and C no limit: an unusable episode is used for nothing else (4.1), so A is named',
-    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...STRONG, confounded: true }]),
+    id: 'unusable-needs-no-setting', why: 'A\'s second episode and C\'s one are confounded, their pieces of work have no setting standing and C no limit: an unusable episode is used for nothing else (4.1), so A is named',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...STRONG, confounded: true }, { option: C, ...STRONG, confounded: true }]),
     standings: allClear(KA, KB), settings: { w1: { standing: 'shown_elsewhere' }, w2: { standing: 'shown_elsewhere' } }, values: VALUES, arms: ARMS,
     want: { named: KA, abstain: null, unreadable: [], comparedWith: [KB] },
   },
