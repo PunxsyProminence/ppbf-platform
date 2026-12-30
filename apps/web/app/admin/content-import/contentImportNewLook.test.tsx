@@ -229,6 +229,15 @@ describe('in the new look', () => {
     expect(seen.at(-1)).toBe('P t-body');
     await apply();
     expect(seen.at(-1)).toBe('DIV receipt');
+    // Checked again: "What was loaded" stays on the page while that is out, and is not gone back to.
+    const server: Server = {};
+    await open('new', server);
+    await apply();
+    const before = seen.length;
+    server.check = 'waiting';
+    await press('Check these files');
+    expect(screen.getByRole('heading', { name: 'What was loaded' })).toBeTruthy();
+    expect(seen).toHaveLength(before);
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 });

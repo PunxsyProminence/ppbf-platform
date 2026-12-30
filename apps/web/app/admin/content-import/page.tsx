@@ -348,8 +348,10 @@ function ContentImportScreen() {
   const planTitle = useRef<HTMLHeadingElement>(null);
   const promptSaid = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (newLook) (answer.current ?? planTitle.current)?.scrollIntoView?.({ block: 'nearest' });
-  }, [newLook, result, plan]);
+    // A Check pressed after an Apply leaves "What was loaded" on the page until its answer is in: that is not news.
+    if (!newLook || (applied && !result)) return;
+    (answer.current ?? planTitle.current)?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, result, plan, applied]);
   useEffect(() => {
     if (newLook && !(prompt.kind === 'ready' && prompt.stale)) promptSaid.current?.scrollIntoView?.({ block: 'nearest' });
   }, [newLook, prompt]);
