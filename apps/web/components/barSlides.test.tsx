@@ -134,7 +134,11 @@ it('tells the style sheet that this is a gym tablet, so a low window does not le
   expect(root.hasAttribute('data-gym-tablet')).toBe(true);
   setGymTabletMark(false);
   expect(root.hasAttribute('data-gym-tablet')).toBe(false);
+  // Marked while the bar was away: it comes back.
+  scrollTo(600);
+  expect(away()).toBe(true);
   setGymTabletMark(true);
+  expect(away()).toBe(false);
   drawn.unmount();
   expect(root.hasAttribute('data-gym-tablet')).toBe(false);
 });

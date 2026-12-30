@@ -89,7 +89,10 @@ export default function BarSlides() {
       }
     };
 
-    const tablet = () => root.toggleAttribute('data-gym-tablet', isGymTabletMarked());
+    const tablet = () => {
+      // Marked while the bar was away: it comes back, and stays.
+      if (root.toggleAttribute('data-gym-tablet', isGymTabletMarked())) show();
+    };
     tablet();
     const unmark = subscribeGymTabletMark(tablet);
     window.addEventListener('scroll', moved, { passive: true });

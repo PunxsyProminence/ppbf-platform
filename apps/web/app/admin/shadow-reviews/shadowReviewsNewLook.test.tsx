@@ -336,6 +336,31 @@ describe('the clipboards', () => {
     expect(screen.queryByText(/Could not reach the review queue/)).toBeNull();
   });
 
+  it('and once a list is read again, by the next decision, nothing is said over it any more', async () => {
+    const say: Record<string, (answer: Answer) => void> = {};
+    let readable = true;
+    await open('new', { write: (id) => new Promise<Answer>((resolve) => { say[id] = resolve; }) });
+    const answer = (global.fetch as jest.Mock).getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<unknown>;
+    (global.fetch as jest.Mock).mockImplementation((input: unknown, init?: RequestInit) => (init?.method === 'PATCH' || readable ? answer(input, init) : Promise.reject(new TypeError('Failed to fetch'))));
+    await press(/^Dismiss/, row('one'));
+    await press(/^Dismiss/, row('two'));
+    readable = false;
+    say.one({ ok: true });
+    await settle();
+    expect(screen.getByRole('alert').textContent).toBe('▲Could not reach the review queue.');
+    readable = true;
+    say.two({ ok: true });
+    await settle();
+    expect(screen.queryAllByRole('alert')).toEqual([]);
+    // And one that could not be read is not said over the next list while that is on its way.
+    readable = false;
+    await press('Resolved');
+    expect(screen.getByRole('alert').textContent).toBe('▲Could not reach the review queue.');
+    (global.fetch as jest.Mock).mockImplementation(() => new Promise(() => {}));
+    await press('Open');
+    expect(screen.queryAllByRole('alert')).toEqual([]);
+  });
+
   it('the list and the status that are picked are drawn apart from the others, and each severity has its own tag', async () => {
     const box = await open('new', {});
     const filled = (nav: string) => within(screen.getByRole('navigation', { name: nav })).getAllByRole('button').filter((one) => one.className === 'btn').map((one) => one.textContent);
