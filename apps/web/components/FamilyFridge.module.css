@@ -15,8 +15,7 @@
 
 .says { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 22px 28px; align-items: start; }
 /* An announcement, and under it who wrote it and when. */
-.says article p { font-size: 18px; }
-.says article p + p, .says section > p { font-size: 16px; }
+.says article p, .says section > p { font-size: 19.2px; line-height: 1.4; }
 
 /* Six columns, so three notes stand in the first row and the list of jobs gets half of the next. */
 .door { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 40px 28px; align-items: start; padding-top: 16px; }
