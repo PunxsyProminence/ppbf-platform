@@ -6,6 +6,8 @@
 // duplicate guardians. One server, two drawings: the same words, controls, notices, gate and requests, in the same
 // order, whatever the server answers. And in the new one a plan never wears the paper of what was loaded.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactElement, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -30,10 +32,12 @@ const ROWS = [
 const COUNTS = { create: 2, skip_exists: 1, reject: 1 };
 const pair = (email: string, hidden_athlete_ids: string[]) => ({ email, record_count: 2, claimed_count: 1, unclaimed_count: 1, account_ids: ['acct-1'], parent_ids: [`${email}-a`, `${email}-b`], hidden_athlete_ids });
 
-type How = 'refused' | 'bare' | 'lost' | 'waiting' | { readonly body?: object; readonly headers?: Record<string, string> };
+/** 'late' answers when the test says so: land(), with the plan or with whatever it is given. */
+type How = 'refused' | 'bare' | 'lost' | 'waiting' | 'late' | { readonly body?: object; readonly headers?: Record<string, string> };
 interface Server { check?: How; add?: How; file?: How; pairs?: How; role?: string }
 let asked: string[] = [];
 let handed: string[] = [];
+let land: (how?: How) => Promise<void> = async () => {};
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', page: ReactElement, server: Server) {
@@ -51,11 +55,15 @@ async function open(look: 'old' | 'new', page: ReactElement, server: Server) {
     const adds = String(init.body).includes('"commit":true');
     const plan = { body: { ok: true, committed: adds, rows: ROWS, counts: COUNTS } };
     const how: How = (url.includes('roster-import') ? (adds ? server.add : server.check) ?? plan : url.includes('export') ? server.file : server.pairs) ?? {};
-    if (how === 'waiting') return new Promise(() => {});
-    if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
-    if (how === 'refused') return answer({ error: 'That cannot be done.' }, 400);
-    if (how === 'bare') return answer({}, 503);
-    return answer(how.body ?? {}, 200, how.headers);
+    const reply = (one: How): Promise<unknown> => {
+      if (one === 'waiting') return new Promise(() => {});
+      if (one === 'late') return new Promise((done) => { land = async (then = plan) => { done(reply(then)); await settle(); }; });
+      if (one === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+      if (one === 'refused') return answer({ error: 'That cannot be done.' }, 400);
+      if (one === 'bare') return answer({}, 503);
+      return answer(one.body ?? {}, 200, one.headers);
+    };
+    return reply(how);
   }) as unknown as typeof fetch;
   const { container } = render(page);
   await settle();
@@ -156,6 +164,90 @@ describe('load a roster', () => {
     });
     expect(seen.offers.find((one) => one.startsWith('TEXTAREA'))).toContain('ath-9,Dee Example');
     expect(seen.words.join()).not.toContain('What this would do');
+  });
+
+  describe('while a check is still out', () => {
+    const NEW = 'Athlete ID,Full name\nath-9,Dee Example\n';
+    const chooses = (text: () => Promise<string>) => fireEvent.change(screen.getByLabelText('Choose a CSV file'), { target: { files: [{ name: 'roster.csv', text }] } });
+    const nothingToAdd = () => {
+      expect(screen.queryByText('What this would do')).toBeNull();
+      expect((screen.getByRole('button', { name: 'Add athletes' }) as HTMLButtonElement).disabled).toBe(true);
+    };
+
+    it('another roster is pasted: the plan for the first one never shows, and what is added is what was checked', async () => {
+      const server: Server = {};
+      const seen = await bothWays(<RosterImportPage />, server, async () => {
+        server.check = 'late';
+        await check();
+        paste(NEW);
+        await land();
+        nothingToAdd();
+        server.check = undefined;
+        await press('Check this file');
+        await press('Add 2 athletes');
+      });
+      expect(seen.asked).toEqual([SENT(false), SENT(false, NEW), SENT(true, NEW)]);
+      expect(seen.words).toContain('H2 What was loaded');
+    });
+
+    it('another file is chosen: no plan from the moment it is chosen, however long the file takes to read', async () => {
+      const seen = await bothWays(<RosterImportPage />, { check: 'late' }, async () => {
+        await check();
+        let read: (text: string) => void = () => {};
+        chooses(() => new Promise((done) => { read = done; }));
+        await land();
+        nothingToAdd();
+        read(NEW);
+        await settle();
+        nothingToAdd();
+      });
+      expect(seen.asked).toEqual([SENT(false)]);
+      expect(seen.offers.find((one) => one.startsWith('TEXTAREA'))).toContain('ath-9,Dee Example');
+    });
+
+    it('another roster is pasted, and the first is refused: nothing is said of the one in the box', async () => {
+      const seen = await bothWays(<RosterImportPage />, { check: 'late' }, async () => { await check(); paste(NEW); await land('refused'); });
+      expect(seen.words.join()).not.toContain('That cannot be done.');
+      expect(seen.offers).toContain('BUTTON|Check this file||button||||false');
+    });
+
+    it('nothing is changed: the plan shows when it lands', async () => {
+      const seen = await bothWays(<RosterImportPage />, { check: 'late' }, async () => { await check(); await land(); });
+      expect(seen.words).toContain('H2 What this would do');
+    });
+  });
+
+  it('what an Add loaded is said even when another roster was pasted before it landed', async () => {
+    const seen = await bothWays(<RosterImportPage />, { add: 'late' }, async () => { await add(); paste('Athlete ID,Full name\nath-9,Dee Example\n'); await land(); });
+    expect(seen.words).toContain('H2 What was loaded');
+    expect(seen.offers).toContain('BUTTON|Add athletes||button||||true');
+  });
+
+  it('a corrected file with the same name can be chosen again, and one that cannot be read says so', async () => {
+    const emptied: string[] = [];
+    const seen = await bothWays(<RosterImportPage />, {}, async () => {
+      paste();
+      const input = screen.getByLabelText('Choose a CSV file');
+      // Emptying it is what lets a browser say "changed" for the same name: the test DOM has no such rule, so the write is watched.
+      Object.defineProperty(input, 'value', { configurable: true, get: () => '', set: (next: string) => { emptied.push(next); Object.defineProperty(input, 'files', { configurable: true, value: [] }); } });
+      fireEvent.change(input, { target: { files: [{ name: 'roster.csv', text: async () => { throw new Error('gone'); } }] } });
+      await settle();
+    });
+    expect(emptied).toEqual(['', '']);
+    expect(seen.words).toContain('P That file could not be read.');
+    expect(seen.offers.find((one) => one.startsWith('TEXTAREA'))).toContain(CSV);
+  });
+
+  it('a load that added nobody is on neither: a plain plate, not a green one and not a dashed one', async () => {
+    const box = await open('new', <RosterImportPage />, { add: { body: { committed: true, rows: ROWS.slice(2), counts: { create: 0, skip_exists: 1, reject: 1 } } } });
+    await add();
+    expect(screen.getByRole('heading', { name: 'What was loaded' }).parentElement?.className).toBe('sorted nobody');
+    expect(box.querySelectorAll('.plan, .done')).toHaveLength(0);
+    const plate = (of: string) => readFileSync(path.join(__dirname, 'MailRoom.module.css'), 'utf8').match(new RegExp(`\\.${of} > h2 \\{([^}]*)\\}`))?.[1];
+    expect(plate('done')).toContain('background: #1c5230');
+    expect(plate('plan')).toContain('dashed');
+    expect(plate('nobody')).toContain('solid');
+    expect(plate('nobody')).not.toMatch(/dashed|#1c5230/);
   });
 
   it('a plan and what was loaded are on different paper, and only an athlete who was added is a parcel', async () => {

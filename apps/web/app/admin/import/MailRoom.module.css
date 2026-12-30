@@ -1,7 +1,7 @@
 /* THE MAIL ROOM: where whole sets of records come in and go out. A DESK ROOM: the office works here sitting down.
    - Load a roster (page.tsx) is the goods-in hatch: a sash pushed up over a counter, a parcel whose label takes the file,
      the waybill beside it, and three pigeonholes for what was counted. A PLAN AND WHAT WAS LOADED ARE NEVER ON THE SAME
-     PAPER: a plan is dashed flimsies; an athlete who was added is a tied parcel under a green plate.
+     PAPER: a plan is dashed flimsies; an athlete who was added is a tied parcel under a green plate. Nobody added, no green.
    - Export (../export) is the wrapping bench: a roll of brown paper on its cutter, the packing list, and the labels
      that say what is left out and what to mind. No parcel stands there until a file has been handed over.
    - Data quality (../data-quality) is the rack of letters held: one old label pasted over another.
@@ -52,6 +52,7 @@
   .sorted { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; color: #17120e; }
   .sorted > h2 { justify-self: start; margin: 0; padding: 12px 26px 11px; font: 400 30px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; }
   .plan > h2 { border: 4px dashed #574937; background: #e9dfc6 url('/look/news.webp') 0 0 / 512px; }
+  .nobody > h2 { border: 4px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
   .done > h2 { border: 4px solid #0c2616; outline: 3px solid #dcefd9; background: #1c5230; color: #fff8e6; }
 
   /* Three pigeonholes. */
@@ -70,7 +71,7 @@
   .create .mark { color: #1c5230; }
   .reject .mark { background: #ffe2bf; color: #6b2a04; }
   .row.reject { border-left: 14px solid #6b2a04; }
-  .done .mark { border-style: solid; }
+  :is(.done, .nobody) .mark { border-style: solid; }
   .done .create .mark { border-color: #1c5230; background: #1c5230; color: #fff8e6; }
   /* ... and a parcel once the athlete is on the roster. */
   .done .create { padding: 34px 34px 36px; border: 0; background: none; }

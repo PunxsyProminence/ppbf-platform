@@ -36,6 +36,8 @@ interface RowPlan {
 }
 
 interface ImportResult {
+  /** The text this is the answer to. Add sends this one. */
+  csv: string;
   committed: boolean;
   rows: RowPlan[];
   counts: { create: number; skip_exists: number; reject: number };
@@ -77,7 +79,15 @@ function RosterImportConsole() {
     if (newLook && (result || errorMessage)) answer.current?.scrollIntoView?.({ block: 'nearest' });
   }, [newLook, result, errorMessage]);
 
+  // What the box holds at this moment, and how many chosen files are still being read into it. Somebody can paste or
+  // choose another roster while a check is out: its answer is then about a text that is gone, and is dropped.
+  const box = useRef('');
+  const filesBeingRead = useRef(0);
+
   async function send(commit: boolean) {
+    // Add loads the text whose plan is on the page, and no other.
+    const sent = commit && result ? result.csv : csv;
+    const isOutOfDate = () => !commit && (box.current !== sent || filesBeingRead.current > 0);
     setIsBusy(true);
     setErrorMessage('');
     try {
@@ -85,7 +95,7 @@ function RosterImportConsole() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csv, commit }),
+        body: JSON.stringify({ csv: sent, commit }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
@@ -96,12 +106,15 @@ function RosterImportConsole() {
       if (!response.ok) {
         throw new Error(payload.error || 'That file could not be read.');
       }
+      if (isOutOfDate()) return;
       setResult({
+        csv: sent,
         committed: payload.committed === true,
         rows: payload.rows ?? [],
         counts: payload.counts ?? { create: 0, skip_exists: 0, reject: 0 },
       });
     } catch (error) {
+      if (isOutOfDate()) return;
       // The plan is cleared on failure. Leaving a previous preview on screen
       // beside a new error would invite someone to press Add against a plan
       // that no longer describes the file in the box.
@@ -115,7 +128,16 @@ function RosterImportConsole() {
   async function readFile(file: File) {
     setErrorMessage('');
     setResult(null);
-    setCsv(await file.text());
+    filesBeingRead.current += 1;
+    try {
+      const text = await file.text();
+      box.current = text;
+      setCsv(text);
+    } catch {
+      setErrorMessage('That file could not be read.');
+    } finally {
+      filesBeingRead.current -= 1;
+    }
   }
 
   const previewed = result !== null && !result.committed;
@@ -167,7 +189,10 @@ function RosterImportConsole() {
               accept=".csv,text/csv"
               aria-label="Choose a CSV file"
               onChange={(event) => {
+                // Take the file, THEN empty the input: a browser fires no change for the same name chosen again, so a
+                // corrected file would be ignored (the same reset as content-import/page.tsx).
                 const file = event.target.files?.[0];
+                event.target.value = '';
                 if (file) void readFile(file);
               }}
               {...hang('mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 py-2 text-sm normal-case tracking-normal')}
@@ -181,6 +206,7 @@ function RosterImportConsole() {
               value={csv}
               onFocus={newLook ? (event) => intoSight(event.currentTarget) : undefined}
               onChange={(event) => {
+                box.current = event.target.value;
                 setCsv(event.target.value);
                 setResult(null);
               }}
@@ -220,8 +246,8 @@ function RosterImportConsole() {
 
         {result ? (
           /* Only a plan, or done: never the same paper. A plan is pencilled on dashed flimsies; what was loaded is a
-             parcel for each athlete added, under a green plate. */
-          <section {...hang('mt-6', `${s.sorted} ${result.committed ? s.done : s.plan}`)} data-own={newLook || undefined}>
+             parcel for each athlete added, under a green plate. A load that added nobody has a plain one. */
+          <section {...hang('mt-6', `${s.sorted} ${!result.committed ? s.plan : result.counts.create > 0 ? s.done : s.nobody}`)} data-own={newLook || undefined}>
             <h2 {...hang('font-display text-xl font-black tracking-tight')}>
               {result.committed ? 'What was loaded' : 'What this would do'}
             </h2>
