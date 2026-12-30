@@ -879,8 +879,8 @@ export default function AthleteCheckInPanel({
   return (
     <div className="space-y-6 panel-settle">
       {readFailed}
-      <div data-kept="" className={`locker-controls ${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>
-        <h3 ref={headingRef} tabIndex={-1} className="t-label">How I feel today</h3>
+      <div className={`locker-controls ${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>
+        <h3 ref={headingRef} data-kept="" tabIndex={-1} className="t-label">How I feel today</h3>
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-300)' }}>
           Tell your coach how you feel. Every question is optional — you can save without
           answering any of them.
