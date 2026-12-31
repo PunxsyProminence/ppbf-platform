@@ -317,7 +317,7 @@ export type LessonLabelWatch =
     readonly reasons: readonly (Extract<LessonLabelDecision, { state: 'refused' }>['reasons'][number] | WatchRefusal)[];
     /** The lessons the reason is about, by execution id: this one, an earlier one that holds its label back, or both. Empty when it is about the whole record. */
     readonly about: readonly string[];
-    /** This lesson's own take-backs, when it has any and no lesson behind its label is in doubt: stored like the `saved` below. Once who counts changes, one may not be found again. */
+    /** This lesson's own take-backs, when it has any and the trouble is another lesson's: stored like the `saved` below. Once who counts changes, one may not be found again. */
     readonly saved?: readonly LessonTakeBack[];
   }
   | {
@@ -346,6 +346,44 @@ const takeBackOf = ({ rule, week, at, sessionId }: Omit<LessonTakeBack, 'restedO
   restedOn: Object.freeze(restedOn.map(({ observationId, sessionId: of, counted }) => Object.freeze({ observationId, sessionId: of, counted }))),
 });
 
+/** Whether what is stored for a lesson can be read. Stored rows, so nothing about their shape is taken on trust. Array.from, because a gap in a list is skipped otherwise. */
+function readable(saved: unknown): saved is readonly LessonTakeBack[] {
+  const text = (value: unknown): boolean => typeof value === 'string' && value !== '';
+  return Array.isArray(saved) && Array.from<LessonTakeBack>(saved).every((each) => (
+    text(each?.sessionId) && text(each.at) && !Number.isNaN(Date.parse(each.at))
+    && (each.rule === 'FAULTS_IN_A_ROW' ? each.week === null : each.rule === 'EFFECT_RULE_FAILS' && Number.isFinite(each.week))
+    && Array.isArray(each.restedOn) && each.restedOn.length > 0
+    && Array.from(each.restedOn).every((one) => text(one?.observationId) && text(one.sessionId) && typeof one.counted === 'boolean')
+  ));
+}
+
+const plainOrder = (left: string, right: string): number => (left < right ? -1 : Number(left > right));
+const nameOf = ({ rule, week, sessionId }: LessonTakeBack): string => JSON.stringify([rule, week, sessionId]);
+/** By time, and those of one time by their week and session, faults in a row first: the order they are handed in never shows. */
+const inTurn = (left: LessonTakeBack, right: LessonTakeBack): number => (
+  Date.parse(left.at) - Date.parse(right.at) || (left.week ?? 0) - (right.week ?? 0) || plainOrder(left.sessionId, right.sessionId)
+);
+
+/**
+ * One lesson's take-backs from several answers about it, for the caller to store in place of what it had: each once, by its rule,
+ * week and session, with every reading any of them named. A reading keeps the verdict it was first given (call O): the stored
+ * one's, then that of the first answer that named it. A stored value nobody can read is handed back as it is.
+ */
+export function takeBacksTogether(stored: readonly LessonTakeBack[], found: readonly (readonly LessonTakeBack[])[]): readonly LessonTakeBack[] {
+  if (!readable(stored)) return stored;
+  const verdicts = new Map<string, LessonTakeBack['restedOn'][number]>();
+  const together = new Map<string, { readonly first: LessonTakeBack; readonly named: Set<string> }>();
+  for (const each of [...[...stored].sort(inTurn), ...found.flat()]) {
+    const name = nameOf(each);
+    const { named } = together.get(name) ?? together.set(name, { first: each, named: new Set() }).get(name)!;
+    for (const one of each.restedOn) {
+      if (!verdicts.has(one.observationId)) verdicts.set(one.observationId, one);
+      named.add(one.observationId);
+    }
+  }
+  return Object.freeze([...together.values()].map(({ first, named }) => takeBackOf(first, [...named].sort(plainOrder).map((id) => verdicts.get(id)!))).sort(inTurn));
+}
+
 type WatchInput = LessonLabelInput & {
   readonly asOf: string;
   /** Every reading of this athlete's of the behaviour up to `asOf`, whether or not it counts, those before any `baselineFrom` included. */
@@ -373,7 +411,8 @@ export function watchLessonLabel(input: WatchInput): LessonLabelWatch {
   if (decision.state === 'refused') return Object.freeze({ ...decision, about: Object.freeze([]) });
   const answer = watchOf(input, decision, true);
   if (answer.state === 'watched') return answer;
-  const own = watchOf(input, decision, false);
+  // Asked of this lesson alone: another one's trouble says nothing about what took this one back.
+  const own = watchOf(input, { ...decision, behind: decision.behind.filter(({ executionId }) => executionId === decision.executionId) }, false);
   return own.state === 'watched' && own.saved.length > 0 ? Object.freeze({ ...answer, saved: own.saved }) : answer;
 }
 
@@ -382,20 +421,12 @@ function watchOf(input: WatchInput, decision: Extract<LessonLabelDecision, { sta
   const { lessons, policies, asOf } = input;
   const { labelRules, behaviourLesson } = policies;
   const refuse = (reason: 'RECORD_OUT_OF_SCOPE' | WatchRefusal, about: readonly LessonForLabel[] = []): LessonLabelWatch => (
-    Object.freeze({ state: 'refused' as const, reasons: Object.freeze([reason]), about: Object.freeze(about.map(({ executionId }) => executionId)) })
+    Object.freeze({ state: 'refused' as const, reasons: Object.freeze([reason]), about: Object.freeze(about.map(({ executionId }) => executionId).sort(plainOrder)) })
   );
   const mine = lessons.find((each) => each.executionId === decision.executionId)!;
   if (!input.readings.every((reading) => sameScope(input, reading))) return refuse('RECORD_OUT_OF_SCOPE');
   const now = timeOf(asOf);
   if (Number.isNaN(now) || now < timeOf(decision.lookedAt)) return refuse('TIME_NOT_AFTER_LOOK', [mine]);
-  // Stored rows, so nothing about their shape is taken on trust. Array.from, because a gap in a list is skipped otherwise.
-  const text = (value: unknown): boolean => typeof value === 'string' && value !== '';
-  const unreadable = (each: LessonTakeBack): boolean => (
-    !text(each?.sessionId) || !text(each.at) || Number.isNaN(Date.parse(each.at))
-    || !(each.rule === 'FAULTS_IN_A_ROW' ? each.week === null : each.rule === 'EFFECT_RULE_FAILS' && Number.isFinite(each.week))
-    || !Array.isArray(each.restedOn) || each.restedOn.length === 0
-    || Array.from(each.restedOn).some((one) => !text(one?.observationId) || !text(one.sessionId) || typeof one.counted !== 'boolean')
-  );
   // A lesson with nothing saved is told from one whose stored value is broken, a null included.
   const savedOf = (executionId: string): readonly LessonTakeBack[] => (
     input.savedTakeBacks.has(executionId) ? input.savedTakeBacks.get(executionId)! : []
@@ -406,10 +437,7 @@ function watchOf(input: WatchInput, decision: Extract<LessonLabelDecision, { sta
   const asked = decision.label === null ? [mine] : lessons.filter((each) => (
     behind.has(each.executionId) || (everyEarlier && each !== mine && each.look !== null && each.adherence !== 'not_delivered' && unrelated(mine, each).length === 0)
   ));
-  const takeBackUnreadable = asked.filter(({ executionId }) => {
-    const saved = savedOf(executionId);
-    return !Array.isArray(saved) || Array.from(saved).some(unreadable);
-  });
+  const takeBackUnreadable = asked.filter(({ executionId }) => !readable(savedOf(executionId)));
   if (takeBackUnreadable.length > 0) return refuse('SAVED_TAKE_BACK_UNREADABLE', takeBackUnreadable);
   if (decision.label === null) {
     return Object.freeze({
@@ -448,7 +476,7 @@ function watchOf(input: WatchInput, decision: Extract<LessonLabelDecision, { sta
   const countedOf = (lesson: LessonForLabel) => {
     // Call O: a change in who counts never moves a take-back, only a change to the record does. So a reading a saved one names
     // keeps the verdict it was first given, and so does the same coach's revision of it. Every other reading has today's.
-    const given = [...savedOf(lesson.executionId)].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+    const given = [...savedOf(lesson.executionId)].sort(inTurn);
     const named = new Map(given.flatMap((each) => each.restedOn).reverse().map((one) => [one.observationId, one]));
     const namedAs = (reading: BehaviourObservation): LessonTakeBack['restedOn'][number] | undefined => {
       const seen = new Set<string>();
@@ -576,8 +604,7 @@ function watchOf(input: WatchInput, decision: Extract<LessonLabelDecision, { sta
       ? read(sessionsFrom(Math.min(Number.POSITIVE_INFINITY, ...takeOvers.filter((start) => start !== Number.NEGATIVE_INFINITY)))).found
         .filter((one) => given.some((each) => isIt(each, one)))
       : [];
-    const byTime = (left: LessonTakeBack, right: LessonTakeBack): number => Date.parse(left.at) - Date.parse(right.at);
-    const takenBack = [...found, ...known].sort(byTime);
+    const takenBack = [...found, ...known].sort(inTurn);
     // A saved one keeps what it named, and takes in what its sessions hold since, whether or not it still holds.
     const grown = given.map((each) => {
       const sessionIds = new Set(each.restedOn.map(({ sessionId }) => sessionId));
@@ -586,7 +613,7 @@ function watchOf(input: WatchInput, decision: Extract<LessonLabelDecision, { sta
       return takeBackOf(each, [...each.restedOn.filter(({ observationId }) => !now.has(observationId)), ...now.values()]);
     });
     // A follow-up that another session answers now is saved again, so that session's readings are named too.
-    const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one) && one.sessionId === each.sessionId))].sort(byTime);
+    const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one) && one.sessionId === each.sessionId))].sort(inTurn);
     return { until, sinceLook, followUps, takenBack, saved };
   };
 

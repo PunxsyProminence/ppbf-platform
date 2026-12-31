@@ -1065,8 +1065,8 @@ describe('watching a label', () => {
           const [week4, week12] = [4, 12].map((week) => one({ rule: 'EFFECT_RULE_FAILS', week }));
           const lists = [[one({ restedOn: named(true, 'c', 'a') })], [week12, one({ at: at(60), restedOn: named(true, 'b') }), week4], [one({ sessionId: 't' })]];
           const together = takeBacksTogether([], lists);
-          // The time is the first one's. Those of one time go by rule, week and session, in the order they are named here.
-          expect(together).toEqual([week4, week12, one({ restedOn: named(true, 'a', 'b', 'c') }), one({ sessionId: 't' })]);
+          // The time is the first one's. Those of one time go by week and session.
+          expect(together).toEqual([one({ restedOn: named(true, 'a', 'b', 'c') }), one({ sessionId: 't' }), week4, week12]);
           expect(takeBacksTogether(together, [])).toEqual(together);
           expect(takeBacksTogether([...together].reverse(), [...lists].reverse())).toEqual(together);
           expect(takeBacksTogether([], [])).toEqual([]);
