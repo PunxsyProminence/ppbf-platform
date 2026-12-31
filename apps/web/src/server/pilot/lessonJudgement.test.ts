@@ -1089,3 +1089,83 @@ describe('the engines run once for each state of the record, not once a day (R31
     expect(blockersOf({ gymReadings: [...PAIR, ...alone, ...faults, ...clear], executions, reviewPoint: dayEnd(132) })).toEqual(['STARTED_LONGER_AFTER_TIER_THAN_TESTED']);
   });
 });
+
+describe('no wrong date or time gives a label that the right record does not (8230344996, 8234960600)', () => {
+  /** Whether a label stands for each lesson, and which. */
+  const labels = (over: Partial<LessonRecord>) => judged(over).map((each) => (
+    each.state !== 'no_look' && each.watch.state === 'watched' && each.watch.standing === 'standing' ? each.watch.decision.label : null
+  ));
+  const moved = (rows: readonly StoredBehaviourReading[], episode: string, time: string, coach?: string) => (
+    rows.map((row) => (row.episode_id === `athlete-1/${episode}` && (!coach || row.observer_account_id === coach) ? { ...row, observed_at: time } : row))
+  );
+  const mates = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 6) + 1 }, (_, each) => session(from + 6 * each, 3, { athlete_id: 'athlete-2' })).flat();
+
+  describe('an earlier lesson that drops out', () => {
+    // The pair coded together for the first lesson's look. By tonight one coach has coded too many sessions alone.
+    const lapsed = [
+      ...[-10, -3, 4, 11, 18, 25].flatMap((day) => session(day, 3, { athlete_id: 'athlete-2' })), ...[17, 18, 19, 20].flatMap((day) => session(day, 3, { athlete_id: 'athlete-3' }, at(day, '12:00:00'))),
+      ...Array.from({ length: 49 }, (_, each) => session(79 + (each % 22), 3, { athlete_id: 'athlete-4', session_key: `alone-${each}` }).filter((row) => row.observer_account_id === 'coach-a')
+        .map((row) => ({ ...row, observation_id: `alone-${each}-${row.observation_id}`, episode_id: `alone-${each}-${row.episode_id}` }))).flat(),
+    ];
+    /** Lessons on days 28 and 102. One coach alone reports a fault in the trained setting on day 125, which stops the second. */
+    const own = (before: readonly StoredBehaviourReading[]) => [
+      ...before, ...[31, 43, 54, 66, 77].flatMap((day) => session(day, 0).map((row) => (/\/[12]$/.test(row.episode_id) ? { ...row, polarity: 'occurrence' as const } : row))),
+      ...[90, 101].flatMap((day) => session(day, 6)), ...[105, 110, 114, 119].flatMap((day) => session(day, 0)), ...session(125, 1).filter((row) => row.observation_id !== 'athlete-1/125/0/coach-b'),
+    ];
+    const over = (rows: readonly StoredBehaviourReading[]): Partial<LessonRecord> => ({
+      gymReadings: [...lapsed, ...rows], reviewPoint: dayEnd(126), firstEstablishedCutoff: dayEnd(27), executions: [
+        lesson({ startedAt: at(28), endedAt: at(28, '18:30:00'), review: at(77, '20:00:00') }),
+        lesson({ executionId: 'lesson-2', startedAt: at(102), endedAt: at(102, '18:30:00'), review: at(125, '20:00:00') }),
+      ],
+    });
+    const faults = [-10, -5, 0, 4, 8, 13, 17, 22, 27].flatMap((day) => session(day, 6));
+    const clearLast = [...[-7, -3, 0, 4, 8, 13, 17, 20, 24].flatMap((day) => session(day, 6)), ...session(27, 5)];
+
+    test.each([
+      ['SESSION_DATED_ACROSS_START alone', clearLast, '27/5', undefined, ['SESSION_DATED_ACROSS_START']],
+      ['a fault of the last session after the lesson', clearLast, '27/0', undefined, ['SESSION_DATED_ACROSS_START', 'POST_INTERVENTION_REGRESSION']],
+      ['a baseline of nine sessions that loses one', faults, '27/0', undefined, ['SESSION_DATED_ACROSS_START', 'BASELINE_SHORTER_THAN_TESTED', 'POST_INTERVENTION_REGRESSION']],
+      ['one coach\'s report only', faults, '27/0', 'coach-a', ['SESSION_DATED_ACROSS_START', 'BASELINE_SHORTER_THAN_TESTED', 'POST_INTERVENTION_REGRESSION']],
+    ])('%s: the lesson after it gets no label', (_name, before, episode, coach, reasons) => {
+      const right = own(before);
+      expect(labels(over(right))).toEqual([null, null]);
+      expect(looked(over(right), 'lesson-2').look.evaluation.blockers).toEqual(['POST_INTERVENTION_REGRESSION']);
+      const late = moved(right, '125/0', at(126));
+      expect(labels(over(late))).toEqual([null, null]);
+      const both = over(moved(late, episode, at(28, '19:00:00'), coach));
+      expect(looked(both).look.evaluation.blockers).toEqual(reasons);
+      expect(labels(both)).toEqual([null, null]);
+    });
+  });
+
+  describe('the count since the tier, moved by a session wholly before the window', () => {
+    const over = (rows: readonly StoredBehaviourReading[], start: number, after: readonly number[], rest: Partial<LessonRecord> = {}): Partial<LessonRecord> => ({
+      gymReadings: [...mates(-140, after[4]), ...rows, ...after.flatMap((day) => session(day, 0))], reviewPoint: dayEnd(after[4] + 1),
+      executions: [lesson({ startedAt: at(start), endedAt: at(start, '18:30:00'), review: at(after[4], '20:00:00') })], ...rest,
+    });
+    const stopped = ['STARTED_LONGER_AFTER_TIER_THAN_TESTED'];
+
+    test('a share right at 90% that hangs on one report of day 0 (8230344560)', () => {
+      const rows = [0, 56, 60, 64, 68, 72, 84, 88, 92, 96, 100, 104, 108, 112, 116, 120].flatMap((day) => session(day, day === 0 ? 2 : 6))
+        .filter((row) => !['athlete-1/60/5', 'athlete-1/64/5'].includes(row.episode_id) && row.observation_id !== 'athlete-1/0/0/coach-b');
+      const after = [124, 127, 131, 134, 138];
+      expect(blockersOf(over(rows, 121, after))).toEqual(stopped);
+      expect(labels(over(moved(rows, '0/0', at(-2)), 121, after))).toEqual([null]);
+    });
+
+    test('the one early chance in the third setting (8230344066)', () => {
+      const rows = [-94, -87, -80, -73, -66, -59, -52, -45, -38, -31, -24, -17, -10, -3, 4, 11, 18, 25, 31].flatMap((day) => session(day, 6)
+        .filter((row) => row.task_context_key !== 'context:bag' || day >= 11 || row.episode_id === 'athlete-1/-59/2'));
+      expect(blockersOf(over(rows, 32, AFTER))).toEqual(stopped);
+      for (const day of [-200, -424]) expect(labels(over(moved(rows, '-59/2', at(day)), 32, AFTER))).toEqual([null]);
+    });
+
+    test('a year below 1000, when the first snapshot was saved late (R3208-02)', () => {
+      const rows = [-129, -126, ...Array.from({ length: 22 }, (_, each) => -122 + 7 * each)].flatMap((day) => session(day, 6));
+      const saved = { firstEstablishedCutoff: dayEnd(-3) };
+      expect(blockersOf(over(rows, 32, AFTER, saved))).toEqual(stopped);
+      const year = `0026${at(-101).slice(4)}`;
+      expect(labels(over(moved(rows, '-101/0', year), 32, AFTER, saved))).toEqual([null]);
+    });
+  });
+});
