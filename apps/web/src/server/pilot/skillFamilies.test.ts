@@ -193,9 +193,9 @@ describe('SKILL-01 expands to exactly the approved six', () => {
   // SKILL-01 (six SK-STANCE-02, one SK-GUARD-02; lane ALGO-IMPROVE-S5-SKILLCODES), then eleven footwork drills
   // (seven SK-STANCE-01, four SK-STANCE-02; lane ALGO-IMPROVE-S5B-FOOTWORK), then four technical drills
   // (one SK-STANCE-01, three SK-STANCE-02; lane ALGO-IMPROVE-S5C-TECHNICAL), then one tactical drill
-  // (SK-STANCE-02; lane ALGO-IMPROVE-S5D-TACTICAL), then nine defense drills (six SK-GUARD-01, three
-  // SK-WT-01; lane ALGO-IMPROVE-S5E-DEFENSE).
-  it('covers forty-seven drills in the shipped library', () => {
+  // (SK-STANCE-02; lane ALGO-IMPROVE-S5D-TACTICAL), then fourteen defense drills (six SK-GUARD-01, five
+  // SK-STANCE-02, three SK-WT-01; lane ALGO-IMPROVE-S5E-DEFENSE).
+  it('covers fifty-two drills in the shipped library', () => {
     const rows = parseCsv(fs.readFileSync(SEED_CSV, 'utf8'));
     const header = rows[0];
     const skillIdColumn = header.indexOf('skill_id');
@@ -207,7 +207,7 @@ describe('SKILL-01 expands to exactly the approved six', () => {
       .filter((r) => r.length >= header.length && r[drillIdColumn] !== '')
       .filter((r) => members.has(r[skillIdColumn].trim()));
 
-    expect(drills).toHaveLength(47);
+    expect(drills).toHaveLength(52);
   });
 });
 
@@ -390,6 +390,9 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
         'drl_2ae484acae2fb7', 'drl_6bb81739aa4d60', 'drl_89000197ac8ac9', 'drl_a092995ff57bef',
         'drl_bae5f9fe620c2e', 'drl_f06b8bfcc4e803',
       ],
+      'SK-STANCE-02': [
+        'drl_2e88d61ccab1ed', 'drl_4f85b148d496cc', 'drl_5be76200976f7b', 'drl_7c4bb31c9915ba',
+        'drl_8a98f90d1aae77'],
       'SK-WT-01': ['drl_61f70e344129a1', 'drl_6a6ba18e74cd8c', 'drl_c08aba5603edbb'],
     },
   };
