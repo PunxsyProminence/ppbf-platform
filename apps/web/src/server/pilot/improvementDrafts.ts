@@ -16,9 +16,9 @@
  * WHAT IS STORED. The list is copied field by field from fixed key names (KEEP), so a key the gather adds later is
  * dropped, never stored, and a shape it does not know is refused. No name, stop rule or coach-set words; a limit is
  * named by its name, and the row in force for each limit, from the same reading the list was made from, goes to
- * limit_rows only (GO 2, 5). A step typed in words keeps no words: "typed": true. Each option keeps the contact level
- * the gather gives it, the higher of a drill's and its demand level's (improvementLimits.ts optionContactLevel). The
- * table counts the list's bytes, and its named refusal becomes one fixed message (GO 16). One audit row names the
+ * limit_rows only (GO 2, 5). A step with no library drill (named in words, or held only in its details) keeps no words:
+ * "typed": true. Each option keeps the contact level the gather gives it, the higher of a drill's and its demand
+ * level's (improvementLimits.ts optionContactLevel). The table counts the list's bytes, and its named refusal becomes one fixed message (GO 16). One audit row names the
  * draft, never the athlete (GO 3, as behaviourDrafts.ts auditDraft).
  */
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
@@ -109,7 +109,7 @@ function kept(value: unknown, keep: Keep): unknown {
     .map(([key, inner]) => [key, kept((value as Record<string, unknown>)[key], inner)]));
 }
 
-/** The list as stored: a step typed in words is marked, its words left out with every other name. */
+/** The list as stored: a step with no library drill is marked typed, its words left out with every other name. */
 export function storedList(result: Extract<GatherResult, { kind: 'listed' }>): Record<string, unknown> {
   const marked = (options: typeof result.options) => options.map((option) => (option.workout === null ? option : {
     ...option, workout: { ...option.workout, steps: option.workout.steps.map((step) => ({ ...step, typed: step.drill === null })) },
@@ -206,7 +206,9 @@ async function repeatOf(actor: ActorIdentity, request: ImprovementDraftRequest):
   const row = await queryOne<DraftRow>(`${FIRST_ROW} and d.request_key = $2`, [actor.organizationId, request.requestKey]);
   if (!row) return null;
   if (!sameRequest(row, request)) {
-    throw new ConflictError(`This request was already used for another list of options (${row.draft_id}).`, 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED');
+    // The draft is named only to a caller who could read it (the read's own rule).
+    const named = (await reaches(actor, row.athlete_id)) ? ` (${row.draft_id})` : '';
+    throw new ConflictError(`This request was already used for another list of options${named}.`, 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED');
   }
   return { kind: 'listed', created: false, draft: await draftOf(actor.organizationId, row) };
 }

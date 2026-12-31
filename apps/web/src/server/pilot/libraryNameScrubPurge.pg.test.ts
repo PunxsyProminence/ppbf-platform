@@ -3,7 +3,8 @@
 // TYPED IN THE APP, and leaves every imported one as it is (ALGO-IMPROVE slice 12, Overwatch 8257046563): an import
 // cannot name a member, and its words are often surnames. The in-app versions here are made by the app's own edit
 // paths (drillLibraryEdit.ts, workoutTemplateEdit.ts), so the audit row the purge reads is the one they write.
-// A current name that would come out the same as another takes its own row's id (Overwatch: answer A).
+// A current name that would come out the same as another takes its own row's id (Overwatch: answer A). The doubts the
+// PR names are pinned here, and a draft read after the purge shows the scrubbed names (improvementDrafts.ts).
 //
 // Spins up the disposable local-only embedded Postgres the other suites use. It NEVER connects to production or
 // staging.
@@ -21,8 +22,20 @@ import { Client } from 'pg';
 
 let activeConnectionString: string | null = null;
 
-// withTransaction opens its own connection, as db.ts's pool does.
+// Each call opens its own connection, as db.ts's pool does.
+const once = async (text: string, values: unknown[] = []) => {
+  if (!activeConnectionString) throw new Error('test bug: no active embedded database');
+  const own = new Client({ connectionString: activeConnectionString });
+  await own.connect();
+  try {
+    return (await own.query(text, values)).rows;
+  } finally {
+    await own.end();
+  }
+};
 jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, values?: unknown[]) => once(text, values)),
+  queryOne: jest.fn(async (text: string, values?: unknown[]) => (await once(text, values))[0] ?? null),
   withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
     if (!activeConnectionString) throw new Error('test bug: no active embedded database');
     const own = new Client({ connectionString: activeConnectionString });
@@ -46,6 +59,7 @@ jest.mock('./db', () => ({
 import { MINT } from './contentImport/ids';
 import { editLibraryDrill, parseDrillLibraryEdit } from './drillLibraryEdit';
 import { withdrawLibraryDrill } from './drillLibraryWithdraw';
+import { readImprovementDraft } from './improvementDrafts';
 import { editWorkoutTemplate, parseWorkoutTemplateEdit } from './workoutTemplateEdit';
 
 jest.setTimeout(240_000);
@@ -237,6 +251,9 @@ async function everything(organizationId: string) {
 let typedDrill: string[];
 let typedTemplate: string[];
 let clash: { taken: string; theirs: string; upper: string; lower: string };
+let bags: { one: string; two: string };
+let draftId: string;
+const reader = { accountId: `${ADMIN}@${ORG}`, organizationId: ORG, role: 'organization_admin' as const, athleteId: null };
 
 beforeAll(async () => {
   PG_PORT = await freePort();
@@ -324,6 +341,43 @@ beforeAll(async () => {
   await importDrill(ORG, 'drl_ln_lower', 'Jab steps');
   const lower = await editDrill(ORG, { drill_id: 'drl_ln_lower', name: 'cross jab ladder' });
   clash = { taken, theirs, upper, lower };
+  // Answer A for workouts: two typed names that come out the same.
+  await importTemplate(ORG, 'wtp_ln_bag1', 'Bag day', 'Skip rope', 'drl_ln_slip');
+  const one = await editTemplate(ORG, 'wtp_ln_bag1', { name: 'Cross bag day' });
+  await importTemplate(ORG, 'wtp_ln_bag2', 'Bag work', 'Skip rope', 'drl_ln_slip');
+  const two = await editTemplate(ORG, 'wtp_ln_bag2', { name: 'Ellis bag day' });
+  bags = { one, two };
+
+  // The doubts the PR names: a typed name the same as an imported one of its lineage is left; a coach's change to an
+  // imported name, in its letters' case or by a word added, makes it typed.
+  await importDrill(ORG, 'drl_ln_back', 'Cross back');
+  const back = await editDrill(ORG, { drill_id: 'drl_ln_back', name: 'Cross back two' });
+  await editDrill(ORG, { drill_id: back, name: 'Cross back' });
+  await importDrill(ORG, 'drl_ln_case', 'Cross over');
+  await editDrill(ORG, { drill_id: 'drl_ln_case', name: 'cross over' });
+  await importDrill(ORG, 'drl_ln_more', 'Cross cut');
+  await editDrill(ORG, { drill_id: 'drl_ln_more', name: 'Cross cut wide' });
+
+  // A live athlete's list naming a typed drill version, an imported one and a typed workout version, as the writer
+  // stores it.
+  await db.query(
+    `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+     values ($1, 'bk_ln_slip', 'Slips the jab', 'SK-JAB-01', $2)`, [ORG, `${ADMIN}@${ORG}`],
+  );
+  const option = (key: string, kind: string, lineage: string, version: number, demandLevel: string | null) => (
+    { key, identity: { kind, lineage, version, demandLevel } });
+  const notSet = Object.fromEntries(['heat_exposure_minutes_per_session', 'weight_cut_max_percent_body_weight', 'supervision',
+    'highest_allowed_stage', 'max_hard_open_sessions_per_7_days'].map((limit) => [limit, 'not_set']));
+  draftId = (await db.query(
+    `insert into pilot.improvement_drafts (organization_id, row_id, draft_id, row_kind, athlete_id, created_by_account_id, limit_rows,
+       target_kind, behaviour_key, algorithm_version, ordering, list)
+     select $1, id, id, 'asked', $2, $3, $4::jsonb, 'behaviour', 'bk_ln_slip', 'improve-purge', 'unordered', $5::jsonb from gen_random_uuid() id
+     returning row_id::text as id`,
+    [ORG, LIVE, `${ADMIN}@${ORG}`, JSON.stringify(notSet), JSON.stringify({
+      options: [option('typed', 'drill', 'drl_ln_slip', 2, 'A'), option('imported', 'drill', 'drl_ln_transfer', 1, 'A')],
+      pastALimit: [option('workout', 'workout', 'wtp_ln_pads', 2, null)],
+    })],
+  )).rows[0].id;
 });
 
 afterAll(async () => {
@@ -349,11 +403,15 @@ describe('a deleted person\'s name in the drill and workout names', () => {
         where organization_id = $1 and details->>'action' = 'in_app_edit' group by 1 order by 1`,
       [ORG],
     );
-    expect(rows).toEqual([{ entity_type: 'drill_library', n: 8 }, { entity_type: 'workout_template', n: 4 }]);
+    expect(rows).toEqual([{ entity_type: 'drill_library', n: 12 }, { entity_type: 'workout_template', n: 6 }]);
     expect((await db.query(
       `select count(*)::int as n from pilot.audit_events where organization_id = $1 and entity_id = 'drl_ln_guard' and details->>'action' = 'withdraw'`,
       [ORG],
     )).rows).toEqual([{ n: 1 }]);
+    expect(await drillNames(ORG, 'drl_ln_back')).toEqual(['Cross back', 'Cross back two', 'Cross back']);
+    // Positive control for the read after the purge: before it, the list's names are as typed.
+    expect((await readImprovementDraft(reader, draftId)).names)
+      .toEqual({ typed: 'Cross slip line', imported: 'Cross From the Transfer', workout: 'Cross pad day' });
   });
 
   test('a dry run counts what it would scrub and changes nothing', async () => {
@@ -361,8 +419,24 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     const dry = await runCleanup(false);
     expect(dry).toMatchObject({
       event: 'retention.cleanup.dry-run',
-      would_scrub_drill_library_names: 5, would_scrub_workout_template_names: 2, would_scrub_workout_template_step_names: 3,
+      would_scrub_drill_library_names: 8, would_scrub_workout_template_names: 4, would_scrub_workout_template_step_names: 3,
     });
+    expect(await everything(ORG)).toEqual(before);
+  });
+
+  test('with no audit table nothing can say what was typed, so every match is counted (a dry run)', async () => {
+    // Every name holding the person's name in this gym: 15 drill versions, 6 workout versions and 5 steps (counted by
+    // hand from the fixtures), the imported ones included.
+    const before = await everything(ORG);
+    await db.query('alter table pilot.audit_events rename to audit_events_away');
+    try {
+      expect(await runCleanup(false)).toMatchObject({
+        event: 'retention.cleanup.dry-run',
+        would_scrub_drill_library_names: 15, would_scrub_workout_template_names: 6, would_scrub_workout_template_step_names: 5,
+      });
+    } finally {
+      await db.query('alter table pilot.audit_events_away rename to audit_events');
+    }
     expect(await everything(ORG)).toEqual(before);
   });
 
@@ -371,7 +445,7 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     const done = await runCleanup(true);
     expect(done).toMatchObject({
       event: 'retention.cleanup.completed',
-      drill_library_names_scrubbed: 5, workout_template_names_scrubbed: 2, workout_template_step_names_scrubbed: 3,
+      drill_library_names_scrubbed: 8, workout_template_names_scrubbed: 4, workout_template_step_names_scrubbed: 3,
     });
     expect((await db.query('select 1 from pilot.athletes where athlete_id = $1', [PURGED])).rows).toEqual([]);
 
@@ -388,6 +462,15 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     // A live athlete's name stays, and so does another gym's.
     expect(await drillNames(ORG, 'drl_ln_lake')).toEqual(['Lake ladder', 'Sam Lake ladder']);
     expect(await everything(OTHER_ORG)).toEqual(other);
+    // The doubts: a typed name the same as its lineage's imported one is left; a change of case or a word added is typed.
+    expect(await drillNames(ORG, 'drl_ln_back')).toEqual(['Cross back', '[name] back two', 'Cross back']);
+    expect(await drillNames(ORG, 'drl_ln_case')).toEqual(['Cross over', '[name] over']);
+    expect(await drillNames(ORG, 'drl_ln_more')).toEqual(['Cross cut', '[name] cut wide']);
+  });
+
+  test('a draft read after the purge shows the scrubbed names of the typed versions it lists, and the imported one as it was', async () => {
+    expect((await readImprovementDraft(reader, draftId)).names)
+      .toEqual({ typed: '[name] slip line', imported: 'Cross From the Transfer', workout: '[name] pad day' });
   });
 
   test('a scrubbed current name that would equal another takes its own row\'s id; one that is not current needs none', async () => {
@@ -398,6 +481,9 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     expect(await name(clash.theirs)).toBe(`[name] hook ladder (${clash.theirs})`);
     expect(await name(clash.upper)).toBe(`[name] jab ladder (${clash.upper})`);
     expect(await name(clash.lower)).toBe(`[name] jab ladder (${clash.lower})`);
+    // The same for workouts; their imported first versions are not current.
+    expect(await templateNames(ORG, 'wtp_ln_bag1')).toEqual(['Bag day', `[name] bag day (${bags.one})`]);
+    expect(await templateNames(ORG, 'wtp_ln_bag2')).toEqual(['Bag work', `[name] bag day (${bags.two})`]);
     // The superseded versions of the slip line drill came out the same and kept no id: nothing current to clash with.
     expect(await drillNames(ORG, 'drl_ln_slip')).toEqual(['Slip line', '[name] slip line', '[name] slip line']);
   });

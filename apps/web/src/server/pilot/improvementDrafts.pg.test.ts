@@ -53,6 +53,11 @@ const LAPSED_A = 'acct-dr-lapsed-a';
 const COACH_B = 'acct-dr-coach-b';
 const PARENT_A = 'acct-dr-parent-a';
 const LOGIN_A = 'acct-dr-athlete-a';
+const OFF_A = 'acct-dr-off-a';
+const DELETED_A = 'acct-dr-deleted-a';
+const SEATED_A = 'acct-dr-seated-athlete-a';
+const LATE_COACH = 'acct-dr-late-coach-a';
+const LATE = 'ath-dr-late';
 const OWNER = 'acct-dr-owner';
 const ADULT = 'ath-dr-adult';
 const MINOR = 'ath-dr-minor';
@@ -198,10 +203,20 @@ beforeAll(async () => {
   await seat(COACH_B, 'coach', GYM_B);
   await seat(PARENT_A, 'parent', GYM_A);
   await seat(LOGIN_A, 'athlete', GYM_A);
+  await seat(LATE_COACH, 'coach', GYM_A);
+  // Seats in force here whose account is switched off, or deleted, and an athlete's own seat: only the gate's own
+  // query refuses these on the read, so they test it.
+  await seat(OFF_A, 'coach', GYM_A);
+  await sql('update pilot.accounts set active_flag = false where account_id = $1', [OFF_A]);
+  await seat(DELETED_A, 'coach', GYM_A);
+  await sql('update pilot.accounts set deleted_at = now() where account_id = $1', [DELETED_A]);
+  await seat(SEATED_A, 'athlete', GYM_A);
+  await sql(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'athlete', true)`, [SEATED_A, GYM_A]);
   await athlete(GYM_A, ADULT, '1990-01-01');
   await athlete(GYM_A, MINOR, '2012-04-03');
   await athlete(GYM_A, UNSET, '2012-04-03');
   await athlete(GYM_A, GONE, '1990-01-01', true);
+  await athlete(GYM_A, LATE, '1990-01-01');
   await athlete(GYM_B, ADULT, '1990-01-01');
   minorRows = {
     heat_exposure_minutes_per_session: await limit(MINOR, 'heat_exposure_minutes_per_session', 20, null, 'minutes'),
@@ -295,9 +310,15 @@ describe('who may ask', () => {
     ['a coach whose seat here has ended', actor(LAPSED_A, GYM_A, 'coach'), ADULT],
     ['a coach, for a deleted athlete', coachA, GONE],
     ['a staff account signed in under a role that is not staff', actor(COACH_A, GYM_A, 'board'), ADULT],
-  ])('%s: refused, and nothing is written', async (_label, who, athleteId) => {
+    ['an account signed in to this gym whose staff seat is in another', actor(COACH_B, GYM_A, 'coach'), ADULT],
+    ['a coach whose account is switched off', actor(OFF_A, GYM_A, 'coach'), ADULT],
+    ['a coach whose account is deleted', actor(DELETED_A, GYM_A, 'coach'), ADULT],
+    ["a coach's claim over an athlete's own seat", actor(SEATED_A, GYM_A, 'coach', ADULT), ADULT],
+  ])('%s: refused before anything is read, and nothing is written', async (_label, who, athleteId) => {
     const before = await auditCount();
+    const gathered = jest.spyOn(loader, 'loadImprovementGatherWithLimits');
     expect(await refusal(ask(who, { athleteId }))).toEqual(NOT_PERMITTED);
+    expect(gathered).not.toHaveBeenCalled();
     expect(await rowsOf(athleteId, who.organizationId)).toEqual([]);
     expect(await auditCount()).toBe(before);
   });
@@ -380,6 +401,41 @@ describe('the first row', () => {
     expect(await refusal(ask(coachA, { gapId: MINOR_GAP }))).toEqual({ status: 404, code: 'GAP_NOT_FOUND', message: 'That gap was not found.' });
     expect((await rowsOf(ADULT)).length).toBe(before);
     expect((await listedDraft(coachA, { gapId: GAP })).draft.gapId).toBe(GAP);
+  });
+
+  test.each([
+    ['the athlete is deleted', `update pilot.athletes set deleted_at = now() where organization_id = '${GYM_A}' and athlete_id = '${LATE}'`],
+    ["the maker's seat ends", `update pilot.organization_memberships set active_flag = false where account_id = '${LATE_COACH}'`],
+  ])('%s while the list is gathered: the table refuses the row, in words, and nothing is written', async (_label, change) => {
+    const real = loader.loadImprovementGatherWithLimits;
+    jest.spyOn(loader, 'loadImprovementGatherWithLimits').mockImplementation(async (...args) => {
+      const gathered = await real(...args);
+      await sql(change);
+      return gathered;
+    });
+    const before = await auditCount();
+    const rows = (await rowsOf(LATE)).length;
+    try {
+      expect(await refusal(ask(actor(LATE_COACH, GYM_A, 'coach'), { athleteId: LATE }))).toEqual(NOT_PERMITTED);
+      expect((await rowsOf(LATE)).length).toBe(rows);
+      expect(await auditCount()).toBe(before);
+    } finally {
+      await sql('update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2', [GYM_A, LATE]);
+      await sql('update pilot.organization_memberships set active_flag = true where account_id = $1', [LATE_COACH]);
+    }
+    // Positive control: with nothing changed, the same maker gets a list for the same athlete.
+    jest.restoreAllMocks();
+    expect((await ask(actor(LATE_COACH, GYM_A, 'coach'), { athleteId: LATE })).kind).toBe('listed');
+  });
+
+  test('a harder option this gym does not hold: the table refuses the row, in words, and nothing is written', async () => {
+    // The gather is given a list made without that option, so the row reaches the table's own check.
+    const real = await loader.loadImprovementGatherWithLimits(coachA, ADULT, usual());
+    jest.spyOn(loader, 'loadImprovementGatherWithLimits').mockResolvedValue(real);
+    const before = (await rowsOf(ADULT)).length;
+    expect(await refusal(ask(coachA, { harderThan: { lineage: 'not-held', version: 1, demandLevel: 'A' } })))
+      .toEqual({ status: 404, code: 'DRILL_NOT_FOUND', message: 'That drill was not found.' });
+    expect((await rowsOf(ADULT)).length).toBe(before);
   });
 
   test('a request key is required, before anything is read', async () => {
@@ -480,6 +536,20 @@ describe('a repeat', () => {
     expect(await drafts.askImprovementDraft(coachA, request)).toEqual({ ...first, created: false });
   });
 
+  test("the same key for a list the caller cannot read (its athlete deleted since): a conflict that does not name it", async () => {
+    const request = usual({ athleteId: LATE });
+    const first = await drafts.askImprovementDraft(coachA, request);
+    if (first.kind !== 'listed') throw new Error('not listed');
+    await sql('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [GYM_A, LATE]);
+    try {
+      expect(await refusal(drafts.readImprovementDraft(coachA, first.draft.draftId))).toEqual(HIDDEN);
+      expect(await refusal(ask(coachA, { requestKey: request.requestKey })))
+        .toEqual({ status: 409, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED', message: 'This request was already used for another list of options.' });
+    } finally {
+      await sql('update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2', [GYM_A, LATE]);
+    }
+  });
+
   test('two requests with one key at once: one row, and both get it', async () => {
     const request = usual();
     const both = await Promise.all([drafts.askImprovementDraft(coachA, request), drafts.askImprovementDraft(adminA, request)]);
@@ -490,7 +560,10 @@ describe('a repeat', () => {
     expect(await auditOf(ids[0] as string)).toHaveLength(1);
   });
 
-  test('a request whose insert waits on another with its key, committed first: nothing written, and the first row is returned', async () => {
+  test.each([
+    ['the same request: the first row is returned', ADULT],
+    ['another athlete: a conflict naming the first row', MINOR],
+  ])('a request whose insert waits on another with its key, committed first, for %s, and nothing written', async (_label, heldFor) => {
     const request = usual();
     const held = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
     await held.connect();
@@ -501,9 +574,10 @@ describe('a repeat', () => {
            target_kind, behaviour_key, algorithm_version, ordering, list)
          select $1, id, id, 'asked', $2, $3, $4, $5::jsonb, 'behaviour', $6, 'improve-held', 'unordered', '{"options":[],"pastALimit":[]}'::jsonb
            from gen_random_uuid() id returning row_id::text as id`,
-        [GYM_A, ADULT, COACH_A, request.requestKey, JSON.stringify({ ...minorRows }), KEY],
+        [GYM_A, heldFor, COACH_A, request.requestKey, JSON.stringify({ ...minorRows }), KEY],
       );
-      const asking = drafts.askImprovementDraft(coachA, request);
+      const asking = drafts.askImprovementDraft(coachA, request).then((value) => ({ value }), (error: { status?: number; code?: string; message?: string }) => (
+        { refused: { status: error.status, code: error.code, message: error.message } }));
       // Wait until the writer's insert is waiting on the held row's key.
       for (let tries = 0; ; tries += 1) {
         const waiting = await sql(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%improvement_drafts%'`);
@@ -512,9 +586,12 @@ describe('a repeat', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       await held.query('commit');
-      const asked = await asking;
-      expect(asked).toEqual({ kind: 'listed', created: false, draft: expect.objectContaining({ draftId: first.rows[0].id, algorithmVersion: 'improve-held' }) });
-      expect(await auditOf(first.rows[0].id)).toEqual([]);
+      const id = first.rows[0].id;
+      expect(await asking).toEqual(heldFor === ADULT
+        ? { value: { kind: 'listed', created: false, draft: expect.objectContaining({ draftId: id, algorithmVersion: 'improve-held' }) } }
+        : { refused: { status: 409, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED', message: `This request was already used for another list of options (${id}).` } });
+      expect(await auditOf(id)).toEqual([]);
+      expect((await sql('select count(*)::int as n from pilot.improvement_drafts where request_key = $1', [request.requestKey])).rows[0].n).toBe(1);
     } finally {
       await held.end();
     }
@@ -571,9 +648,14 @@ describe('the read', () => {
   test('not there, not this gym\'s, not staff, a lapsed seat, malformed, and an athlete deleted since: one answer', async () => {
     const asked = await listedDraft(coachA, { athleteId: MINOR });
     const id = asked.draft.draftId;
+    // The three seats below are still in force here, so it is the gate's own query that refuses them.
+    expect((await sql('select account_id from pilot.organization_memberships where organization_id = $1 and active_flag and account_id = any($2) order by 1',
+      [GYM_A, [OFF_A, DELETED_A, SEATED_A]])).rows.map((row) => row.account_id)).toEqual([DELETED_A, OFF_A, SEATED_A].sort());
     for (const [who, draftId] of [
       [coachA, randomUUID()], [actor(COACH_B, GYM_B, 'coach'), id], [actor(PARENT_A, GYM_A, 'parent'), id],
       [actor(LOGIN_A, GYM_A, 'athlete', MINOR), id], [actor(OWNER, GYM_A, 'platform_owner'), id], [actor(LAPSED_A, GYM_A, 'coach'), id],
+      [actor(COACH_B, GYM_A, 'coach'), id], [actor(OFF_A, GYM_A, 'coach'), id], [actor(DELETED_A, GYM_A, 'coach'), id],
+      [actor(SEATED_A, GYM_A, 'coach', MINOR), id],
       [coachA, 'not-a-draft'], [coachA, `${id}x`],
     ] as const) {
       expect([who.accountId, draftId, await refusal(drafts.readImprovementDraft(who, draftId))]).toEqual([who.accountId, draftId, HIDDEN]);
