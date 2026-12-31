@@ -1412,7 +1412,8 @@ describe('the option and the session days, saved by two coaches at once (slice 9
   test("through the route: no sign-in, a deleted athlete and another gym's execution id are refused; nothing changes", async () => {
     const GONE = 'ath-races-gone';
     const ELSEWHERE = 'ath-races-elsewhere';
-    for (const [org, athleteId] of [[ORG_ID, GONE], [OTHER_ORG_ID, ELSEWHERE]]) {
+    // Athlete ids are per gym: the other gym's athlete under this gym's athlete's id keeps the gym the only barrier below.
+    for (const [org, athleteId] of [[ORG_ID, GONE], [OTHER_ORG_ID, ELSEWHERE], [OTHER_ORG_ID, ATHLETE_ID]]) {
       await db.query(
         `insert into pilot.athletes
            (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
@@ -1441,14 +1442,14 @@ describe('the option and the session days, saved by two coaches at once (slice 9
     expect({ status: deleted.status, error: deleted.body.error }).toEqual({ status: 403, error: elsewhere.body.error });
     expect(elsewhere.status).toBe(403);
 
-    // Another gym's record, its id named with this gym's own athlete: not found, and that record untouched.
+    // Another gym's record, of its athlete under the same id, named with this gym's own athlete: not found, untouched.
     const foreignId = randomUUID();
     await db.query(
       `insert into pilot.intervention_protocols
        select (jsonb_populate_record(null::pilot.intervention_protocols,
          to_jsonb(p) || jsonb_build_object('organization_id', $2::text, 'athlete_id', $3::text))).*
        from pilot.intervention_protocols p where p.organization_id = $1 and p.protocol_id = $4`,
-      [ORG_ID, OTHER_ORG_ID, ELSEWHERE, PROTOCOL_ID],
+      [ORG_ID, OTHER_ORG_ID, ATHLETE_ID, PROTOCOL_ID],
     );
     await db.query(
       `insert into pilot.intervention_executions
@@ -1456,7 +1457,7 @@ describe('the option and the session days, saved by two coaches at once (slice 9
          to_jsonb(e) || jsonb_build_object('organization_id', $2::text, 'athlete_id', $3::text, 'execution_id', $4::text,
            'lineage_id', $4::text, 'session_run_id', null, 'decision_id', null, 'request_key', null))).*
        from pilot.intervention_executions e where e.organization_id = $1 and e.execution_id = $5`,
-      [ORG_ID, OTHER_ORG_ID, ELSEWHERE, foreignId, id],
+      [ORG_ID, OTHER_ORG_ID, ATHLETE_ID, foreignId, id],
     );
     const foreignRow = async () => JSON.stringify((await db.query(
       'select * from pilot.intervention_executions where organization_id = $1 and execution_id = $2', [OTHER_ORG_ID, foreignId],
