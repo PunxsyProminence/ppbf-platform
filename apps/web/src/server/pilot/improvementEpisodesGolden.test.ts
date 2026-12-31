@@ -87,6 +87,8 @@ type Want = Readonly<Record<string, readonly EpisodeReason[]>> | { readonly targ
 type Phases = Readonly<Record<string, {
   readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions: number; readonly change?: number;
   readonly days?: number; readonly lastFive?: readonly number[]; readonly level?: null;
+  /** Whether the work counts as chosen through "Show options" (8226857496, ruling 2). */
+  readonly chosen?: boolean;
 }>>;
 
 interface GoldenCase {
@@ -1331,6 +1333,146 @@ const CASES: GoldenCase[] = [
   { id: 'rules-bad-version', why: 'a rule value is a caller\'s bug', input: base(), rules: { rule2: { version: 'loose' }, afterWithinDays: null } as unknown as EpisodeRules, want: { throws: 'EPISODE_RULES_INVALID' } },
   { id: 'rules-bad-n', why: 'N is a whole number', input: base(), rules: lighter(1.5), want: { throws: 'EPISODE_RULES_INVALID' } },
   { id: 'rules-bad-after-limit', why: 'the after-time limit is at least one day', input: base(), rules: { ...STRICT, afterWithinDays: 0 }, want: { throws: 'EPISODE_RULES_INVALID' } },
+  // 2c (App Overwatch, #3005 comment 8226857496). Ruling 1: an "after" reading on a day that raised the gap.
+  {
+    id: 'trigger-in-after-full', why: 'the Claude review\'s input: readings of 4, then 2 on days 23 to 27, which raised a gap on day 27 with five firing days, chosen on day 28 after this hand-picked work. Its "after" is exactly those low readings, so it is unusable (ruling 1)',
+    input: base({
+      target: target({ chosenDay: D(28), askDays: [D(28)], trigger: { evaluationDay: D(27), firingSideDays: 5 } }),
+      readings: energy([...range(11, 15), ...range(23, 27)], [4, 4, 4, 4, 4, 2, 2, 2, 2, 2]), executions: [work({ acceptance: null })],
+    }),
+    rules: STRICT, want: { e1: ['TRIGGER_IN_AFTER'] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null } },
+  },
+  {
+    id: 'trigger-in-after-full-lighter', why: 'trigger-in-after-full under the lighter rule: unusable for the same reason',
+    input: base({
+      target: target({ chosenDay: D(28), askDays: [D(28)], trigger: { evaluationDay: D(27), firingSideDays: 5 } }),
+      readings: energy([...range(11, 15), ...range(23, 27)], [4, 4, 4, 4, 4, 2, 2, 2, 2, 2]), executions: [work({ acceptance: null })],
+    }),
+    rules: lighter(3), want: { e1: ['TRIGGER_IN_AFTER'] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null } },
+  },
+  {
+    id: 'trigger-in-after-part', why: 'the gap raised on days 25 to 27, the last three of "after": unusable (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(27), firingSideDays: 3 } }) }), rules: STRICT, want: { e1: ['TRIGGER_IN_AFTER'] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null } },
+  },
+  {
+    id: 'trigger-in-after-one-day', why: 'the gap raised on days 21 to 23, so only day 23, the first of "after", is a firing day: unusable (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(23), firingSideDays: 3 } }) }), rules: STRICT, want: { e1: ['TRIGGER_IN_AFTER'] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null } },
+  },
+  {
+    id: 'trigger-after-ends-before', why: 'the gap raised on days 31 to 35, after the whole "after" (23 to 27): usable (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(35), firingSideDays: 5 } }) }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  {
+    id: 'trigger-window-ends-after-after', why: 'the gap raised on days 28 to 32, the day after "after" ends on 27: usable, so the window is no longer than the firing days (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(32), firingSideDays: 5 } }) }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  {
+    id: 'trigger-window-reaches-after', why: 'the gap raised on days 27 to 31, so day 27, the last of "after", is a firing day: unusable, so the window is no shorter than the firing days (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(31), firingSideDays: 5 } }) }), rules: STRICT, want: { e1: ['TRIGGER_IN_AFTER'] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null } },
+  },
+  {
+    id: 'trigger-in-short-after', why: 'only three readings after the last session, on days 23 to 25, and the gap raised on days 23 to 27: too few, and a firing day in "after" as well (ruling 1)',
+    input: base({ target: target({ trigger: { evaluationDay: D(27), firingSideDays: 5 } }), readings: energy([...range(11, 15), ...range(23, 25)]) }),
+    rules: STRICT, want: { e1: ['TOO_FEW_AFTER', 'TRIGGER_IN_AFTER'] }, phases: { e1: { before: range(11, 15), after: range(23, 25), sessions: 2 } },
+  },
+  // Ruling 2: an acceptance dated after the work's own first session.
+  {
+    id: 'accepted-after-first-session-strict', why: 'the Claude review\'s input: recorded on day 19, sessions on 20 and 22, the same option accepted on day 30. The work is hand-picked, so its anchor is day 19 and nothing is left before day 20 (ruling 2)',
+    input: {
+      target: target({ chosenDay: D(6), askDays: [D(6)] }),
+      readings: energy([...range(5, 19), ...range(23, 27)], [...Array(11).fill(3), 1, 1, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ recordedDay: D(19), acceptance: { option: A, day: D(30) } })],
+    },
+    rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] }, phases: { e1: { before: [], after: range(23, 27), sessions: 2, chosen: false } },
+  },
+  {
+    id: 'accepted-after-first-session-lighter', why: 'accepted-after-first-session-strict under the lighter rule, N = 4: hand-picked, the last four up to day 19 are left out, so "before" is days 11 to 15 and the change is 0, not +1.6 (ruling 2)',
+    input: {
+      target: target({ chosenDay: D(6), askDays: [D(6)] }),
+      readings: energy([...range(5, 19), ...range(23, 27)], [...Array(11).fill(3), 1, 1, 1, 1, 3, 3, 3, 3, 3]),
+      executions: [work({ recordedDay: D(19), acceptance: { option: A, day: D(30) } })],
+    },
+    rules: lighter(4), want: { e1: [] }, phases: { e1: { before: range(11, 15), after: range(23, 27), sessions: 2, change: 0, chosen: false } },
+  },
+  {
+    id: 'accepted-on-first-session-day-strict', why: 'accepted on day 20, its first session\'s day: read as before, chosen through "Show options", and strict leaves out up to day 20 (ruling 2)',
+    input: base({ executions: [work({ acceptance: { option: A, day: D(20) } })] }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+    phases: { e1: { before: [], after: range(23, 27), sessions: 2, chosen: true } },
+  },
+  {
+    id: 'accepted-on-first-session-day-lighter', why: 'recorded on day 10 and accepted on day 20, its first session\'s day, under the lighter rule, N = 3: chosen through "Show options", so the accept day is not counted and the last three up to day 9 (7 to 9) are left out, and "before" is 5, 6, 10, 12 and 13. Hand-picked, it would leave out 8 to 10 instead (ruling 2)',
+    input: base({ readings: energy([...range(4, 10), 12, 13, ...range(23, 27)]), executions: [work({ acceptance: { option: A, day: D(20) } })] }),
+    rules: lighter(3), want: { e1: [] }, phases: { e1: { before: [5, 6, 10, 12, 13], after: range(23, 27), sessions: 2, change: 0, chosen: true } },
+  },
+  {
+    id: 'accepted-before-first-session-strict', why: 'accepted on day 10, before its first session: chosen through "Show options" (ruling 2)',
+    input: base(), rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6, chosen: true } },
+  },
+  {
+    id: 'accepted-before-first-session-lighter', why: 'accepted-before-first-session-strict under the lighter rule, N = 3 (ruling 2)',
+    input: base(), rules: lighter(3), want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6, chosen: true } },
+  },
+  {
+    id: 'accepted-after-first-session-now-usable', why: 'recorded on day 10, accepted on day 30 after both sessions: as an acceptance it would leave out everything before them; as hand-picked work its anchor is day 10, and it is usable (ruling 2)',
+    input: base({ executions: [work({ acceptance: { option: A, day: D(30) } })] }), rules: STRICT, want: { e1: [] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6, chosen: false } },
+  },
+  // Finding 1 of the Claude review of #3189 (8226696754): faults a copy could have that the file did not catch.
+  {
+    id: 'two-others-second-in-span', why: 'two other pieces of work, the first started and held on day 40, after the span, and the second held on day 24: the second is in the span, so reading only the first is not enough',
+    input: base({ executions: [work(), work({ id: 'e2', option: B, startDay: D(40), acceptance: null, sessionDays: [D(40)] }), work({ id: 'e3', option: C, acceptance: null, sessionDays: [D(24)] })] }),
+    rules: STRICT, want: { e1: ['OTHER_WORK_IN_SPAN'], e2: ['TOO_FEW_AFTER'], e3: ['TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'other-in-span-confounded', why: 'other work with a session on day 24 that the coach called confounded is still other work in the span',
+    input: base({ executions: [work(), work({ id: 'e2', option: B, acceptance: null, sessionDays: [D(24)], confounded: true })] }),
+    rules: STRICT, want: { e1: ['OTHER_WORK_IN_SPAN'], e2: ['TOO_FEW_AFTER', 'CONFOUNDED'] },
+  },
+  {
+    id: 'other-in-span-unknown-delivery', why: 'other work of unknown delivery with a session stored on day 24 is other work in the span',
+    input: base({ executions: [work(), work({ id: 'e2', option: B, adherence: 'unknown', acceptance: null, sessionDays: [D(24)] })] }),
+    rules: STRICT, want: { e1: ['OTHER_WORK_IN_SPAN'], e2: ['NOT_DELIVERED', 'TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'asks-stored-out-of-order', why: 'asks stored as days 15 and 9: the latest, 15, is the anchor, whatever the order, so too few are left before day 20',
+    input: base({ target: target({ askDays: [D(15), D(9)] }) }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+  },
+  {
+    id: 'energy-decrease', why: 'energy with "decrease" as the better direction: the change of +1.6 in readings is -1.6',
+    input: base({ target: target({ better: 'decrease' }) }), rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: -1.6 } },
+  },
+  {
+    id: 'timing-median-sorted', why: 'times before 18:00, 17:00, 17:50, 17:10, 17:20 and after 17:15, 17:20, 17:20, 17:25, 17:20: each median is 17:20 once sorted, inside the other side\'s range, so it is usable',
+    input: timed(['18:00:00', '17:00:00', '17:50:00', '17:10:00', '17:20:00'], ['17:15:00', '17:20:00', '17:20:00', '17:25:00', '17:20:00']),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'shares-in-thirds', why: 'shares in thirds: the starting level is 1/3 and the change 1/3, unrounded',
+    input: base({
+      target: target({ kind: 'behaviour' }),
+      readings: behaviour(PHASES, () => ['c1']).map((r, i) => ({ ...r, value: [0, 1 / 3, 1 / 3, 2 / 3, 1 / 3, 2 / 3, 1, 2 / 3, 2 / 3, 1 / 3][i] })),
+    }),
+    rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1 / 3 } },
+  },
+  {
+    id: 'trigger-days-cross-month-end', why: 'a gap raised on 28 April to 2 May (days 27 to 31), the work accepted on day 19: those five days are left out across the month end, so "before" is days 25, 26, 32, 33 and 34',
+    input: {
+      target: target({ chosenDay: D(19), askDays: [D(19)], trigger: { evaluationDay: D(31), firingSideDays: 5 } }),
+      readings: energy([...range(20, 34), ...range(38, 42)]),
+      executions: [work({ recordedDay: D(19), acceptance: { option: A, day: D(19) }, sessionDays: [D(35), D(37)] })],
+    },
+    rules: STRICT, want: { e1: [] }, phases: { e1: { before: [25, 26, 32, 33, 34], after: range(38, 42), sessions: 2, change: 0 } },
+  },
+  {
+    id: 'lighter-last-n-into-a-day', why: 'lighter, N = 2, up to day 9: the last two readings are day 9\'s and one of day 8\'s two, so all of day 8 is left out and "before" is days 3 to 7',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([3, 4, 5, 6, 7, 8, 8, 9, ...range(23, 27)], () => ['c1']) }),
+    rules: lighter(2), want: { e1: [] }, phases: { e1: { before: range(3, 7), after: range(23, 27), sessions: 2 } },
+  },
 ];
 
 function run(c: GoldenCase): unknown {
@@ -1390,6 +1532,7 @@ describe('episode golden vectors', () => {
       if (want.days !== undefined) expect(episode.daysFirstToLast).toBe(want.days);
       if (want.lastFive !== undefined) expect(days(episode.lastFiveBeforeFirstSession)).toEqual(want.lastFive.map(D));
       if (want.level === null) expect([episode.startingLevel, episode.change]).toEqual([null, null]);
+      if (want.chosen !== undefined) expect(episode.chosenThroughOptions).toBe(want.chosen);
     }
   });
 
