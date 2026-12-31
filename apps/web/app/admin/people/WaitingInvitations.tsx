@@ -17,8 +17,10 @@ type Waiting = { state: 'reading' } | { state: 'unread' } | { state: 'read'; lis
  * The people this gym has asked to join and who have not answered
  * (src/server/pilot/gymInvitations.ts). Nobody here is in the gym. `asked`
  * changes when the form above has just asked someone, and the list is read again.
+ * `onTooLate` is told when a question was gone before it could be taken back, so
+ * the page can read its people again: the person may be in the gym by now.
  */
-export default function WaitingInvitations({ asked }: { readonly asked: number }) {
+export default function WaitingInvitations({ asked, onTooLate }: { readonly asked: number; readonly onTooLate: () => void }) {
   const [waiting, setWaiting] = useState<Waiting>({ state: 'reading' });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -49,8 +51,11 @@ export default function WaitingInvitations({ asked }: { readonly asked: number }
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ login_email: email }),
       });
-      // Gone already: they answered, or another admin took it back. The list says which is left.
-      if (!response.ok && response.status !== 404) {
+      if (response.status === 404) {
+        // Never as if it had worked: they may have said yes, and be in the gym.
+        setProblem(`Too late to take back the question to ${email}: they have answered, or someone else took it back. Look for them in your list of people.`);
+        onTooLate();
+      } else if (!response.ok) {
         setProblem(`Could not take back the question to ${email}. Try again.`);
       }
       await load();
@@ -68,8 +73,10 @@ export default function WaitingInvitations({ asked }: { readonly asked: number }
   return (
     <section aria-labelledby="waiting-invitations" className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
       <h3 id="waiting-invitations" className="t-eyebrow">Asked, and not answered yet</h3>
-      <p className="t-body mt-[var(--s2)]">These people already have a login. They are not in your gym until they accept.</p>
       {problem ? <p role="alert" className="t-body mt-[var(--s2)]">▲ {problem}</p> : null}
+      <p className="t-body mt-[var(--s2)]">
+        {waiting.list.length > 0 ? 'These people already have a login. They are not in your gym until they accept.' : 'Nobody is waiting to answer.'}
+      </p>
       <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
         {waiting.list.map((invitation) => (
           <li key={invitation.login_email} className="flex flex-wrap items-center justify-between gap-[var(--s3)]">

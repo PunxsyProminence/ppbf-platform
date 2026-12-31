@@ -8,7 +8,9 @@
 import { NextRequest } from 'next/server';
 import type { Client } from 'pg';
 
+import { POST as REVOKE } from '@/app/api/pilot/admin/accounts/revoke/route';
 import { GET, POST } from '@/app/api/pilot/auth/gyms/route';
+import { POST as LOGOUT_ALL } from '@/app/api/pilot/auth/logout-all/route';
 import { ATHLETE, GYM_A, GYM_B, MARK, startTwoGyms, stopTwoGyms, type DropRule } from '@/src/testing/twoGyms';
 
 import { resolvePrincipal, startLabellingMode, type PilotPrincipal, type SignInMethod } from './auth';
@@ -196,6 +198,59 @@ describe('a switch', () => {
     await given(`update pilot.session_tokens set expires_at = now() - interval '1 second' where token_hash = $1`, [hashToken(token)]);
     await expect(switchGym(principal, GYM_B)).rejects.toThrow('Unauthorized');
   });
+});
+
+describe('signing out of every device', () => {
+  const ownSignOut = async (token: string) => (await LOGOUT_ALL(new NextRequest('http://localhost/api/pilot/auth/logout-all', { method: 'POST', headers: cookieOf(token) }))).status;
+  const adminSignOut = async (accountId: string) => (await REVOKE(new NextRequest('http://localhost/api/pilot/admin/accounts/revoke', {
+    method: 'POST', headers: { ...cookieOf(await signIn('admin-a', 'microsoft')), 'content-type': 'application/json' }, body: JSON.stringify({ account_id: accountId }),
+  }))).status;
+
+  test.each([
+    ['by the person', async () => ownSignOut(await signIn('coach-both', 'magic_link'))],
+    ['by a gym\'s admin', () => adminSignOut('coach-both')],
+  ])('%s ends the one that had moved to the other gym, which cannot come back', async (_, signOut) => {
+    const lost = (await ask(await signIn('coach-both', 'magic_link'))).token!;
+    expect(await who(lost)).toMatchObject({ organizationId: GYM_B });
+    expect(await signOut()).toBe(200);
+    expect(await who(lost)).toBeNull();
+    expect((await ask(lost, GYM_A)).status).toBe(401);
+  });
+
+  test('ends the one still on its way to the other gym', async () => {
+    const lost = await signIn('coach-both', 'magic_link');
+    const mine = await signIn('coach-both', 'magic_link');
+    // The switch holds the login and has yet to finish; the sign-out comes second.
+    await db.query('begin');
+    await db.query('select 1 from pilot.session_tokens where token_hash = $1 for update', [hashToken(lost)]);
+    const waits = async (n: number) => {
+      for (let tries = 0; tries < 200 && (await db.query(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`)).rows[0].n < n; tries += 1) {
+        await new Promise((resolve) => { setTimeout(resolve, 25); });
+      }
+    };
+    const moving = ask(lost);
+    await waits(1);
+    const signingOut = ownSignOut(mine);
+    await waits(2);
+    await db.query('commit');
+    const moved = await moving;
+    expect([moved.status, await signingOut]).toEqual([200, 200]);
+    expect(await who(moved.token!)).toBeNull();
+    expect((await db.query(`select 1 from pilot.session_tokens where account_id = 'coach-both' and revoked_at is null`)).rowCount).toBe(0);
+  });
+});
+
+test('a switch does not make an old sign-in a fresh one', async () => {
+  const old = await signIn('parent-both', 'magic_link');
+  await given(`update pilot.session_tokens set created_at = now() - interval '10 hours' where token_hash = $1`, [hashToken(old)]);
+  const age = async (token: string) => (await db.query('select created_at::text as at from pilot.session_tokens where token_hash = $1', [hashToken(token)])).rows[0].at;
+  const before = await age(old);
+  expect(await age((await ask(old)).token!)).toBe(before);
+});
+
+test('a gym that closes while the switch waited does not open', async () => {
+  const token = await signIn('coach-both', 'magic_link');
+  await whileUncommitted(`update pilot.organizations set status = 'suspended' where organization_id = '${GYM_B}'`, 1, () => refused(token, GYM_B, NEUTRAL));
 });
 
 describe('refused with the one neutral answer', () => {

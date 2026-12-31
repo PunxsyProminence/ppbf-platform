@@ -12,6 +12,12 @@ import { endUseOfGym, leaveHomeGym, otherGymUsingLogin } from './gymUsingLogin';
 /** The roles a gym's admin may switch in a login another gym also uses. An athlete's login belongs to one gym. */
 const SWITCHED_BY_ROLE: readonly PilotRole[] = ['coach', 'staff', 'volunteer'];
 
+/** Says nothing of the other gym, or of who switched it off. */
+const notSwitchedOnHere = () => new ConflictError(
+  'Conflict: this login cannot be switched back on here. Ask the platform owner. Nothing was changed.',
+  'LOGIN_NOT_SWITCHED_ON',
+);
+
 /**
  * A gym switches one of its own people off, or back on, when the login is not
  * this gym's alone: another gym uses it, or its home is another gym. Only this
@@ -24,8 +30,9 @@ const SWITCHED_BY_ROLE: readonly PilotRole[] = ['coach', 'staff', 'volunteer'];
  * On: the login itself comes back only when the gyms, one after the other,
  * switched it off: no gym has them active, and the platform owner's last word
  * on the login was not to switch it off. Then this gym becomes its home, since
- * a sign-in opens the home gym. Otherwise a login that is off stays off. The
- * gym is not told, because the reason is another's.
+ * a sign-in opens the home gym; so it does when the home is a gym that has
+ * closed. Otherwise a login that is off stays off. The gym is not told, because
+ * the reason is another's.
  */
 export async function switchInThisGymOnly(
   client: PoolClient,
@@ -35,8 +42,9 @@ export async function switchInThisGymOnly(
 ): Promise<boolean> {
   // The login's row first, as every neighbour takes it. FOR UPDATE, because its
   // home may move (upsertOrganizationMembership in auth.ts says why no weaker).
-  const login = (await client.query<{ visiting: boolean; active_flag: boolean; owner_or_athlete: boolean }>(
+  const login = (await client.query<{ visiting: boolean; home_closed: boolean; active_flag: boolean; owner_or_athlete: boolean }>(
     `select organization_id <> $2 as visiting, active_flag,
+            exists (select 1 from pilot.organizations o where o.organization_id = accounts.organization_id and o.status <> 'active') as home_closed,
             (is_platform_owner or role in ('platform_owner', 'athlete') or athlete_id is not null) as owner_or_athlete
        from pilot.accounts where account_id = $1 for update`,
     [accountId, organizationId],
@@ -72,10 +80,7 @@ export async function switchInThisGymOnly(
     [accountId, organizationId],
   );
   if (!here.active_flag && guardianElsewhere.rows.length > 0) {
-    throw new ConflictError(
-      'Conflict: this login cannot be switched back on here. Ask the platform owner. Nothing was changed.',
-      'LOGIN_NOT_SWITCHED_ON',
-    );
+    throw notSwitchedOnHere();
   }
   await client.query(
     `update pilot.organization_memberships set active_flag = true, updated_at = now()
@@ -84,7 +89,9 @@ export async function switchInThisGymOnly(
   );
   // Off while still switched on here: the login was switched off as a whole.
   const wentOffGymByGym = !login.active_flag && !here.active_flag && !other?.active;
-  if (wentOffGymByGym && !(await platformSwitchedOff(client, accountId))) {
+  // On, but its home is a gym that has closed: a sign-in opens the home gym, so it would open nothing.
+  const stranded = login.active_flag && login.visiting && login.home_closed;
+  if (stranded || (wentOffGymByGym && !(await platformSwitchedOff(client, accountId)))) {
     await client.query(
       `update pilot.accounts set organization_id = $2, role = $3, active_flag = true, updated_at = now()
         where account_id = $1`,
@@ -100,16 +107,31 @@ export async function switchInThisGymOnly(
 }
 
 /**
- * Was the platform owner's last word on this login to switch it off
- * (platform/users/status)? The login's own flag cannot say who cleared it, so
- * the audit trail is asked.
+ * Was the platform owner's last word on this login to switch it off, from
+ * either page that does it (platform/users/status, and
+ * platform/organizations/memberships, which sets the whole login's flag)? The
+ * login's own flag cannot say who cleared it, so the audit trail is asked.
  */
-async function platformSwitchedOff(client: PoolClient, accountId: string): Promise<boolean> {
+export async function platformSwitchedOff(client: PoolClient, accountId: string): Promise<boolean> {
   const last = await client.query<{ off: boolean }>(
-    `select details->>'action' = 'disable_user' as off from pilot.audit_events
-      where entity_type = 'account' and entity_id = $1 and details->>'action' in ('disable_user', 'reactivate_user')
+    `select coalesce(details->>'action' = 'disable_user' or details->>'active_flag' = 'false', false) as off
+       from pilot.audit_events
+      where (entity_type = 'account' and entity_id = $1 and details->>'action' in ('disable_user', 'reactivate_user'))
+         or (entity_type = 'organization_membership' and entity_id = organization_id || ':' || $1
+             and details->>'action' = 'manage_organization_membership')
       order by audit_id desc limit 1`,
     [accountId],
   );
   return last.rows[0]?.off === true;
+}
+
+/**
+ * For a gym's re-invite, which switches the login on: refuses one the platform
+ * owner switched off while another gym uses it, or it would open there too. A
+ * login only this gym uses is as before: its admin may.
+ */
+export async function refuseIfPlatformSwitchedOff(client: PoolClient, accountId: string, organizationId: string): Promise<void> {
+  if ((await otherGymUsingLogin(client, accountId, organizationId)) && (await platformSwitchedOff(client, accountId))) {
+    throw notSwitchedOnHere();
+  }
 }

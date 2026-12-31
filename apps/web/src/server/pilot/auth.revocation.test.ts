@@ -21,7 +21,7 @@ import {
   createOrUpdateAthleteAccount,
   createOrUpdateMicrosoftPlatformOwnerAccount,
   promoteAccountToOrganizationAdmin,
-  revokeAllSessionsForAccountInOrganization,
+  revokeEverySessionAsGymAdmin,
   setAccountActiveStatus,
   setOrganizationStatus,
   transferOrganizationAdmin,
@@ -198,19 +198,18 @@ describe('session revocation after provider/role/organization changes', () => {
   });
 });
 
-describe('revokeAllSessionsForAccountInOrganization (cross-tenant administrator revocation)', () => {
-  test('revokes only the account\'s sessions in the requesting organization, scoped by both account_id and organization_id', async () => {
+describe('revokeEverySessionAsGymAdmin (cross-tenant administrator revocation)', () => {
+  test('ends the account\'s sessions in every gym, with the login held first', async () => {
     mockQueryOne.mockResolvedValueOnce({ account_id: 'acct-1', is_platform_owner: false });
-    await expect(revokeAllSessionsForAccountInOrganization('acct-1', 'org-1')).resolves.toBeUndefined();
-    expect(mockQuery).toHaveBeenCalledWith(
-      expect.stringContaining('pilot.session_tokens'),
-      ['acct-1', 'org-1'],
-    );
+    await expect(revokeEverySessionAsGymAdmin('acct-1', 'org-1')).resolves.toBeUndefined();
+    expect(mockQueryOne).toHaveBeenCalledWith(expect.stringContaining('om.active_flag = true'), ['acct-1', 'org-1']);
+    expect(currentClient.query.mock.calls.map(([sql, params]) => [String(sql).includes('for no key update'), params])).toEqual([[true, ['acct-1']], [false, ['acct-1']]]);
+    expect(revokeCalls()).toHaveLength(1);
   });
 
   test('authorizes via an active organization_memberships row, not accounts.organization_id -- a legitimate secondary membership is revocable', async () => {
     mockQueryOne.mockResolvedValueOnce({ account_id: 'acct-1', is_platform_owner: false });
-    await revokeAllSessionsForAccountInOrganization('acct-1', 'org-secondary');
+    await revokeEverySessionAsGymAdmin('acct-1', 'org-secondary');
     const [sql, params] = mockQueryOne.mock.calls[0];
     expect(sql).toContain('pilot.organization_memberships');
     expect(sql).toContain('om.active_flag = true');
@@ -223,7 +222,7 @@ describe('revokeAllSessionsForAccountInOrganization (cross-tenant administrator 
     // membership is elsewhere produces a match -- queryOne returns null
     // either way.
     mockQueryOne.mockResolvedValueOnce(null);
-    await expect(revokeAllSessionsForAccountInOrganization('acct-in-other-org', 'org-1')).rejects.toThrow(
+    await expect(revokeEverySessionAsGymAdmin('acct-in-other-org', 'org-1')).rejects.toThrow(
       'Account not found or cannot be revoked',
     );
   });
@@ -232,14 +231,14 @@ describe('revokeAllSessionsForAccountInOrganization (cross-tenant administrator 
     // active_flag = true in the join means an inactive membership row also
     // produces no match.
     mockQueryOne.mockResolvedValueOnce(null);
-    await expect(revokeAllSessionsForAccountInOrganization('acct-inactive-member', 'org-1')).rejects.toThrow(
+    await expect(revokeEverySessionAsGymAdmin('acct-inactive-member', 'org-1')).rejects.toThrow(
       'Account not found or cannot be revoked',
     );
   });
 
   test('denies revocation of a platform owner even if the organization matches', async () => {
     mockQueryOne.mockResolvedValueOnce({ account_id: 'owner-1', is_platform_owner: true });
-    await expect(revokeAllSessionsForAccountInOrganization('owner-1', 'org-1')).rejects.toThrow(
+    await expect(revokeEverySessionAsGymAdmin('owner-1', 'org-1')).rejects.toThrow(
       'Account not found or cannot be revoked',
     );
   });

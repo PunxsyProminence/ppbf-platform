@@ -117,6 +117,35 @@ describe('a gym that has asked them to join', () => {
     expect(posted).toEqual([{ organization_id: 'gym-2', role: 'coach', accept: true }]);
   });
 
+  test('after an answer the keyboard is on the gym button, and Escape still shuts the list', async () => {
+    serve({ gyms: [HERE], invitations: [ASKED] }, { gyms: [HERE, { ...THERE, role: 'coach' }], invitations: [] });
+    await openIt();
+    fireEvent.click(screen.getByRole('button', { name: 'Join Gym Two (Coach)' }));
+    await screen.findByRole('status');
+    const gym = screen.getByRole('button', { name: /^Gym: Gym One/ });
+    await waitFor(() => expect(gym).toHaveFocus());
+    fireEvent.keyDown(gym, { key: 'Escape' });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  test.each([
+    ['Join', 'Join Gym Two (Coach)'], ['No thanks', 'No thanks to Gym Two'],
+  ])('%s: a list that cannot be read again leaves no answered question on the screen', async (choice, name) => {
+    let reads = 0;
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return reply(200, { ok: true });
+      reads += 1;
+      return reads === 1 ? reply(200, { gyms: [HERE], invitations: [ASKED] }) : reply(500, {});
+    }) as unknown as typeof fetch;
+    const { container } = render(<GymSwitch goTo={jest.fn()} />);
+    await openIt();
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.queryByText(/has asked you to join/)).toBeNull();
+    if (choice === 'Join') expect(await screen.findByRole('button', { name: 'Switch to Gym Two (Coach)' })).toBeInTheDocument();
+    else await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
   test('No thanks sends no, and the bar is as it was', async () => {
     const { container } = serve({ gyms: [HERE], invitations: [ASKED] }, { gyms: [HERE], invitations: [] });
     await openIt();

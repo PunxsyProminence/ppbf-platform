@@ -96,7 +96,7 @@ async function database(name: string, { migrated = true } = {}): Promise<Client>
   const admin = await connect('postgres');
   await admin.query(`create database ${name} template ${TEMPLATE_DB}`);
   const client = await connect(name);
-  if (!migrated) await client.query(`drop table ${TABLE}`);
+  if (!migrated) await client.query(`drop table ${TABLE}; drop function pilot.gym_invitation_settled() cascade`);
   return client;
 }
 
@@ -249,6 +249,35 @@ describe('what a row can be', () => {
     }
   });
 
+  test('any write of the person\'s membership in that gym closes it, whoever writes; no other question, and the write itself stands', async () => {
+    const client = await database('gym_inv_settled');
+    const seat = (sql: string) => client.query(sql, [COACH, GYM]);
+    for (const write of [
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+      'update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2',
+      'update pilot.organization_memberships set active_flag = true, updated_at = now() where account_id = $1 and organization_id = $2',
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'staff', false)
+       on conflict (account_id, organization_id) do update set role = excluded.role, active_flag = excluded.active_flag`,
+    ]) {
+      await client.query(`delete from ${TABLE}`);
+      await ask(client);
+      await ask(client, { gym: HOME, by: null });
+      await ask(client, { login: ADMIN, email: 'admin@example.test' });
+      expect((await seat(write)).rowCount).toBe(1);
+      expect((await asked(client)).map((row) => [row.organization_id, row.account_id])).toEqual([[GYM, ADMIN], [HOME, COACH]]);
+    }
+    expect((await client.query('select role, active_flag from pilot.organization_memberships where account_id = $1', [COACH])).rows).toEqual([{ role: 'staff', active_flag: false }]);
+  });
+
+  test('a changed function is put right by a re-run', async () => {
+    const client = await database('gym_inv_function');
+    await client.query(`create or replace function pilot.gym_invitation_settled() returns trigger language plpgsql as $$ begin return null; end; $$`);
+    await applyMigrationTransaction(client, migrationSql);
+    await ask(client);
+    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, 'coach')`, [COACH, GYM]);
+    expect(await asked(client)).toEqual([]);
+  });
+
   test('it goes with its login and with its gym, and outlives the admin who asked', async () => {
     const client = await database('gym_inv_gone');
     await ask(client);
@@ -266,7 +295,7 @@ describe('the runner', () => {
   test('refuses a database the migration never reached', async () => {
     const client = await database('gym_inv_gate', { migrated: false });
     await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
-      'GYM_INVITATIONS_NOT_READY: columns_ready, pkey_ready, email_check_ready, role_check_ready, organization_fk_ready, account_fk_ready, invited_by_fk_ready, constraint_count_ready, account_index_ready',
+      'GYM_INVITATIONS_NOT_READY: columns_ready, pkey_ready, email_check_ready, role_check_ready, organization_fk_ready, account_fk_ready, invited_by_fk_ready, constraint_count_ready, account_index_ready, trigger_ready, function_ready',
     );
   });
 
@@ -287,6 +316,9 @@ describe('the runner', () => {
       [add('invited_by_fk', 'foreign key (invited_by_account_id) references pilot.accounts(account_id) on delete cascade'), 'invited_by_fk_ready'],
       [`alter table ${TABLE} add constraint stray check (role <> 'z')`, 'constraint_count_ready'],
       [`drop index pilot.${index}; create index ${index} on ${TABLE}(role)`, 'account_index_ready'],
+      ['alter table pilot.organization_memberships disable trigger trg_gym_invitation_settled', 'trigger_ready'],
+      [`drop trigger trg_gym_invitation_settled on pilot.organization_memberships;
+        create trigger trg_gym_invitation_settled after insert on pilot.organization_memberships for each row execute function pilot.gym_invitation_settled()`, 'trigger_ready'],
     ]) {
       await client.query(drift);
       // The real file, re-run: it repairs none of these, so readiness has to refuse.
@@ -294,7 +326,7 @@ describe('the runner', () => {
       expect(error?.message).toMatch(NOT_READY);
       expect(error?.message.split(': ')[1]).toBe(named);
       // Back to the real shape for the next drift.
-      await client.query(`drop table ${TABLE}`);
+      await client.query(`drop table ${TABLE}; drop function pilot.gym_invitation_settled() cascade`);
       await applyMigrationTransaction(client, migrationSql);
     }
   });
@@ -322,6 +354,17 @@ describe('locks', () => {
     expect(await tableExists(client)).toBe(true);
   });
 
+  test('so it does to busy memberships, which only the trigger needs', async () => {
+    const client = await database('gym_inv_busy_seats', { migrated: false });
+    const writer = await connect('gym_inv_busy_seats');
+    await writer.query('begin');
+    await writer.query('lock table pilot.organization_memberships in row exclusive mode');
+    await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow('could not obtain lock on relation "pilot.organization_memberships"');
+    expect(await tableExists(client)).toBe(false);
+    await writer.query('commit');
+    await applyMigrationTransaction(client, migrationSql);
+  });
+
   test('gives up with nothing applied after the last attempt, and does not retry another failure', async () => {
     const client = await database('gym_inv_held', { migrated: false });
     const writer = await connect('gym_inv_held');
@@ -336,13 +379,14 @@ describe('locks', () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
-  test('a re-run waits for no open write to the table or to the two it points at, and every wait is bounded', async () => {
+  test('a re-run waits for no open write to the table or to the three it is tied to, and every wait is bounded', async () => {
     const client = await database('gym_inv_rerun');
     const writer = await connect('gym_inv_rerun');
     await writer.query('begin');
     await ask(writer);
     await writer.query('update pilot.accounts set updated_at = updated_at where account_id = $1', [COACH]);
     await writer.query('update pilot.organizations set updated_at = updated_at where organization_id = $1', [GYM]);
+    await writer.query(`insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, 'coach')`, [COACH, HOME]);
     // One attempt; a wait would end in 55P03 after the runner's 10 s.
     await applyMigrationTransaction(client, migrationSql);
     await writer.query('commit');
@@ -394,7 +438,7 @@ describe('what the runner prints', () => {
     await bare.query('drop table pilot.accounts cascade');
     expect(await runCli(at('gym_inv_cli_bare'), 'gym_inv_cli_bare')).toEqual({
       code: 1,
-      output: `${FAIL}\nGYM_INVITATIONS_NOT_READY: pilot.organizations or pilot.accounts does not exist -- apply the base schema first\n`,
+      output: `${FAIL}\nGYM_INVITATIONS_NOT_READY: pilot.organizations, pilot.accounts or pilot.organization_memberships does not exist -- apply the base schema first\n`,
     });
   });
 

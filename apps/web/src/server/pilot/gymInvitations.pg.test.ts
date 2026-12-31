@@ -8,6 +8,7 @@
 import { NextRequest } from 'next/server';
 import type { Client } from 'pg';
 
+import { POST as DEACTIVATE } from '@/app/api/pilot/admin/accounts/deactivate/route';
 import { DELETE, GET as SENT } from '@/app/api/pilot/admin/staff/invitations/route';
 import { GET as STAFF, POST as INVITE } from '@/app/api/pilot/admin/staff/route';
 import { POST as ANSWER } from '@/app/api/pilot/auth/gyms/invitations/route';
@@ -18,7 +19,7 @@ import { resolvePrincipal, upsertOrganizationMembership, type SignInMethod } fro
 import { closePool } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { LOGIN_NOT_USABLE_HERE_MESSAGE } from './errors';
-import { INVITATION_GONE, answerInvitation, askToJoin } from './gymInvitations';
+import { INVITATION_GONE, askToJoin } from './gymInvitations';
 import { hashToken } from './security';
 
 jest.setTimeout(300_000);
@@ -102,15 +103,19 @@ const record = async () => (await db.query(
     where details->>'action' like 'gym_invitation%' order by audit_id`,
 )).rows;
 
-/** Two calls held at the login's row until both wait there, then let go together. */
+/** Two calls held at the login's row, the first in front, until both wait there, then let go. */
 async function atOnce<T>(calls: Array<() => Promise<T>>): Promise<T[]> {
   await db.query('begin');
   await db.query('select 1 from pilot.accounts where account_id = $1 for update', [COACH]);
-  const running = Promise.all(calls.map((call) => call()));
-  for (let tries = 0; tries < 200; tries += 1) {
-    if ((await db.query(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`)).rows[0].n >= calls.length) break;
-    await new Promise((resolve) => { setTimeout(resolve, 25); });
+  const started: Array<Promise<T>> = [];
+  for (const call of calls) {
+    started.push(call());
+    for (let tries = 0; tries < 200; tries += 1) {
+      if ((await db.query(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`)).rows[0].n >= started.length) break;
+      await new Promise((resolve) => { setTimeout(resolve, 25); });
+    }
   }
+  const running = Promise.all(started);
   await db.query('commit');
   return running;
 }
@@ -126,7 +131,7 @@ describe('asking', () => {
     expect(JSON.stringify(staff.body)).not.toMatch(/coach-home/i);
     // The login itself is as it was.
     expect((await db.query('select role, organization_id, active_flag from pilot.accounts where account_id = $1', [COACH])).rows).toEqual([{ role: 'coach', organization_id: GYM_A, active_flag: true }]);
-    expect(await record()).toEqual([{ organization_id: GYM_B, actor_account_id: 'admin-b', actor_role: 'organization_admin', entity_type: 'account', entity_id: COACH, details: { action: 'gym_invitation_sent', role: 'coach' } }]);
+    expect(await record()).toEqual([{ organization_id: GYM_B, actor_account_id: 'admin-b', actor_role: 'organization_admin', entity_type: 'gym_invitation', entity_id: EMAIL, details: { action: 'gym_invitation_sent', role: 'coach' } }]);
   });
 
   test('asking again replaces the question', async () => {
@@ -172,13 +177,47 @@ describe('asking', () => {
     ['an athlete\'s', `role = 'athlete'`],
     ['one that holds an athlete record', `athlete_id = 'ath-of-their-own'`],
     ['a PIN login\'s', `auth_provider = 'ppbf_local'`],
-    ['one that is switched off', 'active_flag = false'],
     ['one that was deleted', 'deleted_at = now()'],
   ])('a login that is %s gets the one neutral refusal, and no question', async (_, change) => {
     await given(`update pilot.accounts set ${change} where account_id = $1`, [COACH]);
     expect(await invite()).toEqual(NEUTRAL);
     expect(await questions()).toEqual([]);
     expect(await record()).toEqual([]);
+  });
+
+  test('a login another gym switches off is asked, and asked again, like one that is on: the answer does not tell; nor can it answer until it is on', async () => {
+    const on = await invite();
+    await given('update pilot.accounts set active_flag = false where account_id = $1', [COACH]);
+    await given('update pilot.organization_memberships set active_flag = false where account_id = $1', [COACH]);
+    expect(await invite()).toEqual(on);
+    expect(on.status).toBe(202);
+    const token = await signIn(COACH, 'magic_link');
+    expect((await answer(token)).status).toBe(401);
+    await given('update pilot.accounts set active_flag = true where account_id = $1', [COACH]);
+    await given('update pilot.organization_memberships set active_flag = true where account_id = $1', [COACH]);
+    expect((await answer(token)).status).toBe(200);
+  });
+
+  test('until they join, nothing in this gym\'s records or answers holds the login\'s id, whatever they answer', async () => {
+    // An id that is not the address, as a sign-in ID can be.
+    const seen = [await invite(), await sent(), await withdraw(EMAIL), await invite()];
+    expect((await answer(await signIn(COACH, 'magic_link'), { accept: false })).status).toBe(200);
+    const kept = (await db.query(
+      `select to_jsonb(e) as row from pilot.audit_events e where organization_id = $1 and details->>'action' like 'gym_invitation%'
+       union all select to_jsonb(e) from pilot.shadow_events e where organization_id = $1 and to_jsonb(e)::text like '%gym_invitation%'`, [GYM_B],
+    )).rows;
+    expect(kept).toHaveLength(4);
+    expect(JSON.stringify([seen, kept]).replaceAll(EMAIL, '')).not.toMatch(/coach-home/i);
+  });
+
+  test('a gym that has closed asks nobody, and a gym does not ask someone whose home it is', async () => {
+    const admin = (await resolvePrincipal(request(await adminB(), 'admin/staff', 'GET')))!;
+    await given(`update pilot.organizations set status = 'suspended' where organization_id = $1`, [GYM_B]);
+    expect(await askToJoin(admin, EMAIL, 'coach')).toBe(false);
+    await given(`update pilot.organizations set status = 'active' where organization_id = $1`, [GYM_B]);
+    await given('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, GYM_B]);
+    expect(await askToJoin(admin, EMAIL, 'coach')).toBe(false);
+    expect(await questions()).toEqual([]);
   });
 
   test('the platform owner\'s login is refused by the ask itself, not only by the route before it', async () => {
@@ -236,9 +275,39 @@ describe('the answer', () => {
     expect((await answer(token, { role: 'staff' })).status).toBe(200);
     expect(await seat()).toEqual({ role: 'staff', active_flag: true });
 
+    // A question that is somehow still there once they are in is not answered as one.
     await given(`insert into pilot.gym_invitations (organization_id, account_id, invited_email, role) values ($1, $2, $3, 'coach')`, [GYM_B, COACH, EMAIL]);
-    expect((await answer(token)).status).toBe(200);
+    expect(await answer(token)).toEqual(GONE);
     expect(await seat()).toEqual({ role: 'staff', active_flag: true });
+  });
+
+  const flip = async (activeFlag: boolean) => (await DEACTIVATE(request(await adminB(), 'admin/accounts/deactivate', 'POST', { account_id: COACH, active_flag: activeFlag }))).status;
+  test.each([
+    ['its admin switched them back on instead', () => flip(true)],
+    ['the platform owner added them', async () => { await upsertOrganizationMembership(COACH, GYM_B, 'coach', true); return 200; }],
+  ])('once %s, the question is closed: switched off after that, they cannot let themselves back in', async (_, settle) => {
+    await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', false)`, [COACH, GYM_B]);
+    expect((await invite()).status).toBe(202);
+    expect(await settle()).toBe(200);
+    expect(await sent()).toEqual([]);
+    expect(await flip(false)).toBe(200);
+    const token = await signIn(COACH, 'magic_link');
+    expect(await open(token)).toEqual([]);
+    expect(await answer(token)).toEqual(GONE);
+    expect(await seat()).toEqual({ role: 'coach', active_flag: false });
+  });
+
+  test('asked again while they answer yes: whichever is first, nobody in the gym is left with an open question', async () => {
+    for (const askFirst of [true, false]) {
+      await invite();
+      const [token, admin] = [await signIn(COACH, 'magic_link'), await adminB()];
+      const calls = [() => invite({}, admin), () => answer(token)];
+      const got = await atOnce(askFirst ? calls : calls.reverse());
+      expect((askFirst ? got : got.reverse()).map(({ status }) => status)).toEqual(askFirst ? [202, 200] : [409, 200]);
+      expect(await seat()).toEqual({ role: 'coach', active_flag: true });
+      expect(await questions()).toEqual([]);
+      await given('delete from pilot.organization_memberships where account_id = $1 and organization_id = $2', [COACH, GYM_B]);
+    }
   });
 
   test('only the person asked, only for that gym, and only in the role they were shown', async () => {
@@ -329,16 +398,23 @@ describe('the answer', () => {
     expect(await questions()).toHaveLength(1);
   });
 
-  test('a person switched off or deleted while they answered does not join', async () => {
-    for (const change of ['active_flag = false', 'deleted_at = now()']) {
-      await invite();
-      const token = await signIn(COACH, 'magic_link');
-      const principal = (await resolvePrincipal(request(token, 'auth/gyms/invitations', 'GET')))!;
-      await given(`update pilot.accounts set ${change} where account_id = $1`, [COACH]);
-      await expect(answerInvitation(principal, GYM_B, 'coach', true)).rejects.toThrow(INVITATION_GONE);
-      expect(await seat()).toBeUndefined();
-      await given('update pilot.accounts set active_flag = true, deleted_at = null where account_id = $1', [COACH]);
+  test.each([
+    ['switched off', `update pilot.accounts set active_flag = false where account_id = '${COACH}'`],
+    ['deleted', `update pilot.accounts set deleted_at = now() where account_id = '${COACH}'`],
+    ['asked by a gym that closed', `update pilot.organizations set status = 'suspended' where organization_id = '${GYM_B}'`],
+  ])('a person %s while they answered does not join', async (_, change) => {
+    await invite();
+    const token = await signIn(COACH, 'magic_link');
+    // Written and not yet committed when the answer comes, so the answer has passed the session gate and waits.
+    await db.query('begin');
+    await db.query(change);
+    const answering = answer(token);
+    for (let tries = 0; tries < 200 && (await db.query(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`)).rows[0].n < 1; tries += 1) {
+      await new Promise((resolve) => { setTimeout(resolve, 25); });
     }
+    await db.query('commit');
+    expect(await answering).toEqual(GONE);
+    expect(await seat()).toBeUndefined();
   });
 
   test.each([
