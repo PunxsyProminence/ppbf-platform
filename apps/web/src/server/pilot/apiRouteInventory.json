@@ -552,7 +552,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Owner rulings OD-2026-10-07-009 and OD-2026-11-19-025: an organization admin deactivates/reactivates a coach, staff member, volunteer or athlete in their own gym. The target role is read in the caller's organization (getAccountRoleInOrganization) and must be in DEACTIVATABLE_ROLES; organization_admin, admin, platform_owner, parent, board and the caller's own account are refused (403), an unknown account 404, an athlete with no PIN yet 409. setAccountActiveStatus revokes the target's sessions and, switching off, supersedes unredeemed activation codes (athlete login state); audited.",
+    "notes": "Owner rulings OD-2026-10-07-009 and OD-2026-11-19-025: an organization admin deactivates/reactivates a coach, staff member, volunteer or athlete in their own gym. The target role is read in the caller's organization (getMemberRoleInOrganization: a member of this gym, wherever the login's home is) and must be in DEACTIVATABLE_ROLES; organization_admin, admin, platform_owner, parent, board and the caller's own account are refused (403), an unknown account 404, an athlete with no PIN yet 409. setAccountActiveStatus revokes the target's sessions (this gym's only, when another gym uses the login) and, switching off, supersedes unredeemed activation codes (athlete login state); audited.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -580,7 +580,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :13 plus isOrganizationAdminRole :14; revokeAllSessionsForAccountInOrganization on any account_id in the org (athlete accounts included, but it only ends sessions and touches no athlete record).",
+    "notes": "requireRole :13 plus isOrganizationAdminRole :14; revokeEverySessionAsGymAdmin on any account_id with an active membership in the org (athlete accounts included, but it only ends sessions and touches no athlete record). It ends that login's sessions in every gym: one elsewhere could switch back.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -2277,6 +2277,62 @@
     }
   },
   {
+    "id": "app/api/pilot/admin/staff/invitations/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/admin/staff/invitations",
+    "gate": "requireMicrosoftOrAttestedLocalPinPrincipal + requireRole(['organization_admin']) ('admin' by alias); organization from the session",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The people this gym has asked to join and who have not answered: the address its admin typed, the role, when. Nothing else about the person.",
+    "mechanical": {
+      "sessionGates": [
+        "requireMicrosoftOrAttestedLocalPinPrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/admin/staff/invitations/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/admin/staff/invitations",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole(['organization_admin']) ('admin' by alias); organization from the session",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Takes back this gym's own open question to an address. Another gym's is a 404. Audited.",
+    "mechanical": {
+      "sessionGates": [
+        "requireMicrosoftAuthenticatedPrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/admin/staff/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/admin/staff",
@@ -3497,6 +3553,75 @@
     }
   },
   {
+    "id": "app/api/pilot/auth/gyms/invitations/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/auth/gyms/invitations",
+    "gate": "requirePrincipal, then answerInvitation: an open question put to this account at its present address, in the role named; yes also needs that role's sign-in",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The caller's own answer to a gym that asked them to join (OD-2026-12-31-001). Yes writes their membership there, in the role asked for; either answer closes the question. Anything else is one 404. Takes no account id. Audit in the asking gym.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/auth/gyms/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/auth/gyms",
+    "gate": "requirePrincipal (no role check, by design; the caller's own memberships only)",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The gyms this login has an active membership in (gymSwitch.ts listOwnGyms, by principal.accountId): id, gym name, own role there. And the gyms that have asked this account to join: id, name, role asked (gymInvitations.ts). Takes no account id. Crosses gyms by design, and only the caller's own.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/auth/gyms/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/auth/gyms",
+    "gate": "requirePrincipal, then switchGym: an active membership in an active gym, sessionCredentialFits, and the session's own sign_in_method",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Moves the caller's own session to another gym they belong to: revokes the current token and mints the next in one transaction, same expiry and sign_in_method. Every refusal is one neutral 403, except an own membership whose role needs another sign-in. Audit login {action: gym_switch} in the gym entered.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/auth/login/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/auth/login",
@@ -3529,7 +3654,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "logout-all/route.ts revokes the caller's own sessions in their org via revokeOwnSessionsInOrganization(principal.accountId, ...); no account_id parameter (header comment). Acts only on caller. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a bootstrap-PIN athlete can end their sessions; signOutGate.convention.test.ts pins its callers to the two logout routes.",
+    "notes": "logout-all/route.ts revokes the caller's own sessions, in every gym, via revokeOwnSessionsEverywhere(principal.accountId, ...); no account_id parameter (header comment). Acts only on caller. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a bootstrap-PIN athlete can end their sessions; signOutGate.convention.test.ts pins its callers to the two logout routes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipalForSignOut"

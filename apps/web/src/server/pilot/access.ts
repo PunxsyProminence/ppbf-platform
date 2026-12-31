@@ -175,7 +175,8 @@ function resolveCoverageTtlHours(requested?: number): number {
   return requested;
 }
 
-// The account named must be an active coach in the organization before it is
+// The account named must be an active coach in the organization, by its active
+// membership there (its home gym may be another one), before it is
 // handed any coach-level relationship to a minor's record. A typo'd id is
 // not a bad reference -- it is access granted to whatever account the typo
 // names (a parent, an athlete, a deactivated coach). The field name rides
@@ -186,12 +187,15 @@ export async function assertActiveCoachAccount(
   field: string,
 ): Promise<void> {
   const coach = await queryOne<{ account_id: string }>(
-    `select account_id
-     from pilot.accounts
-     where account_id = $1
-       and organization_id = $2
-       and role = 'coach'
-       and active_flag = true`,
+    `select a.account_id
+     from pilot.accounts a
+     join pilot.organization_memberships om
+       on om.account_id = a.account_id
+      and om.organization_id = $2
+      and om.role = 'coach'
+      and om.active_flag = true
+     where a.account_id = $1
+       and a.active_flag = true`,
     [accountId, organizationId],
   );
 

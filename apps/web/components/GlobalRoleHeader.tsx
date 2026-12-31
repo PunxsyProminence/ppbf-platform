@@ -19,6 +19,7 @@ import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
 import { canUseOperationsHub } from "./operationsAccess";
 import FeedbackBox from "./FeedbackBox";
+import GymSwitch from "./GymSwitch";
 import Corridor from "./Corridor";
 import JobBar from "./JobBar";
 import CardCatalog from "./CardCatalog";
@@ -366,6 +367,8 @@ export default function GlobalRoleHeader() {
               a remount rather than a setState-in-effect, which would cascade a
               render on every navigation. */}
           <Corridor key={`corridor:${pathname}`} />
+          {/* Draws nothing for a login with one gym. An athlete's login has one, and is never asked. */}
+          {session.role === "athlete" ? null : <GymSwitch key={`gyms:${session.role}`} />}
         </div>
 
         <div className="flex flex-wrap items-center gap-[var(--s3)]">

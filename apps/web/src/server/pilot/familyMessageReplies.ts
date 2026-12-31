@@ -27,6 +27,7 @@ import { randomUUID } from 'node:crypto';
 import { query, queryOne } from './db';
 import { NotFoundError, ValidationError } from './errors';
 import { isGuardianLinkedToAthlete } from './guardianAccess';
+import { recordOfWriterSql } from './loginLeavesGym';
 
 export const FAMILY_REPLY_MAX_LENGTH = 2000;
 
@@ -138,11 +139,11 @@ export async function listRepliesForStaff(
                   and gl.parent_id = p.parent_id
                   and gl.athlete_id = r.athlete_id
                 where p.organization_id = r.organization_id
-                  and p.account_id = r.author_account_id),
+                  and ${recordOfWriterSql('p.account_id', 'r.author_account_id')}),
               (select min(p.full_name)
                  from pilot.parents p
                 where p.organization_id = r.organization_id
-                  and p.account_id = r.author_account_id)
+                  and ${recordOfWriterSql('p.account_id', 'r.author_account_id')})
             ) as author_name
        from pilot.family_message_replies r
       where r.organization_id = $1

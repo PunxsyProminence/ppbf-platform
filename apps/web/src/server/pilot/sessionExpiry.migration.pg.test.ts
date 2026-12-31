@@ -764,7 +764,7 @@ describe('session revocation regressions (real database, real application code)'
       [secondaryOrgTokenHash, 'athlete-secondary-1', 'org-secondary-B'],
     );
 
-    await auth.revokeAllSessionsForAccountInOrganization('athlete-secondary-1', 'org-secondary-B');
+    await auth.revokeEverySessionAsGymAdmin('athlete-secondary-1', 'org-secondary-B');
 
     const [secondaryRow] = await rawQuery<{ revoked_at: Date | null }>(
       'select revoked_at from pilot.session_tokens where token_hash = $1',
@@ -777,7 +777,7 @@ describe('session revocation regressions (real database, real application code)'
       'select revoked_at from pilot.session_tokens where token_hash = $1',
       [primaryTokenHash],
     );
-    expect(primaryRow.revoked_at).toBeNull(); // untouched: the primary organization
+    expect(primaryRow.revoked_at).not.toBeNull(); // and every other gym's: a session there could switch back here
   });
 
   test('organization-admin revocation is denied when the membership in that organization is inactive', async () => {
@@ -793,7 +793,7 @@ describe('session revocation regressions (real database, real application code)'
     );
 
     await expect(
-      auth.revokeAllSessionsForAccountInOrganization('coach-inactive-member-1', 'org-inactive-member-target'),
+      auth.revokeEverySessionAsGymAdmin('coach-inactive-member-1', 'org-inactive-member-target'),
     ).rejects.toThrow('Account not found or cannot be revoked');
   });
 
@@ -803,7 +803,7 @@ describe('session revocation regressions (real database, real application code)'
     await seedLegacyPinAccount('coach-no-member-1', 'coach', '123456', 'org-no-member-primary');
 
     await expect(
-      auth.revokeAllSessionsForAccountInOrganization('coach-no-member-1', 'org-no-member-target'),
+      auth.revokeEverySessionAsGymAdmin('coach-no-member-1', 'org-no-member-target'),
     ).rejects.toThrow('Account not found or cannot be revoked');
   });
 
@@ -815,14 +815,14 @@ describe('session revocation regressions (real database, real application code)'
     const errors: string[] = [];
 
     try {
-      await auth.revokeAllSessionsForAccountInOrganization('coach-other-tenant-1', 'org-cross-tenant-actor');
+      await auth.revokeEverySessionAsGymAdmin('coach-other-tenant-1', 'org-cross-tenant-actor');
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
 
     await seedLegacyPinAccount('owner-cross-tenant-1', 'platform_owner', '123456', 'org-cross-tenant-actor');
     try {
-      await auth.revokeAllSessionsForAccountInOrganization('owner-cross-tenant-1', 'org-cross-tenant-actor');
+      await auth.revokeEverySessionAsGymAdmin('owner-cross-tenant-1', 'org-cross-tenant-actor');
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }

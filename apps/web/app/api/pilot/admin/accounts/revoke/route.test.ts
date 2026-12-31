@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { POST } from './route';
 import { requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
-import { revokeAllSessionsForAccountInOrganization } from '@/src/server/pilot/auth';
+import { revokeEverySessionAsGymAdmin } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => ({
   requireMicrosoftAuthenticatedPrincipal: jest.fn(),
@@ -16,7 +16,7 @@ jest.mock('@/src/server/pilot/http', () => ({
 }));
 
 jest.mock('@/src/server/pilot/auth', () => ({
-  revokeAllSessionsForAccountInOrganization: jest.fn().mockResolvedValue(undefined),
+  revokeEverySessionAsGymAdmin: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('@/src/server/pilot/audit', () => ({
@@ -24,7 +24,7 @@ jest.mock('@/src/server/pilot/audit', () => ({
 }));
 
 const mockRequireMicrosoftAuthenticatedPrincipal = requireMicrosoftAuthenticatedPrincipal as jest.Mock;
-const mockRevoke = revokeAllSessionsForAccountInOrganization as jest.Mock;
+const mockRevoke = revokeEverySessionAsGymAdmin as jest.Mock;
 
 function makeRequest(body: Record<string, unknown>): NextRequest {
   return new NextRequest('http://localhost/api/pilot/admin/accounts/revoke', {
