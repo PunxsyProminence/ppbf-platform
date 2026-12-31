@@ -17,7 +17,7 @@ const dropRule: DropRule = (client, table, rule) => client.query(
 
 const COACH = 'coach-both';
 const other = (gym: Gym): Gym => (gym === GYM_A ? GYM_B : GYM_A);
-const CHANGED = ['accounts', 'organization_memberships', 'session_tokens', 'audit_events', 'parents'];
+const CHANGED = ['accounts', 'organizations', 'organization_memberships', 'session_tokens', 'audit_events', 'parents'];
 const BOTH = [['their home gym', GYM_A], ['the gym they joined second', GYM_B]] as const;
 
 let db: Client;
@@ -137,6 +137,39 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     await flip(gym, COACH, true);
     expect(await login()).toEqual({ organization_id: gym, role: 'coach', active_flag: true });
     expect([await member(gym), await member(other(gym))]).toEqual([true, false]);
+  });
+
+  test.each(['staff', 'volunteer'])('%s go the same way as coaches', async (role) => {
+    await db.query('update pilot.organization_memberships set role = $2 where account_id = $1', [COACH, role]);
+    await db.query('update pilot.accounts set role = $2 where account_id = $1', [COACH, role]);
+    expect(await flip(gym, COACH, false)).toMatch(/^200 /);
+    expect([await member(gym), await member(other(gym))]).toEqual([false, true]);
+    expect([await live(gym), await live(other(gym))]).toEqual([0, 1]);
+    expect(await login()).toEqual({ organization_id: other(gym), role, active_flag: true });
+    expect(await flip(gym, COACH, true)).toMatch(/^200 /);
+    expect([await member(gym), await member(other(gym))]).toEqual([true, true]);
+  });
+
+  test('back on, a login whose home is a gym that has closed gets this one as its home', async () => {
+    await db.query(`update pilot.organizations set status = 'suspended' where organization_id = $1`, [other(gym)]);
+    await flip(gym, COACH, false);
+    expect(await login()).toEqual({ organization_id: other(gym), role: 'coach', active_flag: true });
+    await flip(gym, COACH, true);
+    expect(await login()).toEqual({ organization_id: gym, role: 'coach', active_flag: true });
+    expect([await member(gym), await member(other(gym))]).toEqual([true, true]);
+
+    // One that is off as a whole is not switched on by this.
+    await db.query('update pilot.accounts set organization_id = $2, active_flag = false where account_id = $1', [COACH, other(gym)]);
+    await flip(gym, COACH, true);
+    expect(await login()).toEqual({ organization_id: other(gym), role: 'coach', active_flag: false });
+  });
+
+  test('a login that wakes up wakes no session with it', async () => {
+    await flip(gym, COACH, false);
+    await flip(other(gym), COACH, false);
+    await db.query('update pilot.session_tokens set revoked_at = null where account_id = $1', [COACH]);
+    await flip(gym, COACH, true);
+    expect([await live(gym), await live(other(gym))]).toEqual([0, 0]);
   });
 
   test('a login the platform owner switched off stays off, whatever the gyms switch', async () => {

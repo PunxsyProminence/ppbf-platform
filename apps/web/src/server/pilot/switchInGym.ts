@@ -30,8 +30,9 @@ const notSwitchedOnHere = () => new ConflictError(
  * On: the login itself comes back only when the gyms, one after the other,
  * switched it off: no gym has them active, and the platform owner's last word
  * on the login was not to switch it off. Then this gym becomes its home, since
- * a sign-in opens the home gym. Otherwise a login that is off stays off. The
- * gym is not told, because the reason is another's.
+ * a sign-in opens the home gym; so it does when the home is a gym that has
+ * closed. Otherwise a login that is off stays off. The gym is not told, because
+ * the reason is another's.
  */
 export async function switchInThisGymOnly(
   client: PoolClient,
@@ -41,8 +42,9 @@ export async function switchInThisGymOnly(
 ): Promise<boolean> {
   // The login's row first, as every neighbour takes it. FOR UPDATE, because its
   // home may move (upsertOrganizationMembership in auth.ts says why no weaker).
-  const login = (await client.query<{ visiting: boolean; active_flag: boolean; owner_or_athlete: boolean }>(
+  const login = (await client.query<{ visiting: boolean; home_closed: boolean; active_flag: boolean; owner_or_athlete: boolean }>(
     `select organization_id <> $2 as visiting, active_flag,
+            exists (select 1 from pilot.organizations o where o.organization_id = accounts.organization_id and o.status <> 'active') as home_closed,
             (is_platform_owner or role in ('platform_owner', 'athlete') or athlete_id is not null) as owner_or_athlete
        from pilot.accounts where account_id = $1 for update`,
     [accountId, organizationId],
@@ -87,7 +89,9 @@ export async function switchInThisGymOnly(
   );
   // Off while still switched on here: the login was switched off as a whole.
   const wentOffGymByGym = !login.active_flag && !here.active_flag && !other?.active;
-  if (wentOffGymByGym && !(await platformSwitchedOff(client, accountId))) {
+  // On, but its home is a gym that has closed: a sign-in opens the home gym, so it would open nothing.
+  const stranded = login.active_flag && login.visiting && login.home_closed;
+  if (stranded || (wentOffGymByGym && !(await platformSwitchedOff(client, accountId)))) {
     await client.query(
       `update pilot.accounts set organization_id = $2, role = $3, active_flag = true, updated_at = now()
         where account_id = $1`,
