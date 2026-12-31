@@ -207,7 +207,7 @@ function formatWhen(value: string | null): string {
 const ticketNamed = (review: HumanReview) =>
   `${review.category.replace(/_/g, ' ')} · ${formatWhen(review.created_at)} · ${review.account_id}`;
 
-/** What a refusal on this page is about: the list, the next 200, or the one ticket that was pressed. */
+/** What a refusal on this page is about: the next 200, or the one ticket that was pressed. */
 interface PageError { readonly text: string; readonly about: 'next' | 'ticket' }
 
 /** In the new look a ticket's facts stand down the side of its form. */
@@ -283,7 +283,7 @@ function ShadowReviewsConsole() {
       const payload = await response.json() as { reviews?: HumanReview[]; nextCursor?: string | null; error?: string };
       if (ticket !== requestRef.current) return;
       if (!response.ok) {
-        setUnread(payload.error ?? 'Could not load the review queue.');
+        setUnread(payload.error || 'Could not load the review queue.');
         setError(null);
         setReviews([]);
         setNextCursor(null);
@@ -457,9 +457,9 @@ function ShadowReviewsConsole() {
     [load, pressed],
   );
 
-  // While another list or status is being read, the tickets still held are the last one's. The new look hangs none of
-  // them under a name that is not theirs, and counts none of them.
-  const shown = boards && loading ? [] : reviews;
+  // While another list or status is being read, the tickets still held are the last one's: none of them hangs under a
+  // name that is not theirs, and none is counted.
+  const shown = loading ? [] : reviews;
   const criticalCount = shown.filter((r) => r.severity === 'critical').length;
   // A ticket that was answered hangs where it hung, with the status it was given and nothing to press, until another list
   // or status is picked. The page counts it no more.
@@ -475,7 +475,7 @@ function ShadowReviewsConsole() {
   }
   // The new look says a refusal where it was earned: on its ticket, or by "Show the next 200". One whose ticket is no
   // longer hung here (it was picked in another list, or the list was read again without it) stands above the list, named.
-  const listError = boards ? unread : error?.text ?? unread;
+  const refusal = boards ? null : error?.text ?? null;
   const unhung = boards ? Object.entries(refused).filter(([id]) => !hung.some((one) => one.id === id)) : [];
 
   return (
@@ -539,12 +539,12 @@ function ShadowReviewsConsole() {
         ))}
       </nav>
 
-      {listError && (
-        <p role="alert" className="alert alert--warning">
+      {[unread, refusal].map((says, line) => says && (
+        <p key={line} role="alert" className="alert alert--warning">
           <span className="alert-icon" aria-hidden="true">▲</span>
-          <span className="alert-msg">{listError}</span>
+          <span className="alert-msg">{says}</span>
         </p>
-      )}
+      ))}
 
       {unhung.map(([id, said]) => (
         <p key={id} role="alert" className="alert alert--warning">
@@ -722,7 +722,7 @@ function ShadowReviewsConsole() {
         })}
       </ul>
 
-      {!loading && reviews.length === 0 && !listError && (
+      {!loading && reviews.length === 0 && !unread && !refusal && (
         <p className={boards ? s.bare : 't-muted'} data-paper={boards ? '' : undefined}>{emptyText(status, list)}</p>
       )}
 

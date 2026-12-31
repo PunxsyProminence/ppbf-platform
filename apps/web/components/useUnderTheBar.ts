@@ -21,6 +21,8 @@ export function useUnderTheBar(room: HTMLElement | null): void {
     // A safety flag that comes to hang on it holds it in sight, and need not make it any taller.
     const flagged = new MutationObserver(measure);
     flagged.observe(bar, { childList: true, subtree: true });
+    // Nor does the mark of a gym tablet, which holds it in a low window (BarSlides, house-look.css).
+    flagged.observe(document.documentElement, { attributes: true, attributeFilter: ['data-gym-tablet'] });
     return () => { watch?.disconnect(); flagged.disconnect(); };
   }, [room]);
 }
