@@ -1,8 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { type StoredHeight, type StoredTestResult, testDayChanges } from './improvementTestDayAndLoad';
+import {
+  type LoadCheckInRead,
+  loadWithCheckIns,
+  type StoredHeight,
+  type StoredTestResult,
+  testDayChanges,
+} from './improvementTestDayAndLoad';
 import type { RetestInput } from './retestTraining';
+import type { WeeklyCoverageRow, WeeklyLoadRow } from './weeklySessionLoad';
+import type { WellnessWindowRow } from './wellnessTrend';
 
 const ORG = 'org-1';
 const ATHLETE = 'athlete-1';
@@ -192,6 +200,129 @@ describe('test-day change', () => {
     test('a subject or asOf that cannot be read throws', () => {
       expect(() => changes([], [], { organizationId: '' })).toThrow(TypeError);
       expect(() => changes([], [], { asOf: '2026-06-30' })).toThrow(TypeError);
+    });
+  });
+});
+
+// ------------------------------------------------------------------ load and check-ins
+
+/** Read at 18:00 on 05-15 (EDT), the last session day; the reads ran at 08:00 the next day. */
+const READ_AS_OF = '2026-05-15T22:00:00Z';
+const cover = (week: number, attended: number, rated: number, marked = 0): WeeklyCoverageRow => (
+  { athlete_id: ATHLETE, week_index: week, attended, rated, marked_days: marked });
+const load = (week: number, sessions: number, value: number): WeeklyLoadRow => (
+  { athlete_id: ATHLETE, week_index: week, week_load: value, session_count: sessions, week_minutes: sessions * 60 });
+const wellness = (extra: Partial<WellnessWindowRow> = {}): WellnessWindowRow => ({
+  athlete_id: ATHLETE, energy_recent_avg: 3, energy_recent_count: 3, energy_prior_avg: 4.25, energy_prior_count: 8,
+  soreness_recent_avg: 2, soreness_recent_count: 3, soreness_prior_avg: 2.5, soreness_prior_count: 8, ...extra,
+});
+/** Week 0 fully rated, week 1 three of four rated (`logged` to the board), 2 a marked rest week, 3 nothing, 4 fully rated. */
+function read(extra: Partial<LoadCheckInRead> = {}): LoadCheckInRead {
+  return {
+    organizationId: ORG, asOf: READ_AS_OF, readAt: '2026-05-16T12:00:00Z', openSessions: 0,
+    loads: [load(0, 3, 1200), load(1, 3, 900), load(4, 2, 600)],
+    coverage: [cover(0, 3, 3), cover(1, 4, 3), cover(2, 0, 0, 5), cover(3, 0, 0), cover(4, 2, 2)],
+    wellness: [wellness()],
+    ...extra,
+  };
+}
+const loadAnswer = (extra: Partial<LoadCheckInRead> = {}, work = WORK) => loadWithCheckIns({ organizationId: ORG, athleteId: ATHLETE, work, read: read(extra) });
+
+describe('load with check-in flags', () => {
+  test('five weeks ending on the last session day; a load only for a fully rated week or a marked rest week', () => {
+    const answer = loadAnswer();
+    expect(answer).toMatchObject({ state: 'read', lastSessionDay: '2026-05-15', workBeganBeforeWeeks: null });
+    if (answer.state !== 'read') throw new Error('expected a read');
+    expect(answer.weeks.map((w) => [w.fromDay, w.toDay, w.attended, w.rated, w.markedDays, w.status, w.load])).toEqual([
+      ['2026-05-09', '2026-05-15', 3, 3, 0, 'fully_rated', 1200],
+      // classifyLoadWeek calls 3 of 4 `logged`; the load needs every attended session rated (8227183934 item 8).
+      ['2026-05-02', '2026-05-08', 4, 3, 0, 'not_fully_rated', null],
+      ['2026-04-25', '2026-05-01', 0, 0, 5, 'rest_marked', 0],
+      ['2026-04-18', '2026-04-24', 0, 0, 0, 'not_logged', null],
+      ['2026-04-11', '2026-04-17', 2, 2, 0, 'fully_rated', 600],
+    ]);
+    expect(Object.isFrozen(answer.weeks[0])).toBe(true);
+  });
+
+  test('work that began before the first of the five weeks is named with the two dates (8252343788)', () => {
+    expect(loadAnswer({}, { ...WORK, sessionDays: ['2026-04-10', '2026-05-15'] }))
+      .toMatchObject({ workBeganBeforeWeeks: { firstSessionDay: '2026-04-10', firstWeekDay: '2026-04-11' } });
+    expect(loadAnswer({}, { ...WORK, sessionDays: ['2026-04-11', '2026-05-15'] })).toMatchObject({ workBeganBeforeWeeks: null });
+  });
+
+  test('energy and soreness each: a decline flagged or not, with both windows\' dates, averages and counts', () => {
+    const answer = loadAnswer();
+    if (answer.state !== 'read') throw new Error('expected a read');
+    expect(answer.checkIns).toEqual([
+      { item: 'energy', state: 'decline_flagged', reason: null,
+        recent: { fromDay: '2026-05-09', toDay: '2026-05-15', average: 3, count: 3 },
+        prior: { fromDay: '2026-04-11', toDay: '2026-05-08', average: 4.25, count: 8 } },
+      { item: 'soreness', state: 'no_decline_flagged', reason: null,
+        recent: { fromDay: '2026-05-09', toDay: '2026-05-15', average: 2, count: 3 },
+        prior: { fromDay: '2026-04-11', toDay: '2026-05-08', average: 2.5, count: 8 } },
+    ]);
+  });
+
+  test.each([
+    ['too few answers on one side', { soreness_recent_count: 1 }, 'TOO_FEW_CHECK_INS'],
+    ['enough answers and no average', { soreness_recent_avg: null }, 'FIGURES_UNREADABLE'],
+    ['enough answers and an average off the scale', { soreness_prior_avg: 5.5 }, 'FIGURES_UNREADABLE'],
+    ['an average that is not a number', { soreness_prior_avg: '2.5' as unknown as number }, 'FIGURES_UNREADABLE'],
+    ['a count that is not a count', { soreness_recent_count: 2.5 }, 'FIGURES_UNREADABLE'],
+  ])('%s is not known, never "no decline flagged"', (_label, extra, reason) => {
+    const answer = loadAnswer({ wellness: [wellness(extra)] });
+    if (answer.state !== 'read') throw new Error('expected a read');
+    expect(answer.checkIns.map((flag) => [flag.item, flag.state, flag.reason])).toEqual([
+      ['energy', 'decline_flagged', null], ['soreness', 'not_known', reason]]);
+  });
+
+  test('no check-in row is no answers on either side', () => {
+    const answer = loadAnswer({ wellness: [] });
+    if (answer.state !== 'read') throw new Error('expected a read');
+    expect(answer.checkIns.map((flag) => [flag.state, flag.reason, flag.recent.count, flag.prior.average]))
+      .toEqual([['not_known', 'TOO_FEW_CHECK_INS', 0, null], ['not_known', 'TOO_FEW_CHECK_INS', 0, null]]);
+  });
+
+  test('slice 6\'s read checks: asOf on the last session day, read after it ended, no session of it open', () => {
+    expect(loadAnswer({ asOf: '2026-05-16T22:00:00Z', readAt: '2026-05-17T12:00:00Z' })).toEqual({ state: 'not_stated', reasons: ['READ_NOT_ON_SPAN_END'] });
+    expect(loadAnswer({ readAt: '2026-05-16T03:00:00Z' })).toEqual({ state: 'not_stated', reasons: ['DAY_NOT_ENDED'] });
+    expect(loadAnswer({ openSessions: 1 })).toEqual({ state: 'not_stated', reasons: ['SESSION_OPEN'] });
+    expect(loadAnswer({}, { ...WORK, sessionDays: [] })).toEqual({ state: 'not_stated', reasons: ['NO_SESSION_DAYS'] });
+  });
+
+  describe('refused by name, the whole answer', () => {
+    test('a read of another gym, rows of another athlete, a work of another', () => {
+      const other = { athlete_id: 'athlete-2' };
+      expect(loadAnswer({ organizationId: 'org-2', loads: [...read().loads, { ...load(0, 0, 0), ...other }],
+        coverage: [...read().coverage, { ...cover(0, 0, 0), ...other }], wellness: [wellness(other)] }, { ...WORK, athleteId: 'athlete-2' }))
+        .toEqual({
+          state: 'refused',
+          refusals: ['check_ins', 'coverage', 'load'].map((input) => ({ input, id: null, reason: 'OTHER_ATHLETE' }))
+            .concat([{ input: 'read', id: null, reason: 'OTHER_GYM' }, { input: 'work', id: null, reason: 'OTHER_ATHLETE' }]),
+        });
+      expect(refusalsOf(loadAnswer({}, { ...WORK, sessionDays: ['2026-5-15'] }))).toEqual(['UNREADABLE_SESSION_DAY']);
+    });
+
+    test.each([
+      ['a load row of a sixth week', { loads: [...read().loads, load(5, 1, 100)] }, [['load', 'ROW_OUTSIDE_WEEKS']]],
+      ['a coverage row of no week', { coverage: [...read().coverage, cover(1.5, 0, 0)] }, [['coverage', 'ROW_OUTSIDE_WEEKS']]],
+      ['two load rows for one week', { loads: [...read().loads, load(0, 0, 0)] }, [['load', 'DUPLICATE_ROW']]],
+      ['two coverage rows for one week', { coverage: [...read().coverage, cover(3, 0, 0)] }, [['coverage', 'DUPLICATE_ROW']]],
+      ['two check-in rows', { wellness: [wellness(), wellness()] }, [['check_ins', 'DUPLICATE_ROW']]],
+      ['a week with no coverage row', { coverage: read().coverage.filter((row) => row.week_index !== 3) }, [['coverage', 'MISSING_ROW']]],
+      ['rated sessions and no load row', { loads: read().loads.filter((row) => row.week_index !== 4) }, [['load', 'MISSING_ROW']]],
+      ['a count that differs from the coverage\'s', { loads: [load(0, 2, 1200), load(1, 3, 900), load(4, 2, 600)] }, [['load', 'TOTALS_DISAGREE']]],
+      ['more rated than attended', { coverage: [cover(0, 2, 3), ...read().coverage.slice(1)], loads: read().loads }, [['load', 'TOTALS_DISAGREE']]],
+      ['a load row dated outside its week', { loads: [{ ...load(0, 3, 1200), newest_day: '2026-05-08' }, ...read().loads.slice(1)] }, [['load', 'TOTALS_DISAGREE']]],
+      ['a coverage count that is not a count', { coverage: [cover(0, 3, 3, Number.NaN), ...read().coverage.slice(1)] }, [['load', 'TOTALS_DISAGREE']]],
+    ])('%s', (_label, extra, expected) => {
+      const answer = loadAnswer(extra as Partial<LoadCheckInRead>);
+      expect(answer.state === 'refused' ? answer.refusals.map((r) => [r.input, r.reason]) : answer).toEqual(expected);
+    });
+
+    test('an asOf or readAt that cannot be read throws', () => {
+      expect(() => loadAnswer({ asOf: '2026-05-15' })).toThrow(TypeError);
+      expect(() => loadAnswer({ readAt: 'soon' })).toThrow(TypeError);
     });
   });
 });

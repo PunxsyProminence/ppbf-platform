@@ -1,15 +1,15 @@
 /**
- * Golden vectors for the test-day change (improvementTestDayAndLoad.ts testDayChanges; design
- * section 3.1; App Overwatch 8227183934 items 7 to 9 and 8252343788 on #3005). The work item asks the golden
+ * Golden vectors for the test-day change and the load with check-in flags (improvementTestDayAndLoad.ts; design
+ * sections 3.1 and 4.2; App Overwatch 8227183934 items 7 to 9 and 8252343788 on #3005). The work item asks the golden
  * vectors to cover every reason.
  *
  * This suite writes the TypeScript answers for a fixed set of made-up inputs to
  * research/sim/golden/improvement_test_day_and_load.json and fails when the file no longer matches. Same pattern as
  * improvementRawFacts2Golden.test.ts. A simulation that copies the rules must match these.
  *
- * NO POLICY LIVES HERE. Every id, day, result and height below is made up to reach a result or a reason.
+ * NO POLICY LIVES HERE. Every id, day, result, height, count and load below is made up to reach a result or a reason.
  *
- * Regenerate after a deliberate change to testDayChanges:
+ * Regenerate after a deliberate change to either function:
  *   PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementTestDayAndLoadGolden
  * and commit the file with the change.
  */
@@ -17,12 +17,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { type StoredHeight, type StoredTestResult, TEST_DAY_REASONS, TEST_DAY_REFUSALS, testDayChanges } from './improvementTestDayAndLoad';
+import {
+  CHECK_IN_REASONS,
+  type LoadCheckInRead,
+  LOAD_REASONS,
+  LOAD_REFUSALS,
+  loadWithCheckIns,
+  type StoredHeight,
+  type StoredTestResult,
+  TEST_DAY_REASONS,
+  TEST_DAY_REFUSALS,
+  testDayChanges,
+} from './improvementTestDayAndLoad';
 import type { RetestInput } from './retestTraining';
+import type { WeeklyCoverageRow, WeeklyLoadRow } from './weeklySessionLoad';
+import type { WellnessWindowRow } from './wellnessTrend';
 
 const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/improvement_test_day_and_load.json');
 
 type TestDayInput = Parameters<typeof testDayChanges>[0];
+type LoadInput = Parameters<typeof loadWithCheckIns>[0];
 
 const ORG = 'org-g';
 const ATHLETE = 'athlete-g';
@@ -89,23 +103,63 @@ const TEST_DAY_CASES: ReadonlyArray<{ id: string; covers: string; input: TestDay
   { id: 'td-unreadable-session-day', covers: 'a session day that is not a calendar day', input: td([BEFORE, AFTER], { work: { ...WORK, sessionDays: ['2026-05-32'] } }) },
 ];
 
+// ------------------------------------------------------------ load and check-ins
+
+const cover = (week: number, attended: number, rated: number, marked = 0): WeeklyCoverageRow => (
+  { athlete_id: ATHLETE, week_index: week, attended, rated, marked_days: marked });
+const load = (week: number, sessions: number, value: number): WeeklyLoadRow => (
+  { athlete_id: ATHLETE, week_index: week, week_load: value, session_count: sessions, week_minutes: sessions * 60 });
+const wellness = (extra: Partial<WellnessWindowRow> = {}): WellnessWindowRow => ({
+  athlete_id: ATHLETE, energy_recent_avg: 3, energy_recent_count: 3, energy_prior_avg: 4.25, energy_prior_count: 8,
+  soreness_recent_avg: 2, soreness_recent_count: 3, soreness_prior_avg: 2.5, soreness_prior_count: 8, ...extra });
+const LOADS = [load(0, 3, 1200), load(1, 3, 900), load(4, 2, 600)];
+const COVERAGE = [cover(0, 3, 3), cover(1, 4, 3), cover(2, 0, 0, 5), cover(3, 0, 0), cover(4, 2, 2)];
+const lw = (read: Partial<LoadCheckInRead> = {}, work = WORK): LoadInput => ({
+  organizationId: ORG, athleteId: ATHLETE, work,
+  read: { organizationId: ORG, asOf: '2026-05-15T22:00:00Z', readAt: '2026-05-16T12:00:00Z', openSessions: 0, loads: LOADS, coverage: COVERAGE, wellness: [wellness()], ...read },
+});
+
+const LOAD_CASES: ReadonlyArray<{ id: string; covers: string; input: LoadInput }> = [
+  { id: 'load-read', covers: 'a fully rated week, three of four rated (not stated), a marked rest week (0), a week not logged; energy flagged, soreness not', input: lw() },
+  { id: 'load-began-before', covers: 'work that began before the first of the five weeks (8252343788)', input: lw({}, { ...WORK, sessionDays: ['2026-04-01', '2026-05-15'] }) },
+  { id: 'load-too-few', covers: 'one answer in a window', input: lw({ wellness: [wellness({ energy_recent_count: 1 })] }) },
+  { id: 'load-no-check-ins', covers: 'no check-in row: no answers on either side', input: lw({ wellness: [] }) },
+  { id: 'load-figures-unreadable', covers: 'enough answers with no average is not known, never "no decline flagged"', input: lw({ wellness: [wellness({ soreness_prior_avg: null })] }) },
+  { id: 'load-no-session-days', covers: 'no delivered session', input: lw({}, { ...WORK, sessionDays: [] }) },
+  { id: 'load-not-on-span-end', covers: 'a read whose asOf is the day after the last session day', input: lw({ asOf: '2026-05-16T22:00:00Z', readAt: '2026-05-17T12:00:00Z' }) },
+  { id: 'load-day-not-ended', covers: 'a read made before the last session day ended', input: lw({ readAt: '2026-05-16T03:00:00Z' }) },
+  { id: 'load-session-open', covers: 'a session of the last day still open', input: lw({ openSessions: 1 }) },
+  { id: 'load-other-gym-athlete', covers: 'a read of another gym and a check-in row of another athlete', input: lw({ organizationId: 'org-other', wellness: [wellness({ athlete_id: 'athlete-other' })] }) },
+  { id: 'load-unreadable-session-day', covers: 'a session day that is not a calendar day', input: lw({}, { ...WORK, sessionDays: ['2026-05-32'] }) },
+  { id: 'load-row-outside-weeks', covers: 'a load row of a sixth week', input: lw({ loads: [...LOADS, load(5, 1, 100)] }) },
+  { id: 'load-duplicate-row', covers: 'two coverage rows for one week', input: lw({ coverage: [...COVERAGE, cover(3, 0, 0)] }) },
+  { id: 'load-missing-row', covers: 'a week with no coverage row', input: lw({ coverage: COVERAGE.filter((row) => row.week_index !== 3) }) },
+  { id: 'load-totals-disagree', covers: 'a session count that differs from the coverage\'s', input: lw({ loads: [load(0, 2, 1200), ...LOADS.slice(1)] }) },
+];
+
 const TEST_DAY_OUTCOMES = TEST_DAY_CASES.map((c) => ({ ...c, expected: testDayChanges(c.input) }));
+const LOAD_OUTCOMES = LOAD_CASES.map((c) => ({ ...c, expected: loadWithCheckIns(c.input) }));
 
 function buildGolden(): string {
   const head = JSON.stringify({
     schema: 1,
     sources: ['apps/web/src/server/pilot/improvementTestDayAndLoad.ts'],
     generatedBy: 'apps/web/src/server/pilot/improvementTestDayAndLoadGolden.test.ts',
-    note: 'Synthetic parity fixtures: made-up rows of pilot.assessments and pilot.athlete_heights. '
-      + 'Test days go by protocol and side: before is the latest day before the first '
+    note: 'Synthetic parity fixtures: made-up rows of pilot.assessments and pilot.athlete_heights, and made-up weekly load, '
+      + 'coverage and check-in window rows. Test days go by protocol and side: before is the latest day before the first '
       + 'session day, after the FIRST day after the last, of results recorded by asOf; one result each side with one '
-      + 'version and one unit gets buildRetestPairs\' difference, else the causes are named. Parity proves '
-      + 'equivalence on these inputs, not validity.',
+      + 'version and one unit gets buildRetestPairs\' difference, else the causes are named. Load is anchored on the last '
+      + 'session day (America/New_York): a week\'s load only when every attended session is rated, or 0 for a marked rest '
+      + 'week. A check-in item is not known with too few answers or no readable average. Parity proves equivalence on '
+      + 'these inputs, not validity.',
     testDayReasons: TEST_DAY_REASONS,
     testDayRefusals: TEST_DAY_REFUSALS,
+    loadReasons: LOAD_REASONS,
+    loadRefusals: LOAD_REFUSALS,
+    checkInReasons: CHECK_IN_REASONS,
   }).slice(0, -1);
   const list = (cases: readonly object[]) => cases.map((c) => JSON.stringify(c)).join(',\n');
-  return `${head},\n"testDayCases": [\n${list(TEST_DAY_OUTCOMES)}\n]}\n`;
+  return `${head},\n"testDayCases": [\n${list(TEST_DAY_OUTCOMES)}\n],\n"loadCases": [\n${list(LOAD_OUTCOMES)}\n]}\n`;
 }
 
 describe('test-day change and load golden vectors', () => {
@@ -122,7 +176,7 @@ describe('test-day change and load golden vectors', () => {
   });
 
   it('case ids are unique', () => {
-    const ids = TEST_DAY_CASES.map((c) => c.id);
+    const ids = [...TEST_DAY_CASES, ...LOAD_CASES].map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -138,5 +192,19 @@ describe('test-day change and load golden vectors', () => {
     expect([...new Set(refusals)].sort()).toEqual([...TEST_DAY_REFUSALS].sort());
     expect(groups.some((g) => g.laterDays.length > 0)).toBe(true);
     expect(groups.flatMap((g) => [...g.before, ...g.after]).some((r) => r.height !== null)).toBe(true);
+  });
+
+  it('the load cases reach the three results, every week status, every check-in state, reason and refusal, and the work begun before', () => {
+    expect([...new Set(LOAD_OUTCOMES.map((c) => c.expected.state))].sort()).toEqual(['not_stated', 'read', 'refused']);
+    const read = LOAD_OUTCOMES.flatMap((c) => (c.expected.state === 'read' ? [c.expected] : []));
+    expect([...new Set(read.flatMap((r) => r.weeks.map((w) => w.status)))].sort()).toEqual(['fully_rated', 'not_fully_rated', 'not_logged', 'rest_marked']);
+    const flags = read.flatMap((r) => r.checkIns);
+    expect([...new Set(flags.map((f) => f.state))].sort()).toEqual(['decline_flagged', 'no_decline_flagged', 'not_known']);
+    expect([...new Set(flags.flatMap((f) => (f.reason === null ? [] : [f.reason])))].sort()).toEqual([...CHECK_IN_REASONS].sort());
+    expect([...new Set(read.map((r) => r.workBeganBeforeWeeks === null))].sort()).toEqual([false, true]);
+    const reasons = LOAD_OUTCOMES.flatMap((c) => (c.expected.state === 'not_stated' ? c.expected.reasons : []));
+    expect([...new Set(reasons)].sort()).toEqual([...LOAD_REASONS].sort());
+    const refusals = LOAD_OUTCOMES.flatMap((c) => (c.expected.state === 'refused' ? c.expected.refusals.map((r) => r.reason) : []));
+    expect([...new Set(refusals)].sort()).toEqual([...LOAD_REFUSALS].sort());
   });
 });

@@ -12,15 +12,34 @@
  * difference. Beside each result, the height in force that day: the latest not replaced, measured on or before it and
  * recorded by asOf, with its own date; else none. No growth label (OD-2026-10-17-026 1(b)).
  *
+ * LOAD WITH CHECK-IN FLAGS (loadWithCheckIns). One read anchored on the work's last delivered session day, with slice 6's
+ * read checks. Its five weeks, each with its days and coverage; a week's load is stated only when every attended
+ * session is rated, or as 0 for a marked rest week with nothing attended (a `logged` week may miss a quarter of its
+ * ratings). Work that began before the first of the five weeks is named with the two dates. Energy and soreness, each:
+ * wellnessTrend's decline flag over its two windows, with averages and counts, or not known.
+ *
  * WHAT IT NEVER SAYS. No score, order, ratio or "rose"; never better, worse or caused by training; a difference is
  * never said to be bigger than test error (no smallest real change is established, assessmentResults.ts header).
  *
  * REFUSED BY NAME, THE WHOLE ANSWER (item 9): a row of another gym or athlete, a row that cannot be read, two rows
- * with one id. A subject or instant that cannot be read throws.
+ * with one id or for one week, a week's row missing, or totals that disagree. A subject or instant that cannot be
+ * read throws.
  */
 
-import { gymDayOf, isDay } from './gapOutcome';
+import { WELLNESS_SCALE_MAX, WELLNESS_SCALE_MIN } from '../../shared/wellnessScales';
+import { daysBefore, gymDayOf, isDay } from './gapOutcome';
+import { type LoadRead, type LoadWeek, loadReadRefusal, loadWeekRowsDisagree, loadWeeks } from './improvementRawFacts';
 import { buildRetestPairs, type RetestDifference, type RetestInput, type RetestKind, type RetestSide } from './retestTraining';
+import { LOAD_JUMP_PRIOR_WEEKS } from './weeklySessionLoad';
+import {
+  readWellnessDeclines,
+  WELLNESS_MIN_CHECKINS,
+  WELLNESS_PRIOR_DAYS,
+  WELLNESS_RECENT_DAYS,
+  WELLNESS_TREND_ITEMS,
+  type WellnessTrendItem,
+  type WellnessWindowRow,
+} from './wellnessTrend';
 
 /** The work: its delivered session days (interventionExecutions.ts executionDeliveryFacts), with whose they are. */
 export interface WorkDays {
@@ -30,7 +49,7 @@ export interface WorkDays {
 }
 
 export interface Refusal<Reason> {
-  readonly input: 'work' | 'result' | 'height';
+  readonly input: 'work' | 'result' | 'height' | 'read' | 'load' | 'coverage' | 'check_ins';
   /** The row's own id where it has one (assessment or height), else null. */
   readonly id: string | null;
   readonly reason: Reason;
@@ -260,4 +279,155 @@ export function testDayChanges(input: {
   }
   out.sort((a, b) => a.protocolId.localeCompare(b.protocolId) || a.side.localeCompare(b.side));
   return Object.freeze({ state: 'read' as const, firstSessionDay: first, lastSessionDay: last, groups: Object.freeze(out) });
+}
+
+// ---------------------------------------------------------- load and check-ins
+
+/** Slice 6's weekly reads and getWellnessWindows', all taken at `asOf`, with the gym they were read for. */
+export interface LoadCheckInRead extends LoadRead {
+  readonly organizationId: string;
+  readonly wellness: readonly WellnessWindowRow[];
+}
+
+export const LOAD_REFUSALS = [
+  'OTHER_GYM',
+  'OTHER_ATHLETE',
+  'UNREADABLE_SESSION_DAY',
+  /** A load or coverage row whose week is not one of the read's five. */
+  'ROW_OUTSIDE_WEEKS',
+  /** Two load rows, two coverage rows or two check-in rows for one week (check-ins: for the athlete). */
+  'DUPLICATE_ROW',
+  /** A week with no coverage row, or rated sessions and no load row. */
+  'MISSING_ROW',
+  /** A week's rows against its coverage, as slice 6 checks them (loadWeekRowsDisagree). */
+  'TOTALS_DISAGREE',
+] as const;
+export type LoadRefusal = (typeof LOAD_REFUSALS)[number];
+
+/** Slice 6's read checks, the last session day standing for the span's end; and a work with no session day. */
+export const LOAD_REASONS = ['NO_SESSION_DAYS', 'READ_NOT_ON_SPAN_END', 'DAY_NOT_ENDED', 'SESSION_OPEN'] as const;
+export type LoadReason = (typeof LOAD_REASONS)[number];
+
+export const CHECK_IN_REASONS = [
+  /** Fewer than WELLNESS_MIN_CHECKINS answers in either window. */
+  'TOO_FEW_CHECK_INS',
+  /** A count that is not a count, or enough answers with an average missing or off the 1-5 scale. */
+  'FIGURES_UNREADABLE',
+] as const;
+export type CheckInReason = (typeof CHECK_IN_REASONS)[number];
+
+export interface LoadWeekFact extends LoadWeek {
+  readonly markedDays: number;
+  /** Fully rated: the week's load; a marked rest week: 0; otherwise null, and `status` says why. */
+  readonly load: number | null;
+}
+
+export interface CheckInWindow {
+  readonly fromDay: string;
+  readonly toDay: string;
+  /** As read; null when not stored or not a figure the scale allows. */
+  readonly average: number | null;
+  readonly count: number | null;
+}
+
+export interface CheckInFlag {
+  readonly item: WellnessTrendItem;
+  readonly state: 'decline_flagged' | 'no_decline_flagged' | 'not_known';
+  readonly reason: CheckInReason | null;
+  readonly recent: CheckInWindow;
+  readonly prior: CheckInWindow;
+}
+
+export type LoadWithCheckInsResult =
+  | Refused<LoadRefusal>
+  | { readonly state: 'not_stated'; readonly reasons: readonly LoadReason[] }
+  | {
+    readonly state: 'read';
+    readonly lastSessionDay: string;
+    /** Set when the first session day is before the first of the five weeks, so the weeks hold only part of the work (8252343788). */
+    readonly workBeganBeforeWeeks: { readonly firstSessionDay: string; readonly firstWeekDay: string } | null;
+    /** Newest first: week 0 is the seven days ending on the last session day. */
+    readonly weeks: readonly LoadWeekFact[];
+    readonly checkIns: readonly CheckInFlag[];
+  };
+
+const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+const onScale = (value: unknown): value is number => finite(value) && value >= WELLNESS_SCALE_MIN && value <= WELLNESS_SCALE_MAX;
+
+function checkInFlag(item: WellnessTrendItem, row: WellnessWindowRow | undefined, lastDay: string): CheckInFlag {
+  const side = (which: 'recent' | 'prior', fromBack: number, toBack: number): CheckInWindow => {
+    const average = row?.[`${item}_${which}_avg`] ?? null;
+    const count = row ? row[`${item}_${which}_count`] : 0;
+    return Object.freeze({
+      fromDay: daysBefore(lastDay, fromBack), toDay: daysBefore(lastDay, toBack),
+      average: onScale(average) ? average : null, count: isCount(count) ? count : null,
+    });
+  };
+  const recent = side('recent', WELLNESS_RECENT_DAYS - 1, 0);
+  const prior = side('prior', WELLNESS_RECENT_DAYS + WELLNESS_PRIOR_DAYS - 1, WELLNESS_RECENT_DAYS);
+  const flag = (state: CheckInFlag['state'], reason: CheckInReason | null) => Object.freeze({ item, state, reason, recent, prior });
+  if (recent.count === null || prior.count === null) return flag('not_known', 'FIGURES_UNREADABLE');
+  if (recent.count < WELLNESS_MIN_CHECKINS || prior.count < WELLNESS_MIN_CHECKINS) return flag('not_known', 'TOO_FEW_CHECK_INS');
+  // Enough answers with no readable average is not known, never "no decline flagged" (8227183934 item 8).
+  if (row === undefined || recent.average === null || prior.average === null) return flag('not_known', 'FIGURES_UNREADABLE');
+  const flagged = readWellnessDeclines([row]).some((decline) => decline.item === item);
+  return flag(flagged ? 'decline_flagged' : 'no_decline_flagged', null);
+}
+
+export function loadWithCheckIns(input: {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly work: WorkDays;
+  readonly read: LoadCheckInRead;
+}): LoadWithCheckInsResult {
+  const { read } = input;
+  subject(input.organizationId, input.athleteId, [read.asOf, 'read.asOf'], [read.readAt, 'read.readAt']);
+  const refusals: Refusal<LoadRefusal>[] = [];
+  const refuse = (r: Refusal<string>) => refusals.push(r as Refusal<LoadRefusal>);
+  const days = workDays(input.work, input.organizationId, input.athleteId, refuse);
+  if (read.organizationId !== input.organizationId) refuse({ input: 'read', id: null, reason: 'OTHER_GYM' });
+  const weekly: ReadonlyArray<['load' | 'coverage', ReadonlyArray<{ athlete_id: string; week_index: number }>]> = [
+    ['load', read.loads], ['coverage', read.coverage]];
+  for (const [kind, rows] of [...weekly, ['check_ins', read.wellness] as const]) {
+    if (rows.some((row) => row.athlete_id !== input.athleteId)) refuse({ input: kind, id: null, reason: 'OTHER_ATHLETE' });
+  }
+  if (refusals.length > 0 || days === null) return refused(refusals, LOAD_REFUSALS);
+  if (days.length === 0) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze(['NO_SESSION_DAYS' as const]) });
+  const last = days[days.length - 1];
+  const readRefusal = loadReadRefusal(read, last);
+  if (readRefusal !== null) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze([readRefusal]) });
+
+  const weekCount = LOAD_JUMP_PRIOR_WEEKS + 1;
+  for (const [kind, rows] of weekly) {
+    const indexes = rows.map((row) => row.week_index);
+    if (indexes.some((index) => !(Number.isInteger(index) && index >= 0 && index < weekCount))) refuse({ input: kind, id: null, reason: 'ROW_OUTSIDE_WEEKS' });
+    if (new Set(indexes).size !== indexes.length) refuse({ input: kind, id: null, reason: 'DUPLICATE_ROW' });
+  }
+  if (read.wellness.length > 1) refuse({ input: 'check_ins', id: null, reason: 'DUPLICATE_ROW' });
+  const weeks = loadWeeks(read.coverage, input.athleteId, last);
+  if (refusals.length === 0) {
+    for (const [index, week] of weeks.entries()) {
+      const loads = read.loads.filter((row) => row.week_index === index);
+      const covered = read.coverage.filter((row) => row.week_index === index);
+      if (covered.length === 0) refuse({ input: 'coverage', id: null, reason: 'MISSING_ROW' });
+      else if (loads.length === 0 && finite(covered[0].rated) && covered[0].rated > 0) refuse({ input: 'load', id: null, reason: 'MISSING_ROW' });
+      else if (loadWeekRowsDisagree(loads, covered, week)) refuse({ input: 'load', id: null, reason: 'TOTALS_DISAGREE' });
+    }
+  }
+  if (refusals.length > 0) return refused(refusals, LOAD_REFUSALS);
+
+  const firstWeekDay = weeks[weeks.length - 1].fromDay;
+  return Object.freeze({
+    state: 'read' as const,
+    lastSessionDay: last,
+    workBeganBeforeWeeks: days[0] < firstWeekDay ? Object.freeze({ firstSessionDay: days[0], firstWeekDay }) : null,
+    weeks: Object.freeze(weeks.map((week, index): LoadWeekFact => Object.freeze({
+      ...week,
+      markedDays: read.coverage.find((row) => row.week_index === index)?.marked_days as number,
+      load: week.status === 'fully_rated'
+        ? read.loads.filter((row) => row.week_index === index).reduce((sum, row) => sum + row.week_load, 0)
+        : week.status === 'rest_marked' ? 0 : null,
+    }))),
+    checkIns: Object.freeze(WELLNESS_TREND_ITEMS.map((item) => checkInFlag(item, read.wellness[0], last))),
+  });
 }
