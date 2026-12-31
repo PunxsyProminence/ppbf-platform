@@ -390,10 +390,13 @@ The lists of options a coach asked for (`pilot.improvement_drafts`, ALGO-IMPROVE
 anonymous code as the athlete's reports. The cleanup also empties the limit rows, whose ids the audit log keeps
 beside the athlete's, the request key, and the links to the gap and the decision. It cuts the time each list
 was made to the day, because an outcome can be written at the same moment as its decision's audit row, which
-leads to the athlete. The table refuses names, words and limit row ids in a list, so there is nothing to scrub. A
-purged list keeps the gym, the maker, the target, its days, whether the athlete was a minor, the contact limits
-it was checked against, counts of earlier work, the options and the outcome. The trigger
-`pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
+leads to the athlete. The table refuses the known name and word keys, limit row ids under their known keys, and
+any text with a space in it, so there is nothing to scrub. A purged list keeps the gym, the maker, the target,
+its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
+option went past it), counts of earlier work, the options and the outcome. The maker, the day and the option can
+still lead to the athlete's id through the audit log, which keeps the decision's medical status entry, so slice
+13, which writes the first outcome, must close that first. The trigger `pilot_improvement_drafts_follow_athlete`
+deletes any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,

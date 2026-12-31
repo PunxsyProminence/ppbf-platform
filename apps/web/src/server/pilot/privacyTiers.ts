@@ -505,9 +505,9 @@ const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
   enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
   note:
     'A coach\'s list of options for one athlete, and its outcome (SHADOW_IMPROVE_DESIGN.md 7.2): ids, versions, levels, '
-    + 'days and codes; its checks refuse names, words and any limit row id outside limit_rows. STAFF ONLY (7.2). Nothing reads or '
-    + 'writes it yet: the slices that add one name it here. The purge gives it the token of the person\'s reports, empties '
-    + 'limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
+    + 'days and codes; its checks refuse the known name and word keys, limit row ids under their known keys and any text with a '
+    + 'space in it. STAFF ONLY (7.2). Nothing reads or writes it yet: the slices that add one name it here. The purge gives it '
+    + 'the token of the person\'s reports, empties limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
 };
 
 /**

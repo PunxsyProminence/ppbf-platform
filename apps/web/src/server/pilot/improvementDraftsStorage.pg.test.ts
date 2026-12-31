@@ -39,6 +39,13 @@ const GATHER_PATH = path.resolve(__dirname, '../../../../../research/sim/golden/
 const SEED_DIR = path.resolve(__dirname, '../../../seed-data');
 // The keys a list never holds (fix round 8254524891, item 2).
 const WORDS_KEYS = ['name', 'words', 'freeText', 'condition_text', 'stopRules', 'universalStopRules', 'coachSet', 'limitId', 'limit_id', 'cap_id'];
+// Unicode's White_Space.
+const WHITE_SPACE = [
+  ' ', '\t', '\n', '\v', '\f', '\r', '\u0085', '\u00a0', '\u1680', '\u2000', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f',
+  '\u205f', '\u3000',
+];
+// What a list and a confirmation hold: ids, codes, days, option keys.
+const NO_WORDS = ['over_limit', 'SK-JAB-01', '2026-01-05', '["drill","sec",1,"A"]', 'lib-jab-v1'];
 const DATA_DIR = path.join(os.tmpdir(), `ppbf-improvement-drafts-pg-test-${Date.now()}`);
 const DB_NAME = 'ppbf_test_improvement_drafts';
 
@@ -564,17 +571,13 @@ describe('a first row', () => {
     for (const key of WORDS_KEYS) {
       for (const list of placed(key, 'x')) expect(await refusal(ask({ list }))).toEqual(refused('pilot_improvement_drafts_no_words_check'));
     }
-    // Unicode's White_Space, each alone between two words.
-    for (const space of [
-      ' ', '\t', '\n', '\v', '\f', '\r', '\u0085', '\u00a0', '\u1680', '\u2000', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f',
-      '\u205f', '\u3000',
-    ]) {
+    // Each white space alone between two words.
+    for (const space of WHITE_SPACE) {
       for (const list of placed('why', `too${space}hard`)) {
         expect(await refusal(ask({ list }))).toEqual(refused('pilot_improvement_drafts_no_words_check'));
       }
     }
-    // What a list holds: ids, codes, days, option keys.
-    for (const value of ['over_limit', 'SK-JAB-01', '2026-01-05', '["drill","sec",1,"A"]', 'lib-jab-v1']) {
+    for (const value of NO_WORDS) {
       for (const list of placed('why', value)) expect(await refusal(ask({ list }))).toEqual({});
     }
     expect(await refusal(ask({ list: [] }))).toEqual(refused('pilot_improvement_drafts_asked_check'));
@@ -693,17 +696,35 @@ describe('an outcome', () => {
     ['another athlete\'s decision', { decision_id: 'other' }, refused('pilot_improvement_drafts_decision_of_this_athlete')],
     ['another gym\'s decision', { decision_id: 'other_gym' }, refused('pilot_improvement_drafts_decision_of_this_athlete')],
     ['no decision', { decision_id: null }, refused('pilot_improvement_drafts_acceptance_decision')],
-    ['a name in the confirmations', { confirmations: [{ limit: 'supervision', name: 'x' }] }, refused('pilot_improvement_drafts_no_words_check')],
-    ['a limit row id in the confirmations', { confirmations: [{ limitId: LIMIT_ID }] }, refused('pilot_improvement_drafts_no_words_check')],
-    ['a cap id in the confirmations', { confirmations: [[{ cap_id: LIMIT_ID }]] }, refused('pilot_improvement_drafts_no_words_check')],
-    ['words in the confirmations', { confirmations: [{ limit: 'supervision', seen: 'a parent\u00a0there' }] },
-      refused('pilot_improvement_drafts_no_words_check')],
   ])('accepted: %s', async (_name, over: Row, expected) => {
     const draft = await ask();
     const decisions: Record<string, string> = { other: otherDecision, other_gym: otherGymDecision };
     const named = typeof over.decision_id === 'string' ? decisions[over.decision_id] : undefined;
     const row = acceptedRow(draft, named ? { ...over, decision_id: named } : over);
     expect(await refusal(insertRow(row))).toEqual(expected);
+  });
+
+  // In a confirmation, in an array of arrays, and deeper in an object: the list's rule, on the confirmations (8256160297, item 2).
+  const confirmed = (key: string, value: unknown) => [
+    [{ limit: 'supervision', [key]: value }], [[{ [key]: value }]], [{ limit: 'supervision', seen: { deep: [{ [key]: value }] } }],
+  ];
+
+  test('accepted: holds none of the words keys and no text with white space in the confirmations, at any depth', async () => {
+    const draft = await ask();
+    const accept = async (on: string, confirmations: unknown) => refusal(insertRow(acceptedRow(on, { confirmations })));
+    for (const key of WORDS_KEYS) {
+      for (const confirmations of confirmed(key, 'x')) {
+        expect(await accept(draft, confirmations)).toEqual(refused('pilot_improvement_drafts_no_words_check'));
+      }
+    }
+    for (const space of WHITE_SPACE) {
+      for (const confirmations of confirmed('seen', `a${space}parent`)) {
+        expect(await accept(draft, confirmations)).toEqual(refused('pilot_improvement_drafts_no_words_check'));
+      }
+    }
+    for (const value of NO_WORDS) {
+      for (const confirmations of confirmed('seen', value)) expect(await accept(await ask(), confirmations)).toEqual({});
+    }
   });
 
   test('closed: as none or something else, with a code, and no option', async () => {
@@ -793,7 +814,8 @@ describe('append-only', () => {
     try {
       const keeps: Record<string, string>[] = [
         { limit_rows: 'limit_rows' }, { request_key: 'request_key' }, { gap_id: 'gap_id' }, { athlete_id: `'anon_x'` }, { list: `'{}'` },
-        { created_at: 'created_at' }, { created_at: `date_trunc('hour', created_at)` },
+        // The time kept, and an hour after the day's cut, which is never the cut, at any hour (8256160297, item 1).
+        { created_at: 'created_at' }, { created_at: `date_trunc('day', created_at) + interval '1 hour'` },
       ];
       for (const kept of keeps) {
         expect(await refusal(setRow(draft, purge(kept)))).toEqual(refused('pilot_improvement_drafts_append_only'));

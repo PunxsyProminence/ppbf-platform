@@ -121,7 +121,7 @@ create table if not exists pilot.improvement_drafts (
   -- The bytes of the list's text. The writer turns this one into its fixed message.
   constraint pilot_improvement_drafts_list_size_check check (list is null or octet_length(list::text) <= 1048576),
   -- No words: a list holds ids, codes and days. These keys at any depth, and any text with white space in it
-  -- (Unicode's White_Space), are refused, so words under a new key are too (8254524891, item 2).
+  -- (Unicode's White_Space), are refused, so a sentence under a new key is too (8254524891, item 2).
   constraint pilot_improvement_drafts_no_words_check check (
     (list is null or not coalesce(list @? '$.** ? (exists(@.name) || exists(@.words) || exists(@.freeText) || exists(@.condition_text)
       || exists(@.stopRules) || exists(@.universalStopRules) || exists(@.coachSet) || exists(@.limitId) || exists(@.limit_id)
@@ -301,8 +301,9 @@ create or replace trigger pilot_improvement_drafts_follow_athlete
   for each row execute function pilot.improvement_drafts_follow_athlete();
 
 comment on table pilot.improvement_drafts is
-  'Lists of options a coach asked for (ALGO-IMPROVE slice 12): a first row and at most one outcome; staff only; no '
-  'names or limit row ids but in limit_rows. The full list is this gym''s drill library: an accepted drill is a '
-  'drill_library version at a level it has. A drill the gym made by hand is hand-picked work, like a workout from '
-  'the full template list, never an acceptance (slices 13 and 15). The purge gives the athlete a token, empties '
-  'limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.';
+  'Lists of options a coach asked for (ALGO-IMPROVE slice 12): a first row and at most one outcome; staff only. It '
+  'refuses the known name and word keys, limit row ids under their known keys and any text with a space in it. The '
+  'full list is this gym''s drill library: an accepted drill is a drill_library version at a level it has. A drill '
+  'the gym made by hand is hand-picked work, like a workout from the full template list, never an acceptance (slices '
+  '13 and 15). The purge gives the athlete a token, empties limit_rows, request_key, gap_id and decision_id, and '
+  'cuts created_at to the day.';
