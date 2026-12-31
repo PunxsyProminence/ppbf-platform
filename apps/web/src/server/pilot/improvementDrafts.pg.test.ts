@@ -302,10 +302,18 @@ describe('who may ask', () => {
     expect(await auditCount()).toBe(before);
   });
 
-  test("gym B's coach, with an athlete id gym A also holds, gets a draft in gym B", async () => {
-    const asked = await listedDraft(actor(COACH_B, GYM_B, 'coach'));
+  test("gym B's coach, with an athlete id gym A also holds, gets a draft in gym B that gym A cannot read or repeat", async () => {
+    const request = usual();
+    const asked = await drafts.askImprovementDraft(actor(COACH_B, GYM_B, 'coach'), request);
+    if (asked.kind !== 'listed') throw new Error('not listed');
     expect((await rowsOf(ADULT, GYM_B)).map((row) => row.row_id)).toEqual([asked.draft.draftId]);
     expect((await rowsOf(ADULT, GYM_A)).map((row) => row.row_id)).not.toContain(asked.draft.draftId);
+    // Gym A's coach reaches an athlete of the same id in gym A, but not gym B's list.
+    expect(await refusal(drafts.readImprovementDraft(coachA, asked.draft.draftId))).toEqual(HIDDEN);
+    // A request key is a gym's own: the same key in gym A makes gym A's own draft.
+    const mine = await drafts.askImprovementDraft(coachA, request);
+    expect(mine).toEqual({ kind: 'listed', created: true, draft: expect.objectContaining({ athleteId: ADULT }) });
+    expect(mine.kind === 'listed' && mine.draft.draftId).not.toBe(asked.draft.draftId);
   });
 });
 
@@ -532,23 +540,32 @@ describe('the read', () => {
     }
   });
 
-  test('two versions of one lineage are each named by their own, and a version the gym does not hold by none', async () => {
+  test('two versions of one lineage are each named by their own, and a version only another gym holds by none', async () => {
+    for (const [org, drillId, version, name] of [[GYM_A, 'jab-v2', 2, 'Jab, the second version'], [GYM_B, 'jab-v9', 9, 'Another gym\'s jab']] as const) {
+      await sql(
+        `insert into pilot.drill_library
+           (organization_id, drill_id, lineage_id, version, superseded_at, name, discipline, category, difficulty, skill_id, contact_level,
+            target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like, active)
+         values ($1, $2, 'jab', $3, now(), $4, 'boxing', 'offense', 'beginner', $5, 'none', 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`,
+        [org, drillId, version, name, CODE],
+      );
+    }
     await sql(
-      `insert into pilot.drill_library
-         (organization_id, drill_id, lineage_id, version, superseded_at, name, discipline, category, difficulty, skill_id, contact_level,
-          target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like, active)
-       values ($1, 'jab-v2', 'jab', 2, now(), 'Jab, the second version', 'boxing', 'offense', 'beginner', $2, 'none', 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`,
-      [GYM_A, CODE],
+      `insert into pilot.workout_templates (organization_id, template_id, lineage_id, version, name, session_type, duration_minutes, intent)
+       values ($1, 't-pads-v7', 't-pads', 7, 'Pads of another gym', 'technical', 30, 'intent')`, [GYM_B],
     );
-    const at = (version: number, key: string) => ({ key, identity: { kind: 'drill', lineage: 'jab', version, demandLevel: 'A' } });
+    const at = (version: number, key: string, kind = 'drill') => ({
+      key, identity: kind === 'drill' ? { kind, lineage: 'jab', version, demandLevel: 'A' } : { kind, lineage: 't-pads', version, demandLevel: null },
+    });
     const { rows } = await sql(
       `insert into pilot.improvement_drafts (organization_id, row_id, draft_id, row_kind, athlete_id, created_by_account_id, limit_rows,
          target_kind, behaviour_key, algorithm_version, ordering, list)
        select $1, id, id, 'asked', $2, $3, $4::jsonb, 'behaviour', $5, 'improve-versions', 'unordered', $6::jsonb from gen_random_uuid() id
        returning row_id::text as id`,
-      [GYM_A, ADULT, COACH_A, JSON.stringify(minorRows), KEY, JSON.stringify({ options: [at(2, 'k2'), at(1, 'k1')], pastALimit: [at(9, 'k9')] })],
+      [GYM_A, ADULT, COACH_A, JSON.stringify(minorRows), KEY, JSON.stringify({ options: [at(2, 'k2'), at(1, 'k1'), at(1, 'w1', 'workout')], pastALimit: [at(9, 'k9'), at(7, 'w7', 'workout')] })],
     );
-    expect((await drafts.readImprovementDraft(coachA, rows[0].id)).names).toEqual({ k1: 'Jab on the line', k2: 'Jab, the second version', k9: null });
+    expect((await drafts.readImprovementDraft(coachA, rows[0].id)).names)
+      .toEqual({ k1: 'Jab on the line', k2: 'Jab, the second version', k9: null, w1: 'Pad rounds', w7: null });
   });
 
   test('not there, not this gym\'s, not staff, a lapsed seat, malformed, and an athlete deleted since: one answer', async () => {
