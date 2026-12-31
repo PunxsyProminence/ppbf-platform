@@ -17,15 +17,23 @@
  * ONE READ OF THE VERSIONS (App Overwatch's ruling 2, 8233317809 on #3212, D-05). Every library row is read in one
  * REPEATABLE READ, read-only snapshot, one statement at a time, so a version published or retired while the list is
  * read cannot pair a step, link or level with a version it was not read with. A read that fails inside the snapshot
- * ends it, and the next read throws, so the list is refused, never given wrong. This loader's own label read alone runs
+ * aborts it, and the next read throws, so the list is refused, never given wrong. This loader's own label read alone runs
  * under a savepoint, so its failure gives "not checked" marks and the list is still given. The issue rule's label read
- * (getDrillWithDetail, for a step on an older version) catches its own failure with no savepoint: that ends the
+ * (getDrillWithDetail, for a step on an older version) catches its own failure with no savepoint: that aborts the
  * snapshot, and the list is refused. The limits are read first, outside it, for the athlete asked; a reading that
  * names another athlete is refused, since the pure module has no athlete id to compare it with. The 7-day number
  * carries no id: it comes from the same call.
  *
- * EARLIER WORK IS NOT READ YET. Slice 9 records which option a piece of work was, and PR 2b reads it. Until then a
- * behaviour's earlier work is "not read yet", and energy's "cannot be identified" (GO, PR 2b).
+ * EARLIER WORK (PR 2b; GO change 1). The athlete's current executions (slice 9's own reader, listExecutions, as the
+ * privacy tier on its option columns asks), only those whose protocol version names the target's exact behaviour key,
+ * every one. Each gives the option it names (none before slice 9) and its delivery: design 4.1's rule 1, delivered is
+ * any adherence but not_delivered and unknown; unknown is unknown. No stored row is planned: an execution exists because
+ * somebody started it, and an empty start only means the page could not vouch for its clock (ruling 8248499609). For each
+ * option: every version of a drill's lineage, or a workout's version and its lineage's current one, with their steps,
+ * gym drills and detail, in the same snapshot. A version the gym no longer holds is not supplied, and the pure module
+ * counts it (C-11). A drill only work names adds no workout with a step on it (change 7); a workout work names is read
+ * as its own (lineage, version) pair, with its lineage's current version. No protocol names energy, so energy's earlier work
+ * "cannot be identified".
  */
 import type { ActorIdentity } from './access';
 import { gymToday } from './competenceCohorts';
@@ -33,11 +41,12 @@ import { query, queryOne, readOnClient, withTransaction } from './db';
 import { type DrillLibraryRow, drillFieldDrafts, listDrillLibrary } from './drillLibraryV3';
 import { NotFoundError } from './errors';
 import {
-  type GatherDrill, type GatherEasierLink, type GatherGymDrill, type GatherInput, type GatherResult, type GatherTemplate,
-  gatherImprovementOptions, limitsGate,
+  type Delivery, type GatherDrill, type GatherEasierLink, type GatherGymDrill, type GatherInput, type GatherResult, type GatherTemplate,
+  type OptionIdentity, gatherImprovementOptions, limitsGate,
 } from './improvementGather';
 import type { ScaleLevel } from './improvementLimits';
 import { loadImprovementLimits } from './improvementLimitsLoader';
+import { type InterventionExecutionRow, listExecutions } from './interventionExecutions';
 import { getWorkoutTemplateWithItems, listWorkoutTemplates, resolveTemplateStepsAsIssued } from './workoutTemplates';
 
 export interface ImprovementGatherRequest {
@@ -63,13 +72,15 @@ export async function loadImprovementGather(
   if (gate.kind === 'stopped') return gate;
   const input = await withTransaction(async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
-    return readOnClient(client, () => readLibrary(actor.organizationId, request, limits));
+    return readOnClient(client, () => readLibrary(actor.organizationId, athleteId, request, limits));
   });
   return gatherImprovementOptions(input);
 }
 
-/** Every library row the list needs, in the caller's one snapshot. */
-async function readLibrary(org: string, request: ImprovementGatherRequest, limits: GatherInput['limits']): Promise<GatherInput> {
+/** Every library row the list needs, and the athlete's earlier work, in the caller's one snapshot. */
+async function readLibrary(
+  org: string, athleteId: string, request: ImprovementGatherRequest, limits: GatherInput['limits'],
+): Promise<GatherInput> {
   const base = { harderThan: request.harderThan, limits, uncodedDrills: await countUncodedDrills(org) };
   if (request.target.kind === 'energy') {
     return {
@@ -82,6 +93,8 @@ async function readLibrary(org: string, request: ImprovementGatherRequest, limit
     [org, behaviourKey],
   );
   if (!key) throw new NotFoundError('That behaviour was not found.', 'BEHAVIOUR_KEY_NOT_FOUND');
+  const work = await earlierWorkOf(org, athleteId, behaviourKey);
+  const named = (kind: OptionIdentity['kind']) => work.flatMap(({ option }) => (option?.kind === kind ? [option] : []));
 
   const rows = new Map<string, DrillRow>();
   const keep = (list: readonly DrillRow[]) => { for (const row of list) rows.set(row.drill_id, row); };
@@ -102,19 +115,75 @@ async function readLibrary(org: string, request: ImprovementGatherRequest, limit
     easierLinks = await liveLinks(org, 'drill_lineage_id', [...new Set([...rows.values()].map((row) => row.lineage_id))]);
     linkedLineages = easierLinks.map((link) => link.easier_lineage_id);
   }
+  // Workouts come from the drills found and their links only (change 7); work's own lineages are read beside them.
+  const stepLineages = new Set([...[...rows.values()].map((row) => row.lineage_id), ...linkedLineages]);
   keep(await query<DrillRow>(
     `select ${DRILL_COLUMNS} from pilot.drill_library where organization_id = $1 and lineage_id = any($2::text[])`,
-    [org, [...new Set(linkedLineages)]],
+    [org, [...new Set([...linkedLineages, ...named('drill').map((option) => option.lineage)])]],
   ));
 
-  const templates = await templatesOn(org, new Set([...rows.values()].map((row) => row.lineage_id)), rows);
+  const templates = await templatesOn(org, stepLineages, rows, await workTemplates(org, named('workout')));
   const lineages = [...new Set([...rows.values()].map((row) => row.lineage_id))];
   const drills = await withDetail(org, [...rows.values()]);
   const gymDrills = await gymDrillsOf(org, lineages);
   return {
     ...base, target: { kind: 'behaviour', behaviourKey, skillId: key.skill_id }, drills, gymDrills, easierLinks, templates,
-    earlierWork: { state: 'not_read_yet' },
+    earlierWork: { state: 'read', executions: work },
   };
+}
+
+/** The athlete's current executions on the target's exact behaviour key, each with its option and delivery (change 1). */
+async function earlierWorkOf(org: string, athleteId: string, behaviourKey: string): Promise<Array<{ option: OptionIdentity | null; delivery: Delivery }>> {
+  const executions = await listExecutions(org, athleteId);
+  // listExecutions reads the whole gym for a falsy athlete id: every row must be this athlete's, or nothing is listed.
+  if (executions.some((execution) => execution.athlete_id !== athleteId)) throw new Error('executions_not_this_athlete');
+  if (executions.length === 0) return [];
+  const protocols = await query<{ protocol_id: string; behaviour_key: string | null }>(
+    // The column itself, never through to_jsonb: on a database without it, every row would read as on no key and
+    // every option as "not tried yet". The read throws instead.
+    `select p.protocol_id, p.behaviour_key from pilot.intervention_protocols p
+      where p.organization_id = $1 and p.protocol_id = any($2::text[])`,
+    [org, [...new Set(executions.map((execution) => execution.protocol_id))]],
+  );
+  const onTarget = new Set(protocols.filter((row) => row.behaviour_key === behaviourKey).map((row) => row.protocol_id));
+  return executions.filter((execution) => onTarget.has(execution.protocol_id)).map((execution) => ({
+    option: execution.option && {
+      kind: execution.option.kind, lineage: execution.option.lineage_id, version: execution.option.version, demandLevel: execution.option.demand_level,
+    },
+    delivery: deliveryOf(execution),
+  }));
+}
+
+/** Design 4.1, rule 1: delivered is any adherence but not_delivered and unknown. Unknown is unknown: never planned (ruling 8248499609). */
+function deliveryOf(execution: Pick<InterventionExecutionRow, 'adherence'>): Delivery {
+  const { adherence } = execution;
+  switch (adherence) {
+    case 'delivered_as_planned':
+    case 'delivered_with_deviations':
+    case 'under_delivered':
+      return 'delivered';
+    case 'not_delivered':
+      return 'not_delivered';
+    case 'unknown':
+      return 'unknown';
+    default: {
+      const never: never = adherence;
+      throw new Error(`execution_adherence_not_known: ${String(never)}`);
+    }
+  }
+}
+
+/** The template rows of each workout version work names, and each named lineage's current one. */
+async function workTemplates(org: string, options: OptionIdentity[]): Promise<string[]> {
+  if (options.length === 0) return [];
+  const found = await query<{ template_id: string }>(
+    `select template_id from pilot.workout_templates
+      where organization_id = $1 and lineage_id = any($2::text[])
+        and (superseded_at is null or (lineage_id, version) in (select * from unnest($2::text[], $3::int[])))
+      order by template_id`,
+    [org, options.map((option) => option.lineage), options.map((option) => option.version)],
+  );
+  return found.map((row) => row.template_id);
 }
 
 /** Current drills (listDrillLibrary's terms) with no primary code and no secondary one: no target can match them. */
@@ -140,13 +209,13 @@ async function liveLinks(org: string, end: 'drill_lineage_id' | 'easier_lineage_
 
 /**
  * The gym's current workouts with a step on one of these drill lineages (a superset of those the list names; the pure
- * module chooses), each step as an issue would name it (change 5). A version moves within its lineage, so the
- * lineage a step is on is the one it was written on. A step's drill version not read yet is added to `rows`.
+ * module chooses), and the template rows earlier work needs, each step as an issue would name it (change 5). A version
+ * moves within its lineage, so the lineage a step is on is the one it was written on. A step's drill version not read
+ * yet is added to `rows`.
  */
-async function templatesOn(org: string, lineages: Set<string>, rows: Map<string, DrillRow>): Promise<GatherTemplate[]> {
+async function templatesOn(org: string, lineages: Set<string>, rows: Map<string, DrillRow>, alsoIds: string[]): Promise<GatherTemplate[]> {
   const current = (await listWorkoutTemplates(org)).filter((template) => template.superseded_at === null);
-  if (current.length === 0 || lineages.size === 0) return [];
-  const on = await query<{ template_id: string }>(
+  const on = current.length === 0 || lineages.size === 0 ? [] : await query<{ template_id: string }>(
     `select distinct i.template_id from pilot.workout_template_items i
        join pilot.drill_library d on d.organization_id = i.organization_id and d.drill_id = i.drill_id
       where i.organization_id = $1 and i.template_id = any($2::text[]) and d.lineage_id = any($3::text[])
@@ -154,7 +223,7 @@ async function templatesOn(org: string, lineages: Set<string>, rows: Map<string,
     [org, current.map((template) => template.template_id), [...lineages]],
   );
   const templates: GatherTemplate[] = [];
-  for (const { template_id: templateId } of on) {
+  for (const templateId of [...new Set([...on.map((row) => row.template_id), ...alsoIds])]) {
     const read = await getWorkoutTemplateWithItems(org, templateId);
     if (!read) throw new Error('template_not_read');
     templates.push({ ...read.template, items: (await resolveTemplateStepsAsIssued(org, read.items)).map((item) => ({
