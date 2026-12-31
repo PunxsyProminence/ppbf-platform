@@ -522,7 +522,8 @@ describe('account and membership writes', () => {
 
     expect(result.created).toBe(false);
     expect(revokeCalls()).toHaveLength(1);
-    expect(revokeCalls()[0][1]).toEqual(['coach-1']);
+    // This gym's, and every other gym's too (true): a coach becomes an administrator, which needs Microsoft.
+    expect(revokeCalls()[0][1]).toEqual(['coach-1', 'org-1', true, 'microsoft']);
   });
 
   test('never writes is_platform_owner true or a pin hash', async () => {
