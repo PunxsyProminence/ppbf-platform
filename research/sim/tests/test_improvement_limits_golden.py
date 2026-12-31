@@ -44,7 +44,8 @@ def as_json(value):
 
 
 TYPE_ERROR_CASES = ["options-an-object", "options-an-object-two-keys", "options-one-letter", "confirmations-an-object",
-                    "confirmations-text"]
+                    "confirmations-text", "options-one-astral-letter", "options-empty-text", "options-null",
+                    "confirmations-null", "confirmation-null", "minor-limits-null", "option-null"]
 
 
 def run(fn: str, case_input):
@@ -72,7 +73,7 @@ def test_header_matches_the_twin():
 
 
 def test_every_case_is_one_this_file_reads():
-    assert len(CASES) >= 191
+    assert len(CASES) >= 200
     assert len({case["id"] for case in CASES}) == len(CASES)
     for case in CASES:
         assert set(case) == {"id", "fn", "covers", "input", "expected"}, case["id"]
@@ -89,7 +90,7 @@ def test_the_cases_reach_every_answer():
         "contact_level_not_known", "free_text_item", "hard_open_days_not_counted", "limit_not_read", "no_7_day_number"}
     assert {p["limit"] for o in listed for p in o["pastLimits"]} == {
         "heat_exposure_minutes_per_session", "highest_allowed_stage", "max_hard_open_sessions_per_7_days", "supervision"}
-    assert [r for r in checked if "throws" in r] == [{"throws": "duplicate_option_key"}] * 5
+    assert [r for r in checked if "throws" in r] == [{"throws": "duplicate_option_key"}] * 6
     thrown = [case["id"] for case in CASES if isinstance(case["expected"], dict) and "jsError" in case["expected"]]
     assert thrown == TYPE_ERROR_CASES
     assert all(CASES_BY_ID[i]["expected"] == {"jsError": "TypeError"} for i in TYPE_ERROR_CASES)
@@ -103,7 +104,8 @@ def test_golden_case(case):
 def test_minus_zero_comes_out_as_it_went_in():
     """A 7-day number of -0 comes out as -0: its sign is the TypeScript's, not only equal to 0.
 
-    A key or an id that is a number is passed through too; key-minus-zero-confirmed-by-zero holds a key of -0.
+    A key or a cap id that is a number passes through too: key-minus-zero-confirmed-by-zero and cap-id-minus-zero hold
+    one of -0. A limit row's id must be text (minor-row-id-number).
     """
     case = next(case for case in CASES if case["id"] == "seven-day-most-minus-zero")
     mosts = [p["most"] for o in case["expected"]["options"] for p in o["pastLimits"]]
@@ -117,12 +119,3 @@ def test_numbers_are_read_as_doubles():
     exact = json.loads(json.dumps(case["input"]).replace("9007199254740992.0", "9007199254740992"), object_hook=decode)
     assert MISMATCH(case["expected"], run(case["fn"], case["input"])) is None
     assert MISMATCH(case["expected"], run(case["fn"], exact)) is not None
-
-
-def test_null_minor_limits_or_option_raises_as_the_app_throws():
-    """A null reading stops the list (the golden case "refused"); null minorLimits or a null option throws."""
-    with pytest.raises(TypeError):
-        twin.check_improvement_limits({"reading": {"minorLimits": None, "contactCap": None}, "hardOpenDaysIn7": 0,
-                                       "options": [], "confirmations": []})
-    with pytest.raises(TypeError):
-        twin.option_contact_level(None)

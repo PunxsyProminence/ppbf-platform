@@ -21,9 +21,10 @@ Parity details that matter:
 * NaN and the infinities are refused wherever the TypeScript asks for a finite number (a limit's number, the 7-day
   number, the count of days); minus zero is read as 0 there, and a 7-day number of minus zero comes out as it went in.
 * The one deliberate throw, ``duplicate_option_key``, is a ``ValueError`` with that message. Where the TypeScript throws
-  a ``TypeError`` on input it cannot read, the copy raises one at the same place: ``minorLimits`` or an option that is
-  null, ``options`` or ``confirmations`` that is no list. Text there is read as ``for ... of`` reads it, one character
-  at a time, and refused where a list's own method is called. A null reading throws nothing: the list stops.
+  a ``TypeError`` on input it cannot read, the copy raises one too, and a golden case holds each: ``minorLimits``, an
+  option or a confirmation that is null, ``options`` or ``confirmations`` that is no list. ``options`` given as text is
+  read as ``for ... of`` reads it, one code point at a time, then refused at ``map``; ``confirmations`` given as text
+  is refused at ``filter``. A null reading throws nothing: the list stops.
 """
 
 from __future__ import annotations

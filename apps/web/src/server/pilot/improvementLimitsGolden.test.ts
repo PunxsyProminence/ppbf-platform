@@ -300,6 +300,18 @@ const CASES: readonly GoldenCase[] = [
   limits('kind-unknown-to-confirm', 'an option of a kind that is none of the three still needs the limits set confirmed', heatSet,
     [{ ...drill('fake-other', 'none'), kind: 'other', items: [item()] } as unknown as ImprovementOption], { confirmations: [] }),
 
+  // ── after the delta review of #3238 ──
+  notAList('options-one-astral-letter', 'options that are one letter outside the BMP: for ... of reads it as one, not as two UTF-16 units that would share a key, so map is refused: a TypeError', '\ud83d\ude00'),
+  notAList('options-empty-text', 'options that are empty text: for ... of reads nothing, then map is refused: a TypeError', ''),
+  notAList('options-null', 'options that are null: for ... of throws a TypeError', null),
+  notAList('options-same-letter-twice', 'options that are one letter twice: for ... of reads both, neither has a key, so the two share one: thrown', 'xx'),
+  limits('confirmations-null', 'confirmations that are null, where a limit is set: a TypeError, not no answers', heatSet, ONE, { confirmations: null as unknown as FitConfirmation[] }),
+  limits('confirmation-null', 'one confirmation that is null, where a limit is set: reading its optionKey throws a TypeError', heatSet, ONE, { confirmations: [null as unknown as FitConfirmation] }),
+  limits('minor-limits-null', 'minorLimits that is null, not unavailable: reading its limits throws a TypeError', { ...adult(), minorLimits: null as unknown as MinorLimits }),
+  level('option-null', 'an option that is null: reading its kind throws a TypeError', null as unknown as ImprovementOption),
+  limits('cap-id-minus-zero', 'a cap id that is a number is passed through as it is: -0 comes out as -0 in the limit it is past',
+    adult({ ...cap('none', null), cap_id: -0 as unknown as string }), [drill('fake-drill-a', 'light_technical')]),
+
   // ── the level an option is compared at ──
   level('drill-own', 'a drill at its own level', drill('fake-drill-a', 'conditioned', 'A', { A: 'light_technical' })),
   level('drill-demand-above', 'a demand level above the drill', drill('fake-drill-a', 'none', 'C', { A: 'none', C: 'controlled_sparring' })),
@@ -337,7 +349,8 @@ const CASES: readonly GoldenCase[] = [
 ];
 
 /** The cases whose answer is a TypeError the TypeScript throws on input it cannot read; anywhere else one is a fault. */
-const TYPE_ERROR_CASES = new Set(['options-an-object', 'options-an-object-two-keys', 'options-one-letter', 'confirmations-an-object', 'confirmations-text']);
+const TYPE_ERROR_CASES = new Set(['options-an-object', 'options-an-object-two-keys', 'options-one-letter', 'confirmations-an-object', 'confirmations-text',
+  'options-one-astral-letter', 'options-empty-text', 'options-null', 'confirmations-null', 'confirmation-null', 'minor-limits-null', 'option-null']);
 
 function run(c: GoldenCase): unknown {
   try {
@@ -424,7 +437,7 @@ describe('improvement limits golden vectors', () => {
     expect([...new Set(listed.flatMap((o) => (o.notOrdered as Out[]).filter((r) => r.reason === 'limit_not_read').map((r) => r.limit)))].sort())
       .toEqual(['heat_exposure_minutes_per_session', 'highest_allowed_stage', 'max_hard_open_sessions_per_7_days', 'supervision']);
     expect(checked.some((r) => r.kind === 'listed' && (r.askFor as string[]).length > 0)).toBe(true);
-    expect(checked.filter((r) => r.throws !== undefined)).toEqual(Array(5).fill({ throws: 'duplicate_option_key' }));
+    expect(checked.filter((r) => r.throws !== undefined)).toEqual(Array(6).fill({ throws: 'duplicate_option_key' }));
     expect(OUTCOMES.filter((c) => (c.expected as Out | null)?.jsError !== undefined).map((c) => [c.id, c.expected]))
       .toEqual([...TYPE_ERROR_CASES].map((id) => [id, { jsError: 'TypeError' }]));
   });
