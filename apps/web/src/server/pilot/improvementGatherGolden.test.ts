@@ -277,6 +277,14 @@ const CASES: readonly GoldenCase[] = [
       templates: [template('t-ab', [step(1, drill('ab', { skill_id: CODE, scale_levels: levels().slice(0, 2) }))])] }) },
   { id: 'planned-and-not-delivered-apart', covers: 'a listed option with planned and undelivered work of its own: each counted apart',
     input: base({ earlierWork: read(did(JAB, 'A', 'planned'), did(JAB, 'A', 'not_delivered')) }) },
+  // The Claude review of round 2 (8233637952 on #3212), E-01 and E-02; App Overwatch put them in #3213 (8233647263).
+  { id: 'own-unknown-beside-workout', covers: "a drill's own work not known to be delivered, beside a delivered workout it is a step of: recorded, with that work",
+    input: base({ drills: [JAB], templates: [template('t-w', [step(1, JAB, 'A')])],
+      earlierWork: read(didWorkout(template('t-w', [])), did(JAB, 'A', 'unknown')) }) },
+  { id: 'harder-older-lacks-next-level', covers: 'harder than an older version without the next level: the note names that version; the current one, '
+      + 'which has it, is listed beside it',
+    input: base({ harderThan: { lineage: 'c', version: 1, demandLevel: 'B' },
+      drills: [drill('c', { skill_id: CODE, superseded_at: OLD, scale_levels: levels().slice(0, 2) }), drill('c', { skill_id: CODE, version: 2 })] }) },
   { id: 'throws-duplicate-demand-level', covers: 'one demand level twice on a drill',
     input: base({ drills: [drill('jab', { skill_id: CODE, scale_levels: [...levels(), { scale_level: 'C', contact_level: 'none', authoring_state: 'authored' }] })] }) },
   { id: 'throws-uncoded-negative', covers: 'the uncoded count is below zero', input: base({ uncodedDrills: -1 }) },
