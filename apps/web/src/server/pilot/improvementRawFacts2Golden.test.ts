@@ -104,8 +104,16 @@ const CASES: readonly GoldenCase[] = [
     input: input([save(1, START, reached('established')), save(2, END, LAPSED, {}, { ...NEW, calibrationPolicyVersion: 2 })], 'decrease') },
   { id: 'same-standing', covers: 'stated: the same standing in both saves, no change',
     input: input([save(1, START, reached('pattern')), save(2, END, reached('pattern'))]) },
-  { id: 'latest-of-each-side', covers: 'stated: a save during the work is on neither side; the later write of one cutoff is read',
-    input: input([save(1, START, reached(null)), save(4, START, reached('emerging')), save(2, DURING, reached('established')), save(3, END, reached('emerging'))]) },
+  { id: 'latest-of-each-side', covers: 'stated: a save cut off during the work is on neither side; of two saves at the start that agree on every tier, the later write is read',
+    input: input([save(1, START, reached('emerging'), { singleObserver: true }), save(4, START, reached('emerging')), save(2, DURING, reached('established')), save(3, END, reached('emerging'))]) },
+  { id: 'start-disagrees', covers: 'START_DISAGREES (R3218-02): A and B are both cut off at the start, A made before the first session and Established, B made after it and Pattern; C after the work. Which stood at the start is not stored, so B is given beside the reason and nothing is stated',
+    input: input([
+      save(1, START, reached('established'), {}, { createdAt: '2026-05-04T07:00:00.000Z' }),
+      save(2, START, reached('pattern'), {}, { createdAt: '2026-05-04T23:00:00.000Z' }),
+      save(3, END, reached('pattern'), {}, { createdAt: '2026-05-09T07:00:00.000Z' }),
+    ], 'decrease') },
+  { id: 'disagreement-elsewhere', covers: 'stated: two saves that disagree at a cutoff before the start change nothing; the one at the start is read',
+    input: input([save(1, OLD, reached(null)), save(2, OLD, reached('pattern')), save(3, START, reached('emerging')), save(4, END, reached('pattern'))]) },
   { id: 'no-direction', covers: 'NO_DIRECTION: nothing is said, the saves included',
     input: input([save(1, START, reached('emerging')), save(2, END, reached('pattern'))], null) },
   { id: 'no-session-days', covers: 'NO_SESSION_DAYS: the work has no delivered session',
@@ -129,6 +137,13 @@ const CASES: readonly GoldenCase[] = [
     input: input([save(1, START, reached(null), {}, { policyKind: 'athlete_lesson' })]) },
   { id: 'unreadable-save', covers: 'refused: a stored tier above the highest its standings meet, and an evaluation with a count',
     input: input([save(1, START, reached(null), {}, { tier: 'pattern' }), save(2, END, reached(null), {}, { evaluation: { ...evaluation(reached(null)), sessions: 4 } })]) },
+  { id: 'save-the-table-cannot-hold', covers: 'refused: a tier with no calibration bar, a tier with no admitted report, an engine version with a space, and a cutoff after the save was made',
+    input: input([
+      save(1, START, reached('emerging'), {}, { calibrationPolicyId: null, calibrationPolicyVersion: null }),
+      save(2, END, reached('emerging'), {}, { admittedObservationIds: [] }),
+      save(3, END, reached(null), {}, { algorithmVersion: 'tiers@4 golden' }),
+      save(4, END, reached(null), {}, { createdAt: '2026-05-09T03:00:00.000Z' }),
+    ]) },
   { id: 'duplicate-save', covers: 'refused: two rows with one sequence',
     input: input([save(1, START, reached(null)), save(1, END, reached(null), {}, { snapshotId: id(199) })]) },
   { id: 'unreadable-direction-day', covers: 'refused: a direction word not stored, and a session day not on the calendar',
@@ -145,7 +160,8 @@ function buildGolden(): string {
     note: 'Synthetic parity fixtures: made-up saves of pilot.knowledge_ladder_snapshots. The start is the end of the gym '
       + 'day (America/New_York) before the first session day, the end the end of the last; a save before shows the '
       + 'start only when its cutoff is that instant. The latest save is the greatest cutoff, then the greatest '
-      + 'ladderSequence, of those made and cut off by asOf. A loss is latest_chances_misses only when its one '
+      + 'ladderSequence, of those made by asOf; when saves cut off at the start differ on a tier, nothing is stated '
+      + '(START_DISAGREES). A loss is latest_chances_misses only when its one '
       + 'shortfall after is lapsed, a report is newly admitted, and nothing else in the saves differs: no report '
       + 'gone, none into or out of a list, nothing withheld or held, the same bars and engine. Parity proves '
       + 'equivalence on these inputs, not validity.',

@@ -186,7 +186,7 @@ describe('a loss is put down to misses only when nothing else in the saves can e
 
   test('the difference lists what moved, sorted', () => {
     const result = stated(move([
-      save(1, START, evaluation(UP_TO.established), { calibrationPolicyId: null, calibrationPolicyVersion: null, tier: 'established' }),
+      save(1, START, evaluation(UP_TO.none), { calibrationPolicyId: null, calibrationPolicyVersion: null }),
       save(2, END, evaluation({ established: ['lapsed'] }, { unverifiedObservationIds: [id(3), id(1)], heldForRulingConflictObservationIds: [id(2)] }), {
         admittedObservationIds: [id(3), id(1), id(2)].concat(id(5)),
       }),
@@ -231,9 +231,17 @@ describe('which saves are read (item 4)', () => {
       .toEqual([id(101), null]);
   });
 
-  test('a save made by asOf but cut off after it is not read', () => {
+  test('a save made exactly at asOf, or within its millisecond, is read; times are read to the millisecond (R3218-03)', () => {
+    for (const createdAt of [AS_OF, '2026-05-20T12:00:00.000999Z']) {
+      const last = save(3, '2026-05-15T03:59:59.999999Z', evaluation(UP_TO.established), { createdAt });
+      expect(tiers(move([save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern)), last]))).toEqual([id(101), id(103)]);
+    }
+  });
+
+  test('a save cut off after it was made is a row the table cannot hold: refused by name, not skipped', () => {
     const ahead = save(3, '2026-05-21T03:59:59.999999Z', evaluation(UP_TO.established), { createdAt: '2026-05-20T06:00:00.000Z' });
-    expect(tiers(move([save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern)), ahead]))).toEqual([id(101), id(102)]);
+    expect(tiers(move([save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern)), ahead])))
+      .toEqual({ state: 'refused', refusals: [{ input: 'save', snapshotId: id(103), reason: 'UNREADABLE_SAVE' }] });
   });
 
   test('a cutoff exactly at the end of the last session day is after the work; a millisecond before is on it', () => {
@@ -261,11 +269,55 @@ describe('which saves are read (item 4)', () => {
   });
 });
 
+describe('saves cut off at the start that disagree (R3218-02, App Overwatch 8244012085)', () => {
+  const late = (sequence: number, value: LadderEvaluation, createdAt: string) => save(sequence, START, value, { createdAt });
+  const after = save(9, END, evaluation(UP_TO.pattern));
+
+  test('two that differ on a tier: the latest beside START_DISAGREES, and nothing is stated', () => {
+    const result = move([late(1, evaluation(UP_TO.established), '2026-05-04T07:00:00.000Z'), late(2, evaluation(UP_TO.pattern), '2026-05-04T23:00:00.000Z'), after]);
+    expect(result).toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+    expect(result.state === 'not_stated' && [result.before?.snapshotId, result.after?.snapshotId]).toEqual([id(102), id(109)]);
+  });
+
+  test('a difference on any one tier counts, and the order they were given in does not', () => {
+    const pattern = evaluation(UP_TO.pattern);
+    const established = evaluation({ ...UP_TO.pattern, established: [] });
+    expect(established.standings.established.met).toBe(true);
+    for (const saves of [[save(1, START, established), save(2, START, pattern), after], [save(2, START, pattern), save(1, START, established), after]]) {
+      expect(move(saves)).toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+    }
+    expect(move([save(1, START, evaluation(UP_TO.none)), save(2, START, evaluation(UP_TO.emerging)), after]))
+      .toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+  });
+
+  test('with no save since the work, both reasons', () => {
+    expect(move([save(1, START, evaluation(UP_TO.none)), save(2, START, evaluation(UP_TO.emerging))]))
+      .toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES', 'NO_SAVE_SINCE_WORK'] });
+  });
+
+  test('two that agree on every tier: the latest, stated, whatever else differs', () => {
+    const older = save(1, START, evaluation(UP_TO.emerging, { singleObserver: true }));
+    const result = stated(move([older, save(2, START, evaluation(UP_TO.emerging)), after]));
+    expect([result.before.snapshotId, result.before.evaluation.singleObserver]).toEqual([id(102), false]);
+  });
+
+  test('saves that disagree at another cutoff, or one made after asOf, change nothing', () => {
+    const earlier = [save(1, '2026-05-02T03:59:59.999999Z', evaluation(UP_TO.none)), save(2, '2026-05-02T03:59:59.999999Z', evaluation(UP_TO.pattern))];
+    expect(stated(move([...earlier, save(3, START, evaluation(UP_TO.emerging)), after])).before.snapshotId).toBe(id(103));
+    const unseen = save(4, START, evaluation(UP_TO.established), { createdAt: '2026-05-20T12:00:00.001Z' });
+    expect(stated(move([save(3, START, evaluation(UP_TO.emerging)), unseen, after])).before.snapshotId).toBe(id(103));
+  });
+});
+
 describe('named answers when nothing can be stated', () => {
   const both = [save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern))];
 
   test('no stored direction: nothing at all, the saves included', () => {
     expect(move(both, {}, null)).toEqual({ state: 'not_stated', reasons: ['NO_DIRECTION'], before: null, after: null });
+  });
+
+  test('no stored direction and no saves: still NO_DIRECTION, not NO_STORED_TIER (F-08)', () => {
+    expect(move([], {}, null)).toEqual({ state: 'not_stated', reasons: ['NO_DIRECTION'], before: null, after: null });
   });
 
   test('no delivered session day', () => {
@@ -333,6 +385,9 @@ describe('refused by name, the whole answer (item 9)', () => {
     ['a bar version that is not a whole number', { policyVersion: 1.5 }],
     ['an admitted id that is not text', { admittedObservationIds: [id(1), 7 as unknown as string] }],
     ['no snapshot id', { snapshotId: '' }],
+    ['a tier with no calibration bar (tier_evidence_check)', { calibrationPolicyId: null, calibrationPolicyVersion: null, evaluation: evaluation(UP_TO.emerging), tier: 'emerging' }],
+    ['a tier with no admitted report (tier_evidence_check)', { admittedObservationIds: [], evaluation: evaluation(UP_TO.emerging), tier: 'emerging' }],
+    ['an engine version with a space (record_check)', { algorithmVersion: 'tiers@4 +abc' }],
     ['a tier met with a shortfall', { evaluation: { ...evaluation(UP_TO.none), standings: { ...evaluation(UP_TO.none).standings, emerging: { met: true, shortfalls: ['lapsed'] } } }, tier: 'emerging' }],
     ['a tier not met with no shortfall and nothing withheld or held', { evaluation: { ...evaluation(UP_TO.pattern), standings: { ...evaluation(UP_TO.pattern).standings, pattern: { met: false, shortfalls: [] } } }, tier: 'emerging' }],
     ['a cutoff in Postgres\'s own text form (the loader writes ISO text)', { evidenceCutoff: '2026-05-09 03:59:59.999999+00' }],
@@ -381,7 +436,9 @@ describe('the answer is the stored record, frozen, and the input is untouched', 
   });
 
   test('the reason and refusal lists are the ones the module names', () => {
-    expect(TIER_MOVE_REASONS).toEqual(['NO_DIRECTION', 'NO_SESSION_DAYS', 'NO_STORED_TIER', 'NO_SAVE_BEFORE_WORK', 'START_NOT_SAVED', 'NO_SAVE_SINCE_WORK']);
+    expect(TIER_MOVE_REASONS).toEqual([
+      'NO_DIRECTION', 'NO_SESSION_DAYS', 'NO_STORED_TIER', 'NO_SAVE_BEFORE_WORK', 'START_NOT_SAVED', 'START_DISAGREES', 'NO_SAVE_SINCE_WORK',
+    ]);
     expect(TIER_REFUSALS).toHaveLength(8);
   });
 });

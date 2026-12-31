@@ -17,15 +17,27 @@
  *     review point (lastClosedReviewPoint). An older one is given with its
  *     cutoff and save date beside START_NOT_SAVED, and nothing is stated. A
  *     replaced save is read too: it may be the one that was current then.
+ *   - START_DISAGREES (App Overwatch 8244012085 on #3218, R3218-02): every save
+ *     cut off at the start is made during the day after it, which can be the
+ *     work's first, and the saves hold no session time. So when two saves cut
+ *     off at the start differ on any tier's `met`, the store cannot show which
+ *     stood when the work began: the latest is given beside START_DISAGREES,
+ *     and nothing is stated. The older would turn reports entered late about
+ *     earlier rounds into a change by the work; the newer was not current at
+ *     the start. When they agree, the latest is used.
  *   - AFTER is the latest save whose cutoff is at or after the end of the last
  *     delivered session day.
  *   - "Latest" is the greatest cutoff, then the greatest ladder_sequence (the
- *     later of two writes). Only saves made, and cut off, by `asOf` are read.
- *     A save on a session day is on neither side.
+ *     later of two writes). Only saves made by `asOf` are read (and so cut off
+ *     by it).
+ *     A save cut off during the work is on neither side. Times are read to the
+ *     millisecond, so a save made within `asOf`'s own millisecond is read.
  *   - A CHANGE is a tier whose `met` differs between the two saves: `reached`
  *     or `lost`, on the wanted side (an `increase` tier reached, a `decrease`
  *     one lost) or the other. Neither side is called improvement. No change is
- *     "the same standing", which is a fact too.
+ *     "the same standing", which is a fact too. A move is between two dated
+ *     saves: it does not say the work caused it, or that the new reports are
+ *     about rounds after the work.
  *   - A LOSS IS PUT DOWN TO MISSES ONLY WHEN NOTHING ELSE IN THE SAVES CAN
  *     EXPLAIN IT (item 6): its one shortfall after is `lapsed`; nothing is
  *     withheld or held; at least one report is newly admitted, so there are
@@ -39,6 +51,12 @@
  *     engine's currency filter runs after admission, tiers.ts), and no report
  *     time is stored, so a tier lost to old evidence is `no_longer_met` with
  *     its shortfalls, never named as aged.
+ *   - EQUAL REPORT TIMES ARE NOT VISIBLE HERE EITHER (R3218-01, App Overwatch
+ *     8244012085). The engine orders chances with one identical time by report
+ *     id (patterns/episodes.ts), so a second coach's report on an old chance
+ *     can reorder old chances into trailing misses with nothing else changed,
+ *     and the saves keep no times. Its fix is a separate engine PR, which must
+ *     be on main before slice 8 calls tierMove.
  *
  * THE TIER'S OWN FACTS ARE THE STORED ONES: the tier, each tier's met flag and
  * shortfall codes, the withheld codes, the flags and the listed report ids,
@@ -46,7 +64,10 @@
  *
  * REFUSED BY NAME, THE WHOLE ANSWER (item 9): a row of another gym, athlete or
  * behaviour; a lesson row; a save that cannot be read (its evaluation fails
- * assertLadderEvaluation, or its tier is not the highest its standings meet);
+ * assertLadderEvaluation, its tier is not the highest its standings meet, or
+ * it is a row the table cannot hold: a tier with no calibration bar or no
+ * admitted report, an engine version with a space, or a cutoff after the
+ * save's own time);
  * two rows with one id or one sequence; an unreadable direction or session
  * day. A subject or `asOf` that cannot be read throws.
  */
@@ -128,6 +149,8 @@ export const TIER_MOVE_REASONS = [
   'NO_SAVE_BEFORE_WORK',
   /** The save before was cut off earlier than the end of the gym day before the first session, so the standing at the start is not stored. */
   'START_NOT_SAVED',
+  /** Saves cut off at the start differ on a tier, so which stood when the work began is not stored (R3218-02). */
+  'START_DISAGREES',
   'NO_SAVE_SINCE_WORK',
 ] as const;
 export type TierMoveReason = (typeof TIER_MOVE_REASONS)[number];
@@ -246,8 +269,10 @@ function readSave(save: StoredPatternSave): ReadSave | TierRefusalReason {
   const admitted = save.admittedObservationIds;
   if (!text(save.snapshotId) || cutoffMs === null || savedMs === null || typeof save.ladderSequence !== 'string'
     || !/^[1-9]\d*$/.test(save.ladderSequence) || !text(save.policyId) || !version(save.policyVersion)
-    || calibration === undefined || !text(save.algorithmVersion) || !Array.isArray(admitted) || !admitted.every(text)
-    || !(save.tier === null || (PATTERN_TIERS as readonly unknown[]).includes(save.tier))) return 'UNREADABLE_SAVE';
+    || calibration === undefined || typeof save.algorithmVersion !== 'string' || !/^\S+$/.test(save.algorithmVersion)
+    || !Array.isArray(admitted) || !admitted.every(text) || !(save.tier === null || (PATTERN_TIERS as readonly unknown[]).includes(save.tier))
+    // Rows the table cannot hold (tier_evidence_check; the insert trigger refuses a cutoff after now(), and created_at is later).
+    || (save.tier !== null && (calibration === null || admitted.length === 0)) || cutoffMs > savedMs) return 'UNREADABLE_SAVE';
   try {
     assertLadderEvaluation(save.evaluation, admitted);
   } catch (error) {
@@ -381,7 +406,8 @@ export function tierMove(input: {
   if (direction === null) return notStated(['NO_DIRECTION']);
   // The days were checked above, so only a work with no session day at all reaches this with no start or end.
   if (start === null || end === null) return notStated(['NO_SESSION_DAYS']);
-  const visible = read.filter((save) => save.savedMs <= asOfMs && save.cutoffMs <= asOfMs);
+  // A stored save is cut off before it is made (refused above if not), so one made by asOf is cut off by it too.
+  const visible = read.filter((save) => save.savedMs <= asOfMs);
   if (visible.length === 0) return notStated(['NO_STORED_TIER']);
 
   const before = latest(visible.filter((save) => save.cutoffMs <= start));
@@ -389,6 +415,10 @@ export function tierMove(input: {
   const reasons: TierMoveReason[] = [];
   if (before === null) reasons.push('NO_SAVE_BEFORE_WORK');
   else if (before.cutoffMs !== start) reasons.push('START_NOT_SAVED');
+  else if (visible.some((save) => save.cutoffMs === start
+    && PATTERN_TIERS.some((tier) => save.facts.evaluation.standings[tier].met !== before.facts.evaluation.standings[tier].met))) {
+    reasons.push('START_DISAGREES');
+  }
   if (after === null) reasons.push('NO_SAVE_SINCE_WORK');
   if (before === null || after === null || reasons.length > 0) return notStated(reasons, before, after);
 
