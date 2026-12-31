@@ -44,7 +44,7 @@ it('is never more than all of it, less than nothing, or not a number', () => {
   expect(wearShare(phase('x', 'soon', 'later'), '2026-01-01')).toBe(0);
 });
 
-it("an athlete's own phone: nothing before the first minute, a mark about every ten hours, all of it at two thousand, and never back", () => {
+it("an athlete's own phone: nothing before the first minute, more with every ten hours, all of it at two thousand, and never back", () => {
   expect([0, -5, NaN, Infinity].map(ownWear)).toEqual([0, 0, 0, 0]);
   expect(ownWear(2000 * 60)).toBe(1);
   expect(ownWear(9000 * 60)).toBe(1);

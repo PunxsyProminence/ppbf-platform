@@ -82,6 +82,7 @@ it("draws the athlete's own hours, asked for once, and never the gym's on the wa
 
 it('the next load is drawn by what the phone kept, at once and on any page, and moves on when there are more hours', async () => {
   (await load('athlete')).leave();
+  window.sessionStorage.clear(); // as when the app was closed
   at('/schedule');
   answer = minutes(400);
   const page = await load();
@@ -175,6 +176,30 @@ it('an app left open asks again on the next page after ten minutes, and not befo
   await page.goTo('/athlete/dashboard');
   expect(page.drawn()).toBe(HOURS_400);
   clock.mockRestore();
+});
+
+it("the next athlete on the same phone never sees the wear of the one before, and is asked for at once", async () => {
+  answer = minutes(400);
+  const page = await load('athlete');
+  await page.signOut();
+  expect(window.localStorage.getItem('ppbf.wear.own')).toBeNull();
+  const before = page.seen.length;
+  let mine: (one: Answer) => void = () => {};
+  answer = () => new Promise((done) => { mine = done; });
+  await page.signIn('athlete');
+  expect(page.drawn()).toBe(0);
+  mine(said({ minutes: 6000 }));
+  await page.settle();
+  expect(page.drawn()).toBe(HOURS_100);
+  expect(page.seen.slice(before - 1)).toEqual([HOURS_400, 0, HOURS_100].slice(page.seen[before - 1] === 0 ? 1 : 0));
+  expect(asked).toHaveBeenCalledTimes(2);
+});
+
+it.each(['1.5', '-0.2', 'all of it', ''])('a kept share of "%s" is none', async (odd) => {
+  window.localStorage.setItem('ppbf.wear.own', odd);
+  answer = () => new Promise(() => {});
+  const page = await load('athlete');
+  expect(page.seen).toEqual([0]);
 });
 
 it("the next athlete on the same phone gets their own hours, and an answer still on its way for the one before is dropped", async () => {

@@ -37,8 +37,8 @@ export function wearShare(phase: WearingPhase | null, today: string): number {
 /** An athlete's own phone is as worn as it gets at this many hours trained. */
 const PHONE_HOURS = 2000;
 /**
- * How worn an athlete's own phone is, from the minutes they have trained: quicker at first, a small mark about every ten
- * hours after that. It follows no program and never starts over (the owner).
+ * How worn an athlete's own phone is, from the minutes they have trained: quicker at first, and a small mark now
+ * and then after that. It follows no program and never starts over (the owner).
  */
 export function ownWear(minutes: number): number {
   return Number.isFinite(minutes) && minutes > 0 ? Math.min(1, (minutes / 60 / PHONE_HOURS) ** 0.6) : 0;
