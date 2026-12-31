@@ -90,6 +90,9 @@ const ONE = [drill('fake-drill-a', 'light_technical'), NUTRITION];
 /** Every character JavaScript's trim removes (ECMAScript WhiteSpace and LineTerminator). */
 const JS_WHITESPACE = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 const keyed = (key: unknown, base: ImprovementOption): ImprovementOption => ({ ...base, key } as unknown as ImprovementOption);
+/** An adult's list whose options are not a list (limits() would call map on them to build the confirmations). */
+const notAList = (id: string, covers: string, options: unknown): GoldenCase =>
+  ({ id, fn: 'checkImprovementLimits', covers, input: { reading: adult(), hardOpenDaysIn7: 0, options, confirmations: [] } });
 
 const CASES: readonly GoldenCase[] = [
   // ── the list stops (limitsStopReason, then the check beside it) ──
@@ -282,6 +285,33 @@ const CASES: readonly GoldenCase[] = [
   limits('seven-day-beyond-2-53', 'numbers are doubles: 2**53 days plus one is 2**53, not past a most of 2**53 (a Python int is exact)',
     adult(cap('open_sparring', 2 ** 53)), SPARRING, { hardOpenDaysIn7: 2 ** 53 }),
 
+  // ── after the outside reviews of #3230 (8251155821) ──
+  notAList('options-an-object', 'options that are an object, not a list: the TypeScript throws a TypeError, written {"jsError": "TypeError"}', { 'fake-option': {} }),
+  notAList('options-an-object-two-keys', 'options that are an object with two keys: not iterable, so a TypeError, not two options with no key', { 'fake-option-a': {}, 'fake-option-b': {} }),
+  notAList('options-one-letter', 'options that are text are read one letter at a time, then refused where map is called: a TypeError', 'x'),
+  notAList('options-two-letters', 'options that are two letters: neither letter has a key, so the two share one, which is thrown first', 'xy'),
+  limits('confirmations-an-object', 'confirmations that are an object, not a list, where a limit is set: a TypeError', heatSet, ONE, { confirmations: {} as unknown as FitConfirmation[] }),
+  limits('confirmations-text', 'confirmations that are text, where a limit is set: a TypeError', heatSet, ONE, { confirmations: 'x' as unknown as FitConfirmation[] }),
+  limits('confirmations-an-object-no-limit', 'confirmations that are an object where no limit is set are never read', adult(), ONE, { confirmations: {} as unknown as FitConfirmation[] }),
+  limits('confirmation-keyed-nan', 'an answer for the key NaN clears nothing: NaN !== NaN', heatSet, [keyed(NaN, drill('fake-drill-x', 'none'))], { confirmations: fits([NaN as unknown as string]) }),
+  limits('keys-minus-zero-and-zero', 'keys -0 and 0 are one key to a Set (SameValueZero): thrown', adult(), [keyed(-0, drill('fake-drill-x', 'none')), keyed(0, drill('fake-drill-y', 'none'))]),
+  limits('key-minus-zero-confirmed-by-zero', 'an answer for 0 is one for the key -0 (-0 === 0), and the key comes out as -0', heatSet, [keyed(-0, drill('fake-drill-x', 'none'))], { confirmations: fits([0 as unknown as string]) }),
+  limits('adult-cap-false', 'a cap of false is not null: its stage and 7-day number cannot be read, and with levels not known a contact limit applies', adult(false as unknown as Cap), [...SPARRING, ...UNKNOWN]),
+  limits('kind-unknown-to-confirm', 'an option of a kind that is none of the three still needs the limits set confirmed', heatSet,
+    [{ ...drill('fake-other', 'none'), kind: 'other', items: [item()] } as unknown as ImprovementOption], { confirmations: [] }),
+
+  // ── after the delta review of #3238 ──
+  notAList('options-one-astral-letter', 'options that are one letter outside the BMP: for ... of reads it as one, not as two UTF-16 units that would share a key, so map is refused: a TypeError', '\ud83d\ude00'),
+  notAList('options-empty-text', 'options that are empty text: for ... of reads nothing, then map is refused: a TypeError', ''),
+  notAList('options-null', 'options that are null: for ... of throws a TypeError', null),
+  notAList('options-same-letter-twice', 'options that are one letter twice: for ... of reads both, neither has a key, so the two share one: thrown', 'xx'),
+  limits('confirmations-null', 'confirmations that are null, where a limit is set: a TypeError, not no answers', heatSet, ONE, { confirmations: null as unknown as FitConfirmation[] }),
+  limits('confirmation-null', 'one confirmation that is null, where a limit is set: reading its optionKey throws a TypeError', heatSet, ONE, { confirmations: [null as unknown as FitConfirmation] }),
+  limits('minor-limits-null', 'minorLimits that is null, not unavailable: reading its limits throws a TypeError', { ...adult(), minorLimits: null as unknown as MinorLimits }),
+  level('option-null', 'an option that is null: reading its kind throws a TypeError', null as unknown as ImprovementOption),
+  limits('cap-id-minus-zero', 'a cap id that is a number is passed through as it is: -0 comes out as -0 in the limit it is past',
+    adult({ ...cap('none', null), cap_id: -0 as unknown as string }), [drill('fake-drill-a', 'light_technical')]),
+
   // ── the level an option is compared at ──
   level('drill-own', 'a drill at its own level', drill('fake-drill-a', 'conditioned', 'A', { A: 'light_technical' })),
   level('drill-demand-above', 'a demand level above the drill', drill('fake-drill-a', 'none', 'C', { A: 'none', C: 'controlled_sparring' })),
@@ -318,6 +348,10 @@ const CASES: readonly GoldenCase[] = [
   level('nutrition', 'nutrition has no contact level', NUTRITION),
 ];
 
+/** The cases whose answer is a TypeError the TypeScript throws on input it cannot read; anywhere else one is a fault. */
+const TYPE_ERROR_CASES = new Set(['options-an-object', 'options-an-object-two-keys', 'options-one-letter', 'confirmations-an-object', 'confirmations-text',
+  'options-one-astral-letter', 'options-empty-text', 'options-null', 'confirmations-null', 'confirmation-null', 'minor-limits-null', 'option-null']);
+
 function run(c: GoldenCase): unknown {
   try {
     return c.fn === 'optionContactLevel'
@@ -326,6 +360,7 @@ function run(c: GoldenCase): unknown {
   } catch (error) {
     // The one throw the module makes on purpose is an answer; any other is a fault and fails the suite.
     if (error instanceof Error && error.message === 'duplicate_option_key') return { throws: error.message };
+    if (error instanceof TypeError && TYPE_ERROR_CASES.has(c.id)) return { jsError: error.name };
     throw error;
   }
 }
@@ -402,7 +437,9 @@ describe('improvement limits golden vectors', () => {
     expect([...new Set(listed.flatMap((o) => (o.notOrdered as Out[]).filter((r) => r.reason === 'limit_not_read').map((r) => r.limit)))].sort())
       .toEqual(['heat_exposure_minutes_per_session', 'highest_allowed_stage', 'max_hard_open_sessions_per_7_days', 'supervision']);
     expect(checked.some((r) => r.kind === 'listed' && (r.askFor as string[]).length > 0)).toBe(true);
-    expect(checked.filter((r) => r.throws !== undefined)).toEqual(Array(3).fill({ throws: 'duplicate_option_key' }));
+    expect(checked.filter((r) => r.throws !== undefined)).toEqual(Array(6).fill({ throws: 'duplicate_option_key' }));
+    expect(OUTCOMES.filter((c) => (c.expected as Out | null)?.jsError !== undefined).map((c) => [c.id, c.expected]))
+      .toEqual([...TYPE_ERROR_CASES].map((id) => [id, { jsError: 'TypeError' }]));
   });
 
   it('for a minor whose cap could be read, the list stops as "not set" exactly when a limit is named missing; nobody else\'s are named', () => {

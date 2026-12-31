@@ -82,6 +82,11 @@ describe("the two reviewers' records (R3218-01, F-01)", () => {
     expect(tiersOf([...calibrated(), ...earlier, ...misses, reading(24, { polarity: 'counterexample' })]).counts.trailingMisses).toBe(4);
     expect(tiersOf([...calibrated(), ...earlier, ...misses, reading(25, { observationId: '0' })]).counts.trailingMisses).toBe(0);
     expect(tiersOf([...calibrated(), ...earlier, ...misses, reading(25, { observationId: 'z' }), reading(26, { polarity: 'counterexample' })]).counts.trailingMisses).toBe(1);
+    // A hit that sorts between two misses by its attempt's key ends it too (App Overwatch 8248094604, item 1).
+    const around = ['k-a', 'k-b', 'k-c'].map((key) => reading(25, { opportunityKey: key, polarity: key === 'k-b' ? 'occurrence' : 'counterexample' }));
+    expect(tiersOf([...calibrated(), ...earlier, ...around]).counts.trailingMisses).toBe(0);
+    // So does a hit in another session at that instant, whose key sorts first (item 2).
+    expect(tiersOf([...calibrated(), ...earlier, ...misses, reading(25, { sessionId: 'a-25' })]).counts.trailingMisses).toBe(0);
   });
 });
 
@@ -115,7 +120,7 @@ function record(seed: number, ties: boolean) {
 }
 
 describe('a seeded search', () => {
-  test('a report that agrees with an attempt, by any id, never adds a trailing miss or a lapse', () => {
+  test('a report by a calibrated coach that agrees with an attempt, by any id, never adds a trailing miss or a lapse', () => {
     let tried = 0;
     let lastInstantMixed = 0;
     for (let seed = 1; seed <= 400; seed += 1) {

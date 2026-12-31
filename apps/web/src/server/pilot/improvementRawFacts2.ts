@@ -23,8 +23,9 @@
  *     off at the start differ on any tier's `met`, the store cannot show which
  *     stood when the work began: the latest is given beside START_DISAGREES,
  *     and nothing is stated. The older would turn reports entered late about
- *     earlier rounds into a change by the work; the newer was not current at
- *     the start. When they agree, the latest is used.
+ *     earlier rounds into a change by the work; the newer may not have been
+ *     current at the start (both may be made before the first session). When
+ *     they agree, the latest is used.
  *   - AFTER is the latest save whose cutoff is at or after the end of the last
  *     delivered session day.
  *   - "Latest" is the greatest cutoff, then the greatest ladder_sequence (the
@@ -40,23 +41,27 @@
  *     about rounds after the work.
  *   - A LOSS IS PUT DOWN TO MISSES ONLY WHEN NOTHING ELSE IN THE SAVES CAN
  *     EXPLAIN IT (item 6): its one shortfall after is `lapsed`; nothing is
- *     withheld or held; at least one report is newly admitted, so there are
- *     new chances; no admitted report has gone; no report has moved into or
- *     out of the disputed, uncounted, held or unverified lists (a report
- *     leaves the unverified list when its coach pair is calibrated, from
- *     other athletes' reports the save does not keep, and an old miss can
- *     then count); and the pattern bar, calibration bar and engine are the
- *     same. Else the tier is `no_longer_met`, beside what the saves show.
+ *     withheld or held; at least one report is newly admitted (it may be about
+ *     a new chance, or confirm an old one); no admitted report has gone; no
+ *     report has moved into or out of the disputed, uncounted, held or
+ *     unverified lists (a report leaves the unverified list when its coach
+ *     pair is calibrated, from other athletes' reports the save does not keep,
+ *     and an old miss can then count); and the pattern bar, calibration bar
+ *     and engine are the same. Else the tier is `no_longer_met`, beside what
+ *     the saves show.
  *   - AGING IS NOT VISIBLE HERE. A report that only aged stays admitted (the
  *     engine's currency filter runs after admission, tiers.ts), and no report
  *     time is stored, so a tier lost to old evidence is `no_longer_met` with
  *     its shortfalls, never named as aged.
- *   - EQUAL REPORT TIMES ARE NOT VISIBLE HERE EITHER (R3218-01, App Overwatch
- *     8244012085). The engine orders chances with one identical time by report
- *     id (patterns/episodes.ts), so a second coach's report on an old chance
- *     can reorder old chances into trailing misses with nothing else changed,
- *     and the saves keep no times. Its fix is a separate engine PR, which must
- *     be on main before slice 8 calls tierMove.
+ *   - EQUAL REPORT TIMES (R3218-01, App Overwatch 8244012085). Up to tiers@4
+ *     the engine ordered chances with one identical time by report id, so a
+ *     second coach's report on an old chance could reorder old chances into
+ *     trailing misses with nothing else changed, and the saves keep no times:
+ *     two saves made by tiers@4 can still show that. Since tiers@5
+ *     (ALGO-TIER-TIES, #3226) the order is settled: chances at one instant go
+ *     by their attempt's key, and the latest misses are counted an instant at
+ *     a time. A save names its engine, and a change of engine between the two
+ *     saves is never put down to misses (algorithmChanged).
  *
  * THE TIER'S OWN FACTS ARE THE STORED ONES: the tier, each tier's met flag and
  * shortfall codes, the withheld codes, the flags and the listed report ids,

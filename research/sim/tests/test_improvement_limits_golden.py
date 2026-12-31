@@ -2,7 +2,8 @@
 
 Every case in golden/improvement_limits.json is run, and the whole answer is compared with no tolerance: every key,
 every reason and the sign of every zero. A case of a kind this file does not know fails, never passes unread. The file
-is read as JSON.parse reads it, every number a double (parse_int=float).
+is read as JSON.parse reads it, every number a double (parse_int=float). {"jsError": "TypeError"} is an answer: the
+TypeScript throws a TypeError there, and the copy must raise one.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from ppbf_sim.js_compat import UNDEFINED  # noqa: E402
 GOLDEN_FILE = SIM_ROOT / "golden" / "improvement_limits.json"
 GOLDEN = json.loads(GOLDEN_FILE.read_text(encoding="utf-8"), object_hook=decode, parse_int=float)
 CASES = GOLDEN["cases"]
+CASES_BY_ID = {case["id"]: case for case in CASES}
 MISMATCH = make_mismatch(0, 0, signed_zero=True)
 
 FUNCTIONS = {
@@ -41,6 +43,11 @@ def as_json(value):
     return value
 
 
+TYPE_ERROR_CASES = ["options-an-object", "options-an-object-two-keys", "options-one-letter", "confirmations-an-object",
+                    "confirmations-text", "options-one-astral-letter", "options-empty-text", "options-null",
+                    "confirmations-null", "confirmation-null", "minor-limits-null", "option-null"]
+
+
 def run(fn: str, case_input):
     try:
         return as_json(FUNCTIONS[fn](case_input))
@@ -49,9 +56,14 @@ def run(fn: str, case_input):
         if str(error) == "duplicate_option_key":
             return {"throws": str(error)}
         raise
+    except TypeError:
+        # Compared with the case's answer: it is one only where the TypeScript throws a TypeError too.
+        return {"jsError": "TypeError"}
 
 
 def test_header_matches_the_twin():
+    assert set(GOLDEN) == {"schema", "sources", "generatedBy", "note", "tolerance", "contactStages", "sparringLevels",
+                           "scaleLevels", "limitNames", "cases"}
     assert GOLDEN["schema"] == 1
     assert GOLDEN["tolerance"] == {"relative": 0, "absolute": 0}
     assert GOLDEN["contactStages"] == list(twin.CONTACT_STAGES)
@@ -61,7 +73,7 @@ def test_header_matches_the_twin():
 
 
 def test_every_case_is_one_this_file_reads():
-    assert len(CASES) >= 179
+    assert len(CASES) >= 200
     assert len({case["id"] for case in CASES}) == len(CASES)
     for case in CASES:
         assert set(case) == {"id", "fn", "covers", "input", "expected"}, case["id"]
@@ -78,7 +90,10 @@ def test_the_cases_reach_every_answer():
         "contact_level_not_known", "free_text_item", "hard_open_days_not_counted", "limit_not_read", "no_7_day_number"}
     assert {p["limit"] for o in listed for p in o["pastLimits"]} == {
         "heat_exposure_minutes_per_session", "highest_allowed_stage", "max_hard_open_sessions_per_7_days", "supervision"}
-    assert [r for r in checked if "throws" in r] == [{"throws": "duplicate_option_key"}] * 3
+    assert [r for r in checked if "throws" in r] == [{"throws": "duplicate_option_key"}] * 6
+    thrown = [case["id"] for case in CASES if isinstance(case["expected"], dict) and "jsError" in case["expected"]]
+    assert thrown == TYPE_ERROR_CASES
+    assert all(CASES_BY_ID[i]["expected"] == {"jsError": "TypeError"} for i in TYPE_ERROR_CASES)
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
@@ -87,7 +102,11 @@ def test_golden_case(case):
 
 
 def test_minus_zero_comes_out_as_it_went_in():
-    """The 7-day number is the one number in a result; its sign is the TypeScript's, not only equal to 0."""
+    """A 7-day number of -0 comes out as -0: its sign is the TypeScript's, not only equal to 0.
+
+    A key or a cap id that is a number passes through too: key-minus-zero-confirmed-by-zero and cap-id-minus-zero hold
+    one of -0. A limit row's id must be text (minor-row-id-number).
+    """
     case = next(case for case in CASES if case["id"] == "seven-day-most-minus-zero")
     mosts = [p["most"] for o in case["expected"]["options"] for p in o["pastLimits"]]
     assert mosts and all(str(most) == "-0.0" for most in mosts)
@@ -100,11 +119,3 @@ def test_numbers_are_read_as_doubles():
     exact = json.loads(json.dumps(case["input"]).replace("9007199254740992.0", "9007199254740992"), object_hook=decode)
     assert MISMATCH(case["expected"], run(case["fn"], case["input"])) is None
     assert MISMATCH(case["expected"], run(case["fn"], exact)) is not None
-
-
-def test_a_null_reading_or_option_raises_as_the_app_throws():
-    with pytest.raises(TypeError):
-        twin.check_improvement_limits({"reading": {"minorLimits": None, "contactCap": None}, "hardOpenDaysIn7": 0,
-                                       "options": [], "confirmations": []})
-    with pytest.raises(TypeError):
-        twin.option_contact_level(None)
