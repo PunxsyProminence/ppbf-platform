@@ -572,10 +572,12 @@ export function watchLessonLabel(input: LessonLabelInput & {
     return { until, sinceLook, followUps, takenBack, saved, hasBaseline: baseline.length > 0 };
   };
 
-  const watched = new Map(asked.map((each) => [each.executionId, watch(each)]));
+  // Of the lessons that are not behind the label only one with a saved take-back: what the look compared counts, or it was refused above.
+  const watched = new Map(asked.filter(({ executionId }) => behind.has(executionId) || savedOf(executionId).length > 0)
+    .map((each) => [each.executionId, watch(each)]));
   // No session left to count, most often because a saved take-back named each as not counting: no range, and nothing could take the label
   // back. A lesson whose look had none to compare either has lost nothing since, and counts toward no label.
-  const noBaseline = asked.filter((each) => !watched.get(each.executionId)!.hasBaseline && comparedBy(each).before.length > 0);
+  const noBaseline = asked.filter((each) => watched.get(each.executionId)?.hasBaseline === false && comparedBy(each).before.length > 0);
   if (noBaseline.length > 0) return refuse('NO_BASELINE_SESSION_COUNTS', noBaseline);
   const own = watched.get(decision.executionId)!;
   const standing = own.takenBack.length > 0 ? 'taken_back' as const : own.until <= now ? 'watch_ended' as const : 'standing' as const;
