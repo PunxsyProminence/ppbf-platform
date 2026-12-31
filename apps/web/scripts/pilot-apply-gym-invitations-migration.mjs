@@ -38,6 +38,11 @@ const quote = (text) => `'${text.replace(/'/g, "''")}'`;
 const INDEX = 'idx_gym_invitations_by_account';
 const INDEX_DEFINITION = `CREATE INDEX ${INDEX} ON ${TABLE} USING btree (account_id)`;
 
+const MEMBERSHIPS = 'pilot.organization_memberships';
+const TRIGGER_DEFINITION = `CREATE TRIGGER trg_gym_invitation_settled AFTER INSERT OR UPDATE ON ${MEMBERSHIPS} FOR EACH ROW EXECUTE FUNCTION pilot.gym_invitation_settled()`;
+// The function's whole body, spaces apart: it deletes that one question and does nothing else.
+const FUNCTION_BODY = 'begin delete from pilot.gym_invitations where organization_id = new.organization_id and account_id = new.account_id; return null; end;';
+
 // Readiness asserts the result, not the attempt: `create table if not exists`
 // keeps a same-named table of another shape, so the columns, keys and index are
 // read back whole. Each name says which object failed.
@@ -62,7 +67,17 @@ const READINESS_QUERY = `
        where i.indexrelid = to_regclass('pilot.${INDEX}') and i.indrelid = to_regclass('${TABLE}')
          and i.indisvalid and i.indisready and i.indislive
          and pg_get_indexdef(i.indexrelid) = '${INDEX_DEFINITION}'
-    ) as account_index_ready
+    ) as account_index_ready,
+    exists (
+      select 1 from pg_trigger t
+       where t.tgrelid = to_regclass('${MEMBERSHIPS}') and t.tgname = 'trg_gym_invitation_settled'
+         and not t.tgisinternal and t.tgenabled = 'O' and pg_get_triggerdef(t.oid) = '${TRIGGER_DEFINITION}'
+    ) as trigger_ready,
+    exists (
+      select 1 from pg_proc p
+       where p.oid = to_regprocedure('pilot.gym_invitation_settled()')
+         and btrim(regexp_replace(p.prosrc, '\\s+', ' ', 'g')) = '${FUNCTION_BODY}'
+    ) as function_ready
 `;
 
 /** A refusal this runner words itself: its message is safe to print. */
@@ -80,7 +95,7 @@ const TARGET_REFUSALS = new Set([
 
 // The migration file's own refusal, word for word; any other text raised in the database is not printed.
 const PREREQUISITE_REFUSALS = new Set([
-  'GYM_INVITATIONS_NOT_READY: pilot.organizations or pilot.accounts does not exist -- apply the base schema first',
+  'GYM_INVITATIONS_NOT_READY: pilot.organizations, pilot.accounts or pilot.organization_memberships does not exist -- apply the base schema first',
 ]);
 
 /** Five capitals and digits with at least one digit, so a system code such as EPIPE is not taken for one. */

@@ -1,6 +1,6 @@
 -- Who has been asked to join a gym and has not answered yet
--- (docs/current/GYM2_PLAN.md 1c). Migration only: nothing reads or writes this
--- table yet; the asking and the answering are a later pull request.
+-- (docs/current/GYM2_PLAN.md 1c). Storage only: the asking and the answering are
+-- apps/web/src/server/pilot/gymInvitations.ts, which needs this applied first.
 --
 -- WHY. A person has one login for every gym (OD-2026-12-28-001). Each gym's
 -- admin may add someone who already has one (OD-2026-12-30-001), and that
@@ -13,6 +13,14 @@
 -- question back, deletes the row, and the gym's audit trail keeps what
 -- happened. So there is no state column to read wrongly, and one gym has at
 -- most one open question to one login (the primary key).
+--
+-- A QUESTION ENDS WHEN THE PERSON'S PLACE IN THAT GYM IS SETTLED ANY OTHER WAY.
+-- An admin may ask someone the gym had switched off, then simply switch them
+-- back on; and later off again. Were the question still open, the person could
+-- then let themselves back in by answering it. Many writers touch
+-- pilot.organization_memberships, so the rule is a trigger there and not a step
+-- each must remember: any write of a membership closes the open question of that
+-- gym to that login. It writes nothing else, and never stops the write.
 --
 -- THE EMAIL is the address the admin typed, in lower case. The question is to
 -- the person at that address, so if the login's address changes before they
@@ -29,12 +37,13 @@
 -- is held up by one. The admin who asked may leave; the question stays with
 -- nobody named (ON DELETE SET NULL).
 --
--- LOCKS. Only the first apply locks other tables: the keys need SHARE ROW
--- EXCLUSIVE on the organizations and on the accounts (reads go on, writes
--- wait). The organizations lock may wait, holding nothing; the accounts lock is
--- NOWAIT, so this never waits while it holds a lock. Busy accounts end the
--- attempt with nothing applied and the runner tries again. A re-run finds the
--- table and the index and takes no lock that a read or a row write waits for.
+-- LOCKS. Only the first apply locks other tables: the keys and the trigger need
+-- SHARE ROW EXCLUSIVE on the organizations, the accounts and the memberships
+-- (reads go on, writes wait). The organizations lock may wait, holding nothing;
+-- the other two are NOWAIT, so this never waits while it holds a lock. A busy
+-- one ends the attempt with nothing applied and the runner tries again. A
+-- re-run finds the table, the index and the trigger and takes no lock that a
+-- read or a row write waits for.
 --
 -- Additive and idempotent; drops nothing and touches no row. No begin;/commit;
 -- here: the runner (apps/web/scripts/pilot-apply-gym-invitations-migration.mjs)
@@ -42,12 +51,16 @@
 
 do $$
 begin
-  if to_regclass('pilot.organizations') is null or to_regclass('pilot.accounts') is null then
-    raise exception 'GYM_INVITATIONS_NOT_READY: pilot.organizations or pilot.accounts does not exist -- apply the base schema first';
+  if to_regclass('pilot.organizations') is null or to_regclass('pilot.accounts') is null
+     or to_regclass('pilot.organization_memberships') is null then
+    raise exception 'GYM_INVITATIONS_NOT_READY: pilot.organizations, pilot.accounts or pilot.organization_memberships does not exist -- apply the base schema first';
   end if;
-  if to_regclass('pilot.gym_invitations') is null then
+  if to_regclass('pilot.gym_invitations') is null or not exists (
+    select 1 from pg_trigger where tgrelid = 'pilot.organization_memberships'::regclass and tgname = 'trg_gym_invitation_settled'
+  ) then
     lock table pilot.organizations in share row exclusive mode;
     lock table pilot.accounts in share row exclusive mode nowait;
+    lock table pilot.organization_memberships in share row exclusive mode nowait;
   end if;
 end;
 $$;
@@ -85,5 +98,27 @@ begin
 end;
 $$;
 
+create or replace function pilot.gym_invitation_settled() returns trigger
+language plpgsql as $fn$
+begin
+  delete from pilot.gym_invitations
+   where organization_id = new.organization_id and account_id = new.account_id;
+  return null;
+end;
+$fn$;
+
+do $$
+begin
+  if exists (
+    select 1 from pg_trigger where tgrelid = 'pilot.organization_memberships'::regclass and tgname = 'trg_gym_invitation_settled'
+  ) then
+    return;
+  end if;
+  create trigger trg_gym_invitation_settled
+    after insert or update on pilot.organization_memberships
+    for each row execute function pilot.gym_invitation_settled();
+end;
+$$;
+
 comment on table pilot.gym_invitations is
-  'One unanswered question per row: this gym asks this login to join it in this role (OD-2026-12-31-001). It gives no access. Deleted when the person answers or the gym takes it back; the gym''s audit trail keeps what happened.';
+  'One unanswered question per row: this gym asks this login to join it in this role (OD-2026-12-31-001). It gives no access. Deleted when the person answers, the gym takes it back, or their membership there is written any other way; the gym''s audit trail keeps what happened.';
