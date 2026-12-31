@@ -176,8 +176,22 @@ describe('2. credentials', () => {
 
   test.each(PEOPLE)('%s', async (_label, accountId, change, here) => {
     await change();
-    expect(await queued(accountId)).toHaveLength(here ? 1 : 0);
+    // The queue keeps the document of someone this gym switched off (below); the list of who works here does not.
+    const ofThisGym = here || (await db.query('select 1 from pilot.organization_memberships where account_id = $1 and organization_id = $2', [accountId, GYM_B])).rows.length > 0;
+    expect(await queued(accountId)).toHaveLength(ofThisGym ? 1 : 0);
     expect((await shown(accountId)).filter((row) => row.status === 'submitted')).toHaveLength(here ? 1 : 0);
+  });
+
+  test.each([['home', GYM_B], ['another gym', GYM_A]])('a document still waiting stays in the queue when its owner is switched off here, their home %s', async (_label, home) => {
+    await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, home]);
+    await db.query('update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2', [COACH, GYM_B]);
+    expect(await queued(COACH)).toEqual([expect.objectContaining({ status: 'submitted', person_role: 'coach' })]);
+    // With no membership row at all, only their home gym has them, as before.
+    await db.query('delete from pilot.organization_memberships where account_id = $1 and organization_id = $2', [COACH, GYM_B]);
+    const left = (await queued(COACH)).length;
+    await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, 'coach')`, [COACH, GYM_B]);
+    await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, GYM_A]);
+    expect(left).toBe(home === GYM_B ? 1 : 0);
   });
 
   test('the role is the one held in this gym', async () => {

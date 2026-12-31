@@ -399,8 +399,9 @@ type PilotRoleLike = string;
  * Every person_clearances row in the organization, joined to the clearance
  * type's own name/authority/validity and the holder's login email -- the
  * single read the admin verification queue (app/admin/credentials) needs.
- * The people are this gym's active members, in the role they hold here,
- * whichever gym is their login's home.
+ * The people are this gym's, in the role they hold here, whichever gym is
+ * their login's home. One this gym has switched off stays: the document is
+ * this gym's own record, and it may still be waiting for an answer.
  * Includes document_ref: unlike listStaffCredentialStatus below, this feeds
  * an ADMIN-ONLY page whose whole purpose is reviewing submitted documents,
  * not the broadly-visible status page.
@@ -411,7 +412,7 @@ export async function listPersonClearancesForVerification(organizationId: string
        pc.organization_id, pc.clearance_id, pc.person_account_id,
        a.login_email as person_login_email,
        ${storedStaffNameSql('pc.organization_id', 'pc.person_account_id')} as person_display_name,
-       om.role as person_role,
+       coalesce(om.role, a.role) as person_role,
        pc.clearance_type_id, ct.name as clearance_name, ct.issuing_authority, ct.validity_months,
        pc.status, pc.issued_on, pc.expires_on, pc.document_ref,
        pc.verified_by_account_id, pc.verified_at, pc.verification_note,
@@ -420,9 +421,10 @@ export async function listPersonClearancesForVerification(organizationId: string
      join pilot.clearance_types ct
        on ct.organization_id = pc.organization_id and ct.clearance_type_id = pc.clearance_type_id
      join pilot.accounts a on a.account_id = pc.person_account_id
-     join pilot.organization_memberships om
-       on om.organization_id = pc.organization_id and om.account_id = pc.person_account_id and om.active_flag
+     left join pilot.organization_memberships om
+       on om.organization_id = pc.organization_id and om.account_id = pc.person_account_id
      where pc.organization_id = $1
+       and (a.organization_id = pc.organization_id or om.account_id is not null)
      order by pc.status = 'submitted' desc, pc.expires_on nulls last, a.login_email`,
     [organizationId],
   );
