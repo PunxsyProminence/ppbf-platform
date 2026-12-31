@@ -6,8 +6,9 @@
  *
  * WHAT IT GIVES
  *   readings  -- one athlete's records of one target, as the readings an
- *                episode is cut from (slice 2 takes them as
- *                `{ day, value, observers, times }`, oldest first). A behaviour
+ *                episode is cut from (slice 2 will take them as
+ *                `{ day, value, observers, times }`, oldest first, in
+ *                its PR 2c). A behaviour
  *                gives one reading per session, its share of chances shown;
  *                energy gives one gym day's check-in answer. Each carries its
  *                gym clock times for TIMING-4, or null when any is not known.
@@ -94,7 +95,7 @@ export interface SplitSession {
  * reading: its day, and its reports' clocks and observers in the form a
  * reading carries them. No share and no chances. The lesson path reads these
  * reports for TIMING-4 and the observer rule before it collapses attempts
- * (lessons.ts judgeLessons), so a caller counts them in the phase their day
+ * (`evaluateValidatedAthleteLesson` in patterns/lessons.ts), so a caller counts them in the phase their day
  * falls in (App Overwatch 8233516023, item 1).
  */
 export interface AllDisputedSession {
