@@ -10,8 +10,8 @@ import type { Client } from 'pg';
 
 import { DELETE, GET as SENT } from '@/app/api/pilot/admin/staff/invitations/route';
 import { GET as STAFF, POST as INVITE } from '@/app/api/pilot/admin/staff/route';
-import { GET as OPEN, POST as ANSWER } from '@/app/api/pilot/auth/gyms/invitations/route';
-import { POST as SWITCH } from '@/app/api/pilot/auth/gyms/route';
+import { POST as ANSWER } from '@/app/api/pilot/auth/gyms/invitations/route';
+import { GET as OPEN, POST as SWITCH } from '@/app/api/pilot/auth/gyms/route';
 import { GYM_A, GYM_B, MARK, startTwoGyms, stopTwoGyms, type DropRule } from '@/src/testing/twoGyms';
 
 import { resolvePrincipal, upsertOrganizationMembership, type SignInMethod } from './auth';
@@ -89,7 +89,7 @@ const invite = async (body: Record<string, unknown> = {}, token?: string) =>
 const sent = async () => (await read(await SENT(request(await adminB(), 'admin/staff/invitations', 'GET')))).body.invitations;
 const withdraw = async (email: unknown, token?: string) =>
   read(await DELETE(request(token ?? await adminB(), 'admin/staff/invitations', 'DELETE', { login_email: email })));
-const open = async (token: string) => (await read(await OPEN(request(token, 'auth/gyms/invitations', 'GET')))).body.invitations;
+const open = async (token: string) => (await read(await OPEN(request(token, 'auth/gyms', 'GET')))).body.invitations;
 const answer = async (token: string, body: Record<string, unknown> = {}) =>
   read(await ANSWER(request(token, 'auth/gyms/invitations', 'POST', { organization_id: GYM_B, role: 'coach', accept: true, ...body })));
 

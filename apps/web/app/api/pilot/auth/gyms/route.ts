@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
 import { ValidationError } from '@/src/server/pilot/errors';
+import { listOpenInvitations } from '@/src/server/pilot/gymInvitations';
 import { listOwnGyms, switchGym } from '@/src/server/pilot/gymSwitch';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -10,7 +11,8 @@ export const dynamic = 'force-dynamic';
 
 /**
  * One login, more than one gym (gymSwitch.ts).
- *   GET   the caller's own gyms, each with its name and their role there.
+ *   GET   the caller's own gyms, each with its name and their role there, and
+ *         the gyms that have asked them to join (gymInvitations.ts).
  *   POST  { organization_id }: move this session to that gym.
  * Neither takes an account: both act on the session's own. requirePrincipal
  * refuses a labelling session and one that still owes a PIN change.
@@ -24,7 +26,8 @@ function privateNoStore(response: NextResponse): NextResponse {
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    return privateNoStore(NextResponse.json({ gyms: await listOwnGyms(principal) }));
+    const [gyms, invitations] = await Promise.all([listOwnGyms(principal), listOpenInvitations(principal)]);
+    return privateNoStore(NextResponse.json({ gyms, invitations }));
   } catch (error) {
     return privateNoStore(jsonError(error));
   }

@@ -1,9 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { isOrganizationAdminRole } from '@/src/server/pilot/access';
+import { requireRole } from '@/src/server/pilot/access';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { listSentInvitations, withdrawInvitation } from '@/src/server/pilot/gymInvitations';
-import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
+import {
+  jsonError,
+  requireMicrosoftAuthenticatedPrincipal,
+  requireMicrosoftOrAttestedLocalPinPrincipal,
+} from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,17 +20,11 @@ export const dynamic = 'force-dynamic';
  *   DELETE  { login_email }: take one back.
  */
 
-async function requireGymAdmin(request: NextRequest) {
-  const principal = await requireMicrosoftAuthenticatedPrincipal(request);
-  if (!isOrganizationAdminRole(principal.role)) {
-    throw new Error('Forbidden: role not allowed');
-  }
-  return principal;
-}
-
 export async function GET(request: NextRequest) {
   try {
-    const principal = await requireGymAdmin(request);
+    // The sign-ins that may read the staff list may read this.
+    const principal = await requireMicrosoftOrAttestedLocalPinPrincipal(request);
+    requireRole(principal, ['organization_admin']);
     return NextResponse.json({ invitations: await listSentInvitations(principal.organizationId) });
   } catch (error) {
     return jsonError(error);
@@ -35,7 +33,8 @@ export async function GET(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const principal = await requireGymAdmin(request);
+    const principal = await requireMicrosoftAuthenticatedPrincipal(request);
+    requireRole(principal, ['organization_admin']);
     const raw: unknown = await request.json().catch(() => null);
     const email = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).login_email : undefined;
     if (typeof email !== 'string' || !email.trim() || email.length > 320 || email.includes('\0')) {

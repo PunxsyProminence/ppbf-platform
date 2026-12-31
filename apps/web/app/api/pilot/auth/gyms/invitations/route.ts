@@ -1,31 +1,22 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { ValidationError } from '@/src/server/pilot/errors';
-import { answerInvitation, listOpenInvitations } from '@/src/server/pilot/gymInvitations';
+import { answerInvitation } from '@/src/server/pilot/gymInvitations';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * A gym has asked the signed-in person to join it (gymInvitations.ts).
- *   GET   the questions still open to them.
- *   POST  { organization_id, role, accept }: their answer to one, `role` as they were shown it.
- * Neither takes an account: both act on the session's own.
+ * The signed-in person's answer to a gym that has asked them to join it
+ * (gymInvitations.ts): { organization_id, role, accept }, `role` as they were
+ * shown it. The open questions come with GET /api/pilot/auth/gyms. It takes no
+ * account: it acts on the session's own.
  */
 
 function privateNoStore(response: NextResponse): NextResponse {
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
-}
-
-export async function GET(request: NextRequest) {
-  try {
-    const principal = await requirePrincipal(request);
-    return privateNoStore(NextResponse.json({ invitations: await listOpenInvitations(principal) }));
-  } catch (error) {
-    return privateNoStore(jsonError(error));
-  }
 }
 
 export async function POST(request: NextRequest) {

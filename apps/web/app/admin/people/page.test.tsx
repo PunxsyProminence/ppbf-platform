@@ -45,7 +45,7 @@ interface MockOptions {
   guardianLinks?: unknown[] | null;
   roster?: unknown[];
   rosterOk?: boolean;
-  onPost?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string };
+  onPost?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string; invited?: boolean };
   // 'network-error': the removal is sent and no answer comes back (ADMINRECS-1).
   onDelete?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string } | 'network-error';
   onPatch?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string };
@@ -104,7 +104,7 @@ function fetchMock(options: MockOptions = {}) {
         return {
           ok: outcome.ok,
           status: outcome.status ?? (outcome.ok ? 200 : 400),
-          json: async () => (outcome.ok ? { ok: true } : { error: outcome.error }),
+          json: async () => (outcome.ok ? { ok: true, ...('invited' in outcome ? { invited: outcome.invited } : {}) } : { error: outcome.error }),
         } as Response;
       }
 
@@ -402,6 +402,15 @@ describe('the invite form', () => {
     fireEvent.click(screen.getByRole('button', { name: /Change unlisted@example\.com To Coach/i }));
     await waitFor(() => expect(posted).toHaveLength(2));
     expect(posted[1]).toEqual({ login_email: 'unlisted@example.com', role: 'coach', confirm_role_change_from: 'staff' });
+  });
+
+  test('someone with a login at another gym is said to be asked, never to be in the gym', async () => {
+    await openInviteTab({ roster: ROSTER, members: [], onPost: () => ({ ok: true, status: 202, invited: true }) });
+    fireEvent.change(screen.getByLabelText(/^Email address$/i), { target: { value: 'visitor@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add To My Gym/i }));
+    expect(await screen.findByText(/visitor@example\.com already has a login, so they have been asked to join your gym as a coach\. They are not in your gym until they accept\./i)).toBeTruthy();
+    expect(screen.queryByText(/is now a/i)).toBeNull();
+    expect((screen.getByLabelText(/^Email address$/i) as HTMLInputElement).value).toBe('');
   });
 
   test('a role an invite cannot change is said plainly, with nothing armed', async () => {
