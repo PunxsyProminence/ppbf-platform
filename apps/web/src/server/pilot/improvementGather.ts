@@ -80,6 +80,7 @@ export interface GatherTemplate {
   }[];
 }
 
+/** "planned" is work not begun. No writer can tell that yet: the loader reads slice 9's unknown as unknown (ruling 8248499609). */
 export const DELIVERIES = ['delivered', 'planned', 'not_delivered', 'unknown'] as const;
 export type Delivery = (typeof DELIVERIES)[number];
 
@@ -152,6 +153,8 @@ export type EarlierStanding =
   | { state: 'not_known'; why: 'not_read_yet' | 'cannot_be_identified' | 'some_work_names_no_option' | 'some_work_names_no_level' }
   /** Done as a workout's step; the counts are the option's own work, none of it delivered or unknown. */
   | ({ state: 'not_known'; why: 'done_in_a_workout' } & Record<Delivery, number>)
+  /** A held drill version with no level left, on its own option: the counts are its work at levels it no longer has (ruling 8248499609). */
+  | ({ state: 'not_known'; why: 'done_at_a_level_no_longer_held' } & Record<Delivery, number>)
   | { state: 'not_tried_yet' }
   | ({ state: 'recorded' } & Record<Delivery, number>);
 
@@ -366,6 +369,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
   let namesNoOption = 0;
   // Drill versions with work at a level the drill does not have (none recorded): their other levels are not known.
   const levelNotKnown = new Set<string>();
+  // [lineage, version] of each held drill version with no level left: its work at a level it no longer has, by delivery.
+  const goneLevel = new Map<string, Record<Delivery, number>>();
   // [lineage, level] of each drill step of a workout version done (delivered or unknown); a null level is any level.
   const doneInAWorkout = new Set<string>();
   const earlier = input.earlierWork;
@@ -383,7 +388,15 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
       if (!facts) { noLongerHeld += 1; continue; }
       if (drill && !levelsOf(facts as GatherDrill).includes(option.demandLevel)) {
         // A level named and gone is not held either; work naming no level leaves the version's levels not known.
-        if (option.demandLevel !== null) { noLongerHeld += 1; continue; }
+        if (option.demandLevel !== null) {
+          noLongerHeld += 1;
+          if (levelsOf(facts as GatherDrill).includes(null)) {
+            const gone = goneLevel.get(at(option.lineage, option.version)) ?? { delivered: 0, planned: 0, not_delivered: 0, unknown: 0 };
+            gone[delivery] += 1;
+            goneLevel.set(at(option.lineage, option.version), gone);
+          }
+          continue;
+        }
         levelNotKnown.add(at(option.lineage, option.version));
       }
       const identity: OptionIdentity = { kind: option.kind, lineage: option.lineage, version: option.version, demandLevel: drill ? option.demandLevel : null };
@@ -459,6 +472,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     }
     if (counts) return { state: 'recorded', ...counts };
     if (identity.kind === 'drill' && levelNotKnown.has(at(identity.lineage, identity.version))) return { state: 'not_known', why: 'some_work_names_no_level' };
+    const gone = identity.kind === 'drill' && identity.demandLevel === null ? goneLevel.get(at(identity.lineage, identity.version)) : undefined;
+    if (gone) return { state: 'not_known', why: 'done_at_a_level_no_longer_held', ...gone };
     return namesNoOption > 0 ? { state: 'not_known', why: 'some_work_names_no_option' } : { state: 'not_tried_yet' };
   };
 

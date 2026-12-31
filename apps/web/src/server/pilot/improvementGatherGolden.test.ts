@@ -99,6 +99,7 @@ const base = (over: Partial<GatherInput> = {}): GatherInput => ({
 const jabUpToC = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: levels({ B: 'light_technical', C: 'controlled_sparring' }) });
 const JAB1 = drill('jab', { skill_id: CODE, superseded_at: OLD, name: 'Jab on the line' });
 const JAB_AB = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: levels().slice(0, 2) });
+const JAB_NONE = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: [] });
 const JAB2 = drill('jab', { skill_id: CODE, version: 2, name: 'Jab on the line' });
 const OUT1 = drill('out', { superseded_at: OLD, name: 'Hook bag rounds' });
 const OUT2 = drill('out', { version: 2, name: 'Hook bag rounds' });
@@ -305,6 +306,10 @@ const CASES: readonly GoldenCase[] = [
       + 'and level held is still listed, and the other level reads not tried yet',
     input: base({ drills: [JAB_AB], earlierWork: read(did(OUT, 'A'), did(OUT, 'B', 'planned'), didWorkout(template('t-gone', [step(1, JAB, 'A')])),
       did(JAB_AB, 'C'), did(JAB_AB, 'B')) }) },
+  // Ruling 8248499609: a held version with no level left was done, so its own option never says "not tried yet".
+  { id: 'earlier-work-every-level-gone', covers: 'work on a held drill version that has no level left, one piece delivered and one not delivered: '
+      + 'counted in the note, and the version\'s own option says it was done before at a level it no longer has, each piece with its state',
+    input: base({ drills: [JAB_NONE], earlierWork: read(did(JAB_NONE, 'B'), did(JAB_NONE, 'C', 'not_delivered')) }) },
   { id: 'throws-delivery', covers: 'earlier work with a delivery state that is not one',
     input: base({ earlierWork: read({ ...did(JAB, 'A'), delivery: 'done' as 'delivered' }) }) },
   { id: 'throws-linked-drill', covers: 'a live easier link names a lineage with no version supplied', input: base({ easierLinks: [link('jab', 'missing')] }) },
@@ -374,7 +379,7 @@ describe('gather options golden vectors', () => {
       'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_option_no_longer_held', 'earlier_work_planned_or_not_delivered', 'energy_has_no_skill_code',
       'harder_option_not_used_for_energy', 'linked_drill_has_no_current_version', 'newer_version_level_not_on_drill', 'next_demand_level_not_on_drill',
       'no_demand_level_above', 'uncoded_drills']);
-    expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_in_a_workout', 'not_known:not_read_yet',
+    expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_at_a_level_no_longer_held', 'not_known:done_in_a_workout', 'not_known:not_read_yet',
       'not_known:some_work_names_no_level', 'not_known:some_work_names_no_option', 'not_tried_yet:', 'recorded:']);
     expect(uniq(options.map((o) => o.limits.status))).toEqual(['clear', 'confirm_first', 'not_ordered', 'past_limit']);
     expect(uniq(facts.flatMap((f) => [f.skillCode.primaryMark, ...f.levelMarks.map((m: Out) => m.mark)]))).toEqual(['draft', 'not_checked', 'not_draft']);
@@ -408,6 +413,12 @@ describe('gather options golden vectors', () => {
         // Done in a workout keeps the option's own counts, none of them delivered or unknown (ruling 2, point 1).
         if (o.earlier.why === 'done_in_a_workout') {
           expect([id, o.key, o.earlier, counts.delivered + counts.unknown]).toEqual([id, o.key, { state: 'not_known', why: 'done_in_a_workout', ...counts }, 0]);
+        } else if (o.earlier.why === 'done_at_a_level_no_longer_held') {
+          // Its counts are the work on its version at a level, which that version (with none left) does not have.
+          const gone = work.executions.filter((e) => e.option?.kind === 'drill' && e.option.lineage === o.identity.lineage
+            && e.option.version === o.identity.version && e.option.demandLevel !== null);
+          const goneCounts = Object.fromEntries(DELIVERIES.map((d) => [d, gone.filter((e) => e.delivery === d).length]));
+          expect([id, o.key, o.identity.demandLevel, named.length, o.earlier]).toEqual([id, o.key, null, 0, { state: 'not_known', why: 'done_at_a_level_no_longer_held', ...goneCounts }]);
         } else {
           expect([id, o.key, o.earlier]).toEqual([id, o.key, named.length > 0 ? { state: 'recorded', ...counts } : expect.not.objectContaining({ state: 'recorded' })]);
         }

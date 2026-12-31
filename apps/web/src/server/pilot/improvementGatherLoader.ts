@@ -27,7 +27,8 @@
  * EARLIER WORK (PR 2b; GO change 1). The athlete's current executions (slice 9's own reader, listExecutions, as the
  * privacy tier on its option columns asks), only those whose protocol version names the target's exact behaviour key,
  * every one. Each gives the option it names (none before slice 9) and its delivery: design 4.1's rule 1, delivered is
- * any adherence but not_delivered and unknown; unknown work not started and still in progress is planned. For each
+ * any adherence but not_delivered and unknown; unknown is unknown. No stored row is planned: an execution exists because
+ * somebody started it, and an empty start only means the page could not vouch for its clock (ruling 8248499609). For each
  * option: every version of a drill's lineage, or a workout's version and its lineage's current one, with their steps,
  * gym drills and detail, in the same snapshot. A version the gym no longer holds is not supplied, and the pure module
  * counts it (C-11). Work never adds workouts of its own (change 7). No protocol names energy, so energy's earlier work
@@ -152,8 +153,8 @@ async function earlierWorkOf(org: string, athleteId: string, behaviourKey: strin
   }));
 }
 
-/** Design 4.1, rule 1: delivered is any adherence but not_delivered and unknown. Unknown work not started, still in progress, is planned. */
-function deliveryOf(execution: Pick<InterventionExecutionRow, 'adherence' | 'status' | 'actual_start'>): Delivery {
+/** Design 4.1, rule 1: delivered is any adherence but not_delivered and unknown. Unknown is unknown: never planned (ruling 8248499609). */
+function deliveryOf(execution: Pick<InterventionExecutionRow, 'adherence'>): Delivery {
   const { adherence } = execution;
   switch (adherence) {
     case 'delivered_as_planned':
@@ -163,7 +164,7 @@ function deliveryOf(execution: Pick<InterventionExecutionRow, 'adherence' | 'sta
     case 'not_delivered':
       return 'not_delivered';
     case 'unknown':
-      return execution.status === 'in_progress' && execution.actual_start === null ? 'planned' : 'unknown';
+      return 'unknown';
     default: {
       const never: never = adherence;
       throw new Error(`execution_adherence_not_known: ${String(never)}`);

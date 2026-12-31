@@ -252,6 +252,8 @@ interface Work {
   adherence: string; status?: string; started?: boolean;
   /** A correction: the execution this one supersedes, whose lineage it is on. */
   corrects?: string;
+  /** Delivered session days, as record_delivery stores them. */
+  days?: readonly string[];
 }
 
 /** An execution, completed and started unless it says otherwise; a correction is version 2 of what it corrects. */
@@ -261,12 +263,12 @@ async function work(org: string, w: Work) {
     `insert into pilot.intervention_executions
        (organization_id, execution_id, lineage_id, version, supersedes_execution_id, athlete_id, protocol_id, protocol_version,
         recorded_by_account_id, actual_start, status, adherence, deviations, stop_change_reason, correction_reason,
-        option_kind, option_lineage_id, option_version, option_demand_level, option_recorded_on)
+        option_kind, option_lineage_id, option_version, option_demand_level, option_recorded_on, delivered_session_days)
      values ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9, $10, $11, 'Made-up deviation', 'Made-up reason', 'Made-up correction',
-             $12, $13, $14, $15, $16)`,
+             $12, $13, $14, $15, $16, $17::date[])`,
     [org, w.id, w.corrects ?? w.id, w.corrects ? 2 : 1, w.corrects ?? null, w.athlete, w.protocol ?? 'pro-jab', w.coach,
       w.started === false ? null : new Date('2026-06-01T17:00:00Z'), w.status ?? 'completed', w.adherence,
-      kind, lineage, version, level, kind === null ? null : '2026-06-01'],
+      kind, lineage, version, level, kind === null ? null : '2026-06-01', w.days ?? null],
   );
 }
 
@@ -432,15 +434,17 @@ beforeAll(async () => {
   const a = { athlete: WORKER, coach: COACH_A };
   for (const w of [
     { id: 'w-jab2-b', option: ['drill', 'jab', 2, 'B'], adherence: 'delivered_as_planned' },
-    // Detail 1 of 8247889925: one option, a delivered, a planned and a not-delivered piece, each kept.
-    { id: 'w-jab2-b-plan', option: ['drill', 'jab', 2, 'B'], adherence: 'unknown', status: 'in_progress', started: false },
+    // Detail 1 of 8247889925, as 8248499609 restates it: one option, a delivered, an unknown and a not-delivered piece.
+    { id: 'w-jab2-b-unk', option: ['drill', 'jab', 2, 'B'], adherence: 'unknown', status: 'in_progress', started: false },
     { id: 'w-jab2-b-not', option: ['drill', 'jab', 2, 'B'], adherence: 'not_delivered' },
     // An older version the gym runs.
     { id: 'w-jab1-a', option: ['drill', 'jab', 1, 'A'], adherence: 'delivered_with_deviations' },
     { id: 'w-t-jab', option: ['workout', 't-jab', 1, null], adherence: 'under_delivered' },
     { id: 'w-easy-a', option: ['drill', 'easy', 1, 'A'], adherence: 'not_delivered' },
-    // Planned: unknown, in progress, not started. Unknown: unknown and completed, or unknown and started.
+    // Unknown however it stands, never planned (ruling 8248499609): in progress with no start stored, completed with
+    // none, in progress and started, and in progress with no start but session days recorded (the reviews' case).
     { id: 'w-easy-b', option: ['drill', 'easy', 1, 'B'], adherence: 'unknown', status: 'in_progress', started: false },
+    { id: 'w-plain-days', option: ['drill', 'plain', 1, 'C'], adherence: 'unknown', status: 'in_progress', started: false, days: ['2026-06-01', '2026-06-02'] },
     { id: 'w-easy-c', option: ['drill', 'easy', 1, 'C'], adherence: 'unknown', started: false },
     { id: 'w-jab2-c', option: ['drill', 'jab', 2, 'C'], adherence: 'unknown', status: 'in_progress' },
     // Versions the gym does not hold (C-11): no foreign key names them.
@@ -879,12 +883,13 @@ describe('earlier work', () => {
   test("the athlete's current work on this key, each with its delivery; the rest left out, and the list still given", async () => {
     const { result, input } = await traced(() => loader.loadImprovementGather(coachA, WORKER, USUAL));
     const list = listed(result);
-    // Sixteen current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
+    // Seventeen current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
     if (input?.earlierWork.state !== 'read') throw new Error(`earlier work not read: ${JSON.stringify(input?.earlierWork)}`);
-    expect(input.earlierWork.executions.length).toBe(16);
+    expect(input.earlierWork.executions.length).toBe(17);
+    expect(input.earlierWork.executions.filter((e) => e.delivery === 'planned')).toEqual([]);
     expect(list.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([
       { note: 'earlier_work_option_no_longer_held', count: 3 },
-      { note: 'earlier_work_planned_or_not_delivered', count: 5 },
+      { note: 'earlier_work_planned_or_not_delivered', count: 3 },
     ]);
     // Detail 2: only the option and the delivery leave the loader; nothing else of the row reaches the list.
     expect(new Set(input.earlierWork.executions.map((e) => Object.keys(e).sort().join()))).toEqual(new Set(['delivery,option']));
@@ -893,13 +898,13 @@ describe('earlier work', () => {
       expect([text, JSON.stringify(list).includes(text)]).toEqual([text, false]);
     }
     // Detail 1: one option keeps each piece with its own state. Another athlete's and gym B's work is not counted.
-    expect(option(list, 'drill', 'jab', 2, 'B')?.earlier).toEqual(recorded({ delivered: 1, planned: 1, not_delivered: 1 }));
+    expect(option(list, 'drill', 'jab', 2, 'B')?.earlier).toEqual(recorded({ delivered: 1, unknown: 1, not_delivered: 1 }));
     // Delivered: as planned, with deviations, under delivered.
     expect(option(list, 'drill', 'jab', 1, 'A')?.earlier).toEqual(recorded({ delivered: 1 }));
     expect(option(list, 'workout', 't-jab', 1, null)?.earlier).toEqual(recorded({ delivered: 1 }));
-    // Not delivered twice (the correction's current version counts, its old one does not), planned, and unknown twice.
+    // Not delivered twice (the correction's current version counts, its old one does not), and unknown, three ways.
     expect(option(list, 'drill', 'easy', 1, 'A')?.earlier).toEqual(recorded({ not_delivered: 2 }));
-    expect(option(list, 'drill', 'easy', 1, 'B')?.earlier).toEqual(recorded({ planned: 1 }));
+    expect(option(list, 'drill', 'easy', 1, 'B')?.earlier).toEqual(recorded({ unknown: 1 }));
     expect(option(list, 'drill', 'easy', 1, 'C')?.earlier).toEqual(recorded({ unknown: 1 }));
     expect(option(list, 'drill', 'jab', 2, 'C')?.earlier).toEqual(recorded({ unknown: 1 }));
     for (const level of ['A', 'B', 'C']) expect([level, option(list, 'drill', 'sec', 1, level)?.earlier]).toEqual([level, { state: 'not_tried_yet' }]);
@@ -922,11 +927,15 @@ describe('earlier work', () => {
     expect(input.templates.filter((t) => t.lineage_id === 't-two').map((t) => t.version).sort()).toEqual([1, 2]);
     expect(input?.templates.filter((t) => t.lineage_id === 't-two').map((t) => [t.version, t.items.map((i) => [i.drill_lineage_id, i.scale_level])]))
       .toEqual(expect.arrayContaining([[1, [['plain', 'A']]], [2, [['plain', 'B']]]]));
-    // The plain drill, a step of both, is still not listed.
-    expect(keysOf([...list.options, ...list.pastALimit]).filter((key) => key.startsWith('drill plain'))).toEqual([]);
-    // Detail 3: work at a level slip v2 does not have is in the note, not listed, and slip v2 is not made unknown.
+    // The plain drill, a step of both, is not listed for it: only plain C, for its own work, which had sessions
+    // delivered and no start stored. It shows, as unknown.
+    expect(keysOf([...list.options, ...list.pastALimit]).filter((key) => key.startsWith('drill plain'))).toEqual(['drill plain v1 C']);
+    expect(vias(option(list, 'drill', 'plain', 1, 'C'))).toEqual(['earlier_work']);
+    expect(option(list, 'drill', 'plain', 1, 'C')?.earlier).toEqual(recorded({ unknown: 1 }));
+    // Detail 3: work at a level slip v2 does not have is in the note and not listed. slip v2 has no level left, so its
+    // own option says it was done before, at a level it no longer has (ruling 8248499609), never "not tried yet".
     expect(option(list, 'drill', 'slip', 2, 'C')).toBeUndefined();
-    expect(option(list, 'drill', 'slip', 2, null)?.earlier).toEqual({ state: 'not_tried_yet' });
+    expect(option(list, 'drill', 'slip', 2, null)?.earlier).toEqual({ state: 'not_known', why: 'done_at_a_level_no_longer_held', ...none, delivered: 1 });
   });
 
   test("another key's work counts for that key only; a row naming no option is counted, and nothing is then 'not tried yet'", async () => {
