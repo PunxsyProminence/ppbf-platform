@@ -226,6 +226,8 @@ describe('the engine version saved in algorithm_version', () => {
     'tiers@3': 'b7d7ac8229beea030b6fd57c721fe9edcba6fb00dbc7f0fcd5b3814d495fc05e',
     // A tap in a pose draft that is not closed is left out of the evidence read (ALGO-POSE-SLICE-3A).
     'tiers@4': '4276b3dddfd816ae50b3cf604ab42c2adc1de7cab910fb82a9ed6f4fe5bca265',
+    // Chances at one instant keep one order, and the latest misses are counted an instant at a time (ALGO-TIER-TIES).
+    'tiers@5': '42bcc329b869402bf5bbb0551486a0ec9dfff0bbd1007bc3a0c14fda183c7afb',
   };
 
   const WEB = path.resolve(__dirname, '../../..');
@@ -303,8 +305,8 @@ describe('the engine version saved in algorithm_version', () => {
 
   test('the current version names the current fingerprint, and the saved version carries it', () => {
     const { fingerprint } = engine();
-    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@4', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
-    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@4+${fingerprint.slice(0, 12)}`);
+    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@5', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
+    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@5+${fingerprint.slice(0, 12)}`);
     expect(PATTERN_ALGORITHM_VERSION).toMatch(/^[^\s]+$/);
   });
 

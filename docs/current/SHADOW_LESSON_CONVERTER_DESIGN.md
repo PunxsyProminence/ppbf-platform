@@ -238,7 +238,7 @@ Measured on made-up records in the builder's container, for one lesson of one at
 | two years, 2 athletes | 4,992 | 1.0 s | 22 s | 6.1 s |
 | two years, 11 athletes | 27,456 | 2.8 s | 116 s | 49 s |
 
-The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job must keep time in mind when it calls this:** on a long record such a lesson costs minutes, every night. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`tiers@4`), so it is not changed here.
+The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job must keep time in mind when it calls this:** on a long record such a lesson costs minutes, every night. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`PATTERN_ENGINE_VERSION` in `knowledgeLadderWriter.ts`), so it is not changed here.
 
 No outside source was opened for any call in this section, and none is cited.
 

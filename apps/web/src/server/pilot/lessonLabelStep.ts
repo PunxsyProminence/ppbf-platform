@@ -2,7 +2,7 @@ import { gymDayIso } from '../../lib/gymTime';
 import { LESSON_LABELS, type LessonLabel } from './learningPolicies';
 import { isEffectRuleRegression, lessonLabelText, type ConvertedLessonPolicies, type LessonLabelRules } from './lessonPolicyConverter';
 import type { LessonRangeBlocker, LessonRecordBlocker } from './lessonTestedRange';
-import { collapseToEpisodes } from './patterns/episodes';
+import { collapseToEpisodes, plainOrder } from './patterns/episodes';
 import { admitObservations } from './patterns/evidence';
 import { buildSessionRateSeries } from './patterns/inference/drift';
 import { assessRulingC, type ImprovementDirection } from './patterns/inference/singleCase';
@@ -477,18 +477,21 @@ export function watchLessonLabel(input: LessonLabelInput & {
       );
       const found: LessonTakeBack[] = [];
 
-      // By time, then by reading id.
-      const inOrder = (left: BehaviourObservation, right: BehaviourObservation): number => (
-        at(left) - at(right) || left.observationId.localeCompare(right.observationId)
-      );
       // Rule 1 (calls G and K): faults in a row, in any setting, each in a session back inside the baseline range or worse.
+      // Nobody knows which of the chances at one instant came last, so an instant is one step (ALGO-TIER-TIES): one
+      // chance at it that is not such a fault ends the run, and faults alone add all of them.
       const backInside = new Set(sinceLook.filter((session) => session.rate >= best).map((session) => session.sessionId));
+      const isFault = (chance: BehaviourObservation) => chance.polarity === 'occurrence' && backInside.has(chance.sessionId);
+      // A stable sort: chances at one instant keep the collapse's order, by episode key.
+      const watched = chances.filter(({ sessionId }) => !early.has(sessionId)).sort((left, right) => plainOrder(at(left), at(right)));
       let run = 0;
-      for (const chance of chances.filter(({ sessionId }) => !early.has(sessionId)).sort(inOrder)) {
-        run = chance.polarity === 'occurrence' && backInside.has(chance.sessionId) ? run + 1 : 0;
+      for (let start = 0, end = 1; start < watched.length; start = end, end = start + 1) {
+        while (end < watched.length && at(watched[end]) === at(watched[start])) end += 1;
+        const instant = watched.slice(start, end);
+        run = instant.every(isFault) ? run + instant.length : 0;
         // Each session it happens in is told, so that a correction of one relapse hides no other.
-        if (run >= labelRules.regressionAfterConsecutive && !found.some((each) => each.sessionId === chance.sessionId)) {
-          found.push(takeBack('FAULTS_IN_A_ROW', null, chance.observedAt, chance.sessionId));
+        for (const chance of run >= labelRules.regressionAfterConsecutive ? instant : []) {
+          if (!found.some((each) => each.sessionId === chance.sessionId)) found.push(takeBack('FAULTS_IN_A_ROW', null, chance.observedAt, chance.sessionId));
         }
       }
 

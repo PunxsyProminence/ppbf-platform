@@ -174,7 +174,7 @@ const CASES: GoldenCase[] = [
     ...PAIR, ...TWO_CONTEXTS([1, 3, 5]), ...together({ back: 7, key: 'both' }, { 'coach-1': false, 'coach-2': false })]),
   tiersCase('established', 'every number met', ESTABLISHED),
   tiersCase('lapsed', 'the two latest chances missed: established lapses, pattern stands', [...ESTABLISHED, ...taps([0, 0], { shown: false })]),
-  tiersCase('lapsed-by-a-tie', 'a hit and a miss at one instant are ordered by id, so two misses end the record', [
+  tiersCase('stands-by-a-tie', 'a hit and a miss at one instant: nobody knows which came last, so one miss ends the record and established stands', [
     ...ESTABLISHED, { id: 'tie-2', back: 0, minutes: 0, key: 't2', shown: false }, { id: 'tie-1', back: 0, minutes: 0, key: 't1' },
     { back: 0, minutes: 30, key: 't3', shown: false }]),
   tiersCase('seen-once', 'a single occurrence, and its cause leads', [...PAIR, ...taps([1])]),
@@ -401,12 +401,12 @@ describe('pattern tier golden vectors', () => {
     };
     expect(Object.fromEntries(['emerging', 'pattern-two-coaches', 'pattern-double-coded', 'established', 'lapsed', 'lapsed-all', 'share-on-the-line',
       'low-share', 'no-calibration-bar', 'uncalibrated', 'one-answer-window', 'one-answer-always', 'share-missed', 'held-by-uncalibrated',
-      'lapsed-by-a-tie', 'second-phase-missed', 'session-on-the-edge', 'film-contradicts', 'nameless-agrees', 'just-calibrated', 'nearest-window-with-a-kappa', 'judged-when-the-second-coach-reads', 'disputed-beside-uncalibrated',
+      'stands-by-a-tie', 'second-phase-missed', 'session-on-the-edge', 'film-contradicts', 'nameless-agrees', 'just-calibrated', 'nearest-window-with-a-kappa', 'judged-when-the-second-coach-reads', 'disputed-beside-uncalibrated',
       'two-coaches-no-pair', 'film-against-uncalibrated', 'stored-approved', 'stored-approved-one-short'].map((id) => [id, tierOf(id)]))).toEqual({
       emerging: 'emerging', 'pattern-two-coaches': 'pattern', 'pattern-double-coded': 'pattern', established: 'established', lapsed: 'pattern',
       'lapsed-all': null, 'share-on-the-line': 'emerging', 'low-share': null, 'no-calibration-bar': null, uncalibrated: null, 'one-answer-window': 'emerging',
       'one-answer-always': null, 'share-missed': null, 'held-by-uncalibrated': null, 'film-contradicts': null, 'nameless-agrees': 'established',
-      'lapsed-by-a-tie': 'pattern', 'second-phase-missed': null, 'session-on-the-edge': 'emerging', 'just-calibrated': 'emerging', 'nearest-window-with-a-kappa': null, 'judged-when-the-second-coach-reads': 'emerging',
+      'stands-by-a-tie': 'established', 'second-phase-missed': null, 'session-on-the-edge': 'emerging', 'just-calibrated': 'emerging', 'nearest-window-with-a-kappa': null, 'judged-when-the-second-coach-reads': 'emerging',
       'disputed-beside-uncalibrated': 'established', 'two-coaches-no-pair': 'pattern', 'film-against-uncalibrated': null, 'stored-approved': 'established', 'stored-approved-one-short': null,
     });
   });
