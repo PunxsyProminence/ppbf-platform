@@ -327,7 +327,7 @@ function emptyShadowCounts() {
     shadowFlaggedConversations: 0, shadowFlaggedMessagesDeleted: 0,
     shadowGymMessagesScrubbed: 0, shadowGymTitlesScrubbed: 0, shadowGymFeedbackScrubbed: 0,
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
-    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, shadowGymBehaviourNotesScrubbed: 0,
+    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, improvementDrafts: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
@@ -1461,6 +1461,22 @@ async function deidentifyBehaviourObservationsDrafts(client, tables, athlete, to
   return result.rowCount ?? 0;
 }
 
+/* The lists of options a coach asked for (pilot.improvement_drafts, ALGO-IMPROVE slice 12) take the same
+   token; the limit rows (which the audit log ties to the athlete), the request key, the gap and the decision
+   go, and the time is cut to the day, as for chat rows: an outcome's is its decision's audit row's. Their own
+   rules keep words out. Before the athlete row goes, whose trigger deletes a list still naming them. */
+async function deidentifyImprovementDrafts(client, tables, athlete, token) {
+  if (!tables.improvementDrafts) return 0;
+  const result = await client.query(
+    `update pilot.improvement_drafts
+        set athlete_id = $3, limit_rows = null, request_key = null, gap_id = null, decision_id = null,
+            created_at = date_trunc('day', created_at), deidentified_at = now()
+      where organization_id = $1 and athlete_id = $2`,
+    [athlete.organization_id, athlete.athlete_id, token],
+  );
+  return result.rowCount ?? 0;
+}
+
 /* The learning-loop tables admit a name scrub only as exactly what the purge's
    pattern makes of the text (their guards read pilot.name_scrub_pattern), so
    the pattern is set for the transaction around the scrub and cleared after:
@@ -1733,6 +1749,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const behaviourHere = await deidentifyBehaviourObservations(client, tables, athlete, token, knownNames);
       const windowsHere = await deidentifyBehaviourObservationsWindows(client, tables, athlete, token);
       const draftsHere = await deidentifyBehaviourObservationsDrafts(client, tables, athlete, token);
+      const improvementDraftsHere = await deidentifyImprovementDrafts(client, tables, athlete, token);
       const removed = await client.query(
         'delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id',
         key,
@@ -1757,6 +1774,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       shadowHere.behaviourObservations = behaviourHere;
       shadowHere.behaviourObservationsWindows = windowsHere;
       shadowHere.behaviourObservationsDrafts = draftsHere;
+      shadowHere.improvementDrafts = improvementDraftsHere;
       if (removed.rows.length > 0) {
         for (const login of linked.rows) {
           /* A retired athlete login keeps only what refusing its sign-in needs:
@@ -2373,6 +2391,7 @@ function shadowCountsFor(shadow, prefix, suffix) {
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservations,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_windows${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsWindows,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsDrafts,
+    [`${prefix.replace('delete_', 'deidentify_')}improvement_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.improvementDrafts,
   };
 }
 
@@ -2475,6 +2494,7 @@ async function main() {
               to_regclass('pilot.behaviour_observations') is not null as "behaviourObservations",
               to_regclass('pilot.behaviour_observations_windows') is not null as "behaviourObservationsWindows",
               to_regclass('pilot.behaviour_observations_drafts') is not null as "behaviourObservationsDrafts",
+              to_regclass('pilot.improvement_drafts') is not null as "improvementDrafts",
               exists (select 1 from information_schema.columns
                        where table_schema = 'pilot' and table_name = 'shadow_near_misses'
                          and column_name = 'athlete_note') as "painReportNotes",
