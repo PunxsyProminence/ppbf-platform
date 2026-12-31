@@ -390,8 +390,17 @@ The lists of options a coach asked for (`pilot.improvement_drafts`, ALGO-IMPROVE
 anonymous code as the athlete's reports. The cleanup also empties the limit rows, whose ids the audit log keeps
 beside the athlete's, the request key, and the links to the gap and the decision. It cuts the time each list
 was made to the day, because an outcome can be written at the same moment as its decision's audit row, which
-leads to the athlete. The table refuses the known name and word keys, limit row ids under their known keys, and
-any text with a space in it, so there is nothing to scrub. A purged list keeps the gym, the maker, the target,
+leads to the athlete. The writer (`improvementDrafts.ts`) builds each list from fixed key names, so it holds no
+name, stop rule or step typed in words, and the table refuses the known name and word keys, limit row ids under
+their known keys, and any text with a space in it, in the list and the confirmations (not in its other columns),
+so there is nothing to scrub in a list. A list names each drill and workout by its version, and a reader takes
+the name from that version. So the cleanup scrubs the person's name, across the gym, from the drill and workout
+names and the steps named in words that a person typed in the app, in that version and the ones after it. It
+leaves the names the content import wrote as they are, also in a version where a coach edited something else:
+an import cannot name a member, and its words are often surnames. A version counts as imported unless an in-app
+edit's audit row names it (with no audit table, every match is scrubbed), and a typed name the same as an
+imported one of its own lineage is left too. A scrubbed current name that would equal another current name
+takes its own row's id. A purged list keeps the gym, the maker, the target,
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
 option went past it), counts of earlier work, the options and the outcome. The maker, the day and the option can
 still lead to the athlete's id through the audit log, which keeps the decision's medical status entry, so slice
