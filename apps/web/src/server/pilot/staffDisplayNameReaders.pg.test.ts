@@ -325,7 +325,8 @@ describe('staff lists read the typed name behind the gate (Q1 part B)', () => {
     const named = new Map(status.filter((row) => row.clearance_type_id === 'ct-sdr').map((row) => [row.account_id, row.staff_display_name]));
     expect(named.get(COACH)).toBe('Jordan Rivera');
     expect(named.get(ADMIN)).toBe('Pat Office');
-    expect(named.get(LAPSED)).toBeNull();
+    // The list is of who works here: a coach whose membership here is off is not on it, by any name.
+    expect(named.has(LAPSED)).toBe(false);
   });
 
   test("the admin's One Percent Club signature and the staff profile subject use the typed name; another gym's name is never read", async () => {
