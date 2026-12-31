@@ -416,46 +416,6 @@ export interface LoadRead {
 
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : Number.NaN);
 
-/**
- * A load read is the weeks ending on `lastDay` only when its asOf is on that gym day, it ran after that day ended, and no
- * session of that day was open, because the coverage leaves an open session out of `attended` (slice 6; slice 7 reads
- * the same checks, App Overwatch 8227183934 item 8).
- */
-export function loadReadRefusal(read: Pick<LoadRead, 'asOf' | 'readAt' | 'openSessions'>, lastDay: string)
-  : 'READ_NOT_ON_SPAN_END' | 'DAY_NOT_ENDED' | 'SESSION_OPEN' | null {
-  if (gymDayIso(read.asOf) !== lastDay) return 'READ_NOT_ON_SPAN_END';
-  if (!((gymDayIso(read.readAt) ?? '') > lastDay)) return 'DAY_NOT_ENDED';
-  return read.openSessions !== 0 ? 'SESSION_OPEN' : null;
-}
-
-/** The read's five weeks, newest first, with asOf on `lastDay`: week 0 is the seven days ending on it, as the read counts them. */
-export function loadWeeks(coverage: readonly WeeklyCoverageRow[], athleteId: string, lastDay: string): LoadWeek[] {
-  return readLoadWeekCoverage(coverage, athleteId).map((week) => Object.freeze({
-    fromDay: daysBefore(lastDay, week.week_index * 7 + 6),
-    toDay: daysBefore(lastDay, week.week_index * 7),
-    attended: week.attended,
-    rated: week.rated,
-    status: week.attended > 0
-      ? (week.rated === week.attended ? 'fully_rated' as const : 'not_fully_rated' as const)
-      : (week.status === 'rest_marked' ? 'rest_marked' as const : 'not_logged' as const),
-  }));
-}
-
-/**
- * One week's rows, this athlete's only, against its coverage: true when they cannot hold. Counts that differ from the
- * coverage's, a number that is not a count, a week with not one coverage row or with more rated than attended, a load
- * with no session, or a row dated outside its week.
- */
-export function loadWeekRowsDisagree(loads: readonly WeeklyLoadRow[], covered: readonly WeeklyCoverageRow[], week: LoadWeek): boolean {
-  const outside = (day: string | null | undefined) => typeof day === 'string' && (day < week.fromDay || day > week.toDay);
-  const counted = loads.reduce((sum, row) => sum + count(row.session_count), 0);
-  const load = loads.reduce((sum, row) => sum + count(row.week_load), 0);
-  return counted !== week.rated || !Number.isFinite(load) || covered.length !== 1 || week.rated > week.attended
-    || loads.some((row) => count(row.session_count) === 0 && count(row.week_load) !== 0)
-    || loads.some((row) => outside(row.newest_day))
-    || covered.some((row) => outside(row.newest_day) || [row.attended, row.rated, row.marked_days].some((value) => Number.isNaN(count(value))));
-}
-
 function loadCost(
   span: { readonly firstDay: string; readonly lastDay: string } | null,
   athleteId: string,
@@ -472,25 +432,45 @@ function loadCost(
   // A week total is not the episode's cost unless the first week starts on its first day (8224441495).
   if (spanDays % 7 !== 0) return none('SPAN_NOT_WHOLE_WEEKS');
   if (read === null) return none('LOAD_NOT_READ');
-  const readRefusal = loadReadRefusal(read, span.lastDay);
-  if (readRefusal !== null) return none(readRefusal);
+  if (gymDayIso(read.asOf) !== span.lastDay) return none('READ_NOT_ON_SPAN_END');
+  if (!((gymDayIso(read.readAt) ?? '') > span.lastDay)) return none('DAY_NOT_ENDED');
+  if (read.openSessions !== 0) return none('SESSION_OPEN');
   const mine = <T extends { athlete_id: string; week_index: number }>(rows: readonly T[]) => rows.filter((row) => row.athlete_id === athleteId);
   if ([...mine(read.loads), ...mine(read.coverage)].some((row) => !(Number.isInteger(row.week_index) && row.week_index >= 0))) {
     return none('LOAD_ROWS_DISAGREE');
   }
 
-  const weeks = loadWeeks(read.coverage, athleteId, span.lastDay).slice(0, lastWeek + 1);
+  // Week 0 is the seven days ending on the span's last day, as the read counts them with asOf on that day.
+  const coverage = readLoadWeekCoverage(read.coverage, athleteId);
+  const weeks: LoadWeek[] = coverage.slice(0, lastWeek + 1).map((week) => Object.freeze({
+    fromDay: daysBefore(span.lastDay, week.week_index * 7 + 6),
+    toDay: daysBefore(span.lastDay, week.week_index * 7),
+    attended: week.attended,
+    rated: week.rated,
+    status: week.attended > 0
+      ? (week.rated === week.attended ? 'fully_rated' : 'not_fully_rated')
+      : (week.status === 'rest_marked' ? 'rest_marked' : 'not_logged'),
+  }));
   const fromDay = weeks[weeks.length - 1].fromDay;
   if (weeks.some((week) => week.status === 'not_fully_rated')) return none('WEEK_NOT_FULLY_RATED', weeks, fromDay, span.lastDay);
   if (weeks.some((week) => week.status === 'not_logged')) return none('WEEK_NOT_LOGGED', weeks, fromDay, span.lastDay);
 
+  const outside = (day: string | null | undefined, week: LoadWeek) => typeof day === 'string' && (day < week.fromDay || day > week.toDay);
   let total = 0;
   for (const [index, week] of weeks.entries()) {
     const rows = mine(read.loads).filter((row) => row.week_index === index);
-    if (loadWeekRowsDisagree(rows, mine(read.coverage).filter((row) => row.week_index === index), week)) {
+    const counted = rows.reduce((sum, row) => sum + count(row.session_count), 0);
+    const load = rows.reduce((sum, row) => sum + count(row.week_load), 0);
+    const covered = mine(read.coverage).filter((row) => row.week_index === index);
+    // Refused: counts that differ from the coverage's, a number that is not a count, a week with not one
+    // coverage row or with more rated than attended, a load with no session, or a row dated outside its week.
+    if (counted !== week.rated || !Number.isFinite(load) || covered.length !== 1 || week.rated > week.attended
+      || rows.some((row) => count(row.session_count) === 0 && count(row.week_load) !== 0)
+      || rows.some((row) => outside(row.newest_day, week))
+      || covered.some((row) => outside(row.newest_day, week) || [row.attended, row.rated, row.marked_days].some((value) => Number.isNaN(count(value))))) {
       return none('LOAD_ROWS_DISAGREE', weeks, fromDay, span.lastDay);
     }
-    total += rows.reduce((sum, row) => sum + count(row.week_load), 0);
+    total += load;
   }
   if (!Number.isFinite(total)) return none('LOAD_ROWS_DISAGREE', weeks, fromDay, span.lastDay);
   if (!(total > 0)) return none('LOAD_ZERO', weeks, fromDay, span.lastDay);
