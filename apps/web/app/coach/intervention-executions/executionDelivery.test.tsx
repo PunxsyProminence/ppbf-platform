@@ -1017,6 +1017,47 @@ describe('a save not known, a refusal, and Retry (Overwatch 8258238934)', () => 
       expect(patches).toHaveLength(1);
     });
 
+    describe('a read a newer one has replaced says nothing, not even that it got no answer', () => {
+      const releaseOne = async () => { held.shift()!(); await settle(); };
+
+      it.each(['old', 'new'] as const)('(%s) the read after a save, replaced by "Show every athlete" that read the list: never "could not be read just after"', async (look) => {
+        for (const write of ['lost', CHANGED] as const) {
+          await widened(look, { writes: [write], after: ['lost', RUNS], holdListAfterWrite: 1 });
+          await send();
+          await press('Show every athlete');
+          expect(screen.queryByRole('button', { name: 'Show every athlete' })).toBeNull();
+          release(); await settle();
+          expect(text()).not.toContain(READ_AFTER);
+          expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+          if (write === 'lost') expect(notes()).toHaveLength(1);
+          else expect(text()).toContain(`Not saved: this record changed after you opened it. You sent: ${SENT}.`);
+        }
+      });
+
+      it.each(['old', 'new'] as const)('(%s) the read after a saved Record, replaced the same way: never "could not be refreshed"', async (look) => {
+        await widened(look, { writes: [{ status: 200, body: { item: SAVED } }], after: ['lost', [SAVED, RUNS[1]]], holdListAfterWrite: 1 });
+        await send();
+        await press('Show every athlete');
+        release(); await settle();
+        expect(text()).not.toContain('The list could not be refreshed.');
+        expect(titles()).not.toContain('Saved');
+      });
+
+      it.each(['old', 'new'] as const)('(%s) "Show every athlete", replaced by Retry, gets no answer: nothing is said over the list Retry read, in either order', async (look) => {
+        for (const retryFirst of [false, true]) {
+          await widened(look, { writes: ['lost'], after: ['fails', 'lost', RUNS], holdListAfterWrite: [2, 3] });
+          await send();
+          await press('Show every athlete');
+          await press('Retry');
+          if (retryFirst) { const wider = held.shift()!; await releaseOne(); wider(); await settle(); } else { await releaseOne(); await releaseOne(); }
+          expect(screen.queryByRole('button', { name: 'Show every athlete' })).toBeNull();
+          expect(text()).not.toContain('Unable to load executions.');
+          expect(text()).not.toContain(READ_AFTER);
+          expect(notes()).toHaveLength(1);
+        }
+      });
+    });
+
     it.each(['old', 'new'] as const)('(%s) the list not read, said alone beside a note, does not name the record', async (look) => {
       await open(look, { writes: ['lost'], after: ['fails'] });
       await send();

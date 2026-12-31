@@ -228,9 +228,11 @@ export default function InterventionExecutionsPage() {
   const reload = useCallback(async (signal?: AbortSignal, forAthlete: string = wantedAthleteRef.current) => {
     wantedAthleteRef.current = forAthlete;
     const request = ++listRequestRef.current;
-    // A newest read that fails leaves the list as shown, and so the scope a later read keeps.
-    const failed = (error: unknown): never => {
-      if (listRequestRef.current === request) wantedAthleteRef.current = listAthleteRef.current;
+    // Only the newest read fails, and leaves the list as shown, and so the scope a later read keeps. A replaced one
+    // that gets no answer, or no list, answers false like any other replaced read: the newest speaks for itself.
+    const failed = (error: unknown): null => {
+      if (listRequestRef.current !== request) return null;
+      wantedAthleteRef.current = listAthleteRef.current;
       throw error;
     };
     const filter = forAthlete ? `?athlete_id=${encodeURIComponent(forAthlete)}` : '';
@@ -238,7 +240,7 @@ export default function InterventionExecutionsPage() {
       credentials: 'include',
       signal,
     }).catch(failed);
-    if (listRequestRef.current !== request) return false;
+    if (listRequestRef.current !== request || !response) return false;
     if (!response.ok) failed(new Error('Unable to load executions.'));
     const payload = (await response.json().catch(failed)) as { items?: ExecutionRow[] };
     if (listRequestRef.current !== request) return false;
@@ -650,7 +652,7 @@ export default function InterventionExecutionsPage() {
 
   // A plain read of the list (Overwatch 8258238934, 5), speaking only of the words it was pressed on, while they stand.
   // Its read, if the one shown, takes them off, or only the line that the list could not be read: what was said of a
-  // refused save stays. A failed one says them again, never "Saved": each one offering Retry already says to use it.
+  // refused save stays. A failed one says again what stands, never "Saved": each one offering Retry already says to use it.
   // A note stays until the coach takes it away.
   const retryRead = () => {
     const pressedOn = errorMessage;
