@@ -91,6 +91,13 @@ const ALLOWLIST = new Map<string, string>([
       + 'of their own in an active gym, read under lock, and answers every other '
       + 'gym, real or not, with one refusal (gymSwitch.pg.test.ts).',
   ],
+  [
+    'app/api/pilot/auth/gyms/invitations/route.ts',
+    'The answer to a gym that asked the caller to join, which is by nature a '
+      + 'gym they are not in. answerInvitation (gymInvitations.ts) acts only on '
+      + 'an open question that gym put to the caller\'s own account, and answers '
+      + 'every other gym, real or not, with one 404 (gymInvitations.pg.test.ts).',
+  ],
 ]);
 
 function collectRouteFiles(root: string): string[] {
