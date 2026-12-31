@@ -74,6 +74,9 @@ export function trainedSettingError(value: unknown): string | null {
 const OPTION_KEYS = ['kind', 'lineage_id', 'version', 'demand_level'];
 const DEMAND_LEVELS = ['A', 'B', 'C'];
 const INTEGER_MAX = 2147483647;
+// The most entries a list of session days holds: a technical limit against a runaway request, not a rule
+// about training (ruling 8245198567).
+const MOST_SESSION_DAYS = 366;
 
 /** Returns the reason an option is refused, or null (design 7.2, Deliver). A drill is named at A, B or C,
  * and a workout at no level. Whether the gym's library has it is the writer's to check. */
@@ -100,6 +103,9 @@ export function executionOptionError(value: unknown): string | null {
 /** Returns the reason a list of delivered session days is refused, or null: each a real calendar day,
  * "YYYY-MM-DD", repeats allowed. A day after the gym's today is the writer's to refuse, on the database's clock. */
 export function sessionDaysError(value: unknown): string | null {
+  if (Array.isArray(value) && value.length > MOST_SESSION_DAYS) {
+    return `delivered_session_days holds at most ${MOST_SESSION_DAYS} entries.`;
+  }
   if (!Array.isArray(value) || !value.every(isCalendarDay)) {
     return 'delivered_session_days must be a list of calendar days, "YYYY-MM-DD".';
   }

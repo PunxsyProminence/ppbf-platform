@@ -971,6 +971,12 @@ describe('the writer: the option, and the days it was delivered on', () => {
         code: 'INTERVENTION_EXECUTION_OPTION_RECORDED',
         message: 'This work is recorded as drill lin-jab-ladder version 3 at B. Change it with a correction.',
       });
+      // The same drill at another version is another option, not the one stored.
+      const version = await refusal(deliver(client, id, { option: { ...JAB_B, version: 4 } }));
+      expect({ code: version.code, message: version.message }).toEqual({
+        code: 'INTERVENTION_EXECUTION_OPTION_RECORDED',
+        message: 'This work is recorded as drill lin-jab-ladder version 3 at B. Change it with a correction.',
+      });
       expect(await everyRow(client)).toBe(before);
     } finally {
       await client.end();
@@ -1035,6 +1041,79 @@ describe('the writer: the option, and the days it was delivered on', () => {
         .toEqual({ kind: 'drill', lineage_id: 'lin-jab-ladder', version: 4, demand_level: 'A' });
       const workout = await insertExecution(client);
       expect((await deliver(client, workout, { option: PADS }))?.item.option).toEqual(PADS);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('stopped work refuses a delivery, as completed work does, and is left as it was', async () => {
+    const client = await freshDatabase('iopt_writer_stopped');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      const stopped = await insertExecution(client, {
+        status: 'stopped', stop_change_reason: 'the plan changed', actual_end: '2026-11-17T23:00:00Z',
+      });
+      const before = await everyRow(client);
+      for (const sent of [{ option: JAB_B }, { deliveredSessionDays: ['2026-11-02'] }]) {
+        const shut = await refusal(deliver(client, stopped, sent));
+        expect({ sent, conflict: shut instanceof ConflictError, code: shut.code }).toEqual({
+          sent, conflict: true, code: 'INTERVENTION_EXECUTION_CLOSED',
+        });
+      }
+      expect(await everyRow(client)).toBe(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a delivery sets updated_at, as every other write to the record does', async () => {
+    const client = await freshDatabase('iopt_writer_updated_at');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      const id = await insertExecution(client, { created_at: '2026-11-01T12:00:00Z', updated_at: '2026-11-01T12:00:00Z' });
+      const moved = async () => (await client.query(
+        `select updated_at > timestamptz '2026-11-01 12:00:00+00' as moved from pilot.intervention_executions where execution_id = $1`, [id],
+      )).rows[0].moved;
+      await deliver(client, id, { option: JAB_B });
+      expect(await moved()).toBe(true);
+      await client.query(`update pilot.intervention_executions set updated_at = '2026-11-01T12:00:00Z' where execution_id = $1`, [id]);
+      await deliver(client, id, { deliveredSessionDays: ['2026-11-02'] });
+      expect(await moved()).toBe(true);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("the gym's day at an evening hour, when the UTC day is already the next one", async () => {
+    const client = await freshDatabase('iopt_writer_evening');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      // 22:30 at the gym on 3 December is 03:30 on 4 December in UTC. The writers read clock_timestamp();
+      // a function of that name ahead of pg_catalog on the search path stands in for the database's clock.
+      await client.query('create schema iopt_clock');
+      await client.query(`create function iopt_clock.clock_timestamp() returns timestamptz language sql
+        as $$ select timestamptz '2026-12-04 03:30:00+00' $$`);
+      await client.query('set search_path = iopt_clock, "$user", public, pg_catalog');
+      expect(await gymToday(client)).toBe('2026-12-03');
+      const id = await insertExecution(client);
+      const ahead = await refusal(deliver(client, id, { option: JAB_B, deliveredSessionDays: ['2026-12-04'] }));
+      expect(ahead.code).toBe('INTERVENTION_SESSION_DAY_IN_FUTURE');
+      expect((await deliver(client, id, { option: JAB_B, deliveredSessionDays: ['2026-12-03'] }))!.item)
+        .toMatchObject({ option: JAB_B, option_recorded_on: '2026-12-03', delivered_session_days: ['2026-12-03'] });
+      const corrected = await correctExecution({
+        organizationId: ORG, executionId: id, correctionReason: 'level', correctedByAccountId: COACH,
+        expectedRowVersion: await rowVersion(client, id), option: { ...JAB_B, demand_level: 'C' },
+        deliveredSessionDays: ['2026-12-03', '2026-12-03'],
+      });
+      expect(corrected).toMatchObject({ option_recorded_on: '2026-12-03', delivered_session_days: ['2026-12-03', '2026-12-03'] });
+      const correctedAhead = await refusal(correctExecution({
+        organizationId: ORG, executionId: corrected!.execution_id, correctionReason: 'day', correctedByAccountId: COACH,
+        expectedRowVersion: await rowVersion(client, corrected!.execution_id), deliveredSessionDays: ['2026-12-04'],
+      }));
+      expect(correctedAhead.code).toBe('INTERVENTION_SESSION_DAY_IN_FUTURE');
     } finally {
       await client.end();
     }
@@ -1150,6 +1229,7 @@ describe('a correction that names the option or the days', () => {
       const today = await gymToday(client);
       expect((await recorded(DRILL_B, { ...JAB_B })).option_recorded_on).toBe('2026-12-01');
       expect(await recorded(DRILL_B, { ...JAB_B, demand_level: 'C' })).toMatchObject({ option: { ...JAB_B, demand_level: 'C' }, option_recorded_on: today });
+      expect(await recorded(DRILL_B, { ...JAB_B, version: 4 })).toMatchObject({ option: { ...JAB_B, version: 4 }, option_recorded_on: today });
       expect(await recorded({}, JAB_B)).toMatchObject({ option: JAB_B, option_recorded_on: today });
       expect(await recorded(DRILL_B, PADS)).toMatchObject({ option: PADS, option_recorded_on: today, delivered_session_days: DRILL_B.delivered_session_days });
 
@@ -1164,6 +1244,26 @@ describe('a correction that names the option or the days', () => {
         expect({ named, code: refused.code }).toEqual({ named, code });
       }
       expect(await everyRow(client)).toBe(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("days named on work the record holds as not delivered are refused, before anything is written", async () => {
+    const client = await freshDatabase('iopt_correct_named_kept_not_delivered');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      // The correction does not name adherence: it keeps the record's not delivered, and that is what is judged.
+      const id = await insertExecution(client, { adherence: 'not_delivered' });
+      const sent = jest.spyOn(client, 'query');
+      try {
+        const refused = await refusal(correctNaming(client, id, { deliveredSessionDays: ['2026-11-02'] }));
+        expect({ validation: refused instanceof ValidationError, message: refused.message, written: writesSent(sent) })
+          .toEqual({ validation: true, message: NOT_DELIVERED_REFUSAL, written: [] });
+      } finally {
+        sent.mockRestore();
+      }
     } finally {
       await client.end();
     }

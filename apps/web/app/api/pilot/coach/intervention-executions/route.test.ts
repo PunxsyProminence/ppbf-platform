@@ -677,6 +677,12 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
       [{ delivered_session_days: ['2026-02-30'] }, /calendar days/],
       [{ delivered_session_days: '2026-11-02' }, /calendar days/],
       [{ delivered_session_days: ['2026-11-02T10:00:00Z'] }, /calendar days/],
+      [{ delivered_session_days: Array(367).fill('2026-11-02') }, /holds at most 366 entries/],
+      [{ option: { ...JAB_B, lineage_id: `lin${String.fromCharCode(0)}jab` } }, /lineage_id must name/],
+      [{ athlete_id: `ath${String.fromCharCode(0)}1`, option: JAB_B }, /athlete_id must not hold a NUL character/],
+      [{ execution_id: `ex${String.fromCharCode(0)}1`, option: JAB_B }, /execution_id must not hold a NUL character/],
+      [{ option: JAB_B, notes: 'ran long' }, /record_delivery does not take notes\. It records only the option and the session days/],
+      [{ option: JAB_B, adherence: null }, /record_delivery does not take adherence/],
     ] as const) {
       const response = await deliver(body);
       expect({ body, status: response.status }).toEqual({ body, status: 400 });
@@ -718,6 +724,68 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
+  test('every field record, close, correct or the start reads is refused by name with record_delivery', async () => {
+    for (const field of ['actual_exposure', 'trained_context', 'task_constraint', 'partner_context', 'adherence', 'deviations',
+      'deviation_reason', 'notes', 'actual_start', 'trained_task_context_key', 'outcome', 'stop_change_reason', 'actual_end',
+      'correction_reason', 'started_ms_ago']) {
+      const response = await deliver({ option: JAB_B, [field]: '' });
+      expect({ field, status: response.status, error: ((await response.json()) as { error: string }).error })
+        .toEqual({ field, status: 400, error: `record_delivery does not take ${field}. It records only the option and the session days.` });
+    }
+    expect(mockAccess).not.toHaveBeenCalled();
+    expect(mockDeliver).not.toHaveBeenCalled();
+    // 366 entries is the most a list holds; that many is taken.
+    expect((await deliver({ delivered_session_days: Array(366).fill('2026-11-02') })).status).toBe(200);
+  });
+
+  test('record and close refuse the option and the session days by name, before the record is read', async () => {
+    const send = (body: Record<string, unknown>) => PATCH(bodyRequest('PATCH', { execution_id: 'ex-1', ...body }));
+    for (const action of ['record', 'close'] as const) {
+      for (const field of ['option', 'delivered_session_days']) {
+        for (const value of [null, field === 'option' ? JAB_B : ['2026-11-02']]) {
+          const response = await send({ action, outcome: 'completed', notes: 'x', [field]: value });
+          expect({ action, field, value, status: response.status, error: ((await response.json()) as { error: string }).error }).toEqual({
+            action, field, value, status: 400,
+            error: `${action} does not take ${field}. Send the option and the session days with record_delivery.`,
+          });
+        }
+      }
+    }
+    expect(mockGetExecution).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(mockClose).not.toHaveBeenCalled();
+  });
+
+  test('a NUL in either id is refused on every action before the database; the screens\' bodies still pass', async () => {
+    mockGetExecution.mockResolvedValue({ athlete_id: 'ath-1' });
+    mockRecord.mockResolvedValue({ execution_id: 'ex-1' });
+    mockClose.mockResolvedValue({ execution_id: 'ex-1', adherence: 'delivered_as_planned' });
+    mockCorrect.mockResolvedValue({ execution_id: 'ex-2', lineage_id: 'ex-1', version: 2 });
+    const bodies = {
+      record: { action: 'record', notes: 'x' },
+      // The executions page's close and correct, as it sends them (page.tsx).
+      close: {
+        action: 'close', expected_row_version: '901', outcome: 'completed', adherence: 'delivered_as_planned', trained_context: 'controlled',
+        deviations: '', deviation_reason: '', stop_change_reason: '', notes: '', actual_exposure: { rounds: 3 },
+      },
+      correct: {
+        action: 'correct', expected_row_version: '901', correction_reason: 'typo', outcome: 'completed', adherence: 'delivered_as_planned',
+        trained_context: 'controlled', deviations: '', stop_change_reason: '', notes: '', actual_exposure: { rounds: 3 },
+      },
+    };
+    for (const [action, body] of Object.entries(bodies)) {
+      for (const [field, value] of [['execution_id', `ex${String.fromCharCode(0)}1`], ['athlete_id', `ath${String.fromCharCode(0)}1`]]) {
+        const response = await PATCH(bodyRequest('PATCH', { execution_id: 'ex-1', ...body, [field]: value }));
+        expect({ action, field, status: response.status }).toEqual({ action, field, status: 400 });
+        expect(((await response.json()) as { error: string }).error).toBe(`${field} must not hold a NUL character.`);
+      }
+      expect(mockGetExecution).not.toHaveBeenCalled();
+      const passed = await PATCH(bodyRequest('PATCH', { execution_id: 'ex-1', ...body }));
+      expect({ action, status: passed.status, body: await passed.json() }).toEqual({ action, status: 200, body: expect.anything() });
+      mockGetExecution.mockClear();
+    }
+  });
+
   test('a correction passes the option and the days as sent: left out keeps, null clears', async () => {
     mockCorrect.mockResolvedValue({ execution_id: 'ex-2', lineage_id: 'ex-1', version: 2 });
     const correct = (body: Record<string, unknown>) => PATCH(bodyRequest('PATCH', {
@@ -734,6 +802,7 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
     mockCorrect.mockClear();
     expect((await correct({ option: { ...JAB_B, colour: 'red' } })).status).toBe(400);
     expect((await correct({ delivered_session_days: ['2026-13-01'] })).status).toBe(400);
+    expect((await correct({ delivered_session_days: Array(367).fill('2026-11-02') })).status).toBe(400);
     expect(mockCorrect).not.toHaveBeenCalled();
   });
 });

@@ -152,6 +152,17 @@ function parseFacts(body: Record<string, unknown>): ExecutionFactsInput {
   };
 }
 
+// A field sent with an action that does not read it is refused by name, not dropped (ruling 8245198567).
+const FACT_FIELDS = ['actual_exposure', 'trained_context', 'task_constraint', 'partner_context', 'adherence', 'deviations',
+  'deviation_reason', 'notes', 'actual_start', 'trained_task_context_key', 'outcome', 'stop_change_reason', 'actual_end',
+  'correction_reason', 'started_ms_ago'];
+const DELIVERY_FIELDS = ['option', 'delivered_session_days'];
+
+function refuseFields(body: Record<string, unknown>, fields: string[], action: string, hint: string) {
+  const sent = fields.find((field) => body[field] !== undefined);
+  if (sent) throw new ValidationError(`${action} does not take ${sent}. ${hint}`);
+}
+
 /** Which option the work was and the days it was delivered on (slice 9), as sent: left out is
  * undefined; null, a correction's clear, is refused where it may not clear. */
 function readDelivery(body: Record<string, unknown>, mayClear: boolean): ExecutionDeliveryInput {
@@ -274,11 +285,16 @@ export async function PATCH(request: NextRequest) {
     const body = (await request.json()) as Record<string, unknown>;
     const executionId = optionalString(body.execution_id)?.trim();
     if (!executionId) throw new ValidationError('Missing execution_id.');
+    // The database's text cannot hold a NUL: refused here, for every action, rather than a 500 there.
+    for (const field of ['execution_id', 'athlete_id']) {
+      if (optionalString(body[field])?.includes('\u0000')) throw new ValidationError(`${field} must not hold a NUL character.`);
+    }
 
     // WHICH OPTION, AND ON WHICH DAYS (slice 9). The request names the athlete, and the caller's access
     // to that athlete is checked before any ledger row is read (the POST's order); the writer reads the
     // record only with that athlete in its key, so another athlete's is not found.
     if (body.action === 'record_delivery') {
+      refuseFields(body, FACT_FIELDS, 'record_delivery', 'It records only the option and the session days.');
       const athleteId = optionalString(body.athlete_id)?.trim();
       if (!athleteId) throw new ValidationError('Missing athlete_id.');
       await assertActorCanAccessAthlete(principal, athleteId);
@@ -310,6 +326,9 @@ export async function PATCH(request: NextRequest) {
     // execution's athlete and run it through the same central gate before any
     // action, reading nothing else of the record first. A hidden-not-found (not a 403) for an id in another org keeps
     // this from being an existence oracle, matching the reads.
+    if (body.action === 'record' || body.action === 'close') {
+      refuseFields(body, DELIVERY_FIELDS, body.action, 'Send the option and the session days with record_delivery.');
+    }
     const target = await getExecutionAthlete(principal.organizationId, executionId);
     if (!target) return hiddenNotFound();
     await assertActorCanAccessAthlete(principal, target.athlete_id);
