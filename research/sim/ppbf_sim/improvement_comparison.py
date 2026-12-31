@@ -7,9 +7,10 @@ of ``APPROVED_ATHLETE_LESSON_V1`` (``improvement_episodes``). Copied line for li
 changes to match. ``golden/improvement_comparison.json`` shows that the two agree on every case it holds: agreement on
 those inputs, not proof that the comparison is right. Research only: nothing in the app calls it.
 
-Under ``per_session`` with the wider range the scatter is that of the changes, as under ``difference``, times
-sum(1/n^2) / m^2; the per-session values' own scatter is not used (App Overwatch, #3005 comment 8260149734; the
-TypeScript's header says why).
+Under ``per_session`` with the wider range the scatter is that of the changes, centred on each option's average
+change, as under ``difference``, times sum(1/n^2) / m^2; the per-session values' own scatter is not used (App
+Overwatch, #3005 comment 8260149734). It assumes an episode's own variation adds the same variance to its change
+whatever its sessions; the TypeScript's header says why, and what happens when it does not hold.
 
 Parity details that matter:
 
@@ -349,6 +350,7 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
                 if y is x or x["order"] is None or y["order"] is None:
                     continue
                 value = x["order"]["value"] - y["order"]["value"]
+                # Options take different figures only by rounding at TIE's edge (golden wider-edge-pooling-order); 4.3's smaller df.
                 df = min(x["order"]["df"], y["order"]["df"])
                 half = t_multiple(df, values["confidence"]) * math.sqrt(x["order"]["variance"] + y["order"]["variance"])
                 differences.append({"option": x["option"], "against": y["option"], "value": value, "low": value - half,

@@ -19,21 +19,28 @@
 //   order 'difference' (c) -- options are compared by the difference of their average changes (section 4.3).
 //   order 'per_session' (d) -- the same test on each episode's change divided by its delivered sessions; the reading-
 //                       error variance of the average becomes spread² x allowance x (1/5 + 1/5) x sum(1/n_i²) / m². The
-//                       wider range's figure is the scatter of the changes, (c)'s, times the same sum(1/n_i²) / m²: a
-//                       change divided by n has its variance divided by n², whether that variance comes from the
-//                       readings or from the episode itself, so the scatter is put on the simple range's own model. It
+//                       wider range's figure is the scatter of the changes, (c)'s, centred on each option's average
+//                       change as under (c), times the same sum(1/n_i²) / m². It assumes, as (c) does, that an
+//                       episode's own variation adds the same variance to its change whatever its sessions; a change
+//                       divided by n then has that variance divided by n², as the readings' is, so the scatter is put
+//                       on the simple range's own model. If the per-session rate varies between episodes instead, one
+//                       scatter pooled over every band is too wide for short work and too narrow for long work, under
+//                       (c) as well; slice 3b's generators are to measure it. It
 //                       is set against the simple figure as under (c), both scaled alike, so (d) takes the scatter for
 //                       the options (c) does, but for rounding at TIE's edge; with one session to every piece its
 //                       figures are (c)'s to the bit. The scatter of the per-session values themselves, pooled over
 //                       every band, was narrowed by long work, whose values are small, and gave false differences in
 //                       short bands (LOW 3 of #3191 comment 8228029625; App Overwatch, #3005 comment 8260149734).
 //                       Section 4.3 defines the wider range by the scatter of episode changes; this is that scatter.
+//                       4.3 divides both figures by m, (c)'s scaling; (d) scales both by sum(1/n_i²) / m² instead,
+//                       which goes back to two reviewers with 4.3 if (d) wins (section 8).
 //                       The sessions band stays.
 //   order 'pulled' (e) -- each option's average change in the band is pulled toward zero as if K0 episodes of zero change
 //                       were added, m x average / (m + K0), and its error is scaled by the same m / (m + K0). One K0, an
 //                       input with no default, taken from a list fixed in slice 3b's pre-registration. The form is section
 //                       4.6's K (call 18) with zero in place of the gym total. Under the wider range its figure is
-//                       (c)'s, the scatter of the changes over m, scaled by the same (m / (m + K0))².
+//                       (c)'s shown one, the scatter of the changes over m or the simple figure where that is larger,
+//                       scaled by the same (m / (m + K0))²; the per-session scatter was never in it.
 // Each order arm changes the difference test only. Bands, answer 4 for a named option, the whole range of every
 // difference above zero, the limits, the practice-only guard and the least number of episodes are (c)'s under every arm,
 // and the answer shown for an option (3.2) is the same under every order arm.
@@ -446,6 +453,7 @@ export function compareOptions(
     const differences: Difference[] = ordered.flatMap((x) => ordered.flatMap((y) => {
       if (y === x || x.order === null || y.order === null) return [];
       const value = x.order.value - y.order.value;
+      // Options take different figures only by rounding at TIE's edge (golden wider-edge-pooling-order); 4.3's smaller df.
       const df = Math.min(x.order.df, y.order.df);
       const half = tMultiple(df, values.confidence) * Math.sqrt(x.order.variance + y.order.variance);
       return [{ option: x.option, against: y.option, value, low: value - half, high: value + half, df }];

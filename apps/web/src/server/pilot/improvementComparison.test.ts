@@ -153,7 +153,7 @@ describe('the order arms change the difference test only', () => {
     // Edge at 5. One session each: A up 2.6 and 1.2, B up 0 and 0.8. Twelve each: C up 1.4, 0, 1.4 and 0. The scatter of
     // the changes, 0.98 + 0.32 + 1.96 over five degrees, is 0.652; over m = 2 it is above the simple 0.2625 x 0.4 / 2.
     // A less B, 1.5, plus or minus t(5) x sqrt(0.652), does not clear zero. The per-session values' scatter took C's at
-    // 1/144 of the size, 0.263 over five, and named A with a low of 0.467.
+    // 1/144 of the size, 1.314 over five degrees, 0.263, and named A with a low of 0.467.
     const C = option('drill-c');
     const works: Work[] = [
       { option: A, before: LOW, after: [5, 5, 5, 5, 5] }, { option: A, before: LOW, after: [3, 4, 3, 4, 4] },

@@ -861,7 +861,7 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'not_known' }, improvedAfter: { w1: false, w2: false } },
   },
   {
-    id: 'per-session-wider', why: '(d) with the wider range: per-session 1.3 and 0 for A, 0 and 0 for B, so the scatter between episodes rules and nothing is named',
+    id: 'per-session-wider', why: '(d) with the wider range: A rose 2.6 and 0 over two sessions each, per-session 1.3 and 0, and B 0 and 0; the scatter of the changes times sum(1/n^2) / m^2 rules and nothing is named',
     episodes: episodes([
       { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5] }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] },
       { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] }, { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] },
@@ -884,6 +884,14 @@ const CASES: GoldenCase[] = [
       ...[[4, 4, 3, 4, 4], [2, 3, 2, 3, 2], [4, 4, 3, 4, 4], [2, 3, 2, 3, 2]].map((after) => ({ option: C, before: [2, 3, 2, 3, 2], after, sessions: 12 })),
     ]), standings: allClear(KA, KB, KC), values: twoBands([5]), arms: { order: 'per_session', pull: null, range: 'wider' },
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null }, lows: [[KA, KB, -0.1270813764]] },
+  },
+  {
+    id: 'per-session-wider-mixed-sessions', why: '(d) with the wider range, one option over pieces of unequal sessions: A rose 2.6 over 2 sessions and 0 over 4, B 0 and 0 over 2 each. The scatter of the changes, 1.69 on 2 df, times (1/4 + 1/16) / 4 for A and (1/4 + 1/4) / 4 for B, so A less B, 0.65, has low -1.0608 and nothing is named',
+    episodes: episodes([
+      { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 4 },
+      { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 }, { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 },
+    ]), standings: allClear(KA, KB), values: VALUES, arms: { order: 'per_session', pull: null, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' }, lows: [[KA, KB, -1.0608256317]] },
   },
   {
     id: 'little-change-first', why: 'smallest change 1.5: A rose 0.6 and its whole range is inside plus or minus 1.5, so its answer is 2, not 4; 3.2, "the first line that fits wins"',
