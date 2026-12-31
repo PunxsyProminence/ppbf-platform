@@ -79,13 +79,30 @@ function mergedAttribution(readings: readonly BehaviourObservation[]): Observati
     : { target: 'unresolved', certainty: 'uncertain' };
 }
 
-function sortKey(reading: BehaviourObservation): string {
-  return `${reading.observedAt}|${reading.observationId}`;
+/** Plain order of numbers, or of text by UTF-16 unit, the same in every locale (the Python twin compares code points). */
+export function plainOrder<T extends number | string>(left: T, right: T): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** A reading's instant; one that cannot be read goes last (admission refuses it as INVALID_TIMESTAMP). */
+export function instantOf(reading: BehaviourObservation): number {
+  const ms = Date.parse(reading.observedAt);
+  return Number.isNaN(ms) ? Infinity : ms;
+}
+
+/**
+ * Oldest first. Readings at one instant go by episode key, then by id: no later report on an
+ * attempt can change its key, so it cannot move one chance past another at the same instant
+ * (ALGO-TIER-TIES). The id orders the readings of one episode.
+ */
+function inOrder(left: BehaviourObservation, right: BehaviourObservation): number {
+  return plainOrder(instantOf(left), instantOf(right)) || plainOrder(episodeKeyOf(left), episodeKeyOf(right))
+    || plainOrder(left.observationId, right.observationId);
 }
 
 export function collapseToEpisodes(readings: readonly BehaviourObservation[]): EpisodeCollapse {
   const groups = new Map<string, BehaviourObservation[]>();
-  for (const reading of [...readings].sort((left, right) => sortKey(left).localeCompare(sortKey(right)))) {
+  for (const reading of [...readings].sort(inOrder)) {
     const key = episodeKeyOf(reading);
     const group = groups.get(key);
     if (group) group.push(reading);

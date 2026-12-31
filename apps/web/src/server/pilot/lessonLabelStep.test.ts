@@ -1421,7 +1421,7 @@ describe('watching a label', () => {
       });
     });
 
-    test('chances at one moment go by reading id, however the moment is written', () => {
+    test('chances at one moment are one step, however the moment is written: a clear chance among them ends the run (ALGO-TIER-TIES)', () => {
       // The clear chance is second by id. Written without fractions, its time sorts after the others as text.
       const whole = at(54).replace('.000Z', 'Z');
       const four = inOrder(54, [1, 0, 1, 1]);
@@ -1438,15 +1438,48 @@ describe('watching a label', () => {
       for (const time of [at(54), whole]) {
         expect(watch([...faults, twice('c', time, 'coach-a'), twice('z', at(54), 'coach-b')]).standing).toBe('standing');
       }
-      // One attempt a machine and a person both coded stands at the person's reading, after what came between.
+      // One attempt a machine and a person both coded stands at the person's reading: after the faults, the run is
+      // three; at their moment, whatever its id, the clear chance shares it and ends the run.
       const attempt = { ...four[1], opportunityKey: 'one-attempt' };
-      for (const person of [at(54, 0.1), at(54)]) {
-        const both = [{ ...attempt, observationId: 'c', interpretation: 'ai_proposed' as const, observedAt: at(54) }, { ...attempt, observationId: 'z', observedAt: person }];
-        expect(watch([...faults, ...both]).standing).toBe('taken_back');
+      for (const [person, standing] of [[at(54, 0.1), 'taken_back'], [at(54), 'standing']] as const) {
+        for (const id of ['a', 'z']) {
+          const both = [{ ...attempt, observationId: 'c', interpretation: 'ai_proposed' as const, observedAt: at(54) }, { ...attempt, observationId: id, observedAt: person }];
+          expect(watch([...faults, ...both]).standing).toBe(standing);
+        }
       }
-      // By rising id: a fault the day before and the first here make two, and the clear chance ends the run.
+      // A fault the day before and the faults here make two and more, but the clear chance here ends the run.
       const same = inOrder(55, [1, 0, 1, 1]).map((reading) => ({ ...reading, observedAt: at(55) }));
       expect(watch([...inOrder(54, [1]), ...same]).standing).toBe('standing');
+    });
+
+    test('faults alone at one moment all count, and a second coach confirming one, by any id, moves nothing (ALGO-TIER-TIES)', () => {
+      const together = inOrder(55, [1, 1]).map((reading, index) => ({ ...reading, observedAt: at(55), opportunityKey: `rep-${index}` }));
+      const run = [...inOrder(54, [1]), ...together];
+      expect(watch(run).takenBack).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', at: at(55), sessionId: 'later-55' }]);
+      expect(watch(run.slice(0, 2)).standing).toBe('standing');
+      for (const id of ['0', 'later-55-0a', 'z']) {
+        const confirmed = { ...together[1], observationId: id, observerAccountId: 'coach-b' };
+        expect(watch([...run, confirmed]).takenBack).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', at: at(55), sessionId: 'later-55' }]);
+      }
+      // A run reached at one moment tells every session at it. By id, only the session whose chance came third was told.
+      const elsewhere = { ...together[0], observationId: 'x-a', sessionId: 'a-55' };
+      expect(watch([...inOrder(54, [1]), elsewhere, together[1]]).takenBack).toMatchObject([{ sessionId: 'a-55' }, { sessionId: 'later-55' }]);
+      // With a clear chance at that moment, no confirming report makes it a run: by id the moment went fault,
+      // clear, fault, fault, and a report on the third with a lower id put two faults first.
+      const mixed = [...inOrder(54, [1]), ...inOrder(55, [1, 0, 1, 1]).map((reading, index) => ({ ...reading, observedAt: at(55), opportunityKey: `rep-${index}` }))];
+      expect(watch(mixed).standing).toBe('standing');
+      for (const id of ['0', 'later-55-0a', 'z']) {
+        expect(watch([...mixed, { ...mixed[3], observationId: id, observerAccountId: 'coach-b' }]).standing).toBe('standing');
+      }
+    });
+
+    test("an attempt a machine read days before a person stands at the person's time in the run", () => {
+      const person = { ...inOrder(55, [0])[0], opportunityKey: 'one-attempt' };
+      const machine = { ...person, observationId: 'machine', interpretation: 'ai_proposed' as const, observedAt: at(53) };
+      // In time: two faults, the clear chance, one fault. By the machine's time the clear chance would come first.
+      const record = [...inOrder(54, [1, 1]), machine, person, ...inOrder(56, [1])];
+      expect(watch(record).standing).toBe('standing');
+      expect(watch([...record, ...inOrder(57, [1, 1])]).takenBack).toMatchObject([{ sessionId: 'later-57' }]);
     });
 
     test('a reading made after asOf has not happened yet', () => {

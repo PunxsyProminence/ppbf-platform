@@ -139,7 +139,7 @@ What comes back:
 - `patternEstablishedWhenBegun` is handed in as it stood when the label was written. A bar replaced later stops a new label and takes none back (SIA-23).
 - The evaluator asks once a session is finished. A session still being coded can read worse than it ends.
 - **When another lesson's start is not known, the history cannot be read** (`OTHER_LESSON_START_UNKNOWN`). The label in `decision` can then be a weaker one, and `takenBack` and `relapsed` can lack a relapse that was not saved before. The evaluator must not write that label, `takenBack` or `relapsed` over what it had. It still stores `takeBacks`, which drops nothing.
-- Chances recorded at the same moment are taken in the order of their reading ids, however that moment is written.
+- Chances recorded at the same moment are one step of a run of faults, however that moment is written, because nobody knows which came last (ALGO-TIER-TIES, 8245525121). One chance there that is not such a fault ends the run. Faults alone all count, and every session with one there has its own take-back.
 - The readings carry coaches' account ids, which the check that the same coaches recorded both sides needs. The answer carries none.
 
 ### 8b. The calls
@@ -254,7 +254,7 @@ Measured on made-up records in the builder's container, for one lesson of one at
 | two years, 2 athletes | 4,992 | 1.0 s | 22 s | 6.1 s |
 | two years, 11 athletes | 27,456 | 2.8 s | 116 s | 49 s |
 
-The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job must keep time in mind when it calls this:** on a long record such a lesson costs minutes, every night. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`tiers@4`), so it is not changed here.
+The middle column is the hard case: today's record never gives the tier, though a saved snapshot does, so every new state of the record before the lesson is asked. The last is a lesson whose coach never counts; it has a few reports fewer. **The nightly job must keep time in mind when it calls this:** on a long record such a lesson costs minutes, every night. Much of it is `gymDayIso`, which builds a formatter on every call; `lib/gymTime.ts` is part of the pattern engine's saved version (`PATTERN_ENGINE_VERSION` in `knowledgeLadderWriter.ts`), so it is not changed here.
 
 No outside source was opened for any call in this section, and none is cited.
 

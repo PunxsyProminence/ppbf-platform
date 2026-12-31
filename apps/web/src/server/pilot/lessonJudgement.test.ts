@@ -1448,6 +1448,18 @@ describe('what both reviews of the first version found (8250802210)', () => {
       const savedTakeBacks = new Map([['lesson-1', [...one].reverse().map((each) => ({ ...each, restedOn: [...each.restedOn].reverse() }))]]);
       expect(judged({ gymReadings: [...rows].reverse(), reviewPoint: over.reviewPoint, executions: [...over.executions].reverse(), savedTakeBacks })[1].takeBacks).toEqual(one);
     });
+
+    test('two sessions whose faults fall at the same moments are each told, in one order, and a clear chance at one of those moments ends the run (ALGO-TIER-TIES)', () => {
+      const twin = session(56, 6, { session_key: 'a-twin' }).map((row) => ({ ...row, observation_id: `twin/${row.observation_id}`, episode_id: `twin/${row.episode_id}` }));
+      const night = (rows: readonly StoredBehaviourReading[]) => judged({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...rows], reviewPoint: dayEnd(57) })[0];
+      const [one, other] = [night([...session(56, 6), ...twin]), night([...twin, ...session(56, 6)].reverse())];
+      // Two faults at the first moment and two at the next make the run.
+      expect(one.takeBacks.map((each) => [each.sessionId, each.at])).toEqual([['a-twin', at(56, '18:01:00')], ['athlete-1/56', at(56, '18:01:00')]]);
+      expect(other.takeBacks).toEqual(one.takeBacks);
+      // Every second moment has a clear chance in the other session, so no run is longer than two.
+      const mixed = [...session(56, 6), ...twin.map((row) => (/\/[135]$/.test(row.episode_id) ? { ...row, polarity: 'counterexample' as const } : row))];
+      expect(night(mixed)).toMatchObject({ takeBacks: [], watch: { standing: 'standing' } });
+    });
   });
 
   describe('what is stored of one judging does not decide for another', () => {

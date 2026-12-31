@@ -120,6 +120,7 @@ def relapsed_at(sessions, best: float, only=None):
     """Index of the first session since the look that ends a run of 3 faults back inside the baseline range, or None.
 
     ``best`` is the baseline's lowest rate. A clear chance, or a fault in a session better than that, breaks the run.
+    The app takes chances at one instant as one step (ALGO-TIER-TIES); here no two share one, so the run is the same.
     """
     run = 0
     for i, session in enumerate(sessions):
