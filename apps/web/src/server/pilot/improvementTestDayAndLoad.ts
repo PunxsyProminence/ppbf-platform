@@ -11,8 +11,8 @@
  * amount, the same, not compared (two methods) or not computed (the shuttle). Otherwise each cause is named and the
  * dated results stay; with results on both days, every cause is named. A later day is never searched for a better one; the days of later results are
  * listed, with no difference. Beside each result, the height in force that day: the latest not replaced, measured on or before it and
- * recorded by asOf, with its own date (two on one day: the one recorded last, as athleteHeights.ts growthRate reads
- * them); else none. No growth label (OD-2026-10-17-026 1(b)).
+ * recorded by asOf, with its own date (two on one day: the one recorded last, and in the same millisecond the one given
+ * first, as athleteHeights.ts reads them); else none. No growth label (OD-2026-10-17-026 1(b)).
  *
  * LOAD WITH CHECK-IN FLAGS (loadWithCheckIns). One read anchored on the work's last delivered session day, with slice 6's
  * read checks. Its five weeks, each with its days and coverage; a week's load is stated only when every attended
@@ -97,7 +97,8 @@ function refused<Reason extends string>(refusals: Refusal<Reason>[], order: read
  * One stored result of pilot.assessments, in the form retestTraining.ts readResults gives buildRetestPairs one
  * (`order_id` is the assessment id), with whose it is and its protocol_version. The slice 8 loader leaves skill
  * ratings out before it calls, as retestTraining.ts does: a rating is a coach's judgment, not a test (3.1), and one
- * given here makes the answer refused as unreadable.
+ * given here makes the answer refused as unreadable. The table has no unit; the loader supplies it as readResults
+ * does, so a shuttle's `unit` is `level` (retestTraining.ts:181).
  */
 export interface StoredTestResult {
   readonly organizationId: string;
@@ -107,7 +108,12 @@ export interface StoredTestResult {
   readonly result: RetestInput;
 }
 
-/** One row of pilot.athlete_heights. A correction names the reading it replaces. */
+/**
+ * One row of pilot.athlete_heights. A correction names the reading it replaces. Times are compared to the millisecond;
+ * no microseconds are carried. Slice 8's loader hands the rows over newest first, as athleteHeights.ts listRows
+ * orders them (measured_on, then recorded_at, both descending), and two saved in the same millisecond keep that order,
+ * as the app's own reader does: the id never decides.
+ */
 export interface StoredHeight {
   readonly organizationId: string;
   readonly athleteId: string;
@@ -243,7 +249,7 @@ export function testDayChanges(input: {
   // A correction recorded by asOf replaces the reading it names from then on; a later one is not yet known.
   const replaced = new Set(heights.map((h) => h.supersedesHeightId));
   const inForce = heights.filter((h) => !replaced.has(h.heightId))
-    .sort((a, b) => b.measuredOn.localeCompare(a.measuredOn) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.heightId.localeCompare(a.heightId));
+    .sort((a, b) => b.measuredOn.localeCompare(a.measuredOn) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt));
   const dated = (row: StoredTestResult): DatedResult => {
     const height = inForce.find((h) => h.measuredOn <= row.result.administered_on);
     return Object.freeze({
@@ -276,7 +282,7 @@ export function testDayChanges(input: {
     const both = [...before, ...after];
     if (before.length > 0 && after.length > 0) {
       if (both.some((row) => row.protocolVersion === null)) reasons.push('VERSION_NOT_KNOWN');
-      else if (new Set(both.map((row) => row.protocolVersion)).size > 1) reasons.push('VERSIONS_DIFFER');
+      if (new Set(both.flatMap((row) => (row.protocolVersion === null ? [] : [row.protocolVersion]))).size > 1) reasons.push('VERSIONS_DIFFER');
       if (new Set(both.map((row) => row.result.unit)).size > 1) reasons.push('UNITS_DIFFER');
     }
     out.push(Object.freeze({

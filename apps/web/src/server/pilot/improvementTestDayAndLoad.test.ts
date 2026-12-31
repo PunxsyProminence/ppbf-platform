@@ -118,6 +118,27 @@ describe('test-day change', () => {
     expect(group.reasons).toEqual(['TWO_ON_ONE_DAY', 'VERSIONS_DIFFER', 'UNITS_DIFFER']);
   });
 
+  test('known versions that differ are named beside one not known; known versions that agree are not (8253935435)', () => {
+    const after = (version: number) => [result(2, '2026-05-20', 31, {}, { protocolVersion: version }), result(3, '2026-05-20', 32, {}, { protocolVersion: null })];
+    expect(groups([result(1, '2026-04-20', 30), ...after(2)])[0].reasons).toEqual(['TWO_ON_ONE_DAY', 'VERSION_NOT_KNOWN', 'VERSIONS_DIFFER']);
+    expect(groups([result(1, '2026-04-20', 30), ...after(1)])[0].reasons).toEqual(['TWO_ON_ONE_DAY', 'VERSION_NOT_KNOWN']);
+  });
+
+  test('two results on the before day only', () => {
+    const [group] = groups([result(1, '2026-04-20', 30), result(2, '2026-04-20', 30.5), result(3, '2026-05-20', 31)]);
+    expect(group).toMatchObject({ reasons: ['TWO_ON_ONE_DAY'], difference: null });
+    expect([group.before.map((r) => r.assessmentId), group.after.map((r) => r.assessmentId)]).toEqual([['a-1', 'a-2'], ['a-3']]);
+  });
+
+  test('a test on asOf\'s own day is seen; a result recorded in asOf\'s millisecond is seen, one a millisecond later is not', () => {
+    // asOf is 12:00 on 06-30 (EDT); a test that morning is that day's.
+    expect(groups([result(1, '2026-04-20', 30), result(2, '2026-06-30', 31, { recorded_at: '2026-06-30T15:00:00Z' })])[0])
+      .toMatchObject({ reasons: [], difference: { kind: 'more', amount: 1 } });
+    const recordedAt = (at: string) => groups([result(1, '2026-04-20', 30), result(2, '2026-05-20', 31, { recorded_at: at })])[0].reasons;
+    expect(recordedAt('2026-06-30T16:00:00.000Z')).toEqual([]);
+    expect(recordedAt('2026-06-30T16:00:00.001Z')).toEqual(['NO_RESULT_AFTER']);
+  });
+
   describe('height beside each result', () => {
     const at = (heights: StoredHeight[], extra = {}) => {
       const [group] = groups([result(1, '2026-04-20', 30), result(2, '2026-05-20', 31)], heights, extra);
@@ -138,6 +159,11 @@ describe('test-day change', () => {
       expect(at([wrong, { ...fixed, recordedAt: '2026-07-01T12:00:00Z' }])[0]).toEqual({ heightCm: 160, measuredOn: '2026-04-01' });
       // A correction carries its own measured day (athleteHeights.ts), so it can move a reading earlier: the one replaced is still not used.
       expect(at([{ ...wrong, measuredOn: '2026-04-10' }, fixed])[0]).toEqual({ heightCm: 150, measuredOn: '2026-04-01' });
+    });
+
+    test('two saved in the same millisecond: the one given first, as the app\'s reader keeps them; never the id (8253935435)', () => {
+      expect(at([height('h1', '2026-04-01', 150), height('h2', '2026-04-01', 151)])[0]).toEqual({ heightCm: 150, measuredOn: '2026-04-01' });
+      expect(at([height('h2', '2026-04-01', 151), height('h1', '2026-04-01', 150)])[0]).toEqual({ heightCm: 151, measuredOn: '2026-04-01' });
     });
 
     test('two readings on one day: the one recorded last; a reading recorded after asOf is not known', () => {
@@ -250,6 +276,15 @@ describe('load with check-in flags', () => {
     expect(Object.isFrozen(answer.weeks[0])).toBe(true);
   });
 
+  test('a week with nothing attended is a rest week from four marked days: three are not, four and seven are', () => {
+    const week2 = (marked: number) => {
+      const answer = loadAnswer({ coverage: [...read().coverage.slice(0, 2), cover(2, 0, 0, marked), ...read().coverage.slice(3)] });
+      if (answer.state !== 'read') throw new Error(`expected a read, got ${JSON.stringify(answer)}`);
+      return [answer.weeks[2].markedDays, answer.weeks[2].status, answer.weeks[2].load];
+    };
+    expect([week2(3), week2(4), week2(7)]).toEqual([[3, 'not_logged', null], [4, 'rest_marked', 0], [7, 'rest_marked', 0]]);
+  });
+
   test('work that began before the first of the five weeks is named with the two dates (8252343788)', () => {
     expect(loadAnswer({}, { ...WORK, sessionDays: ['2026-04-10', '2026-05-15'] }))
       .toMatchObject({ workBeganBeforeWeeks: { firstSessionDay: '2026-04-10', firstWeekDay: '2026-04-11' } });
@@ -271,6 +306,7 @@ describe('load with check-in flags', () => {
 
   test.each([
     ['too few answers on one side', { soreness_recent_count: 1 }, 'TOO_FEW_CHECK_INS'],
+    ['one answer in the earlier window', { soreness_prior_count: 1 }, 'TOO_FEW_CHECK_INS'],
     ['enough answers and no average', { soreness_recent_avg: null }, 'FIGURES_UNREADABLE'],
     ['enough answers and an average off the scale', { soreness_prior_avg: 5.5 }, 'FIGURES_UNREADABLE'],
     ['an average that is not a number', { soreness_prior_avg: '2.5' as unknown as number }, 'FIGURES_UNREADABLE'],
