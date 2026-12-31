@@ -26,7 +26,7 @@ export const COLUMNS = 'organization_id text!, row_id uuid!=gen_random_uuid(), d
   + 'option_contact_level text, option_from_full_list boolean, closed_as text, reason text, confirmations jsonb, '
   + 'without_7_day_number boolean, decided_on date, decision_id uuid';
 // Every key and check, as md5 of "name definition" lines in name order (the 'keys' query in notReady).
-export const KEY_DIGEST = 'a26f5254cc0799d8a22c4d24f17a464d';
+export const KEY_DIGEST = '93ebd6b5d0759e8db8711eec2f5abb1b';
 // Table, trigger, function, the dollar quote of its body in the file, and pg_trigger.tgtype
 // (row 1, before 2, insert 4, delete 8, update 16).
 const TRIGGERS = {
@@ -37,6 +37,9 @@ const INDEXES = {
   one_outcome: `CREATE UNIQUE INDEX pilot_improvement_drafts_one_outcome ON ${DRAFTS} USING btree (organization_id, draft_id) WHERE (row_kind = 'outcome'::text)`,
   one_per_request_key: `CREATE UNIQUE INDEX pilot_improvement_drafts_one_per_request_key ON ${DRAFTS} USING btree (organization_id, request_key) WHERE (request_key IS NOT NULL)`,
   by_athlete: `CREATE INDEX idx_improvement_drafts_athlete ON ${DRAFTS} USING btree (organization_id, athlete_id)`,
+  by_maker: `CREATE INDEX idx_improvement_drafts_maker ON ${DRAFTS} USING btree (created_by_account_id) WHERE (created_by_account_id IS NOT NULL)`,
+  by_gap: `CREATE INDEX idx_improvement_drafts_gap ON ${DRAFTS} USING btree (gap_id, organization_id, athlete_id) WHERE (gap_id IS NOT NULL)`,
+  by_decision: `CREATE INDEX idx_improvement_drafts_decision ON ${DRAFTS} USING btree (organization_id, decision_id) WHERE (decision_id IS NOT NULL)`,
 };
 
 /** A refusal this runner words itself: its message is safe to print. */
@@ -53,9 +56,9 @@ export async function notReady(client, sql) {
       || coalesce('=' || pg_get_expr(adbin, adrelid), ''), ', ' order by attnum)
     from pg_attribute left join pg_attrdef on adrelid = attrelid and adnum = attnum
     where attrelid = to_regclass($1) and attnum > 0 and not attisdropped) = $2`, [DRAFTS, COLUMNS]);
-  // contype: 18 also lists NOT NULLs here, 16 does not.
+  // contype: 18 also lists NOT NULLs here, 16 does not. A check not validated counts too, so a stray one shows.
   await check('keys', `(select md5(string_agg(conname || ' ' || pg_get_constraintdef(oid), E'\\n' order by conname collate "C"))
-    from pg_constraint where conrelid = to_regclass($1) and contype in ('p', 'f', 'c', 'u', 'x') and convalidated) = $2`, [DRAFTS, KEY_DIGEST]);
+    from pg_constraint where conrelid = to_regclass($1) and contype in ('p', 'f', 'c', 'u', 'x')) = $2`, [DRAFTS, KEY_DIGEST]);
   for (const [name, definition] of Object.entries(INDEXES)) {
     await check(`${name}_index`, 'exists (select 1 from pg_index where indisvalid and indisready and pg_get_indexdef(indexrelid) = $1)', [definition]);
   }

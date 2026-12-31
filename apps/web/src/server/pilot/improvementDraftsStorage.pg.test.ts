@@ -1,13 +1,15 @@
 // Real PostgreSQL proof of ALGO-IMPROVE-S12-DRAFTS PR a (issue #3005, GO 8252841291;
 // docs/current/SHADOW_IMPROVE_DESIGN.md 7.2): the stored lists of options. The migration applies
 // over itself and its runner finds every part ready, or names what is not, and waits for no lock;
-// the table holds exactly the columns it names, no word of a person's, and limit row ids only in
+// the table holds exactly the columns it names, no words (no words keys, no text with white space; every list
+// of the gather results is refused, and taken once the keys are out), and limit row ids only in
 // limit_rows; a list is made only for a live athlete of the gym, by its active staff, on the gym's
 // day; an outcome is this athlete's, once, on an option of this gym's library or templates; nothing
 // is changed or deleted but what the guard names; a null never passes a rule; an athlete's delete
 // takes their lists, waits for one being written and refuses any isolation level that could miss
 // one; and the purge keeps the lists under the token of the person's reports, with the limit rows,
-// the request key and the links to the gap and the decision gone.
+// the request key and the links to the gap and the decision gone, and the time cut to the day, so no
+// audit row's time leads from a list to the athlete.
 //
 // Every id is made up. Spins up the disposable local-only embedded Postgres the other suites use.
 // It NEVER connects to production or staging.
@@ -25,6 +27,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 import { gymDayIso } from '../../lib/gymTime';
+import { readCsv } from './contentImport/csv';
 import { FIELD_TIERS, IMPROVEMENT_DRAFT_COLUMNS, PUBLIC_SURFACE_FORBIDDEN_TABLES } from './privacyTiers';
 
 jest.setTimeout(180_000);
@@ -32,6 +35,10 @@ jest.setTimeout(180_000);
 const SCRIPTS = path.resolve(__dirname, '../../../scripts');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const MIGRATION_PATH = path.join(INFRA_DIR, 'pilot_slice_postgres_improvement_drafts_migration.sql');
+const GATHER_PATH = path.resolve(__dirname, '../../../../../research/sim/golden/improvement_gather.json');
+const SEED_DIR = path.resolve(__dirname, '../../../seed-data');
+// The keys a list never holds (fix round 8254524891, item 2).
+const WORDS_KEYS = ['name', 'words', 'freeText', 'condition_text', 'stopRules', 'universalStopRules', 'coachSet', 'limitId', 'limit_id', 'cap_id'];
 const DATA_DIR = path.join(os.tmpdir(), `ppbf-improvement-drafts-pg-test-${Date.now()}`);
 const DB_NAME = 'ppbf_test_improvement_drafts';
 
@@ -73,6 +80,7 @@ let runner: {
 };
 let decision: string;
 let otherDecision: string;
+let otherGymDecision: string;
 const migrationSql = fs.readFileSync(MIGRATION_PATH, 'utf8');
 
 const connectionString = (database: string) => `postgres://postgres:postgres@localhost:${port}/${database}`;
@@ -186,12 +194,22 @@ async function addGap(gap: string, athlete: string): Promise<void> {
   );
 }
 
-async function addDecision(athlete: string): Promise<string> {
+async function addDecision(athlete: string, org = ORG, by = COACH): Promise<string> {
   const { rows } = await db.query(
     `insert into pilot.shadow_decisions (organization_id, athlete_id, decision_text, expected_outcome, decided_by_account_id, decided_by_role)
-     values ($1, $2, 'Fixture decision', 'Fixture outcome', $3, 'coach') returning decision_id`, [ORG, athlete, COACH],
+     values ($1, $2, 'Fixture decision', 'Fixture outcome', $3, 'coach') returning decision_id`, [org, athlete, by],
   );
   return rows[0].decision_id as string;
+}
+
+/** A time cut to the day as the purge cuts it: in the server's own zone, on a session of its own. */
+async function dayOf(at: unknown): Promise<Date> {
+  const fresh = await connect();
+  try {
+    return (await fresh.query<{ day: Date }>(`select date_trunc('day', $1::timestamptz) as day`, [at])).rows[0].day;
+  } finally {
+    await fresh.end();
+  }
 }
 
 /** True once a session of this database other than `except` waits on a lock. */
@@ -232,7 +250,8 @@ beforeAll(async () => {
   server.stderr.on('data', (chunk) => { stderr += String(chunk); });
   await new Promise<void>((resolve, reject) => {
     const lines = readline.createInterface({ input: server.stdout });
-    lines.on('line', (line) => { if (line.includes('EMBEDDED_PG_READY')) { lines.close(); resolve(); } });
+    // Drained after, or the server stalls once its output fills the pipe (as on Windows).
+    lines.on('line', (line) => { if (line.includes('EMBEDDED_PG_READY')) { lines.close(); server.stdout.resume(); resolve(); } });
     server.once('exit', (code) => reject(new Error(`Embedded Postgres exited early (code ${code}). stderr:\n${stderr}`)));
   });
   const admin = await connect('postgres');
@@ -276,10 +295,12 @@ beforeAll(async () => {
        values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [org],
     );
   }
-  // The library: this gym's lin-jab at version 1 (superseded) with levels A and B, and at version 2 with none; the
-  // other gym's lin-jab at version 3 and its own lin-far. One workout template in each gym.
+  // The library: this gym's lin-jab at version 1 (superseded) with levels A and B, and at version 2 with none, and
+  // its lin-hook at version 2 with A; the other gym's lin-jab at version 3 and its own lin-far. Templates: lin-wt at
+  // version 1 and lin-wt-b at version 2 here, lin-wt at version 2 in the other gym.
   for (const [org, drill, lineage, version] of [
-    [ORG, 'drl-1', 'lin-jab', 1], [ORG, 'drl-2', 'lin-jab', 2], [OTHER_ORG, 'drl-3', 'lin-jab', 3], [OTHER_ORG, 'drl-far', 'lin-far', 1],
+    [ORG, 'drl-1', 'lin-jab', 1], [ORG, 'drl-2', 'lin-jab', 2], [ORG, 'drl-4', 'lin-hook', 2], [OTHER_ORG, 'drl-3', 'lin-jab', 3],
+    [OTHER_ORG, 'drl-far', 'lin-far', 1],
   ] as const) {
     await db.query(
       `insert into pilot.drill_library
@@ -289,23 +310,28 @@ beforeAll(async () => {
                case when $2 = 'drl-1' then now() end)`, [org, drill, lineage, version],
     );
   }
-  for (const [org, drill, level] of [[ORG, 'drl-1', 'A'], [ORG, 'drl-1', 'B'], [OTHER_ORG, 'drl-3', 'B'], [OTHER_ORG, 'drl-far', 'B']]) {
+  for (const [org, drill, level] of [
+    [ORG, 'drl-1', 'A'], [ORG, 'drl-1', 'B'], [ORG, 'drl-4', 'A'], [OTHER_ORG, 'drl-3', 'B'], [OTHER_ORG, 'drl-far', 'B'],
+  ]) {
     await db.query(
       `insert into pilot.drill_scale_levels (organization_id, scale_id, drill_id, scale_level, is_starting_point, demand_description)
        values ($1, $2 || '-' || $3, $2, $3, $3 = 'B', 'Fixture demand')`, [org, drill, level],
     );
   }
-  for (const [org, template, lineage, version] of [[ORG, 'wt-1', 'lin-wt', 1], [OTHER_ORG, 'wt-2', 'lin-wt', 2]] as const) {
+  for (const [org, template, lineage, version] of [
+    [ORG, 'wt-1', 'lin-wt', 1], [ORG, 'wt-3', 'lin-wt-b', 2], [OTHER_ORG, 'wt-2', 'lin-wt', 2],
+  ] as const) {
     await db.query(
       `insert into pilot.workout_templates
          (organization_id, template_id, lineage_id, version, name, session_type, difficulty, age_band, active, duration_minutes, intent)
-       values ($1, $2, $3, $4, 'Fixture', 'technical', 'intermediate', 'any', true, 30, 'Fixture intent')`, [org, template, lineage, version],
+       values ($1, $2, $3, $4, 'Fixture ' || $2, 'technical', 'intermediate', 'any', true, 30, 'Fixture intent')`, [org, template, lineage, version],
     );
   }
   await addGap(GAP, ATHLETE);
   await addGap(OTHER_GAP, OTHER_ATHLETE);
   decision = await addDecision(ATHLETE);
   otherDecision = await addDecision(OTHER_ATHLETE);
+  otherGymDecision = await addDecision(ATHLETE, OTHER_ORG, OTHER_GYM_COACH);
 });
 
 afterAll(async () => {
@@ -368,8 +394,12 @@ describe('the migration and its runner', () => {
           references pilot.improvement_drafts(organization_id, row_id)`, 'keys'],
     ['a missing default', 'alter table pilot.improvement_drafts alter column row_id drop default', 'columns'],
     ['another column', 'alter table pilot.improvement_drafts add column drill_name text', 'columns'],
+    ['a stray check, not validated', `alter table pilot.improvement_drafts
+        add constraint pilot_improvement_drafts_stray_check check (list is null) not valid`, 'keys'],
     ['a unique index of another shape', `drop index pilot.pilot_improvement_drafts_one_outcome;
         create unique index pilot_improvement_drafts_one_outcome on pilot.improvement_drafts(organization_id, draft_id, row_kind)`, 'one_outcome_index'],
+    ['a set-null index without its WHERE', `drop index pilot.idx_improvement_drafts_decision;
+        create index idx_improvement_drafts_decision on pilot.improvement_drafts(organization_id, decision_id)`, 'by_decision_index'],
   ])('the runner refuses %s and applies nothing', async (_name, drift, named) => {
     await db.query('begin');
     try {
@@ -382,6 +412,28 @@ describe('the migration and its runner', () => {
       await db.query('rollback');
     }
     await expect(runner.applyMigrationTransaction(db, migrationSql)).resolves.toBeUndefined();
+  });
+
+  test('each key that sets null finds its rows by its own index, as the key asks', async () => {
+    await db.query('begin');
+    try {
+      await db.query('set local enable_seqscan = off');
+      await db.query('set local plan_cache_mode = force_generic_plan');
+      for (const [index, emptied, columns, values] of [
+        ['idx_improvement_drafts_maker', 'created_by_account_id', ['created_by_account_id'], [COACH]],
+        ['idx_improvement_drafts_gap', 'gap_id', ['gap_id', 'organization_id', 'athlete_id'], [GAP, ORG, ATHLETE]],
+        ['idx_improvement_drafts_decision', 'decision_id', ['organization_id', 'decision_id'], [ORG, randomUUID()]],
+      ] as const) {
+        // The shape of the key's own query (ri_triggers.c): its column set to null where each column equals a value.
+        await db.query(`prepare set_null as update only pilot.improvement_drafts set ${emptied} = null
+          where ${columns.map((column, i) => `$${i + 1} = ${column}`).join(' and ')}`);
+        const plan = await db.query(`explain (format json) execute set_null(${values.map((value) => `'${value}'`).join(', ')})`);
+        expect(JSON.stringify(plan.rows)).toContain(`"Index Name":"${index}"`);
+        await db.query('deallocate set_null');
+      }
+    } finally {
+      await db.query('rollback');
+    }
   });
 
   test('refuses before its prerequisites, in its own words, and never prints another error\'s text', async () => {
@@ -477,9 +529,11 @@ describe('a first row', () => {
   test('names a harder option only as a version of this gym\'s library at a level it has', async () => {
     expect(await refusal(ask({ harder_version: 1, harder_level: 'A' }))).toEqual({});
     expect(await refusal(ask({ harder_lineage: null, harder_version: null, harder_level: null }))).toEqual({});
+    expect(await refusal(ask({ harder_lineage: 'lin-hook', harder_version: 2, harder_level: 'A' }))).toEqual({});
     for (const option of [
       { harder_version: 1, harder_level: 'C' }, { harder_version: 2, harder_level: 'B' }, { harder_version: 3, harder_level: 'B' },
-      { harder_lineage: 'lin-far', harder_version: 1, harder_level: 'B' },
+      { harder_lineage: 'lin-far', harder_version: 1, harder_level: 'B' }, { harder_lineage: 'lin-hook', harder_version: 1, harder_level: 'A' },
+      { harder_version: 2, harder_level: 'A' },
     ]) {
       expect(await refusal(ask(option))).toEqual(refused('pilot_improvement_drafts_option_of_this_gym'));
     }
@@ -501,14 +555,61 @@ describe('a first row', () => {
     expect(await refusal(ask({ list: { p: 'é'.repeat(600_000) } }))).toEqual(refused('pilot_improvement_drafts_list_size_check'));
   });
 
-  test('holds no name, limit row id or words in the list, at any depth', async () => {
-    for (const list of [
-      { name: 'Jab return' }, { options: [{ ...LIST.options[0], name: 'Jab return' }] }, { options: [[{ limitId: LIMIT_ID }]] },
-      { leftOut: [{ why: { freeText: 'too hard' } }] }, { words: 'x' },
+  // At the top, in an option, and inside an array of arrays.
+  const placed = (key: string, value: unknown) => [
+    { [key]: value }, { options: [{ ...LIST.options[0], [key]: value }] }, { options: [[{ deep: { [key]: value } }]] },
+  ];
+
+  test('holds none of the words keys and no text with white space in the list, at any depth', async () => {
+    for (const key of WORDS_KEYS) {
+      for (const list of placed(key, 'x')) expect(await refusal(ask({ list }))).toEqual(refused('pilot_improvement_drafts_no_words_check'));
+    }
+    // Unicode's White_Space, each alone between two words.
+    for (const space of [
+      ' ', '\t', '\n', '\v', '\f', '\r', '\u0085', '\u00a0', '\u1680', '\u2000', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f',
+      '\u205f', '\u3000',
     ]) {
-      expect(await refusal(ask({ list }))).toEqual(refused('pilot_improvement_drafts_no_words_check'));
+      for (const list of placed('why', `too${space}hard`)) {
+        expect(await refusal(ask({ list }))).toEqual(refused('pilot_improvement_drafts_no_words_check'));
+      }
+    }
+    // What a list holds: ids, codes, days, option keys.
+    for (const value of ['over_limit', 'SK-JAB-01', '2026-01-05', '["drill","sec",1,"A"]', 'lib-jab-v1']) {
+      for (const list of placed('why', value)) expect(await refusal(ask({ list }))).toEqual({});
     }
     expect(await refusal(ask({ list: [] }))).toEqual(refused('pilot_improvement_drafts_asked_check'));
+  });
+
+  test('refuses every list of the gather results as gathered, and takes each once the words keys are out', async () => {
+    const golden = JSON.parse(fs.readFileSync(GATHER_PATH, 'utf8')) as { cases: { expected: Row }[] };
+    const lists = golden.cases.map((entry) => entry.expected).filter((expected) => expected.kind === 'listed');
+    expect(lists).toHaveLength(72);
+    const without = (value: unknown): unknown => (Array.isArray(value) ? value.map(without)
+      : value !== null && typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).filter(([key]) => !WORDS_KEYS.includes(key)).map(([key, inner]) => [key, without(inner)]))
+        : value);
+    for (const list of lists) {
+      expect(await refusal(ask({ list }))).toEqual(refused('pilot_improvement_drafts_no_words_check'));
+      expect(await refusal(ask({ list: without(list) }))).toEqual({});
+    }
+  });
+
+  test('no lineage or skill id in the seed files holds white space, so none is refused as words', () => {
+    const offending: string[] = [];
+    let seen = 0;
+    for (const file of fs.readdirSync(SEED_DIR, { recursive: true }) as string[]) {
+      if (!file.endsWith('.csv')) continue;
+      const table = readCsv(fs.readFileSync(path.join(SEED_DIR, file), 'utf8'));
+      const columns = table.header.flatMap((name, i) => (/lineage|skill_id/.test(name) ? [i] : []));
+      for (const { line, cells } of table.records) {
+        for (const i of columns) {
+          seen += 1;
+          if (/\s/u.test(cells[i] ?? '')) offending.push(`${file}:${line} ${table.header[i]}`);
+        }
+      }
+    }
+    expect(offending).toEqual([]);
+    expect(seen).toBeGreaterThan(2_000);
   });
 
   test('names every limit, each as a row id, not set or not read, and nothing else', async () => {
@@ -517,15 +618,20 @@ describe('a first row', () => {
     for (const limits of [
       fourLimits, { ...LIMITS, another_limit: 'not_set' }, { ...LIMITS, supervision: 'Needs a parent there' },
       { ...LIMITS, supervision: 3 }, { ...LIMITS, supervision: null }, { ...LIMITS, supervision: LIMIT_ID.toUpperCase() }, [LIMITS],
+      { ...LIMITS, supervision: [] }, { ...LIMITS, supervision: [LIMIT_ID] }, { ...LIMITS, supervision: { id: LIMIT_ID } },
     ]) {
       expect(await refusal(ask({ limit_rows: limits }))).toEqual(refused('pilot_improvement_drafts_limit_rows_check'));
     }
   });
 
-  test('takes one row per request key in a gym, and no blank key', async () => {
+  test('takes one row per request key in a gym, the same key in another gym, and no blank key', async () => {
     const key = `rk-${randomUUID()}`;
     await ask({ request_key: key });
     expect(await refusal(ask({ request_key: key }))).toEqual(refused('pilot_improvement_drafts_one_per_request_key', '23505'));
+    expect(await refusal(ask({
+      organization_id: OTHER_ORG, created_by_account_id: OTHER_GYM_COACH, gap_id: null, harder_lineage: null, harder_version: null,
+      harder_level: null, request_key: key,
+    }))).toEqual({});
     expect(await refusal(ask({ request_key: '  ' }))).toEqual(refused('pilot_improvement_drafts_request_key_check'));
     expect(await refusal(ask({ request_key: 'k'.repeat(201) }))).toEqual(refused('pilot_improvement_drafts_request_key_check'));
   });
@@ -564,13 +670,20 @@ describe('an outcome', () => {
   // The full list is this gym's drill library: a drill accepted is a version of it at a level it has.
   test.each([
     ['this gym\'s drill at a level it has', { option_version: 1, option_demand_level: 'B' }, {}],
-    ['this gym\'s drill version with no levels, at none', { option_version: 2, option_demand_level: null, option_from_full_list: true }, {}],
+    ['this gym\'s other drill lineage at its level', { option_lineage: 'lin-hook', option_version: 2, option_demand_level: 'A' }, {}],
     ['this gym\'s template version', { option_kind: 'workout', option_lineage: 'lin-wt', option_demand_level: null }, {}],
+    ['this gym\'s other template lineage', { option_kind: 'workout', option_lineage: 'lin-wt-b', option_version: 2, option_demand_level: null }, {}],
     ['a level the version does not have', { option_version: 1, option_demand_level: 'C' }, refused('pilot_improvement_drafts_option_of_this_gym')],
     ['no level on a version that has them', { option_version: 1, option_demand_level: null }, refused('pilot_improvement_drafts_option_of_this_gym')],
-    ['a level on a version with none', { option_version: 2, option_demand_level: 'A' }, refused('pilot_improvement_drafts_option_of_this_gym')],
+    ['a drill version with no levels, at none', { option_version: 2, option_demand_level: null, option_from_full_list: true },
+      refused('pilot_improvement_drafts_option_of_this_gym')],
+    ['a level only another lineage\'s version has', { option_version: 2, option_demand_level: 'A' }, refused('pilot_improvement_drafts_option_of_this_gym')],
+    ['a version only another lineage has', { option_lineage: 'lin-hook', option_version: 1, option_demand_level: 'A' },
+      refused('pilot_improvement_drafts_option_of_this_gym')],
     ['another gym\'s drill version', { option_version: 3, option_demand_level: 'B' }, refused('pilot_improvement_drafts_option_of_this_gym')],
     ['another gym\'s template version', { option_kind: 'workout', option_lineage: 'lin-wt', option_version: 2, option_demand_level: null },
+      refused('pilot_improvement_drafts_option_of_this_gym')],
+    ['a template version only another lineage has', { option_kind: 'workout', option_lineage: 'lin-wt-b', option_version: 1, option_demand_level: null },
       refused('pilot_improvement_drafts_option_of_this_gym')],
     ['a level on a workout', { option_kind: 'workout', option_lineage: 'lin-wt' }, refused('pilot_improvement_drafts_outcome_check')],
     ['a workout from the full template list', { option_kind: 'workout', option_lineage: 'lin-wt', option_demand_level: null, option_from_full_list: true },
@@ -578,18 +691,27 @@ describe('an outcome', () => {
     ['a contact level not on the scale', { option_contact_level: 'hard' }, refused('pilot_improvement_drafts_outcome_check')],
     ['a reason in words', { reason: 'Too hard today' }, refused('pilot_improvement_drafts_outcome_check')],
     ['another athlete\'s decision', { decision_id: 'other' }, refused('pilot_improvement_drafts_decision_of_this_athlete')],
+    ['another gym\'s decision', { decision_id: 'other_gym' }, refused('pilot_improvement_drafts_decision_of_this_athlete')],
+    ['no decision', { decision_id: null }, refused('pilot_improvement_drafts_acceptance_decision')],
     ['a name in the confirmations', { confirmations: [{ limit: 'supervision', name: 'x' }] }, refused('pilot_improvement_drafts_no_words_check')],
     ['a limit row id in the confirmations', { confirmations: [{ limitId: LIMIT_ID }] }, refused('pilot_improvement_drafts_no_words_check')],
+    ['a cap id in the confirmations', { confirmations: [[{ cap_id: LIMIT_ID }]] }, refused('pilot_improvement_drafts_no_words_check')],
+    ['words in the confirmations', { confirmations: [{ limit: 'supervision', seen: 'a parent\u00a0there' }] },
+      refused('pilot_improvement_drafts_no_words_check')],
   ])('accepted: %s', async (_name, over: Row, expected) => {
     const draft = await ask();
-    const row = acceptedRow(draft, over.decision_id === 'other' ? { ...over, decision_id: otherDecision } : over);
+    const decisions: Record<string, string> = { other: otherDecision, other_gym: otherGymDecision };
+    const named = typeof over.decision_id === 'string' ? decisions[over.decision_id] : undefined;
+    const row = acceptedRow(draft, named ? { ...over, decision_id: named } : over);
     expect(await refusal(insertRow(row))).toEqual(expected);
   });
 
   test('closed: as none or something else, with a code, and no option', async () => {
     expect(await refusal(insertRow(closedRow(await ask(), { closed_as: 'something_else', reason: null })))).toEqual({});
     expect(await refusal(insertRow(closedRow(await ask(), { limit_rows: LIMITS })))).toEqual({});
-    for (const over of [{ closed_as: 'other' }, { option_lineage: 'lin-jab' }, { confirmations: [] }, { without_7_day_number: true }]) {
+    for (const over of [
+      { closed_as: 'other' }, { option_lineage: 'lin-jab' }, { confirmations: [] }, { without_7_day_number: true }, { decision_id: decision },
+    ]) {
       expect(await refusal(insertRow(closedRow(await ask(), over)))).toEqual(refused('pilot_improvement_drafts_outcome_check'));
     }
   });
@@ -617,7 +739,8 @@ describe('a null never passes a rule', () => {
   });
 
   test.each([
-    'outcome', 'decided_on', 'option_kind', 'option_lineage', 'option_version', 'option_contact_level', 'option_from_full_list', 'confirmations',
+    'outcome', 'decided_on', 'option_kind', 'option_lineage', 'option_version', 'option_demand_level', 'option_contact_level',
+    'option_from_full_list', 'confirmations',
   ])('an acceptance without %s', async (column) => {
     expect(await checksAlone({ ...acceptedRow(draft, { decided_on: '2026-01-05' }), [column]: null }))
       .toEqual(refused('pilot_improvement_drafts_outcome_check'));
@@ -659,20 +782,24 @@ describe('append-only', () => {
       .toEqual(refused('pilot_improvement_drafts_no_delete'));
   });
 
-  test('the purge\'s change is refused while the athlete is live, and refused if it keeps any of the four', async () => {
+  test('the purge\'s change is refused while the athlete is live, and refused if it keeps any of the four or the time', async () => {
     const draft = await ask();
     const purge = (over: Record<string, string> = {}) => Object.entries({
-      athlete_id: `'anon_${randomUUID()}'`, limit_rows: 'null', request_key: 'null', gap_id: 'null', decision_id: 'null', deidentified_at: 'now()', ...over,
+      athlete_id: `'anon_${randomUUID()}'`, limit_rows: 'null', request_key: 'null', gap_id: 'null', decision_id: 'null', deidentified_at: 'now()',
+      created_at: `date_trunc('day', created_at)`, ...over,
     }).map(([column, value]) => `${column} = ${value}`).join(', ');
     expect(await refusal(setRow(draft, purge()))).toEqual(refused('pilot_improvement_drafts_append_only'));
     await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1 and organization_id = $2', [ATHLETE, ORG]);
     try {
       const keeps: Record<string, string>[] = [
         { limit_rows: 'limit_rows' }, { request_key: 'request_key' }, { gap_id: 'gap_id' }, { athlete_id: `'anon_x'` }, { list: `'{}'` },
+        { created_at: 'created_at' }, { created_at: `date_trunc('hour', created_at)` },
       ];
       for (const kept of keeps) {
         expect(await refusal(setRow(draft, purge(kept)))).toEqual(refused('pilot_improvement_drafts_append_only'));
       }
+      // The control: the same change, keeping none of them, is taken.
+      expect(await refusal(setRow(draft, purge()))).toEqual({});
     } finally {
       await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1 and organization_id = $2', [ATHLETE, ORG]);
     }
@@ -695,22 +822,27 @@ describe('append-only', () => {
 });
 
 describe('from inside another trigger', () => {
-  test('only the maker, the gap and the decision can go, alone', async () => {
+  test('only the maker, the gap and the decision can go, alone, and none can point elsewhere', async () => {
     const draft = await ask();
+    const outcome = (await insertRow(acceptedRow(draft))).row_id as string;
     await db.query('begin');
     try {
+      await addGap('gap-id-1b', ATHLETE);
+      const anotherOfTheirs = await addDecision(ATHLETE);
       await db.query('create table pilot.fixture_poke (row_id uuid, assignment text)');
       await db.query(`create function pilot.fixture_poke() returns trigger language plpgsql as $fixture$
         begin execute format('update pilot.improvement_drafts set %s where row_id = $1', new.assignment) using new.row_id; return new; end
         $fixture$`);
       await db.query('create trigger fixture_poke after insert on pilot.fixture_poke for each row execute function pilot.fixture_poke()');
       await db.query('savepoint poke');
-      for (const [assignment, expected] of [
-        ['gap_id = null', {}], ['created_by_account_id = null, decision_id = null', {}], [`list = '{}'`, refused('pilot_improvement_drafts_append_only')],
-        [`gap_id = null, list = '{}'`, refused('pilot_improvement_drafts_append_only')],
-        [`created_by_account_id = '${ADMIN}'`, refused('pilot_improvement_drafts_append_only')],
+      const notChanged = refused('pilot_improvement_drafts_append_only');
+      for (const [row, assignment, expected] of [
+        [draft, 'gap_id = null', {}], [draft, 'created_by_account_id = null', {}], [outcome, 'created_by_account_id = null, decision_id = null', {}],
+        [draft, `list = '{}'`, notChanged], [draft, `gap_id = null, list = '{}'`, notChanged],
+        [draft, `created_by_account_id = '${ADMIN}'`, notChanged], [draft, `gap_id = 'gap-id-1b'`, notChanged],
+        [outcome, `decision_id = '${anotherOfTheirs}'`, notChanged],
       ] as const) {
-        expect(await refusal(db.query('insert into pilot.fixture_poke values ($1, $2)', [draft, assignment]))).toEqual(expected);
+        expect(await refusal(db.query('insert into pilot.fixture_poke values ($1, $2)', [row, assignment]))).toEqual(expected);
         await db.query('rollback to savepoint poke');
       }
     } finally {
@@ -822,9 +954,12 @@ describe('when the athlete goes', () => {
     const token = report.rows[0]?.athlete_id;
     expect(token).toMatch(/^anon_[0-9a-f-]{36}$/);
     const after = await Promise.all(mine.map(readRow));
+    const days = await Promise.all(before.map((row) => dayOf(row?.created_at)));
     after.forEach((row, i) => expect(row).toEqual({
       ...before[i], athlete_id: token, limit_rows: null, request_key: null, gap_id: null, decision_id: null, deidentified_at: expect.any(Date),
+      created_at: days[i],
     }));
+    after.forEach((row, i) => expect(row?.created_at).not.toEqual(before[i]?.created_at));
     const { rows } = await db.query(
       `select 1 from pilot.improvement_drafts t where t.organization_id = $1 and to_jsonb(t)::text like any ($2::text[])`,
       [ORG, [`%"${PURGED}"%`, `%${PURGED_LIMIT_ID}%`, `%${PURGED_STAGE_ID}%`, '%gap-id-purged%', `%${theirDecision}%`]],
@@ -862,6 +997,43 @@ describe('when the athlete goes', () => {
     }
   });
 
+  test('after the purge no time joins a list to its decision\'s audit row, and so to the athlete', async () => {
+    const athlete = 'ath-id-timed';
+    await addAthlete(athlete);
+    const status = randomUUID();
+    // The athlete's medical status entry, as shadowMedicalStatus.ts writes it.
+    await db.query(
+      `insert into pilot.shadow_audit_entries (organization_id, entity_type, entity_id, action, actor_account_id, actor_role, after_state)
+       values ($1, 'medical_status', $2, 'set_status', $3, 'coach', jsonb_build_object('status', 'cleared', 'athleteId', $4::text))`,
+      [ORG, status, COACH, athlete],
+    );
+    const draft = await ask({ athlete_id: athlete, gap_id: null });
+    // The decision, its audit entry (shadowDecisions.ts) and the acceptance in one transaction, so at one now().
+    await db.query('begin');
+    const theirDecision = await addDecision(athlete);
+    await db.query(
+      `insert into pilot.shadow_audit_entries (organization_id, entity_type, entity_id, action, actor_account_id, actor_role, after_state)
+       values ($1, 'decision', $2, 'recorded', $3, 'coach', jsonb_build_object('medicalStatusId', $4::text))`,
+      [ORG, theirDecision, COACH, status],
+    );
+    await insertRow(acceptedRow(draft, { athlete_id: athlete, decision_id: theirDecision }));
+    await db.query('commit');
+    // The whole join: a list's time to a decision's audit row, its medical status entry, and the athlete it names.
+    const joined = async (where: string, params: unknown[]) => (await db.query<{ athlete: string }>(
+      `select distinct m.after_state->>'athleteId' as athlete
+         from pilot.improvement_drafts d
+         join pilot.shadow_audit_entries a on a.organization_id = d.organization_id and a.entity_type = 'decision' and a.created_at = d.created_at
+         join pilot.shadow_audit_entries m on m.organization_id = a.organization_id and m.entity_type = 'medical_status'
+                                          and m.entity_id = a.after_state->>'medicalStatusId'
+        where ${where}`, params)).rows.map((row) => row.athlete);
+    expect(await joined('d.organization_id = $1 and d.draft_id = $2', [ORG, draft])).toEqual([athlete]);
+
+    await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, athlete]);
+    expect(await runCleanup(true)).toEqual(expect.objectContaining({ event: 'retention.cleanup.completed', improvement_drafts_deidentified: 2 }));
+    expect(await joined('d.deidentified_at is not null', [])).toEqual([]);
+    expect((await readRow(draft))?.athlete_id).toMatch(/^anon_/);
+  });
+
   test('a gym is never deleted around a live athlete\'s list; with only purged lists left, they go with it', async () => {
     const gym = 'org-id-closing';
     const coach = 'acct-id-closing';
@@ -881,7 +1053,7 @@ describe('when the athlete goes', () => {
     await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1', [gym]);
     await db.query(
       `update pilot.improvement_drafts set athlete_id = $2, limit_rows = null, request_key = null, gap_id = null, decision_id = null,
-              deidentified_at = now() where organization_id = $1`, [gym, `anon_${randomUUID()}`],
+              created_at = date_trunc('day', created_at), deidentified_at = now() where organization_id = $1`, [gym, `anon_${randomUUID()}`],
     );
     await db.query('delete from pilot.athletes where organization_id = $1', [gym]);
     await db.query('delete from pilot.accounts where account_id = $1', [coach]);

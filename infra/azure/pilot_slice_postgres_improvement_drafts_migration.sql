@@ -112,18 +112,23 @@ create table if not exists pilot.improvement_drafts (
           and option_version >= 1 and length(btrim(option_lineage)) between 1 and 200
           and option_contact_level in ('none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring')
           and jsonb_typeof(confirmations) = 'array'
-          and ((option_kind = 'drill' and (option_demand_level is null or option_demand_level in ('A', 'B', 'C')))
+          and ((option_kind = 'drill' and option_demand_level is not null and option_demand_level in ('A', 'B', 'C'))
                or (option_kind = 'workout' and option_demand_level is null and not option_from_full_list)))
          or (outcome = 'closed' and closed_as is not null and closed_as in ('none', 'something_else')
              and option_kind is null and option_lineage is null and option_version is null
              and option_demand_level is null and option_contact_level is null and option_from_full_list is null
-             and confirmations is null and without_7_day_number is null)))),
+             and confirmations is null and without_7_day_number is null and decision_id is null)))),
   -- The bytes of the list's text. The writer turns this one into its fixed message.
   constraint pilot_improvement_drafts_list_size_check check (list is null or octet_length(list::text) <= 1048576),
+  -- No words: a list holds ids, codes and days. These keys at any depth, and any text with white space in it
+  -- (Unicode's White_Space), are refused, so words under a new key are too (8254524891, item 2).
   constraint pilot_improvement_drafts_no_words_check check (
-    (list is null or not coalesce(list @? '$.** ? (exists(@.name) || exists(@.limitId) || exists(@.freeText) || exists(@.words))', true))
-    and (confirmations is null
-         or not coalesce(confirmations @? '$.** ? (exists(@.name) || exists(@.limitId) || exists(@.freeText) || exists(@.words))', true))),
+    (list is null or not coalesce(list @? '$.** ? (exists(@.name) || exists(@.words) || exists(@.freeText) || exists(@.condition_text)
+      || exists(@.stopRules) || exists(@.universalStopRules) || exists(@.coachSet) || exists(@.limitId) || exists(@.limit_id)
+      || exists(@.cap_id) || (@.type() == "string" && @ like_regex "[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"))', true))
+    and (confirmations is null or not coalesce(confirmations @? '$.** ? (exists(@.name) || exists(@.words) || exists(@.freeText) || exists(@.condition_text)
+      || exists(@.stopRules) || exists(@.universalStopRules) || exists(@.coachSet) || exists(@.limitId) || exists(@.limit_id)
+      || exists(@.cap_id) || (@.type() == "string" && @ like_regex "[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"))', true))),
   -- Every limit in force on the first row and on an acceptance; a close checks none (7.2), so it may hold them.
   constraint pilot_improvement_drafts_limit_rows_check check (
     case when deidentified_at is not null then limit_rows is null
@@ -135,7 +140,7 @@ create table if not exists pilot.improvement_drafts (
                               'highest_allowed_stage', 'max_hard_open_sessions_per_7_days']
       and limit_rows - array['heat_exposure_minutes_per_session', 'weight_cut_max_percent_body_weight', 'supervision',
                              'highest_allowed_stage', 'max_hard_open_sessions_per_7_days'] = '{}'::jsonb
-      and not coalesce(limit_rows @? '$.* ? (@.type() != "string" || !(@ like_regex "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|not_set|not_read)$"))', true)))),
+      and not coalesce(limit_rows @? 'strict $.* ? (@.type() != "string" || !(@ like_regex "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|not_set|not_read)$"))', true)))),
   constraint pilot_improvement_drafts_deidentified_check check (deidentified_at is null or (
     athlete_id ~ '^anon_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     and request_key is null and gap_id is null and decision_id is null))
@@ -150,6 +155,13 @@ create unique index if not exists pilot_improvement_drafts_one_per_request_key
   on pilot.improvement_drafts(organization_id, request_key) where request_key is not null;
 -- Also what the self-key's checks use: one athlete's rows are few.
 create index if not exists idx_improvement_drafts_athlete on pilot.improvement_drafts(organization_id, athlete_id);
+-- What each set-null key reads when its maker, gap or decision goes.
+create index if not exists idx_improvement_drafts_maker
+  on pilot.improvement_drafts(created_by_account_id) where created_by_account_id is not null;
+create index if not exists idx_improvement_drafts_gap
+  on pilot.improvement_drafts(gap_id, organization_id, athlete_id) where gap_id is not null;
+create index if not exists idx_improvement_drafts_decision
+  on pilot.improvement_drafts(organization_id, decision_id) where decision_id is not null;
 
 create or replace function pilot.improvement_drafts_guard() returns trigger language plpgsql
 as $improvement_drafts_guard$
@@ -173,15 +185,17 @@ begin
       return new;
     end if;
     -- (2) Once, the purge's de-identification of a DELETED athlete's rows (pilot-cleanup-deleted-data.mjs),
-    -- before it deletes the athlete: a token, and the limit rows, the request key, the gap and the decision gone.
+    -- before it deletes the athlete: a token, the limit rows, the request key, the gap and the decision gone, and
+    -- the time cut to the day, as the purge does for chat rows: an outcome's time is its decision's audit row's.
     if old.deidentified_at is null and new.deidentified_at is not null
        and new.limit_rows is null and new.request_key is null and new.gap_id is null and new.decision_id is null
+       and new.created_at = date_trunc('day', old.created_at)
        and new.athlete_id ~ '^anon_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
        and not exists (
          select 1 from pilot.athletes a
           where a.organization_id = old.organization_id and a.athlete_id = old.athlete_id and a.deleted_at is null)
-       and to_jsonb(new) - array['athlete_id', 'limit_rows', 'request_key', 'gap_id', 'decision_id', 'deidentified_at']
-         = to_jsonb(old) - array['athlete_id', 'limit_rows', 'request_key', 'gap_id', 'decision_id', 'deidentified_at'] then
+       and to_jsonb(new) - array['athlete_id', 'limit_rows', 'request_key', 'gap_id', 'decision_id', 'deidentified_at', 'created_at']
+         = to_jsonb(old) - array['athlete_id', 'limit_rows', 'request_key', 'gap_id', 'decision_id', 'deidentified_at', 'created_at'] then
       return new;
     end if;
     raise exception 'IMPROVEMENT_DRAFT_IS_NOT_CHANGED'
@@ -232,23 +246,23 @@ begin
     raise exception 'IMPROVEMENT_DRAFT_LATER_ROW_NAMES_A_DRAFT'
       using errcode = '23514', constraint = 'pilot_improvement_drafts_later_row';
   end if;
-  -- A drill version of this gym's library at the level named (none when it has none), or a template version.
+  -- A drill version of this gym's library at a level it has (slice 9's rule, 8225826256), or a template version.
   if (new.option_kind = 'drill' and not exists (
         select 1 from pilot.drill_library d
+          join pilot.drill_scale_levels s on s.organization_id = d.organization_id and s.drill_id = d.drill_id
          where d.organization_id = new.organization_id and d.lineage_id = new.option_lineage
-           and d.version = new.option_version
-           and exists (select 1 from pilot.drill_scale_levels s
-                        where s.organization_id = d.organization_id and s.drill_id = d.drill_id
-                          and s.scale_level = new.option_demand_level) = (new.option_demand_level is not null)
-           and (new.option_demand_level is not null or not exists (
-                 select 1 from pilot.drill_scale_levels s
-                  where s.organization_id = d.organization_id and s.drill_id = d.drill_id))))
+           and d.version = new.option_version and s.scale_level = new.option_demand_level))
      or (new.option_kind = 'workout' and not exists (
         select 1 from pilot.workout_templates t
          where t.organization_id = new.organization_id and t.lineage_id = new.option_lineage
            and t.version = new.option_version)) then
     raise exception 'IMPROVEMENT_DRAFT_OPTION_OF_THIS_GYM'
       using errcode = '23514', constraint = 'pilot_improvement_drafts_option_of_this_gym';
+  end if;
+  -- An acceptance names its decision when written; the key may empty it later.
+  if new.outcome = 'accepted' and new.decision_id is null then
+    raise exception 'IMPROVEMENT_DRAFT_ACCEPTANCE_NAMES_ITS_DECISION'
+      using errcode = '23514', constraint = 'pilot_improvement_drafts_acceptance_decision';
   end if;
   if new.decision_id is not null and not exists (
     select 1 from pilot.shadow_decisions sd
@@ -290,5 +304,5 @@ comment on table pilot.improvement_drafts is
   'Lists of options a coach asked for (ALGO-IMPROVE slice 12): a first row and at most one outcome; staff only; no '
   'names or limit row ids but in limit_rows. The full list is this gym''s drill library: an accepted drill is a '
   'drill_library version at a level it has. A drill the gym made by hand is hand-picked work, like a workout from '
-  'the full template list, never an acceptance (slices 13 and 15). The purge gives the athlete a token and empties '
-  'limit_rows, request_key, gap_id and decision_id.';
+  'the full template list, never an acceptance (slices 13 and 15). The purge gives the athlete a token, empties '
+  'limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.';

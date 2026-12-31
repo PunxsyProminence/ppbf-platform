@@ -1463,12 +1463,14 @@ async function deidentifyBehaviourObservationsDrafts(client, tables, athlete, to
 
 /* The lists of options a coach asked for (pilot.improvement_drafts, ALGO-IMPROVE slice 12) take the same
    token; the limit rows (which the audit log ties to the athlete), the request key, the gap and the decision
-   go. They hold no free text. Before the athlete row goes, whose trigger deletes a list still naming them. */
+   go, and the time is cut to the day, as for chat rows: an outcome's is its decision's audit row's. Their own
+   rules keep words out. Before the athlete row goes, whose trigger deletes a list still naming them. */
 async function deidentifyImprovementDrafts(client, tables, athlete, token) {
   if (!tables.improvementDrafts) return 0;
   const result = await client.query(
     `update pilot.improvement_drafts
-        set athlete_id = $3, limit_rows = null, request_key = null, gap_id = null, decision_id = null, deidentified_at = now()
+        set athlete_id = $3, limit_rows = null, request_key = null, gap_id = null, decision_id = null,
+            created_at = date_trunc('day', created_at), deidentified_at = now()
       where organization_id = $1 and athlete_id = $2`,
     [athlete.organization_id, athlete.athlete_id, token],
   );
