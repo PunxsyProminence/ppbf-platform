@@ -95,6 +95,18 @@ describe('the share', () => {
     expect(layer(render(<WallWear gym={0.5} />))).toBeNull();
   });
 
+  it('is the real one again after ?wear=off, which nothing else in the address does', async () => {
+    window.history.replaceState(null, '', '/coach?wear=40');
+    render(<WallWear gym={0.5} />).unmount();
+    window.history.replaceState(null, '', '/coach?wear=soon');
+    const page = render(<WallWear gym={0.5} />);
+    await waitFor(() => expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.4))));
+    page.unmount();
+    window.history.replaceState(null, '', '/coach?wear=off');
+    const after = render(<WallWear gym={0.5} />);
+    await waitFor(() => expect(layer(after)).toHaveAttribute('data-landed', String(landed(0.5))));
+  });
+
   it('is what Play says while it plays, and the real one again after it', async () => {
     window.history.replaceState(null, '', '/coach');
     const page = render(<WallWear gym={0.25} />);

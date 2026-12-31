@@ -26,14 +26,16 @@ const PHASES = [
 ];
 const PROGRAMS = [{ program_id: 'p1', program_name: 'Youth Boxing', status: 'active' }, { program_id: 'p2', program_name: 'Fight Camp', status: 'archived' }];
 type Read = object[] | 'fails' | 'waiting';
-interface Server { phases?: Read; programs?: Read; gymWears?: boolean; dated?: 'refused' | 'lost'; write?: 'saved' | 'refused' | 'lost' | 'waiting' | 'saved, then the list fails' }
+interface Server { phases?: Read; programs?: Read; gymWears?: boolean; dated?: 'refused' | 'lost' | 'saved, answer lost'; write?: 'saved' | 'refused' | 'over' | 'lost' | 'waiting' | 'saved, then the list fails' }
 let asked: string[] = [];
+let made: { ended_on: string | null }[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
 async function open(look: 'old' | 'new', server: Server) {
   cleanup();
   window.localStorage.setItem(LOOK_KEY, look === 'new' ? 'try' : 'old');
   asked = [];
+  made = [];
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '');
     const written = asked.some((one) => /^(POST|PATCH)/.test(one));
@@ -43,12 +45,17 @@ async function open(look: 'old' | 'new', server: Server) {
     if (init?.method) {
       if (server.write === 'waiting') return new Promise(() => {});
       if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
-      if (init.method === 'PATCH' && server.dated === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
-      return server.write === 'refused' || (init.method === 'PATCH' && server.dated) ? answer({ error: 'That cannot be done.' }, 409) : answer({ item: { phase_id: 'made' } });
+      if (server.write === 'over') return answer({ error: 'Not found' }, 404);
+      if (server.write === 'refused' || (init.method === 'PATCH' && server.dated === 'refused')) return answer({ error: 'That cannot be done.' }, 409);
+      const body = JSON.parse(String(init.body)) as { program_name: string; phase_name: string; started_on: string; ended_on?: string; phase_id?: string };
+      if (init.method === 'POST') made = [phase('made', body.phase_name, 'upcoming', { program_name: body.program_name, started_on: body.started_on, ended_on: null }) as never];
+      if (body.phase_id === 'made' && server.dated !== 'lost') made = [{ ...made[0], ended_on: body.ended_on as string }];
+      if (init.method === 'PATCH' && server.dated) return Promise.reject(new TypeError('Failed to fetch'));
+      return answer({ item: { phase_id: 'made' } });
     }
     if (url.endsWith('/programs')) return read(server.programs ?? PROGRAMS);
     const list = written && server.write === 'saved, then the list fails' ? 'fails' : server.phases ?? PHASES;
-    return Array.isArray(list) ? answer({ items: list, gym_wears: server.gymWears ?? false }) : read(list);
+    return Array.isArray(list) ? answer({ items: [...made, ...list], gym_wears: server.gymWears ?? false }) : read(list);
   }) as unknown as typeof fetch;
   const { container } = render(<ProgramPhasesPage />);
   await settle();
@@ -154,11 +161,29 @@ describe('a last day', () => {
     expect(seen.offers).toContain('INPUT|phase-end||' + '|date||false');
   });
 
-  it.each(['refused', 'lost'] as const)('that is %s is said, and the phase that did start is not called failed', async (how) => {
+  it.each([
+    ['refused', 'The phase is started, but its last day was not saved: That cannot be done.'],
+    ['lost', 'The phase is started, but its last day was not saved. Set it on the phase below.'],
+  ] as const)('that is %s is said, once, over the list with the phase that did start', async (how, words) => {
     const seen = await bothWays({ write: 'saved', dated: how }, dated);
-    expect(seen.notices).toEqual(['▲FailedThe phase is started, but its last day was not saved. Set it on the phase below.']);
+    expect(seen.notices).toEqual([`▲Failed${words}`]);
     expect(seen.asked.filter((one) => one.startsWith('POST'))).toHaveLength(1);
     expect(seen.asked.at(-1)).toBe('GET /api/pilot/admin/program-phases ');
+    expect(seen.words.join()).toContain('SPAN Taper');
+  });
+
+  it('that was saved although its answer was lost is no failure: the list says so', async () => {
+    const seen = await bothWays({ write: 'saved', dated: 'saved, answer lost' }, dated);
+    expect(seen.notices).toEqual([]);
+    expect(seen.words.join()).toContain('Sep 20, 2099');
+  });
+
+  it.each([
+    ['lost', 'The phase is started, but the list could not be read again. Load the page again and look at its last day.'],
+    ['refused', 'The phase is started, but its last day was not saved: That cannot be done.'],
+  ] as const)('that is %s is still said when the list fails too', async (how, words) => {
+    const seen = await bothWays({ write: 'saved, then the list fails', dated: how }, dated);
+    expect(seen.notices).toEqual([`▲Failed${words}`]);
   });
 
   it('on or before the first is refused before anything is sent', async () => {
@@ -178,10 +203,30 @@ describe('a last day', () => {
   });
 });
 
+describe('a last day that cannot be, or is already', () => {
+  it('is not saved again unchanged: the ask is put away, and nothing is sent', async () => {
+    const seen = await bothWays({ write: 'saved' }, async () => { await press('Change the last day'); await press('Save the last day'); });
+    expect(seen.asked).toHaveLength(2);
+    expect(seen.notices).toEqual([]);
+    expect(seen.offers.join()).not.toContain('Save the last day');
+  });
+
+  it('before the first is refused before anything is sent', async () => {
+    const seen = await bothWays({ write: 'saved' }, async () => { await press('Change the last day'); fill('Last day', '1999-01-01'); await press('Save the last day'); });
+    expect(seen.notices).toEqual(['▲FailedThe last day cannot be before the first.']);
+    expect(seen.asked).toHaveLength(2);
+  });
+
+  it('says so when the phase was over before the press', async () => {
+    const seen = await bothWays({ write: 'over' }, async () => { await press('Change the last day'); fill('Last day', '2099-06-30'); await press('Save the last day'); });
+    expect(seen.notices).toEqual(['▲FailedThis phase is over, so its last day stays. Load the page again.']);
+  });
+});
+
 describe('what the gym wears with', () => {
   const card = () => screen.queryByRole('region', { name: 'How worn the gym looks' });
-  /** What is drawn now, where the real share is a quarter. */
-  const drawn = () => wearNow(0.25);
+  /** What is drawn now, on a page that came with a tenth: old, as when a date was saved after it. */
+  const drawn = () => wearNow(0.1);
   beforeEach(() => { window.sessionStorage.clear(); jest.useFakeTimers({ now: new Date('2026-03-31T16:00:00Z') }); });
   afterEach(() => { cleanup(); jest.useRealTimers(); });
   const running = [phase('short', 'Taper', 'current', { program_name: 'Fight Camp', ended_on: '2026-04-04' }), phase('long', 'Spring', 'current', { ended_on: '2026-04-30' })];
@@ -191,9 +236,16 @@ describe('what the gym wears with', () => {
     expect(card()?.textContent).toContain('wear with Youth Boxing — Spring: new on Mar 1, 2026, worn out on Apr 30, 2026. Today they are 50% of the way.');
   });
 
+  it('is what the walls then show, whatever share the page came with', async () => {
+    await open('new', { phases: running, gymWears: true });
+    expect(drawn()).toBe(0.5);
+    await open('new', { phases: [phase('now', 'Prep', 'current')], gymWears: true });
+    expect(drawn()).toBe(0);
+  });
+
   it('is nothing until a running phase has a last day', async () => {
     await open('new', { phases: [phase('now', 'Prep', 'current')], gymWears: true });
-    expect(card()?.textContent).toContain('it starts once a running phase has an end date');
+    expect(card()?.textContent).toContain('it starts once a running phase has a last day');
   });
 
   it('is not said to another gym, whose phases the walls do not follow, nor in the old look, which does not wear', async () => {
@@ -210,11 +262,11 @@ describe('what the gym wears with', () => {
     await press('▶ Play it, first day to last');
     act(() => { jest.advanceTimersByTime(60_000); });
     leave();
-    expect(sees[0]).toBe(0.25); // whatever played before is let go
+    expect(sees[0]).toBe(0.5); // whatever played before is let go
     expect(sees[1]).toBe(0);
     expect(Math.max(...sees)).toBe(1);
     expect([...sees.slice(1, 52)].sort((a, b) => a - b)).toEqual(sees.slice(1, 52));
-    expect(sees.at(-1)).toBe(0.25);
+    expect(sees.at(-1)).toBe(0.5);
     expect(screen.getByRole('button', { name: '▶ Play it, first day to last' })).toBeTruthy();
   });
 
@@ -224,13 +276,13 @@ describe('what the gym wears with', () => {
     act(() => { jest.advanceTimersByTime(3_000); });
     expect(drawn()).toBe(0.2);
     await press('■ Back to today');
-    expect(drawn()).toBe(0.25);
+    expect(drawn()).toBe(0.5);
     await press('▶ Play it, first day to last');
     act(() => { jest.advanceTimersByTime(3_000); });
     cleanup();
-    expect(drawn()).toBe(0.25);
+    expect(drawn()).toBe(0.5);
     act(() => { jest.advanceTimersByTime(60_000); });
-    expect(drawn()).toBe(0.25);
+    expect(drawn()).toBe(0.5);
   });
 
   it('is the last day at once, and stays, where less movement was asked for', async () => {
@@ -241,7 +293,7 @@ describe('what the gym wears with', () => {
       act(() => { jest.advanceTimersByTime(60_000); });
       expect(drawn()).toBe(1);
       await press('■ Back to today');
-      expect(drawn()).toBe(0.25);
+      expect(drawn()).toBe(0.5);
     } finally { delete (window as Partial<typeof window>).matchMedia; }
   });
 });

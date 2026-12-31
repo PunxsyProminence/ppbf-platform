@@ -1,4 +1,4 @@
-import { clearGymWear, gymWearToday } from './gymWear';
+import { clearGymWear, gymDatesChanged, gymWearToday } from './gymWear';
 import { listPhases } from './programPhases';
 
 jest.mock('./programPhases', () => ({ listPhases: jest.fn() }));
@@ -52,6 +52,62 @@ it("goes by the gym's day, not by the clock in Greenwich", async () => {
   await landed();
   expect(gymWearToday(at('2026-01-07T04:59:00Z'))).toBe(0.5); // still the evening of the 6th in Punxsutawney
   expect(gymWearToday(at('2026-01-07T05:01:00Z'))).toBe(0.6);
+});
+
+it('begins no second read while one hangs, however long it takes', async () => {
+  read.mockReturnValue(new Promise(() => {}));
+  for (const when of ['17:00:00', '17:02:00', '17:30:00']) expect(gymWearToday(at(`2026-01-06T${when}Z`))).toBe(0);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('is right on the very next page after a save, also when an older read is still on its way', async () => {
+  let late: (phases: object[]) => void = () => {};
+  read.mockReturnValueOnce(new Promise((done) => { late = done; }));
+  gymWearToday(at('2026-01-06T17:00:00Z'));
+  read.mockReturnValueOnce(landed().then(() => [WINTER])); // the one who saved waits for it
+  await gymDatesChanged(at('2026-01-06T17:00:05Z'));
+  expect(gymWearToday(at('2026-01-06T17:00:05Z'))).toBe(0.5);
+  late([]);
+  await landed();
+  expect(gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
+  read.mockRejectedValueOnce(new Error('no database'));
+  await expect(gymDatesChanged(at('2026-01-06T17:00:07Z'))).resolves.toBeUndefined();
+  expect(gymWearToday(at('2026-01-06T17:00:08Z'))).toBe(0.5);
+});
+
+it('is one for the whole server: a save through a route reaches the copy of this module that the pages have', async () => {
+  read.mockResolvedValue([]);
+  gymWearToday(at('2026-01-06T17:00:00Z'));
+  await landed();
+  jest.isolateModules(() => {
+    const routes = jest.requireActual<typeof import('./gymWear')>('./gymWear');
+    expect(routes.gymWearToday).not.toBe(gymWearToday);
+    jest.requireMock<{ listPhases: jest.Mock }>('./programPhases').listPhases.mockResolvedValue([WINTER]);
+    void routes.gymDatesChanged(at('2026-01-06T17:00:05Z'));
+  });
+  await landed();
+  expect(gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
+});
+
+describe('left to itself, as the layout asks', () => {
+  const before = process.env.AZURE_POSTGRES_CONNECTION_STRING;
+  afterEach(() => {
+    if (before === undefined) delete process.env.AZURE_POSTGRES_CONNECTION_STRING;
+    else process.env.AZURE_POSTGRES_CONNECTION_STRING = before;
+  });
+
+  it('reads where a database is set, and only there', async () => {
+    delete process.env.AZURE_POSTGRES_CONNECTION_STRING;
+    gymWearToday();
+    await gymDatesChanged();
+    expect(read).not.toHaveBeenCalled();
+    process.env.AZURE_POSTGRES_CONNECTION_STRING = 'postgres://nowhere';
+    read.mockResolvedValue([{ phase_id: 'long', started_on: '2000-01-01', ended_on: '2100-01-01' }]);
+    gymWearToday();
+    await landed();
+    expect(gymWearToday()).toBeGreaterThan(0.2);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('asks nothing where there is no database', () => {

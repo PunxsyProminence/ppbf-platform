@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { playWear } from '@/components/look/wearShare';
+import { playWear, tellWear } from '@/components/look/wearShare';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { gymDayIso } from '@/src/lib/gymTime';
 import { type WearingPhase, wearPhase, wearShare } from '@/src/shared/gymWear';
@@ -25,6 +25,9 @@ export default function GymWearCard({ phases, className }: { readonly phases: re
 
   const today = gymDayIso() as string;
   const phase = wearPhase(phases, today);
+  const share = wearShare(phase, today);
+  // The walls show what this sheet says, also when a date was saved after the page came.
+  useEffect(() => tellWear(share), [share]);
   function play() {
     stop();
     // Whoever asked their device for less movement gets the last day at once, and stays on it until they press again.
@@ -46,12 +49,12 @@ export default function GymWearCard({ phases, className }: { readonly phases: re
       <h2 id="gym-wear">How worn the gym looks</h2>
       {phase ? (
         <p>
-          {`The walls, papers and ropes wear with ${phase.program_name} — ${phase.phase_name}: new on ${formatCalendarDay(phase.started_on)}, worn out on ${formatCalendarDay(phase.ended_on)}. Today they are ${Math.round(wearShare(phase, today) * 100)}% of the way.`}
+          {`The walls, papers and ropes wear with ${phase.program_name} — ${phase.phase_name}: new on ${formatCalendarDay(phase.started_on)}, worn out on ${formatCalendarDay(phase.ended_on)}. Today they are ${Math.round(share * 100)}% of the way.`}
         </p>
       ) : (
-        <p>The gym looks new. It wears from a phase’s first day to its last, so it starts once a running phase has an end date.</p>
+        <p>The gym looks new. It wears from a phase’s first day to its last, so it starts once a running phase has a last day.</p>
       )}
-      <p>If several programs run at once, it follows the longest. When a phase is over, the gym is new again.</p>
+      <p>A phase also gets a last day when the next one is started ahead of time. If several programs run at once, it follows the longest. When a phase is over, the gym is new again.</p>
       {step === null ? (
         <button type="button" className="btn btn--ghost" onClick={play}>▶ Play it, first day to last</button>
       ) : (

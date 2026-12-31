@@ -59,8 +59,8 @@ test('the current phase and closed history both render, history keeping its date
   expect(await screen.findByText('current')).toBeTruthy();
   expect(screen.getByText('closed')).toBeTruthy();
   expect(screen.getByText(/Youth Boxing — Competition prep/)).toBeTruthy();
-  expect(screen.getByText(/2026-01-01 → 2026-02-28/)).toBeTruthy();
-  expect(screen.getByText(/2026-03-01 → open/)).toBeTruthy();
+  expect(screen.getByText(/Jan 1, 2026 → Feb 28, 2026/)).toBeTruthy();
+  expect(screen.getByText(/Mar 1, 2026 → open/)).toBeTruthy();
 });
 
 test('starting a phase posts the declared facts; an incomplete declaration never leaves the page', async () => {
