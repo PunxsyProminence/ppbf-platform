@@ -205,7 +205,9 @@ const editDrill = async (organizationId: string, body: Record<string, unknown>) 
   organizationId, request: parseDrillLibraryEdit(body), actorAccountId: `${COACH}@${organizationId}`, actorRole: 'coach',
 })).drill_id;
 
-async function editTemplate(organizationId: string, templateId: string, over: { name?: string; intent?: string; words?: string }) {
+async function editTemplate(
+  organizationId: string, templateId: string, over: { name?: string; intent?: string; words?: string; reverse?: boolean },
+) {
   const items = (await db.query<{ item_id: string }>(
     'select item_id from pilot.workout_template_items where organization_id = $1 and template_id = $2 order by ordinal',
     [organizationId, templateId],
@@ -217,6 +219,8 @@ async function editTemplate(organizationId: string, templateId: string, over: { 
       ...(over.name ? { name: over.name } : {}),
       ...(over.intent ? { intent: over.intent } : {}),
       ...(over.words ? { items: items.map((item, index) => (index === 0 ? { item_id: item.item_id, free_text_drill: over.words } : { item_id: item.item_id })) } : {}),
+      // The list's order is the new ordinals (workoutTemplateEdit.ts).
+      ...(over.reverse ? { items: [...items].reverse().map((item) => ({ item_id: item.item_id })) } : {}),
     }),
     actorAccountId: `${COACH}@${organizationId}`,
     actorRole: 'coach',
@@ -357,6 +361,9 @@ beforeAll(async () => {
   await editDrill(ORG, { drill_id: 'drl_ln_case', name: 'cross over' });
   await importDrill(ORG, 'drl_ln_more', 'Cross cut');
   await editDrill(ORG, { drill_id: 'drl_ln_more', name: 'Cross cut wide' });
+  // An imported step a coach moved to another position is still the import's: the comparison is at any position.
+  await importTemplate(ORG, 'wtp_ln_move', 'Move day', 'Cross slip rounds', 'drl_ln_slip');
+  await editTemplate(ORG, 'wtp_ln_move', { reverse: true });
 
   // A live athlete's list naming a typed drill version, an imported one and a typed workout version, as the writer
   // stores it.
@@ -403,12 +410,18 @@ describe('a deleted person\'s name in the drill and workout names', () => {
         where organization_id = $1 and details->>'action' = 'in_app_edit' group by 1 order by 1`,
       [ORG],
     );
-    expect(rows).toEqual([{ entity_type: 'drill_library', n: 12 }, { entity_type: 'workout_template', n: 6 }]);
+    expect(rows).toEqual([{ entity_type: 'drill_library', n: 12 }, { entity_type: 'workout_template', n: 7 }]);
     expect((await db.query(
       `select count(*)::int as n from pilot.audit_events where organization_id = $1 and entity_id = 'drl_ln_guard' and details->>'action' = 'withdraw'`,
       [ORG],
     )).rows).toEqual([{ n: 1 }]);
     expect(await drillNames(ORG, 'drl_ln_back')).toEqual(['Cross back', 'Cross back two', 'Cross back']);
+    expect((await db.query(
+      `select t.version, i.ordinal from pilot.workout_template_items i
+         join pilot.workout_templates t on t.organization_id = i.organization_id and t.template_id = i.template_id
+        where i.organization_id = $1 and t.lineage_id = 'wtp_ln_move' and i.free_text_drill = 'Cross slip rounds' order by 1`,
+      [ORG],
+    )).rows).toEqual([{ version: 1, ordinal: 1 }, { version: 2, ordinal: 3 }]);
     // Positive control for the read after the purge: before it, the list's names are as typed.
     expect((await readImprovementDraft(reader, draftId)).names)
       .toEqual({ typed: 'Cross slip line', imported: 'Cross From the Transfer', workout: 'Cross pad day' });
@@ -425,14 +438,14 @@ describe('a deleted person\'s name in the drill and workout names', () => {
   });
 
   test('with no audit table nothing can say what was typed, so every match is counted (a dry run)', async () => {
-    // Every name holding the person's name in this gym: 15 drill versions, 6 workout versions and 5 steps (counted by
+    // Every name holding the person's name in this gym: 15 drill versions, 6 workout versions and 7 steps (counted by
     // hand from the fixtures), the imported ones included.
     const before = await everything(ORG);
     await db.query('alter table pilot.audit_events rename to audit_events_away');
     try {
       expect(await runCleanup(false)).toMatchObject({
         event: 'retention.cleanup.dry-run',
-        would_scrub_drill_library_names: 15, would_scrub_workout_template_names: 6, would_scrub_workout_template_step_names: 5,
+        would_scrub_drill_library_names: 15, would_scrub_workout_template_names: 6, would_scrub_workout_template_step_names: 7,
       });
     } finally {
       await db.query('alter table pilot.audit_events_away rename to audit_events');
@@ -466,6 +479,8 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     expect(await drillNames(ORG, 'drl_ln_back')).toEqual(['Cross back', '[name] back two', 'Cross back']);
     expect(await drillNames(ORG, 'drl_ln_case')).toEqual(['Cross over', '[name] over']);
     expect(await drillNames(ORG, 'drl_ln_more')).toEqual(['Cross cut', '[name] cut wide']);
+    // An imported step moved to another position by a coach is left.
+    expect(await typedSteps(ORG, 'wtp_ln_move')).toEqual(['Cross slip rounds', 'Cross slip rounds']);
   });
 
   test('a draft read after the purge shows the scrubbed names of the typed versions it lists, and the imported one as it was', async () => {
