@@ -10,6 +10,7 @@ holds tMultiple's own refusals.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import sys
@@ -77,15 +78,37 @@ def test_the_cases_reach_every_answer():
     assert {o["answer"] for o in options} == set(twin.ANSWERS)
     assert {reason for o in [*options, *episodes] for reason in o["reasons"]} == set(twin.NOT_KNOWN_REASONS)
     assert {e["improvedAfter"] for e in episodes} == {True, False}
+    # The sign check meets a zero of each sign in the answers, not only +0.
+    assert {math.copysign(1.0, zero) for zero in _zeros(results)} == {1.0, -1.0}
     assert any(b["named"] is not None for r in results for b in r["bands"])
     assert {case["id"] for case in CASES if "throws" in case["expected"]} >= {
         "pull-missing", "pull-on-other-arm", "confidence-just-above-bound", "confidence-above-bound",
         "allowance-below-one", "edges-not-ascending"}
 
 
+def _zeros(value):
+    if isinstance(value, float) and value == 0:
+        yield value
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        yield from _zeros(item)
+
+
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 def test_golden_case(case):
+    given = json.dumps(case["input"])
     assert MISMATCH(case["expected"], run(case["input"])) is None
+    assert json.dumps(case["input"]) == given, "the call changed its input"
+
+
+def test_an_index_longer_than_javascripts_reads_as_not_there():
+    """Object.hasOwn takes no text of 4,301 ones as an index of a list, so settings given as a list hold nothing for that
+    execution id, as for "2" past the list's end. Python's int() refuses text that long; the copy must not ask it."""
+    case = next(case for case in CASES if case["id"] == "settings-as-list")
+    given = copy.deepcopy(case["input"])
+    episode = next(e for e in given["episodes"]["episodes"] if e["executionId"] == "2")
+    episode["executionId"] = "1" * 4301
+    got = json.loads(json.dumps(run(given)).replace("1" * 4301, "2"))
+    assert MISMATCH(case["expected"], got) is None
 
 
 def thrown(call, *args):

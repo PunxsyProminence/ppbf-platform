@@ -14,7 +14,8 @@ Parity details that matter:
 * Numbers agree within the file's tolerance, not always to the bit. ``log``, ``exp`` and ``log1p`` come from each
   platform's own library, and the beta quantile's bisection stops at a width of 1e-12 (see ``recurrence``): where one
   midpoint lands on the other side, ``tMultiple`` moves, by up to about 5e-10 of itself on the grids tried. Every
-  answer, reason, name and yes or no is compared exactly (see the README for where t's last bits can move one).
+  answer, reason, name and yes or no is compared exactly. Where t moves, a bound that close to its figure can move an
+  answer, and a difference's low that close to 0 the option named, or the reason none is (see the README).
 * ``optionKey`` is JavaScript's ``JSON.stringify``: no spaces, a number as JavaScript prints it (1, not 1.0), and a lone
   surrogate escaped as ``\\udxxx``, which Python's ``json.dumps`` writes raw. Text is sorted by UTF-16 code units, as
   ``Array.prototype.sort`` sorts it, not by code point: an emoji sorts before U+E000.
@@ -22,15 +23,19 @@ Parity details that matter:
 * ``values.confidence`` is compared and subtracted as JavaScript does it, after ``Number()``: text " 0.95 " is 0.95,
   null is 0, and a list is read through its text, so [0.9] is 0.9. Text JavaScript reads as hex, binary, octal or
   Infinity reads as NaN here (``js_compat.js_number``); each is 0, a whole number or infinite, refused either way.
-  Every other value must be a number.
+  Every other value must be a number. A list holding an object with its own ``toString``, as JSON can give, is not
+  read as JavaScript reads it: JavaScript throws, and the copy reads ``[object Object]``.
 * A bad value or arm raises ``TypeError`` with the TypeScript's message (``COMPARISON_SETUP_INVALID: ...``);
   ``tMultiple``, given df as a number, raises ``ValueError`` where the TypeScript throws a ``RangeError``.
-* ``Object.hasOwn`` of a list finds its indexes as JavaScript writes them: settings [x] give x for an id of "0". A
-  list's length, like a text's characters, has no field to read, so it reads as nothing either way.
+* ``Object.hasOwn`` of a list finds its indexes as JavaScript writes them: settings [x] give x for an id of "0", and
+  an id longer than any index is never made a number. A list's length, like a text's characters, has no field to
+  read, so it reads as nothing either way.
 * The single-case policy and rule go through the ``single_case`` copy and keep its gaps: a ``ratifiedAt`` that only
   JavaScript's ``Date`` reads (``js_compat.parse_ms``) is refused, a policy given as a list is refused with
-  ``SCD_POLICY_MISSING`` where the TypeScript names its ``policyVersion``, and a rule given as a list with another
-  message after ``CDC_RULE_INVALID:``.
+  ``SCD_POLICY_MISSING`` where the TypeScript names its ``policyVersion``, a rule given as a list with another
+  message after ``CDC_RULE_INVALID:``, and a ``policyVersion`` or ``ratifiedByAccountId`` blank to one side's trim
+  only (``str.strip`` against ``trim``): U+FEFF alone is refused by the TypeScript and taken here, and U+0085 or
+  U+001C alone the other way.
 """
 
 from __future__ import annotations
@@ -227,7 +232,7 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
         if source is None or source is UNDEFINED:
             raise TypeError("Cannot convert undefined or null to object")
         given = source[key] if isinstance(source, dict) and key in source else None
-        if isinstance(source, list) and isinstance(key, str) and re.fullmatch("0|[1-9][0-9]*", key):
+        if isinstance(source, list) and isinstance(key, str) and re.fullmatch("0|[1-9][0-9]{0,9}", key):
             given = source[int(key)] if int(key) < len(source) else None
         value = UNDEFINED if given is None or given is UNDEFINED else js_get(given, field)
         return next((k for k in known if js_strict_equal(k, value)), None)

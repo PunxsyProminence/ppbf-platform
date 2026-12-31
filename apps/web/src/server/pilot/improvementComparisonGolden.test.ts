@@ -1251,7 +1251,7 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', lows: [[KA, KB, -2.987147682]] },
   },
   {
-    id: 'wider-just-outside-tie', why: 'the wider range. A rose 2 and 1, B not at all. At this allowance A\'s reading-error figure is 1e-10 above its scatter between episodes, 0.25: outside TIE, so the simple figure is taken, on the spread\'s 24 degrees of freedom, and A is named',
+    id: 'wider-just-outside-tie', why: 'the wider range. A rose 2 and 1, B not at all. At this allowance A\'s reading-error figure, 0.250000000025, is above its scatter between episodes, 0.25, by 1e-10 of itself: outside TIE, so the simple figure is taken, on the spread\'s 24 degrees of freedom, and A is named',
     episodes: NEAR_TIE, standings: allClear(KA, KB), values: { ...VALUES, allowance: 4.166666667083331 }, arms: WIDER,
     want: { named: KA, abstain: null },
   },
@@ -1325,6 +1325,12 @@ const CASES: GoldenCase[] = [
     episodes: episodes([{ option: A, ...STRONG, id: '0' }, { option: B, ...FLAT, id: '01' }, { option: C, ...FLAT, id: '2' }]),
     standings: allClear(KA, KB, KC), settings: odd([{ standing: 'shown_elsewhere' }, { standing: 'shown_elsewhere' }]), values: VALUES, arms: ARMS,
     want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB, KC] },
+  },
+  {
+    id: 'pulled-to-minus-zero', why: 'K0 of 1e308 pulls A\'s change of -2e-18 (one reading of 1e-17 before, then zeros) below the smallest number there is: its order value is -0, and so is A less B. The sign check meets a -0 in an answer',
+    episodes: episodes([{ option: A, before: [1e-17, 0, 0, 0, 0], after: [0, 0, 0, 0, 0] }, { option: B, before: [0, 0, 0, 0, 0], after: [0, 0, 0, 0, 0] }], { kind: 'behaviour' }),
+    standings: allClear(KA, KB), values: VALUES, arms: pulled(1e308),
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
   },
   {
     id: 'standings-null', why: 'standings of null: reading a standing throws, as Object.hasOwn does for null', episodes: TWO, standings: odd(null), values: VALUES,
