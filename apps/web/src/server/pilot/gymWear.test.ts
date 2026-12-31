@@ -85,19 +85,34 @@ it('holds no page after the first: a slow read goes on behind it', async () => {
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it('is right on the very next page after a save, also when an older read is still on its way', async () => {
-  let late: (phases: object[]) => void = () => {};
-  read.mockReturnValueOnce(new Promise((done) => { late = done; }));
-  void gymWearToday(at('2026-01-06T17:00:00Z'));
-  read.mockReturnValueOnce(landed().then(() => [WINTER])); // the one who saved waits for it
+it('is right on the very next page after a save: the one who saved waits for it', async () => {
+  read.mockResolvedValueOnce([]);
+  await gymWearToday(at('2026-01-06T17:00:00Z'));
+  read.mockReturnValueOnce(landed().then(() => [WINTER]));
   await gymDatesChanged(at('2026-01-06T17:00:05Z'));
   expect(await gymWearToday(at('2026-01-06T17:00:05Z'))).toBe(0.5);
-  late([]);
-  await landed();
-  expect(await gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
   read.mockRejectedValueOnce(new Error('no database'));
   await expect(gymDatesChanged(at('2026-01-06T17:00:07Z'))).resolves.toBeUndefined();
   expect(await gymWearToday(at('2026-01-06T17:00:08Z'))).toBe(0.5);
+});
+
+it('has one read running at a time: saves that come meanwhile are followed by one more, and that one counts', async () => {
+  const done: ((phases: object[]) => void)[] = [];
+  read.mockImplementation(() => new Promise((answer) => { done.push(answer); }));
+  void gymWearToday(at('2026-01-06T17:00:00Z'));
+  const saved = Promise.all(Array.from({ length: 12 }, () => gymDatesChanged(at('2026-01-06T17:00:05Z'))));
+  await landed();
+  expect(done).toHaveLength(1);
+  done[0]([]); // what was there before the saves
+  await landed();
+  expect(done).toHaveLength(2);
+  done[1]([WINTER]);
+  await saved;
+  expect(await gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
+  expect(read).toHaveBeenCalledTimes(2);
+  // And the next save after that has a read of its own.
+  void gymDatesChanged(at('2026-01-06T17:00:07Z'));
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 it('is one for the whole server: a save through a route reaches the copy of this module that the pages have', async () => {

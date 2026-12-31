@@ -55,6 +55,8 @@ const KINDS: readonly (readonly [Kind, on: string, ways: number, holds: boolean]
 export const WAYS = KINDS.find(([kind]) => kind === 'sheet')![2];
 export const BUTTONS = KINDS.find(([kind]) => kind === 'button')![2];
 const ANY = KINDS.map(([, on]) => on).join(', ');
+/** What nothing on it can keep clean, so neither can what comes on it later. */
+const CARRIES = new RegExp(`^(?:${KINDS.filter(([, , , holds]) => !holds).map(([kind]) => kind).join('|')})$`);
 
 /**
  * HOW WIDE A SHEET MUST BE to hold the wide drawing and the narrow one: narrower than that
@@ -70,8 +72,8 @@ function nameOf(one: Element): string {
   return (said || (one.matches('.btn') ? one.textContent : '') || String(one.getAttribute('class'))).replace(/[\d\s]+/g, ' ').trim();
 }
 
-/** Starts marking what is on the page, and goes on with whatever comes, until it is told to stop. */
-export function stamp(page: HTMLElement, room: string): () => void {
+/** Starts marking what is on the page, and goes on with whatever comes, until it is told to stop. `need` is told each mark that is carried, a sheet's with how wide it is: 'card', 'sheet-3/narrow'. */
+export function stamp(page: HTMLElement, room: string, need: (mark: string) => void = () => {}): () => void {
   /** What stays clean, for as long as it is there. */
   const clean = new WeakSet<Element>();
   /** The way each name was worn last, so that what is closed and opened again comes back the same. */
@@ -80,6 +82,7 @@ export function stamp(page: HTMLElement, room: string): () => void {
     for (const { target, borderBoxSize: [box] } of entries) {
       const fit = fitOf(box.inlineSize, box.blockSize);
       if (target.getAttribute('data-worn-fit') !== fit) target.setAttribute('data-worn-fit', fit);
+      if (fit && target.hasAttribute('data-worn')) need(`${target.getAttribute('data-worn')}/${fit}`);
     }
   });
 
@@ -110,6 +113,7 @@ export function stamp(page: HTMLElement, room: string): () => void {
       if (isKept(one) || (holds && holdsKept(one))) { clean.add(one); continue; }
       one.setAttribute('data-worn', ways > 1 ? `${kind}-${wayOf(one, kind, ways, sheets)}` : kind);
       if (kind === 'sheet') sizes?.observe(one);
+      else need(one.getAttribute('data-worn')!);
     }
   }
 
@@ -117,7 +121,7 @@ export function stamp(page: HTMLElement, room: string): () => void {
   /** Something it may not carry has come to it: it, whatever it stands on, and all that is on that, is clean from now on. */
   function keep(one: Element) {
     let top: Element | null = null;
-    for (let at: Element | null = one; at && at !== page; at = at.parentElement) if (at.matches('[data-worn]') && !/^(?:frame|steel|pad)/.test(at.getAttribute('data-worn')!)) top = at;
+    for (let at: Element | null = one; at && at !== page; at = at.parentElement) if (at.matches('[data-worn]') && !CARRIES.test(at.getAttribute('data-worn')!)) top = at;
     const all = top ?? (isKept(one) ? one : null);
     if (!all) return;
     clean.add(all);

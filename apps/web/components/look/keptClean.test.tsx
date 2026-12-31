@@ -13,7 +13,7 @@ import ts from 'typescript';
 
 import { HEALTH } from './wear/kept';
 import { staysClean } from './wear/marks';
-import { OWN_CARDS, OWN_SHEETS, stamp, WAYS } from './wear/stamp';
+import { OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, OWN_STEEL, stamp, WAYS } from './wear/stamp';
 
 const WEB = path.join(__dirname, '../..');
 
@@ -21,10 +21,10 @@ const WEB = path.join(__dirname, '../..');
 
 /** What an identifier says, in words: AthleteCyclePanel, training_hold and sleep-trend are three things to read. */
 const inWords = (code: string) => code.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/([a-z])-(?=[a-z])/g, '$1 ');
-const HOUSE_SHEET = /(?:^|[\s'"`{])(?:mat-leather(?:--raised|--worn)?|mat-paper|mat-wood|pap|note-torn|tile|stat)(?=$|[\s'"`$}])/;
-const OWN = [...OWN_SHEETS, ...OWN_CARDS, ['CoachHome', 'door']];
+const HOUSE_SHEET = /(?:^|[\s'"`{])(?:mat-leather(?:--raised|--worn)?|mat-paper|mat-wood|pap|note-torn|tile|stat|chalkboard)(?=$|[\s'"`$}])/;
+const OWN = [...OWN_SHEETS, ...OWN_CARDS, ...OWN_FRAMES, ...OWN_BRASS, ...OWN_STEEL, ['CoachHome', 'door'], ['CoachHome', 'tag'], ['AthleteCornerRoom', 'pad']];
 
-/** Every sheet of paper or leather in a file whose code speaks of one of these things and that does not say `data-kept`: on itself, on what it stands on, or on something on it. */
+/** Everything that wears (stamp.ts) but a button, whose words come with it, in a file whose code speaks of one of these things and that does not say `data-kept`: on itself, on what it stands on, or on something on it. */
 function unmarked(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const own = new Map([...text.matchAll(/import (\w+) from '[^']*\/(\w+)\.module\.css'/g)].map(([, name, sheet]) => [sheet, name]));
@@ -51,7 +51,7 @@ function unmarked(file: string, text: string): string[] {
         standsOn = 'a sheet';
         const words = inWords(said(node));
         // A mark on something it holds does for the whole of it (stamp.ts).
-const [word] = words.match(HEALTH) ?? [];
+        const [word] = words.match(HEALTH) ?? [];
         if (word && !/\bdata kept\b/.test(words)) found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${word}`);
       }
     }
@@ -62,7 +62,7 @@ const [word] = words.match(HEALTH) ?? [];
 }
 
 describe('every sheet in the app that speaks of health, safety or consent', () => {
-  const files = ['components', 'app'].flatMap((top) => (readdirSync(path.join(WEB, top), { recursive: true }) as string[]).map((file) => path.join(top, file)))
+  const files = ['components', 'app'].flatMap((top) => (readdirSync(path.join(WEB, top), { recursive: true }) as string[]).map((file) => path.join(top, file).replaceAll('\\', '/')))
     .filter((file) => file.endsWith('.tsx') && !file.includes('.test.'))
     // A page that is clean from wall to wall needs no mark on its sheets.
     .filter((file) => !(file.startsWith('app/') && staysClean(`/${path.dirname(file).slice(4)}`)));
@@ -74,8 +74,8 @@ describe('every sheet in the app that speaks of health, safety or consent', () =
 
   it('is found when somebody writes a new one', () => {
     const page = (inside: string, on = "<section className=\"mat-paper p-4\">") => unmarked('new.tsx', `const PANEL = 'mat-leather p-4';\nimport s from './GearDesk.module.css';\nexport default () => <main>${on}${inside}</section></main>;`);
-    for (const inside of ['<h3>Knockout counts</h3>', '<AthleteCyclePanel />', '<p>{row.sleep_hours}</p>', '<p>When were you last sick?</p>', '<label>Medication</label>', '<EmergencyContacts of={athlete} />', '{active.training_hold && <p>Talk to your coach</p>}']) expect([inside, page(inside).length]).toEqual([inside, 1]);
-    for (const on of ['<section className={PANEL}>', '<section className={`${PANEL} mt-4`}>', "<section className={open ? 'tile' : 'stat'}>", '<section className={s.card}>']) expect([on, page('<h3>Injury Flags</h3>', on).length]).toEqual([on, 1]);
+    for (const inside of ['<h3>Safeguarding</h3>', '<p>Coach authorization required</p>', '<h3>Knockout counts</h3>', '<AthleteCyclePanel />', '<p>{row.sleep_hours}</p>', '<p>When were you last sick?</p>', '<label>Medication</label>', '<EmergencyContacts of={athlete} />', '{active.training_hold && <p>Talk to your coach</p>}']) expect([inside, page(inside).length]).toEqual([inside, 1]);
+    for (const on of ['<section className={PANEL}>', '<section className={`${PANEL} mt-4`}>', "<section className={open ? 'tile' : 'stat'}>", '<section className={s.card}>', '<section className="chalkboard p-4">']) expect([on, page('<h3>Injury Flags</h3>', on).length]).toEqual([on, 1]);
     expect(page('<h3>Injury Flags</h3>', '<section data-kept="" className="mat-paper">')).toEqual([]);
     expect(page('<div data-kept=""><h3>Injury Flags</h3></div>')).toEqual([]);
     // An ordinary one: what a comment says and what a press does are not on the sheet.
@@ -203,7 +203,7 @@ describe('what is kept clean on a page that wears', () => {
     ['a warning', '<div class="alert alert--warning"></div>'],
     ['a critical notice', '<div class="alert alert--critical"></div>'],
     ['words in the colour of a warning', '<p class="text-[color:var(--restricted-ink)]">Not saved</p>'],
-    ...['Pain', 'Injuries', 'How sore are you?', 'Symptoms', 'Concussion', 'KO losses', 'Knocked out', 'Weight class', 'Sleep', 'Wellness', 'My cycle', 'Medication', 'Supplements', 'Emergency contact', 'Photo consent', 'Waivers', 'Training hold', 'Holds expiring', 'Restrictions', 'How I feel today', 'Readiness Alerts'].map((words) => [`the words "${words}"`, `<dl><dt>${words}</dt><dd>0</dd></dl>`]),
+    ...['Pain', 'Injuries', 'How sore are you?', 'Symptoms', 'Concussion', 'KO losses', 'Knocked out', 'Weight class', 'Sleep', 'Wellness', 'My cycle', 'Medication', 'Supplements', 'Emergency contact', 'Photo consent', 'Waivers', 'Training hold', 'Holds expiring', 'Restrictions', 'How I feel today', 'Readiness Alerts', 'Safeguarding', 'Open sparring', 'Conditioned contact', 'Light technical contact in 2 of 5 blocks', 'Coach authorization required'].map((words) => [`the words "${words}"`, `<dl><dt>${words}</dt><dd>0</dd></dl>`]),
     ...['/parent/safety', '/parent/consent', '/admin/waiver-status', '/coach/medical-restrictions', '/coach/injuries', '/coach/sparring-caps', '/admin/compliance-center', '/admin/escalations', '/coach/athlete-limits', '/coach/credentials'].map((to) => [`a way to ${to}`, `<a href="${to}">Open</a>`]),
   ])('is a sheet with %s on it, and the buttons on that sheet', (_what, inside) => {
     open(paper('one', 'Today', `${inside}<a class="btn" id="go">Go</a>`) + paper('two', 'Bags'));
@@ -224,8 +224,23 @@ describe('what is kept clean on a page that wears', () => {
     expect(Object.keys(worn())).toEqual(['two']);
   });
 
+  it('is that board from then on when the readings come later, as when it opens on them', async () => {
+    const readings = '<section><h3>Readiness</h3><p>Demo Athlete: 4 of 10</p></section>';
+    for (const board of ['<div class="chalkboard" id="one"><p>Tonight</p></div>', '<div class="CoachHome-module__x__slate" id="one"><p>Tonight</p></div>']) {
+      open(board);
+      expect(Object.keys(worn())).toEqual(['one']);
+      document.getElementById('one')!.innerHTML = readings;
+      await settle();
+      expect(worn()).toEqual({});
+      document.getElementById('one')!.innerHTML = '<p>Tonight</p>';
+      await settle();
+      expect(worn()).toEqual({});
+      stop();
+    }
+  });
+
   it('is not an ordinary sheet', () => {
-    for (const plain of ['', '<a href="/schedule">Open Schedule</a>', '<span class="badge badge--filed">Filed</span>', '<span class="badge badge--cleared">Done</span>', '<p role="alert">Not saved.</p>', '<p>Hold the jab. This gym holds itself to it.</p>', '<p>Painted boards, and the wall of names.</p>']) {
+    for (const plain of ['', '<a href="/schedule">Open Schedule</a>', '<span class="badge badge--filed">Filed</span>', '<span class="badge badge--cleared">Done</span>', '<p role="alert">Not saved.</p>', '<p>Hold the jab. This gym holds itself to it.</p>', '<p>Painted boards, and the wall of names.</p>', '<p>Contact: No contact</p>', '<p>Contact us about the gym. Coaches are authorized by the gym.</p>']) {
       open(paper('one', 'Class tonight', plain));
       expect([plain, Object.keys(worn())]).toEqual([plain, ['one']]);
       stop();

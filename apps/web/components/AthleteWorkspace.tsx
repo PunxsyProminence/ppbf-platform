@@ -4653,7 +4653,7 @@ export default function AthleteWorkspace() {
                   anywhere in the app -- reachable only by typing the URL or
                   using site search. This card is the only thing that changed;
                   the page itself and its own naming are untouched. */}
-              <article className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+              <article data-kept="" className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
                 <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">Sparring Log</p>
                 <p className="t-muted mt-[var(--s2)]">Write down a sparring session -- rounds, contact, what you threw and what landed. Your coach reads it.</p>
                 <Link href="/athlete/dashboard/sparring" className="btn btn--ghost mt-[var(--s3)] min-h-[var(--tap)]">
@@ -5124,7 +5124,7 @@ export default function AthleteWorkspace() {
             </div>
           ) : null}
           {activeTab === 'athlete-floor' && afterSparring ? (
-            <div className={`${PANEL_RAISED} panel-settle empty:hidden`} data-section="after-sparring">
+            <div data-kept="" className={`${PANEL_RAISED} panel-settle empty:hidden`} data-section="after-sparring">
               {afterSparring}
             </div>
           ) : null}
@@ -5673,7 +5673,7 @@ export default function AthleteWorkspace() {
                     <div className="flex justify-between items-start gap-[var(--s3)]">
                       <h4 className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{drill.name}</h4>
                       {drill.requiresCoachAuthorization && (
-                        <span className="t-data">Coach authorization required</span>
+                        <span data-kept="" className="t-data">Coach authorization required</span>
                       )}
                     </div>
                     <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">{drill.purpose}</p>

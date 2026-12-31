@@ -17,16 +17,18 @@ import { LOOK_KEY } from './looks';
 import { ROOMS } from './roomOf';
 import WallWear from './WallWear';
 import { playWear, tellWear } from './wearShare';
-import { beside, buttons, PLACES, post, rope, sheets, wall } from './wear/compose';
+import { CARRIED, PLACES, rope, whole } from './wear/compose';
 import { landed, MARKS, MOCKUP, staysClean } from './wear/marks';
 import { HANG, NARROW, WIDE } from './wear/paper';
-import { rules } from './wear/rules';
+import { ground, rule } from './wear/rules';
 import { fitOf, OWN_BRASS, OWN_CARDS, OWN_FRAMES, OWN_SHEETS, OWN_STEEL, WAYS } from './wear/stamp';
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
 const at = usePathname as unknown as jest.Mock;
 const WEB = path.join(__dirname, '../..');
 const read = (file: string) => readFileSync(path.join(WEB, file), 'utf8');
+/** Every file under a folder, written the same on every machine. */
+const under = (folder: string) => (readdirSync(folder, { recursive: true }) as string[]).map((file) => file.replaceAll('\\', '/'));
 const asked = jest.fn();
 
 beforeEach(() => {
@@ -190,7 +192,10 @@ function pointsIn(picture: string): Point[] {
 /** How much is drawn in one: its shapes. */
 const shapes = (picture: string) => picture.split('<path ').length - 1;
 /** Everything that hangs in a room but its wall. */
-const hung = (share: number, room: 'floor' | 'corner') => { const { hides, frames, brass, steel, pad, tags, card } = beside(share, room); return [...sheets(share, room).flatMap(({ wide, narrow }) => [wide, narrow]), ...buttons(share, room), ...hides, ...Object.values(frames), brass, steel, pad, ...tags, card, post(share), rope(share, 0)]; };
+const hung = (share: number, room: 'floor' | 'corner') => [...CARRIED, 'post', 'rope-0'].map((mark) => whole(mark, share, room));
+const wall = (share: number, room: Parameters<typeof whole>[2]) => whole('wall', share, room);
+const sheets = (share: number, room: 'floor' | 'corner') => Array.from({ length: WAYS }, (_, way) => ({ wide: whole(`sheet-${way}/wide`, share, room), narrow: whole(`sheet-${way}/narrow`, share, room) }));
+const buttons = (share: number, room: 'floor' | 'corner') => CARRIED.filter((mark) => mark.startsWith('button')).map((mark) => whole(mark, share, room));
 const hundred = Array.from({ length: 101 }, (_, i) => i / 100);
 
 describe('the marks', () => {
@@ -348,7 +353,7 @@ const CLEAN = [
 ];
 
 describe('where wear never goes', () => {
-  const pages = (readdirSync(path.join(WEB, 'app'), { recursive: true }) as string[])
+  const pages = under(path.join(WEB, 'app'))
     .filter((file) => path.basename(file) === 'page.tsx')
     .map((file) => `/${path.dirname(file).split(path.sep).join('/')}`.replace(/^\/\.$/, '/'));
 
@@ -364,14 +369,12 @@ describe('where wear never goes', () => {
 
 describe('the sheet it is written in', () => {
   const nine = (name: string) => `url("data:${name}") 4 4 / 4px 4px`;
-  const css = rules({
-    share: 0.5, wall: 'url("data:w")', sheets: Array.from({ length: WAYS }, (_, i) => ({ wide: nine(`s${i}`), narrow: nine(`n${i}`) })), buttons: [nine('b')], ropes: ['url("data:r")'], post: undefined,
-    beside: { hides: ['none', nine('h')], frames: { 8: nine('f8'), 14: nine('f14') }, brass: nine('m'), steel: nine('i'), pad: nine('p'), tags: [nine('t')], card: nine('c') },
-  });
+  const written = [ground(0.5, false), ...['wall', 'rope-0', ...CARRIED].map((mark) => rule(mark, mark === 'wall' || mark === 'rope-0' ? `url("data:${mark}")` : nine(mark), false))];
+  const css = written.join('\n');
   const each = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.replace('@media screen and (forced-colors: none)', '').trim(), says }));
 
   it('is for a screen, for the new look, and moves, hides or covers nothing', () => {
-    expect(css.trim()).toMatch(/^@media screen and \(forced-colors: none\)\{[\s\S]*\}$/);
+    for (const one of written) expect(one).toMatch(/^@media screen and \(forced-colors: none\)\{[^@]*\}$/);
     expect(each.length).toBeGreaterThan(10);
     expect(each.filter(({ on }) => !on.startsWith(":root[data-look='new']") && on !== '.wear-wall').map(({ on }) => on)).toEqual([]);
     expect(css).not.toMatch(/animation|transition|filter|!important|[;{](?:display|opacity|visibility):|(?:^|[;{])(?:margin|padding|width|height|color|font)[\w-]*:/);
@@ -398,7 +401,7 @@ describe('the sheet it is written in', () => {
   });
 
   it('leaves a button that is picked, busy or off its own plain frame', () => {
-    const button = each.find(({ says }) => says.includes('data:b'))?.on ?? '';
+    const button = each.find(({ says }) => says.includes('data:button-0'))?.on ?? '';
     for (const state of [':disabled', "[aria-disabled='true']", "[aria-busy='true']", "[aria-pressed='true']", '[aria-current]', "[aria-selected='true']"]) expect(button).toContain(state);
   });
 
@@ -410,7 +413,7 @@ describe('the sheet it is written in', () => {
 
   it.each([...OWN_CARDS, ...OWN_FRAMES, ...OWN_STEEL].map(([sheet, name]): [string, string] => [sheet, name]))("draws over nothing a room has drawn there itself: %s %s", (sheet, name) => {
     // It borrows the ::after and makes a layer of the thing, so neither may be in use.
-    const file = (readdirSync(WEB, { recursive: true }) as string[]).find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
+    const file = under(WEB).find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
     const text = read(file!).replace(/\/\*[\s\S]*?\*\//g, '');
     expect(text).toMatch(new RegExp(`\\.${name}(?![\\w-])`));
     expect(text).not.toMatch(new RegExp(`\\.${name}(?![\\w-])[^,{ ]*::after`));
@@ -418,7 +421,7 @@ describe('the sheet it is written in', () => {
   });
 
   it("takes no border from a room's own sheet: the ones it names have none", () => {
-    const files = readdirSync(WEB, { recursive: true }) as string[];
+    const files = under(WEB);
     for (const [sheet, name, inside] of [...OWN_SHEETS, ...OWN_BRASS]) {
       const file = files.find((one) => !one.includes('node_modules') && one.endsWith(`/${sheet}.module.css`));
       expect([sheet, file]).toEqual([sheet, expect.any(String)]);
