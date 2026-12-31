@@ -1599,4 +1599,50 @@ describe("The Work's own requests, through the route, read by slice 2 (slice 10)
       await client.end();
     }
   });
+
+  // Overwatch 8258238934: a save whose answer was lost may land after the list read just after it.
+  test('a form opened before the save landed is refused by its version, also when the save lands late; a form opened after it lists that day', async () => {
+    const client = await freshDatabase('iopt_screen_versions');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      (requirePrincipal as jest.Mock).mockResolvedValue({
+        accountId: COACH, role: 'coach', organizationId: ORG, athleteId: null, sessionToken: 'token-iopt', authProvider: 'microsoft',
+      });
+      const route = await import('@/app/api/pilot/coach/intervention-executions/route');
+      const URL = 'http://localhost/api/pilot/coach/intervention-executions';
+      const record = async (id: string) => {
+        const { items } = await (await route.GET(new NextRequest(`${URL}?athlete_id=${ATHLETE}`))).json() as { items: DeliveryRecord[] };
+        return items.find((item) => item.execution_id === id)!;
+      };
+      const send = async (body: object) => {
+        const response = await route.PATCH(new NextRequest(URL, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+        return { status: response.status, code: ((await response.json()) as { code?: string }).code };
+      };
+      const JAB_4_B: DeliveryOption = { kind: 'drill', lineage_id: 'lin-jab-ladder', version: 4, demand_level: 'B' };
+      const today = await gymToday(client);
+      const id = await insertExecution(client);
+
+      // Both forms open on the same read; the first one's save lands (its answer lost on the way), late or not.
+      const read = await record(id);
+      expect(await send(deliveryBody(read, JAB_4_B, [today])!)).toEqual({ status: 200, code: undefined });
+      const landed = await everyRow(client);
+      // The form opened before it landed, sending the same again or only the day: refused by its version, never doubled.
+      for (const body of [deliveryBody(read, JAB_4_B, [today])!, deliveryBody(read, null, [today])!]) {
+        expect(await send(body)).toEqual({ status: 409, code: 'INTERVENTION_RECORD_CHANGED' });
+      }
+      expect(await everyRow(client)).toBe(landed);
+
+      // A form opened after it landed lists that day and adds to it: a second session on the same day.
+      const after = await record(id);
+      expect(after).toMatchObject({ option: JAB_4_B, delivered_session_days: [today] });
+      const next = deliveryBody(after, null, [today])!;
+      expect(next).toMatchObject({ expected_row_version: after.row_version, delivered_session_days: [today, today] });
+      expect(next.expected_row_version).not.toBe(read.row_version);
+      expect(await send(next)).toEqual({ status: 200, code: undefined });
+      expect(await record(id)).toMatchObject({ option: JAB_4_B, delivered_session_days: [today, today] });
+    } finally {
+      await client.end();
+    }
+  });
 });

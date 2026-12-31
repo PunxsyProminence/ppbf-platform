@@ -3,10 +3,8 @@
 
 import {
   closeBody,
-  daysBeyond,
   correctionDeliveryFields,
   deliveryBody,
-  holdsWhatWasSent,
   readSaveAnswer,
   sameOption,
   type DeliveryOption,
@@ -76,24 +74,6 @@ test('an option is the same only in kind, lineage, version and, for a drill, lev
   for (const other of [{ ...JAB_B, kind: 'workout' as const }, { ...JAB_B, lineage_id: 'x' }, { ...JAB_B, version: 4 }, { ...JAB_B, demand_level: 'A' as const }]) {
     expect(sameOption(JAB_B, other)).toBe(false);
   }
-});
-
-test('a record read again is called what was sent only when it holds exactly that (GO 8248499934, 4)', () => {
-  const body = deliveryBody(RECORD, JAB_B, ['2026-12-31'])!;
-  expect(holdsWhatWasSent({ ...RECORD, option: JAB_B, delivered_session_days: ['2026-12-31'] }, body)).toBe(true);
-  expect(holdsWhatWasSent({ ...RECORD, option: { ...JAB_B, demand_level: 'C' }, delivered_session_days: ['2026-12-31'] }, body)).toBe(false);
-  expect(holdsWhatWasSent({ ...RECORD, option: JAB_B, delivered_session_days: null }, body)).toBe(false);
-  expect(holdsWhatWasSent({ ...RECORD, option: JAB_B, delivered_session_days: ['2026-12-31', '2026-12-31'] }, body)).toBe(false);
-  expect(holdsWhatWasSent({ ...RECORD, option: null }, deliveryBody(RECORD, JAB_B, [])!)).toBe(false);
-});
-
-describe('the days of one list beyond another', () => {
-  it('counts each day as many times as it is not matched', () => {
-    expect(daysBeyond(['2026-12-30', '2026-12-31', '2026-12-31'], ['2026-12-31'])).toEqual(['2026-12-30', '2026-12-31']);
-    expect(daysBeyond(['2026-12-31'], ['2026-12-31', '2026-12-31'])).toEqual([]);
-    expect(daysBeyond([], ['2026-12-31'])).toEqual([]);
-    expect(daysBeyond(['2026-12-31', '2026-12-30'], ['2026-12-30', '2026-12-31'])).toEqual([]);
-  });
 });
 
 describe('an answer', () => {

@@ -58,24 +58,6 @@ export function correctionDeliveryFields(record: DeliveryRecord, option: Deliver
   };
 }
 
-/** The days of `a` beyond those of `b`, each as many times as it is not matched there. */
-export function daysBeyond(a: readonly string[], b: readonly string[]) {
-  const left = [...b];
-  return a.filter((day) => {
-    const at = left.indexOf(day);
-    if (at < 0) return true;
-    left.splice(at, 1);
-    return false;
-  });
-}
-
-/** True when the record as read holds what was sent: its option, and every day sent, as many times. */
-export function holdsWhatWasSent(record: DeliveryRecord, body: NonNullable<ReturnType<typeof deliveryBody>>) {
-  const optionHeld = !('option' in body) || sameOption(record.option, body.option as DeliveryOption);
-  const days = 'delivered_session_days' in body ? body.delivered_session_days as string[] : null;
-  return optionHeld && (days === null || sameDays(record.delivered_session_days ?? [], days));
-}
-
 const CLOSE_FIELDS = ['outcome', 'adherence', 'trained_context', 'deviations', 'deviation_reason', 'stop_change_reason', 'notes'] as const;
 /** The close-out The Work sends: the form's facts, the exposure, and `setting` (the trained setting) only when changed. */
 export function closeBody(executionId: string, version: string | undefined, facts: Record<(typeof CLOSE_FIELDS)[number], string>,
@@ -88,7 +70,7 @@ export function closeBody(executionId: string, version: string | undefined, fact
   };
 }
 
-/** What an answer to a save says. No answer, and any 5xx, cannot say whether it was saved (GO 8248499934, 3). */
+/** What an answer to a save says. No answer, and any 5xx, cannot say whether it was saved (GO 8248499934, 3; Overwatch 8258238934, 1). */
 export type SaveAnswer =
   | { kind: 'saved'; item?: DeliveryRecord; unchanged: boolean }
   | { kind: 'refused'; status: number; code?: string; error: string }
