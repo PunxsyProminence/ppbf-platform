@@ -217,6 +217,22 @@ def js_same_value_zero(a, b) -> bool:
     return js_strict_equal(a, b)
 
 
+def js_for_of(value):
+    """``for (const x of value)``: a list item by item, text one character at a time; anything else throws a
+    ``TypeError``. An object is not iterable to JavaScript, where Python would go through its keys."""
+    if isinstance(value, (list, str)):
+        return value
+    raise TypeError(f"{value!r} is not iterable")
+
+
+def js_array(value, method: str) -> list:
+    """``value.map(...)`` or ``value.filter(...)``: a method only a list has, so text or an object throws a
+    ``TypeError``."""
+    if isinstance(value, list):
+        return value
+    raise TypeError(f"{method} is not a function")
+
+
 def js_trim(text: str) -> str:
     """``String.prototype.trim``: U+FEFF is trimmed and U+001C to U+001F and U+0085 are not (``str.strip`` is the reverse)."""
     return text.strip(_JS_WHITESPACE)

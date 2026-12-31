@@ -1796,6 +1796,114 @@ const CASES: GoldenCase[] = [
     id: 'session-listed-twice', why: 'the same disputed session twice would count its clocks twice; improvementRawFacts.ts lists each session once, in one list',
     input: base({ allDisputedSessions: [disputed(12, ['17:30:00']), disputed(12, ['17:30:00'])] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
   },
+  // ── slice 3a: where a Python copy could be wrong and still pass (null forms, booleans, text, NaN, -0) ──
+  { id: 'session-days-null', why: 'session days that are null, not a list', input: base({ executions: [work({ sessionDays: null as never })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  { id: 'split-days-null', why: 'a session on two days whose days are null', input: base({ splitSessions: [{ sessionId: 'split-x', days: null as never }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  {
+    id: 'reading-observers-hold-null', why: 'a reading whose coaches hold a null', rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, (day) => (day === 12 ? ['c1', null as never] : ['c1'])) }),
+  },
+  {
+    id: 'reading-observers-text', why: 'a reading whose coaches are text, not a list', rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, (day) => (day === 12 ? ('c1' as never) : ['c1'])) }),
+  },
+  { id: 'disputed-observers-hold-null', why: 'a disputed session whose coaches hold a null', input: base({ allDisputedSessions: [disputed(12, ['17:30:00'], [null as never])] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'disputed-observers-text', why: 'a disputed session whose coaches are text, not a list', input: base({ allDisputedSessions: [disputed(12, ['17:30:00'], 'c1' as never)] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'energy-value-true', why: 'a check-in of true is not the whole number 1', input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, value: true as never } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  {
+    id: 'behaviour-value-true', why: 'a share of true is not the number 1', rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1']).map((r, i) => (i === 3 ? { ...r, value: true as never } : r)) }),
+  },
+  { id: 'confounded-one', why: 'a coach\'s review of 1 is not true', input: base({ executions: [work({ confounded: 1 as never })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  { id: 'firing-days-true', why: 'a count of firing days of true is not 1', input: base({ target: target({ trigger: { evaluationDay: D(5), firingSideDays: true as never } }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  { id: 'option-version-true', why: 'an option version of true is not 1', input: base({ executions: [work({ option: { ...A, version: true as never } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  { id: 'last-n-true', why: 'a lastN of true is not a whole number', input: base(), rules: lighter(true as never), want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'after-within-true', why: 'an afterWithinDays of true is not a whole number', input: base(), rules: { ...STRICT, afterWithinDays: true as never }, want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'last-n-infinity', why: 'a lastN of Infinity is not a whole number', input: base(), rules: lighter(Infinity), want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'after-within-nan', why: 'an afterWithinDays of NaN is not a whole number', input: base(), rules: { ...STRICT, afterWithinDays: NaN }, want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'rule2-text', why: 'a rule 2 given as text has no version', input: base(), rules: { rule2: 'strict' as never, afterWithinDays: null }, want: { throws: 'EPISODE_RULES_INVALID' } },
+  {
+    id: 'behaviour-value-nan', why: 'a share of NaN is not a number in 0 to 1', rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1']).map((r, i) => (i === 3 ? { ...r, value: NaN } : r)) }),
+  },
+  { id: 'energy-value-infinity', why: 'a check-in of Infinity is not a whole number', input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, value: Infinity } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  { id: 'firing-days-infinity', why: 'a count of firing days of Infinity is not a whole number', input: base({ target: target({ trigger: { evaluationDay: D(5), firingSideDays: Infinity } }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  {
+    id: 'behaviour-value-minus-zero', why: 'a share of -0 is read, and comes out as it went in', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1']).map((r, i) => (i === 0 ? { ...r, value: -0 } : r)) }),
+  },
+  { id: 'execution-id-bom', why: 'an execution id that is only U+FEFF is blank to JavaScript trim', input: base({ executions: [work({ id: '\ufeff' })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  { id: 'split-id-bom', why: 'a session on two days whose id is only U+FEFF', input: base({ splitSessions: [{ ...split(30, 31), sessionId: '\ufeff' }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'disputed-id-bom', why: 'a disputed session whose id is only U+FEFF', input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), sessionId: '\ufeff' }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'execution-id-nel', why: 'an execution id that is only U+0085 is not blank: JavaScript trim keeps it (Python strip does not)', input: base({ executions: [work({ id: '\u0085' })] }), rules: STRICT, want: { '\u0085': [] } },
+  {
+    id: 'coach-bom', why: 'a coach named only U+FEFF is no coach named', rules: STRICT, want: { e1: ['OBSERVER_UNRECORDED'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['\ufeff']) }),
+  },
+  {
+    id: 'coach-nel', why: 'a coach named only U+0085 is named: JavaScript trim keeps it', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['\u0085']) }),
+  },
+  { id: 'reading-day-trailing-newline', why: 'a day with a newline after it is not a day: JavaScript $ ends the text', input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, day: `${r.day}\n` } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] } },
+  { id: 'ask-day-full-width', why: 'a day in full-width digits is not a day: JavaScript \\d is 0 to 9', input: base({ target: target({ askDays: ['\uff12\uff10\uff12\uff16-\uff10\uff14-\uff11\uff10'] }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  { id: 'chosen-day-year-zero', why: 'the day 0000-01-01 is a day to Date', input: base({ target: target({ chosenDay: '0000-01-01' }) }), rules: STRICT, want: { e1: [] } },
+  {
+    id: 'clock-trailing-newline', why: 'a clock with a newline after it is not a clock', rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i === 2 ? '17:30:00\n' : '17:30:00')) }),
+  },
+  {
+    id: 'clock-full-width', why: 'a clock with a full-width digit where \\d reads is not a clock: JavaScript \\d is 0 to 9', rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i === 2 ? '1\uff17:30:00' : '17:30:00')) }),
+  },
+  { id: 'after-within-left-out', why: 'rules with no afterWithinDays (key absent) are refused: only null means none', input: base(), rules: { rule2: { version: 'strict' } } as never, want: { throws: 'EPISODE_RULES_INVALID' } },
+  { id: 'rules-null', why: 'no rules at all are refused, before the input is read', input: null as unknown as EpisodeInput, rules: null as never, want: { throws: 'EPISODE_RULES_INVALID' } },
+  {
+    id: 'five-before-on-one-day', why: 'five readings before, all on one day: an edge before the first of them splits no day', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([15, 15, 15, 15, 15, ...range(23, 27)], () => ['c1']) }),
+    phases: { e1: { before: [15, 15, 15, 15, 15], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'day-split-skips-rule-5', why: 'on a split day rule 5 is not read, so other coaches after add no reason', rules: STRICT, want: { e1: ['DAY_SPLIT'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, ...range(11, 15), ...range(23, 27)], (day) => (day < 20 ? ['c1'] : ['c2'])) }),
+  },
+  { id: 'trigger-text', why: 'a trigger given as text has no evaluation day', input: base({ target: target({ trigger: 'x' as never }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  { id: 'acceptance-text', why: 'an acceptance given as text has no option', input: base({ executions: [work({ acceptance: 'x' as never })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  // The last case written before slice 3a stays last, so the file's diff only adds lines.
+  // ── fresh-context review of B: places a copy could still be wrong and pass ──
+  {
+    id: 'before-all-minus-zero', why: 'five shares of -0 before: the starting level is 0, a running total from 0 drops the sign', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1']).map((r, i) => (i < 5 ? { ...r, value: -0 } : r)) }),
+  },
+  {
+    id: 'rule-4-reasons-in-list-order', why: 'confounded, other work in the span, then work not placed: the reasons come in the list order, not the order found', rules: STRICT,
+    want: { e1: ['OTHER_WORK_NOT_PLACED', 'OTHER_WORK_IN_SPAN', 'CONFOUNDED'], e2: ['TOO_FEW_BEFORE'], e3: ['NO_SESSION_DAYS'] },
+    input: base({ executions: [work({ confounded: true }), work({ id: 'e2', option: B, acceptance: { option: B, day: D(10) }, sessionDays: [D(13)] }), work({ id: 'e3', option: C, acceptance: null, sessionDays: [] })] }),
+    removed: 1,
+  },
+  {
+    id: 'clock-one-second-before-noon', why: '11:59:59 is before 12:00:00, so 11:00:00 and 11:59:59 are the same half of the day', rules: STRICT, want: { e1: [] },
+    input: timed(['11:59:59', '11:59:59', '11:59:59', '11:59:59', '11:59:59'], ['11:59:59', '11:59:59', '11:59:59', '11:59:59', '11:00:00']),
+  },
+  {
+    id: 'median-of-two-clocks-in-seconds', why: 'an even median is the mean in seconds (17:00:00 and 18:00:00 give 17:30:00), inside 17:20:00 to 17:35:00', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => ([['17:00:00', '18:00:00'], '17:00:00', '17:00:00', '18:00:00', '18:00:00', '17:20:00', '17:30:00', '17:30:00', '17:35:00', '17:35:00'] as const)[i]) }),
+  },
+  { id: 'decrease-no-change', why: 'better is decrease and nothing moved: the change is 0, not -0 (0 - rise)', input: base({ target: target({ better: 'decrease' }), readings: energy(PHASES) }), rules: STRICT, want: { e1: [] } },
+  {
+    id: 'mean-is-a-running-total', why: 'shares of 0.1, 0.1, 0.1, 0.2 and 0.1 before: a running total from 0 gives 0.12, a compensated sum 0.12000000000000002', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1']).map((r, i) => ({ ...r, value: [0.1, 0.1, 0.1, 0.2, 0.1, 0.3, 0.1, 0.2, 0.7, 0.1][i] })) }),
+  },
+  { id: 'target-list', why: 'a target given as a list is an object with no fields: no direction, no kind, and readings read as shares', input: base({ target: [] as never }), rules: STRICT, want: { target: ['NO_DIRECTION', 'UNREADABLE_TARGET', 'UNREADABLE_READING'] } },
+  {
+    id: 'sessions-across-year-zero', why: 'sessions on 0000-12-31 and 0001-01-01 are one day apart', rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+    input: base({ executions: [work({ sessionDays: ['0000-12-31', '0001-01-01'] })] }),
+    phases: { e1: { before: [], after: range(11, 15), sessions: 2, days: 1 } },
+  },
+  { id: 'execution-id-all-js-whitespace', why: 'an execution id made of every character String.prototype.trim removes is blank', input: base({ executions: [work({ id: '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff' })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] } },
+  {
+    id: 'coaches-trim-keeps', why: 'coaches named U+0085, U+180E, U+200B and U+001C to U+001F are named: JavaScript trim keeps each', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['\u0085', '\u180e', '\u200b', '\u001c', '\u001d', '\u001e', '\u001f']) }),
+  },
   {
     id: 'session-in-both-lists', why: 'one session listed as on two days and as disputed',
     input: base({ splitSessions: [split(12, 13)], allDisputedSessions: [{ ...disputed(12, ['17:30:00']), sessionId: 'split-12-13' }] }), rules: STRICT,
@@ -1811,13 +1919,28 @@ function run(c: GoldenCase): unknown {
   }
 }
 
+/** JSON has no NaN, Infinity or -0: each is written as a marker the Python copy reads back (golden_compare.decode). */
+const marker = (_key: string, value: unknown): unknown => {
+  if (typeof value === 'number' && !Number.isFinite(value)) return { $nonFinite: String(value) };
+  if (typeof value === 'number' && Object.is(value, -0)) return { $minusZero: true };
+  return value;
+};
+const revive = (_key: string, value: unknown): unknown => {
+  const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
+  if (keys.length === 1 && keys[0] === '$nonFinite') return Number((value as { $nonFinite: string }).$nonFinite);
+  if (keys.length === 1 && keys[0] === '$minusZero') return -0;
+  return value;
+};
+
 function buildGolden(): string {
   const head = JSON.stringify({
     note: 'Golden vectors for buildEpisodes (apps/web/src/server/pilot/improvementEpisodes.ts), SHADOW item 21 slice 2a. Written by improvementEpisodesGolden.test.ts; never edit by hand. Days are gym days; reading and execution order is the input order. Rule values are fixtures chosen to land on an edge; none is approved. Every record is made up. A case that throws gives the error code before its colon.',
     episode_reasons: EPISODE_REASONS,
     target_reasons: TARGET_REASONS,
   }).slice(0, -1);
-  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: c.input, rules: c.rules, expected: run(c) }));
+  // Every character outside ASCII is written escaped, so the file holds no invisible character; it parses to the same text.
+  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: c.input, rules: c.rules, expected: run(c) }, marker)
+    .replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
 }
 
@@ -1861,6 +1984,15 @@ describe('episode golden vectors', () => {
       if (want.lastFive !== undefined) expect(days(episode.lastFiveBeforeFirstSession)).toEqual(want.lastFive.map(D));
       if (want.level === null) expect([episode.startingLevel, episode.change]).toEqual([null, null]);
       if (want.chosen !== undefined) expect(episode.chosenThroughOptions).toBe(want.chosen);
+    }
+  });
+
+  it('each case read back from the committed file gets the answer the file holds, as the Python copy reads it', () => {
+    // The file, not the objects in memory: these can hold what JSON cannot (undefined in a list, a shared reference).
+    const file = JSON.parse(fs.readFileSync(GOLDEN_FILE, 'utf8'), revive) as { cases: (GoldenCase & { readonly expected: unknown })[] };
+    expect(file.cases.map((c) => c.id)).toEqual(CASES.map((c) => c.id));
+    for (const c of file.cases) {
+      expect([c.id, JSON.stringify(run(c) ?? null, marker)]).toEqual([c.id, JSON.stringify(c.expected, marker)]);
     }
   });
 

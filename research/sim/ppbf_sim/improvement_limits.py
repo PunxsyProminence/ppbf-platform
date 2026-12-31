@@ -4,8 +4,8 @@ Source of truth, in apps/web/src/server/pilot/: ``improvementLimits.ts`` (all bu
 function reads), ``limitsStopReason`` of ``shadowCoachRecommendation.ts``, ``CONTACT_STAGES`` (from
 ``contentImport/vocabularies.ts``) and ``contactStageRank`` of ``athleteContactCaps.ts``, ``MINOR_LIMIT_TYPES`` of
 ``athleteMinorLimits.ts`` and ``isGatedContactLevel`` of ``medicalRestrictions.ts``. Copied line for line; when the
-TypeScript changes, this changes to match. ``golden/improvement_limits.json`` proves the two agree. Nothing in the app
-calls the module yet.
+TypeScript changes, this changes to match. ``golden/improvement_limits.json`` shows that the two agree on every case it
+holds: agreement on those inputs, not proof that the limits are right. Research only: nothing in the app calls it.
 
 Parity details that matter:
 
@@ -20,8 +20,11 @@ Parity details that matter:
   ``String.prototype.trim``; true and false are not numbers; ``3.0`` is a whole number.
 * NaN and the infinities are refused wherever the TypeScript asks for a finite number (a limit's number, the 7-day
   number, the count of days); minus zero is read as 0 there, and a 7-day number of minus zero comes out as it went in.
-* The one deliberate throw, ``duplicate_option_key``, is a ``ValueError`` with that message. Input the TypeScript
-  cannot read at all (a reading or option that is null) raises a ``TypeError`` where the app throws one.
+* The one deliberate throw, ``duplicate_option_key``, is a ``ValueError`` with that message. Where the TypeScript throws
+  a ``TypeError`` on input it cannot read, the copy raises one too, and a golden case holds each: ``minorLimits``, an
+  option or a confirmation that is null, ``options`` or ``confirmations`` that is no list. ``options`` given as text is
+  read as ``for ... of`` reads it, one code point at a time, then refused at ``map``; ``confirmations`` given as text
+  is refused at ``filter``. A null reading throws nothing: the list stops.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ import math
 from .js_compat import (
     UNDEFINED,
     is_integer,
+    js_array,
+    js_for_of,
     js_get,
     js_is_number,
     js_is_object,
@@ -266,7 +271,7 @@ def _check_option(option, reading, athlete_is_minor: bool, unreadable: list, lim
             row = js_get(js_get(minor_limits, "limits"), limit)
             if row is None or limit in unreadable:
                 continue
-            answers = [c for c in js_get(limits_input, "confirmations")
+            answers = [c for c in js_array(js_get(limits_input, "confirmations"), "filter")
                        if js_strict_equal(js_get(c, "optionKey"), js_get(option, "key"))
                        and js_strict_equal(js_get(c, "limitType"), limit)
                        and js_strict_equal(js_get(c, "limitId"), js_get(row, "limit_id"))]
@@ -307,14 +312,14 @@ def check_improvement_limits(limits_input) -> dict:
         return {"kind": "stopped", "reason": "limits_unavailable", "missing": missing, "unreadable": unreadable}
     # A confirmation is matched by key, so two options under one key would share the coach's answers.
     keys = []
-    for option in js_get(limits_input, "options"):
+    for option in js_for_of(js_get(limits_input, "options")):
         key = js_get(option, "key")
         if any(js_same_value_zero(key, seen) for seen in keys):
             raise ValueError("duplicate_option_key")
         keys.append(key)
 
     options = [_check_option(option, reading, athlete_is_minor, unreadable, limits_input)
-               for option in js_get(limits_input, "options")]
+               for option in js_array(js_get(limits_input, "options"), "map")]
     ask_for = (["max_hard_open_sessions_per_7_days"]
                if any(any(r["reason"] == "no_7_day_number" for r in o["notOrdered"]) for o in options) else [])
     return {"kind": "listed", "athleteIsMinor": athlete_is_minor, "askFor": ask_for, "options": options}
