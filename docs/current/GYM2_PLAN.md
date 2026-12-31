@@ -1,0 +1,108 @@
+# GYM-2: a second gym, built for wrestling
+
+Authority: OD-2026-12-24-005 and OD-2026-12-28-001. First read on `main` `ac828530cde66d64b16e0916a0cfdf7b85eb6ee6`, 2026-12-24; step 1 re-read on `49e61a6e8ffa1f46f9daf6f0e1e9e81c4b322628`, 2026-12-28. Source inspection unless a line says otherwise.
+
+One app, one schema, one set of safety rules. The wrestling gym is an ordinary organization row plus a sport setting, not a copy of the code.
+
+## Step 1: a safe second gym
+
+No real member's record goes into the second gym until step 1 is done, 1a's open routes included.
+
+| PR | What | State |
+|---|---|---|
+| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
+| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 208 of 383 proven, 175 open (below) |
+| 1c-1 | A gym removes a guardian only from itself (`loginLeavesGym.ts`) | PR #3162. OD-2026-12-28-002 |
+| 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
+| 1d | Each gym's own name on its own screens | Next |
+
+### What is still open, by name
+
+`apps/web/src/server/pilot/gymIsolationOpen.json` names every route the two suites do not prove, and every action they know of and did not see work. Both suites fail on one that is not in it, so a new route is proven or listed. An action hidden in a helper, which neither the route's text nor its refusal names, is not listed. Measured 2026-12-28:
+
+| List | Reads (GET) | Writes |
+|---|---|---|
+| Young people's records | 9 | 104 |
+| Young people's records, queries read by hand | 10 | |
+| Gym settings, staff, library and tools | 16 | 44 |
+| Always the operating gym, signed in or not (1d) | 3 | |
+| Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
+| **Total** | **49** | **175** |
+
+`writeActions` holds 118 more: a thing a route can be asked to do that was not seen to work in both gyms, 53 of them on proven routes. Some are only a status the code compares.
+
+Not proven is not leaking: every route was asked from gym A, and no answer showed gym B's text and no request changed a gym B row. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
+
+Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes the session's organization. Not every helper around it was read.
+
+### 1a: athlete tables no GET answer showed
+
+Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were there. These 24 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `behaviour_observations_drafts`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`). Step 1 is not done until each of the 24 is shown in an answer, or its readers are read by hand and noted here.
+
+### 1b: what the write sweep does, and what it found
+
+Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. It counts only when the same request, sent again, is answered the same way and changes the same tables; new ids and times of day are left out of that comparison. The read sweep likewise counts only a request gym B is answered twice the same. One that varies is not proven. Then:
+
+- each working gym A request is sent again with gym B's ids in its links, lists included;
+- a parent's requests are sent again with the parent linked to the child in gym B only;
+- every working request is sent again with gym B's rows gone, so a count or a status taken from gym B shows. Times of day are left out of that comparison, and so is an answer that is never the same twice.
+
+**Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. A safety flag, a conduct concern and a medical restriction are now saved without a bad link, and the answer says it was dropped; the others are refused. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
+
+| Record | Link |
+|---|---|
+| SHADOW recommendation | formula result (also another child's) |
+| Safety flag | activity (also another child's) |
+| New athlete (roster form, or a promoted intake case), a change of coach, a coach review | coach |
+| Data collection request | assessment protocol |
+| Conduct concern | behavior standard |
+| Local finding | activities, assessments |
+| Session run | activity |
+| Medical restriction | sparring incident |
+
+**The first version of this suite overstated its result.** It said 202 proven. Two independent reviews showed that 22 of those had changed nothing, that several routes had only one of their actions tried, and that nine breaks went unseen, among them a consent withdrawal, a sign-off, a pain-report count and a list of links. A second round found three actions neither tried nor listed. The breaks from both rounds that were shown to do harm are caught now.
+
+**Deliberate breaks, one at a time, 2026-12-28, on this version:** the organization filter taken out of 30 writes and checks: 27 caught. Three did no harm without it: two injury updates cancel themselves when a second row matches, and a gap id is unique across gyms. Each of the seven new link checks taken out: caught. In the read sweep: with the guardian check broken, 31 routes reported; with the filter gone from the list that expires old recommendations when it is opened, caught.
+
+Thirty-five columns link to a gym's row by id alone (`linksByIdAlone` in the report), and others have no foreign key at all. There only the code stops a wrong link. Whether a link names another child of the SAME gym is checked where the table above says so, and is not swept. Known miss in the read sweep: whether a symptom report was answered (`sparringSymptoms.ts`, `answered_since`) can lose its gym filter unseen.
+
+### 1c: one login, a gym switch
+
+Jason, 2026-12-28 (OD-2026-12-28-001): a person in both gyms has one login. This replaces App Overwatch's reading in PR #3006 (comment 8036853595) for two gyms only.
+
+What is there: `pilot.organization_memberships` holds one role per person per gym, and a session carries its gym and takes its role from that gym's membership (`auth.ts` `resolvePrincipal`; `sessionRoleFromMembership.pg.test.ts`). Both sweeps run on such people.
+
+What is missing:
+
+- **Before a guardian can join a second gym: finish the purge of one gym's side.** A gym that deletes a guardian whose login another gym still uses puts its guardian record, membership and profile on a closed login of its own, which is marked deleted and purged a year later. That purge also clears what the person wrote or read in that gym, by the same rules as an ordinary deletion, and nothing of the other gym's (`purgeOneGymsSide`; `guardianLeavesOneGym.pg.test.ts` compares the two row by row). **One case is refused instead of half done:** 34 columns in 23 tables (`NOT_CLEARABLE` in `loginLeavesGym.ts`: family thread posts, family goals, the three read marks and staff records) have guards that let go of a writer only when the whole login is deleted. A guardian with a row there is not deleted while another gym uses the login (409, `GUARDIAN_RECORDS_NOT_CLEARABLE`). A migration that lets those guards admit one login in one gym empties the list.
+- **Also before that: what a gym can still tell or lose after such a deletion** (reviews of #3162). Inviting the same email again, or moving a guardian to it, answers "cannot be used here" instead of "was deleted". The closed login's id shows as `closed-...` on `admin/staff`, `admin/data-quality/duplicate-guardians` and, after an unlink, the admin audit log. Adding the guardian back is refused, because the closed side holds their record's id. A session made while the deletion ran is not ended; it opens nothing unless they are added back. After a move to a new email the old login shows as active on the people list, with its membership ended. The feedback queue (`feedback.ts`) shows a submitter's email only from their home gym, so it loses it, and a closed report of theirs stays listed. A login's change of home gym and role is in no audit row. The other gym's own screens that read the home gym change when the login's home moves to it. Implementation decision, not an owner ruling: a coach another gym switched off keeps their login when this gym deletes them as a guardian, because only that gym should decide about its own staff; nothing in the app deletes a staff login, so it stays until that gym acts.
+- A switch. Every sign-in mints the session in the account's home gym, and no route changes it.
+- A safe way to add a second membership. `/api/pilot/platform/organizations/memberships` moves the login's home gym instead, and since #3162 refuses a guardian of another gym (`GUARDIAN_IN_ANOTHER_GYM`), as a parent invite refuses anyone another gym uses, its switched-off staff included (`otherGymUsingLogin`). Both refusals are implementation decisions, not owner rulings. Lift both when the two points above are done. For someone already in both, changing their role there still moves the login's home, and switching them off there still closes it in both gyms; `/api/pilot/platform/staff` refuses a login that exists in another gym, and an athlete's login is refused a second gym.
+- **Who may add, as ruled (OD-2026-12-30-001):** the platform owner and each gym's own admin. An admin may learn that the person belongs to the other gym. The person is in the gym only once they accept (OD-2026-12-31-001). Built for coaches and staff asked by a gym's own admin (`gymInvitations.ts`, table `pilot.gym_invitations`, migration `gym-invitations`):
+  - The add-staff form, given an address whose login is another gym's, asks instead of refusing. The question waits until it is answered or taken back; it has no end date, and gives no access.
+  - The person answers in the gym switch, with the sign-in that role needs. The gym's record says yes or no; no message is sent to either side.
+  - A login that is switched off, deleted, an athlete's, a PIN login or the platform owner's is refused as before, with the same neutral words.
+  - Not yet: volunteers (a roster row goes with that role), administrators, and anyone who is a guardian in another gym (the refusal below). The platform owner's own membership route is unchanged: it still adds without asking.
+  - Not ruled, and built the plain way: no end date, and the asking gym is not told of a "no" beyond its own record.
+- **Switching a coach off, as ruled (OD-2026-12-30-001):** ends that gym's use only. Built in `switchInGym.ts` for coaches, staff and volunteers: either gym can switch off, and back on, its own side; the login goes off when both have; the platform owner's switch is still the whole login, and what he switched off no gym switches on.
+- **The gym switch is built** (`gymSwitch.ts`, `/api/pilot/auth/gyms`, step 1c-4): a person in two gyms moves this session to the other, for what is left of it, on the sign-in already given. A role that needs a stronger sign-in is refused with what to do. Not yet: a parent at home who is an administrator in the other gym cannot open it, because every sign-in is judged by the home role (`sessionCredentialFits`). Other tabs keep showing the first gym until reloaded, but act in the second.
+- Code that treats the home gym as the only one. About 190 statements on `pilot.accounts` were read by hand on 2026-12-29, about 115 of which use the home gym or home role. **Fixed for staff whose home is the other gym** (`visitingStaff.pg.test.ts`): push and email alerts, safety escalations among them, which were skipped; the credentials page and the verification queue; assigning a coach, by hand and by roster import; and names on schedules, cards, votes, feedback and the roster export. The login's `athlete_id` belongs to its home gym, so it is never looked up in the other one, where the same id is another child. Switching off and re-inviting end one gym's use (`switchInGym.ts`, `staffProvisioning.ts`). **Still open, by reading:** `transferOrganizationAdmin` and `promoteAccountToOrganizationAdmin` match on the home gym; a person whose home gym is suspended or left cannot reach the other; the SHADOW reviewer's view of a flagged chat shows no role for a visitor. An athlete login stays refused a second gym: several of these would then name another child.
+
+### 1d: each gym's name
+
+`pilot.organization_profiles` holds one profile per gym, but `app/layout.tsx` always loads the operating gym's (`OPERATING_ORGANIZATION_ID`, `organizationProfileStore.ts`), signed in or not.
+
+## Step 2: wrestling setup
+
+A sport setting per gym that chooses its starting sport, contact levels, coach certifications, SHADOW wording and safeguarding words. Found so far:
+
+- `disciplineSeeds.ts` registers wrestling for every new gym, inactive.
+- `session_scripts`, `drill_library` and `cohort_definitions` default `discipline` to `boxing`.
+- Contact levels stop at `controlled_sparring` and `open_sparring`; there is no live-wrestling level.
+- `clearanceTypeSeeds.ts` gives every new gym a USA Boxing coach certification.
+- The SHADOW chat and film-study prompts describe boxing.
+- `shadowDisclosure.ts` tells sport talk from harm with boxing words. INFERRED: ordinary wrestling talk may file as harm. This is a safeguarding change and gets its own PR and review.
+
+## Step 3: wrestling tools
+
+Drills, practice plans, weigh-ins, matches and results. The wrestling league tables hold seasons, events and a roster only; their migration says the rest must come from a real league's requirements, so this step starts with those, not with a guess.

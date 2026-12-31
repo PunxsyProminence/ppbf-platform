@@ -156,6 +156,10 @@ async function insertAccount(
      values ($1, $2, $3, 'microsoft', $4)`,
     [accountId, role, organizationId, activeFlag],
   );
+  await client.query(
+    'insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, $4)',
+    [accountId, organizationId, role, activeFlag],
+  );
 }
 
 /** Full schema plus the seed every test starts from, applied once. */

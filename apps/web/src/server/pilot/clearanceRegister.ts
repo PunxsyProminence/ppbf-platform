@@ -399,6 +399,8 @@ type PilotRoleLike = string;
  * Every person_clearances row in the organization, joined to the clearance
  * type's own name/authority/validity and the holder's login email -- the
  * single read the admin verification queue (app/admin/credentials) needs.
+ * The people are this gym's active members, in the role they hold here,
+ * whichever gym is their login's home.
  * Includes document_ref: unlike listStaffCredentialStatus below, this feeds
  * an ADMIN-ONLY page whose whole purpose is reviewing submitted documents,
  * not the broadly-visible status page.
@@ -409,7 +411,7 @@ export async function listPersonClearancesForVerification(organizationId: string
        pc.organization_id, pc.clearance_id, pc.person_account_id,
        a.login_email as person_login_email,
        ${storedStaffNameSql('pc.organization_id', 'pc.person_account_id')} as person_display_name,
-       a.role as person_role,
+       om.role as person_role,
        pc.clearance_type_id, ct.name as clearance_name, ct.issuing_authority, ct.validity_months,
        pc.status, pc.issued_on, pc.expires_on, pc.document_ref,
        pc.verified_by_account_id, pc.verified_at, pc.verification_note,
@@ -417,8 +419,9 @@ export async function listPersonClearancesForVerification(organizationId: string
      from pilot.person_clearances pc
      join pilot.clearance_types ct
        on ct.organization_id = pc.organization_id and ct.clearance_type_id = pc.clearance_type_id
-     join pilot.accounts a
-       on a.organization_id = pc.organization_id and a.account_id = pc.person_account_id
+     join pilot.accounts a on a.account_id = pc.person_account_id
+     join pilot.organization_memberships om
+       on om.organization_id = pc.organization_id and om.account_id = pc.person_account_id and om.active_flag
      where pc.organization_id = $1
      order by pc.status = 'submitted' desc, pc.expires_on nulls last, a.login_email`,
     [organizationId],
@@ -489,21 +492,23 @@ export async function listStaffCredentialStatus(
 ): Promise<StaffCredentialStatusRow[]> {
   return query<StaffCredentialStatusRow>(
     `select
-       a.account_id, a.role, a.login_email,
-       ${storedStaffNameSql('a.organization_id', 'a.account_id')} as staff_display_name,
+       a.account_id, om.role, a.login_email,
+       ${storedStaffNameSql('om.organization_id', 'om.account_id')} as staff_display_name,
        ct.clearance_type_id, ct.name as clearance_name, ct.issuing_authority,
        coalesce(pc.status, 'not_started') as status, pc.expires_on
-     from pilot.accounts a
+     from pilot.organization_memberships om
+     join pilot.accounts a on a.account_id = om.account_id
      cross join pilot.clearance_types ct
      left join pilot.person_clearances pc
-       on pc.organization_id = a.organization_id
-      and pc.person_account_id = a.account_id
+       on pc.organization_id = om.organization_id
+      and pc.person_account_id = om.account_id
       and pc.clearance_type_id = ct.clearance_type_id
-     where a.organization_id = $1
+     where om.organization_id = $1
+       and om.active_flag = true
        and a.active_flag = true
        and ct.organization_id = $1
        and ct.active = true
-       and a.role = any($2::text[])
+       and om.role = any($2::text[])
      order by a.login_email, a.account_id, ct.name`,
     [organizationId, [...roles]],
   );

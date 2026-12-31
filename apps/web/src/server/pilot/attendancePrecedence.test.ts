@@ -80,6 +80,9 @@ const LEGACY_READERS = new Set<string>([
   // `select 1 from pilot.activity_log` -- an existence check that a cited
   // activity really happened, not a participation count.
   'src/server/pilot/interventionEvidence.ts',
+  // The same existence check (GYM-2 step 1b): an activity a record names is this
+  // gym's. Nothing is counted, and no other attendance source is read.
+  'src/server/pilot/gymReferences.ts',
   /* Reads one athlete's own boxing_training rows inside one development
      block's window, as one of six independent evidence sources, and reports
      how many entries are ON RECORD. Single source, never joined or unioned to

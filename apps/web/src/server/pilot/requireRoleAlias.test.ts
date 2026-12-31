@@ -213,6 +213,11 @@ describe('role gates in source', () => {
       expression: 'callerInvitableRoles',
       reason: 'peer protection over roles an invite may assign, not a role gate on the caller',
     },
+    {
+      file: 'src/server/pilot/switchInGym.ts',
+      expression: 'SWITCHED_BY_ROLE',
+      reason: 'peer protection over the roles a gym may switch off, not a role gate on the caller; an administrator of either spelling is refused',
+    },
   ];
 
   test('every exact .includes(x.role) under app/api and src/server is accounted for', () => {

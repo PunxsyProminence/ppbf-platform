@@ -454,7 +454,7 @@ describe('the safety escalation badge rides the session bar', () => {
 
     expect(screen.queryByText(/Safety/)).toBeNull();
     expect(fetchedUrls(fetchMock).filter((url) => url.includes('/api/pilot/escalations'))).toEqual([]);
-    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1'))).toBe(true);
+    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1') || url.endsWith('/api/pilot/auth/gyms'))).toBe(true);
   });
 
   test('a signed-out visitor gets nothing, and nothing is fetched', async () => {

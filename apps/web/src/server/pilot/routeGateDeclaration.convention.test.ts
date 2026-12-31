@@ -399,6 +399,28 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'caller in here and the current PIN is then guessable.',
   ],
   [
+    'app/api/pilot/auth/gyms/route.ts#GET',
+    'SELF-SCOPED. Lists the gyms principal.accountId has an active membership '
+      + 'in, with the caller\'s own role in each, and the gyms that have asked '
+      + 'that account to join. Takes no parameter.',
+  ],
+  [
+    'app/api/pilot/auth/gyms/invitations/route.ts#POST',
+    'SELF-SCOPED. Answers a question a gym put to principal.accountId '
+      + '(gymInvitations.ts answerInvitation): the row is found by that account, '
+      + 'its present address, the gym and the role named, or it is a 404. Yes '
+      + 'also needs the sign-in the role needs. No role gate: who may be asked '
+      + 'is decided when the gym asks.',
+  ],
+  [
+    'app/api/pilot/auth/gyms/route.ts#POST',
+    'SELF-SCOPED, and the membership is the gate. The route takes a gym id and '
+      + 'no account id; switchGym (gymSwitch.ts) opens it only on the caller\'s '
+      + 'own active membership in an active gym, and only when both the home '
+      + 'role and the session\'s sign-in method satisfy the role held there. '
+      + 'gymSwitch.pg.test.ts covers each refusal.',
+  ],
+  [
     'app/api/pilot/auth/logout-all/route.ts#POST',
     'SELF-SCOPED, and structurally so: the route takes NO account_id '
       + 'parameter and its header records that there must never be one. The '

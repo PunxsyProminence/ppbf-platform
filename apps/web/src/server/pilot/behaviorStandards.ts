@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { query, queryOne } from './db';
 import { ConflictError } from './errors';
 import { fileEscalation, type SafetyEscalationSeverity } from './escalationLadder';
+import { standardOfGym } from './gymReferences';
 
 // Behavior standards (register module 125). Two paths, deliberately
 // asymmetric:
@@ -202,18 +203,19 @@ export async function raiseConductConcern(input: {
   standardId?: string | null;
   raisedByAccountId: string;
   raisedByRole: string;
-}): Promise<{ escalation_id: string }> {
+}): Promise<{ escalation_id: string; dropped?: string[] }> {
+  const standardId = await standardOfGym(input.organizationId, input.standardId);
   const escalation = await fileEscalation({
     organizationId: input.organizationId,
     sourceType: 'incident',
-    sourceId: input.standardId ?? null,
+    sourceId: standardId,
     athleteId: input.athleteId,
     severity: input.severity,
     reason: input.reason,
     triggeredBy: 'human',
     triggeredByAccountId: input.raisedByAccountId,
     triggeredByRole: input.raisedByRole,
-    metadata: { concern_kind: 'conduct', standard_id: input.standardId ?? null },
+    metadata: { concern_kind: 'conduct', standard_id: standardId },
   });
-  return { escalation_id: escalation.escalation_id };
+  return { escalation_id: escalation.escalation_id, ...(input.standardId && !standardId ? { dropped: ['standard_id'] } : {}) };
 }

@@ -138,6 +138,12 @@ async function freshDatabase(name: string): Promise<Client> {
     [ADMIN_ID, ORG_ID, COACH_ID],
   );
   await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+     select account_id, organization_id, role, active_flag from pilot.accounts where organization_id = $1
+     on conflict do nothing`,
+    [ORG_ID],
+  );
+  await client.query(
     `insert into pilot.athletes
        (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
      values ($1, $2, 'Club Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())
@@ -778,6 +784,12 @@ describe('MENTOR-1 PR b: the majority counts current staff only (real SQL)', () 
            ('acct-left-coach', 'coach', $1, 'microsoft', false),
            ('acct-left-admin', 'organization_admin', $1, 'microsoft', false),
            ('acct-now-athlete', 'athlete', $1, 'microsoft', true)`,
+        [ORG_ID],
+      );
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+         select account_id, organization_id, role, active_flag from pilot.accounts where organization_id = $1
+         on conflict do nothing`,
         [ORG_ID],
       );
       await client.query(

@@ -126,7 +126,6 @@ type Decision = { readonly send: true; readonly browsers: readonly Browser[] } |
 interface Person {
   active_flag: boolean;
   account_deleted: boolean;
-  home_organization_id: string;
   home_role: string;
   auth_provider: string;
   is_platform_owner: boolean;
@@ -142,7 +141,7 @@ async function recheck(row: ClaimedPushAlertSend, dependencies: PushAlertSenderD
   const now = dependencies.now();
   const person = await queryOne<Person>(
     `select a.active_flag, ${accountDeletedSql('a')} as account_deleted,
-            a.organization_id as home_organization_id, a.role as home_role, a.auth_provider,
+            a.role as home_role, a.auth_provider,
             a.is_platform_owner,
             exists (select 1 from pilot.board_seats bs
                      where bs.organization_id = $1 and bs.account_id = a.account_id) as holds_board_seat,
@@ -194,10 +193,10 @@ async function recheck(row: ClaimedPushAlertSend, dependencies: PushAlertSenderD
 /**
  * Sign-in to this gym is on, as resolvePrincipal (auth.ts) would find it: a
  * copy of emailAlertSender.ts's signInIsOn, which it does not export (that
- * file is W4-1's; the plan edits none of W4-1's files beyond its wording).
+ * file is W4-1's; the plan edits none of W4-1's files beyond its wording). The
+ * active membership in this gym decides, whichever gym is the login's home.
  */
 function signInIsOn(row: ClaimedPushAlertSend, person: Person): boolean {
-  if (person.home_organization_id !== row.organization_id) return false;
   if (!person.active_flag || person.account_deleted || !person.member_active || !person.member_role) return false;
   if (person.gym_status !== 'active') return false;
   const sessionRole = person.member_role as PilotRole;

@@ -50,7 +50,10 @@ const HELD_ELSEWHERE: Array<[string, Login, string]> = [
 ];
 
 let warn: jest.SpyInstance;
-const wrote = () => currentClient.query.mock.calls.some(([sql]) => /insert into|update pilot/.test(String(sql)));
+// The ask (gymInvitations.ts) is one statement that itself picks who can be
+// asked; gymInvitations.pg.test.ts shows whom. Here it finds nobody, so it is
+// not a write.
+const wrote = () => currentClient.query.mock.calls.some(([sql]) => /insert into(?! pilot\.gym_invitations)|update pilot/.test(String(sql)));
 
 async function send(handler: (request: NextRequest) => Promise<Response>, body: Record<string, unknown>) {
   const response = await handler(new NextRequest('http://localhost/api', {
@@ -102,6 +105,14 @@ describe('POST /api/pilot/admin/staff', () => {
     staffRows({ byEmail: row });
     expect(await send(inviteStaff, invite)).toEqual(NEUTRAL);
     expect(warn.mock.calls).toEqual([['login-held-elsewhere-refused', { route: 'admin/staff', reason }]]);
+    expect(wrote()).toBe(false);
+  });
+
+  test('an address the ask does find is answered as asked, and is written nowhere else', async () => {
+    staffRows({ byEmail: login() });
+    currentClient.query.mockImplementation(async (sql: string) => ({ rows: sql.includes('insert into pilot.gym_invitations') ? [{ account_id: 'acct-x' }] : [] }));
+    expect(await send(inviteStaff, invite)).toEqual({ status: 202, body: { ok: true, invited: true, role: 'coach', login_email: ADDRESS } });
+    expect(warn).not.toHaveBeenCalled();
     expect(wrote()).toBe(false);
   });
 
