@@ -20,11 +20,12 @@ Parity details that matter:
   ``String.prototype.trim``; true and false are not numbers; ``3.0`` is a whole number.
 * NaN and the infinities are refused wherever the TypeScript asks for a finite number (a limit's number, the 7-day
   number, the count of days); minus zero is read as 0 there, and a 7-day number of minus zero comes out as it went in.
-* The one deliberate throw, ``duplicate_option_key``, is a ``ValueError`` with that message. Where the TypeScript throws
-  a ``TypeError`` on input it cannot read, the copy raises one too, and a golden case holds each: ``minorLimits``, an
-  option or a confirmation that is null, ``options`` or ``confirmations`` that is no list. ``options`` given as text is
-  read as ``for ... of`` reads it, one code point at a time, then refused at ``map``; ``confirmations`` given as text
-  is refused at ``filter``. A null reading throws nothing: the list stops.
+* The one deliberate throw, ``duplicate_option_key``, is a ``ValueError`` with that message. At these places the
+  TypeScript throws a ``TypeError``, and so does the copy, each held by a golden case: ``minorLimits``, an option or a
+  confirmation that is null, and ``options`` or ``confirmations`` that is no list. ``options`` given as text is read as
+  ``for ... of`` reads it, one code point at a time: two letters or more share one key, since no letter has a key, and
+  throw ``duplicate_option_key`` before ``map`` is reached; shorter text is refused at ``map``. ``confirmations`` given
+  as text is refused at ``filter``. A null reading throws nothing: the list stops.
 """
 
 from __future__ import annotations

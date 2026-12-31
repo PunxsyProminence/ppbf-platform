@@ -48,7 +48,7 @@ def test_header_matches_the_twin():
 
 
 def test_every_case_is_one_this_file_reads():
-    assert len(CASES) >= 357
+    assert len(CASES) >= 379
     assert len({case["id"] for case in CASES}) == len(CASES)
     for case in CASES:
         assert set(case) == {"id", "why", "input", "rules", "expected"}, case["id"]
@@ -65,7 +65,8 @@ def test_the_cases_reach_every_answer():
     assert {e["usable"] for e in episodes} == {True, False}
     assert {e["chosenThroughOptions"] for e in episodes} == {True, False}
     assert any(r.get("removedByRule4", 0) > 0 for r in results)
-    assert {e["change"] > 0 for e in episodes if e["usable"]} == {True, False}
+    changes = [e["change"] for e in episodes if e["usable"]]
+    assert any(c < 0 for c in changes) and any(c == 0 for c in changes) and any(c > 0 for c in changes)
     assert [r for r in results if "throws" in r] == [{"throws": "EPISODE_RULES_INVALID"}] * 10
 
 
