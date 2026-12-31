@@ -248,16 +248,19 @@ library or is retired is open (OD-2026-12-20-004, D1).
 
 `ppbf_sim/improvement_limits.py` is `checkImprovementLimits` and `optionContactLevel` (`improvementLimits.ts`), with
 `limitsStopReason` and the stage, limit and level lists behind them. `golden/improvement_limits.json` holds the vectors,
-one case to a line, and allows no tolerance. Every limit, level and answer in it is made up.
+one case to a line, and allows no tolerance. Every limit, level and answer in it is made up. Research only: the app does
+not call the copy, and the two agreeing on every case shows only that they agree there, not that the limits are right.
 
 ```sh
 cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementLimitsGolden
 ```
 
-Inputs are what `JSON.parse` gives, so read them with `json.loads(text, parse_int=float)`: every number is a double. A
-key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the module needs (truthiness, `===`, `trim`,
-`typeof`) are in `js_compat`. NaN, Infinity and -0 are written as markers
-(`{"$nonFinite": "NaN"}`, `{"$minusZero": true}`), and the test compares the sign of every zero.
+Inputs are what `JSON.parse` gives, so read the file with
+`json.loads(text, object_hook=golden_compare.decode, parse_int=float)`: every number is a double, and `decode` turns
+the markers NaN, Infinity and -0 are written as (`{"$nonFinite": "NaN"}`, `{"$minusZero": true}`) back into numbers.
+A key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the module needs (truthiness, `===`,
+`trim`, `typeof`, `for ... of`) are in `js_compat`. The test compares the sign of every zero. An answer of
+`{"jsError": "TypeError"}` means the TypeScript throws a TypeError there, as on `options` that are no list.
 
 ## Known gaps
 
