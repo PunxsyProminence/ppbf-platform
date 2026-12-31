@@ -38,30 +38,43 @@ function minutesCell(bucket: ExposureBucket): string {
   return `${bucket.plannedMinutes}${suffix}`;
 }
 
-function BucketTable({ caption, firstColumn, buckets }: {
+/** A room of the new look hands its sheet over (app/coach/intelligence/RingCorner.module.css) and draws the same words
+ *  and the same controls with it. Without one, this is the panel as it always was. */
+type Drawn = { readonly [part: string]: string };
+const drawnAs = (sheet: Drawn | undefined) => ({
+  as: (mine: string, old: string, paper = false) =>
+    sheet ? { className: sheet[mine], ...(paper ? { 'data-paper': true } : {}) } : { className: old },
+  size: (step: string) => (sheet ? undefined : { fontSize: `var(--t-${step})` }),
+});
+
+function BucketTable({ caption, firstColumn, buckets, drawn }: {
+  drawn?: Drawn;
   caption: string;
   firstColumn: string;
   buckets: ExposureBucket[];
 }) {
+  const { as } = drawnAs(drawn);
+  // On a phone the new look lays a row out as a grid, and some browsers then stop telling a screen reader that it is one.
+  const is = (role: string) => (drawn ? { role } : {});
   return (
-    <div className="mt-[var(--s3)] overflow-x-auto">
-      <table className="ledger">
-        <caption className="text-left">{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{firstColumn}</th>
-            <th scope="col">Sessions</th>
-            <th scope="col">Reps</th>
-            <th scope="col">Planned minutes</th>
+    <div {...as('card', 'mt-[var(--s3)] overflow-x-auto', true)}>
+      <table {...is('table')} {...as('totals', 'ledger')}>
+        <caption {...(drawn ? {} : { className: 'text-left' })}>{caption}</caption>
+        <thead {...is('rowgroup')}>
+          <tr {...is('row')}>
+            <th scope="col" {...is('columnheader')}>{firstColumn}</th>
+            <th scope="col" {...is('columnheader')}>Sessions</th>
+            <th scope="col" {...is('columnheader')}>Reps</th>
+            <th scope="col" {...is('columnheader')}>Planned minutes</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody {...is('rowgroup')}>
           {buckets.map((bucket) => (
-            <tr key={bucket.key}>
-              <th scope="row">{bucket.label}</th>
-              <td>{bucket.sessions}</td>
-              <td>{repsCell(bucket)}</td>
-              <td>{minutesCell(bucket)}</td>
+            <tr key={bucket.key} {...is('row')}>
+              <th scope="row" {...is('rowheader')}>{bucket.label}</th>
+              <td {...is('cell')}>{bucket.sessions}</td>
+              <td {...is('cell')}>{repsCell(bucket)}</td>
+              <td {...is('cell')}>{minutesCell(bucket)}</td>
             </tr>
           ))}
         </tbody>
@@ -70,7 +83,8 @@ function BucketTable({ caption, firstColumn, buckets }: {
   );
 }
 
-export default function AthleteDrillExposurePanel({ athleteId }: { athleteId: string }) {
+export default function AthleteDrillExposurePanel({ athleteId, drawn }: { athleteId: string; drawn?: Drawn }) {
+  const { as, size } = drawnAs(drawn);
   // `requested` is what the coach asked for (blank = the server's default window); `shown` is what
   // the inputs display, filled from the window the server actually used so a blank input never
   // hides which days the totals cover.
@@ -128,16 +142,16 @@ export default function AthleteDrillExposurePanel({ athleteId }: { athleteId: st
   const sessions = data?.drillSessions;
 
   return (
-    <section aria-labelledby="drill-exposure-heading" className="mt-[var(--s5)]">
-      <h2 id="drill-exposure-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+    <section aria-labelledby="drill-exposure-heading" {...as('side', 'mt-[var(--s5)]')}>
+      <h2 id="drill-exposure-heading" {...as('pad', 't-command')} style={size('lg')}>
         Drill exposure
       </h2>
-      <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+      <p {...as('scrap', 't-body mt-[var(--s2)]', true)} style={size('sm')}>
         Totals from this athlete&rsquo;s own completed drill assignments and logged rounds. Counts
         only: nothing here scores, ranks or sets a limit.
       </p>
 
-      <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+      <div {...as('days', 'mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', true)}>
         <div className="field">
           <label className="t-label" htmlFor="exposure-from">From</label>
           <input id="exposure-from" type="date" className="input" value={shown.from}
@@ -151,29 +165,29 @@ export default function AthleteDrillExposurePanel({ athleteId }: { athleteId: st
       </div>
 
       {error && (
-        <div className="mat-leather mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]" role="alert">
-          <p className="t-body font-semibold text-[color:var(--bone-100)]">{error}</p>
+        <div {...as('failed', 'mat-leather mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]', true)} role="alert">
+          <p {...as('first', 't-body font-semibold text-[color:var(--bone-100)]')}>{error}</p>
         </div>
       )}
 
-      {loading && !error && <p className="working mt-[var(--s3)]">Reading drill exposure...</p>}
+      {loading && !error && <p {...(drawn ? { className: `working ${drawn.scrap}`, 'data-paper': true } : { className: 'working mt-[var(--s3)]' })}>Reading drill exposure...</p>}
 
       {!loading && sessions && data && (
         <>
           {sessions.total.sessions === 0 ? (
-            <p className="t-body mt-[var(--s3)]" data-testid="no-drill-sessions">
+            <p {...as('card', 't-body mt-[var(--s3)]', true)} data-testid="no-drill-sessions">
               No completed drill sessions recorded in this window.
             </p>
           ) : (
             <>
-              <BucketTable caption="By contact level" firstColumn="Contact level"
+              <BucketTable drawn={drawn} caption="By contact level" firstColumn="Contact level"
                 buckets={[...sessions.byContactLevel, sessions.total]} />
-              <BucketTable caption="By skill family" firstColumn="Skill family"
+              <BucketTable drawn={drawn} caption="By skill family" firstColumn="Skill family"
                 buckets={sessions.bySkillFamily} />
             </>
           )}
           {(sessions.pendingVerification > 0 || sessions.disputedExcluded > 0) && (
-            <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+            <p {...as('card', 't-body mt-[var(--s2)]', true)} style={size('sm')}>
               {sessions.pendingVerification > 0
                 && `${sessions.pendingVerification} counted session(s) are not yet verified by a coach. `}
               {sessions.disputedExcluded > 0
@@ -181,27 +195,27 @@ export default function AthleteDrillExposurePanel({ athleteId }: { athleteId: st
             </p>
           )}
 
-          <h3 className="t-label mt-[var(--s4)]">Rounds logged</h3>
+          <h3 {...as('plate', 't-label mt-[var(--s4)]')}>Rounds logged</h3>
           {data.rounds.attempts === 0 ? (
-            <p className="t-body mt-[var(--s2)]">No rounds counted in this window.</p>
+            <p {...as('card', 't-body mt-[var(--s2)]', true)}>No rounds counted in this window.</p>
           ) : (
-            <ul className="mt-[var(--s2)] space-y-[var(--s1)]" data-testid="rounds">
+            <ul {...as('card', 'mt-[var(--s2)] space-y-[var(--s1)]', true)} data-testid="rounds">
               {data.rounds.byContext.map((row) => (
-                <li key={row.contextType} className="t-body">
+                <li key={row.contextType} {...(drawn ? {} : { className: 't-body' })}>
                   {CONTEXT_LABELS[row.contextType] ?? row.contextType}: {row.rounds} rounds
                   ({row.attempts} {row.attempts === 1 ? 'entry' : 'entries'})
                 </li>
               ))}
-              <li className="t-body font-semibold">Total: {data.rounds.total} rounds</li>
+              <li {...as('first', 't-body font-semibold')}>Total: {data.rounds.total} rounds</li>
             </ul>
           )}
           {data.rounds.disputedExcluded > 0 && (
-            <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }} data-testid="rounds-disputed">
+            <p {...as('card', 't-body mt-[var(--s2)]', true)} style={size('sm')} data-testid="rounds-disputed">
               {data.rounds.disputedExcluded} disputed round {data.rounds.disputedExcluded === 1 ? 'entry is' : 'entries are'} left out.
             </p>
           )}
 
-          <p className="t-body mt-[var(--s3)]" style={{ fontSize: 'var(--t-sm)' }} data-testid="group-sessions-note">
+          <p {...as('scrap', 't-body mt-[var(--s3)]', true)} style={size('sm')} data-testid="group-sessions-note">
             Group class sessions are not included: a class run records how many athletes were
             there, not which ones.
           </p>

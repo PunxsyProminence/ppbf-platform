@@ -450,6 +450,28 @@ const NUTRITION_RECOVERY_RULE_RUN_TIER: FieldTierEntry = {
     + 'behind a switch that ships off until the owner answers Question 4 (NUTRI-2 section 3).'
 };
 
+// Slice 9 of item 21 (WORK ITEM ALGO-IMPROVE-S9-DELIVERED): which option the work was, and its sessions.
+const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: [
+    'access.ts#assertActorCanAccessAthlete',
+    'access.ts#accessibleAthleteIds',
+    '../../../app/api/pilot/coach/intervention-executions/route.ts#EXECUTION_ROLES',
+    '../../../app/api/pilot/coach/intervention-review/route.ts#REVIEW_ROLES',
+  ],
+  note:
+    'On an athlete\'s intervention execution: which drill or workout version the work was and at what level, the gym '
+    + 'day that was recorded, and one gym day per delivered session. A lineage id, a version, a level and days; the '
+    + 'database does not check the lineage against the library, so it holds whatever text its writer gives. STAFF ONLY: '
+    + 'every reader goes through interventionExecutions.ts (getExecution, listExecutions), and its two routes, '
+    + 'coach/intervention-executions and coach/intervention-review, refuse all but coach, organization admin and admin, '
+    + 'take the gym from the session, and drop every row whose athlete the caller may not reach before anything is '
+    + 'returned (assertActorCanAccessAthlete for one athlete, accessibleAthleteIds for a list). Athletes, guardians, '
+    + 'the board and platform_owner are refused. A correction copies them onto its new version and leaves the old '
+    + 'version as it was; nothing in the database stops a writer changing them in place. Deleted '
+    + 'with the athlete (ON DELETE CASCADE), as the rest of the record is.',
+};
+
 /**
  * The SHADOW knowledge ladder, pilot.knowledge_ladder_snapshots and _supersessions (build item 13, reader item 16).
  * One entry, shared by every column of both tables.
@@ -1363,6 +1385,12 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'before selecting: self, linked guardian, any coach of the athlete\'s gym (issue #1480), org admin. '
       + 'Writes are self-only. The text is kept out of audit details.',
   },
+  'intervention_executions.option_kind': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_lineage_id': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_version': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_demand_level': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_recorded_on': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.delivered_session_days': EXECUTION_DELIVERY_TIER,
   // The SHADOW knowledge ladder (build items 13 and 16): every column of both tables, one rule.
   'knowledge_ladder_snapshots.organization_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_snapshots.snapshot_id': KNOWLEDGE_LADDER_TIER,

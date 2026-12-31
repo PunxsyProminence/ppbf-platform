@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { fileKey, filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
 import { chosenFileIds, isUploadNotKnown, postUpload, UploadRefusedError } from '@/lib/uploadId';
+
+import s from './Camera.module.css';
 
 /*
  * FILM STUDY: the recorder.
@@ -33,6 +36,9 @@ import { chosenFileIds, isUploadNotKnown, postUpload, UploadRefusedError } from 
  */
 
 export default function FilmStudyCapturePage() {
+  /* The new look is this same markup in other clothes: a film camera on its legs, with the slate it is told by. */
+  const rebuilt = useRoomLook('filmIt') === 'new';
+  const wear = (old: string, dressed: string) => (rebuilt ? dressed : old);
   const [athletes, setAthletes] = useState<Array<{ athlete_id: string; full_name: string }>>([]);
   const [athleteId, setAthleteId] = useState('');
   // Read by a late upload answer, which must not clear another athlete's title.
@@ -224,10 +230,10 @@ export default function FilmStudyCapturePage() {
           comments included, which is why this note does not spell the class
           out; the cap is gone (OD-2026-10-02-004). */}
       <main className="min-h-screen">
-        <div className="mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <div className={wear('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header className={wear('mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', '')}>
             <p className="t-eyebrow text-[color:var(--brass-200)]">Coach Workspace</p>
-            <h1 className="t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)' }}>
+            <h1 className="t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]" style={rebuilt ? undefined : { fontSize: 'var(--t-2xl)' }}>
               Record for Film Study
             </h1>
             <p className="t-body mt-[var(--s3)] max-w-3xl">
@@ -248,7 +254,7 @@ export default function FilmStudyCapturePage() {
               under `.on-canvas` and `.mat-paper`. Standing alone on the page
               background it was cream on cream -- unreadable, on the one
               paragraph the owner made an acceptance requirement. */}
-          <div className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]">
+          <div className={wear('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s4)]', s.tag)} data-paper={rebuilt ? '' : undefined}>
             <p role="note" className="t-body">
             For coaching review of an athlete. Media recorded here stays in Film Study and cannot be moved into
             Teach Shadow.{' '}
@@ -279,7 +285,8 @@ export default function FilmStudyCapturePage() {
               ref={heldPanelRef}
               tabIndex={-1}
               data-testid="held-panel"
-              className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
+              className={wear('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.kept)}
+              data-paper={rebuilt ? '' : undefined}
             >
               <p role="status" className="t-body" data-testid="held-recording">
                 {/* A lost answer is not "did not upload": it may have arrived (GO 13). */}
@@ -326,13 +333,13 @@ export default function FilmStudyCapturePage() {
             </div>
           ) : null}
 
-          <section className="mt-[var(--s5)] flex flex-col gap-[var(--s5)]">
-            <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <section className={wear('mt-[var(--s5)] flex flex-col gap-[var(--s5)]', s.legs)}>
+            <div className={wear('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', phase === 'recording' ? `${s.camera} ${s.rolling}` : s.camera)}>
               {/* REQUIRED, and the server refuses without it. An unattributed
                   recording would reach the vision content screen with the
                   guardian-consent check skipped, because that check only runs
                   for a video that names an athlete. */}
-              <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
+              <label className={wear('t-eyebrow flex flex-col gap-[var(--s2)]', `flex flex-col gap-[var(--s2)] ${s.slate}`)}>
                 Which athlete is this of
                 {/* Held while a recording or upload is under way: the footage
                     already belongs to the athlete it was started for (WRONGREC-1). */}
@@ -362,7 +369,7 @@ export default function FilmStudyCapturePage() {
                 </select>
               </label>
 
-              <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+              <label className={wear('t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]', `flex flex-col gap-[var(--s2)] ${s.chalk}`)}>
                 What this is (optional)
                 <input
                   className="input"
@@ -377,7 +384,7 @@ export default function FilmStudyCapturePage() {
                 ref={videoRef}
                 muted
                 playsInline
-                className="mt-[var(--s4)] w-full rounded-[var(--r-md)] bg-[color:var(--hide-900)]"
+                className={wear('mt-[var(--s4)] w-full rounded-[var(--r-md)] bg-[color:var(--hide-900)]', s.finder)}
                 style={{ aspectRatio: '16 / 9' }}
               />
 
@@ -406,7 +413,7 @@ export default function FilmStudyCapturePage() {
               ) : null}
 
               {/* For a chosen file only: Record sends the recorder's own time. */}
-              <fieldset className="mt-[var(--s4)]">
+              <fieldset className={wear('mt-[var(--s4)]', s.dated)}>
                 <legend className="t-eyebrow">When a chosen file was filmed, in gym time (optional)</legend>
                 <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
                   <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
@@ -419,7 +426,7 @@ export default function FilmStudyCapturePage() {
                   </label>
                 </div>
               </fieldset>
-              <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+              <div className={wear('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.presses)}>
                 {phase === 'recording' ? (
                   <button type="button" className="btn" onClick={stop}>Stop</button>
                 ) : (

@@ -103,7 +103,9 @@ async function holdSessionOf(client: PoolClient, organizationId: string, executi
   );
 }
 
-/** Runs a write, answering the table's own "the end is not before the start" check with its reason. */
+/** Runs a write, answering two of the table's own checks with their reasons: "the end is not before
+ * the start", and "work recorded as not delivered holds no session days". Neither is made to fit: no day
+ * is dropped and no adherence changed. */
 async function explainingInterval<T>(write: () => Promise<T>): Promise<T> {
   try {
     return await write();
@@ -111,6 +113,9 @@ async function explainingInterval<T>(write: () => Promise<T>): Promise<T> {
     const { code, constraint } = error as { code?: string; constraint?: string };
     if (code === '23514' && constraint === 'pilot_intervention_executions_interval_check') {
       throw new ValidationError('The start time must not be after the recorded end.');
+    }
+    if (code === '23514' && constraint === 'pilot_intervention_executions_not_delivered_days_check') {
+      throw new ValidationError('Work recorded as not delivered cannot keep delivered session days.');
     }
     throw error;
   }
@@ -161,6 +166,48 @@ export interface InterventionExecutionRow {
   started_by_account_id: string;
   /** The setting it was trained in (TRAINED_SETTING_KEYS), or null: unanswered. */
   trained_task_context_key: string | null;
+  /** Which option the work was (design 7.2, Deliver), or null: not recorded. */
+  option: ExecutionOption | null;
+  /** The gym day the option was written on the record, "YYYY-MM-DD"; null exactly when option is. */
+  option_recorded_on: string | null;
+  /** One gym day per delivered session, as stored: two sessions on one day are two entries. Null when
+   * not recorded: never filled with a day or with the count in actual_exposure. */
+  delivered_session_days: string[] | null;
+}
+
+/** A drill is a pilot.drill_library version at A, B or C; a workout is a pilot.workout_templates
+ * version, whose steps carry their own levels. */
+export interface ExecutionOption {
+  kind: 'drill' | 'workout';
+  lineage_id: string;
+  version: number;
+  demand_level: 'A' | 'B' | 'C' | null;
+}
+
+/** What slice 2 (improvementEpisodes.ts, EpisodeExecution) and slice 6 (improvementRawFacts.ts) read
+ * from a record: the same fields under their names. Days not recorded are no days. */
+export interface ExecutionDeliveryFacts {
+  readonly option: {
+    readonly kind: string;
+    readonly lineage: string;
+    readonly version: number;
+    readonly demandLevel: string | null;
+  } | null;
+  readonly recordedDay: string | null;
+  readonly sessionDays: readonly string[];
+}
+
+export function executionDeliveryFacts(
+  row: Pick<InterventionExecutionRow, 'option' | 'option_recorded_on' | 'delivered_session_days'>,
+): ExecutionDeliveryFacts {
+  const { option } = row;
+  return {
+    option: option === null
+      ? null
+      : { kind: option.kind, lineage: option.lineage_id, version: option.version, demandLevel: option.demand_level },
+    recordedDay: row.option_recorded_on,
+    sessionDays: [...(row.delivered_session_days ?? [])],
+  };
 }
 
 const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
@@ -176,11 +223,17 @@ const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
     where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as request_key,
   (select f.recorded_by_account_id from pilot.intervention_executions f
     where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as started_by_account_id,
-  to_jsonb(e) ->> 'trained_task_context_key' as trained_task_context_key`;
+  to_jsonb(e) ->> 'trained_task_context_key' as trained_task_context_key,
+  case when to_jsonb(e) ->> 'option_kind' is not null then jsonb_build_object(
+    'kind', to_jsonb(e) -> 'option_kind', 'lineage_id', to_jsonb(e) -> 'option_lineage_id',
+    'version', to_jsonb(e) -> 'option_version', 'demand_level', to_jsonb(e) -> 'option_demand_level') end as option,
+  to_jsonb(e) ->> 'option_recorded_on' as option_recorded_on,
+  to_jsonb(e) -> 'delivered_session_days' as delivered_session_days`;
 // (Read through to_jsonb, not as a column, so a database without the request-key migration answers
 // null instead of failing every read: a start without a key works there, as it always did. The trained
 // setting's column, from the learning-loop migration, is read the same way, and the writes below name
-// it only when there is a value to store or to clear.)
+// it only when there is a value to store or to clear. The option and the session days, from the
+// option-sessions migration, are read the same way; a day comes back as "YYYY-MM-DD", never a Date.)
 
 const FROM = `from pilot.intervention_executions e
   left join pilot.athletes a
@@ -567,7 +620,7 @@ export async function recordExecutionFacts(input: ExecutionFactsInput & Expected
   executionId: string;
 }): Promise<InterventionExecutionRow | null> {
   const setting = await settingSet(input, 13);
-  const row = await updateInSession(
+  const row = await explainingInterval(() => updateInSession(
     input,
     `update pilot.intervention_executions set
        ${setting.sql}
@@ -576,7 +629,7 @@ export async function recordExecutionFacts(input: ExecutionFactsInput & Expected
        and ($12::text is null or xmin::text = $12)
      returning execution_id`,
     [...factsParams(input), input.expectedRowVersion ?? null, ...setting.params],
-  );
+  ));
   if (!row) return notInProgress(input.organizationId, input.executionId);
   return getExecution(input.organizationId, input.executionId);
 }
@@ -628,7 +681,8 @@ export async function closeExecution(input: ExecutionFactsInput & ExpectedVersio
  * committed write to the row, whichever columns that write touched and
  * whatever the clock said -- which a timestamp comparison cannot promise. */
 const ROW_VERSION_SQL = `select status, xmin::text as row_version,
-    to_jsonb(intervention_executions) ->> 'trained_task_context_key' as trained_task_context_key
+    to_jsonb(intervention_executions) ->> 'trained_task_context_key' as trained_task_context_key,
+    to_jsonb(intervention_executions) ? 'delivered_session_days' as has_delivery
   from pilot.intervention_executions
   where organization_id = $1 and execution_id = $2`;
 
@@ -636,7 +690,14 @@ interface ExecutionRowVersion {
   status: ExecutionStatus;
   row_version: string;
   trained_task_context_key: string | null;
+  /** Whether this database has the option-sessions migration's columns. */
+  has_delivery: boolean;
 }
+
+/** What a correction copies as it stands: the option, its recorded day and the session days. Named only
+ * on a database that has them (ROW_VERSION_SQL's has_delivery), so a correction works on one that does not. */
+const DELIVERY_COLUMNS = `option_kind, option_lineage_id, option_version, option_demand_level,
+          option_recorded_on, delivered_session_days`;
 
 /** Correction is supersession: a NEW version row with a stated reason; the
  * original keeps its values forever and is stamped superseded. Actual
@@ -721,6 +782,10 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
     const setting = input.trainedTaskContextKey === undefined
       ? current.trained_task_context_key ?? null
       : input.trainedTaskContextKey;
+    // Carried as they stand, read under the lock: the correction's new version keeps which option
+    // the work was and every delivered session (slice 9). Work corrected to not delivered while it
+    // holds days is refused by the table's check (explainingInterval), never fitted.
+    const delivery = current.has_delivery ? `, ${DELIVERY_COLUMNS}` : '';
 
     await client.query(
       `insert into pilot.intervention_executions
@@ -729,7 +794,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
           recorded_by_account_id, planned_start, actual_start, actual_end, status,
           planned_exposure, planned_task_context, actual_exposure, trained_context,
           task_constraint, partner_context, adherence, deviations, deviation_reason,
-          stop_change_reason, notes, correction_reason${setting === null ? '' : ', trained_task_context_key'})
+          stop_change_reason, notes, correction_reason${setting === null ? '' : ', trained_task_context_key'}${delivery})
        select organization_id, $3, lineage_id, version + 1, execution_id,
               athlete_id, decision_id, protocol_id, protocol_version, session_run_id,
               $4, planned_start, coalesce($5, actual_start), coalesce($6, ${reopening ? 'null::timestamptz' : 'actual_end'}), 'superseded',
@@ -737,7 +802,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
               coalesce($7::jsonb, actual_exposure), coalesce($8, trained_context),
               coalesce($9, task_constraint), coalesce($10, partner_context),
               coalesce($11, adherence), coalesce($12, deviations), coalesce($13, deviation_reason),
-              coalesce($14, stop_change_reason), coalesce($15, notes), $16${setting === null ? '' : ', $17'}
+              coalesce($14, stop_change_reason), coalesce($15, notes), $16${setting === null ? '' : ', $17'}${delivery}
        from pilot.intervention_executions
        where organization_id = $1 and execution_id = $2
        returning execution_id`,

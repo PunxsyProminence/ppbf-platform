@@ -1,0 +1,82 @@
+/* THE 1% CLUB: how a club used to vote. A name goes on a slip and in at the slot of the oak ballot box; each one that is
+   open lies out as a ballot with its two answers, and a stub to tear off if it is withdrawn; whoever was voted in has a
+   brass plate screwed to the board, and it does not come off; and what is closed is on the spike. Drawn here; no
+   photograph, no logo, and no sum the page does not say. Buttons, fields, tags and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 46px 38px; align-items: start; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; }
+/* A box or a button reached with Tab, either way, stops clear of the top bar and of the phone's foot bar. */
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+
+@media screen {
+  .top > p:last-child { max-width: 74ch; line-height: 1.45; }
+  .wait { padding: 40px 0; text-align: center; }
+  .sign { margin-bottom: 20px; font-size: 32px; }
+
+  /* The box: oak, brass at the corners, the slot in its lid, and a hasp and padlock on the front. */
+  .box { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 34px; padding: 46px 34px 40px; border: 10px solid; border-color: #8d5f33 #4a2d14 #2e1a0b #6b4322; background: radial-gradient(circle at 18px 18px, #3b2a0c 0 3px, transparent 4px), radial-gradient(circle at calc(100% - 18px) 18px, #3b2a0c 0 3px, transparent 4px), radial-gradient(circle at 18px calc(100% - 18px), #3b2a0c 0 3px, transparent 4px), radial-gradient(circle at calc(100% - 18px) calc(100% - 18px), #3b2a0c 0 3px, transparent 4px), linear-gradient(135deg, #b98f41 0 27px, transparent 28px), linear-gradient(225deg, #b98f41 0 27px, transparent 28px), linear-gradient(45deg, #8a682a 0 27px, transparent 28px), linear-gradient(315deg, #8a682a 0 27px, transparent 28px), linear-gradient(rgb(20 11 5 / .34), rgb(20 11 5 / .62)), #4a2d14 url('/class-board/wood-wall.webp') center / 760px; box-shadow: inset 0 0 34px rgb(0 0 0 / .6), 0 0 0 3px #17100b, 0 22px 26px rgb(0 0 0 / .7); }
+  /* The lid, and a slip half way in. */
+  .box::before { content: ''; position: absolute; top: -44px; left: -20px; right: -20px; height: 36px; border: 3px solid #17100b; border-radius: 4px 4px 0 0; background: linear-gradient(#050302, #1d1008) center / min(300px, 60%) 12px no-repeat, linear-gradient(90deg, #b98f41, #e0c077 30%, #8a682a) center / min(330px, 68%) 26px no-repeat, linear-gradient(#a8763f, #6b4322); box-shadow: 0 5px 8px rgb(0 0 0 / .6); }
+  .box::after { content: ''; position: absolute; top: -78px; left: calc(50% - 62px); width: 124px; height: 50px; background: repeating-linear-gradient(transparent 0 11px, rgb(23 16 11 / .5) 11px 13px) 14px 6px / 74px 26px no-repeat, #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 -2px 6px rgb(0 0 0 / .35); rotate: -2deg; clip-path: polygon(0 0, 100% 0, 100% 88%, 0 96%); }
+  .brass { --ink: #17120e; position: relative; isolation: isolate; justify-self: center; margin-bottom: 6px; padding: 8px 44px 9px; font-size: 30px; }
+  .brass::before { content: ''; position: absolute; z-index: -1; inset: 0; border: 2px solid #3b2a0c; background: radial-gradient(circle at 18px 50%, #3b2a0c 0 3px, transparent 4px), radial-gradient(circle at calc(100% - 18px) 50%, #3b2a0c 0 3px, transparent 4px), linear-gradient(100deg, #b98f41, #e6cb86 34%, #c39c4d 66%, #a57d33); box-shadow: 0 5px 7px rgb(0 0 0 / .6); }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px 18px; align-items: end; }
+  .fields > div { min-width: 0; }
+  .room :is(input, select) { width: 100%; min-width: 0; }
+  .small { max-width: 74ch; font-size: 19.5px; line-height: 1.45; }
+
+  /* A word from the page itself, on a strip of paper. */
+  .word.word { width: fit-content; max-width: 100%; padding: 14px 20px; background: #f6f2e6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .55); font-size: 20px; line-height: 1.45; }
+  .unread.unread { border: 4px solid #6b2a04; border-left-width: 16px; background: #ffe2bf; font-weight: 700; }
+
+  /* The ballots. */
+  .papers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr)); gap: 28px 26px; align-items: start; margin: 0; padding: 0; list-style: none; }
+  .ballot.ballot { container-type: inline-size; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; padding: 26px 22px 24px; border-top: 12px solid #17100b; background: linear-gradient(90deg, transparent 49.8%, rgb(120 84 40 / .2) 50%, transparent 50.6%), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .22), 0 12px 16px rgb(0 0 0 / .6); }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  .who { min-width: 0; font: 400 28px/1.12 var(--head); letter-spacing: .01em; overflow-wrap: anywhere; }
+  .head > .who { flex: 1 1 100%; }
+  .filed { min-width: 0; font: 600 19.5px/1.4 var(--font-body); overflow-wrap: anywhere; }
+  .line { font-size: 19.5px; line-height: 1.4; overflow-wrap: anywhere; }
+  .why.why { padding-left: 14px; border-left: 6px solid #17100b; font: 400 21px/1.4 var(--typed); overflow-wrap: anywhere; }
+  .votes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 14px; }
+  .votes > button { justify-content: center; }
+  /* The stub: torn off along the holes, with the reason written on it. */
+  .stub { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 6px -22px -24px; padding: 20px 22px 24px; border-top: 6px dotted #17100b; background: rgb(150 104 44 / .2); }
+  .stub > button { justify-self: start; }
+
+  /* The board. */
+  .board { padding: 28px 28px 34px; border: 14px solid; border-color: #6a4424 #3a2210 #24140a #54331a; background: linear-gradient(rgb(10 6 4 / .5), rgb(10 6 4 / .66)), #2a1a10 url('/look/wall-walnut.webp') center / cover; box-shadow: inset 0 0 0 3px #b98f41, inset 0 10px 24px rgb(0 0 0 / .7), 0 0 0 3px #17100b, 0 18px 24px rgb(0 0 0 / .65); }
+  .plates { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px 18px; margin: 0; padding: 0; list-style: none; }
+  .plate.plate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; padding: 14px 34px 15px; border: 2px solid #3b2a0c; background: radial-gradient(circle at 15px 50%, #3b2a0c 0 1px, #6d4c17 2px 5px, transparent 6px), radial-gradient(circle at calc(100% - 15px) 50%, #3b2a0c 0 1px, #6d4c17 2px 5px, transparent 6px), linear-gradient(100deg, #bd9446, #ead08c 32%, #c8a254 64%, #b08738); box-shadow: inset 0 2px 0 rgb(255 246 210 / .6), 0 6px 8px rgb(0 0 0 / .65); }
+
+  /* The spike: what is closed, one paper over the next. */
+  .spiked { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 900px; margin: 0; padding: 0 0 26px; list-style: none; }
+  .spiked::before { content: ''; position: absolute; z-index: 1; top: -18px; bottom: 10px; left: 27px; width: 6px; background: linear-gradient(90deg, #4c4f48, #e4e6de 40%, #6c6f67); clip-path: polygon(50% 0, 100% 22px, 100% 100%, 0 100%, 0 22px); pointer-events: none; }
+  .spiked::after { content: ''; position: absolute; bottom: 0; left: 0; width: 60px; height: 16px; border-radius: 50% / 60% 60% 30% 30%; background: linear-gradient(#5a5d55, #17100b); box-shadow: 0 6px 8px rgb(0 0 0 / .6); }
+  .slip.slip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; padding: 14px 18px 14px 56px; background: linear-gradient(rgb(60 44 24 / .12), rgb(60 44 24 / .16)), #d9cdb0 url('/look/news.webp') 0 0 / 512px; box-shadow: 0 6px 8px rgb(0 0 0 / .5); }
+  .slip > .who { font-size: 23px; }
+
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  @container (min-width: 480px) { .stub { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } .stub > button { justify-self: end; } }
+  @media (min-width: 1180px) {
+    .room { grid-template-columns: 400px minmax(0, 1fr); }
+    .room > * { grid-column: 1 / -1; }
+    .room > .box { grid-column: 1; }
+    .room > .ballots { grid-column: 2; }
+  }
+  @media (max-width: 620px) {
+    .box { margin-inline: 6px; padding: 40px 18px 34px; border-width: 8px; }
+    .box::before { left: -14px; right: -14px; }
+    .brass { padding-inline: 36px; font-size: 26px; }
+    .board { padding: 22px 14px 26px; border-width: 9px; }
+    .ballot.ballot { padding-inline: 16px; }
+    .stub { margin-inline: -16px; padding-inline: 16px; }
+    .slip.slip { padding-left: 50px; }
+    .spiked::before { left: 22px; }
+    .spiked::after { left: -5px; }
+  }
+}
+@media (forced-colors: active) { .box, .ballot.ballot, .board, .plate.plate, .slip.slip, .word.word { border: 2px solid; } }
+/* On paper: each name on a line of its own, ruled off from the next. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .ballot, .plate, .slip { padding: 8px 0; border-top: 1px solid #000; break-inside: avoid; } .who { margin-right: 10px; font-weight: 700; } .filed { margin-left: 10px; } }

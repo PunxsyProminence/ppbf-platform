@@ -1,0 +1,86 @@
+/* YOUR COACHING GROWTH: a coach's own composition book. The cover says whose record this is and what it is not; the two
+   pages to fill in are ruled, with a red margin; each goal is a leaf of its own, and what was done is written line under
+   line. What the coach typed is in handwriting and what the app says is in print, so nobody takes one for the other. No
+   mark says how far along anybody is. Drawn here; no photograph, no logo. Buttons, fields and tags are the house look's. */
+
+.room {
+  --bar: 0px; --t-xs: 19.2px; --t-sm: 19.5px; --t-md: 20px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; align-items: start; max-width: 1480px; margin: 0 auto; padding: 14px 6px 50px;
+}
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, textarea) { scroll-margin-block: min(360px, 56vh) min(96px, 20vh); }
+.hand, .own, .word { overflow-wrap: anywhere; }
+
+@media screen {
+  /* The cover: marbled boards, a red cloth spine, and the label. */
+  .cover { position: relative; padding: clamp(24px, 5vw, 54px) clamp(14px, 4vw, 54px) clamp(24px, 5vw, 54px) clamp(46px, 7vw, 104px); border-radius: 3px 16px 16px 3px; background: linear-gradient(90deg, rgb(0 0 0 / .45), transparent 26px) clamp(30px, 4.6vw, 62px) 0 / 40px 100% no-repeat, repeating-linear-gradient(0deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 3px) 0 0 / clamp(30px, 4.6vw, 62px) 100% no-repeat, linear-gradient(90deg, #4a0f0a, #8f2319 45%, #6e1810) 0 0 / clamp(30px, 4.6vw, 62px) 100% no-repeat, #14110f url('./marble.svg') 0 0 / 360px; box-shadow: inset -3px -3px 0 rgb(0 0 0 / .5), 7px 7px 0 -2px #e6dcc2, 10px 10px 0 -2px #b9ab85, 0 22px 28px rgb(0 0 0 / .7); }
+  .cover::before { content: ''; position: absolute; inset: clamp(18px, 4vw, 44px) clamp(8px, 3vw, 44px) clamp(18px, 4vw, 44px) clamp(38px, 6vw, 92px); border: 3px solid #17100b; outline: 2px solid #17100b; outline-offset: -11px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 3px 5px rgb(0 0 0 / .55); }
+  .cover > * { position: relative; margin-inline: clamp(12px, 2vw, 26px); }
+  .cover > :first-child { margin-top: 14px; font-size: 20px; }
+  .cover > h1 { margin-top: 8px; overflow-wrap: anywhere; }
+  .cover > p + p, .cover > h1 + p { max-width: 74ch; margin-top: 16px; font-size: 20px; line-height: 1.45; }
+  .cover > a { margin-block: 20px 14px; }
+
+  /* A word back from the server keeps its place at the head of the window while the page is read lower down. */
+  .said { position: sticky; z-index: 6; top: calc(var(--bar-now, var(--bar)) + 8px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .said:empty { margin-bottom: -34px; }
+  .word { padding: 13px 18px; border: 3px solid #17100b; border-left-width: 14px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 14px rgb(0 0 0 / .65); font-size: 20px; font-weight: 700; line-height: 1.4; }
+  .kept { border-left-color: #1c5230; color: #1c5230; }
+  .refused { border-left-color: #6b2a04; }
+  .unread { padding: 18px 20px; border: 3px solid #17100b; border-left: 14px solid #6b2a04; background: #ffe2bf; box-shadow: 0 8px 14px rgb(0 0 0 / .65); }
+  .unread > p, .word > p { font-size: 20px; line-height: 1.45; }
+
+  /* A page: blue rules, a red margin, the stitching down its inner edge. */
+  .page { --in: clamp(30px, 5vw, 62px); position: relative; padding: 30px clamp(14px, 3vw, 28px) 34px var(--in); background: linear-gradient(90deg, transparent calc(var(--in) - 13px), #c4574a 0 calc(var(--in) - 11px), transparent 0), repeating-linear-gradient(transparent 0 33px, rgb(66 104 142 / .22) 33px 35px) 0 66px, linear-gradient(90deg, rgb(70 48 20 / .3), transparent 22px), #f4eedd url('/look/white.webp') 0 0 / 512px; box-shadow: 4px 4px 0 -1px #ddd1b2, 7px 8px 0 -2px #b9ab85, 0 18px 24px rgb(0 0 0 / .65); }
+  .page > * + * { margin-top: 20px; }
+  .head { padding-bottom: 8px; border-bottom: 4px solid #17100b; font-size: clamp(26px, 3.4vw, 34px); }
+  .page > p { font-size: 20px; line-height: 1.45; }
+  .form, .correct { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .room label { font-size: 19.5px; }
+  .first > span { font-size: 19.5px; }
+  .form > button, .correct > button { justify-self: start; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 20px; }
+  .room :is(input, select, textarea) { width: 100%; min-width: 0; font-size: 20px; }
+  .room textarea { field-sizing: content; min-height: 104px; }
+  .form p, .correct p { margin-top: 6px; font-size: 19.5px; line-height: 1.4; }
+  .prompts, .press { display: flex; flex-wrap: wrap; gap: 12px 10px; }
+  .prompts { margin-top: 12px; }
+
+  /* A goal: a leaf torn out and laid on the page. Every one is the same leaf, whatever its tag says. */
+  .leaf { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 32px 18px 24px; filter: drop-shadow(0 5px 5px rgb(0 0 0 / .45)); }
+  .leaf::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgb(255 255 255 / .3), transparent 50px), #f3e8c8 url('/look/bone.webp') 0 0 / 512px; clip-path: polygon(0 9px, 4% 3px, 9% 10px, 15% 4px, 22% 11px, 29% 5px, 37% 9px, 44% 2px, 52% 10px, 60% 5px, 67% 11px, 75% 4px, 82% 9px, 89% 3px, 95% 10px, 100% 5px, 100% 100%, 0 100%); }
+  .first { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+  .hand { font: 700 31px/1.12 var(--marker); text-transform: none; letter-spacing: 0; }
+  .own { font: 700 26px/1.2 var(--marker); white-space: pre-line; }
+  .leaf > p:not(.own), .entry > p:not(.own) { font-size: 19.5px; line-height: 1.4; }
+  .correct { padding: 20px 14px 22px; border: 3px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
+
+  /* What was done, line under line. */
+  .entry { display: grid; gap: 6px; padding-bottom: 18px; border-bottom: 3px dashed #7a6a4c; }
+  .entry:last-child { padding-bottom: 0; border-bottom: 0; }
+
+  @media (max-width: 620px) {
+    .press > button { padding-inline: 12px; }
+    .leaf { margin-right: -8px; padding-inline: 11px; }
+    .correct { padding: 18px 0 0; border: 0; border-top: 3px solid #17100b; background: none; }
+    .room :is(input, select, textarea) { padding-inline: 10px; }
+  }
+  @media (max-height: 560px) { .said { position: relative; top: 0; } }
+  @media (min-width: 1100px) {
+    /* The book lies open: the pages to fill in at the top, and under each what is already written there. */
+    .room { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: dense; align-items: stretch; gap: 34px 30px; }
+    .page { align-self: stretch; }
+    .room > * { grid-column: 1 / -1; }
+    .room > .page { grid-column: 1; }
+    .room > .goals ~ .page { grid-column: 2; }
+  }
+}
+@media (forced-colors: active) { .cover, .page, .leaf, .entry, .word, .unread { border: 2px solid; } }
+/* On paper: black on white, a rule between one thing and the next. */
+@media print {
+  .room, .room * { color: #000; background: none; box-shadow: none; text-shadow: none; }
+  .room, .leaf, .entry { display: block; }
+  .page, .leaf, .entry { margin-top: 12px; padding: 8px 0; border-top: 1px solid #000; }
+  .leaf, .entry { break-inside: avoid; }
+  .toFill, .press, .correct { display: none; }
+}

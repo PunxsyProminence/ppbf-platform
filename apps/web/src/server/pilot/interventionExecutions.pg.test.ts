@@ -116,6 +116,7 @@ let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let migrationSql: string;
 let evidenceSql: string;
+let optionSessionsSql: string;
 let applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
 let protocolsSql: string;
 let decisionLoopSql: string;
@@ -245,6 +246,10 @@ beforeAll(async () => {
   protocolsSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_intervention_protocols_migration.sql'), 'utf8');
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
   evidenceSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_intervention_evidence_migration.sql'), 'utf8');
+  optionSessionsSql = await fs.readFile(
+    path.join(INFRA_DIR, 'pilot_slice_postgres_intervention_execution_option_sessions_migration.sql'),
+    'utf8',
+  );
 
   const runnerModule = await nativeDynamicImport(pathToFileURL(MIGRATION_RUNNER_PATH).href);
   applyMigrationTransaction = runnerModule.applyMigrationTransaction as (
@@ -974,13 +979,21 @@ describe('the real intervention-execution lifecycle against real rows', () => {
     try {
       await client.query(migrationSql);
       await client.query(evidenceSql);
+      await client.query(optionSessionsSql);
 
-      // Closed and reviewed, with a piece of evidence on it.
+      // Closed and reviewed, with a piece of evidence on it, and the option and two sessions on one
+      // day recorded (slice 9).
       await insertExecution(client, 'exec-reviewed', { status: 'completed' });
       await client.query(
-        `update pilot.intervention_executions set actual_start = '2026-09-01T09:00:00Z', actual_end = '2026-09-01T10:00:00Z'
+        `update pilot.intervention_executions set actual_start = '2026-09-01T09:00:00Z', actual_end = '2026-09-01T10:00:00Z',
+           option_kind = 'drill', option_lineage_id = 'lin-jab', option_version = 2, option_demand_level = 'A',
+           option_recorded_on = '2026-08-31', delivered_session_days = '{2026-09-01,2026-09-01}'
          where execution_id = 'exec-reviewed'`,
       );
+      const DELIVERY = {
+        option_kind: 'drill', option_lineage_id: 'lin-jab', option_version: 2, option_demand_level: 'A',
+        option_recorded_on: new Date('2026-08-31T00:00:00'), delivered_session_days: [new Date('2026-09-01T00:00:00'), new Date('2026-09-01T00:00:00')],
+      };
       await client.query(
         `insert into pilot.intervention_evidence_links
            (organization_id, link_id, execution_id, evidence_role, source_kind, source_id, linked_by_account_id)
@@ -1027,6 +1040,11 @@ describe('the real intervention-execution lifecycle against real rows', () => {
         .toMatchObject({ execution_id: kept!.execution_id, status: 'active' });
       expect(carried.links.find((row) => row.link_id === 'link-reviewed'))
         .toMatchObject({ execution_id: kept!.execution_id });
+      // Both versions hold the option and both sessions: the correction carried them, and the original kept them.
+      expect(carried.executions.filter((row) => row.lineage_id === 'exec-reviewed').sort((a, b) => a.version - b.version)).toEqual([
+        expect.objectContaining({ execution_id: 'exec-reviewed', status: 'superseded', ...DELIVERY }),
+        expect.objectContaining({ execution_id: kept!.execution_id, status: 'stopped', ...DELIVERY }),
+      ]);
 
       // REOPENED: the correction succeeds, in one act.
       const reopened = await correctExecution({
@@ -1041,6 +1059,7 @@ describe('the real intervention-execution lifecycle against real rows', () => {
       // record's end does not ride along into the reopened one.
       expect(reopened!.actual_end).toBeNull();
       const afterReopen = await everything();
+      expect(afterReopen.executions.find((row) => row.execution_id === reopened!.execution_id)).toMatchObject(DELIVERY);
       // The verdict is retired, not deleted: still there, on the current
       // record, with its reviewer, its notes and a retirement time.
       const retired = afterReopen.reviews.find((row) => row.review_id === 'rev-standing');
