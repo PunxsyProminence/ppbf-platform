@@ -1327,6 +1327,27 @@ describe('watching a label', () => {
         expect(watchAny([], { ...over, counting: counting.set('one', without('one-pre-0-0')) })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one', 'two'] });
       });
 
+      test.each(troubles)('%s: a take-back found that night is handed over, and holds when the coach who saw it no longer counts', (_reason, trouble) => {
+        const relapse = readingsOf('two', { start: 80 }).post.slice(0, 4).map((reading, index) => ({
+          ...reading, observationId: `relapse-${index}`, opportunityKey: `relapse-${index}`, sessionId: 'relapse', polarity: 'occurrence' as const, observedAt: at(94, index),
+        }));
+        const all = [...readings, ...relapse];
+        const night = { ...over, readings: all, asOf: at(95) };
+        const counting = trouble.counting ?? countAll(all);
+        const refused = watchAny([], { ...night, ...trouble, counting: new Map([...counting, ['two', new Set(all.map(({ observationId }) => observationId))]]) });
+        expect(refused).toMatchObject({ state: 'refused', about: ['one'], saved: [{ rule: 'FAULTS_IN_A_ROW', sessionId: 'relapse' }] });
+        // The next night the first lesson has nothing against it, and the relapse no longer counts.
+        const later = { ...night, asOf: at(96), counting: countAll(readings) };
+        expect(watch([], later).standing).toBe('standing');
+        expect(watch([], { ...later, savedTakeBacks: new Map([['two', refused.state === 'refused' ? refused.saved! : []]]) }).standing).toBe('taken_back');
+      });
+
+      test('a baseline that is all under way since the lesson is none, with or without a saved take-back', () => {
+        const stray = readingsOf('one').pre.map((reading, index) => ({ ...reading, observationId: `stray-${index}`, opportunityKey: `stray-${index}`, observedAt: at(60) }));
+        const all = [...readings, ...stray];
+        expect(watchAny([], { ...over, readings: all })).toMatchObject({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'], about: ['one'] });
+      });
+
       test('one whose look had no baseline to compare has lost none', () => {
         const { compared } = one.look!.evaluation;
         const never = withLook(blocked(one), { evaluation: { ...blocked(one).look!.evaluation, compared: { before: [], after: compared!.after } } });
