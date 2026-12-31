@@ -12,6 +12,12 @@ import { endUseOfGym, leaveHomeGym, otherGymUsingLogin } from './gymUsingLogin';
 /** The roles a gym's admin may switch in a login another gym also uses. An athlete's login belongs to one gym. */
 const SWITCHED_BY_ROLE: readonly PilotRole[] = ['coach', 'staff', 'volunteer'];
 
+/** Says nothing of the other gym, or of who switched it off. */
+const notSwitchedOnHere = () => new ConflictError(
+  'Conflict: this login cannot be switched back on here. Ask the platform owner. Nothing was changed.',
+  'LOGIN_NOT_SWITCHED_ON',
+);
+
 /**
  * A gym switches one of its own people off, or back on, when the login is not
  * this gym's alone: another gym uses it, or its home is another gym. Only this
@@ -72,10 +78,7 @@ export async function switchInThisGymOnly(
     [accountId, organizationId],
   );
   if (!here.active_flag && guardianElsewhere.rows.length > 0) {
-    throw new ConflictError(
-      'Conflict: this login cannot be switched back on here. Ask the platform owner. Nothing was changed.',
-      'LOGIN_NOT_SWITCHED_ON',
-    );
+    throw notSwitchedOnHere();
   }
   await client.query(
     `update pilot.organization_memberships set active_flag = true, updated_at = now()
@@ -100,16 +103,31 @@ export async function switchInThisGymOnly(
 }
 
 /**
- * Was the platform owner's last word on this login to switch it off
- * (platform/users/status)? The login's own flag cannot say who cleared it, so
- * the audit trail is asked.
+ * Was the platform owner's last word on this login to switch it off, from
+ * either page that does it (platform/users/status, and
+ * platform/organizations/memberships, which sets the whole login's flag)? The
+ * login's own flag cannot say who cleared it, so the audit trail is asked.
  */
-async function platformSwitchedOff(client: PoolClient, accountId: string): Promise<boolean> {
+export async function platformSwitchedOff(client: PoolClient, accountId: string): Promise<boolean> {
   const last = await client.query<{ off: boolean }>(
-    `select details->>'action' = 'disable_user' as off from pilot.audit_events
-      where entity_type = 'account' and entity_id = $1 and details->>'action' in ('disable_user', 'reactivate_user')
+    `select coalesce(details->>'action' = 'disable_user' or details->>'active_flag' = 'false', false) as off
+       from pilot.audit_events
+      where (entity_type = 'account' and entity_id = $1 and details->>'action' in ('disable_user', 'reactivate_user'))
+         or (entity_type = 'organization_membership' and entity_id = organization_id || ':' || $1
+             and details->>'action' = 'manage_organization_membership')
       order by audit_id desc limit 1`,
     [accountId],
   );
   return last.rows[0]?.off === true;
+}
+
+/**
+ * For a gym's re-invite, which switches the login on: refuses one the platform
+ * owner switched off while another gym uses it, or it would open there too. A
+ * login only this gym uses is as before: its admin may.
+ */
+export async function refuseIfPlatformSwitchedOff(client: PoolClient, accountId: string, organizationId: string): Promise<void> {
+  if ((await otherGymUsingLogin(client, accountId, organizationId)) && (await platformSwitchedOff(client, accountId))) {
+    throw notSwitchedOnHere();
+  }
 }
