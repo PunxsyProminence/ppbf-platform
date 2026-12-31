@@ -204,6 +204,8 @@ const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status
  */
 const LOGIN_HOME_MOVES = "UPDATE accounts, gym A's accounts.organization_id now names a gym B row";
 const KNOWN_ACROSS = [
+  // OD-2026-12-30-001, ruling 2: a login another gym uses goes on there, one it does not goes off (staffSwitchOneGym.pg.test.ts).
+  'POST /api/pilot/admin/accounts/deactivate as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships',
   `POST /api/pilot/admin/guardian-login as organization_admin: ${LOGIN_HOME_MOVES}`,
   'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships, '
     + 'UPDATE parents, UPDATE session_tokens',
