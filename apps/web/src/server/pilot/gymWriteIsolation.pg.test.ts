@@ -203,7 +203,10 @@ const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status
  * NOT_CLEARABLE), and is listed as not seen to work.
  */
 const LOGIN_HOME_MOVES = "UPDATE accounts, gym A's accounts.organization_id now names a gym B row";
+/** Entering their own other gym: a session there, and that gym's record of it. Only for the four people here who belong to both (gymSwitch.pg.test.ts). */
+const ENTERS_OWN_GYM = 'INSERT session_tokens, INSERT audit_events, INSERT shadow_events, INSERT shadow_telemetry_events';
 const KNOWN_ACROSS = [
+  ...['coach', 'parent', 'volunteer', 'board'].map((role) => `POST /api/pilot/auth/gyms as ${role}: ${ENTERS_OWN_GYM}`),
   // OD-2026-12-30-001, ruling 2: a login another gym uses goes on there, one it does not goes off (staffSwitchOneGym.pg.test.ts).
   'POST /api/pilot/admin/accounts/deactivate as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships',
   `POST /api/pilot/admin/guardian-login as organization_admin: ${LOGIN_HOME_MOVES}`,
