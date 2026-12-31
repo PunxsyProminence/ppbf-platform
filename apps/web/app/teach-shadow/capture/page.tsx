@@ -24,6 +24,7 @@ import { Laid, Pulled, useBench } from '../bench';
 import s from '../TapeBench.module.css';
 import t from './CameraBench.module.css';
 import TakeMarksPanel, { type TakeMarksWire } from './TakeMarksPanel';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
 import { useInSight, useStayed } from './useWordInSight';
 
 /*
@@ -206,6 +207,8 @@ async function appendHowFilmed(form: FormData, file: Blob, context: TakeContext)
 
 export default function TeachShadowCapturePage() {
   const { newLook, lay } = useBench('teachShadow');
+  const [bench, setBench] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(newLook ? bench : null);
   const [session, setSession] = useState<SessionState | null>(null);
   const [trainingContext, setTrainingContext] = useState('shadowboxing');
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -736,7 +739,7 @@ export default function TeachShadowCapturePage() {
           comments included, which is why this note does not spell the class
           out; the cap is gone (OD-2026-10-02-004). */}
       <main className="min-h-screen">
-        <div {...lay('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', `${s.room} ${t.filming}`)}>
+        <div ref={setBench} {...lay('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', `${s.room} ${t.filming}`)}>
           <header {...lay('mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.bench)}>
             <Laid on={newLook}>
             <p {...lay('t-eyebrow text-[color:var(--brass-200)]', s.eyebrow)}>Teach Shadow</p>
