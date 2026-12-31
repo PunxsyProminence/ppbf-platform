@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
+import { Component, lazy, type ReactNode, Suspense, useEffect, useSyncExternalStore } from 'react';
 
 import { useOwnWear } from './ownWear';
 import { useRoomLook } from './roomLook';
@@ -18,9 +18,17 @@ import { subscribeWear, tellWear, wearNow } from './wearShare';
  * nothing it puts nothing on the page and loads nothing: the drawing is a file of its
  * own, fetched the first time there is something to draw.
  */
-// This hangs over every page and nothing above it catches: a file that does not come (weak Wi-Fi, a release in between)
-// leaves the gym clean, and the page alone.
-const Drawn = lazy(() => import('./wear/DrawnWear').catch(() => ({ default: () => <></> })));
+const Drawn = lazy(() => import('./wear/DrawnWear'));
+
+/**
+ * This hangs over every page, and nothing above it catches. A drawing that does not come (weak Wi-Fi, a release in between)
+ * or that goes wrong leaves the gym clean, and the page alone.
+ */
+class OrNothing extends Component<{ readonly children: ReactNode }, { readonly lost: boolean }> {
+  state = { lost: false };
+  static getDerivedStateFromError() { return { lost: true }; }
+  render() { return this.state.lost ? null : this.props.children; }
+}
 
 /**
  * `gym` IS HOW FAR THE GYM IS THROUGH ITS PROGRAM TODAY, 0 to 1, worked out on the server for every page
@@ -34,5 +42,5 @@ export default function WallWear({ gym = 0 }: { readonly gym?: number }) {
   // A newer share from the server counts again over what the office's page said.
   useEffect(() => () => tellWear(null), [gym]);
   if (!newLook || share <= 0 || staysClean(pathname)) return null;
-  return <Suspense fallback={null}><Drawn share={share} pathname={pathname} /></Suspense>;
+  return <OrNothing><Suspense fallback={null}><Drawn share={share} pathname={pathname} /></Suspense></OrNothing>;
 }

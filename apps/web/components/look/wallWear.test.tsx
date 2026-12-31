@@ -136,6 +136,38 @@ describe('the share', () => {
     expect(renderToString(<WallWear gym={1} />)).toBe('');
   });
 
+  it('has the picture of each thing the page carries, for its width, and of nothing else; and stops when it is taken down', async () => {
+    const watching: ((entries: unknown[]) => void)[] = [];
+    (window as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(private readonly tell: (entries: unknown[]) => void) { watching.push(tell); }
+      observe(target: Element) { this.tell([{ target, borderBoxSize: [{ inlineSize: 323, blockSize: 92 }] }]); }
+      unobserve() {} disconnect() {}
+    };
+    try {
+      window.history.replaceState(null, '', '/coach?wear=77');
+      const page = render(<div data-room="floor"><WallWear /><section className="mat-paper"><h3>Class tonight</h3></section><a className="btn">Go</a></div>);
+      const drawn = () => [...page.container.querySelectorAll('style')].map((one) => /data-worn='([^']+)'\]\[data-worn\]\[data-worn\](?:\[data-worn-fit='(\w+)'\])?/.exec(one.textContent ?? '')?.slice(1).filter(Boolean).join('/')).filter(Boolean).sort();
+      const [sheet, go] = await waitFor(() => { const [a, b] = ['.mat-paper', '.btn'].map((on) => page.container.querySelector(on)!.getAttribute('data-worn')); expect(a && b).toBeTruthy(); return [a, b]; });
+      await waitFor(() => expect(drawn()).toEqual([go, `${sheet}/narrow`].sort()));
+      expect(page.container.innerHTML).toContain('.wear-wall{background:url(');
+      expect(watching.length).toBeGreaterThan(0);
+      page.unmount();
+      expect(page.container.innerHTML).toBe('');
+    } finally { delete (window as unknown as { ResizeObserver?: unknown }).ResizeObserver; }
+  });
+
+  it('leaves no work behind when it is taken down half drawn', async () => {
+    const work = new Map<number, unknown>(); let turn = 0;
+    Object.assign(window, { requestIdleCallback: (one: unknown) => { turn += 1; work.set(turn, one); return turn; }, cancelIdleCallback: (one: number) => { work.delete(one); } });
+    try {
+      const page = await open('/coach?wear=66');
+      await waitFor(() => expect(layer(page)).not.toBeNull());
+      expect(work.size).toBe(1);
+      page.unmount();
+      expect(work.size).toBe(0);
+    } finally { Object.assign(window, { requestIdleCallback: undefined, cancelIdleCallback: undefined }); }
+  });
+
   it('draws a layer that says nothing, takes nothing and asks for nothing', async () => {
     const page = await open('/coach?wear=100');
     await waitFor(() => expect(layer(page)).not.toBeNull());
