@@ -137,7 +137,9 @@ async function earlierWorkOf(org: string, athleteId: string, behaviourKey: strin
   if (executions.some((execution) => execution.athlete_id !== athleteId)) throw new Error('executions_not_this_athlete');
   if (executions.length === 0) return [];
   const protocols = await query<{ protocol_id: string; behaviour_key: string | null }>(
-    `select protocol_id, to_jsonb(p) ->> 'behaviour_key' as behaviour_key from pilot.intervention_protocols p
+    // The column itself, never through to_jsonb: on a database without it, every row would read as on no key and
+    // every option as "not tried yet". The read throws instead.
+    `select p.protocol_id, p.behaviour_key from pilot.intervention_protocols p
       where p.organization_id = $1 and p.protocol_id = any($2::text[])`,
     [org, [...new Set(executions.map((execution) => execution.protocol_id))]],
   );

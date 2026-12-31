@@ -231,13 +231,17 @@ async function link(org: string, drillId: string, easierDrillId: string, coach: 
   );
 }
 
-/** A protocol of its own lineage, on a behaviour key or none. */
-async function protocol(org: string, protocolId: string, behaviourKey: string | null, coach: string) {
+/** A protocol version on a behaviour key or none; by default version 1 of its own lineage. */
+async function protocol(
+  org: string, protocolId: string, behaviourKey: string | null, coach: string,
+  at: { lineage: string; version: number; supersedes: string | null; status: string } = { lineage: protocolId, version: 1, supersedes: null, status: 'active' },
+) {
   await sql(
     `insert into pilot.intervention_protocols
-       (organization_id, protocol_id, lineage_id, title, target_problem, hypothesis, intervention_description, expected_outcome, created_by_account_id, behaviour_key)
-     values ($1, $2, $2, 'Made-up protocol', 'P.', 'H.', 'I.', 'E.', $3, $4)`,
-    [org, protocolId, coach, behaviourKey],
+       (organization_id, protocol_id, lineage_id, version, supersedes_protocol_id, status, title, target_problem, hypothesis, intervention_description,
+        expected_outcome, created_by_account_id, behaviour_key)
+     values ($1, $2, $5, $6, $7, $8, 'Made-up protocol', 'P.', 'H.', 'I.', 'E.', $3, $4)`,
+    [org, protocolId, coach, behaviourKey, at.lineage, at.version, at.supersedes, at.status],
   );
 }
 
@@ -422,6 +426,9 @@ beforeAll(async () => {
   await protocol(GYM_A, 'pro-jab', KEY, COACH_A);
   await protocol(GYM_A, 'pro-retired', RETIRED_KEY, COACH_A);
   await protocol(GYM_A, 'pro-none', null, COACH_A);
+  // A protocol whose version 1 is on KEY and whose current version 2 is on RETIRED_KEY: work under version 1 is KEY's.
+  await protocol(GYM_A, 'pro-moved-v1', KEY, COACH_A, { lineage: 'pro-moved', version: 1, supersedes: null, status: 'superseded' });
+  await protocol(GYM_A, 'pro-moved', RETIRED_KEY, COACH_A, { lineage: 'pro-moved', version: 2, supersedes: 'pro-moved-v1', status: 'active' });
   const a = { athlete: WORKER, coach: COACH_A };
   for (const w of [
     { id: 'w-jab2-b', option: ['drill', 'jab', 2, 'B'], adherence: 'delivered_as_planned' },
@@ -450,6 +457,8 @@ beforeAll(async () => {
     // Another key's work, and a protocol with no key.
     { id: 'w-other-key', protocol: 'pro-retired', option: ['drill', 'sec', 1, 'B'], adherence: 'delivered_as_planned' },
     { id: 'w-no-key', protocol: 'pro-none', option: ['drill', 'sec', 1, 'C'], adherence: 'delivered_as_planned' },
+    // Under the protocol version on KEY, whose lineage's current version is on another key.
+    { id: 'w-moved', protocol: 'pro-moved-v1', option: ['drill', 'hard', 1, 'B'], adherence: 'delivered_as_planned' },
   ] as const) await work(GYM_A, { ...a, ...w });
   // OLD_WORKER: a row from before slice 9, and work on WORKER's jab v2 B that is not WORKER's.
   await work(GYM_A, { id: 'w-old', athlete: OLD_WORKER, coach: COACH_A, option: null, adherence: 'delivered_as_planned' });
@@ -471,6 +480,9 @@ beforeAll(async () => {
   await protocol(GYM_B, 'pro-none', KEY, COACH_B);
   await work(GYM_B, { id: 'w-jab2-b', athlete: WORKER, coach: COACH_B, option: ['drill', 'jab', 1, 'B'], adherence: 'delivered_as_planned' });
   await work(GYM_B, { id: 'w-b-none', athlete: WORKER, coach: COACH_B, protocol: 'pro-none', option: ['drill', 'jab', 1, 'C'], adherence: 'delivered_as_planned' });
+  // Gym B's own t-two lineage, under another id than gym A's: gym A's read of the workouts its work names must not find
+  // it. Its one step is on a drill gym B's lists never reach, so gym B's lists do not change.
+  await template(GYM_B, 't-two-b', [{ drill: 'easy', level: 'A' }], false, { lineage: 't-two', version: 1, supersedes: null });
 
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(TEST_DB_NAME);
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
@@ -867,9 +879,9 @@ describe('earlier work', () => {
   test("the athlete's current work on this key, each with its delivery; the rest left out, and the list still given", async () => {
     const { result, input } = await traced(() => loader.loadImprovementGather(coachA, WORKER, USUAL));
     const list = listed(result);
-    // Fifteen current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
+    // Sixteen current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
     if (input?.earlierWork.state !== 'read') throw new Error(`earlier work not read: ${JSON.stringify(input?.earlierWork)}`);
-    expect(input.earlierWork.executions.length).toBe(15);
+    expect(input.earlierWork.executions.length).toBe(16);
     expect(list.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([
       { note: 'earlier_work_option_no_longer_held', count: 3 },
       { note: 'earlier_work_planned_or_not_delivered', count: 5 },
@@ -901,9 +913,13 @@ describe('earlier work', () => {
     expect(vias(option(list, 'drill', 'hard', 1, 'A'))).toEqual(['earlier_work']);
     expect(option(list, 'drill', 'hard', 1, 'A')?.earlier).toEqual(recorded({ delivered: 1 }));
     expect(option(list, 'workout', 't-hard', 1, null)).toBeUndefined();
+    // Work is on the key of the protocol version it names, not of that lineage's current version.
+    expect(option(list, 'drill', 'hard', 1, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
     // A workout only earlier work names: its version and its lineage's current one are supplied, with their steps.
     expect(vias(option(list, 'workout', 't-two', 1, null))).toEqual(['earlier_work']);
     expect(vias(option(list, 'workout', 't-two', 2, null))).toEqual(['newer_version']);
+    // Only gym A's t-two rows: gym B's t-two-b is never read.
+    expect(input.templates.filter((t) => t.lineage_id === 't-two').map((t) => t.version).sort()).toEqual([1, 2]);
     expect(input?.templates.filter((t) => t.lineage_id === 't-two').map((t) => [t.version, t.items.map((i) => [i.drill_lineage_id, i.scale_level])]))
       .toEqual(expect.arrayContaining([[1, [['plain', 'A']]], [2, [['plain', 'B']]]]));
     // The plain drill, a step of both, is still not listed.
@@ -917,6 +933,8 @@ describe('earlier work', () => {
     const retired = listed((await traced(() => loader.loadImprovementGather(coachA, WORKER, { ...USUAL, target: { kind: 'behaviour', behaviourKey: RETIRED_KEY } }))).result);
     expect(option(retired, 'drill', 'sec', 1, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
     expect(option(retired, 'drill', 'jab', 2, 'B')?.earlier).toEqual({ state: 'not_tried_yet' });
+    // w-moved's protocol version is on KEY: under RETIRED_KEY, the key of its lineage's current version, it is not work.
+    expect(option(retired, 'drill', 'hard', 1, 'B')).toBeUndefined();
     expect(retired.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([]);
 
     const old = listed((await traced(() => loader.loadImprovementGather(coachA, OLD_WORKER, USUAL))).result);
