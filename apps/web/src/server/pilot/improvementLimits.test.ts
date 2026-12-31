@@ -264,7 +264,9 @@ describe('nothing in the app calls it yet', () => {
     expect(withTests.found).toEqual(expect.arrayContaining(['src/server/pilot/improvementLimits.test.ts', 'src/server/pilot/improvementLimitsGolden.test.ts']));
   });
 
-  it('no non-test source under apps/web imports the module or its loader', () => {
-    expect(scan.found).toEqual([]);
+  // Two callers, both unwired: slice 11's improvementGather.ts and its loader, whose own suite holds that nothing in the
+  // app calls either.
+  it('no non-test source under apps/web imports the module or its loader, but the unwired gather module and its loader', () => {
+    expect([...scan.found].sort()).toEqual(['src/server/pilot/improvementGather.ts', 'src/server/pilot/improvementGatherLoader.ts']);
   });
 });

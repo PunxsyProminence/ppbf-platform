@@ -2713,6 +2713,8 @@ describe('the family-page link and an adult athlete', () => {
   const tomorrow = new Date(`${todayIso}T12:00:00Z`);
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const tomorrowMonthDay = tomorrow.toISOString().slice(5, 10);
+  // The year comes from tomorrow's date, so 31 December still reads a minor.
+  const tomorrowYear = Number(tomorrow.toISOString().slice(0, 4));
 
   function rosterWith(row: Record<string, unknown>) {
     const inner = global.fetch as unknown as (url: string, init?: RequestInit) => Promise<unknown>;
@@ -2737,7 +2739,7 @@ describe('the family-page link and an adult athlete', () => {
 
   test.each([
     ['a minor (12 years old)', { dob: `${yearNow - 12}-06-15` }],
-    ['turns 18 tomorrow (still a minor)', { dob: `${yearNow - 18}-${tomorrowMonthDay}` }],
+    ['turns 18 tomorrow (still a minor)', { dob: `${tomorrowYear - 18}-${tomorrowMonthDay}` }],
     ['an unknown age (no dob)', {}],
     ['an unknown age (null dob)', { dob: null }],
     ['an unknown age (unreadable dob)', { dob: 'not a date' }],

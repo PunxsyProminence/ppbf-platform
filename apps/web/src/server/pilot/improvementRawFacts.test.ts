@@ -55,9 +55,14 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     ]);
     expect(result).toEqual({
       state: 'read',
-      readings: [{ day: '2026-05-04', value: 2 / 3, observers: ['coach-a'], chances: 3, shown: 2, sessionId: 's1' }],
+      readings: [{
+        day: '2026-05-04', value: 2 / 3, observers: ['coach-a'], chances: 3, shown: 2, sessionId: 's1',
+        times: ['12:00:00', '12:05:00', '12:10:00'],
+      }],
       leftOut: [],
       disputedAttempts: [],
+      splitSessions: [],
+      allDisputedSessions: [],
     });
   });
 
@@ -80,18 +85,48 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     const later = report('s9', '2026-06-02T16:00:00.000Z');
     const result = read([first, revision, other, later]);
     if (result.state !== 'read') throw new Error('expected readings');
-    expect(result.readings).toEqual([{ day: '2026-05-04', value: 0, observers: ['coach-a'], chances: 1, shown: 0, sessionId: 's1' }]);
+    expect(result.readings).toEqual([{
+      day: '2026-05-04', value: 0, observers: ['coach-a'], chances: 1, shown: 0, sessionId: 's1', times: ['13:00:00'],
+    }]);
     expect(result.leftOut.map((entry) => entry.observationId).sort()).toEqual([first.observationId, other.observationId].sort());
     expect(result.leftOut.find((entry) => entry.observationId === first.observationId)?.reason).toBe('SUPERSEDED_OBSERVATION');
   });
 
-  test('a session whose reports fall on two gym days makes the readings unreadable, so no chance is moved across the work', () => {
+  test('a session whose reports fall on two gym days gives no reading and is listed with its days; no chance is moved across the work', () => {
     const result = read([
       report('s1', '2026-05-04T16:00:00.000Z'),
-      report('s2', '2026-05-11T16:00:00.000Z'),
       report('s2', '2026-05-13T16:00:00.000Z'),
+      report('s2', '2026-05-11T16:00:00.000Z', { polarity: 'counterexample' }),
+      report('s0', '2026-05-12T16:00:00.000Z'),
+      report('s0', '2026-05-14T03:30:00.000Z'),
     ]);
-    expect(result).toEqual({ state: 'unreadable', reasons: ['SESSION_ON_TWO_DAYS'] });
+    expect(result).toEqual({
+      state: 'read',
+      readings: [{ day: '2026-05-04', value: 1, observers: ['coach-a'], chances: 1, shown: 1, sessionId: 's1', times: ['12:00:00'] }],
+      leftOut: [],
+      disputedAttempts: [],
+      splitSessions: [
+        { sessionId: 's0', days: ['2026-05-12', '2026-05-13'] },
+        { sessionId: 's2', days: ['2026-05-11', '2026-05-13'] },
+      ],
+      allDisputedSessions: [],
+    });
+  });
+
+  test('a split session gives nothing to the others: the readings beside it are the ones they would be without it', () => {
+    const others = [report('s1', '2026-05-04T16:00:00.000Z'), report('s3', '2026-05-18T16:00:00.000Z', { polarity: 'counterexample' })];
+    const split = [report('s2', '2026-05-11T16:00:00.000Z'), report('s2', '2026-05-12T16:00:00.000Z', { opportunityKey: others[0].opportunityKey })];
+    const without = read(others);
+    const withSplit = read([...others, ...split]);
+    if (without.state !== 'read' || withSplit.state !== 'read') throw new Error('expected readings');
+    expect(withSplit.readings).toEqual(without.readings);
+    expect(withSplit.splitSessions).toEqual([{ sessionId: 's2', days: ['2026-05-11', '2026-05-12'] }]);
+  });
+
+  test('split sessions are in code-point order of their ids, not a locale\'s: run:B before run:a', () => {
+    const twoDays = (sessionId: string) => [report(sessionId, '2026-05-04T16:00:00.000Z'), report(sessionId, '2026-05-06T16:00:00.000Z')];
+    const result = read([...twoDays('run:a'), ...twoDays('run:B')]);
+    expect(result.state === 'read' && result.splitSessions.map((split) => split.sessionId)).toEqual(['run:B', 'run:a']);
   });
 
   test('observers are the coaches named, sorted; one report that names no coach empties the list', () => {
@@ -141,8 +176,21 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     ];
     const result = read([report('s1', '2026-05-04T16:00:00.000Z'), ...disputed]);
     expect(result.state === 'read' && result.readings.map((reading) => reading.sessionId)).toEqual(['s1']);
-    expect(read([report('s1', '2026-05-04T16:00:00.000Z'), disputed[0], { ...disputed[1], observedAt: '2026-05-12T16:00:05.000Z' }]))
-      .toEqual({ state: 'unreadable', reasons: ['SESSION_ON_TWO_DAYS'] });
+    expect(result.state === 'read' && result.allDisputedSessions)
+      .toEqual([{ sessionId: 's2', day: '2026-05-11', times: ['12:00:00', '12:00:05'], observers: ['coach-a', 'coach-b'] }]);
+    expect(read([report('s1', '2026-05-04T16:00:00.000Z'), disputed[0], { ...disputed[1], observedAt: '2026-05-12T16:00:05.000Z' }])).toMatchObject({
+      state: 'read', readings: [{ sessionId: 's1' }], disputedAttempts: [], splitSessions: [{ sessionId: 's2', days: ['2026-05-11', '2026-05-12'] }], allDisputedSessions: [],
+    });
+  });
+
+  test('a session over three gym days is listed with all three', () => {
+    const result = read([
+      report('s1', '2026-05-04T16:00:00.000Z'),
+      report('s2', '2026-05-13T16:00:00.000Z'),
+      report('s2', '2026-05-11T16:00:00.000Z'),
+      report('s2', '2026-05-12T16:00:00.000Z'),
+    ]);
+    expect(result.state === 'read' && result.splitSessions).toEqual([{ sessionId: 's2', days: ['2026-05-11', '2026-05-12', '2026-05-13'] }]);
   });
 
   test('in winter the gym is five hours behind UTC: 04:30Z is still the gym\'s evening before', () => {
@@ -165,7 +213,14 @@ describe('behaviour readings: one per session, its share of chances shown', () =
   });
 
   test('a `day:` session key names the gym day: a report dated another day puts the session on two days', () => {
-    expect(read([report('day:2026-05-04', '2026-05-06T16:00:00.000Z')])).toEqual({ state: 'unreadable', reasons: ['SESSION_ON_TWO_DAYS'] });
+    expect(read([report('day:2026-05-04', '2026-05-06T16:00:00.000Z')])).toEqual({
+      state: 'read',
+      readings: [],
+      leftOut: [],
+      disputedAttempts: [],
+      splitSessions: [{ sessionId: 'day:2026-05-04', days: ['2026-05-04', '2026-05-06'] }],
+      allDisputedSessions: [],
+    });
     expect(read([report('day:2026-05-04', '2026-05-05T03:30:00.000Z')]))
       .toMatchObject({ state: 'read', readings: [{ day: '2026-05-04', sessionId: 'day:2026-05-04' }] });
     expect(read([report('day:2026-13-40', '2026-05-04T16:00:00.000Z')])).toEqual({ state: 'unreadable', reasons: ['UNREADABLE_DAY'] });
@@ -188,17 +243,113 @@ describe('behaviour readings: one per session, its share of chances shown', () =
     const afterAsOf = report('s3', '2026-06-02T16:00:00.000Z', { interpretation: 'ai_proposed' });
     expect(read([report('s1', '2026-05-04T16:00:00.000Z', { polarity: 'counterexample' }), proposed, alone, afterAsOf])).toEqual({
       state: 'read',
-      readings: [{ day: '2026-05-04', value: 0, observers: ['coach-a'], chances: 1, shown: 0, sessionId: 's1' }],
+      readings: [{ day: '2026-05-04', value: 0, observers: ['coach-a'], chances: 1, shown: 0, sessionId: 's1', times: ['12:00:00'] }],
       leftOut: [
         { observationId: proposed.observationId, reason: 'NOT_HUMAN_OBSERVED' },
         { observationId: alone.observationId, reason: 'NOT_HUMAN_OBSERVED' },
       ],
       disputedAttempts: [],
+      splitSessions: [],
+      allDisputedSessions: [],
     });
   });
 
   test('no reports, no readings', () => {
-    expect(read([])).toEqual({ state: 'read', readings: [], leftOut: [], disputedAttempts: [] });
+    expect(read([])).toEqual({ state: 'read', readings: [], leftOut: [], disputedAttempts: [], splitSessions: [], allDisputedSessions: [] });
+  });
+});
+
+describe('behaviour readings: every report\'s gym clock, for TIMING-4 (App Overwatch 8227183934, item 1)', () => {
+  const timesOf = (reports: BehaviourObservation[], asOf = AS_OF) => {
+    const result = read(reports, asOf);
+    if (result.state !== 'read') throw new Error('expected readings');
+    return result.readings.map((reading) => reading.times);
+  };
+
+  test('every report\'s clock, not the earliest: 09:00 and 11:00 at the gym are both kept, sorted', () => {
+    expect(timesOf([report('s1', '2026-05-04T15:00:00.000Z'), report('s1', '2026-05-04T13:00:00.000Z')])).toEqual([['09:00:00', '11:00:00']]);
+  });
+
+  test('two reports of one rep, a disputed rep included, each give their clock, to the second', () => {
+    expect(timesOf([
+      report('s1', '2026-05-04T16:00:07.000Z', { opportunityKey: 'rep-x' }),
+      report('s1', '2026-05-04T16:00:07.000Z', { opportunityKey: 'rep-x', observerAccountId: 'coach-b' }),
+      report('s1', '2026-05-04T16:01:00.000Z', { opportunityKey: 'rep-y' }),
+      report('s1', '2026-05-04T16:02:00.000Z', { opportunityKey: 'rep-y', observerAccountId: 'coach-b', polarity: 'counterexample' }),
+    ])).toEqual([['12:00:07', '12:00:07', '12:01:00', '12:02:00']]);
+  });
+
+  test('the clock is the gym\'s, in summer and in winter, whatever offset the time is written in', () => {
+    expect(timesOf([report('s1', '2026-05-04T12:30:00-04:00'), report('s2', '2026-05-05T03:30:00.000Z')]))
+      .toEqual([['12:30:00'], ['23:30:00']]);
+    expect(timesOf([report('s1', '2026-01-15T04:30:00.000Z')], '2026-02-01T00:00:00.000Z')).toEqual([['23:30:00']]);
+  });
+
+  test('clocks are sorted by the gym\'s clock, not by how the times are written: 12:30 in the gym\'s offset is after 16:00Z', () => {
+    expect(timesOf([report('s1', '2026-05-04T12:30:00-04:00'), report('s1', '2026-05-04T16:00:00.000Z')])).toEqual([['12:00:00', '12:30:00']]);
+  });
+
+  test.each([
+    ['a bare day, which has no time (not 20:00, the gym\'s clock at UTC midnight)', '2026-05-04'],
+    ['midnight at the gym in summer', '2026-05-04T04:00:00.000Z'],
+    ['midnight at the gym, written in the gym\'s offset', '2026-05-04T00:00:00-04:00'],
+  ])('%s is not known, and one such report makes the whole session\'s times null', (_label, at) => {
+    expect(timesOf([report('s1', at)])).toEqual([null]);
+    expect(timesOf([report('s1', '2026-05-04T16:00:00.000Z'), report('s1', at)])).toEqual([null]);
+  });
+
+  test('midnight at the gym in winter is not known; a second after midnight is a time', () => {
+    expect(timesOf([report('s1', '2026-01-15T05:00:00.000Z')], '2026-02-01T00:00:00.000Z')).toEqual([null]);
+    expect(timesOf([report('s1', '2026-01-15T05:00:01.000Z')], '2026-02-01T00:00:00.000Z')).toEqual([['00:00:01']]);
+  });
+
+  test('a session of disputed attempts only keeps its day, clocks and observers for TIMING-4 (outside reviews C-01, R3207-01)', () => {
+    const result = read([
+      report('s1', '2026-05-04T13:00:00Z'),
+      report('x', '2026-05-05T21:00:00Z', { opportunityKey: 'rep-1' }),
+      report('x', '2026-05-05T21:00:00Z', { opportunityKey: 'rep-1', observerAccountId: 'coach-b', polarity: 'counterexample' }),
+      report('s2', '2026-05-11T13:00:00Z'),
+    ]);
+    if (result.state !== 'read') throw new Error('expected readings');
+    expect(result.readings.map((reading) => [reading.sessionId, reading.times])).toEqual([['s1', ['09:00:00']], ['s2', ['09:00:00']]]);
+    expect(result.allDisputedSessions).toEqual([{ sessionId: 'x', day: '2026-05-05', times: ['17:00:00', '17:00:00'], observers: ['coach-a', 'coach-b'] }]);
+    expect(result.splitSessions).toEqual([]);
+  });
+
+  test('such a session with an unknown clock has null times and keeps its named coaches (R2-01)', () => {
+    const rep = { opportunityKey: 'rep-1' };
+    const result = read([
+      report('z', '2026-05-05T04:00:00.000Z', rep),
+      report('z', '2026-05-05T21:00:00.000Z', { ...rep, observerAccountId: 'coach-b', polarity: 'counterexample' }),
+      report('y', '2026-05-07T21:00:00.000Z', rep),
+      report('y', '2026-05-07T21:00:00.000Z', { ...rep, polarity: 'counterexample' }),
+    ]);
+    // Listed by session id, not by day: y (May 7) before z (May 5).
+    expect(result.state === 'read' && result.allDisputedSessions).toEqual([
+      { sessionId: 'y', day: '2026-05-07', times: ['17:00:00', '17:00:00'], observers: ['coach-a'] },
+      { sessionId: 'z', day: '2026-05-05', times: null, observers: ['coach-a', 'coach-b'] },
+    ]);
+  });
+
+  test('such a session with a report naming no coach has no observers and keeps its known clocks (R2-01)', () => {
+    const rep = { opportunityKey: 'rep-1' };
+    const result = read([
+      report('z', '2026-05-05T13:00:00.000Z', rep),
+      report('z', '2026-05-05T21:00:00.000Z', { ...rep, observerAccountId: null, polarity: 'counterexample' }),
+    ]);
+    expect(result.state === 'read' && result.allDisputedSessions).toEqual([
+      { sessionId: 'z', day: '2026-05-05', times: ['09:00:00', '17:00:00'], observers: [] },
+    ]);
+  });
+
+  test('UTC midnight is a time: 2026-05-05T00:00:00Z is May 4 at 20:00:00 at the gym (R3207-02)', () => {
+    const result = read([report('s1', '2026-05-05T00:00:00Z')]);
+    expect(result.state === 'read' && result.readings.map((reading) => [reading.day, reading.times])).toEqual([['2026-05-04', ['20:00:00']]]);
+  });
+
+  test('a report no person made gives no clock, so it cannot make a person\'s session unknown', () => {
+    expect(timesOf([report('s1', '2026-05-04T16:00:00.000Z'), report('s1', '2026-05-04T04:00:00.000Z', { interpretation: 'ai_proposed' })]))
+      .toEqual([['12:00:00']]);
   });
 });
 
@@ -209,12 +360,25 @@ describe('energy readings: one gym day\'s answer, by the gap verdict\'s own rule
     expect(energyReadings([checkIn('2026-05-06', 4), checkIn('2026-05-04T16:00:00Z', 2), checkIn('2026-05-05', null)])).toEqual({
       state: 'read',
       readings: [
-        { day: '2026-05-04', value: 2, observers: null, chances: null, shown: null, sessionId: null },
-        { day: '2026-05-06', value: 4, observers: null, chances: null, shown: null, sessionId: null },
+        { day: '2026-05-04', value: 2, observers: null, chances: null, shown: null, sessionId: null, times: ['12:00:00'] },
+        { day: '2026-05-06', value: 4, observers: null, chances: null, shown: null, sessionId: null, times: null },
       ],
       leftOut: [],
       disputedAttempts: [],
+      splitSessions: [],
+      allDisputedSessions: [],
     });
+  });
+
+  test('a check-in\'s time is its gym clock; a bare day or midnight at the gym is not known', () => {
+    const times = (observedAt: string) => {
+      const result = energyReadings([checkIn(observedAt, 3)]);
+      return result.state === 'read' ? result.readings.map((reading) => reading.times) : result;
+    };
+    expect(times('2026-05-04T22:15:30Z')).toEqual([['18:15:30']]);
+    expect(times('2026-05-04')).toEqual([null]);
+    expect(times('2026-05-04T04:00:00Z')).toEqual([null]);
+    expect(energyReadings([checkIn('2026-05-05T00:00:00Z', 3)])).toMatchObject({ state: 'read', readings: [{ day: '2026-05-04', times: ['20:00:00'] }] });
   });
 
   test.each([
