@@ -1514,6 +1514,11 @@ const CASES: GoldenCase[] = [
     rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
   },
   {
+    id: 'times-even-median', why: 'two clocks a reading, 09:00 and 11:00 before and 09:00 and 10:30 after: ten clocks a phase, so each median is the mean of the two middle ones, 10:00 and 09:45, each within the other phase. The upper middle one, 11:00, would be outside 09:00 to 10:30',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? ['09:00:00', '11:00:00'] : ['09:00:00', '10:30:00'])) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
     id: 'times-session-crosses-noon', why: 'one session before has clocks at 11:50 and 12:10, every other clock is 12:30: rule (a) fails on the 11:50; the last clock alone would pass',
     input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (day) => (day === 13 ? ['11:50:00', '12:10:00'] : '12:30:00')) }),
     rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
@@ -1595,6 +1600,19 @@ const CASES: GoldenCase[] = [
     input: tenBefore([disputed(8, ['09:00:00'], ['c1', 'c2'])]), rules: STRICT, want: { e1: ['OBSERVERS_DIFFER'] },
   },
   {
+    id: 'disputed-coach-unnamed-after', why: 'a session in "after" with a report that names no coach: OBSERVER_UNRECORDED reads "after" too',
+    input: tenBefore([disputed(24, ['09:00:00'], [])]), rules: STRICT, want: { e1: ['OBSERVER_UNRECORDED'] },
+  },
+  {
+    id: 'disputed-clock-unknown-after', why: 'a session in "after" whose clocks are not known: "after" has no time of day',
+    input: tenBefore([disputed(24, null)]), rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
+  },
+  {
+    id: 'disputed-after-before-its-readings', why: 'the last session is on day 22 and "after" is 24 to 28: a session on day 23, before the first reading of "after", is counted, as a reading there could have joined it. Its 13:00 is after noon, the rest before',
+    input: { ...tenBefore([disputed(23, ['13:00:00'])]), readings: behaviour([...range(1, 10), ...range(24, 28)], () => ['c1'], () => '09:00:00') },
+    rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
     id: 'disputed-outside-changes-nothing', why: 'sessions with nothing known, on day 3 and day 21, outside both phases: nothing changes',
     input: tenBefore([disputed(3, null, []), disputed(21, null, [])]), rules: STRICT, want: { e1: [] },
     phases: { e1: { before: range(6, 10), after: range(23, 27), sessions: 2, change: 0.05 } },
@@ -1657,12 +1675,29 @@ const CASES: GoldenCase[] = [
   { id: 'split-in-after', why: 'a session on days 25 and 26, inside "after"', input: usualSplit([split(25, 26)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
   { id: 'split-on-first-day', why: 'a session on days 10 and 11: day 11 is the first day of "before", a boundary day', input: usualSplit([split(10, 11)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
   { id: 'split-ends-day-before', why: 'a session on days 9 and 10, before the span: usable', input: usualSplit([split(9, 10)]), rules: STRICT, want: { e1: [] } },
+  {
+    id: 'split-before-earlier-readings', why: 'readings on days 1 to 10, so "before" is 6 to 10: a session on days 4 and 5 is before the span, though readings come before it: usable',
+    input: { ...tenBefore([]), splitSessions: [split(4, 5)] }, rules: STRICT, want: { e1: [] },
+  },
   { id: 'split-on-last-day', why: 'a session on days 27 and 28: day 27 is the last day of "after"', input: usualSplit([split(27, 28)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
   { id: 'split-starts-day-after', why: 'a session on days 28 and 29, after the span: usable', input: usualSplit([split(28, 29)]), rules: STRICT, want: { e1: [] } },
   { id: 'split-on-session-days', why: 'a session on days 20 and 21, the work\'s own days', input: usualSplit([split(20, 21)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
   {
     id: 'split-before-short-far', why: '"before" has four readings, so placing the session anywhere before the first session could fill it: a session on days 2 and 3 is named too',
     input: usualSplit([split(2, 3)], [...range(12, 15), ...range(23, 27)]), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-no-start-day', why: 'no day to count "before" from, so "before" is empty and the span has no start: a session on days 2 and 3 is named',
+    input: base({
+      target: target({ kind: 'behaviour', chosenDay: null, askDays: [] }), readings: behaviour(PHASES, () => ['c1']),
+      executions: [work({ acceptance: null, recordedDay: null })], splitSessions: [split(2, 3)],
+    }),
+    rules: STRICT, want: { e1: ['OPTION_NOT_RECORDED', 'NO_START_DAY', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-no-session-days', why: 'work with no session days: nothing after NO_SESSION_DAYS is read (no-session-days), a session on two days included. It can never be usable',
+    input: { ...usualSplit([split(12, 13)]), executions: [work({ sessionDays: [] })] },
+    rules: STRICT, want: { e1: ['NO_SESSION_DAYS'] },
   },
   {
     id: 'split-after-short-late', why: '"after" has four readings and there is no time limit: a session on days 40 and 41 is named',
@@ -1706,6 +1741,16 @@ const CASES: GoldenCase[] = [
     phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null }, e2: { before: range(24, 28), after: range(32, 36), sessions: 2, level: null } },
   },
   {
+    id: 'split-only-reason-uses-no-reading', why: 'answer B pinned: split-placed-rule-3 with a session on days 33 and 34, in e2\'s "after" only. e2 is refused for it alone and uses no reading, so e1 shares nothing and is usable. Were rule 3 to count e2\'s readings, e1 would be READING_SHARED',
+    input: base({
+      target: target({ kind: 'behaviour', askDays: [D(9), D(23)] }),
+      readings: behaviour([...range(11, 15), ...range(23, 28), ...range(32, 36)], () => ['c1']),
+      executions: [work(), work({ id: 'e2', startDay: D(29), option: B, recordedDay: D(22), acceptance: { option: B, day: D(22) }, sessionDays: [D(30), D(31)] })],
+      splitSessions: [split(33, 34)],
+    }),
+    rules: STRICT, want: { e1: [], e2: ['SESSION_ON_TWO_DAYS'] }, phases: { e1: { ...FIVE_FIVE, sessions: 2 } },
+  },
+  {
     id: 'energy-both-lists-empty', why: 'energy has no sessions on two days and none with disputed reports: both lists empty, as improvementRawFacts.ts gives them',
     input: base(), rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
   },
@@ -1721,6 +1766,32 @@ const CASES: GoldenCase[] = [
   {
     id: 'disputed-session-observers-missing', why: 'no record of who observed it, which is not the same as none named',
     input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), observers: null as unknown as string[] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'disputed-session-bad-day', why: 'a disputed session on a day that is not a day',
+    input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), day: '2026-04-31' }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'disputed-session-no-id', why: 'a disputed session with no id',
+    input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), sessionId: ' ' }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'disputed-session-times-missing', why: 'no times field at all: improvementRawFacts.ts always gives one, a list or null, so this is not "not known"',
+    input: base({ allDisputedSessions: [{ sessionId: 'd1', day: D(12), observers: ['c1'] } as unknown as EpisodeDisputedSession] }), rules: STRICT,
+    want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'split-session-one-day', why: 'a session on two days with one day: improvementRawFacts.ts lists a session here only when it has two days or more',
+    input: base({ splitSessions: [{ sessionId: 's1', days: [D(12)] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'session-listed-twice', why: 'the same disputed session twice would count its clocks twice; improvementRawFacts.ts lists each session once, in one list',
+    input: base({ allDisputedSessions: [disputed(12, ['17:30:00']), disputed(12, ['17:30:00'])] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'session-in-both-lists', why: 'one session listed as on two days and as disputed',
+    input: base({ splitSessions: [split(12, 13)], allDisputedSessions: [{ ...disputed(12, ['17:30:00']), sessionId: 'split-12-13' }] }), rules: STRICT,
+    want: { target: ['UNREADABLE_SESSIONS'] },
   },
 ];
 

@@ -339,11 +339,14 @@ function targetReasons(input: EpisodeInput): TargetReason[] {
     && typeof e.confounded === 'boolean')) {
     reasons.push('UNREADABLE_EXECUTION');
   }
+  // As improvementRawFacts.ts gives them: two days or more, a times field on each, and no session listed twice.
   const { splitSessions, allDisputedSessions } = input;
   if (!Array.isArray(splitSessions) || !splitSessions.every((s) => isRecord(s) && isText(s.sessionId)
-    && Array.isArray(s.days) && s.days.length > 0 && s.days.every(isDay))
+    && Array.isArray(s.days) && s.days.length > 1 && s.days.every(isDay))
     || !Array.isArray(allDisputedSessions) || !allDisputedSessions.every((s) => isRecord(s) && isText(s.sessionId)
-    && isDay(s.day) && clocksReadable(s.times) && Array.isArray(s.observers) && s.observers.every((o: unknown) => typeof o === 'string'))) {
+    && isDay(s.day) && s.times !== undefined && clocksReadable(s.times)
+    && Array.isArray(s.observers) && s.observers.every((o: unknown) => typeof o === 'string'))
+    || new Set([...splitSessions, ...allDisputedSessions].map((s) => s.sessionId)).size !== splitSessions.length + allDisputedSessions.length) {
     reasons.push('UNREADABLE_SESSIONS');
   }
   return reasons;
