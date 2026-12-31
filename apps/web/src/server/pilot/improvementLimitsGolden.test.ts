@@ -113,6 +113,15 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-supervision-null', 'a supervision row with no words', minor(undefined, { supervision: { ...SUPERVISION, value_text: null as unknown as string } })),
   limits('minor-supervision-bom', 'words that are only U+FEFF are blank: JavaScript trim removes it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\ufeff' } })),
   limits('minor-supervision-x1c', 'words that are only U+001C are not blank: JavaScript trim keeps it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\x1c' } }), ONE),
+  limits('minor-supervision-nel', 'words that are only U+0085 are not blank: JavaScript trim keeps it, Python strip does not', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\u0085' } }), ONE),
+  limits('minor-heat-nan', 'a minor whose heat number is NaN: not a number to read', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: NaN } })),
+  limits('minor-heat-infinity', 'a minor whose heat number is Infinity: not finite, though above 0', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: Infinity } })),
+  limits('minor-cut-minus-infinity', 'a minor whose weight-cut number is -Infinity', minor(undefined, { weight_cut_max_percent_body_weight: { ...CUT, value_number: -Infinity } })),
+  limits('minor-heat-minus-zero', 'a heat number of minus zero is 0, a limit', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: -0 } }), ONE),
+  limits('minor-7-day-nan', 'a minor whose 7-day number is NaN', minor(cap('open_sparring', NaN))),
+  limits('minor-row-id-empty', 'a minor whose heat row id is empty text', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, limit_id: '' } })),
+  limits('minor-row-id-bom', 'an id that is only U+FEFF is an id: ids are not trimmed, and a confirmation matches it', minor(undefined, {
+    heat_exposure_minutes_per_session: { ...HEAT, limit_id: '\ufeff' } }), ONE, { confirmations: fits(['fake-drill-a'], ['\ufeff', SUPERVISION.limit_id]) }),
   limits('age-null', 'an age that is neither true nor false: nobody\'s age is known', reading(null as unknown as boolean, ALL_LIMITS, cap('open_sparring', 2))),
   limits('age-text', 'an age given as text, with nothing set', reading('yes' as unknown as boolean, {}, null)),
   limits('minor-row-left-out', 'a minor whose supervision row is left out of the reading (key absent): unreadable, not "not set"',
@@ -123,6 +132,7 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-row-id-null', 'a minor whose heat row id is null', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, limit_id: null as unknown as string } })),
   limits('minor-row-record-null', 'a minor whose limit rows are null', withRows(minor(), null)),
   limits('adult-no-row-record', 'an adult whose limit rows are left out entirely (key absent): read as limits that failed', withRows(adult(), undefined)),
+  limits('adult-row-record-list', 'an adult whose limit rows are a list: a list is an object, so the list stands and each row is unreadable', withRows(adult(), []), ONE),
 
   // ── adults ──
   limits('adult-nothing-set', 'an adult with nothing set: nothing stops an option', adult()),
@@ -131,6 +141,8 @@ const CASES: readonly GoldenCase[] = [
   limits('adult-cap-unread-unknown', 'the same, with levels that are not known', adult('unavailable'), UNKNOWN),
   limits('adult-stage-off-ladder', 'an adult whose stage is not a rung', adult(cap('full_contact', null))),
   limits('adult-7-day-not-whole', 'an adult whose 7-day number is not whole', adult(cap('open_sparring', 2.5))),
+  limits('adult-7-day-infinity', 'an adult whose 7-day number is Infinity: not a whole number', adult(cap('open_sparring', Infinity)), SPARRING),
+  limits('adult-heat-infinity', 'an adult whose heat number is Infinity', adult(null, { heat_exposure_minutes_per_session: { ...HEAT, value_number: Infinity } }), ONE),
   limits('adult-heat-not-number', 'an adult whose heat limit holds no number', adult(null, { heat_exposure_minutes_per_session: { ...HEAT, value_number: null } })),
   limits('adult-cut-not-number', 'an adult whose weight-cut number cannot be read: no option is a weight cut', adult(null, { weight_cut_max_percent_body_weight: { ...CUT, value_number: null } })),
   limits('adult-supervision-blank', 'an adult whose supervision words are blank', adult(null, { supervision: { ...SUPERVISION, value_text: '' } })),
@@ -167,6 +179,10 @@ const CASES: readonly GoldenCase[] = [
   limits('seven-day-count-failed', 'the days could not be counted', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: 'unavailable' }),
   limits('seven-day-count-not-read', 'the days were not read', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: null }),
   limits('seven-day-count-negative', 'a count below 0 is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: -1 }),
+  limits('seven-day-count-nan', 'a count of NaN is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: NaN }),
+  limits('seven-day-count-infinity', 'a count of Infinity is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: Infinity }),
+  limits('seven-day-count-minus-zero', 'a count of minus zero is 0 days', adult(cap('open_sparring', 0)), SPARRING, { hardOpenDaysIn7: -0 }),
+  limits('seven-day-most-minus-zero', 'a most of minus zero is 0, and comes out as it went in', adult(cap('open_sparring', -0)), SPARRING, { hardOpenDaysIn7: 0 }),
   limits('seven-day-count-unknown-level', 'levels not known beside a 7-day number', adult(cap(null, 2)), UNKNOWN, { hardOpenDaysIn7: 0 }),
   limits('seven-day-only', 'a cap with a 7-day number and no stage', adult(cap(null, 1)), SPARRING, { hardOpenDaysIn7: 1 }),
   limits('minor-seven-day-past', 'a minor at the 7-day number', minor(cap('open_sparring', 1)), SPARRING, { hardOpenDaysIn7: 1 }),
@@ -216,8 +232,16 @@ const CASES: readonly GoldenCase[] = [
     adult(), [workout('fake-workout-null-step', [item(), null as unknown as WorkoutItemContact])]),
   limits('adult-steps-not-a-list', 'an adult with no limits set, a workout whose steps are not a list: not ordered',
     adult(), [{ key: 'fake-workout-no-list', kind: 'workout', items: null } as unknown as ImprovementOption]),
+  limits('adult-step-a-list', 'an adult with no limits set, a workout with a step that is a list: an object with no free-text mark, so held back as free text',
+    adult(), [workout('fake-workout-list-step', [item(), [] as unknown as WorkoutItemContact])]),
+  limits('kind-unknown', 'an option of a kind that is none of the three is read as a workout, but only a workout is held back for its steps',
+    adult(), [{ ...drill('fake-other', 'none'), kind: 'other', items: [item({ freeText: true })] } as unknown as ImprovementOption]),
   limits('duplicate-key', 'two options under one key: thrown, never listed', adult(), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
   limits('duplicate-key-stopped', 'two options under one key on a list that stops: the stop comes first', minor(null), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
+  limits('keys-not-text', 'keys 1 and true are two keys, and an answer for true is not one for 1 (Python reads True == 1)', heatSet,
+    [{ ...drill('fake-drill-a', 'none'), key: 1 } as unknown as ImprovementOption, { ...drill('fake-drill-b', 'none'), key: true } as unknown as ImprovementOption],
+    { confirmations: fits([true as unknown as string]) }),
+  limits('empty-objects-are-true', 'a cap that is an empty object is a cap whose two numbers cannot be read (Python reads {} as false)', adult({} as unknown as Cap), SPARRING),
 
   // ── the level an option is compared at ──
   level('drill-own', 'a drill at its own level', drill('fake-drill-a', 'conditioned', 'A', { A: 'light_technical' })),
@@ -226,6 +250,8 @@ const CASES: readonly GoldenCase[] = [
   level('drill-no-scale-none', 'no demand level chosen and none on the drill', drill('fake-drill-a', 'conditioned', null, {})),
   level('drill-scale-no-row', 'a demand level with no row', drill('fake-drill-a', 'light_technical', 'C', { A: 'none', B: 'none' })),
   level('drill-scale-off-list', 'a demand level that is not A to C', drill('fake-drill-a', 'light_technical', 'D', { D: 'none' })),
+  level('drill-scale-left-out', 'a demand level left out (key absent) is not "none chosen": it cannot be read',
+    leaveOut(drill('fake-drill-a', 'none', 'A', { A: 'none', B: 'conditioned' }), 'scaleLevel')),
   level('drill-level-null', 'a drill level that could not be read', drill('fake-drill-a', null, 'A', { A: 'none' })),
   level('drill-level-off-ladder', 'a drill level off the ladder', drill('fake-drill-a', 'heavy', 'A', { A: 'none' })),
   level('drill-demand-null', 'the chosen demand level could not be read', drill('fake-drill-a', 'none', 'B', { A: 'none', B: null })),
@@ -263,7 +289,11 @@ function run(c: GoldenCase): unknown {
   }
 }
 
-const OUTCOMES = CASES.map((c) => ({ ...c, expected: JSON.parse(JSON.stringify(run(c) ?? null)) as unknown }));
+/** JSON has no NaN, Infinity or minus zero; a value that is one is written as a marker the Python test decodes. */
+const marker = (_key: string, value: unknown) => (typeof value !== 'number' ? value
+  : !Number.isFinite(value) ? { $nonFinite: String(value) } : Object.is(value, -0) ? { $minusZero: true } : value);
+
+const OUTCOMES = CASES.map((c) => ({ ...c, expected: JSON.parse(JSON.stringify(run(c) ?? null, marker)) as unknown }));
 
 function buildGolden(): string {
   const head = JSON.stringify({
@@ -281,8 +311,8 @@ function buildGolden(): string {
     scaleLevels: SCALE_LEVELS,
     limitNames: LIMIT_NAMES,
   }).slice(0, -1);
-  // U+FEFF is written escaped, so the file holds no invisible character; it parses to the same text.
-  const lines = OUTCOMES.map((c) => JSON.stringify(c).replace(/\ufeff/g, '\\ufeff'));
+  // U+FEFF and U+0085 are written escaped, so the file holds no invisible character; it parses to the same text.
+  const lines = OUTCOMES.map((c) => JSON.stringify(c, marker).replace(/\ufeff/g, '\\ufeff').replace(/\u0085/g, '\\u0085'));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
 }
 

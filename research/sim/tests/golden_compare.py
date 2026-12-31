@@ -8,11 +8,14 @@ import math
 def decode(obj):
     if set(obj) == {"$nonFinite"}:
         return float(obj["$nonFinite"].replace("Infinity", "inf"))
+    if obj == {"$minusZero": True}:  # JSON writes -0 as 0; a writer that keeps the sign marks it
+        return -0.0
     return obj
 
 
 
-def make_mismatch(relative, absolute):
+def make_mismatch(relative, absolute, signed_zero=False):
+    """signed_zero: for a golden file that marks -0, a zero must also have the sign the TypeScript gave it."""
     def mismatch(expected, actual, where="$"):
         """None when equal: exact for words, flags, nulls and shape; tolerance for numbers (NaN equals NaN)."""
         if isinstance(expected, bool) or expected is None or isinstance(expected, str):
@@ -22,6 +25,8 @@ def make_mismatch(relative, absolute):
                 return f"{where}: {actual!r} is not a number"
             if isinstance(expected, float) and math.isnan(expected):
                 return None if math.isnan(actual) else f"{where}: {actual!r} != NaN"
+            if signed_zero and expected == 0 and (actual != 0 or math.copysign(1, actual) != math.copysign(1, expected)):
+                return f"{where}: {actual!r} != {expected!r} (the sign of zero)"
             if math.isclose(actual, expected, rel_tol=relative, abs_tol=absolute):
                 return None
             return f"{where}: {actual!r} != {expected!r}"
