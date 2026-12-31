@@ -482,7 +482,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
       // chance at it that is not such a fault ends the run, and faults alone add all of them.
       const backInside = new Set(sinceLook.filter((session) => session.rate >= best).map((session) => session.sessionId));
       const isFault = (chance: BehaviourObservation) => chance.polarity === 'occurrence' && backInside.has(chance.sessionId);
-      // A stable sort: chances at one instant keep the collapse's order, by episode key.
+      // A stable sort: chances at one instant keep the collapse's order (by each attempt's first reading, then its key).
       const watched = chances.filter(({ sessionId }) => !early.has(sessionId)).sort((left, right) => plainOrder(at(left), at(right)));
       let run = 0;
       for (let start = 0, end = 1; start < watched.length; start = end, end = start + 1) {

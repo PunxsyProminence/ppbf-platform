@@ -1332,9 +1332,9 @@ describe('watching a label', () => {
         const confirmed = { ...together[1], observationId: id, observerAccountId: 'coach-b' };
         expect(watch([...run, confirmed]).takenBack).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', at: at(55), sessionId: 'later-55' }]);
       }
-      // A run reached at one moment tells every session at it.
-      const other = together.map((reading, index) => ({ ...reading, observationId: `other-${index}`, sessionId: 'later-55-b' }));
-      expect(watch([...run, ...other]).takenBack).toMatchObject([{ sessionId: 'later-55' }, { sessionId: 'later-55-b' }]);
+      // A run reached at one moment tells every session at it. By id, only the session whose chance came third was told.
+      const elsewhere = { ...together[0], observationId: 'x-a', sessionId: 'a-55' };
+      expect(watch([...inOrder(54, [1]), elsewhere, together[1]]).takenBack).toMatchObject([{ sessionId: 'a-55' }, { sessionId: 'later-55' }]);
       // With a clear chance at that moment, no confirming report makes it a run: by id the moment went fault,
       // clear, fault, fault, and a report on the third with a lower id put two faults first.
       const mixed = [...inOrder(54, [1]), ...inOrder(55, [1, 0, 1, 1]).map((reading, index) => ({ ...reading, observedAt: at(55), opportunityKey: `rep-${index}` }))];
