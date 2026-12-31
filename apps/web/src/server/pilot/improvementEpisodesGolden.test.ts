@@ -27,8 +27,10 @@ import {
   type EpisodeExecution,
   type EpisodeInput,
   type EpisodeReading,
+  type EpisodeDisputedSession,
   type EpisodeReason,
   type EpisodeRules,
+  type EpisodeSplitSession,
   type EpisodesResult,
   type EpisodeTarget,
   type RecordedOption,
@@ -42,14 +44,15 @@ const D = (n: number): string => new Date(Date.UTC(2026, 3, 1 + n)).toISOString(
 const energy = (days: readonly number[], values: readonly number[] = []): EpisodeReading[] => (
   days.map((day, i) => ({ day: D(day), value: values[i] ?? 3, observers: null }))
 );
-/** Coach-observed readings, at 17:30:00 unless `times` says otherwise (undefined leaves the field out). */
+/** Coach-observed readings, one report each at 17:30:00 unless `times` says otherwise (a list for several reports; null
+ * for not known; undefined leaves the field out). */
 const behaviour = (
   days: readonly number[],
   coaches: (day: number) => string[] | null,
-  times: (day: number, i: number) => string | null | undefined = () => '17:30:00',
+  times: (day: number, i: number) => string | readonly string[] | null | undefined = () => '17:30:00',
 ): EpisodeReading[] => days.map((day, i) => {
   const time = times(day, i);
-  return { day: D(day), value: (i % 4) / 4, observers: coaches(day), ...(time === undefined ? {} : { time }) };
+  return { day: D(day), value: (i % 4) / 4, observers: coaches(day), ...(time === undefined ? {} : { times: typeof time === 'string' ? [time] : time }) };
 });
 
 const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -105,11 +108,31 @@ interface GoldenCase {
 
 const FIVE_FIVE = { before: range(11, 15), after: range(23, 27) };
 
-const base = (over: Partial<EpisodeInput> = {}): EpisodeInput => ({ target: target(), readings: BASE_READINGS, executions: [work()], ...over });
+const base = (over: Partial<EpisodeInput> = {}): EpisodeInput => ({
+  target: target(), readings: BASE_READINGS, executions: [work()], splitSessions: [], allDisputedSessions: [], ...over,
+});
 const PHASES = [...range(11, 15), ...range(23, 27)];
 /** A behaviour case on the usual phases with the five times before and the five after. */
 const timed = (before: readonly string[], after: readonly string[]): EpisodeInput => base({
   target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? before[i] : after[i - 5])),
+});
+
+/** A session on two gym days (improvementRawFacts.ts SplitSession). */
+const split = (...days: number[]): EpisodeSplitSession => ({ sessionId: `split-${days.join('-')}`, days: days.map(D) });
+/** A session with only disputed reports: no reading, but clocks and coaches (improvementRawFacts.ts AllDisputedSession). */
+const disputed = (day: number, times: readonly string[] | null, observers: readonly string[] = ['c1']): EpisodeDisputedSession => (
+  { sessionId: `disputed-${day}`, day: D(day), times, observers }
+);
+/** Behaviour at 09:00, ten readings before (days 1 to 10, so "before" is 6 to 10) and five after (23 to 27). */
+const tenBefore = (sessions: readonly EpisodeDisputedSession[]): EpisodeInput => base({
+  target: target({ kind: 'behaviour', chosenDay: D(0), askDays: [D(0)] }),
+  executions: [work({ recordedDay: D(0), acceptance: { option: A, day: D(0) } })],
+  readings: behaviour([...range(1, 10), ...range(23, 27)], () => ['c1'], () => '09:00:00'),
+  allDisputedSessions: sessions,
+});
+/** Behaviour at 17:30 on the usual days, with the split sessions given. */
+const usualSplit = (sessions: readonly EpisodeSplitSession[], days: readonly number[] = PHASES): EpisodeInput => base({
+  target: target({ kind: 'behaviour' }), readings: behaviour(days, () => ['c1']), splitSessions: sessions,
 });
 
 const CASES: GoldenCase[] = [
@@ -450,6 +473,7 @@ const CASES: GoldenCase[] = [
         work({ sessionDays: [D(16)] }),
         work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, startDay: D(23), sessionDays: [D(23)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: STRICT, want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
     phases: {
@@ -466,6 +490,7 @@ const CASES: GoldenCase[] = [
         work({ sessionDays: [D(16)] }),
         work({ id: 'e2', option: B, recordedDay: D(17), acceptance: { option: B, day: D(17) }, startDay: D(23), sessionDays: [D(23)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: STRICT, want: { e1: [], e2: ['TOO_FEW_BEFORE'] },
     phases: { e1: { before: range(11, 15), after: range(17, 21), sessions: 1, change: 0 } },
@@ -479,6 +504,7 @@ const CASES: GoldenCase[] = [
         work({ sessionDays: [D(16)] }),
         work({ id: 'e2', option: B, recordedDay: D(21), acceptance: { option: B, day: D(21) }, startDay: D(27), sessionDays: [D(27)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: STRICT, want: { e1: [], e2: [] },
   },
@@ -548,7 +574,7 @@ const CASES: GoldenCase[] = [
     rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
   },
   {
-    id: 'behaviour-time-absent', why: 'readings with no time field, as slice 6 gives them today: every behaviour episode is unusable',
+    id: 'behaviour-time-absent', why: 'readings with no times field: their clocks are not known, so the behaviour episode is unusable',
     input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], () => undefined) }),
     rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
   },
@@ -1154,6 +1180,7 @@ const CASES: GoldenCase[] = [
         work({ recordedDay: D(1), acceptance: { option: A, day: D(1) }, sessionDays: [D(10)] }),
         work({ id: 'e2', option: B, recordedDay: D(42), acceptance: { option: B, day: D(42) }, sessionDays: [D(44)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: lighter(2), want: { e1: [], e2: [] },
   },
@@ -1166,6 +1193,7 @@ const CASES: GoldenCase[] = [
         work({ recordedDay: D(1), acceptance: { option: A, day: D(1) }, sessionDays: [D(10)] }),
         work({ id: 'e2', option: B, recordedDay: D(42), acceptance: { option: B, day: D(42) }, sessionDays: [D(44)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: lighter(3), want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
   },
@@ -1178,6 +1206,7 @@ const CASES: GoldenCase[] = [
         work(),
         work({ id: 'e2', option: B, recordedDay: D(40), acceptance: null, startDay: D(44), sessionDays: [D(44)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: lighter(2), want: { e1: [], e2: [] },
     phases: { e1: { ...FIVE_FIVE, sessions: 2 }, e2: { before: [37, 38, 41, 42, 43], after: range(46, 50), sessions: 1 } },
@@ -1191,6 +1220,7 @@ const CASES: GoldenCase[] = [
         work({ acceptance: { option: A, day: D(10) } }),
         work({ id: 'e2', option: B, recordedDay: D(40), acceptance: { option: B, day: D(40) }, sessionDays: [D(44)] }),
       ],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: lighter(2), want: { e1: [], e2: ['NO_START_DAY'] },
   },
@@ -1281,7 +1311,7 @@ const CASES: GoldenCase[] = [
   },
   {
     id: 'energy-time-not-clock', why: 'a time that is not a gym clock time makes the readings unreadable, on energy too, though energy never reads it',
-    input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, time: '9:00' } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+    input: base({ readings: BASE_READINGS.map((r, i) => (i === 0 ? { ...r, times: ['9:00'] } : r)) }), rules: STRICT, want: { target: ['UNREADABLE_READING'] },
   },
   {
     id: 'start-day-missing', why: 'whether the work stores a start is not recorded',
@@ -1387,6 +1417,7 @@ const CASES: GoldenCase[] = [
       target: target({ chosenDay: D(6), askDays: [D(6)] }),
       readings: energy([...range(5, 19), ...range(23, 27)], [...Array(11).fill(3), 1, 1, 1, 1, 3, 3, 3, 3, 3]),
       executions: [work({ recordedDay: D(19), acceptance: { option: A, day: D(30) } })],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] }, phases: { e1: { before: [], after: range(23, 27), sessions: 2, chosen: false } },
   },
@@ -1396,6 +1427,7 @@ const CASES: GoldenCase[] = [
       target: target({ chosenDay: D(6), askDays: [D(6)] }),
       readings: energy([...range(5, 19), ...range(23, 27)], [...Array(11).fill(3), 1, 1, 1, 1, 3, 3, 3, 3, 3]),
       executions: [work({ recordedDay: D(19), acceptance: { option: A, day: D(30) } })],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: lighter(4), want: { e1: [] }, phases: { e1: { before: range(11, 15), after: range(23, 27), sessions: 2, change: 0, chosen: false } },
   },
@@ -1465,6 +1497,7 @@ const CASES: GoldenCase[] = [
       target: target({ chosenDay: D(19), askDays: [D(19)], trigger: { evaluationDay: D(31), firingSideDays: 5 } }),
       readings: energy([...range(20, 34), ...range(38, 42)]),
       executions: [work({ recordedDay: D(19), acceptance: { option: A, day: D(19) }, sessionDays: [D(35), D(37)] })],
+      splitSessions: [], allDisputedSessions: [],
     },
     rules: STRICT, want: { e1: [] }, phases: { e1: { before: [25, 26, 32, 33, 34], after: range(38, 42), sessions: 2, change: 0 } },
   },
@@ -1472,6 +1505,301 @@ const CASES: GoldenCase[] = [
     id: 'lighter-last-n-into-a-day', why: 'lighter, N = 2, up to day 9: the last two readings are day 9\'s and one of day 8\'s two, so all of day 8 is left out and "before" is days 3 to 7',
     input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([3, 4, 5, 6, 7, 8, 8, 9, ...range(23, 27)], () => ['c1']) }),
     rules: lighter(2), want: { e1: [] }, phases: { e1: { before: range(3, 7), after: range(23, 27), sessions: 2 } },
+  },
+  // Slice 2d (App Overwatch, #3005 comments 8243843244 and 8244387324): every clock, sessions on two days, and sessions
+  // with only disputed reports.
+  {
+    id: 'times-every-clock-read', why: 'each reading has two clocks: 09:00 and 11:00 before, 09:00 and 09:01 after. The before median, 10:00, is outside 09:00 to 09:01; the first clocks alone would pass',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? ['09:00:00', '11:00:00'] : ['09:00:00', '09:01:00'])) }),
+    rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'times-even-median', why: 'two clocks a reading, 09:00 and 11:00 before and 09:00 and 10:30 after: ten clocks a phase, so each median is the mean of the two middle ones, 10:00 and 09:45, each within the other phase. The upper middle one, 11:00, would be outside 09:00 to 10:30',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? ['09:00:00', '11:00:00'] : ['09:00:00', '10:30:00'])) }),
+    rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'times-session-crosses-noon', why: 'one session before has clocks at 11:50 and 12:10, every other clock is 12:30: rule (a) fails on the 11:50; the last clock alone would pass',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (day) => (day === 13 ? ['11:50:00', '12:10:00'] : '12:30:00')) }),
+    rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'times-unknown-in-after', why: 'two clocks a reading, and one reading after whose clocks are not known: the phase has no time of day (8235173761)',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (day) => (day === 25 ? null : ['17:30:00', '17:40:00'])) }),
+    rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
+  },
+  {
+    id: 'times-empty-unreadable', why: 'a list of no clocks is not "not known", which is null',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 12], () => ['c1'], (day) => (day === 12 ? [] : '17:30:00')) }),
+    rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
+  {
+    id: 'times-second-clock-unreadable', why: 'every clock is read, the second too: minute 60 is not a clock time',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 12], () => ['c1'], (day) => (day === 12 ? ['17:30:00', '17:60:00'] : '17:30:00')) }),
+    rules: STRICT, want: { target: ['UNREADABLE_READING'] },
+  },
+  {
+    id: 'disputed-in-before-afternoon', why: 'the proof case (8233516023): ten readings before and five after, all at 09:00, and a session at 13:00 with only disputed reports on day 8, inside "before": rule (a) fails',
+    input: tenBefore([disputed(8, ['13:00:00'])]), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+    phases: { e1: { before: range(6, 10), after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'disputed-among-first-five', why: 'the same session on day 3, among the first five readings: a reading there could not have joined "before" (days 6 to 10), so it is not counted (8243843244)',
+    input: tenBefore([disputed(3, ['13:00:00'])]), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'disputed-on-first-day-of-before', why: 'on day 6, the day of the first reading in "before": counted',
+    input: tenBefore([disputed(6, ['13:00:00'])]), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-day-before-before', why: 'on day 5, the day before "before" starts: a reading there would be the sixth, so not counted',
+    input: tenBefore([disputed(5, ['13:00:00'])]), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'disputed-day-before-first-session', why: 'on day 19, with no reading, the day before the first session: counted in "before"',
+    input: tenBefore([disputed(19, ['13:00:00'])]), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-on-first-session-day', why: 'on day 20, the first session day: in neither phase',
+    input: tenBefore([disputed(20, ['13:00:00'])]), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'disputed-between-sessions', why: 'on day 21, between the sessions: in neither phase',
+    input: tenBefore([disputed(21, ['13:00:00'])]), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'disputed-on-last-session-day', why: 'on day 22, the last session day: in neither phase',
+    input: tenBefore([disputed(22, ['13:00:00'])]), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'disputed-on-first-day-of-after', why: 'on day 23, the day of the first reading in "after": counted',
+    input: tenBefore([disputed(23, ['13:00:00'])]), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-on-last-day-of-after', why: 'on day 27, the day of the last reading in "after": counted',
+    input: tenBefore([disputed(27, ['13:00:00'])]), rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-day-after-after', why: 'on day 28, after "after" ends: not counted',
+    input: tenBefore([disputed(28, ['13:00:00'])]), rules: STRICT, want: { e1: [] },
+  },
+  {
+    id: 'disputed-clock-unknown', why: 'a session in "before" whose clocks are not known: the phase has no time of day',
+    input: tenBefore([disputed(8, null)]), rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
+  },
+  {
+    id: 'disputed-coach-unnamed', why: 'a session in "before" with a report that names no coach (observers empty, as improvementRawFacts.ts gives it)',
+    input: tenBefore([disputed(8, ['09:00:00'], [])]), rules: STRICT, want: { e1: ['OBSERVER_UNRECORDED'] },
+  },
+  {
+    id: 'disputed-new-coach', why: 'a session in "after" that coach c2 also saw: the coaches before and after differ',
+    input: tenBefore([disputed(24, ['09:00:00'], ['c1', 'c2'])]), rules: STRICT, want: { e1: ['OBSERVERS_DIFFER'] },
+  },
+  {
+    id: 'disputed-new-coach-before', why: 'a session in "before" that coach c2 also saw, with c1 alone after: the coaches differ (a planted fault that dropped these coaches before stayed green without this case)',
+    input: tenBefore([disputed(8, ['09:00:00'], ['c1', 'c2'])]), rules: STRICT, want: { e1: ['OBSERVERS_DIFFER'] },
+  },
+  {
+    id: 'disputed-coach-unnamed-after', why: 'a session in "after" with a report that names no coach: OBSERVER_UNRECORDED reads "after" too',
+    input: tenBefore([disputed(24, ['09:00:00'], [])]), rules: STRICT, want: { e1: ['OBSERVER_UNRECORDED'] },
+  },
+  {
+    id: 'disputed-clock-unknown-after', why: 'a session in "after" whose clocks are not known: "after" has no time of day',
+    input: tenBefore([disputed(24, null)]), rules: STRICT, want: { e1: ['TIMING_UNDEFINED'] },
+  },
+  {
+    id: 'disputed-after-before-its-readings', why: 'the last session is on day 22 and "after" is 24 to 28: a session on day 23, before the first reading of "after", is counted, as a reading there could have joined it. Its 13:00 is after noon, the rest before',
+    input: { ...tenBefore([disputed(23, ['13:00:00'])]), readings: behaviour([...range(1, 10), ...range(24, 28)], () => ['c1'], () => '09:00:00') },
+    rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-outside-changes-nothing', why: 'sessions with nothing known, on day 3 and day 21, outside both phases: nothing changes',
+    input: tenBefore([disputed(3, null, []), disputed(21, null, [])]), rules: STRICT, want: { e1: [] },
+    phases: { e1: { before: range(6, 10), after: range(23, 27), sessions: 2, change: 0.05 } },
+  },
+  {
+    id: 'disputed-moves-the-median', why: 'all afternoon, 17:00 before and after, and a session in "before" with six clocks at 18:00: the before median becomes 18:00, outside 17:00 to 17:00',
+    input: base({
+      target: target({ kind: 'behaviour', chosenDay: D(0), askDays: [D(0)] }), executions: [work({ recordedDay: D(0), acceptance: { option: A, day: D(0) } })],
+      readings: behaviour([...range(1, 10), ...range(23, 27)], () => ['c1'], () => '17:00:00'), allDisputedSessions: [disputed(8, Array(6).fill('18:00:00'))],
+    }),
+    rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-on-gap-day-strict', why: 'strict, a rule gap raised on days 16 and 17: "before" is 13, 14, 15, 18 and 19, and a 09:00 session on day 16 is on a day rule 2 leaves out, so it is not counted (8243843244)',
+    input: base({
+      target: target({ kind: 'behaviour', trigger: { evaluationDay: D(17), firingSideDays: 2 } }),
+      readings: behaviour([...range(11, 19), ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(16, ['09:00:00'])],
+    }),
+    rules: STRICT, want: { e1: [] }, phases: { e1: { before: [13, 14, 15, 18, 19], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'disputed-beside-gap-days-strict', why: 'the same with the session on day 15, a day of "before": counted, and rule (a) fails',
+    input: base({
+      target: target({ kind: 'behaviour', trigger: { evaluationDay: D(17), firingSideDays: 2 } }),
+      readings: behaviour([...range(11, 19), ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(15, ['09:00:00'])],
+    }),
+    rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-on-gap-day-lighter', why: 'lighter, the same gap and session on day 16: the first option leaves out the days that raised it, so it is not counted',
+    input: base({
+      target: target({ kind: 'behaviour', trigger: { evaluationDay: D(17), firingSideDays: 2 } }),
+      readings: behaviour([...range(11, 19), ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(16, ['09:00:00'])],
+    }),
+    rules: lighter(2), want: { e1: [] }, phases: { e1: { before: [13, 14, 15, 18, 19], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'disputed-in-lighter-last-n', why: 'lighter, N = 3, up to day 9: days 7, 8 and 9 are left out and "before" is 5, 6, 10, 11 and 12. A 09:00 session on day 8 is on a day left out, so it is not counted',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(5, 12), ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(8, ['09:00:00'])] }),
+    rules: lighter(3), want: { e1: [] }, phases: { e1: { before: [5, 6, 10, 11, 12], after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'disputed-before-lighter-last-n', why: 'the same with the session on day 6, before the last three: counted',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(5, 12), ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(6, ['09:00:00'])] }),
+    rules: lighter(3), want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-on-accept-day-lighter', why: 'the same with the session on day 10, the accept day, which the lighter rule does not count: counted',
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([...range(5, 12), ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(10, ['09:00:00'])] }),
+    rules: lighter(3), want: { e1: ['TIMING_DIFFERS'] },
+  },
+  {
+    id: 'disputed-lighter-day-without-reading', why: 'lighter, N = 3, readings on 3 to 6 and 8 to 12: days 6, 8 and 9 are left out, "before" is 4, 5, 10, 11 and 12. Day 7 has no reading, but one there would be among the last three, so a session on day 7 is not counted',
+    input: base({
+      target: target({ kind: 'behaviour' }), readings: behaviour([3, 4, 5, 6, 8, 9, 10, 11, 12, ...range(23, 27)], () => ['c1']), allDisputedSessions: [disputed(7, ['09:00:00'])],
+    }),
+    rules: lighter(3), want: { e1: [] }, phases: { e1: { before: [4, 5, 10, 11, 12], after: range(23, 27), sessions: 2 } },
+  },
+  { id: 'split-in-before', why: 'a session on days 12 and 13, inside "before" (8227183934 item 3)', input: usualSplit([split(12, 13)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  { id: 'split-in-after', why: 'a session on days 25 and 26, inside "after"', input: usualSplit([split(25, 26)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  { id: 'split-on-first-day', why: 'a session on days 10 and 11: day 11 is the first day of "before", a boundary day', input: usualSplit([split(10, 11)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  { id: 'split-ends-day-before', why: 'a session on days 9 and 10, before the span: usable', input: usualSplit([split(9, 10)]), rules: STRICT, want: { e1: [] } },
+  {
+    id: 'split-before-earlier-readings', why: 'readings on days 1 to 10, so "before" is 6 to 10: a session on days 4 and 5 is before the span, though readings come before it: usable',
+    input: { ...tenBefore([]), splitSessions: [split(4, 5)] }, rules: STRICT, want: { e1: [] },
+  },
+  { id: 'split-on-last-day', why: 'a session on days 27 and 28: day 27 is the last day of "after"', input: usualSplit([split(27, 28)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  { id: 'split-starts-day-after', why: 'a session on days 28 and 29, after the span: usable', input: usualSplit([split(28, 29)]), rules: STRICT, want: { e1: [] } },
+  { id: 'split-on-session-days', why: 'a session on days 20 and 21, the work\'s own days', input: usualSplit([split(20, 21)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  {
+    id: 'split-before-short-far', why: '"before" has four readings, so placing the session anywhere before the first session could fill it: a session on days 2 and 3 is named too',
+    input: usualSplit([split(2, 3)], [...range(12, 15), ...range(23, 27)]), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-no-start-day', why: 'no day to count "before" from, so "before" is empty and the span has no start: a session on days 2 and 3 is named',
+    input: base({
+      target: target({ kind: 'behaviour', chosenDay: null, askDays: [] }), readings: behaviour(PHASES, () => ['c1']),
+      executions: [work({ acceptance: null, recordedDay: null })], splitSessions: [split(2, 3)],
+    }),
+    rules: STRICT, want: { e1: ['OPTION_NOT_RECORDED', 'NO_START_DAY', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-no-session-days', why: 'work with no session days: nothing after NO_SESSION_DAYS is read (no-session-days), a session on two days included. It can never be usable',
+    input: { ...usualSplit([split(12, 13)]), executions: [work({ sessionDays: [] })] },
+    rules: STRICT, want: { e1: ['NO_SESSION_DAYS'] },
+  },
+  {
+    id: 'split-after-short-late', why: '"after" has four readings and there is no time limit: a session on days 40 and 41 is named',
+    input: usualSplit([split(40, 41)], [...range(11, 15), ...range(23, 26)]), rules: STRICT, want: { e1: ['TOO_FEW_AFTER', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-after-short-past-limit', why: 'the same with "after" limited to 10 days from the last session, day 22: days 40 and 41 are past it',
+    input: usualSplit([split(40, 41)], [...range(11, 15), ...range(23, 26)]), rules: { ...STRICT, afterWithinDays: 10 }, want: { e1: ['TOO_FEW_AFTER'] },
+  },
+  {
+    id: 'split-after-short-on-limit', why: 'the same limit with a session on days 32 and 33: day 32 is 10 days after day 22, on the limit',
+    input: usualSplit([split(32, 33)], [...range(11, 15), ...range(23, 26)]), rules: { ...STRICT, afterWithinDays: 10 }, want: { e1: ['TOO_FEW_AFTER', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-placing-would-fill', why: 'named for 8244387324: "before" has four readings, 12 to 15, and a session on days 16 and 17. Placed on day 16 as a reading it would fill "before" and the episode would be usable (split-placed-fills). Listed, it is withheld, as a session on two days is never placed; that is not a fault: dropping a session can never make a usable episode',
+    input: usualSplit([split(16, 17)], [...range(12, 15), ...range(23, 27)]), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-placed-fills', why: 'the session of split-placing-would-fill placed on day 16 as a reading: usable',
+    input: usualSplit([], [...range(12, 16), ...range(23, 27)]), rules: STRICT, want: { e1: [] },
+    phases: { e1: { before: range(12, 16), after: range(23, 27), sessions: 2 } },
+  },
+  {
+    id: 'split-withheld-uses-no-reading', why: 'rule 3 runs after the refusal, unchanged (8243843244, answer B): e2 (sessions 30 and 31, asked about on day 23) has four readings before and a session on days 28 and 29, so it is refused and uses no reading; e1 is usable',
+    input: base({
+      target: target({ kind: 'behaviour', askDays: [D(9), D(23)] }),
+      readings: behaviour([...range(11, 15), ...range(23, 27), ...range(32, 36)], () => ['c1']),
+      executions: [work(), work({ id: 'e2', startDay: D(29), option: B, recordedDay: D(22), acceptance: { option: B, day: D(22) }, sessionDays: [D(30), D(31)] })],
+      splitSessions: [split(28, 29)],
+    }),
+    rules: STRICT, want: { e1: [], e2: ['TOO_FEW_BEFORE', 'SESSION_ON_TWO_DAYS'] },
+  },
+  {
+    id: 'split-placed-rule-3', why: 'the same session placed on day 28 as a reading: e2 is usable and shares days 24 to 27 with e1, so rule 3 refuses both. Listed, it leaves e1 usable, as answer B accepts',
+    input: base({
+      target: target({ kind: 'behaviour', askDays: [D(9), D(23)] }),
+      readings: behaviour([...range(11, 15), ...range(23, 28), ...range(32, 36)], () => ['c1']),
+      executions: [work(), work({ id: 'e2', startDay: D(29), option: B, recordedDay: D(22), acceptance: { option: B, day: D(22) }, sessionDays: [D(30), D(31)] })],
+    }),
+    rules: STRICT, want: { e1: ['READING_SHARED'], e2: ['READING_SHARED'] },
+    phases: { e1: { ...FIVE_FIVE, sessions: 2, level: null }, e2: { before: range(24, 28), after: range(32, 36), sessions: 2, level: null } },
+  },
+  {
+    id: 'split-only-reason-uses-no-reading', why: 'answer B pinned: split-placed-rule-3 with a session on days 33 and 34, in e2\'s "after" only. e2 is refused for it alone and uses no reading, so e1 shares nothing and is usable. Were rule 3 to count e2\'s readings, e1 would be READING_SHARED',
+    input: base({
+      target: target({ kind: 'behaviour', askDays: [D(9), D(23)] }),
+      readings: behaviour([...range(11, 15), ...range(23, 28), ...range(32, 36)], () => ['c1']),
+      executions: [work(), work({ id: 'e2', startDay: D(29), option: B, recordedDay: D(22), acceptance: { option: B, day: D(22) }, sessionDays: [D(30), D(31)] })],
+      splitSessions: [split(33, 34)],
+    }),
+    rules: STRICT, want: { e1: [], e2: ['SESSION_ON_TWO_DAYS'] }, phases: { e1: { ...FIVE_FIVE, sessions: 2 } },
+  },
+  {
+    id: 'energy-both-lists-empty', why: 'energy has no sessions on two days and none with disputed reports: both lists empty, as improvementRawFacts.ts gives them',
+    input: base(), rules: STRICT, want: { e1: [] }, phases: { e1: { ...FIVE_FIVE, sessions: 2, change: 1.6 } },
+  },
+  { id: 'split-sessions-missing', why: 'the list is required, so none can be missed', input: base({ splitSessions: undefined as unknown as [] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'disputed-sessions-missing', why: 'the list is required too', input: base({ allDisputedSessions: undefined as unknown as [] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'split-session-no-days', why: 'a session on two days with no day', input: base({ splitSessions: [{ sessionId: 's1', days: [] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  {
+    id: 'split-session-bad-day', why: 'a day that is not a day', input: base({ splitSessions: [{ sessionId: 's1', days: ['2026-04-31', D(12)] }] }), rules: STRICT,
+    want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  { id: 'split-session-no-id', why: 'a session with no id', input: base({ splitSessions: [{ sessionId: ' ', days: [D(12), D(13)] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  { id: 'disputed-session-bad-clock', why: '24:00:00 is not a clock time', input: base({ allDisputedSessions: [disputed(12, ['24:00:00'])] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] } },
+  {
+    id: 'disputed-session-observers-missing', why: 'no record of who observed it, which is not the same as none named',
+    input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), observers: null as unknown as string[] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'disputed-session-bad-day', why: 'a disputed session on a day that is not a day',
+    input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), day: '2026-04-31' }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'disputed-session-no-id', why: 'a disputed session with no id',
+    input: base({ allDisputedSessions: [{ ...disputed(12, ['17:30:00']), sessionId: ' ' }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'disputed-session-times-missing', why: 'no times field at all: improvementRawFacts.ts always gives one, a list or null, so this is not "not known"',
+    input: base({ allDisputedSessions: [{ sessionId: 'd1', day: D(12), observers: ['c1'] } as unknown as EpisodeDisputedSession] }), rules: STRICT,
+    want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'split-session-same-day-twice', why: 'times-even-median with a session whose two days are one day (R3224-01): it has one day, not two, though its list is two long',
+    input: {
+      ...base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? ['09:00:00', '11:00:00'] : ['09:00:00', '10:30:00'])) }),
+      splitSessions: [{ sessionId: 'broken', days: [D(7), D(7)] }],
+    },
+    rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'split-session-one-day', why: 'a session on two days with one day: improvementRawFacts.ts lists a session here only when it has two days or more',
+    input: base({ splitSessions: [{ sessionId: 's1', days: [D(12)] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'session-listed-twice', why: 'the same disputed session twice would count its clocks twice; improvementRawFacts.ts lists each session once, in one list',
+    input: base({ allDisputedSessions: [disputed(12, ['17:30:00']), disputed(12, ['17:30:00'])] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
+    id: 'session-in-both-lists', why: 'one session listed as on two days and as disputed',
+    input: base({ splitSessions: [split(12, 13)], allDisputedSessions: [{ ...disputed(12, ['17:30:00']), sessionId: 'split-12-13' }] }), rules: STRICT,
+    want: { target: ['UNREADABLE_SESSIONS'] },
   },
 ];
 

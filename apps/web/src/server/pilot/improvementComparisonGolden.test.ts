@@ -81,7 +81,7 @@ const D = (n: number): string => new Date(Date.UTC(2026, 0, 1 + n)).toISOString(
 function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'behaviour'; readonly better?: 'increase' | 'decrease' } = {}): EpisodesResult {
   const kind = on.kind ?? 'energy';
   // Coach-observed readings carry one coach and one time, so rule 5 holds.
-  const seen = kind === 'behaviour' ? { observers: ['c1'], time: '17:30:00' } : { observers: null };
+  const seen = kind === 'behaviour' ? { observers: ['c1'], times: ['17:30:00'] } : { observers: null };
   const readings: EpisodeReading[] = [];
   const executions: EpisodeExecution[] = [];
   const askDays: string[] = [];
@@ -99,7 +99,7 @@ function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'beha
       acceptance: { option: work.option, day: D(start) }, sessionDays, confounded: work.confounded ?? false,
     });
   });
-  const result = buildEpisodes({ target: { kind, better: on.better ?? 'increase', chosenDay: D(0), askDays, trigger: null }, readings, executions },
+  const result = buildEpisodes({ target: { kind, better: on.better ?? 'increase', chosenDay: D(0), askDays, trigger: null }, readings, executions, splitSessions: [], allDisputedSessions: [] },
     { rule2: { version: 'strict' }, afterWithinDays: null });
   result.episodes.forEach((e, i) => {
     const ok = works[i].confounded
@@ -1086,13 +1086,13 @@ const CASES: GoldenCase[] = [
   },
   {
     id: 'unreadable', why: 'an unreadable target is not known',
-    episodes: buildEpisodes({ target: { kind: 'energy', better: null, chosenDay: null, askDays: [], trigger: null }, readings: [], executions: [] },
+    episodes: buildEpisodes({ target: { kind: 'energy', better: null, chosenDay: null, askDays: [], trigger: null }, readings: [], executions: [], splitSessions: [], allDisputedSessions: [] },
       { rule2: { version: 'strict' }, afterWithinDays: null }),
     standings: {}, values: VALUES, arms: ARMS, want: { named: null, abstain: 'INPUT_UNREADABLE' },
   },
   { id: 'pull-missing', why: 'K0 has no default', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, order: 'pulled' }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'pull-on-other-arm', why: 'K0 belongs to the pulled arm only', episodes: TWO, standings: {}, values: VALUES, arms: { ...ARMS, pull: 2 }, want: { throws: 'COMPARISON_SETUP_INVALID' } },
-  // Slice 2c (App Overwatch, #3005 comment 8233117649).
+  // Slice 2c (App Overwatch, #3191 comment 8233117649).
   {
     id: 'not-ordered-word-stops-practice-only', why: 'one band: A up and B flat, both seen only in practice, and C flat, seen elsewhere, whose limit could not be checked. C is not compared, but its word counts, so the pieces are not all the same and A is not named (C3-01)',
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }]),
@@ -1110,6 +1110,25 @@ const CASES: GoldenCase[] = [
     episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 }, { option: C, ...RISING, sessions: 10 }]),
     standings: allClear(KA, KB, KC), values: review(), arms: ARMS,
     want: { named: KA, abstain: null, bandNamed: { '0|0|0': KA, '1|0|0': null }, episodeAnswers: { w5: 'not_known' } },
+  },
+  // Slice 2d: three wrong forms of C3-01 the cases above leave standing (E-01; App Overwatch, #3217 comment 8236575444).
+  {
+    id: 'not-ordered-not-known-word-stops-practice-only', why: 'as not-ordered-word-stops-practice-only, with C\'s setting not known: a not_ordered word counts whatever it is, so the pieces are not all the same and A is not named (E-01)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, settings: marks('practice_only', 'practice_only', 'not_known'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC], comparable: { '0|0|0': [KA, KB] }, bandNamed: { '0|0|0': null } },
+  },
+  {
+    id: 'not-ordered-word-in-another-band', why: 'A up and B flat in the short band, both seen only in practice; C flat in the long band only, seen elsewhere, with a limit that could not be checked. A not_ordered word counts in its own band, so A is still named in the short one (E-01)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT, sessions: 10 }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, settings: marks('practice_only', 'practice_only', 'shown_elsewhere'), values: review(), arms: ARMS,
+    want: { named: KA, abstain: null, leftOutForLimit: [KC], bandNamed: { '0|0|0': KA, '1|0|0': null } },
+  },
+  {
+    id: 'not-ordered-second-episode-word', why: 'one band: A up and B flat, seen only in practice, and C flat twice with a limit that could not be checked, the first seen only in practice and the second elsewhere. Every episode\'s word counts, so A is not named (E-01)',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }, { option: C, ...FLAT }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' } }, settings: marks('practice_only', 'practice_only', 'practice_only', 'shown_elsewhere'), values: review(), arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', leftOutForLimit: [KC], comparable: { '0|0|0': [KA, KB] }, bandNamed: { '0|0|0': null } },
   },
   { id: 'confidence-just-above-bound', why: 'the next number above 0.999 is refused, so with confidence-at-bound the bound is held exactly (C2 review, a bound of 0.9990999)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9990000000000001 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'confidence-above-bound', why: 'a confidence above 0.999 is refused: the t multiple cannot carry it (R3191-02)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9991 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },

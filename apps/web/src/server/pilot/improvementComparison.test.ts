@@ -73,7 +73,7 @@ function episodes(works: readonly Work[], better: 'increase' | 'decrease' = 'inc
       acceptance: { option: work.option, day: D(start) }, sessionDays: Array.from({ length: n }, (_, s) => D(start + 6 + s)), confounded: false,
     });
   });
-  const result = buildEpisodes({ target: { kind: 'energy', better, chosenDay: D(0), askDays: works.map((_, i) => D(i * 40)), trigger: null }, readings, executions },
+  const result = buildEpisodes({ target: { kind: 'energy', better, chosenDay: D(0), askDays: works.map((_, i) => D(i * 40)), trigger: null }, readings, executions, splitSessions: [], allDisputedSessions: [] },
     { rule2: { version: 'strict' }, afterWithinDays: null });
   expect(result.episodes.map((e) => e.usable)).toEqual(works.map(() => true));
   return result;
