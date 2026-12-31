@@ -586,5 +586,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // after the two migrations that add the columns a keyed create compares or reads.
     expect(at('goal-request-key')).toBeGreaterThan(at('goal-category-progress'));
     expect(at('goal-request-key')).toBeGreaterThan(at('achievements'));
+    // gym-invitations keys its rows onto the gyms and the logins; its SQL refuses
+    // to run without either table.
+    expect(at('gym-invitations')).toBeGreaterThan(at('multiorg'));
   });
 });
