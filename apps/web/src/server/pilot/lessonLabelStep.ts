@@ -353,12 +353,12 @@ export function watchLessonLabel(input: LessonLabelInput & {
   /** Every reading of this athlete's of the behaviour up to `asOf`, whether or not it counts, those before any `baselineFrom` included. */
   readonly readings: readonly BehaviourObservation[];
   /**
-   * For each lesson behind the label, by execution id, the readings that count (lessonCalibration.ts, verdict `counting`,
-   * and not in a held attempt). The others still show where a session lies in time.
+   * For each lesson with a look, by execution id, the readings that count (lessonCalibration.ts, verdict `counting`, and not in
+   * a held attempt): one that is not behind the label can still hold it back. The others still show where a session lies in time.
    */
   readonly counting: ReadonlyMap<string, ReadonlySet<string>>;
   /**
-   * The `saved` of this function's last answer for each lesson, by the lesson's current execution id (a corrected record has a
+   * Every lesson's take-backs from this function's last answers (`saved`), by the lesson's current execution id (a corrected record has a
    * new one), whole. A reading named there keeps the verdict it was first given (call O).
    */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;

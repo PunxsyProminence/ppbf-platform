@@ -33,8 +33,6 @@ export const LESSON_TESTED_RANGE = Object.freeze({
 
 const MS_PER_DAY = 86_400_000;
 const DAYS_PER_WEEK = 7;
-/** A session with more than this between its first and last reading was not held in one sitting: one of its dates or times is wrong. */
-const LONGEST_SITTING_MS = MS_PER_DAY / 2;
 
 /** All that is read of a reading here. */
 export type CodedReading = Pick<BehaviourObservation, 'sessionId' | 'observedAt'>;
@@ -298,28 +296,26 @@ export function sessionDatedDaysApart(readings: readonly CodedReading[], baselin
 }
 
 /**
- * The readings' times if every session had been held in one sitting. In a session that was not, each reading more than half a day
- * from the session's middle reading is put on the date that brings it nearest, at its own time of day. That date is not known to be
- * the right one, so whoever judges the record judges it as it is dated as well, and takes the stricter answer (8243876119). There is
- * one answer for each middle: two when half of a session is on another date, and none when nothing moves. A reading on the middle
- * one's own day stays (a day's classes can share a session), and so does a session past midnight.
+ * The readings' times if every session had been held on one gym day: that of its middle reading, each reading at its own time of
+ * day. That day is not known to be the right one, and a session past midnight has two, so whoever judges the record judges it as it
+ * is dated as well and takes the stricter answer (8243876119). There is one answer for each middle: two when half of a session is
+ * on another day, and none when nothing moves. A date the gym's calendar cannot place (a year below 1000) is never the middle.
  */
-export function timesInOneSitting(readings: readonly CodedReading[]): readonly ((reading: CodedReading) => string)[] {
-  const times = new Map<string, number[]>();
-  for (const { sessionId, observedAt } of readings) times.set(sessionId, [...(times.get(sessionId) ?? []), instant(observedAt)]);
-  const long = [...times].map(([sessionId, at]) => [sessionId, at.sort((left, right) => left - right)] as const)
-    .filter(([, at]) => at[at.length - 1] - at[0] > LONGEST_SITTING_MS);
-  const around = (middleOf: (count: number) => number) => {
-    const middles = new Map(long.map(([sessionId, at]) => [sessionId, at[middleOf(at.length)]]));
-    return ({ sessionId, observedAt }: CodedReading): string => {
-      const [time, middle] = [instant(observedAt), middles.get(sessionId)];
-      if (middle === undefined || Math.abs(time - middle) <= LONGEST_SITTING_MS || gymDayOf(time) === gymDayOf(middle)) return observedAt;
-      const clock = formatGymClock24(observedAt, { seconds: true })!;
-      const [nearest] = [-1, 0, 1].map((by) => onDay(gymDayOf(middle) + by, clock)).sort((left, right) => Math.abs(left - middle) - Math.abs(right - middle));
-      return iso(nearest + new Date(time).getUTCMilliseconds());
-    };
+export function timesOnOneDay(readings: readonly CodedReading[]): readonly ((reading: CodedReading) => string)[] {
+  const days = new Map<string, number[]>();
+  for (const { sessionId, observedAt } of readings) {
+    const day = gymDayOf(instant(observedAt));
+    if (!Number.isNaN(day)) days.set(sessionId, [...(days.get(sessionId) ?? []), day]);
+  }
+  const inOrder = new Map([...days].map(([sessionId, on]) => [sessionId, on.sort((left, right) => left - right)]));
+  const onTheMiddle = (middleOf: (count: number) => number) => ({ sessionId, observedAt }: CodedReading): string => {
+    const on = inOrder.get(sessionId);
+    const day = on?.[middleOf(on.length)];
+    const time = instant(observedAt);
+    if (day === undefined || day === gymDayOf(time)) return observedAt;
+    return iso(onDay(day, formatGymClock24(observedAt, { seconds: true })!) + new Date(time).getUTCMilliseconds());
   };
-  const [lower, upper] = [around((count) => (count - 1) >> 1), around((count) => count >> 1)];
+  const [lower, upper] = [onTheMiddle((count) => (count - 1) >> 1), onTheMiddle((count) => count >> 1)];
   const moved = [lower, upper].filter((timeOf) => readings.some((reading) => timeOf(reading) !== reading.observedAt));
   return moved.length === 2 && readings.every((reading) => lower(reading) === upper(reading)) ? [lower] : moved;
 }

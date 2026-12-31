@@ -5,7 +5,7 @@ import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
   busiestWeek, lastDaysTogether, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier,
-  timesInOneSitting, timingRestsOnOneReport, type LessonBaselineWindow, type LessonRecordBlocker,
+  timesOnOneDay, timingRestsOnOneReport, type LessonBaselineWindow, type LessonRecordBlocker,
 } from './lessonTestedRange';
 import { admitObservations } from './patterns/evidence';
 import type { LedgerGap } from './patterns/fromLedger';
@@ -169,14 +169,17 @@ function liveRows(rows: readonly StoredBehaviourReading[]): readonly StoredBehav
   return rows.filter((row) => !replaced.has(replaces(row.observation_id, row)));
 }
 
-/** The record again with every session held in one sitting (lessonTestedRange.ts), a teammate's too; none when every session was. */
-function inOneSitting(record: LessonRecord): readonly LessonRecord[] {
+/**
+ * The record again with every session on one day (lessonTestedRange.ts), a teammate's too; none when every session is. A session is
+ * the gym's: every athlete's readings of it say which day it was.
+ */
+function onOneDay(record: LessonRecord): readonly LessonRecord[] {
   const coded = (row: StoredBehaviourReading) => {
-    const { organizationId, athleteId, sessionId, observedAt } = observationFromStored(row);
-    return { sessionId: JSON.stringify([organizationId, athleteId, sessionId]), observedAt };
+    const { organizationId, sessionId, observedAt } = observationFromStored(row);
+    return { sessionId: JSON.stringify([organizationId, sessionId]), observedAt };
   };
   const readable = (row: StoredBehaviourReading): boolean => row.source_quality !== 'failed' && !Number.isNaN(new Date(row.observed_at).getTime());
-  return timesInOneSitting(liveRows(record.gymReadings).filter(readable).map(coded)).map((timeOf) => ({
+  return timesOnOneDay(liveRows(record.gymReadings).filter(readable).map(coded)).map((timeOf) => ({
     ...record, gymReadings: record.gymReadings.map((row) => (readable(row) ? { ...row, observed_at: timeOf(coded(row)) } : row)),
   }));
 }
@@ -185,7 +188,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   const asDated = judgedAsDated(record);
   if (asDated.state === 'not_judged') return asDated;
   // No date can be known to be wrong, so none is corrected: a label has to stand on the record both ways (8243876119).
-  const judgings = [asDated, ...inOneSitting(record).map(judgedAsDated)].flatMap((each) => (each.state === 'judged' ? [each.answers] : []));
+  const judgings = [asDated, ...onOneDay(record).map(judgedAsDated)].flatMap((each) => (each.state === 'judged' ? [each.answers] : []));
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(asDated.answers.map((_, index) => strictest(judgings.flatMap((each) => each[index])))) });
 }
 

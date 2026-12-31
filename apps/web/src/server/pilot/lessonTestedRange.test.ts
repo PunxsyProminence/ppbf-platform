@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
-  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier, timesInOneSitting,
+  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier, timesOnOneDay,
   timingRestsOnOneReport, type CodedReading,
 } from './lessonTestedRange';
 import { seriesTimingBlockers } from './patterns/lessons';
@@ -515,32 +515,41 @@ describe('the limits', () => {
   });
 });
 
-describe('a session held in one sitting', () => {
+describe('every session on one day', () => {
   /** The readings' times under each middle, in the order given. */
-  const put = (readings: readonly CodedReading[]) => timesInOneSitting(readings).map((timeOf) => readings.map(timeOf));
+  const put = (readings: readonly CodedReading[]) => timesOnOneDay(readings).map((timeOf) => readings.map(timeOf));
+  const inYear = (year: string, time: string) => `${year}${time.slice(4)}`;
 
-  test('a reading far from the rest is put on their date, at its own time of day', () => {
+  test('a reading on another day than the middle one is put on that day, at its own time', () => {
     const rest = [at(10), at(10, '18:01:00'), at(10, '18:02:00')];
     for (const stray of [at(9, '18:03:00'), at(11, '18:03:00'), at(40, '18:03:00'), at(-400, '18:03:00')]) {
       expect(put([...session('s', stray, ...rest), ...on(12)])).toEqual([[at(10, '18:03:00'), ...rest, at(12), at(12, '18:30:00')]]);
     }
-    // A year below 1000: the gym's clock was 56 minutes off today's then, so the time of day is only near.
-    const [[year]] = put(session('s', `0026${at(10, '18:03:00').slice(4)}`, ...rest));
-    expect(Math.abs(Date.parse(year) - Date.parse(at(10, '18:03:00')))).toBeLessThan(3_600_000);
-    expect(year.slice(0, 10)).toBe('2026-06-11');
+    expect(put(session('s', at(11, '00:00:00'), ...rest))).toEqual([[at(10, '00:00:00'), ...rest]]);
+    // Nothing smaller than a second is lost: a revision is told by its moment.
+    expect(put(session('s', at(11).replace('.000Z', '.250Z'), ...rest))).toEqual([[at(10).replace('.000Z', '.250Z'), ...rest]]);
   });
 
-  test('up to twelve hours is one sitting, past midnight or not, and the classes of one day stay on it', () => {
-    expect(put([...session('late', at(3, '22:30:00'), at(4, '00:40:00')), ...session('long', at(6, '08:00:00'), at(6, '20:00:00'))])).toEqual([]);
-    expect(put(session('a day', at(6, '05:30:00'), at(6, '18:00:00'), at(6, '20:30:00')))).toEqual([]);
-    // Half past midnight, and the rest the evening before: the nearest date is the day after theirs, not theirs.
-    expect(put(session('s', at(3, '23:50:00'), at(3, '23:55:00'), at(8, '00:20:00')))).toEqual([[at(3, '23:50:00'), at(3, '23:55:00'), at(4, '00:20:00')]]);
+  test('however near it is: a session past midnight too, but not the classes of one day', () => {
+    expect(put(session('late', at(3, '23:50:00'), at(3, '23:55:00'), at(4, '00:20:00')))).toEqual([[at(3, '23:50:00'), at(3, '23:55:00'), at(3, '00:20:00')]]);
+    expect(put(session('early', at(6, '06:00:00'), at(6, '06:02:00'), at(5, '19:00:00')))).toEqual([[at(6, '06:00:00'), at(6, '06:02:00'), at(6, '19:00:00')]]);
+    expect(put(session('a day', at(6, '00:05:00'), at(6, '05:30:00'), at(6, '18:00:00'), at(6, '23:55:00')))).toEqual([]);
   });
 
-  test('with as many readings on two dates each is tried, and sessions are told apart by their id', () => {
+  test('with as many readings on two days each is tried, and sessions are told apart by their id', () => {
     const [here, there] = [at(5), at(9, '18:01:00')];
     expect(put(session('s', here, there))).toEqual([[here, at(5, '18:01:00')], [at(9), there]]);
     expect(put([...session('one', here), ...session('other', there)])).toEqual([]);
+  });
+
+  test('a year below 1000 is never the middle, however many readings have it', () => {
+    // The gym's clock was 56 minutes off today's then, so the time of day is only near.
+    const far = [at(10), at(10, '18:01:00'), at(10, '18:02:00')].map((time) => inYear('0026', time));
+    const [[first, ...others]] = put(session('s', ...far, at(10, '18:03:00')));
+    expect(first.slice(0, 10)).toBe('2026-06-11');
+    expect(Math.abs(Date.parse(first) - Date.parse(at(10)))).toBeLessThan(3_600_000);
+    expect(others.at(-1)).toBe(at(10, '18:03:00'));
+    expect(put(session('s', ...far))).toEqual([]);
   });
 
   test('across a clock change the time of day stays', () => {
