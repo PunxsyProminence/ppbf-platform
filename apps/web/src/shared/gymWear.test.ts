@@ -1,4 +1,4 @@
-import { wearPhase, wearShare, type WearingPhase } from './gymWear';
+import { ownWear, wearPhase, wearShare, type WearingPhase } from './gymWear';
 
 const phase = (phase_id: string, started_on: string, ended_on: string | null): WearingPhase => ({ phase_id, started_on, ended_on });
 
@@ -42,4 +42,19 @@ it('is never more than all of it, less than nothing, or not a number', () => {
   expect(wearShare(phase('x', '2026-01-05', '2026-01-10'), '2027-01-01')).toBe(1);
   expect(wearShare(phase('x', '2026-01-05', '2026-01-10'), '2025-01-01')).toBe(0);
   expect(wearShare(phase('x', 'soon', 'later'), '2026-01-01')).toBe(0);
+});
+
+it("an athlete's own phone: nothing before the first minute, a mark about every ten hours, all of it at two thousand, and never back", () => {
+  expect([0, -5, NaN, Infinity].map(ownWear)).toEqual([0, 0, 0, 0]);
+  expect(ownWear(2000 * 60)).toBe(1);
+  expect(ownWear(9000 * 60)).toBe(1);
+  let before = 0;
+  for (let hours = 10; hours <= 2000; hours += 10) {
+    const now = ownWear(hours * 60);
+    expect(now).toBeGreaterThan(before);
+    expect(now - before).toBeLessThan(0.05);
+    before = now;
+  }
+  // As in the mockup the owner approved: a year of two hours a week is about a sixth of the way.
+  expect(ownWear(100 * 60)).toBeCloseTo(0.166, 3);
 });

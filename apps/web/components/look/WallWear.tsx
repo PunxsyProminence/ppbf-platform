@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import { lazy, Suspense, useSyncExternalStore } from 'react';
 
+import { useOwnWear } from './ownWear';
 import { useRoomLook } from './roomLook';
 import { staysClean } from './wear/marks';
 import { subscribeWear, wearNow } from './wearShare';
@@ -11,7 +12,7 @@ import { subscribeWear, wearNow } from './wearShare';
  * THE GYM WEARS OVER THE LENGTH OF A PROGRAM: by time, not by how many people come.
  * Small marks, often, a little more each week, heaviest at the end; then it starts
  * over with the next program. An athlete's own phone ages with that athlete's logged
- * hours, and never starts over.
+ * hours instead, and never starts over (./ownWear.ts).
  *
  * This hangs once, in app/layout.tsx, and draws what has landed by now (./wear). At
  * nothing it puts nothing on the page and loads nothing: the drawing is a file of its
@@ -26,7 +27,8 @@ const Drawn = lazy(() => import('./wear/DrawnWear'));
 export default function WallWear({ gym = 0 }: { readonly gym?: number }) {
   const pathname = usePathname();
   const newLook = useRoomLook('house') === 'new';
-  const share = useSyncExternalStore(subscribeWear, () => wearNow(gym), () => 0);
+  const real = useOwnWear(newLook) ?? gym;
+  const share = useSyncExternalStore(subscribeWear, () => wearNow(real), () => 0);
   if (!newLook || share <= 0 || staysClean(pathname)) return null;
   return <Suspense fallback={null}><Drawn share={share} pathname={pathname} /></Suspense>;
 }
