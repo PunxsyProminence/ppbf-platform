@@ -117,9 +117,12 @@ beforeEach(() => {
 });
 let stop = () => {};
 afterEach(() => { stop(); stop = () => {}; document.body.innerHTML = ''; });
+/** What has been asked for, to be drawn. */
+let needed: string[] = [];
 function open(inside: string) {
   document.body.innerHTML = `<div data-room="floor"><main>${inside}</main></div>`;
-  stop = stamp(document.querySelector<HTMLElement>('[data-room]')!, 'floor');
+  needed = [];
+  stop = stamp(document.querySelector<HTMLElement>('[data-room]')!, 'floor', (mark) => { needed.push(mark); });
 }
 const main = () => document.querySelector('main')!;
 /** What the browser has been told of by now is looked at. */
@@ -174,6 +177,20 @@ describe('what is worn', () => {
     open(paper('one', 'Class tonight'));
     const fit = () => document.getElementById('one')!.getAttribute('data-worn-fit');
     for (const [width, height, is] of [[1186, 92, 'wide'], [323, 92, 'narrow'], [100, 92, ''], [323, 40, '']] as const) { told(width, height); expect([width, height, fit()]).toEqual([width, height, is]); }
+  });
+
+  it('asks for the picture of each thing that is worn: a sheet once its width is known, for that width, and nothing for what is clean', async () => {
+    open(`${paper('one', 'Class tonight', '<a class="btn" id="go">Go</a>')}<div class="chalkboard" id="two">Bags</div>${paper('three', 'Injuries')}`);
+    const { one, go, two } = worn();
+    expect([...needed].sort()).toEqual([go, two].sort());
+    told(323, 92);
+    told(323, 40); // too low for any
+    told(1186, 92);
+    expect(needed.slice(2)).toEqual([`${one}/narrow`, `${one}/wide`]);
+    main().insertAdjacentHTML('beforeend', paper('four', 'News'));
+    await settle();
+    told(323, 92);
+    expect(needed.slice(4)).toEqual([`${one}/narrow`, `${worn().four}/narrow`]);
   });
 
   it('listens to nothing once the wear is gone', async () => {

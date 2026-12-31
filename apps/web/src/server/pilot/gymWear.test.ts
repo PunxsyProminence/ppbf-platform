@@ -53,7 +53,7 @@ it("goes by the gym's day, not by the clock in Greenwich", async () => {
   expect(await gymWearToday(at('2026-01-07T05:01:00Z'))).toBe(0.6);
 });
 
-it('a database that never answers holds the first page for two and a half seconds and no other, and is asked once', async () => {
+it('a database that never answers holds the first page for two and a half seconds and no other, and is asked again after a minute', async () => {
   jest.useFakeTimers({ doNotFake: ['setImmediate'] });
   try {
     read.mockReturnValue(new Promise(() => {}));
@@ -65,8 +65,10 @@ it('a database that never answers holds the first page for two and a half second
     jest.advanceTimersByTime(200);
     await landed();
     expect(share).toBe(0);
-    for (const when of ['17:00:03', '17:02:00', '17:30:00']) expect(await gymWearToday(at(`2026-01-06T${when}Z`))).toBe(0);
-    expect(read).toHaveBeenCalledTimes(1);
+    for (const [when, times] of [['17:00:03', 1], ['17:00:59', 1], ['17:01:00', 2], ['17:01:30', 2], ['17:30:00', 3]] as const) {
+      expect(await gymWearToday(at(`2026-01-06T${when}Z`))).toBe(0);
+      expect([when, read.mock.calls.length]).toEqual([when, times]);
+    }
     // Whoever saves a date is not held for longer either.
     let saved = false;
     void gymDatesChanged(at('2026-01-06T17:30:00Z')).then(() => { saved = true; });
@@ -110,9 +112,45 @@ it('has one read running at a time: saves that come meanwhile are followed by on
   await saved;
   expect(await gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
   expect(read).toHaveBeenCalledTimes(2);
-  // And the next save after that has a read of its own.
+  // The next save has a read of its own, and one that comes while that is running has one more after it.
   void gymDatesChanged(at('2026-01-06T17:00:07Z'));
-  expect(read).toHaveBeenCalledTimes(3);
+  expect(done).toHaveLength(3);
+  void gymDatesChanged(at('2026-01-06T17:00:08Z'));
+  done[2]([WINTER]);
+  await landed();
+  expect(done).toHaveLength(4);
+  done[3]([{ ...WINTER, ended_on: '2026-01-21' }]);
+  await landed();
+  expect(await gymWearToday(at('2026-01-06T17:00:09Z'))).toBe(0.25);
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+it('has no gap in which a save starts a read beside another: whenever it comes, what was saved last counts', async () => {
+  // A save after every single step of the read before it.
+  for (let steps = 0; steps < 12; steps += 1) {
+    clearGymWear(); read.mockReset();
+    let end = '2026-01-11'; let open = 0; let most = 0;
+    read.mockImplementation(async () => { open += 1; most = Math.max(most, open); const seen = end; await Promise.resolve(); await Promise.resolve(); open -= 1; return [{ ...WINTER, ended_on: seen }]; });
+    void gymDatesChanged(at('2026-01-06T17:00:00Z'));
+    for (let i = 0; i < steps; i += 1) await Promise.resolve();
+    end = '2026-01-21';
+    await Promise.all([gymDatesChanged(at('2026-01-06T17:00:01Z')), gymDatesChanged(at('2026-01-06T17:00:01Z'))]);
+    expect([steps, most, await gymWearToday(at('2026-01-06T17:00:02Z'))]).toEqual([steps, 1, 0.25]);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(3);
+  }
+});
+
+it('does not listen to a read it has given up on', async () => {
+  let late: (phases: object[]) => void = () => {};
+  read.mockResolvedValueOnce([]);
+  await gymWearToday(at('2026-01-06T17:00:00Z'));
+  read.mockReturnValueOnce(new Promise((answer) => { late = answer; }));
+  void gymWearToday(at('2026-01-06T17:02:00Z'));
+  read.mockResolvedValueOnce([WINTER]);
+  await gymDatesChanged(at('2026-01-06T17:04:00Z'));
+  late([{ ...WINTER, ended_on: '2026-01-21' }]);
+  await landed();
+  expect(await gymWearToday(at('2026-01-06T17:04:01Z'))).toBe(0.5);
 });
 
 it('is one for the whole server: a save through a route reaches the copy of this module that the pages have', async () => {

@@ -7,7 +7,7 @@
 
 import { bare, whole } from './compose';
 import { makeEasel } from './easel';
-import { rule } from './rules';
+import * as rules from './rules';
 
 /** The browser's idle time, by hand: each turn is as long as is said here. */
 let turns: ((idle: { timeRemaining: () => number }) => void)[] = [];
@@ -20,7 +20,7 @@ beforeEach(() => {
   jest.spyOn(performance, 'now').mockImplementation(() => (clock += step));
 });
 afterEach(() => { jest.restoreAllMocks(); });
-const says = (mark: string, share: number, room: Parameters<typeof whole>[2]) => rule(mark, whole(mark, share, room), room === 'cabinet');
+const says = (mark: string, share: number, room: Parameters<typeof whole>[2]) => rules.rule(mark, whole(mark, share, room), room === 'cabinet');
 let nth = 0;
 /** A share of its own for each test: what was drawn before for a share is kept. */
 const fresh = () => { nth += 1; return 0.5 + nth / 1000; };
@@ -83,6 +83,38 @@ it('starts clean in another room, and has the one it came from ready at once', (
   easel.need('card');
   expect(easel.drawn()).toEqual(floor);
   expect(turns).toEqual([]);
+});
+
+it('leaves out a picture that goes wrong, and draws the rest', () => {
+  const easel = makeEasel(); const share = fresh();
+  const wrong = jest.spyOn(rules, 'rule').mockImplementationOnce(() => { throw new Error('no wall today'); });
+  easel.turn(share, 'floor'); easel.need('card');
+  allTurns();
+  wrong.mockRestore();
+  expect(easel.drawn()).toEqual([['card', says('card', share, 'floor')]]);
+  expect(turns).toEqual([]);
+});
+
+it('does not hang the wall of a room that was left half done in the next one', () => {
+  const easel = makeEasel(); const share = fresh();
+  step = 100;
+  easel.turn(share, 'floor'); turn(); turn(); turn();
+  easel.turn(share, 'corner');
+  allTurns();
+  expect(Object.fromEntries(easel.drawn()).wall).toBe(says('wall', share, 'corner'));
+});
+
+it('does not keep a picture begun for one share as the picture of another', () => {
+  const easel = makeEasel(); const share = fresh(); const later = fresh();
+  step = 100;
+  easel.turn(share, 'floor'); turn(); turn(); turn();
+  easel.turn(later, 'floor');
+  while (easel.drawn().length === 0) turn();
+  expect(easel.drawn()).toEqual([['wall', says('wall', share, 'floor')]]); // it was begun, so it is finished, and shown until the new one is
+  easel.turn(later, 'corner'); easel.turn(later, 'floor');
+  expect(easel.drawn()).toEqual([]);
+  allTurns();
+  expect(easel.drawn()).toEqual([['wall', says('wall', later, 'floor')]]);
 });
 
 it('stops where it is left, and goes on when it is taken up again', () => {

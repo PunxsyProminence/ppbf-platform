@@ -15,9 +15,12 @@ import { listPhases } from './programPhases';
 const FRESH_MS = 60_000;
 /** The longest anybody waits for a read, as long as for the gym's profile. The read itself goes on. */
 const WAIT_MS = 2_500;
+/** A read with no answer for this long is given up on, and what it says after that is not listened to. */
+const LOST_MS = 60_000;
 
-interface Known { held: readonly WearingPhase[]; askedAt: number; reading?: Promise<void>; next?: Promise<void>; first?: Promise<void> }
-const unread = (): Known => ({ held: [], askedAt: Number.NEGATIVE_INFINITY });
+interface Reading { since: number; done: Promise<void> }
+interface Known { held: readonly WearingPhase[]; askedAt: number; saves: number; reading?: Reading; first?: Promise<void> }
+const unread = (): Known => ({ held: [], askedAt: Number.NEGATIVE_INFINITY, saves: 0 });
 /**
  * One for the whole server, not one for each copy of this module: the pages and the API routes are given copies of their
  * own, and a date saved through a route has to reach the pages (as in shadowJobWorker.ts).
@@ -35,22 +38,29 @@ interface Asked { now?: () => number; databaseConfigured?: boolean }
 // With no database (a fresh checkout, the browser tests' server) there is nothing to ask, as in organizationProfileStore.
 const configured = (asked: Asked) => asked.databaseConfigured ?? Boolean(process.env.AZURE_POSTGRES_CONNECTION_STRING?.trim());
 
-/** One read. It never rejects: what was read last stands. */
-function read(now: number): Promise<void> {
+/**
+ * Reads, and reads once more if a date was saved meanwhile, for that read may have begun before the save. One of these at a
+ * time, however many saves there are. It never rejects: what was read last stands.
+ */
+function read(now: () => number): Promise<void> {
   const it = known();
-  it.askedAt = now;
-  it.reading = listPhases(OPERATING_ORGANIZATION_ID)
-    .then((phases) => { it.held = phases; }, () => undefined)
-    .finally(() => { it.reading = undefined; });
-  return it.reading;
+  const mine: Reading = { since: now(), done: Promise.resolve() };
+  it.reading = mine;
+  mine.done = (async () => {
+    let saves: number;
+    do {
+      saves = it.saves;
+      it.askedAt = mine.since = now();
+      const phases = await listPhases(OPERATING_ORGANIZATION_ID).catch(() => null);
+      if (it.reading !== mine) return;
+      if (phases) it.held = phases;
+    } while (saves !== it.saves);
+    it.reading = undefined;
+  })();
+  return mine.done;
 }
-/** The one that is running may have begun before the save, so one more follows it: one, however many saves there were. */
-function readAgain(now: () => number): Promise<void> {
-  const it = known();
-  if (!it.reading) return read(now());
-  it.next ??= it.reading.then(() => { it.next = undefined; return it.reading ?? read(now()); });
-  return it.next;
-}
+/** The read that is running, if it may still be answered. */
+const running = (it: Known, now: number) => (it.reading && now - it.reading.since < LOST_MS ? it.reading : undefined);
 
 function notForLong(reading: Promise<void>): Promise<void> {
   let bell: ReturnType<typeof setTimeout>;
@@ -59,9 +69,10 @@ function notForLong(reading: Promise<void>): Promise<void> {
 
 export async function gymWearToday(asked: Asked = {}): Promise<number> {
   const it = known();
-  const now = (asked.now ?? Date.now)();
-  if (configured(asked) && !it.reading && now - it.askedAt >= FRESH_MS) {
-    const reading = read(now);
+  const clock = asked.now ?? Date.now;
+  const now = clock();
+  if (configured(asked) && !running(it, now) && now - it.askedAt >= FRESH_MS) {
+    const reading = read(clock);
     it.first ??= notForLong(reading);
   }
   await it.first;
@@ -71,5 +82,9 @@ export async function gymWearToday(asked: Asked = {}): Promise<number> {
 
 /** The operating gym's phases were changed: the next page is drawn by what they are now. */
 export async function gymDatesChanged(asked: Asked = {}): Promise<void> {
-  if (configured(asked)) await notForLong(readAgain(asked.now ?? Date.now));
+  if (!configured(asked)) return;
+  const it = known();
+  const clock = asked.now ?? Date.now;
+  it.saves += 1;
+  await notForLong(running(it, clock())?.done ?? read(clock));
 }

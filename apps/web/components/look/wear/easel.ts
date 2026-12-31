@@ -68,10 +68,13 @@ export function makeEasel(): Easel {
         now = { mark, at: share, slowly: drawing(mark, share, room!) };
       }
       const { mark, at, slowly } = now;
-      const step = slowly.next();
-      if (!step.done) continue;
+      let says = '';
+      try {
+        const step = slowly.next();
+        if (!step.done) continue;
+        says = rule(mark, step.value, room === 'cabinet');
+      } catch { /* That picture is left out, and the rest are drawn. */ }
       now = null; finished = true;
-      const says = rule(mark, step.value, room === 'cabinet');
       done.set(mark, { says, at });
       if (at === share) {
         kept.set(place(mark), says);
