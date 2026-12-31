@@ -1265,7 +1265,7 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
   },
   {
-    id: 'wider-edge-pooling-order', why: 'the wider range, on TIE\'s edge the other way: here the scatter between episodes falls short of each episode\'s reading-error figure less TIE by the last bit, so the simple figure is kept. B\'s episodes come first: groups pooled in key order, or each episode\'s readings after before before, move a bit',
+    id: 'wider-edge-pooling-order', why: 'the wider range, on TIE\'s edge both ways: the scatter between episodes falls short of the reading-error figure less TIE by the last bit for each episode and for A, which keep the simple figure on the spread\'s 56 degrees of freedom, and meets it exactly for B, which takes the wider on 5. B\'s episodes come first: groups pooled in key order, or each episode\'s readings after before before, move a bit',
     episodes: lay([[B, [3, 3, 4, 2, 1], [5, 2, 5, 3, 4]], [B, [3, 2, 2, 5, 2], [1, 1, 4, 4, 3]], [B, [2, 5, 2, 4, 1], [5, 4, 3, 3, 1]],
       [A, [1, 2, 5, 5, 4], [5, 4, 5, 4, 5]], [A, [5, 3, 5, 5, 4], [3, 1, 1, 4, 4]], [A, [5, 2, 2, 1, 1], [4, 4, 5, 4, 3]], [A, [5, 3, 2, 4, 1], [3, 5, 4, 1, 1]]]),
     standings: allClear(KA, KB), values: { ...VALUES, allowance: 2.2136969696991824 }, arms: WIDER,

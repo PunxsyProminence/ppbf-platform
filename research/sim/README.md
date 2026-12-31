@@ -298,9 +298,9 @@ U+1F94A comes before U+E000. A case that throws is held to its colon there, and 
 
 The t multiple comes from `recurrence.beta_quantile`, whose bisection stops at 1e-12, with `log`, `exp` and `log1p`
 from Python's own maths library. Where one rounds its last bit differently from Node's, t can move by up to about 5e-10
-of itself: at df 1 to 400, with 150 confidences each from 0.001 to 0.999, 6 of 60,000 values moved more than 1e-12. No
-golden case does. Where t moves, an answer can move only when a bound lies within that change of t, times the standard
-error, of the figure it is tested against: a tie, or all but one. For example, at df 1 and confidence 0.5 t is exactly 1, and a change of -0.3 with a spread of 0.3 puts the top of its range at exactly 0: the
+of itself: at df 1 to 400, with confidences 0.001 to 0.995 in steps of 0.007 and seven usual ones, 6 of 60,000 values
+moved more than 1e-12. No golden case does. Where t moves, an answer can move only when a bound lies within that change
+of t, times the standard error, of the figure it is tested against: within about 5e-10 of the half-width. For example, at df 1 and confidence 0.5 t is exactly 1, and a change of -0.3 with a spread of 0.3 puts the top of its range at exactly 0: the
 app works it out as -2.7e-13 and the copy as +2.7e-13. Unlike recurrence's `TIE_BAND`, the comparison has no tie band
 at these bounds, and is kept as it is (#3240, 8254917961). So answers are exact on every golden case, and on random
 inputs given the same t, but not on every input.

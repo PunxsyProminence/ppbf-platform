@@ -121,4 +121,6 @@ def test_option_key_is_javascripts_json():
     assert [twin._number_text(x) for x in (1.0, 1e21, 1.5e-7, 0.000001, 123.0e-2)] == ["1", "1e+21", "1.5e-7", "0.000001", "1.23"]
     # A negative reaches the text only through a confidence given as a list; Node's String() gives these.
     assert [twin._number_text(x) for x in (-1.5, -1e21, -1.5e-7, -0.000001)] == ["-1.5", "-1e+21", "-1.5e-7", "-0.000001"]
+    # A list's text as String() writes it: items joined by commas, null and undefined as nothing.
+    assert [twin._text(["", 0.9]), twin._text([None, 0.9])] == [",0.9", ",0.9"]
     assert math.isnan(float("nan")) and twin._json_text(float("nan")) == "null"

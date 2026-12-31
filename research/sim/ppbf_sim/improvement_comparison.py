@@ -28,8 +28,9 @@ Parity details that matter:
 * ``Object.hasOwn`` of a list finds its indexes as JavaScript writes them: settings [x] give x for an id of "0". A
   list's length, like a text's characters, has no field to read, so it reads as nothing either way.
 * The single-case policy and rule go through the ``single_case`` copy and keep its gaps: a ``ratifiedAt`` that only
-  JavaScript's ``Date`` reads (``js_compat.parse_ms``) is refused, and a policy given as a list is refused with
-  ``SCD_POLICY_MISSING`` where the TypeScript names its ``policyVersion``.
+  JavaScript's ``Date`` reads (``js_compat.parse_ms``) is refused, a policy given as a list is refused with
+  ``SCD_POLICY_MISSING`` where the TypeScript names its ``policyVersion``, and a rule given as a list with another
+  message after ``CDC_RULE_INVALID:``.
 """
 
 from __future__ import annotations
