@@ -13,16 +13,16 @@ export const ROOMS = [
 export type HouseRoom = (typeof ROOMS)[number];
 
 const DOORS: readonly (readonly [HouseRoom, readonly string[]])[] = [
-  // The gym's TV and the paper sheets draw themselves.
-  ['plain', ['/wall', '/print']],
+  // The gym's TV draws itself.
+  ['plain', ['/wall']],
   ['cabinet', ['/coach/drills']],
-  ['corner', ['/athlete/dashboard', '/dashboard', '/athlete/mental-skills']],
+  ['corner', ['/athlete/dashboard', '/dashboard', '/athlete/mental-skills', '/coach/intelligence', '/coach/athlete-intelligence']],
   ['locker', ['/athlete', '/earned', '/profile', '/workspace', '/coach/development', '/coach/credentials', '/staff-credentials']],
   ['family', ['/parent', '/coach/parent-resources']],
   ['plans', ['/coach/class-plans', '/coach/session-scripts', '/coach/workout-templates', '/coach/development-blocks', '/coach/floor-groups', '/schedule']],
   ['book', [
     '/coach/passbook', '/coach/passbook-gaps', '/coach/assessments', '/coach/mental-skills', '/coach/cohorts', '/coach/adult-pathway',
-    '/coach/disciplines', '/coach/athlete-intelligence', '/coach/progression-intelligence', '/coach/performance-analytics',
+    '/coach/disciplines', '/coach/progression-intelligence', '/coach/performance-analytics',
   ]],
   ['shelf', ['/coach/cue-library', '/coach/regression-library', '/coach/constraint-library', '/coach/library', '/coach/doctrine']],
   ['goodwork', ['/names', '/coach/recognition', '/coach/locker', '/coach/cards', '/coach/one-percent-club', '/coach/behavior-standards']],
@@ -32,7 +32,7 @@ const DOORS: readonly (readonly [HouseRoom, readonly string[]])[] = [
   ]],
   ['film', ['/coach/video-analysis', '/coach/video-publications', '/coach/portrait-review', '/coach/calibration', '/coach/visualization', '/admin/portrait-review', '/admin/video-compliance']],
   ['office', [
-    '/chalkboard', '/coach/intelligence', '/coach/stopped-coming', '/coach/barriers-and-attendance', '/coach/decision-loop', '/coach/intervention-protocols',
+    '/chalkboard', '/coach/stopped-coming', '/coach/barriers-and-attendance', '/coach/decision-loop', '/coach/intervention-protocols',
     '/coach/intervention-executions', '/coach/intervention-review',
   ]],
   ['floor', ['/coach']],
@@ -50,7 +50,8 @@ const DOORS: readonly (readonly [HouseRoom, readonly string[]])[] = [
   ['board', ['/board', '/admin/board-seats']],
   ['setup', ['/admin', '/operations/setup']],
   ['away', ['/operations']],
-  ['files', ['/audit', '/evidence', '/rabbit-holes', '/research', '/knowledge-graph', '/library']],
+  // On /print the two sheets are the paper itself, and nothing here repaints them: its <main> says data-look="new".
+  ['files', ['/print', '/audit', '/evidence', '/rabbit-holes', '/research', '/knowledge-graph', '/library']],
   ['night', ['/shadow']],
   ['teach', ['/teach-shadow']],
   ['street', ['/']],

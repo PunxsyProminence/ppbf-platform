@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { subscribeSessionChange } from '@/src/lib/sessionChanged';
+
+import s from './TestTable.module.css';
 
 // THE QUARTERLY TEST DAY (OD-2026-10-17-026: "A: 20-m shuttle (Rec.)", and
 // (b) the coach-entered standing height; the jumps as OD-2026-10-04-020 rules
@@ -260,7 +263,14 @@ function isRecordableDay(value: string): boolean {
   return isCompleteDay(value) && value >= FIRST_DAY && (!today || value <= today);
 }
 
-function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
+/** The sheet that lies first on the table in the new look: the date and whose numbers, with what the page says about each. */
+function Slip({ on, children }: { readonly on: boolean; readonly children: ReactNode }) {
+  return on ? <div data-paper="" className={s.slip}>{children}</div> : <>{children}</>;
+}
+
+function TestDayForm({ table, who, notice, askSignedIn, onOtherOwner }: {
+  /** The new look: the test-day table. */
+  readonly table: boolean;
   readonly who: SignedIn;
   readonly notice: string | null;
   readonly askSignedIn: () => Promise<SignedIn | null>;
@@ -596,93 +606,95 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
 
   return (
     <>
-      <label className="block space-y-[var(--s1)]">
-        <span className="t-label block">Test date</span>
-        <input
-          type="date"
-          value={date}
-          max={gymDayIso() ?? undefined}
-          disabled={busy}
-          onChange={(event) => {
-            setDate(event.target.value);
-            setOpenedOnUnanswered(false);
-          }}
-          className="input input--kiosk"
-        />
-      </label>
-      {/* Always on the page, like the class lines below, so what lands in it is read out. */}
-      <div aria-live="polite" data-testid="unanswered-line">
-        {roster && afterToday.length > 0 ? (
-          <div className="alert alert--warning">
-            <span className="alert-icon" aria-hidden="true">▲</span>
-            <div className="alert-body">
-              <p className="alert-title">Check the date on this device</p>
-              <p className="alert-msg">
-                {`This device says today is ${dayWords(today ?? '')}, but an earlier press for ${afterToday.map(dayWords).join(', ')} got no answer and may have saved. `
-                  + 'If the device is wrong, correct its date and reload this page before saving. If it is right, choose the test date yourself.'}
-              </p>
-            </div>
-          </div>
-        ) : null}
-        {roster && unanswered.includes(date) ? (
-          <p className="t-body">
-            {`The test date is set to ${dayWords(date)}. An earlier press for it got no answer and may have saved. To finish it, `
-              + 'enter its numbers again and press Save test day. For another day, or if this date was a mistake, change the test date first.'}
-          </p>
-        ) : null}
-        {roster && openedOnUnanswered && !unanswered.includes(date) ? (
-          <p className="t-body">{`The test date is still set to ${dayWords(date)}. For another day, change the test date first.`}</p>
-        ) : null}
-        {roster && otherUnanswered.length > 0 ? (
-          <p className="t-body">
-            {`An earlier press for ${otherUnanswered.join(', ')} got no answer and may have saved. To finish it, choose `
-              + `${otherUnanswered.length === 1 ? 'that test date' : 'each of those test dates'}, enter its numbers again and press Save test day. If you chose that date by mistake, do not save on it again.`}
-          </p>
-        ) : null}
-      </div>
-
-      {roster && roster.length > 0 && classOptions.length > 0 ? (
+      <Slip on={table}>
         <label className="block space-y-[var(--s1)]">
-          <span className="t-label block">Whose numbers</span>
-          <select
-            value={chosenClass ? chosenClass.class_id : ''}
+          <span className="t-label block">Test date</span>
+          <input
+            type="date"
+            value={date}
+            max={gymDayIso() ?? undefined}
             disabled={busy}
-            onChange={(event) => setClassId(event.target.value)}
-            className="select input--kiosk"
-          >
-            <option value="">Everyone you can record for</option>
-            {classOptions.map((item) => (
-              <option key={item.class_id} value={item.class_id}>{classLabel(item)}</option>
-            ))}
-          </select>
+            onChange={(event) => {
+              setDate(event.target.value);
+              setOpenedOnUnanswered(false);
+            }}
+            className="input input--kiosk"
+          />
         </label>
-      ) : null}
-      {/* "Whose numbers" lines (review of #2057). One live region that is always on the page, so
-          what lands in it is read out: a region inserted with its text already in it often is not.
-          aria-live, not a status role, so these lines are not taken for the page's loading or save status. */}
-      <div aria-live="polite" data-testid="class-lines" className="space-y-[var(--s2)]">
-        {roster && roster.length > 0 && classData === 'failed' ? (
-          /* A failed class read is a degraded page, not an empty answer: a warning with a glyph and
-             a title (the roster still loaded, so it is not a refusal). */
-          <div className="alert alert--warning">
-            <span className="alert-icon" aria-hidden="true">▲</span>
-            <div className="alert-body">
-              <p className="alert-title">Classes not loaded</p>
-              <p className="alert-msg">The classes could not be loaded, so everyone you can record for is listed.</p>
+        {/* Always on the page, like the class lines below, so what lands in it is read out. */}
+        <div aria-live="polite" data-testid="unanswered-line">
+          {roster && afterToday.length > 0 ? (
+            <div className="alert alert--warning">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">Check the date on this device</p>
+                <p className="alert-msg">
+                  {`This device says today is ${dayWords(today ?? '')}, but an earlier press for ${afterToday.map(dayWords).join(', ')} got no answer and may have saved. `
+                    + 'If the device is wrong, correct its date and reload this page before saving. If it is right, choose the test date yourself.'}
+                </p>
+              </div>
             </div>
-          </div>
+          ) : null}
+          {roster && unanswered.includes(date) ? (
+            <p className="t-body">
+              {`The test date is set to ${dayWords(date)}. An earlier press for it got no answer and may have saved. To finish it, `
+                + 'enter its numbers again and press Save test day. For another day, or if this date was a mistake, change the test date first.'}
+            </p>
+          ) : null}
+          {roster && openedOnUnanswered && !unanswered.includes(date) ? (
+            <p className="t-body">{`The test date is still set to ${dayWords(date)}. For another day, change the test date first.`}</p>
+          ) : null}
+          {roster && otherUnanswered.length > 0 ? (
+            <p className="t-body">
+              {`An earlier press for ${otherUnanswered.join(', ')} got no answer and may have saved. To finish it, choose `
+                + `${otherUnanswered.length === 1 ? 'that test date' : 'each of those test dates'}, enter its numbers again and press Save test day. If you chose that date by mistake, do not save on it again.`}
+            </p>
+          ) : null}
+        </div>
+
+        {roster && roster.length > 0 && classOptions.length > 0 ? (
+          <label className="block space-y-[var(--s1)]">
+            <span className="t-label block">Whose numbers</span>
+            <select
+              value={chosenClass ? chosenClass.class_id : ''}
+              disabled={busy}
+              onChange={(event) => setClassId(event.target.value)}
+              className="select input--kiosk"
+            >
+              <option value="">Everyone you can record for</option>
+              {classOptions.map((item) => (
+                <option key={item.class_id} value={item.class_id}>{classLabel(item)}</option>
+              ))}
+            </select>
+          </label>
         ) : null}
-        {roster && roster.length > 0 && classData && classData !== 'failed' && classOptions.length === 0 ? (
-          <p className="t-body">
-            No class on this date has a register you can pick from here, so everyone you can record for is listed.
-          </p>
-        ) : null}
-        {chosenClass ? (
-          <p className="t-body">
-            {`Registered for, or marked Present on, ${chosenClass.title}, whom you can record for: ${chosenClass.athletes.size}. An athlete with a number typed stays listed.`}
-          </p>
-        ) : null}
-      </div>
+        {/* "Whose numbers" lines (review of #2057). One live region that is always on the page, so
+            what lands in it is read out: a region inserted with its text already in it often is not.
+            aria-live, not a status role, so these lines are not taken for the page's loading or save status. */}
+        <div aria-live="polite" data-testid="class-lines" className="space-y-[var(--s2)]">
+          {roster && roster.length > 0 && classData === 'failed' ? (
+            /* A failed class read is a degraded page, not an empty answer: a warning with a glyph and
+               a title (the roster still loaded, so it is not a refusal). */
+            <div className="alert alert--warning">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">Classes not loaded</p>
+                <p className="alert-msg">The classes could not be loaded, so everyone you can record for is listed.</p>
+              </div>
+            </div>
+          ) : null}
+          {roster && roster.length > 0 && classData && classData !== 'failed' && classOptions.length === 0 ? (
+            <p className="t-body">
+              No class on this date has a register you can pick from here, so everyone you can record for is listed.
+            </p>
+          ) : null}
+          {chosenClass ? (
+            <p className="t-body">
+              {`Registered for, or marked Present on, ${chosenClass.title}, whom you can record for: ${chosenClass.athletes.size}. An athlete with a number typed stays listed.`}
+            </p>
+          ) : null}
+        </div>
+      </Slip>
 
       {/* Always on the page, so the line is read out when it lands. */}
       <div aria-live="polite">
@@ -706,35 +718,43 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           </div>
         </div>
       ) : roster === null ? (
-        <p className="t-body" role="status">Loading the roster…</p>
+        <p className={table ? `t-body ${s.note}` : 't-body'} data-paper={table ? '' : undefined} role="status">Loading the roster…</p>
       ) : roster.length === 0 ? (
-        <p className="t-body">No athletes you can record a test day for.</p>
+        <p className={table ? `t-body ${s.note}` : 't-body'} data-paper={table ? '' : undefined}>No athletes you can record a test day for.</p>
       ) : (
-        <ul className="space-y-[var(--s3)]">
+        <ul className={table ? s.cards : 'space-y-[var(--s3)]'}>
           {(shownRoster ?? roster).map((athlete) => {
             const name = nameOf(athlete.athlete_id);
-            return (
+            const box = (field: (typeof FIELDS)[number]) => (
+              <label key={field.key} className="block space-y-[var(--s1)]">
+                <span className="t-label block">{field.label}</span>
+                <input
+                  type="text"
+                  inputMode={field.inputMode}
+                  autoComplete="off"
+                  aria-label={`${name}: ${field.label}`}
+                  value={cells[athlete.athlete_id]?.[field.key] ?? ''}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setCells((prev) => ({ ...prev, [athlete.athlete_id]: { ...prev[athlete.athlete_id], [field.key]: value } }));
+                  }}
+                  className="input input--kiosk w-full"
+                />
+              </label>
+            );
+            // What is measured with the tape lies on the tape, and the shuttle run on its lane.
+            return table ? (
+              <li key={athlete.athlete_id} data-paper="" className={s.card}>
+                <p className="t-body">{name}</p>
+                <div className={s.tape}>{FIELDS.filter((field) => field.key.endsWith('_cm')).map(box)}</div>
+                <div className={s.lane}>{FIELDS.filter((field) => !field.key.endsWith('_cm')).map(box)}</div>
+              </li>
+            ) : (
               <li key={athlete.athlete_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                 <p className="t-body font-semibold text-[color:var(--bone-100)]">{name}</p>
                 <div className="mt-[var(--s2)] grid grid-cols-2 gap-[var(--s2)] sm:grid-cols-5">
-                  {FIELDS.map((field) => (
-                    <label key={field.key} className="block space-y-[var(--s1)]">
-                      <span className="t-label block">{field.label}</span>
-                      <input
-                        type="text"
-                        inputMode={field.inputMode}
-                        autoComplete="off"
-                        aria-label={`${name}: ${field.label}`}
-                        value={cells[athlete.athlete_id]?.[field.key] ?? ''}
-                        disabled={busy}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          setCells((prev) => ({ ...prev, [athlete.athlete_id]: { ...prev[athlete.athlete_id], [field.key]: value } }));
-                        }}
-                        className="input input--kiosk w-full"
-                      />
-                    </label>
-                  ))}
+                  {FIELDS.map(box)}
                 </div>
               </li>
             );
@@ -743,13 +763,14 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       )}
 
       {roster && roster.length > 0 && (
-        <button type="button" className="btn btn--kiosk" disabled={busy} onClick={() => void save()}>
+        <button type="button" className={table ? `btn btn--kiosk ${s.save}` : 'btn btn--kiosk'} disabled={busy} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Save test day'}
         </button>
       )}
       {/* A message that can name athletes goes with the roster. */}
       {message && (!disowned || message.namesNoOne) && (
-        <div role={message.kind === 'refused' ? 'alert' : 'status'} className="t-body space-y-[var(--s1)]">
+        <div role={message.kind === 'refused' ? 'alert' : 'status'} data-paper={table ? '' : undefined}
+          className={table ? `t-body ${s.said} ${message.kind === 'saved' ? s.kept : ''}` : 't-body space-y-[var(--s1)]'}>
           <p>{message.text}</p>
           {message.also && message.also.length > 0 && (
             <>
@@ -766,7 +787,7 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
 }
 
 /** The form of whoever is signed in: another coach or gym gets a new form, with their own held saves. */
-function TestDayForSignedIn() {
+function TestDayForSignedIn({ table }: { readonly table: boolean }) {
   const [who, setWho] = useState<SignedIn | null>(null);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -823,13 +844,14 @@ function TestDayForSignedIn() {
       </div>
     );
   }
-  if (!who) return <p className="t-body" role="status">Checking your sign-in…</p>;
+  if (!who) return <p className={table ? `t-body ${s.note}` : 't-body'} data-paper={table ? '' : undefined} role="status">Checking your sign-in…</p>;
   return (
-    <TestDayForm key={who.owner} who={who} notice={notice} askSignedIn={askSignedIn} onOtherOwner={show} />
+    <TestDayForm key={who.owner} table={table} who={who} notice={notice} askSignedIn={askSignedIn} onOtherOwner={show} />
   );
 }
 
 export default function TestDayPage() {
+  const table = useRoomLook('testDay') === 'new';
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -838,8 +860,8 @@ export default function TestDayPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="mx-auto max-w-5xl space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={table ? s.room : 'mx-auto max-w-5xl space-y-[var(--s5)]'}>
+        <header className={table ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Testing</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Test Day</h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
@@ -852,7 +874,7 @@ export default function TestDayPage() {
           </p>
         </header>
         {/* Inside the gate: nothing is read until the role check lets the page render. */}
-        <TestDayForSignedIn />
+        {table ? <div className={s.table}><TestDayForSignedIn table /></div> : <TestDayForSignedIn table={false} />}
       </div>
     </RoleStandaloneView>
   );

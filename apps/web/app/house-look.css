@@ -39,6 +39,8 @@
   --marker: 'Caveat', 'Segoe Print', cursive;
   --t-xs: 14.5px; --t-sm: 16.5px;
   background: #1a130d;
+  /* A box reached with Tab stops clear of the screen's foot, and on a phone clear of the bar fixed there. */
+  scroll-padding-bottom: clamp(24px, (768px - 100vw) * 1000, 88px);
 
   /* ---------------------------------------------------------------- walls */
   body { background: #1a130d; color: #fff4d9; }
@@ -92,6 +94,24 @@
   [data-session-bar]::before, [data-session-bar]::after { content: none; }
   [data-session-bar] :is(a, button):not(.job-bar *) { background: #22160e; border: 2px solid #eadbb8; border-radius: 0; color: #fff4d9; font-family: var(--head); font-weight: 400; letter-spacing: .04em; box-shadow: none; }
   [data-session-bar] :is(a, button):not(.job-bar *):hover { background: #fff4d9; color: #17120e; text-decoration: none; }
+  /* The bar's two groups fill the same rows, closer together. Every control stays at its own full size. */
+  header[data-session-bar] > div:first-child { justify-content: flex-start; gap: 8px; padding-block: 8px; }
+  header[data-session-bar] > div:first-child > div { display: contents; }
+  header[data-session-bar] > div:first-child > div > button:last-of-type { margin-left: auto; }
+  .job-bar--rail .job-bar__row { padding-top: 0; }
+  /* It slides up out of the way while somebody reads down a page, and back at the first move up (components/BarSlides.tsx).
+     Not while a safety flag hangs on it, or a line that a flag
+     could not be read, or that a sign-out did not happen. What a room keeps in sight under the bar moves up with it, by --bar-now. */
+  header[data-session-bar] { transition: top .18s ease-out; }
+  &[data-bar-away] header[data-session-bar]:not(:has(a > .badge, [data-unread], [role='alert'])) { top: calc(-1 * var(--bar-tall, 0px)); box-shadow: none; }
+  &[data-bar-away]:not(:has(header[data-session-bar] :is(a > .badge, [data-unread], [role='alert']))) { --bar-now: 0px; }
+  @media (prefers-reduced-motion: reduce) { header[data-session-bar] { transition: none; } }
+  /* On a phone lying on its side, or a page zoomed right in, the bar would be most of the window: there it scrolls away
+     with the page. Not while a safety flag hangs on it: that one nobody walks past. Nor on a gym tablet, however low its
+     window: the next person has to find Logout. */
+  @media (max-height: 560px) { &:not([data-gym-tablet]) header[data-session-bar]:not(:has(a > .badge, [data-unread], [role='alert'])) { position: relative; } }
+  /* The links on a page's own masthead, and the chat link over it, reached going backwards, stop under the bar and not behind it. */
+  main header a, main a[href^='/shadow'] { scroll-margin-top: min(290px, 60vh); }
   .job-bar--rail { border-top: 0; }
   .job-bar--rail .job-bar__tag { background: url('/look/tape.webp') center / 100% 100% no-repeat; border: 0; border-radius: 0; box-shadow: none; color: #17120e; font-family: var(--marker); font-weight: 700; font-size: 24px; letter-spacing: 0; text-transform: none; text-shadow: none; filter: none; padding-inline: 20px; }
   .job-bar--rail .job-bar__tag::before, .job-bar--rail .job-bar__tag::after { content: none; }
@@ -198,6 +218,8 @@
   [data-room][data-room] a[class*='currentColor_38%']:not(.btn, .job-bar *) { background: #17100b; border-color: #ffd98c; color: #ffd98c; text-shadow: none; text-decoration: none; }
 
   /* The rows of links to a page's neighbours: big enough to read, and to hit with a thumb. */
+  /* The strip of the knowledge pipeline, on five pages: its words were 11 and 14.5px on paper beside words of 19. */
+  [data-room][data-room] [aria-label='Knowledge development pipeline'] :is(p, li > a, li > span:not([aria-hidden])) { font-size: var(--t-sm); letter-spacing: 0; max-width: 66ch; }
   ul:has(> li > .tap-link) { font-size: var(--t-md); font-family: var(--font-body); letter-spacing: 0; text-transform: none; }
   .tap-link:not([data-surface='kiosk'] *) { display: inline-block; padding-block: 8px; }
 
@@ -324,11 +346,23 @@
   .alert--warning .alert-icon { color: #6b2a04; }
   .empty { background: rgb(255 253 244 / .5); border: 3px dashed #574937; border-radius: 0; box-shadow: none; }
   :is(main, .room) .empty:not(.mat-leather *, .mat-leather--raised *, .mat-paper *) { background: var(--stock) 0 0 / 512px, var(--stock-color); }
-  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; }
+  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; font-size: var(--t-lg); line-height: 1.2; }
+  .empty-msg { font-size: var(--t-md); line-height: 1.4; }
   .empty-glyph { filter: none; opacity: .7; }
 
   /* --------------------------------------------------------- lists, tables */
   [data-room][data-room] :is(td, th) { color: var(--ink); border-color: var(--line); }
   [data-room][data-room] summary { color: var(--ink); }
+}
+
+/* THE SMALLEST PRINT. The shared voices carry desk sizes of 11 to 14px as plain
+   numbers, so no token reaches them. This says a larger one with the same weight
+   the design system uses, no more: a page's own size, and the tablet's, still win. */
+:where(:root[data-look='new']:not(:has([data-room='plain']))) {
+  .t-eyebrow, .t-label, .badge, .plaque, .working { font-size: 14.5px; line-height: 1.2; }
+  .t-muted { font-size: 15px; line-height: 1.5; }
+  .t-body { font-size: 16.5px; line-height: 1.5; }
+  .t-data:where(:not([class*='t-data--'])) { font-size: 16px; }
+  .alert-title { font-size: 16.5px; }
 }
 }

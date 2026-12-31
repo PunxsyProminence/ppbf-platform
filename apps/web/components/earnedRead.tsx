@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import EarnedItemsCard, { type EarnedAudience, type EarnedItemsPayload } from './EarnedItemsCard';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
+import b from './KitBench.module.css';
 
 /*
  * READING ONE ATHLETE'S EARNED ITEMS, FOR THE PAGES THAT SHOW THEM (lane
@@ -138,30 +139,36 @@ export function EarnedReadingView({
   audience,
   subject,
   onRetry,
+  stall = false,
 }: {
   readonly reading: EarnedReading;
   readonly audience: EarnedAudience;
   /** The picked athlete's or child's name, as the page's own picker shows it. */
   readonly subject: string;
   readonly onRetry: () => void;
+  /** Drawn as the Locker pages' changing-room stall, the name on tape over it (KitBench.module.css). */
+  readonly stall?: boolean;
 }) {
   if (reading.state === 'idle') return null;
+  /** One part, in the look the page chose; `paper` is a sheet of the room's own. */
+  const hang = (old: string, bench: string, paper = false) =>
+    stall ? { className: bench, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   return (
-    <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+    <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.place)}>
       {/* PROPOSED wording, as the guardian's plan page heads its panel ("Blocks for <name>"). */}
-      <h2 className="t-command text-[length:var(--t-lg)]">For {subject}</h2>
-      <div aria-live="polite" className="mt-[var(--s3)]">
+      <h2 {...hang('t-command text-[length:var(--t-lg)]', b.tape, true)}>For {subject}</h2>
+      <div aria-live="polite" {...hang('mt-[var(--s3)]', b.lines)}>
         {reading.state === 'loading' && (
-          <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what they have earned…</p>
+          <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.slip, true)}>Reading what they have earned…</p>
         )}
         {reading.state === 'failed' && (
-          <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">
+          <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-100)]', `${b.slip} ${b.failed}`, true)}>
             This could not be read right now. This is not a statement that nothing has been earned.
           </p>
         )}
       </div>
       {reading.state === 'failed' && (
-        <div className="mt-[var(--s3)]">
+        <div {...hang('mt-[var(--s3)]', b.again)}>
           <button
             type="button"
             className="btn btn--kiosk min-h-[var(--tap)] text-[length:var(--t-md)]"
@@ -171,7 +178,7 @@ export function EarnedReadingView({
           </button>
         </div>
       )}
-      {reading.state === 'loaded' && <EarnedItemsCard earned={reading.earned} audience={audience} onRefused={reading.refuse} />}
+      {reading.state === 'loaded' && <EarnedItemsCard earned={reading.earned} audience={audience} onRefused={reading.refuse} stall={stall} />}
     </section>
   );
 }

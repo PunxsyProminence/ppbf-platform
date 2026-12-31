@@ -38,8 +38,21 @@ it('keeps every rule behind the switch, off the gym TV and the print sheets', ()
   expect(switches.map((one) => one.opens)).toEqual([
     `:root${NEW.repeat(5)}:not(:has([data-room='plain']))`,
     `:root${NEW.repeat(3)}:not(:has([data-room='plain'], main${NEW}))`,
+    `:where(:root${NEW}:not(:has([data-room='plain'])))`,
   ]);
-  expect(switches.every((one) => blocks(one.inside.replace(/^[^{}]*;(?=[^;{}]*\{)/, '')).length > 20)).toBe(true);
+  expect(switches.slice(0, 2).every((one) => blocks(one.inside.replace(/^[^{}]*;(?=[^;{}]*\{)/, '')).length > 20)).toBe(true);
+});
+
+it('says the smallest print a size up, and only a size, lightly enough for a page to say its own', () => {
+  // With any weight in its switch it would beat the tablet's sizes and every room's own.
+  const print = [...switches[2].inside.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.trim(), says }));
+  expect(print.map((rule) => rule.on)).toEqual([
+    '.t-eyebrow, .t-label, .badge, .plaque, .working', '.t-muted', '.t-body', ".t-data:where(:not([class*='t-data--']))", '.alert-title',
+  ]);
+  for (const { says } of print) {
+    expect(says.replace(/(?:font-size|line-height): [\d.]+(?:px)?;/g, '').trim()).toBe('');
+    expect(Number(/font-size: ([\d.]+)px/.exec(says)?.[1])).toBeGreaterThanOrEqual(14.5);
+  }
 });
 
 /** Every rule of the sheet: its selector, and what it says. */
@@ -116,7 +129,10 @@ it('hides no words: what it drops is a rivet, an unlit lamp or a pseudo-element'
 it('sets type nobody has to squint at, and none under the gym tablet\'s floor on a gym tablet', () => {
   // Everything under 19.1px, by name. None of it is on a gym tablet: levers and table buttons have a size of their own there, two lines down.
   const small = rules.filter((rule) => [...rule.says.matchAll(/(?:font-size:|font:[^;]*?|--t-[a-z]+:)\s*(?:clamp\()?(\d+(?:\.\d+)?)px/g)].some(([, px]) => Number(px) < 19.1));
-  expect(small.map((rule) => rule.on)).toEqual(['.catalog-row-hint, .catalog-foot, .catalog-empty span', '[data-room][data-room] :is(.btn--lever, td .btn):not(:is(.cb, [data-own]) *)']);
+  // The smallest print's own block, last in the sheet, is lighter than the tablet's rules, so on a tablet it says nothing.
+  const light = blocks(switches[2].inside).map((one) => one.opens);
+  expect(small.slice(-light.length).map((rule) => rule.on)).toEqual(light);
+  expect(small.slice(0, -light.length).map((rule) => rule.on)).toEqual(['.catalog-row-hint, .catalog-foot, .catalog-empty span', '[data-room][data-room] :is(.btn--lever, td .btn):not(:is(.cb, [data-own]) *)']);
   expect(sheet.match(/--t-xs: 14\.5px; --t-sm: 16\.5px;/g)).toHaveLength(1);
   expect(sheet.match(/--t-(?:xs|sm|md|lg)\b\s*:/g)).toHaveLength(2);
   // The rows of links to a page's neighbours are on 17 tablet pages; levers and table buttons are smaller at a desk only.
@@ -131,4 +147,21 @@ it('points only at pictures that are here, keeps none it does not use, and none 
   const here = readdirSync(path.join(PUBLIC, 'look')).filter((one) => one.endsWith('.webp')).map((one) => `/look/${one}`);
   expect(here.filter((one) => !used.includes(one))).toEqual([]);
   expect(here.filter((one) => statSync(path.join(PUBLIC, one)).size > 70_000)).toEqual([]);
+});
+
+it('keeps the bar in sight in every window while a safety flag hangs on it', () => {
+  // A flag, a flag that could not be read, and a sign-out that did not happen.
+  const held = ":not(:has(a > .badge, [data-unread], [role='alert']))";
+  expect(readFileSync(path.join(__dirname, '../components/SafetyAttentionBadge.tsx'), 'utf8').match(/>\s*(?:Safety|Clips): unread|data-unread=""/g)).toHaveLength(4);
+  const loose = [...sheet.matchAll(/([^{}]*)\{[^{}]*position:\s*(?:relative|static|absolute)[^{}]*\}/g)].map(([, on]) => on.trim()).filter((on) => on.includes('header[data-session-bar]'));
+  // Nor on a gym tablet, at any height: somebody walking up has to find Logout.
+  expect(loose).toEqual([`&:not([data-gym-tablet]) header[data-session-bar]${held}`]);
+  expect(readFileSync(path.join(__dirname, '../components/BarSlides.tsx'), 'utf8')).toContain(`const HELD = "a > .badge, [data-unread], [role='alert']";`);
+  // The other way it leaves: up, while a page is read down.
+  const slides = [...sheet.matchAll(/([^{}]*)\{[^{}]*\btop:\s*calc\(-1[^{}]*\}/g)].map(([, on]) => on.trim());
+  expect(slides).toEqual([`&[data-bar-away] header[data-session-bar]${held}`]);
+  // Both flags are a badge straight inside a link, and nothing else on the bar is.
+  const flags = readFileSync(path.join(__dirname, '../components/SafetyAttentionBadge.tsx'), 'utf8');
+  expect(flags.match(/<span className=(?:"badge |\{`badge )/g)).toHaveLength(2);
+  expect(readFileSync(path.join(__dirname, '../components/GlobalRoleHeader.tsx'), 'utf8')).not.toMatch(/className=["{`]+badge/);
 });

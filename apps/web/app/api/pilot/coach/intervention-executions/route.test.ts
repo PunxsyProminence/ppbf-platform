@@ -455,6 +455,31 @@ describe('GET ?session_run_id= (LIVECLASS-1)', () => {
     expect(payload.items.map((item) => item.execution_id)).toEqual(['ex-mine']);
   });
 
+  // Slice 9 (S9-03): a row the caller may not reach shows neither its option nor its session days.
+  test('a row the caller may not reach shows neither its option nor its session days', async () => {
+    const delivered = (lineage: string, day: string) => ({
+      option: { kind: 'workout', lineage_id: lineage, version: 1, demand_level: null },
+      option_recorded_on: day,
+      delivered_session_days: [day],
+    });
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockList.mockResolvedValueOnce([
+      { execution_id: 'ex-mine', athlete_id: 'ath-mine', session_run_id: 'ssrun_1_ab12cd34', ...delivered('lin-mine', '2026-12-01') },
+      { execution_id: 'ex-theirs', athlete_id: 'ath-theirs', session_run_id: 'ssrun_1_ab12cd34', ...delivered('lin-theirs', '2026-12-09') },
+    ]);
+    mockAccessible.mockResolvedValueOnce(new Set(['ath-mine']));
+
+    const response = await GET(runRequest('session_run_id=ssrun_1_ab12cd34'));
+
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).not.toContain('lin-theirs');
+    expect(text).not.toContain('2026-12-09');
+    expect((JSON.parse(text) as { items: unknown[] }).items).toEqual([
+      { execution_id: 'ex-mine', athlete_id: 'ath-mine', session_run_id: 'ssrun_1_ab12cd34', ...delivered('lin-mine', '2026-12-01') },
+    ]);
+  });
+
   test('with athlete_id as well, the athlete gate runs first and refuses before any read', async () => {
     mockRequirePrincipal.mockResolvedValue(principal({}));
     mockAccess.mockRejectedValue(new Error('Forbidden: coach not assigned to athlete'));

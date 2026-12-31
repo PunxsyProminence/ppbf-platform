@@ -1,0 +1,42 @@
+/* STOPPED COMING: the rail where the heavy bags hang, and the hooks with no bag on them. All that is left on each is a tag
+   tied on with string: whose it was, the day they last came, and how long ago that is. The words are the page's, and a
+   mark says who reached out. Drawn here; no photograph, no logo. Buttons, stamps and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; align-items: start; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; }
+/* A button reached with Tab, either way, stops clear of the top bar and of the phone's foot bar; what focus is sent to, too. */
+.room :is(a, button, [tabindex]) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+
+@media screen {
+  .top > p:not(:first-child) { max-width: 78ch; line-height: 1.45; }
+  .wait { padding: 40px 0; text-align: center; }
+  .outcome > p { width: fit-content; max-width: 100%; padding: 14px 20px; border-left: 12px solid #17100b; background: #17100b; }
+
+  /* The rail runs the width of the room, one length over each hook. */
+  .rail { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 44px 28px; align-items: start; margin: 0; padding: 0; list-style: none; }
+  .hook.hook { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-width: 0; padding: 194px 24px 28px; }
+  .hook::before { content: ''; position: absolute; z-index: -1; inset: 0 -14px auto; height: 156px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 124'%3E%3Cellipse cx='32' cy='8' rx='7' ry='11' fill='none' stroke='%230d0b09' stroke-width='7'/%3E%3Cellipse cx='32' cy='8' rx='7' ry='11' fill='none' stroke='%23a9ada3' stroke-width='3.4'/%3E%3Cpath d='M32 12V34' stroke='%230d0b09' stroke-width='8' stroke-linecap='round'/%3E%3Cpath d='M32 12V34' stroke='%237f847a' stroke-width='4' stroke-linecap='round'/%3E%3Cellipse cx='32' cy='38' rx='7' ry='11' fill='none' stroke='%230d0b09' stroke-width='7'/%3E%3Cellipse cx='32' cy='38' rx='7' ry='11' fill='none' stroke='%23a9ada3' stroke-width='3.4'/%3E%3Cpath d='M32 42V64' stroke='%230d0b09' stroke-width='8' stroke-linecap='round'/%3E%3Cpath d='M32 42V64' stroke='%237f847a' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M32 58v14c0 5 14 9 14 24a14 14 0 0 1-28 0c0-3 1-6 3-8' fill='none' stroke='%230d0b09' stroke-width='11' stroke-linecap='round'/%3E%3Cpath d='M32 58v14c0 5 14 9 14 24a14 14 0 0 1-28 0c0-3 1-6 3-8' fill='none' stroke='%23b9bdb2' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M32 58v14c0 5 14 9 14 24a14 14 0 0 1-28 0c0-3 1-6 3-8' fill='none' stroke='%23f2f3ea' stroke-width='1.6' stroke-linecap='round' transform='translate%28-1 -1%29'/%3E%3Cpath d='M32 108L30 124M34 108L33 124' stroke='%23e8d9b0' stroke-width='2.2'/%3E%3C/svg%3E") center 24px / 64px 124px no-repeat, radial-gradient(circle at 50% 14px, #0d0b09 0 4px, #8a8f84 5px 9px, #17100b 10px 11px, transparent 12px), linear-gradient(#23211d, #6d7269 5px, #494d46 12px, #1c1a17 22px, #0c0a08 28px, rgb(0 0 0 / .5) 29px, transparent 40px); }
+  /* The tag: heavy card with its corners cut, and the string through its eye. */
+  .hook::after { content: ''; position: absolute; z-index: -2; inset: 138px 0 0; background: radial-gradient(circle at 50% 24px, #17100b 0 8px, #7a1510 9px 17px, transparent 18px), linear-gradient(transparent calc(100% - 70px), rgb(60 34 10 / .24)), #cfa973 url('/look/kraft.webp') 0 0 / 512px; clip-path: polygon(46px 0, calc(100% - 46px) 0, 100% 46px, 100% 100%, 0 100%, 0 46px); }
+  .hook { filter: drop-shadow(0 11px 10px rgb(0 0 0 / .55)); }
+  .who { flex: 1 1 100%; min-width: 0; font: 400 32px/1.1 var(--head); letter-spacing: .01em; overflow-wrap: anywhere; }
+  .facts { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 12px 30px; margin-top: 14px; padding-block: 12px; border-block: 3px solid #17100b; }
+  .figure.figure { margin-top: 4px; font: 400 27px/1.1 var(--head); font-variant-numeric: tabular-nums; }
+  /* Who reached out, and what came of the last press. */
+  .hook > p { flex: 1 1 100%; padding: 11px 14px; border-left: 10px solid #17100b; background: #fbf6e8; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+  .found { flex: 1 1 100%; min-width: 0; margin-top: 20px; }
+  .found > p { padding: 11px 14px; border: 3px solid #17100b; background: #fbf6e8; font-weight: 700; line-height: 1.4; }
+
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  @media (max-width: 620px) {
+    /* A shorter chain, so the next name is not so far down. */
+    .hook.hook { padding: 150px 16px 24px; }
+    .hook::before { height: 118px; background-position: center -14px, center, center; }
+    .hook::after { inset-block-start: 100px; }
+    .hook > :is(button, a) { flex: 1 1 100%; justify-content: center; margin-right: 0; }
+  }
+}
+@media (forced-colors: active) { .hook.hook { padding-top: 24px; border: 2px solid; } .hook::before, .hook::after { content: none; } }
+/* On paper: one name after another, ruled off. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .hook { padding: 10px 0; border-top: 1px solid #000; break-inside: avoid; } .who { font-weight: 700; } .facts { display: flex; gap: 30px; } }

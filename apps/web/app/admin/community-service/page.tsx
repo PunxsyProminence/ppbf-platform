@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../volunteer-management/ApronPegs.module.css';
 
 // Community service tracker (module 128): service hours already recorded
 // in the activity log, read back per person. Verified and unverified
@@ -31,6 +34,8 @@ interface ServiceTotals {
 const hours = (minutes: number) => Math.floor(minutes / 60);
 
 export default function CommunityServicePage() {
+  // The same room as the volunteers': their aprons there, the work gloves here.
+  const pegs = useRoomLook('helpers') === 'new';
   const [items, setItems] = useState<ServiceTotals[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -59,14 +64,18 @@ export default function CommunityServicePage() {
     return () => controller.abort();
   }, []);
 
+  /** How a part is drawn: as before, or in the new look, where a sheet of the room's own says it is paper. */
+  const hang = (old: string, own: string, paper = false) =>
+    pegs ? { className: own, 'data-paper': paper || undefined } : { className: old };
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div className={pegs ? s.room : 'mx-auto w-full max-w-4xl'}>
+          <header className={pegs ? s.top : 'mb-[var(--s5)]'}>
             <p className="t-eyebrow">Admin</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Community Service</h1>
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <p className={pegs ? undefined : 't-body mt-[var(--s3)] text-[color:var(--bone-300)]'}>
               Service hours recorded in the activity log, per person. Verified and unverified hours
               are kept apart and never added together — if a school, court, or scholarship needs a
               number, it is the verified figure. Hours round down, never up.
@@ -84,11 +93,11 @@ export default function CommunityServicePage() {
           )}
 
           {loading ? (
-            <div className="flex justify-center py-[var(--s6)]">
+            <div {...hang('flex justify-center py-[var(--s6)]', s.said, true)}>
               <span className="working">Loading service records...</span>
             </div>
           ) : items.length === 0 && !errorMessage ? (
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div className={pegs ? undefined : 'mat-leather rounded-[var(--r-lg)]'}>
               <div className="empty">
                 <div className="empty-title">No community service recorded</div>
                 <p className="empty-msg mx-auto">
@@ -97,13 +106,13 @@ export default function CommunityServicePage() {
               </div>
             </div>
           ) : (
-            <ul className="space-y-[var(--s2)]">
+            <ul className={pegs ? s.rail : 'space-y-[var(--s2)]'}>
               {items.map((person) => {
                 const open = openPerson === person.person_account_id;
                 return (
-                  <li key={person.person_account_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <span className="t-body font-semibold text-[color:var(--bone-100)]">
+                  <li key={person.person_account_id} className={pegs ? s.gloves : 'mat-leather rounded-[var(--r-md)] p-[var(--s3)]'}>
+                    <div className={pegs ? s.facts : 'flex flex-wrap items-center gap-[var(--s3)]'}>
+                      <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.strip, true)}>
                         {person.person_account_id}
                       </span>
                       <span className="badge badge--cleared">
@@ -114,7 +123,7 @@ export default function CommunityServicePage() {
                           <i aria-hidden="true">◉</i>{hours(person.unverified_minutes)}h awaiting verification
                         </span>
                       )}
-                      <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                      <span className={pegs ? s.entries : 't-data'} style={pegs ? undefined : { fontSize: 'var(--t-xs)' }}>
                         {person.entry_count} {person.entry_count === 1 ? 'entry' : 'entries'}
                       </span>
                       <button type="button" className="btn btn--ghost"
@@ -125,9 +134,9 @@ export default function CommunityServicePage() {
                     </div>
 
                     {open && (
-                      <ul className="mt-[var(--s3)] space-y-[var(--s1)]">
+                      <ul {...hang('mt-[var(--s3)] space-y-[var(--s1)]', s.sheet, true)}>
                         {person.entries.map((entry) => (
-                          <li key={entry.activity_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                          <li key={entry.activity_id} className={pegs ? undefined : 't-body'} style={pegs ? undefined : { fontSize: 'var(--t-sm)' }}>
                             {entry.occurred_on} · {entry.activity_type.replaceAll('_', ' ')} ·{' '}
                             {entry.duration_minutes} min ·{' '}
                             {entry.verified ? 'verified' : 'awaiting verification'}
@@ -142,7 +151,7 @@ export default function CommunityServicePage() {
             </ul>
           )}
 
-          <div className="mt-[var(--s5)]">
+          <div className={pegs ? s.doors : 'mt-[var(--s5)]'}>
             <BackHome />
           </div>
         </div>

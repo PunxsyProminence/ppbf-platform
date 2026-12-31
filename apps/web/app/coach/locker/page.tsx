@@ -6,6 +6,8 @@ import BackHome from '@/components/BackHome';
 import type { RosterAthlete } from '@/components/CoachRecognitionPad';
 import { EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
 import { EarnedReadingView, useEarnedReading } from '@/components/earnedRead';
+import b from '@/components/KitBench.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 
@@ -31,6 +33,11 @@ import { apiBase } from '@/lib/apiBase';
 type RosterState = 'loading' | 'ready' | 'unavailable';
 
 export default function CoachEarnedPage() {
+  // The page's own drawing in the new look: a bench with a kit bag on it. One page, two drawings: the reads, the picker
+  // and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('lockers') === 'new';
+  const hang = (old: string, bench: string, paper = false) =>
+    newLook ? { className: bench, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [rosterState, setRosterState] = useState<RosterState>('loading');
   const [athleteId, setAthleteId] = useState('');
@@ -70,28 +77,28 @@ export default function CoachEarnedPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', `${b.page} ${b.coach}`)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.top)}>
           <p className="t-eyebrow">Athlete Development</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Locker</h1>
-          <div className="mt-[var(--s3)]"><BackHome /></div>
-          <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Locker</h1>
+          <div {...hang('mt-[var(--s3)]', b.back)}><BackHome /></div>
+          <p {...hang('mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.about)}>
             {/* PROPOSED wording. */}
             Pick an athlete to read what they have earned here, and what earned it: the same items they see on their own page.
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.pick, true)}>
           {rosterState === 'unavailable' && (
-            <p role="alert" className="text-[length:var(--t-md)] font-semibold">
+            <p role="alert" {...hang('text-[length:var(--t-md)] font-semibold', b.failed)}>
               The athlete list could not be read, so there is nobody to pick. Reload the page to try again.
             </p>
           )}
           {rosterState === 'ready' && roster.length === 0 && (
-            <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">No athletes on your roster.</p>
+            <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.none)}>No athletes on your roster.</p>
           )}
-          <div className="field mt-[var(--s3)]">
-            <label htmlFor="earned-athlete" className="text-[length:var(--t-md)] font-semibold">Athlete</label>
+          <div {...hang('field mt-[var(--s3)]', `field ${b.who}`)}>
+            <label htmlFor="earned-athlete" {...hang('text-[length:var(--t-md)] font-semibold', b.small)}>Athlete</label>
             <select
               id="earned-athlete"
               className="select input--kiosk"
@@ -111,7 +118,7 @@ export default function CoachEarnedPage() {
           </div>
         </section>
 
-        <EarnedReadingView reading={reading} audience="family" subject={subject} onRetry={() => read(athleteId)} />
+        <EarnedReadingView reading={reading} audience="family" subject={subject} onRetry={() => read(athleteId)} stall={newLook} />
       </div>
     </RoleStandaloneView>
   );

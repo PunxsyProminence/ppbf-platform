@@ -9,6 +9,7 @@ import MentalSkillsView, {
 } from '@/components/MentalSkillsView';
 import FamilyChildPicker, { familyChildHasName, familyChildLabel, openingChild } from '@/components/FamilyChildPicker';
 import { apiBase } from '@/lib/apiBase';
+import m from './HeadGameMirror.module.css';
 
 /*
  * Pick one athlete, then read their mental skills: the guardian page (linked
@@ -52,6 +53,7 @@ export default function MentalSkillsSubjectPanel({
   noneText,
   rosterErrorText,
   family = false,
+  mirror = false,
 }: {
   readonly loaders: SubjectLoaders;
   readonly pickerLabel: string;
@@ -61,7 +63,11 @@ export default function MentalSkillsSubjectPanel({
    *  scrub FAM-11), opening on the remembered child or the only child. Off,
    *  as on the coach page, it is the select and nothing is picked. */
   readonly family?: boolean;
+  /** Drawn as the shadow-boxing mirror (HeadGameMirror.module.css), the athlete's name on tape over it. */
+  readonly mirror?: boolean;
 }) {
+  const hang = (old: string, glass: string, paper = false) =>
+    mirror ? { className: glass, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [people, setPeople] = useState<Person[]>([]);
   const [rosterState, setRosterState] = useState<LoadState>('loading');
   const [activeId, setActiveId] = useState('');
@@ -140,29 +146,29 @@ export default function MentalSkillsSubjectPanel({
   const showStatusPanel = !family || rosterState !== 'loaded' || people.length === 0;
 
   return (
-    <div className="space-y-[var(--s5)]">
+    <div {...hang('space-y-[var(--s5)]', m.page)}>
       {family && (
         <FamilyChildPicker
           linked={people}
           activeId={activeId || null}
           onChoose={select}
           label={pickerLabel}
-          className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+          className={mirror ? `mat-paper ${m.pick}` : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'}
         />
       )}
       {showStatusPanel && (
-      <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+      <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', m.pick, true)}>
         {family ? (
-          rosterState === 'loading' && <p className="t-muted">Loading...</p>
+          rosterState === 'loading' && <p {...hang('t-muted', m.words)}>Loading...</p>
         ) : (
         <div className="field">
-          <label htmlFor="mentalSkillsSubject" className="t-label">{pickerLabel}</label>
+          <label htmlFor="mentalSkillsSubject" {...hang('t-label', m.label)}>{pickerLabel}</label>
           <select
             id="mentalSkillsSubject"
             value={activeId}
             onChange={(event) => select(event.target.value)}
             disabled={rosterState !== 'loaded' || people.length === 0}
-            className="select"
+            {...hang('select', `select input--kiosk ${m.chosen}`)}
           >
             <option value="">{rosterState === 'loading' ? 'Loading...' : 'Choose'}</option>
             {people.map((person) => (
@@ -173,14 +179,14 @@ export default function MentalSkillsSubjectPanel({
           </select>
         </div>
         )}
-        {rosterState === 'unavailable' && <p className="t-body" role="alert">{rosterErrorText}</p>}
-        {rosterState === 'loaded' && people.length === 0 && <p className="t-body">{noneText}</p>}
+        {rosterState === 'unavailable' && <p {...hang('t-body', m.failed)} role="alert">{rosterErrorText}</p>}
+        {rosterState === 'loaded' && people.length === 0 && <p {...hang('t-body', m.words)}>{noneText}</p>}
       </section>
       )}
 
       {activeId && (
         <section
-          className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]"
+          {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', `${m.mirror} ${m.named}`)}
           aria-label={activeName ? `Mental skills for ${activeName}` : 'Mental skills'}
         >
           <MentalSkillsView
@@ -189,6 +195,7 @@ export default function MentalSkillsSubjectPanel({
             goals={goals}
             goalsState={goalsState}
             subjectLabel={subjectLabel}
+            mirror={mirror}
           />
         </section>
       )}

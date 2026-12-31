@@ -9,12 +9,17 @@ import {
   loadAuthoritativeRoleSession,
 } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './Ringside.module.css';
 
 export default function DashboardEntryPage() {
   const router = useRouter();
   const [retryableForNonce, setRetryableForNonce] = useState<number | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const retryable = retryableForNonce === retryNonce;
+  // The new look is the timekeeper's bell on its board by the ring. Same words, same check, same two ways on.
+  const newLook = useRoomLook('waitingBell') === 'new';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,6 +56,35 @@ export default function DashboardEntryPage() {
 
     return () => controller.abort();
   }, [retryNonce, router]);
+
+  if (newLook) {
+    return (
+      <main className="room min-h-screen">
+        <div className={s.room}>
+          <div className={s.board}>
+            <span className={retryable ? `${s.bell} ${s.still}` : s.bell} aria-hidden="true" />
+            <div className={s.card} data-paper>
+              <p className="t-eyebrow">Dashboard Entry</p>
+              <h1>Home</h1>
+              <p className={s.says}>One moment — we are checking who you are and sending you to your own page.</p>
+              {retryable && (
+                <div className={s.stopped}>
+                  <div className="alert alert--warning alert--tight">
+                    <span className="alert-icon" aria-hidden="true">▲</span>
+                    <div className="alert-body">
+                      <p className="alert-title">Session check failed</p>
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setRetryNonce((value) => value + 1)} className="btn">Retry</button>
+                  <Link href="/login" className="btn btn--ghost">Back to sign in</Link>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     /* Ink ground (Law 6): this is a staff-side routing hub, not a family

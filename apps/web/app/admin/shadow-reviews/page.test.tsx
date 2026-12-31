@@ -11,6 +11,8 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
 import ShadowReviewsPage from './page';
 
 // The shell is the same one /admin/compliance-center and /admin/shadow use. It
@@ -66,6 +68,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.clearAllMocks();
+  window.localStorage.clear();
 });
 
 test('the page is gated to organization admins; platform_owner is not admitted (OD-2026-10-05-024 ruling 3)', async () => {
@@ -338,7 +341,9 @@ test('an unreachable queue is reported as unreachable, not as an empty queue', a
 // /admin/compliance-center use. jsdom cannot render CSS, so this pins the
 // structure that carries the look: if someone reintroduces the made-up names
 // or drops the shared shell, this fails. It is not a visual check.
+// How the OLD look draws it. The new look's own classes, buttons and tags are held in shadowReviewsNewLook.test.tsx.
 test('the page uses the shared admin shell and design-system components, not class names with no CSS', async () => {
+  wearTheOldLook();
   fetchMock.mockResolvedValueOnce(
     jsonResponse({ reviews: [ticket({ severity: 'high', status: 'open' })] }),
   );
