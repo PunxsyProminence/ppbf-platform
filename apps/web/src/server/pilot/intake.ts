@@ -988,10 +988,10 @@ export async function createReadiness(params: {
  * call site has a principal in scope, so no caller legitimately cannot
  * answer.
  *
- * Readers still report the joined account role for now. Switching them to
- * prefer this column is deliberately a separate change -- with no rows yet
- * carrying a recorded role, flipping the readers today would turn every
- * existing message and barrier report into "unknown" at once.
+ * The two readers that report an author's role (listParentMessages,
+ * listBarrierReports) report this one, and 'unknown' for a row written before
+ * the column, which holds none. Never the account's role today: it can have
+ * changed since, and a deletion in one gym changes it (loginLeavesGym.ts).
  */
 export async function createCoachObservation(params: {
   organizationId: string;
@@ -1114,7 +1114,7 @@ export async function listParentMessages(organizationId: string, athleteIds: str
   if (athleteIds.length === 0) return [];
 
   const rows = await query<ParentMessageRow>(
-    `select co.note_id, co.athlete_id, a.role as sender_role, co.coach_account_id as sender_account_id, co.note_text, co.created_at::text
+    `select co.note_id, co.athlete_id, coalesce(co.author_role, 'unknown') as sender_role, co.coach_account_id as sender_account_id, co.note_text, co.created_at::text
      from pilot.coach_observations co
      join pilot.accounts a on a.account_id = co.coach_account_id
      where co.organization_id = $1
@@ -1195,7 +1195,7 @@ export async function listBarrierReports(
 
   const rows = await query<Omit<BarrierReportRow, 'athlete_is_adult'> & { athlete_dob: string | null }>(
     `select co.note_id, co.athlete_id, ath.full_name as athlete_name,
-            acc.role as reporter_role, co.note_type, co.note_text, co.created_at::text,
+            coalesce(co.author_role, 'unknown') as reporter_role, co.note_type, co.note_text, co.created_at::text,
             to_char(ath.dob, 'YYYY-MM-DD') as athlete_dob,
             hm.marked_at::text as handled_at, hm.marked_by_account_id as handled_by_account_id,
             hm.marked_by_role as handled_by_role

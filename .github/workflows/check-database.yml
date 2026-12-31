@@ -44,6 +44,12 @@
 #   every guardian this way; #46 fixed provisioning going forward but changed
 #   no existing rows, so this reports the accounts still affected. Emails are
 #   masked in the output; account_ids print verbatim as the remediation key.
+#
+#   two-gym-guardians: how many guardians' logins already touch more than one
+#   gym, counted five ways (the script's header defines each). Added for #3162,
+#   which changes what a gym's delete does to a login another gym still uses.
+#   Anything above 0 goes to the owner before #3162 ships. Counts only; it
+#   passes whenever it could count.
 # ─────────────────────────────────────────────────────────────────────────
 
 name: check-database
@@ -73,6 +79,7 @@ on:
           - library-scope
           - deletion-preflight
           - calibration-adjudication-ties
+          - two-gym-guardians
 
 permissions:
   id-token: write
@@ -200,6 +207,12 @@ jobs:
               # `all` dispatch would hold back every migration after it. Reports 0 with
               # already_applied once the migration is in.
               npm run pilot:check-calibration-adjudication-ties | tee /tmp/check-output.txt
+              ;;
+            two-gym-guardians)
+              # Read-only. Counts the guardians' logins that already touch more than one gym,
+              # for the owner to see before #3162 ships. Counts only: no ids, names, emails or
+              # gyms. A report -- exits zero whenever it could count; read the counts.
+              npm run pilot:check-two-gym-guardians | tee /tmp/check-output.txt
               ;;
             seed-identity)
               # Read-only. Prints the organization ids and the PRIVILEGED account ids that the

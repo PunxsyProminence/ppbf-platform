@@ -201,6 +201,11 @@ async function seed(client: Client): Promise<void> {
        values ($1, $2, $3, 'microsoft')`,
       [accountId, role, ORG_ID],
     );
+    // Staff belong to a gym by their membership there; a class names a coach by it.
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, $3)`,
+      [accountId, ORG_ID, role],
+    );
   }
   for (const athleteId of [DELETED_ATHLETE, LIVE_ATHLETE]) {
     await client.query(

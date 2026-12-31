@@ -286,9 +286,11 @@ describe('only this staff route and its module reach the outcomes', () => {
     expect(REACHES.test("import { x } from '@/src/server/pilot/sessionObjectiveLinks';")).toBe(false);
   });
 
-  test('exactly the route, the module and the public-surface deny list name them', () => {
+  // loginLeavesGym.ts lists the table among those a one-gym purge cannot clear, and only asks whether a login is named there.
+  test('exactly the route, the module, the public-surface deny list and the one-gym deletion name them', () => {
     expect(ALL_SOURCE.filter((file) => REACHES.test(fs.readFileSync(file, 'utf8'))).map(relative).sort()).toEqual([
       'app/api/pilot/coach/session-objective-outcomes/route.ts',
+      'src/server/pilot/loginLeavesGym.ts',
       'src/server/pilot/privacyTiers.ts',
       'src/server/pilot/sessionObjectiveOutcomes.ts',
     ]);

@@ -58,10 +58,12 @@ describe('COACHNEED-1 PR c: the handled mark is written only through the barrier
       .toEqual(['app/api/pilot/coach/barrier-reports/route.ts']);
   });
 
-  it('only the module, the inbox read and the privacy denylist name the table', () => {
+  // loginLeavesGym.ts lists it among the tables a one-gym purge cannot clear, and only asks whether a login is named there.
+  it('only the module, the inbox read, the privacy denylist and the one-gym deletion name the table', () => {
     expect(ALL_SOURCE.filter((file) => NAMES_TABLE.test(source(file))).map(relative).sort()).toEqual([
       'src/server/pilot/barrierReportHandledMarks.ts',
       'src/server/pilot/intake.ts',
+      'src/server/pilot/loginLeavesGym.ts',
       'src/server/pilot/privacyTiers.ts',
     ]);
   });

@@ -594,5 +594,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // and its not-delivered check reads the adherence column that table already has.
     expect(at('intervention-execution-option-sessions')).toBeGreaterThan(at('intervention-executions'));
     expect(at('intervention-execution-option-sessions')).toBeGreaterThan(at('intervention-execution-request-key'));
+    // gym-invitations keys its rows onto the gyms and the logins; its SQL refuses
+    // to run without either table.
+    expect(at('gym-invitations')).toBeGreaterThan(at('multiorg'));
   });
 });
