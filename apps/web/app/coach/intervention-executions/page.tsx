@@ -13,6 +13,8 @@ import { AthleteNameLink } from '@/components/AthleteRecordLinks';
 import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRoomLook } from '@/components/look/roomLook';
+import { DaysField, OptionPicker, optionLine, sessionsLine, useDeliveryLibrary } from '@/components/ExecutionDelivery';
+import { closeBody, correctionDeliveryFields, deliveryBody, holdsWhatWasSent, readSaveAnswer, type DeliveryOption } from '@/components/executionDeliveryRequest';
 
 import s from './CarbonSlips.module.css';
 
@@ -50,6 +52,10 @@ interface ExecutionRow {
   trained_task_context_key?: string | null;
   actual_start?: string | null;
   decision_id?: string | null;
+  /** The drill or workout it was and its session days (slice 9): null, or left out by an older answer, when none. */
+  option?: DeliveryOption | null;
+  option_recorded_on?: string | null;
+  delivered_session_days?: string[] | null;
 }
 
 interface AthleteOption {
@@ -95,6 +101,12 @@ const ALREADY_CLOSED = 'This run is already closed, so this close-out was not sa
 const START_REPLAYED = 'This start was already recorded by your earlier try, so no new run was made. The run below is that one.';
 // A close refused as out of date whose re-read also failed: NOT saved.
 const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
+// A drill-or-days save with no answer, or a 5xx, whose re-read also failed (GO 8248499934, 3): it may have landed.
+const DELIVERY_UNREAD = 'Not known whether this was saved, and the record could not be read again. Use Retry, then check its drill or workout and days.';
+// A drill-or-days save refused because the record moved on, whose re-read also failed: NOT saved.
+const DELIVERY_NOT_SAVED = 'This was not saved: the record changed, and the screen could not refresh. Use Retry, then check the record.';
+// The refusals after which the record is read again, so the form shows what it holds now.
+const REREAD_ON = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
 
 // A start refused because its key already started a run with other answers: that run is in the list.
 const START_ANSWERS_CHANGED = 'Your earlier try was already recorded, with the answers it had then. It is in the list below: '
@@ -177,6 +189,16 @@ export default function InterventionExecutionsPage() {
   // and a blank one would overwrite what was recorded.
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
+  // Which drill or workout and which days (slice 10). The form for work in progress adds to the record as the list
+  // last read it, which the row shows above the form; the correction form starts from it. `optionPick` is undefined
+  // until a pick is whole (and in a correction: keep the recorded one), null for "No drill or workout".
+  const [delivering, setDelivering] = useState<string | null>(null);
+  const [optionPick, setOptionPick] = useState<DeliveryOption | null | undefined>(undefined);
+  const [picking, setPicking] = useState(false);
+  // Work in progress: the days added. A correction: the whole list.
+  const [days, setDays] = useState<string[]>([]);
+  const deliverSendingRef = useRef(false);
+  const library = useDeliveryLibrary(executions.some((row) => row.option) || delivering !== null || correcting !== null);
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
   // line): undefined until it is taken, once, on the first mount; then the id
@@ -363,10 +385,14 @@ export default function InterventionExecutionsPage() {
     setNotice(null);
     setClosing(null);
     setCorrecting(null);
+    setDelivering(null);
   };
 
   const loadFacts = (row: ExecutionRow) => {
     setCorrectionReason('');
+    setOptionPick(undefined);
+    setPicking(false);
+    setDays(row.delivered_session_days ?? []);
     setCloseForm({
       ...EMPTY_FACTS,
       outcome: row.status === 'stopped' ? 'stopped' : 'completed',
@@ -395,12 +421,13 @@ export default function InterventionExecutionsPage() {
     setNoticeAt(null);
   };
   /** The form that is open, and whose it is. */
-  const open = closing ? `close ${closing}` : correcting ? `correct ${correcting}` : null;
+  const open = closing ? `close ${closing}` : correcting ? `correct ${correcting}` : delivering ? `deliver ${delivering}` : null;
   const whose = (row: ExecutionRow) => `${row.protocol_title ?? row.protocol_id} (v${row.protocol_version}) · ${row.athlete_name ?? row.athlete_id}`;
 
   const startClosing = (row: ExecutionRow) => {
     openFresh();
     setCorrecting(null);
+    setDelivering(null);
     setClosing(row.execution_id);
     setFactsVersion(row.row_version);
     loadFacts(row);
@@ -409,9 +436,80 @@ export default function InterventionExecutionsPage() {
   const startCorrecting = (row: ExecutionRow) => {
     openFresh();
     setClosing(null);
+    setDelivering(null);
     setCorrecting(row.execution_id);
     setFactsVersion(row.row_version);
     loadFacts(row);
+  };
+
+  const startDelivering = (row: ExecutionRow) => {
+    openFresh();
+    setClosing(null);
+    setCorrecting(null);
+    setDelivering(row.execution_id);
+    setOptionPick(undefined);
+    setPicking(!row.option);
+    setDays([]);
+  };
+
+  const handleDeliver = async (row: ExecutionRow) => {
+    if (deliverSendingRef.current) return;
+    const body = deliveryBody(row, optionPick ?? null, row.adherence === 'not_delivered' ? [] : days);
+    if (!body) {
+      fail('Pick a drill or workout, or add a day, first.', open, whose(row));
+      return;
+    }
+    deliverSendingRef.current = true;
+    setNotice(null);
+    setSending('deliver');
+    try {
+      const answer = await readSaveAnswer(await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }).catch(() => null));
+      if (answer.kind === 'saved') {
+        setErrorMessage(null);
+        if (answer.unchanged) {
+          tell('Nothing new to save: the record already holds this.', open, whose(row));
+          return;
+        }
+        closeFactsForm();
+        const saved = answer.item as ExecutionRow | undefined;
+        if (saved?.execution_id) setExecutions((rows) => rows.map((shown) => (shown.execution_id === row.execution_id ? saved : shown)));
+        await reload().catch(() => fail(NOT_REFRESHED));
+        return;
+      }
+      const refused = answer.kind === 'refused' ? answer : null;
+      if (refused && !REREAD_ON.includes(refused.code ?? '')) {
+        fail(refused.error, open, whose(row));
+        return;
+      }
+      // Moved on, or not known: read the record again. The form keeps the coach's picks; what the record now
+      // holds is in the row above, and is called theirs only when it is what was sent (GO 8248499934, 4).
+      const fresh = await reload().then((applied) => (applied ? lastRowsRef.current.find((one) => one.execution_id === row.execution_id) ?? null : undefined), () => undefined);
+      if (fresh === undefined) {
+        fail(refused ? DELIVERY_NOT_SAVED : DELIVERY_UNREAD, open, whose(row));
+      } else if (fresh && holdsWhatWasSent(fresh, body)) {
+        closeFactsForm();
+        setErrorMessage(null);
+        tell('The record now holds what you sent.', null, whose(row));
+      } else if (!fresh || fresh.status !== 'in_progress') {
+        closeFactsForm();
+        setErrorMessage(null);
+        tell(fresh ? 'This work is closed now: change its drill or workout and days with Correct record.'
+          : 'This record was corrected since you opened it: use its new version below.', null, whose(row));
+      } else if (!refused) {
+        fail('Not known whether this was saved. The record is read again above: check its drill or workout and days before you press Record again.', open, whose(row));
+      } else {
+        fail(refused.code === 'INTERVENTION_EXECUTION_OPTION_RECORDED' ? refused.error
+          : 'Not saved: this record changed after you opened it. It is read again above: check it, then press Record again.', open, whose(row));
+      }
+    } finally {
+      deliverSendingRef.current = false;
+      setSending(null);
+    }
   };
 
   /** The exposure fields as numbers, or null (with the reason shown) when one is not a positive number. */
@@ -476,6 +574,8 @@ export default function InterventionExecutionsPage() {
           ...changedSetting(row),
           // The box holds whole minutes, so an untouched start is not sent: it would lose its seconds.
           ...(closeForm.started !== closeForm.recordedStart ? { actual_start: closeForm.started } : {}),
+          // The drill or workout and the days, only a part the coach changed (slice 10).
+          ...correctionDeliveryFields(row, optionPick === undefined ? row.option ?? null : optionPick, days),
         }),
       });
       if (!response.ok) {
@@ -504,7 +604,7 @@ export default function InterventionExecutionsPage() {
       // A close that was refused stays "not saved" through a failed Retry:
       // only a write that went through may be called Saved.
       .catch(() => {
-        setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED));
+        setErrorMessage((current) => (current && [CLOSE_NOT_SAVED, DELIVERY_UNREAD, DELIVERY_NOT_SAVED].includes(current) ? current : NOT_REFRESHED));
         setSaid((count) => count + 1);
       });
   };
@@ -520,20 +620,7 @@ export default function InterventionExecutionsPage() {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'close',
-          execution_id: executionId,
-          expected_row_version: factsVersion,
-          outcome: closeForm.outcome,
-          adherence: closeForm.adherence,
-          trained_context: closeForm.trained_context,
-          deviations: closeForm.deviations,
-          deviation_reason: closeForm.deviation_reason,
-          stop_change_reason: closeForm.stop_change_reason,
-          notes: closeForm.notes,
-          actual_exposure: actualExposure,
-          ...changedSetting(row),
-        }),
+        body: JSON.stringify(closeBody(executionId, factsVersion, closeForm, actualExposure, changedSetting(row))),
       });
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
@@ -590,7 +677,7 @@ export default function InterventionExecutionsPage() {
   };
 
   // What is about a form on a slip stands on it while that form is open. Once it is shut it is said over the page, as in the old look.
-  const shown = executions.some((row) => row.execution_id === (closing ?? correcting));
+  const shown = executions.some((row) => row.execution_id === (closing ?? correcting ?? delivering));
   const placeOf = (at: string | null) => (slips && (at === startOf || (shown && at === open)) ? at : null);
   const failureHere = (at: string | null) => placeOf(failedAt) === at;
   const noticeHere = (at: string | null) => placeOf(noticeAt) === at;
@@ -606,11 +693,11 @@ export default function InterventionExecutionsPage() {
     <div ref={failureRef} className="alert alert--warning" role="alert">
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
-        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
+        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : errorMessage.startsWith('Not known') ? 'Not known' : 'Failed'}</p>
         {slips && failureHere(null) && failedAbout && <p className="alert-msg">{failedAbout}</p>}
         {/* Written anew each time it is said, so that a screen reader says the same refusal twice. Not the whole notice: the keyboard may be on its Retry. */}
         <p key={said} className="alert-msg">{errorMessage}</p>
-        {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
+        {[NOT_REFRESHED, CLOSE_NOT_SAVED, DELIVERY_UNREAD, DELIVERY_NOT_SAVED].includes(errorMessage) && (
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
         )}
       </div>
@@ -742,6 +829,9 @@ export default function InterventionExecutionsPage() {
                         {' · '}<strong>Started:</strong> {formatGymDateTimeShort(row.actual_start) ?? 'not recorded'}
                         {' · '}<strong>Decision:</strong> {row.decision_id ? 'named at the start' : 'none named'}
                       </p>
+                      <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                        {optionLine(row.option, row.option_recorded_on, library.items)} · {sessionsLine(row.delivered_session_days)}
+                      </p>
                       {row.deviations ? (
                         <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
                           <strong>Deviations:</strong> {row.deviations}
@@ -761,7 +851,7 @@ export default function InterventionExecutionsPage() {
                         </p>
                       ) : null}
 
-                      {closing !== row.execution_id && correcting !== row.execution_id && (
+                      {closing !== row.execution_id && correcting !== row.execution_id && delivering !== row.execution_id && (
                         <div className={slips ? s.acts : 'mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]'}>
                           {row.status === 'in_progress' && (
                             <button type="button" className="btn btn--ghost" disabled={busy}
@@ -769,10 +859,36 @@ export default function InterventionExecutionsPage() {
                               Close out
                             </button>
                           )}
+                          {row.status === 'in_progress' && (
+                            <button type="button" className="btn btn--ghost" disabled={busy}
+                              onClick={() => startDelivering(row)}>
+                              Drill or workout and days
+                            </button>
+                          )}
                           <button type="button" className="btn btn--ghost" disabled={busy}
                             onClick={() => startCorrecting(row)}>
                             Correct record
                           </button>
+                        </div>
+                      )}
+
+                      {delivering === row.execution_id && (
+                        <div className={slips ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
+                          {noticeHere(open) && news}
+                          {failureHere(open) && failure}
+                          {picking
+                            ? <OptionPicker idPrefix={`deliver-${row.execution_id}`} library={library} onPick={setOptionPick} />
+                            : <p className="t-body">Change the drill or workout with Correct record.</p>}
+                          {/* Work recorded as not delivered has no session days. */}
+                          {row.adherence !== 'not_delivered' && (
+                            <DaysField idPrefix={`deliver-${row.execution_id}`} fixed={row.delivered_session_days ?? []} days={days} onChange={setDays} />
+                          )}
+                          <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
+                            <button type="button" className="btn" disabled={busy} onClick={() => void handleDeliver(row)}>
+                              {sending === 'deliver' ? 'Recording…' : 'Record'}
+                            </button>
+                            <button type="button" className="btn btn--ghost" disabled={busy} onClick={closeFactsForm}>Cancel</button>
+                          </div>
                         </div>
                       )}
 
@@ -865,6 +981,23 @@ export default function InterventionExecutionsPage() {
                                 onChange={(e) => setCloseForm((f) => ({ ...f, notes: e.target.value }))} />
                             </div>
                           </div>
+                          {correcting === row.execution_id && (
+                            <div className={slips ? undefined : 'mt-[var(--s2)]'}>
+                              <div className="field">
+                                <span className="t-label">Drill or workout</span>
+                                {optionPick === null ? <p className="t-body">None: the recorded one is taken out.</p>
+                                  : !picking && <p className="t-body">{optionLine(row.option, row.option_recorded_on, library.items)}</p>}
+                                {picking && <OptionPicker idPrefix={`correct-${row.execution_id}`} library={library} onPick={setOptionPick} />}
+                                {picking || optionPick === null
+                                  ? <button type="button" className="btn btn--ghost" onClick={() => { setPicking(false); setOptionPick(undefined); }}>Keep as recorded</button>
+                                  : <button type="button" className="btn btn--ghost" onClick={() => setPicking(true)}>{row.option ? 'Pick another' : 'Pick one'}</button>}
+                                {row.option && optionPick !== null && (
+                                  <button type="button" className="btn btn--ghost" onClick={() => { setPicking(false); setOptionPick(null); }}>No drill or workout</button>
+                                )}
+                              </div>
+                              <DaysField idPrefix={`correct-${row.execution_id}`} fixed={[]} days={days} onChange={setDays} />
+                            </div>
+                          )}
                           <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                             {correcting === row.execution_id ? (
                               <button type="button" className="btn" disabled={busy}
