@@ -1060,7 +1060,7 @@ export default function CoachDevelopmentBlocksPage() {
     missing: string,
   ) {
     if (verdict === 'done') {
-      setMessage(`The reply was lost, but ${done}. The list below shows it.`);
+      setMessage(`The reply was lost, but ${done}. The list shows it.`);
     } else if (verdict === 'missing') {
       setErrorMessage(`The reply was lost and ${missing}. You can try again.`);
     } else {
@@ -1455,7 +1455,7 @@ export default function CoachDevelopmentBlocksPage() {
       const found = me !== null && arrived.some((row) => row.reviewed_by_account_id === me
         && (Object.keys(form) as (keyof typeof form)[]).every((part) => row[part] === form[part].trim()));
       if (arrived.length > 0 && !found) {
-        setErrorMessage('It is not known whether your review was recorded. Look at the reviews below before you send it again.');
+        setErrorMessage("It is not known whether your review was recorded. Look at this plan's reviews before you send it again.");
       } else {
         reportLostReply(
           tell,
@@ -1762,8 +1762,11 @@ export default function CoachDevelopmentBlocksPage() {
         });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       orLost(response);
-      // The coach moved to another athlete mid-save: say nothing under them.
-      if (blocksAthleteRef.current !== forAthleteId) return;
+      // The coach moved to another athlete mid-save: a refusal is said in the ruled words, and nothing else under them.
+      if (blocksAthleteRef.current !== forAthleteId) {
+        if (!response.ok) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+        return;
+      }
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That change could not be saved. The block is unchanged.');
         return;

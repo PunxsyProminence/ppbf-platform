@@ -429,6 +429,19 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|did not go through|look at this block/);
   });
 
+  it.each(['ath-2', 'ath-1'] as const)('a proposed change that is refused after the coach moved on, now on %s: said, and never of the wrong one', async (then) => {
+    const page = await open(look, { write: 'waiting' });
+    await press('Apply: change end date');
+    await choose('Which athlete', 'ath-2');
+    if (then === 'ath-1') await choose('Which athlete', 'ath-1');
+    await answerOldest('refused');
+    expect(answered()).toHaveLength(1);
+    if (then === 'ath-2') {
+      expect(answered()).toEqual(['Something you submitted for the athlete you were on before did not go through. Go back to them and check.']);
+      expect(page.textContent).not.toMatch(/Winter technical block|not known whether/);
+    } else expect(answered()[0]).not.toMatch(/did not go through|not known whether/);
+  });
+
   it('an objective that is sent says so on its own block, and on no other', async () => {
     await open(look, { write: 'waiting' });
     await press('Objectives');

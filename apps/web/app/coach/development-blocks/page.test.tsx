@@ -331,6 +331,7 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       } as Response;
     }
     if (url.includes('/api/pilot/auth/session')) {
+      if (init?.method !== 'POST') return { ok: false, status: 405, json: async () => ({}) } as Response;
       if (stubs.signedInAs === undefined) throw new TypeError('network lost');
       return { ok: true, status: 200, json: async () => ({ authenticated: true, account_id: stubs.signedInAs }) } as Response;
     }
@@ -3387,7 +3388,7 @@ describe('a save whose reply is lost (21B-F3)', () => {
     });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add objective' })); });
 
-    expect(screen.getByText('The reply was lost, but the objective was saved. The list below shows it.')).toBeTruthy();
+    expect(screen.getByText('The reply was lost, but the objective was saved. The list shows it.')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Nothing was stored/);
   });
 
@@ -3405,7 +3406,7 @@ describe('a save whose reply is lost (21B-F3)', () => {
 
   describe('a lost review, with a new one in the list', () => {
     const SENT = { review_id: 'rev-new', adherence_state: 'not_delivered', reason: 'Snow again.', reviewed_by_account_id: 'acct-me' };
-    const NOT_KNOWN = 'It is not known whether your review was recorded. Look at the reviews below before you send it again.';
+    const NOT_KNOWN = "It is not known whether your review was recorded. Look at this plan's reviews before you send it again.";
     const sendAndLose = async (arrives: Record<string, unknown>[], signedInAs?: string) => {
       const stubs: Stubs = {
         blocks: [blockRow()], reviews: [reviewRow()], loseReply: true, signedInAs,
@@ -3422,12 +3423,13 @@ describe('a save whose reply is lost (21B-F3)', () => {
 
     test("is recorded when it is this coach's and says what was sent, trimmed as the server stores it", async () => {
       expect(await sendAndLose([SENT, { ...SENT, review_id: 'rev-other', reviewed_by_account_id: 'acct-other' }], 'acct-me')).toBe('');
-      expect(screen.getByText('The reply was lost, but the review was recorded. The list below shows it.')).toBeTruthy();
+      expect(screen.getByText('The reply was lost, but the review was recorded. The list shows it.')).toBeTruthy();
     });
 
     test.each([
       ["is another coach's", { reviewed_by_account_id: 'acct-other' }, 'acct-me'],
       ["is this coach's and says something else", { reason: 'Something else.' }, 'acct-me'],
+      ["is this coach's and says it went otherwise", { adherence_state: 'under_delivered' }, 'acct-me'],
       ['says the same, and nobody can tell whose it is', {}, undefined],
     ])('is not known when the new one %s, and the form keeps what was typed', async (_what, change, signedInAs) => {
       expect(await sendAndLose([{ ...SENT, ...change }], signedInAs)).toBe('  Snow again. ');
