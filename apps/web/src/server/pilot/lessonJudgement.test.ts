@@ -676,6 +676,24 @@ describe('the baseline window', () => {
         expect(lessons.map(({ executionId }) => asked(executionId) - 2)).toEqual([2, 4, 4, 4, 4, 4, 4]);
       });
 
+      test('one that passed on one of its days is tried with every day of the others: whether it counts depends on its own day alone', () => {
+        const engine = jest.requireActual<typeof lessonsEngine>('./patterns/lessons').evaluateValidatedAthleteLesson;
+        // The first passes on the earlier of its two days, and the second on the later of its two.
+        const passes = [at(29 - 84, '00:00:00'), at(34 - 84, '00:00:00')];
+        const from = new Map<string, string>();
+        calibrations.mockImplementation((input) => { from.set(input.interventionStart, input.baselineFrom); return actual(input); });
+        engineRuns.mockImplementation((input) => ({ ...engine(input), ...(passes.includes(from.get(input.intervention!.startedAt)!) ? { eligible: true, blockers: [] } : {}) }));
+        try {
+          judged({ gymReadings: rows, executions: lessons.slice(0, 3), reviewPoint: dayEnd(73) });
+          const ways = watches.mock.calls.filter(([input]) => input.executionId === 'lesson-3')
+            .map(([{ lessons: [first, second, third] }]) => [third.look!.baselineFrom, first.look!.evaluation.eligible, second.look!.evaluation.eligible].join());
+          // Both, one, the other or neither, beside each of the third's own days.
+          expect([...new Set(ways)].sort()).toEqual([37, 38].flatMap((day) => ['false,false', 'false,true', 'true,false', 'true,true'].map((passed) => `${at(day - 84, '00:00:00')},${passed}`)));
+        } finally {
+          engineRuns.mockImplementation(engine);
+        }
+      });
+
       test('otherwise they double with each uncertain session, and past 64 the lesson is not answered, and only that one', () => {
         closingTwice();
         expect(answers(lessons)).toEqual([...Array.from({ length: 6 }, () => 'review_missing'), ['TOO_MANY_POSSIBLE_LOOKS']]);
@@ -1388,6 +1406,14 @@ describe('no wrong date or time gives a label that the right record does not (82
       const mixed = FAULTS.map((row) => (['athlete-1/10', 'athlete-1/14'].includes(row.session_key) ? { ...row, observed_at: plus(String(row.observed_at), -40) } : row));
       expect(judged({ gymReadings: [...PAIR, ...mixed, ...all] }).map(said)).toEqual([differs]);
       expect(judged({ gymReadings: [...PAIR, ...mixed, ...moved(all, '45/5', at(45, '19:00:00'), 'coach-a')] }).map(said)).toEqual([differs]);
+    });
+
+    test('a class the lesson was given in is not timed, so its early chance does not hold the rule up', () => {
+      const day31 = session(31, 1).map((row) => ({ ...row, observed_at: row.episode_id.endsWith('/0') ? at(31, '17:05:00') : row.observed_at }));
+      const rows = [...PAIR, ...FAULTS.filter((row) => row.session_key !== 'athlete-1/31'), ...day31, ...early];
+      const executions = [lesson({ startedAt: at(31, '17:30:00'), endedAt: at(31, '17:45:00') })];
+      expect(judged({ gymReadings: rows, executions }).map(said)).toEqual([differs]);
+      expect(judged({ gymReadings: moved(rows, '10/0', at(10, '17:05:00'), 'coach-b'), executions }).map(said)).toEqual([differs]);
     });
 
     test('a lesson coded at two class times on both sides keeps its label', () => {

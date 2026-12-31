@@ -327,11 +327,12 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
     // Asked of all that is coded up to tonight: a session held after the look can have put one early date in the baseline, and a
     // relapse with one chance dated before the look is hidden from the watch.
     const across = sessionDatedAcrossStart(coded, startedAt);
-    // The very reports the engine timed: those that count, of all it was given but the ones it names as left out. It times every coach's
-    // report, those of a chance in dispute too, but compares only one of each chance and none in dispute.
+    // The very reports the engine timed: those that count at the look, of all it was given but the ones it names as left out (a class
+    // the lesson was given in). It times every coach's report, those of a chance in dispute too, but compares only one of each chance and
+    // none in dispute.
     const leftOut = new Set(engine.excluded.flatMap(({ kind, id }) => (kind === 'observation' ? [id] : [])));
     const timed = observationsAt(found.asOf).filter((reading) => (
-      at(reading) <= Date.parse(found.asOf) && !leftOut.has(reading.observationId) && calibrationAt(found.asOf).verdicts.get(reading.observationId) === 'counting'
+      !leftOut.has(reading.observationId) && calibrationAt(found.asOf).verdicts.get(reading.observationId) === 'counting'
     ));
     // Only of a lesson that passed: there is nothing to withhold from another.
     const timedByOne = engine.eligible && timingRestsOnOneReport(timed.filter(beforeStart), timed.filter((reading) => !beforeStart(reading)));
