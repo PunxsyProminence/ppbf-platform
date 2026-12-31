@@ -676,7 +676,7 @@ describe('the baseline window', () => {
         expect(lessons.map(({ executionId }) => asked(executionId) - 2)).toEqual([2, 4, 4, 4, 4, 4, 4]);
       });
 
-      test('one that passed on one of its days is tried with every day of the others: whether it counts depends on its own day alone', () => {
+      test('one that passed on one of its days is tried with every day of the others, because which of them count together depends on all their days', () => {
         const engine = jest.requireActual<typeof lessonsEngine>('./patterns/lessons').evaluateValidatedAthleteLesson;
         // The first passes on the earlier of its two days, and the second on the later of its two.
         const passes = [at(29 - 84, '00:00:00'), at(34 - 84, '00:00:00')];
