@@ -1486,6 +1486,30 @@ describe('after the fourth two reviews: a refused send is never one that may hav
     expect(text()).toContain('changed');
   });
 
+  it('a later save of the record that lands ends the lost one: Retry after it only reads the list again', async () => {
+    const saved = run(1, { row_version: 'v-1c', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31', '2026-12-30'] });
+    await open('old', { writes: ['lost', { status: 200, body: { item: saved } }], after: ['fails', 'fails', [saved, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await another('2026-12-30'); await record();
+    expect(text()).toContain('The list could not be refreshed. Use Retry to read it again.');
+    await press('Retry');
+    expect(patches).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(text()).not.toContain('Not known');
+    expect(text()).not.toContain('The record now holds');
+  });
+
+  it('a later correction of the record that lands ends the lost one: Retry after it only reads the list again', async () => {
+    await open('old', { runs: shut, writes: ['lost', { status: 200, body: { item: run(5) } }], after: ['fails', 'fails', [run(5)]] });
+    await press('Correct record'); await type('correct-reason-e-2', 'first reason'); await press('Record correction');
+    await press('Record correction');
+    expect(text()).toContain('The list could not be refreshed. Use Retry to read it again.');
+    await press('Retry');
+    expect(patches).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(text()).not.toContain('Not known');
+  });
+
   it('work recorded as not delivered, nothing picked: Record asks for the drill or workout only', async () => {
     await open('old', { runs: [run(1, { adherence: 'not_delivered' }), RUNS[1]] });
     await opened(); await record();
