@@ -10,8 +10,9 @@
 .said { max-width: none; }
 .said p { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
 
-/* A phone on its side: the app's bar goes with the page there, and the one at its foot stays. */
-@media (max-height: 560px) { .marking.marking :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .said) { scroll-margin-block: 12px 72px; } }
+/* A phone on its side: the app's bar goes with the page there (--bar is 0 then: useUnderTheBar), but not with a safety flag
+   on it or on a gym tablet. The one at its foot stays. */
+@media (max-height: 560px) { .marking.marking :is(a, button, input, select, textarea, summary, [tabindex], [role='alert'], [role='status'], .said) { scroll-margin-block: calc(var(--bar, 0px) + 12px) 72px; } }
 
 @media screen {
   /* The head is laid across, not in halves, so that the clip starts higher up. */

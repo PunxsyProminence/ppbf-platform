@@ -71,7 +71,7 @@
 //     unless every compared option is the same") lets an option be named only when its mark in the band is
 //     shown_elsewhere, or when every usable episode of every compared option in the band, and of every option in it
 //     whose limit could not be checked (not_ordered), has one and the same standing, so a mix is never the same (App
-//     Overwatch, #3191 comment 8228030633, in place of 8224226694 there; not_ordered, #3005 comment 8233117649).
+//     Overwatch, #3191 comment 8228030633, in place of 8224226694 there; not_ordered, #3191 comment 8233117649).
 //     That one standing may be not_known only when no usable episode of any option in any band has a known standing
 //     (#3005 comment 8229971673): where settings were recorded, one that was not is missing, not a match. Only an
 //     option past a limit is left out of that, a known fact; a not_ordered option's word counts, since its limit could

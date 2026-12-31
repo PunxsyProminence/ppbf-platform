@@ -11,14 +11,19 @@ import {
   adherenceError,
   closeExecution,
   correctExecution,
+  executionOptionError,
   getExecutionAthlete,
   listExecutions,
+  recordExecutionDelivery,
   recordExecutionFacts,
+  sessionDaysError,
   startExecution,
   trainedContextError,
   trainedSettingError,
   type AdherenceState,
+  type ExecutionDeliveryInput,
   type ExecutionFactsInput,
+  type ExecutionOption,
   type TrainedContext,
 } from '@/src/server/pilot/interventionExecutions';
 import { exposureShapeError } from '@/src/server/pilot/interventionProtocols';
@@ -147,6 +152,53 @@ function parseFacts(body: Record<string, unknown>): ExecutionFactsInput {
   };
 }
 
+// Refused by name rather than dropped (ruling 8245198567): with record_delivery, the facts of record, close and
+// correct and the start's started_ms_ago; with record and close, the option and the session days.
+const FACT_FIELDS = ['actual_exposure', 'trained_context', 'task_constraint', 'partner_context', 'adherence', 'deviations',
+  'deviation_reason', 'notes', 'actual_start', 'trained_task_context_key', 'outcome', 'stop_change_reason', 'actual_end',
+  'correction_reason', 'started_ms_ago'];
+const DELIVERY_FIELDS = ['option', 'delivered_session_days'];
+
+function refuseFields(body: Record<string, unknown>, fields: string[], action: string, hint: string) {
+  const sent = fields.find((field) => body[field] !== undefined);
+  if (sent) throw new ValidationError(`${action} does not take ${sent}. ${hint}`);
+}
+
+/** Which option the work was and the days it was delivered on (slice 9), as sent: left out is
+ * undefined; null, a correction's clear, is refused where it may not clear. */
+function readDelivery(body: Record<string, unknown>, mayClear: boolean): ExecutionDeliveryInput {
+  const { option, delivered_session_days: days } = body;
+  if (!mayClear && (option === null || days === null)) {
+    throw new ValidationError('Clearing the option or the session days is a correction.');
+  }
+  const optionProblem = option === undefined || option === null ? null : executionOptionError(option);
+  if (optionProblem) throw new ValidationError(optionProblem);
+  const daysProblem = days === undefined || days === null ? null : sessionDaysError(days);
+  if (daysProblem) throw new ValidationError(daysProblem);
+  const sent = option as Record<string, unknown> | null | undefined;
+  return {
+    option: sent && {
+      kind: sent.kind,
+      lineage_id: sent.lineage_id,
+      version: sent.version,
+      demand_level: sent.demand_level ?? null,
+    } as ExecutionOption,
+    deliveredSessionDays: days as string[] | null | undefined,
+  };
+}
+
+/** The version of the record the screen was showing when its form opened (the row_version the GET
+ * handed out), or undefined. One that is sent but is not a version is refused rather than dropped:
+ * dropping it would let the save through unguarded, the opposite of what the caller asked for. */
+function readExpectedVersion(body: Record<string, unknown>): string | undefined {
+  const sentVersion = body.expected_row_version;
+  if (sentVersion !== undefined && sentVersion !== null
+    && (typeof sentVersion !== 'string' || !sentVersion.trim())) {
+    throw new ValidationError('expected_row_version must be the row_version the record was loaded with.');
+  }
+  return optionalString(sentVersion)?.trim();
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -234,6 +286,37 @@ export async function PATCH(request: NextRequest) {
     const body = (await request.json()) as Record<string, unknown>;
     const executionId = optionalString(body.execution_id)?.trim();
     if (!executionId) throw new ValidationError('Missing execution_id.');
+    // The database's text cannot hold a NUL: refused here, for every action, rather than a 500 there.
+    for (const field of ['execution_id', 'athlete_id']) {
+      if (optionalString(body[field])?.includes('\u0000')) throw new ValidationError(`${field} must not hold a NUL character.`);
+    }
+
+    // WHICH OPTION, AND ON WHICH DAYS (slice 9). The request names the athlete, and the caller's access
+    // to that athlete is checked before any ledger row is read (the POST's order); the writer reads the
+    // record only with that athlete in its key, so another athlete's is not found.
+    if (body.action === 'record_delivery') {
+      refuseFields(body, FACT_FIELDS, 'record_delivery', 'It records only the option and the session days.');
+      const athleteId = optionalString(body.athlete_id)?.trim();
+      if (!athleteId) throw new ValidationError('Missing athlete_id.');
+      await assertActorCanAccessAthlete(principal, athleteId);
+      const expectedRowVersion = readExpectedVersion(body);
+      if (!expectedRowVersion) throw new ValidationError('record_delivery needs expected_row_version.');
+      const delivery = readDelivery(body, false);
+      if (delivery.option === undefined && delivery.deliveredSessionDays === undefined) {
+        throw new ValidationError('Send option or delivered_session_days.');
+      }
+      const saved = await recordExecutionDelivery({
+        ...delivery,
+        organizationId: principal.organizationId,
+        athleteId,
+        executionId,
+        expectedRowVersion,
+      });
+      if (!saved) return hiddenNotFound();
+      if (saved.unchanged) return NextResponse.json({ item: saved.item, unchanged: true });
+      await auditUpdate(principal, saved.item.execution_id, { action: 'record_delivery' });
+      return NextResponse.json({ item: saved.item });
+    }
 
     // GET and POST both gate on the athlete (lines 73, 95); PATCH did not, so
     // any coach could record/close/correct ANY execution in the org -- an
@@ -244,24 +327,18 @@ export async function PATCH(request: NextRequest) {
     // execution's athlete and run it through the same central gate before any
     // action, reading nothing else of the record first. A hidden-not-found (not a 403) for an id in another org keeps
     // this from being an existence oracle, matching the reads.
+    if (body.action === 'record' || body.action === 'close') {
+      refuseFields(body, DELIVERY_FIELDS, body.action, 'Send the option and the session days with record_delivery; clear them with a correction.');
+    }
     const target = await getExecutionAthlete(principal.organizationId, executionId);
     if (!target) return hiddenNotFound();
     await assertActorCanAccessAthlete(principal, target.athlete_id);
 
-    // The version of the record the screen was showing when its form opened
-    // (the row_version the GET handed out). Sent, a save against any other
-    // version is refused with the reason; a caller that sends none is judged
-    // on the record's state alone. One that is sent but is not a version is
-    // refused rather than dropped: dropping it would let the save through
-    // unguarded, which is the opposite of what the caller asked for.
-    const sentVersion = body.expected_row_version;
-    if (sentVersion !== undefined && sentVersion !== null
-      && (typeof sentVersion !== 'string' || !sentVersion.trim())) {
-      throw new ValidationError('expected_row_version must be the row_version the record was loaded with.');
-    }
-    const expectedRowVersion = optionalString(sentVersion)?.trim();
+    // Sent, a save against any other version is refused with the reason; a caller that sends none is
+    // judged on the record's state alone (readExpectedVersion).
+    const expectedRowVersion = readExpectedVersion(body);
 
-    // One act per call: record facts, close, or correct.
+    // One act per call: record facts, close, correct, or record the option and days (above).
     if (body.action === 'record') {
       const item = await recordExecutionFacts({
         ...parseFacts(body),
@@ -308,6 +385,7 @@ export async function PATCH(request: NextRequest) {
       }
       const item = await correctExecution({
         ...parseFacts(body),
+        ...readDelivery(body, true),
         organizationId: principal.organizationId,
         executionId,
         correctionReason,
@@ -328,7 +406,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ item });
     }
 
-    throw new ValidationError("action must be 'record', 'close', or 'correct'.");
+    throw new ValidationError("action must be 'record', 'close', 'correct', or 'record_delivery'.");
   } catch (error) {
     return jsonError(error);
   }
