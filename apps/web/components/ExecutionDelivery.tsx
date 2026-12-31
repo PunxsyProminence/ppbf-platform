@@ -48,10 +48,11 @@ const optionOf = (item: LibraryItem, level?: DeliveryLevel): DeliveryOption => (
 });
 
 /**
- * Every current drill and workout of the gym, the newest version of each lineage, or why not. Read once `wanted`, and
- * again by `refresh` as each form opens, so a drill added since is found: until that read answers, `current` is false.
+ * Every current drill and workout of the gym, the newest version of each lineage, or why not. Read once rows `shown`
+ * hold an option, again (once for that set) when they hold one the read lacks, and by `refresh` as each form opens,
+ * so a drill added since is found: until that read answers, `current` is false.
  */
-export function useDeliveryLibrary(wanted: boolean) {
+export function useDeliveryLibrary(shown: readonly string[]) {
   const [items, setItems] = useState<Reading<LibraryItem[]>>('reading');
   const [current, setCurrent] = useState(false);
   const asking = useRef(0);
@@ -73,9 +74,14 @@ export function useDeliveryLibrary(wanted: boolean) {
       })
       .catch(() => answer('failed'));
   }, []);
+  const shownKey = shown.join('|');
+  const missing = Array.isArray(items) ? shown.filter((key) => !items.some((item) => `${item.kind} ${item.lineage_id}` === key)).join('|') : '';
+  const askedMissing = useRef('');
   useEffect(() => {
-    if (wanted && !asked.current) load();
-  }, [wanted, load]);
+    if (!shownKey) return;
+    if (!asked.current) load();
+    else if (missing && missing !== askedMissing.current) { askedMissing.current = missing; load(); }
+  }, [shownKey, missing, load]);
   return { items, current, refresh: () => { setCurrent(false); load(); } };
 }
 export type DeliveryLibrary = ReturnType<typeof useDeliveryLibrary>;
@@ -83,7 +89,9 @@ export type DeliveryLibrary = ReturnType<typeof useDeliveryLibrary>;
 /** "Drill: Jab ladder, version 3, level B. Recorded Dec 31, 2026", from what the record holds. */
 export function optionLine(option: DeliveryOption | null | undefined, recordedOn: string | null | undefined, items: DeliveryLibrary['items']) {
   if (!option) return 'No drill or workout recorded';
-  const named = Array.isArray(items) ? items.find((item) => item.kind === option.kind && item.lineage_id === option.lineage_id)?.name : undefined;
+  const found = Array.isArray(items) ? items.find((item) => item.kind === option.kind && item.lineage_id === option.lineage_id) : undefined;
+  // The list holds each lineage's newest version, whose name an older one may not have had.
+  const named = found && `${found.name}${found.version !== option.version ? ' (its current name)' : ''}`;
   const name = named ?? (items === 'failed' ? '(its name could not be read)' : items === 'reading' ? '(reading its name)' : '(not in the current library)');
   const on = formatCalendarDay(recordedOn);
   return `${option.kind === 'drill' ? 'Drill' : 'Workout'}: ${name}, version ${option.version}`
@@ -94,12 +102,12 @@ export function sessionsLine(days: readonly string[] | null | undefined) {
   return `Sessions: ${[...days].sort().map((day) => formatCalendarDay(day)).join('; ')} (${days.length})`;
 }
 
-function Unread({ words, again, retry }: { words: string; again: string; retry: () => void }) {
+export function Unread({ words, again, retry, busy = false, focus }: { words: string; again: string; retry: () => void; busy?: boolean; focus?: (el: HTMLElement | null) => void }) {
   return (
     <div className="alert alert--warning" role="alert">
       <div className="alert-body">
         <p className="alert-msg">{words}</p>
-        <button type="button" className="btn btn--ghost" onClick={retry}>{again}</button>
+        <button type="button" className="btn btn--ghost" ref={focus} disabled={busy} onClick={retry}>{again}</button>
       </div>
     </div>
   );
@@ -111,7 +119,9 @@ const MOST_SHOWN = 12;
 export const UNFINISHED = 'unfinished';
 /** Find, pick, a drill's level, and an older version if it was done on one. `onPick` gets undefined until a drill or
  * workout is picked, and UNFINISHED while a drill's level is not. */
-export function OptionPicker({ idPrefix, library, onPick }: { idPrefix: string; library: DeliveryLibrary; onPick: (option: DeliveryOption | typeof UNFINISHED | undefined) => void }) {
+export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = false }: {
+  idPrefix: string; library: DeliveryLibrary; onPick: (option: DeliveryOption | typeof UNFINISHED | undefined) => void; busy: boolean; focusFind?: boolean;
+}) {
   const [query, setQuery] = useState('');
   const [head, setHead] = useState<LibraryItem | null>(null);
   const [chosen, setChosen] = useState<LibraryItem | null>(null);
@@ -122,8 +132,8 @@ export function OptionPicker({ idPrefix, library, onPick }: { idPrefix: string; 
   const asking = useRef(0);
   const askingOlder = useRef(0);
   // Where focus goes once the part a tap asked for is drawn, since the button tapped is gone.
-  const focusTo = useRef<'picked' | 'find' | 'version' | null>(null);
-  const grab = (which: 'picked' | 'find' | 'version') => (el: HTMLElement | null) => {
+  const focusTo = useRef<'picked' | 'find' | 'older' | null>(focusFind ? 'find' : null);
+  const grab = (which: 'picked' | 'find' | 'older') => (el: HTMLElement | null) => {
     if (el && focusTo.current === which) { focusTo.current = null; el.focus(); }
   };
 
@@ -164,16 +174,17 @@ export function OptionPicker({ idPrefix, library, onPick }: { idPrefix: string; 
   };
 
   if (library.items === 'reading' || !library.current) return <p className="t-body">Reading the gym&apos;s drills and workouts…</p>;
-  if (library.items === 'failed') return <Unread words="The list of drills and workouts could not be read." again="Read the list again" retry={library.refresh} />;
+  if (library.items === 'failed') return <Unread words="The list of drills and workouts could not be read." again="Read the list again" busy={busy}
+    retry={() => { focusTo.current = 'find'; library.refresh(); }} />;
   if (!chosen || !head) {
     const words = query.trim().toLowerCase();
     const matches = words ? library.items.filter((item) => item.name.toLowerCase().includes(words)) : [];
     return (
       <div className="field">
         <label className="t-label" htmlFor={`${idPrefix}-find`}>Find a drill or workout (part of its name)</label>
-        <input id={`${idPrefix}-find`} ref={grab('find')} className="input" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input id={`${idPrefix}-find`} ref={grab('find')} className="input" disabled={busy} value={query} onChange={(e) => setQuery(e.target.value)} />
         {matches.slice(0, MOST_SHOWN).map((item) => (
-          <button key={`${item.kind} ${item.id}`} type="button" className="btn btn--ghost"
+          <button key={`${item.kind} ${item.id}`} type="button" className="btn btn--ghost" disabled={busy}
             onClick={() => { askingOlder.current += 1; focusTo.current = 'picked'; setHead(item); setOlder(null); choose(item); }}>
             {item.name} ({item.kind})
           </button>
@@ -187,30 +198,32 @@ export function OptionPicker({ idPrefix, library, onPick }: { idPrefix: string; 
   return (
     <div className="field">
       <p className="t-body" tabIndex={-1} ref={grab('picked')}><strong>{chosen.kind === 'drill' ? 'Drill' : 'Workout'}:</strong> {chosen.name}, version {chosen.version}</p>
-      <button type="button" className="btn btn--ghost"
+      <button type="button" className="btn btn--ghost" disabled={busy}
         onClick={() => { asking.current += 1; askingOlder.current += 1; focusTo.current = 'find'; setChosen(null); onPick(undefined); }}>Pick another</button>
       {head.supersedes && older === null && (
-        <button type="button" className="btn btn--ghost" onClick={() => { focusTo.current = 'version'; void readOlder(head); }}>Done on an older version?</button>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { focusTo.current = 'older'; void readOlder(head); }}>Done on an older version?</button>
       )}
       {older === 'reading' && <p className="t-body">Reading its older versions…</p>}
-      {older === 'failed' && <Unread words="Its older versions could not be read." again="Read its older versions again" retry={() => void readOlder(head)} />}
+      {older === 'failed' && <Unread words="Its older versions could not be read." again="Read its older versions again" busy={busy} focus={grab('older')}
+        retry={() => { focusTo.current = 'older'; void readOlder(head); }} />}
       {versions && (
         <>
           <label className="t-label" htmlFor={`${idPrefix}-version`}>Version it was done on</label>
-          <select id={`${idPrefix}-version`} ref={grab('version')} className="select" value={chosen.id}
+          <select id={`${idPrefix}-version`} ref={grab('older')} className="select" disabled={busy} value={chosen.id}
             onChange={(e) => { const at = versions.find((one) => one.item.id === e.target.value); if (at) choose(at.item, at.levels); }}>
             {versions.map((one, i) => <option key={one.item.id} value={one.item.id}>Version {one.item.version}{i === 0 ? ' (newest)' : ''}</option>)}
           </select>
         </>
       )}
       {chosen.kind === 'drill' && (levels === 'reading' ? <p className="t-body">Reading its levels…</p>
-        : levels === 'failed' ? <Unread words="This drill's levels could not be read." again="Read its levels again" retry={() => readLevels(chosen)} />
+        : levels === 'failed' ? <Unread words="This drill's levels could not be read." again="Read its levels again" busy={busy}
+          retry={() => { focusTo.current = 'picked'; readLevels(chosen); }} />
           : levels.length === 0 ? <p className="t-body">This version of the drill has no levels in the library, so it cannot be recorded.</p>
             : (
               <fieldset>
                 <legend className="t-label">Level it was done at</legend>
                 {levels.map((one) => (
-                  <button key={one.scale_level} type="button" className={level === one.scale_level ? 'btn' : 'btn btn--ghost'} aria-pressed={level === one.scale_level}
+                  <button key={one.scale_level} type="button" className={level === one.scale_level ? 'btn' : 'btn btn--ghost'} aria-pressed={level === one.scale_level} disabled={busy}
                     onClick={() => { setLevel(one.scale_level); onPick(optionOf(chosen, one.scale_level)); }}>
                     Level {one.scale_level}{one.is_starting_point ? ' (its starting level)' : ''}
                   </button>
@@ -223,8 +236,8 @@ export function OptionPicker({ idPrefix, library, onPick }: { idPrefix: string; 
 
 /** The session days: `fixed` are listed only; `days` can be taken out. Unless `adding` is false, today and any
  * earlier day can be added. */
-export function DaysField({ idPrefix, fixed, days, onChange, adding = true }: {
-  idPrefix: string; fixed: readonly string[]; days: readonly string[]; onChange: (days: string[]) => void; adding?: boolean;
+export function DaysField({ idPrefix, fixed, days, onChange, adding = true, busy }: {
+  idPrefix: string; fixed: readonly string[]; days: readonly string[]; onChange: (days: string[]) => void; adding?: boolean; busy: boolean;
 }) {
   const today = gymDayIso() ?? '';
   const [other, setOther] = useState('');
@@ -240,7 +253,7 @@ export function DaysField({ idPrefix, fixed, days, onChange, adding = true }: {
         {days.map((day, i) => (
           <li key={`day ${i}`} className="t-body">
             {formatCalendarDay(day)}{' '}
-            <button type="button" className="btn btn--ghost" aria-label={`Remove ${formatCalendarDay(day)}`}
+            <button type="button" className="btn btn--ghost" aria-label={`Remove ${formatCalendarDay(day)}`} disabled={busy}
               onClick={() => { onChange(days.filter((_, at) => at !== i)); box.current?.focus(); }}>Remove</button>
           </li>
         ))}
@@ -248,12 +261,12 @@ export function DaysField({ idPrefix, fixed, days, onChange, adding = true }: {
       {fixed.length > 0 && <p className="t-body">A recorded day is taken out with Correct record.</p>}
       {adding && (
         <>
-          <button type="button" className="btn btn--ghost" disabled={!today} onClick={() => onChange([...days, today])}>
+          <button type="button" className="btn btn--ghost" disabled={busy || !today} onClick={() => onChange([...days, today])}>
             Today, {formatCalendarDay(today)}
           </button>
           <label className="t-label" htmlFor={`${idPrefix}-day`}>Another day</label>
-          <input id={`${idPrefix}-day`} ref={dayBox} type="date" className="input" max={today} value={other} onChange={(e) => setOther(e.target.value)} />
-          <button type="button" className="btn btn--ghost" disabled={!other || other > today}
+          <input id={`${idPrefix}-day`} ref={dayBox} type="date" className="input" disabled={busy} max={today} value={other} onChange={(e) => setOther(e.target.value)} />
+          <button type="button" className="btn btn--ghost" disabled={busy || !other || other > today}
             onClick={() => { onChange([...days, other]); setOther(''); dayBox.current?.focus(); }}>Add this day</button>
         </>
       )}

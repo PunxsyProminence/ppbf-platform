@@ -8,6 +8,8 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
+import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { LOOK_KEY } from '@/components/look/looks';
 
 import InterventionExecutionsPage from './page';
@@ -37,7 +39,7 @@ const OLDER: Record<string, object> = {
   'wtp-pads-1': { template_id: 'wtp-pads-1', lineage_id: 'lin-pads', version: 1, name: 'Pads finisher', supersedes_template_id: null },
 };
 
-type Answer = { status: number; body?: object } | 'lost';
+type Answer = { status: number; body?: object } | 'lost' | 'held';
 interface Server {
   runs?: object[];
   /** The list once a write has been sent: one entry per read after it, the last kept; 'fails' for a read that fails. */
@@ -57,6 +59,9 @@ interface Server {
   /** The drill list every read after the first gives, and whether the second is held until `release()`. */
   drillsLater?: object[];
   holdSecondList?: boolean;
+  /** Hold the first drill list read, and the nth read of the executions after the first write, until `release()`. */
+  holdFirstList?: boolean;
+  holdListAfterWrite?: number;
 }
 const held: Array<() => void> = [];
 const release = () => { for (const go of held.splice(0)) go(); };
@@ -76,6 +81,7 @@ async function open(look: 'old' | 'new', server: Server = {}) {
   const writes = [...(server.writes ?? [{ status: 200, body: { item: run(1) } }])];
   const older: Record<string, object> = { ...OLDER, ...(server.older ?? {}) };
   let listReads = 0;
+  let readsAfter = 0;
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '');
     asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
@@ -83,11 +89,14 @@ async function open(look: 'old' | 'new', server: Server = {}) {
     if (init?.method === 'PATCH') {
       patches.push(JSON.parse(String(init.body)));
       const next = writes.length > 1 ? writes.shift()! : writes[0];
+      if (next === 'held') return new Promise((resolve) => { held.push(() => resolve(answer({ item: run(1) }))); });
       return next === 'lost' ? Promise.reject(new TypeError('Failed to fetch')) : answer(next.body ?? {}, next.status);
     }
     if (url.includes('/intervention-executions')) {
       const rows = patches.length > 0 && after.length > 0 ? (after.length > 1 ? after.shift()! : after[0]) : server.runs ?? RUNS;
-      return rows === 'fails' ? answer({}, 500) : answer({ items: rows });
+      const reply = rows === 'fails' ? answer({}, 500) : answer({ items: rows });
+      if (patches.length > 0 && ++readsAfter === server.holdListAfterWrite) return new Promise((resolve) => { held.push(() => resolve(reply)); });
+      return reply;
     }
     const drillId = /drill-library\?drill_id=([^&]+)/.exec(url)?.[1];
     if (drillId) {
@@ -105,11 +114,13 @@ async function open(look: 'old' | 'new', server: Server = {}) {
     if (templateId) return answer({ template: older[templateId] });
     if (url.endsWith('/drill-library')) {
       listReads += 1;
+      if (listReads === 1 && server.holdFirstList) return new Promise((resolve) => { held.push(() => resolve(answer({ drills: server.drills ?? DRILLS }))); });
       if (listReads === 2 && server.holdSecondList) return new Promise((resolve) => { held.push(() => resolve(answer({ drills: server.drillsLater ?? DRILLS }))); });
       if (listReads > 1 && server.drillsLater) return answer({ drills: server.drillsLater });
       return server.drills === 'fails' ? answer({}, 500) : server.drills === 'answered without its list' ? answer({ items: [] }) : answer({ drills: server.drills ?? DRILLS });
     }
     if (url.endsWith('/workout-templates')) return answer({ templates: server.templates ?? TEMPLATES });
+    if (url.includes('/athletes/list')) return answer({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] });
     return answer({ items: [] });
   }) as unknown as typeof fetch;
   const { container } = render(<InterventionExecutionsPage />);
@@ -199,7 +210,7 @@ describe('recording it on work in progress', () => {
         await opened(); await type('deliver-e-1-find', 'jab'); await press('Jab ladder (drill)'); await press('Today, Dec 31, 2026'); await record();
       });
       expect(seen.patches).toEqual([]);
-      expect(seen.words).toContain('P Finish the pick first: tap the level the drill was done at.');
+      expect(seen.words).toContain('P Finish the pick first: tap the level it was done at, or Pick another.');
       if (!('levelsFailOnce' in server)) {
         expect(seen.offers.filter((one) => one.startsWith('BUTTON||Level'))).toEqual(['BUTTON||Level A|button||false||false', 'BUTTON||Level B (its starting level)|button||false||false']);
       }
@@ -398,9 +409,9 @@ describe('each answer', () => {
 
   it('work closed or corrected in between: the form closes and says where to go', async () => {
     const closed = await bothWays({ writes: [{ status: 409, body: { code: 'INTERVENTION_EXECUTION_CLOSED', error: 'closed' } }], after: [[run(1, { status: 'completed' })]] }, async () => { await jabB(); await record(); }, true);
-    expect(closed.words).toContain('P This work is closed now: change its drill or workout and days with Correct record.');
+    expect(closed.words).toContain('P Not saved: the work is closed now. Check it below, and change its drill or workout and days with Correct record. What you sent: Drill: Jab ladder, version 4, level B.');
     const corrected = await bothWays({ writes: [{ status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }], after: [[run(5)]] }, async () => { await jabB(); await record(); }, true);
-    expect(corrected.words).toContain('P This record was corrected since you opened it: use its new version below.');
+    expect(corrected.words).toContain('P Not saved: the record was corrected since you opened it. Check its new version below. What you sent: Drill: Jab ladder, version 4, level B.');
   });
 });
 
@@ -475,23 +486,116 @@ describe('after "not known", a later read never moves the form onto a save that 
     expect(seen.words).not.toContain('P Saved');
   });
 
-  it('Record again goes on the version the form opened on, so a save that did land is refused, not doubled; after that refusal it moves on', async () => {
-    const more = run(1, { row_version: 'v-1c', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31', '2026-12-31'] });
-    const writes: Answer[] = ['lost', { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }, { status: 200, body: { item: more } }];
+  it('a resend goes on the version the form opened on; while the earlier save is not known the form stays there, and starting again adds to the record as it is', async () => {
     const another = run(1, { ...theirs, row_version: 'v-1b', delivered_session_days: ['2026-12-30', '2026-12-31'] });
-    await bothWays({ writes, after: [[another]] }, async () => {
+    const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+    await bothWays({ writes: ['lost', changed, changed, { status: 200, body: { item: another } }], after: [[another]] }, async () => {
       await jabB(); await press('Today, Dec 31, 2026'); await record();
       expect(document.body.textContent).toContain('Not known whether this was saved. The record is read again above');
-      // The form still adds to what it opened on.
       expect(screen.queryByText('Dec 30, 2026')).toBeNull();
       await record();
     });
-    expect(patches.map((one) => one.expected_row_version)).toEqual(['v-1', 'v-1']);
-    expect(patches[1].delivered_session_days).toEqual(['2026-12-31']);
-    expect(document.body.textContent).toContain('Not saved: this record changed after you opened it.');
-    expect(screen.getByText('Dec 30, 2026')).toBeTruthy();
+    expect(patches.map((one) => [one.expected_row_version, one.delivered_session_days])).toEqual([['v-1', ['2026-12-31']], ['v-1', ['2026-12-31']]]);
+    expect(document.body.textContent).toContain('Not known whether your earlier save was saved, and the record has changed since, so this was not saved. Check the record above, then Cancel and open this form again');
     await record();
-    expect(patches[2]).toMatchObject({ expected_row_version: 'v-1b', delivered_session_days: ['2026-12-30', '2026-12-31', '2026-12-31'] });
+    expect(patches[2].expected_row_version).toBe('v-1');
+    // Starting again: the form adds to the record as it is now, and nothing the coach did not add again.
+    await press('Cancel');
+    await opened();
+    await press('Today, Dec 31, 2026');
+    await record();
+    expect(patches[3]).toEqual({ action: 'record_delivery', execution_id: 'e-1', athlete_id: 'ath-1', expected_row_version: 'v-1b', delivered_session_days: ['2026-12-30', '2026-12-31', '2026-12-31'] });
+  });
+
+  it('the refusal its own landed save causes: the form moves to the record and drops what that save carried, so nothing is doubled', async () => {
+    const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+    const both = run(1, { ...theirs, row_version: 'v-1c', delivered_session_days: ['2026-12-31', '2026-12-30'] });
+    const seen = await bothWays({ writes: [{ status: 502 }, changed, { status: 200, body: { item: both } }], after: ['fails', [theirs]] }, async () => {
+      await jabB(); await press('Today, Dec 31, 2026'); await record();
+      expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+      await type('deliver-e-1-day', '2026-12-30');
+      await press('Add this day');
+      await record();
+      expect(document.body.textContent).toContain('Your earlier save is in the record, above, and its days are taken out of the form; the rest was not saved. Check the form, then press Record again.');
+      await record();
+    });
+    expect(seen.patches.map((one) => [one.expected_row_version, one.delivered_session_days, 'option' in one])).toEqual([
+      ['v-1', ['2026-12-31'], true], ['v-1', ['2026-12-31', '2026-12-30'], true], ['v-1b', ['2026-12-31', '2026-12-30'], false]]);
+  });
+
+  it('a definite refusal is never taken as the save itself: a second session on a day another coach just recorded is kept', async () => {
+    const recorded = run(1, { option: JAB_4_B, option_recorded_on: '2026-12-20' });
+    const morning = run(1, { ...recorded, row_version: 'v-1b', delivered_session_days: ['2026-12-31'] });
+    const seen = await bothWays({ runs: [recorded], writes: [{ status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }], after: [[morning]] }, async () => {
+      await opened(); await press('Today, Dec 31, 2026'); await record();
+    });
+    expect(seen.words).not.toContain('P The record now holds what you sent.');
+    expect(seen.words).toContain('P Not saved: this record changed after you opened it. It is read again above: check it, then press Record again.');
+    await record();
+    expect(patches[1]).toEqual({ action: 'record_delivery', execution_id: 'e-1', athlete_id: 'ath-1', expected_row_version: 'v-1b', delivered_session_days: ['2026-12-31', '2026-12-31'] });
+  });
+
+  it("Retry is busy while it reads, and moves only its own record's form: another athlete's form keeps its own record", async () => {
+    const sam = run(3, { athlete_id: 'ath-3', athlete_name: 'Sam K.' });
+    const moved = run(1, { row_version: 'v-1b', delivered_session_days: ['2026-12-30'] });
+    const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+    await open('new', { runs: [run(1), sam], writes: [changed, { status: 200, body: { item: sam } }], after: ['fails', [moved, sam]], holdListAfterWrite: 2 });
+    await jabB();
+    await record();
+    expect(document.body.textContent).toContain('This was not saved: the record changed, and the screen could not refresh.');
+    await press('Retry');
+    expect(screen.getAllByRole('button', { name: 'Drill or workout and days' }).every((one) => (one as HTMLButtonElement).disabled)).toBe(true);
+    release();
+    await settle();
+    await press('Cancel');
+    await press('Drill or workout and days', 1);
+    await type('deliver-e-3-find', 'pads');
+    await press('Pads finisher (workout)');
+    await record();
+    expect(patches[1]).toMatchObject({ execution_id: 'e-3', athlete_id: 'ath-3', expected_row_version: 'v-3' });
+  });
+
+  it("Retry after the coach moved to another athlete's form leaves that form on its own record", async () => {
+    const sam = run(3, { athlete_id: 'ath-3', athlete_name: 'Sam K.' });
+    const moved = run(1, { row_version: 'v-1b', delivered_session_days: ['2026-12-30'] });
+    await open('new', { runs: [run(1), sam], writes: [{ status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }, { status: 200, body: { item: sam } }], after: ['fails', [moved, sam]] });
+    await jabB();
+    await record();
+    await press('Cancel');
+    await press('Drill or workout and days', 1);
+    await press('Retry');
+    // Said over the page, and Sam's form keeps Sam's record: not Jordan's day, read just now.
+    const said = [...document.querySelectorAll('.alert')].find((one) => one.textContent?.includes('Not saved: this record changed after you opened it.'));
+    expect(said).toBeTruthy();
+    expect(said!.closest('li')).toBeNull();
+    expect(document.getElementById('deliver-e-3-find')!.closest('li')!.textContent).not.toContain('Dec 30, 2026');
+    await type('deliver-e-3-find', 'pads');
+    await press('Pads finisher (workout)');
+    await record();
+    expect(patches[1]).toMatchObject({ execution_id: 'e-3', athlete_id: 'ath-3', expected_row_version: 'v-3' });
+  });
+
+  it('the work moved to "not delivered" under the form: the day added stays in sight, is refused in words, and can be taken out', async () => {
+    const nowNot = run(1, { row_version: 'v-1b', adherence: 'not_delivered' });
+    await open('new', { writes: [{ status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }], after: [[nowNot]] });
+    await jabB(); await press('Today, Dec 31, 2026'); await record();
+    expect(screen.getByRole('button', { name: 'Remove Dec 31, 2026' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Today, Dec 31, 2026' })).toBeNull();
+    await record();
+    expect(patches).toHaveLength(1);
+    expect(document.body.textContent).toContain('This work is now recorded as not delivered, so it takes no session days');
+  });
+
+  it('nothing in the form can be changed while its save is on its way', async () => {
+    await open('old', { writes: ['held'] });
+    await jabB();
+    await press('Today, Dec 31, 2026');
+    await record();
+    for (const name of ['Level A', 'Pick another', 'Today, Dec 31, 2026', 'Remove Dec 31, 2026', 'Done on an older version?']) {
+      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    release();
+    await settle();
   });
 
   it.each([
@@ -569,7 +673,7 @@ describe('the correction, after the two reviews', () => {
   const correcting = async () => { await press('Correct record'); await type('correct-reason-e-2', 'wrong one'); };
 
   it.each([
-    ['a drill with no level tapped', async () => { await type('correct-e-2-find', 'slip'); await press('Slip line (drill)'); }, 'Finish the pick first: tap the level the drill was done at.'],
+    ['a drill with no level tapped', async () => { await type('correct-e-2-find', 'slip'); await press('Slip line (drill)'); }, 'Finish the pick first: tap the level it was done at, or Pick another.'],
     ['nothing picked', async () => {}, 'Pick a drill or workout, or press Keep as recorded.'],
   ])('Pick another, then %s: nothing is sent, and the recorded one is not kept silently', async (_what, then, words) => {
     const seen = await bothWays({ runs: shut() }, async () => { await correcting(); await press('Pick another'); await then(); await press('Record correction'); });
@@ -580,7 +684,7 @@ describe('the correction, after the two reviews', () => {
 
   it.each([['no answer', 'lost'], ['a 500', { status: 500 }]] as const)('%s is "not known": read again, the form kept', async (_what, lost) => {
     const seen = await bothWays({ runs: shut(), writes: [lost as Answer], after: [shut()] }, async () => { await correcting(); await press(/^Remove /); await press('Record correction'); });
-    expect(seen.words).toContain('P Not known whether this correction was saved. The record is read again above: check it before you press Record correction again.');
+    expect(seen.words).toContain('P Not known whether this correction was saved. The record is read again above: check it, then press Record correction again.');
     expect(seen.words).not.toContain('P Failed');
     expect(seen.asked.filter((one) => one.startsWith('GET /api/pilot/coach/intervention-executions'))).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Record correction' })).toBeTruthy();
@@ -619,4 +723,156 @@ it("Retry settling a save after the coach moved to another form leaves that form
   await press('Retry');
   expect(document.body.textContent).toContain('The record now holds what you sent.');
   expect(screen.getByRole('button', { name: 'Record correction' })).toBeTruthy();
+});
+
+describe('after the second two reviews', () => {
+  const HOOK = { drill_id: 'drl-hook-1', lineage_id: 'lin-hook', version: 1, name: 'Hook drill', supersedes_drill_id: null };
+  const shut = () => [run(2, { status: 'completed', option: JAB_4_B, option_recorded_on: '2026-12-20', delivered_session_days: ['2026-12-21', '2026-12-22'] })];
+  const correcting = async () => { await press('Correct record'); await type('correct-reason-e-2', 'wrong one'); };
+  const drillListReads = () => asked.filter((one) => one === 'GET /api/pilot/drill-library ').length;
+
+  it('a list read that overtakes the settle keeps "not known" until Retry settles it', async () => {
+    handOffArrivalAthlete('ath-1', THE_WORK_PAGE);
+    const theirs = run(1, { row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
+    await open('old', { writes: ['lost'], after: ['fails', [theirs, RUNS[1]]] });
+    takeArrivalAthlete(THE_WORK_PAGE);
+    await jabB(); await press('Today, Dec 31, 2026'); await record();
+    expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+    await press('Show every athlete');
+    expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+    await press('Retry');
+    expect(document.body.textContent).toContain('The record now holds what you sent.');
+  });
+
+  it('the form opened again before the record could be read is judged against the save not known, so nothing is doubled', async () => {
+    const theirs = run(1, { row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
+    await open('old', { writes: ['lost', { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }], after: ['fails', [theirs, RUNS[1]]] });
+    await jabB(); await press('Today, Dec 31, 2026'); await record();
+    expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+    await press('Cancel');
+    await jabB(); await press('Today, Dec 31, 2026'); await record();
+    expect(document.body.textContent).toContain('The record now holds what you sent.');
+    expect(patches).toHaveLength(2);
+  });
+
+  it('a level tapped, then another version chosen: the pick is unfinished again, and nothing is sent', async () => {
+    await open('old');
+    await jabB();
+    await press('Done on an older version?');
+    await type('deliver-e-1-version', 'drl-jab-3');
+    await press('Today, Dec 31, 2026');
+    await record();
+    expect(patches).toHaveLength(0);
+    expect(document.body.textContent).toContain('Finish the pick first: tap the level it was done at, or Pick another.');
+  });
+
+  it('an older list read answering late does not replace the newer one', async () => {
+    await open('old', { holdFirstList: true, drillsLater: [...DRILLS, HOOK] });
+    await opened();
+    release();
+    await settle();
+    await type('deliver-e-1-find', 'hook');
+    expect(screen.getByRole('button', { name: 'Hook drill (drill)' })).toBeTruthy();
+  });
+
+  it('the correction reads the list again too, so a drill added since is found', async () => {
+    await open('old', { drillsLater: [...DRILLS, HOOK] });
+    await press('Correct record', 1);
+    await press('Pick another');
+    expect(document.activeElement?.id).toBe('correct-e-2-find');
+    await type('correct-e-2-find', 'hook');
+    expect(screen.getByRole('button', { name: 'Hook drill (drill)' })).toBeTruthy();
+  });
+
+  it('row names that could not be read can be read again', async () => {
+    await open('old', { drills: 'fails', drillsLater: DRILLS });
+    expect(screen.getByText('The names of the drills and workouts could not be read.')).toBeTruthy();
+    expect(document.body.textContent).toContain('Drill: (its name could not be read), version 4');
+    await press('Read the list again');
+    expect(document.body.textContent).toContain('Drill: Jab ladder, version 4, level B');
+    expect(screen.queryByText('The names of the drills and workouts could not be read.')).toBeNull();
+  });
+
+  it('a row whose drill the list lacks reads the list once more, and only once', async () => {
+    const hookRow = run(3, { status: 'completed', option: { kind: 'drill', lineage_id: 'lin-hook', version: 1, demand_level: 'A' }, option_recorded_on: '2026-12-20' });
+    await open('old', { runs: [...RUNS, hookRow], drillsLater: [...DRILLS, HOOK] });
+    expect(document.body.textContent).toContain('Drill: Hook drill, version 1, level A');
+    expect(drillListReads()).toBe(2);
+    const ghost = run(3, { status: 'completed', option: { kind: 'drill', lineage_id: 'lin-ghost', version: 1, demand_level: 'A' }, option_recorded_on: '2026-12-20' });
+    await open('old', { runs: [run(1), ghost], writes: [{ status: 200, body: { item: run(1, { option: JAB_4_B }) } }], after: [[run(1, { option: JAB_4_B }), ghost]] });
+    expect(document.body.textContent).toContain('Drill: (not in the current library), version 1');
+    expect(drillListReads()).toBe(2);
+    // The form's own read, and no more when a save changes the rows but not what is missing.
+    await jabB(); await record();
+    expect(drillListReads()).toBe(3);
+  });
+
+  it('a save not known that the record holds, on work closed since: said as held, and the form closes', async () => {
+    const closed = run(1, { status: 'completed', row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
+    await open('old', { writes: ['lost'], after: [[closed, RUNS[1]]] });
+    await jabB(); await press('Today, Dec 31, 2026'); await record();
+    expect(document.body.textContent).toContain('The record now holds what you sent.');
+    expect(document.body.textContent).not.toContain('Not known');
+    expect(screen.queryByRole('button', { name: /^Record$/ })).toBeNull();
+  });
+
+  it('an older version is said to carry the current name', async () => {
+    await open('old', { runs: [run(3, { status: 'completed', option: { ...JAB_4_B, version: 3, demand_level: 'C' }, option_recorded_on: '2026-12-20' })] });
+    expect(document.body.textContent).toContain('Drill: Jab ladder (its current name), version 3, level C');
+  });
+
+  it('a correction refused after one not known is read again: the first had replaced the record', async () => {
+    const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+    await open('old', { runs: shut(), writes: ['lost', changed], after: [shut(), [run(5)]] });
+    await correcting();
+    await press('Record correction');
+    expect(document.body.textContent).toContain('Not known whether this correction was saved. The record is read again above: check it, then press Record correction again.');
+    await press('Record correction');
+    expect(document.body.textContent).toContain('Not known whether this correction was saved: the record has a new version now, below.');
+    expect(patches).toHaveLength(2);
+  });
+
+  it('a correction refused for certain after one not known says it was not saved, and to open it again', async () => {
+    const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+    await open('old', { runs: shut(), writes: ['lost', changed], after: [shut()] });
+    await correcting();
+    await press('Record correction');
+    await press('Record correction');
+    expect(document.body.textContent).toContain('Not saved: this record changed after you opened it. It is read again above: check it, then Cancel and open Correct record again.');
+  });
+
+  it('two taps on Record correction send one correction', async () => {
+    await open('old', { runs: shut(), writes: ['held'] });
+    await correcting();
+    const button = screen.getByRole('button', { name: 'Record correction' });
+    await act(async () => { button.click(); button.click(); });
+    expect(patches).toHaveLength(1);
+    release();
+    await settle();
+  });
+
+  it('focus after a read that failed and is asked again, and after No drill or workout', async () => {
+    await open('old', { levelsFailOnce: ['drl-jab-4'], olderFails: true });
+    await opened();
+    await type('deliver-e-1-find', 'jab');
+    await press('Jab ladder (drill)');
+    screen.getByRole('button', { name: 'Read its levels again' }).focus();
+    await press('Read its levels again');
+    expect(document.activeElement?.textContent).toBe('Drill: Jab ladder, version 4');
+    await press('Done on an older version?');
+    expect(document.activeElement?.textContent).toBe('Read its older versions again');
+    await press('Read its older versions again');
+    expect(document.activeElement?.id).toBe('deliver-e-1-version');
+
+    await open('old', { runs: [run(1)], drills: 'fails', drillsLater: DRILLS });
+    await opened();
+    screen.getByRole('button', { name: 'Read the list again' }).focus();
+    await press('Read the list again');
+    expect(document.activeElement?.id).toBe('deliver-e-1-find');
+
+    await open('old', { runs: shut() });
+    await correcting();
+    await press('No drill or workout');
+    expect(document.activeElement?.textContent).toBe('Keep as recorded');
+  });
 });

@@ -8,6 +8,7 @@ import {
   holdsWhatWasSent,
   readSaveAnswer,
   sameOption,
+  without,
   type DeliveryOption,
   type DeliveryRecord,
 } from './executionDeliveryRequest';
@@ -118,4 +119,12 @@ test("the close-out is the form's facts, in the order the page always sent them,
     trained_context: 'live', deviations: 'd', deviation_reason: 'r', stop_change_reason: '', notes: 'n', actual_exposure: { rounds: 5 },
     trained_task_context_key: null,
   }));
+});
+
+describe('without', () => {
+  it('takes each day out once, so a day recorded twice keeps its other session', () => {
+    expect(without(['2026-12-31', '2026-12-30', '2026-12-31'], ['2026-12-31'])).toEqual(['2026-12-30', '2026-12-31']);
+    expect(without(['2026-12-31'], ['2026-12-31', '2026-12-30'])).toEqual([]);
+    expect(without(['2026-12-30'], [])).toEqual(['2026-12-30']);
+  });
 });
