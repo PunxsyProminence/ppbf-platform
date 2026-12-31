@@ -15,6 +15,13 @@ it('goes from nothing on the first day to all of it on the last, a little more e
   }
 });
 
+it('is said in hundredths, never more than has passed, so that two pages do not give the dates away', () => {
+  const days = phase('x', '2026-01-01', '2026-01-15'); // fourteenths
+  expect(['2026-01-02', '2026-01-04', '2026-01-08', '2026-01-14', '2026-01-15'].map((day) => wearShare(days, day))).toEqual([0.07, 0.21, 0.5, 0.92, 1]);
+  const hundred = phase('y', '2026-01-01', '2026-04-11');
+  for (let day = 0; day <= 100; day += 1) expect(wearShare(hundred, new Date(Date.UTC(2026, 0, 1 + day)).toISOString().slice(0, 10))).toBe(day / 100);
+});
+
 it.each([
   ['before it begins', '2026-01-04'], ['once it is over', '2026-03-30'],
 ])('is nothing %s', (_when, today) => {

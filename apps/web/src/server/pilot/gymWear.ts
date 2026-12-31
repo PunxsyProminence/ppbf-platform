@@ -16,8 +16,8 @@ const FRESH_MS = 60_000;
 /** The longest anybody waits for a read, as long as for the gym's profile. The read itself goes on. */
 const WAIT_MS = 2_500;
 
-interface Known { held: readonly WearingPhase[]; askedAt: number; reading: boolean; reads: number; first?: Promise<void> }
-const unread = (): Known => ({ held: [], askedAt: Number.NEGATIVE_INFINITY, reading: false, reads: 0 });
+interface Known { held: readonly WearingPhase[]; askedAt: number; reading?: Promise<void>; next?: Promise<void>; first?: Promise<void> }
+const unread = (): Known => ({ held: [], askedAt: Number.NEGATIVE_INFINITY });
 /**
  * One for the whole server, not one for each copy of this module: the pages and the API routes are given copies of their
  * own, and a date saved through a route has to reach the pages (as in shadowJobWorker.ts).
@@ -35,15 +35,21 @@ interface Asked { now?: () => number; databaseConfigured?: boolean }
 // With no database (a fresh checkout, the browser tests' server) there is nothing to ask, as in organizationProfileStore.
 const configured = (asked: Asked) => asked.databaseConfigured ?? Boolean(process.env.AZURE_POSTGRES_CONNECTION_STRING?.trim());
 
-/** Never rejects. Of two at once the one begun last counts: the other may have read what was there before a save. */
+/** One read. It never rejects: what was read last stands. */
 function read(now: number): Promise<void> {
   const it = known();
-  const mine = ++it.reads;
   it.askedAt = now;
-  it.reading = true;
-  return listPhases(OPERATING_ORGANIZATION_ID)
-    .then((phases) => { if (mine === it.reads) it.held = phases; }, () => undefined)
-    .finally(() => { if (mine === it.reads) it.reading = false; });
+  it.reading = listPhases(OPERATING_ORGANIZATION_ID)
+    .then((phases) => { it.held = phases; }, () => undefined)
+    .finally(() => { it.reading = undefined; });
+  return it.reading;
+}
+/** The one that is running may have begun before the save, so one more follows it: one, however many saves there were. */
+function readAgain(now: () => number): Promise<void> {
+  const it = known();
+  if (!it.reading) return read(now());
+  it.next ??= it.reading.then(() => { it.next = undefined; return it.reading ?? read(now()); });
+  return it.next;
 }
 
 function notForLong(reading: Promise<void>): Promise<void> {
@@ -65,5 +71,5 @@ export async function gymWearToday(asked: Asked = {}): Promise<number> {
 
 /** The operating gym's phases were changed: the next page is drawn by what they are now. */
 export async function gymDatesChanged(asked: Asked = {}): Promise<void> {
-  if (configured(asked)) await notForLong(read((asked.now ?? Date.now)()));
+  if (configured(asked)) await notForLong(readAgain(asked.now ?? Date.now));
 }

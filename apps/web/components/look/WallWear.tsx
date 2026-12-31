@@ -17,7 +17,9 @@ import { subscribeWear, tellWear, wearNow } from './wearShare';
  * nothing it puts nothing on the page and loads nothing: the drawing is a file of its
  * own, fetched the first time there is something to draw.
  */
-const Drawn = lazy(() => import('./wear/DrawnWear'));
+// This hangs over every page and nothing above it catches: a file that does not come (weak Wi-Fi, a release in between)
+// leaves the gym clean, and the page alone.
+const Drawn = lazy(() => import('./wear/DrawnWear').catch(() => ({ default: () => <></> })));
 
 /**
  * `gym` IS HOW FAR THE GYM IS THROUGH ITS PROGRAM TODAY, 0 to 1, worked out on the server for every page

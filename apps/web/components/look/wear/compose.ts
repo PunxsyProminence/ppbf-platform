@@ -24,14 +24,16 @@ const LAMP: Readonly<Partial<Record<HouseRoom, readonly [number, number]>>> = { 
 /**
  * THE WALL OF A ROOM, with what has landed on it. Each mark has its own place in each
  * room, and keeps it: more than half are down the two sides, which no sheet covers.
+ * It is by far the most to draw, so it can be put down after any mark and taken up again (easel.ts).
  */
-export function wall(share: number, room: HouseRoom): string {
+export function* wallByMarks(share: number, room: HouseRoom): Generator<undefined, string> {
   const marks = [...soFar(share, 'wall'), ...(room === 'cabinet' ? [] : soFar(share, 'post').map((one) => ({ ...one, post: true })))].sort((a, b) => a.index - b.index);
   if (marks.length === 0) return 'none';
   afresh();
   const [lampX, lampY] = LAMP[room] ?? [0.36, 0.2];
   let ink = ''; let large = 0;
   for (const mark of marks) {
+    yield;
     const { what, size, index } = mark;
     if (what === 'soot') { ink += `<svg x='0' y='0' width='100%' height='100%' viewBox='0 0 100 100' preserveAspectRatio='none' opacity='${SOOT[room] ?? 1}'>${soot(size)}</svg>`; continue; }
     const random = randomOf(`${room}/${index}`);
@@ -96,28 +98,40 @@ export function rope(share: number, which: number): string {
   }).join(''));
 }
 
-/** Each way a sheet can be worn, for a wide one and a narrow one. */
-export function sheets(share: number, room: HouseRoom): { readonly wide: string; readonly narrow: string }[] {
-  const marks = soFar(share, 'paper');
-  return Array.from({ length: WAYS }, (_, way) => { const one = (piece: Nine) => nine(sheet(marks, way, WAYS, spilt(room), (words) => randomOf(`${room}/${words}`), piece), piece, PAPER_SHADES); return { wide: one(WIDE), narrow: one(NARROW) }; });
-}
-export function buttons(share: number, room: HouseRoom): string[] {
-  const marks = soFar(share, 'button');
-  return Array.from({ length: BUTTONS }, (_, way) => nine(button(marks, way, (words) => randomOf(`${room}/${words}`)), BUTTON));
-}
-
+const inRoom = (room: HouseRoom) => (words: string) => randomOf(`${room}/${words}`);
+const sheetOf = (share: number, room: HouseRoom, way: number, piece: Nine) => nine(sheet(soFar(share, 'paper'), way, WAYS, spilt(room), inRoom(room), piece), piece, PAPER_SHADES);
+const buttonOf = (share: number, room: HouseRoom, way: number) => nine(button(soFar(share, 'button'), way, inRoom(room)), BUTTON);
 /** What hangs beside the sheets and wears less: leather, the frames of chalkboards, brass, name tags, and cards that have a frame of their own. */
-export interface Beside { readonly hides: readonly string[]; readonly frames: Readonly<Record<number, string>>; readonly brass: string; readonly steel: string; readonly pad: string; readonly tags: readonly string[]; readonly card: string }
-export const FRAMES = [8, 14] as const;
-export function beside(share: number, room: HouseRoom): Beside {
-  const randomFor = (words: string) => randomOf(`${room}/${words}`);
-  return {
-    hides: [0, 1].map((way) => nine(hide(soFar(share, 'post'), way, share, randomFor), HIDE)),
-    frames: Object.fromEntries(FRAMES.map((thick) => [thick, nine(frame(share, thick, randomFor), FRAME, CHALK(share))])),
-    brass: nine(brass(share, randomFor), BRASS, TARNISH(share)),
-    steel: nine(steel(share, randomFor), STEEL),
-    pad: nine(hide([], 2, share, randomFor, 16), HIDE),
-    tags: [0, 1, 2].map((way) => nine(tag(share, way), TAG)),
-    card: nine(card(soFar(share, 'paper'), randomFor), CARD, PAPER_SHADES),
-  };
+const BESIDE: Readonly<Record<string, (share: number, room: HouseRoom, way: number) => string>> = {
+  door: (share, room, way) => nine(hide(soFar(share, 'post'), way, share, inRoom(room)), HIDE),
+  frame: (share, room, thick) => nine(frame(share, thick, inRoom(room)), FRAME, CHALK(share)),
+  brass: (share, room) => nine(brass(share, inRoom(room)), BRASS, TARNISH(share)),
+  steel: (share, room) => nine(steel(share, inRoom(room)), STEEL),
+  pad: (share, room) => nine(hide([], 2, share, inRoom(room), 16), HIDE),
+  tag: (share, _room, way) => nine(tag(share, way), TAG),
+  card: (share, room) => nine(card(soFar(share, 'paper'), inRoom(room)), CARD, PAPER_SHADES),
+};
+
+/** One picture, by the mark of what carries it: as stamp.ts writes it, and for a sheet with how wide it is ('sheet-3/narrow'). */
+export function* drawing(mark: string, share: number, room: HouseRoom): Generator<undefined, string> {
+  const [, kind, which = '0', fit] = /^([a-z]+)(?:-(\d+))?(?:\/(\w+))?$/.exec(mark) ?? [];
+  const way = Number(which);
+  if (kind === 'wall') return yield* wallByMarks(share, room);
+  if (kind === 'post') return post(share);
+  if (kind === 'rope') return rope(share, way);
+  if (kind === 'sheet') return sheetOf(share, room, way, fit === 'wide' ? WIDE : NARROW);
+  if (kind === 'button') return buttonOf(share, room, way);
+  return BESIDE[kind]?.(share, room, way) ?? 'none';
+}
+/** What a room wears that nothing on its page has to carry. */
+export const bare = (room: HouseRoom): readonly string[] => ['wall', ...(room === 'cabinet' ? ['post'] : []), ...(room === 'corner' ? ['rope-0', 'rope-1', 'rope-2'] : [])];
+/** Every mark there can be on what a page carries. */
+export const CARRIED: readonly string[] = [
+  ...Array.from({ length: WAYS }, (_, way) => [`sheet-${way}/wide`, `sheet-${way}/narrow`]).flat(), ...Array.from({ length: BUTTONS }, (_, way) => `button-${way}`),
+  'card', 'frame-8', 'frame-14', 'brass', 'steel', 'pad', 'tag-0', 'tag-1', 'tag-2', 'door-0', 'door-1',
+];
+/** All of a picture, at once. */
+export function whole(mark: string, share: number, room: HouseRoom): string {
+  const slowly = drawing(mark, share, room);
+  for (;;) { const { done, value } = slowly.next(); if (done) return value; }
 }

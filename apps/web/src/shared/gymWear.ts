@@ -27,9 +27,12 @@ export function wearPhase<Phase extends WearingPhase>(phases: readonly Phase[], 
   return [...running].sort((a, b) => length(b) - length(a) || a.started_on.localeCompare(b.started_on) || a.phase_id.localeCompare(b.phase_id))[0] ?? null;
 }
 
-/** How far through its days a phase is, 0 on the first and 1 on the last. */
+/**
+ * How far through its days a phase is, 0 on the first and 1 on the last. In hundredths: every page carries it, for anybody
+ * to see, and an exact fraction would give the two dates away. It draws the same to a mark or so.
+ */
 export function wearShare(phase: WearingPhase | null, today: string): number {
   if (!phase) return 0;
   const share = (dayNumber(today) - dayNumber(phase.started_on)) / length(phase);
-  return Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
+  return Number.isFinite(share) ? Math.floor(Math.min(1, Math.max(0, share)) * 100 + 1e-9) / 100 : 0;
 }
