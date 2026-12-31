@@ -1781,6 +1781,14 @@ const CASES: GoldenCase[] = [
     want: { target: ['UNREADABLE_SESSIONS'] },
   },
   {
+    id: 'split-session-same-day-twice', why: 'times-even-median with a session whose two days are one day (R3224-01): it has one day, not two, though its list is two long',
+    input: {
+      ...base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['c1'], (_day, i) => (i < 5 ? ['09:00:00', '11:00:00'] : ['09:00:00', '10:30:00'])) }),
+      splitSessions: [{ sessionId: 'broken', days: [D(7), D(7)] }],
+    },
+    rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
+  },
+  {
     id: 'split-session-one-day', why: 'a session on two days with one day: improvementRawFacts.ts lists a session here only when it has two days or more',
     input: base({ splitSessions: [{ sessionId: 's1', days: [D(12)] }] }), rules: STRICT, want: { target: ['UNREADABLE_SESSIONS'] },
   },

@@ -257,7 +257,7 @@ const isText = (value: unknown): value is string => typeof value === 'string' &&
 const isRecord = (value: unknown): boolean => typeof value === 'object' && value !== null;
 /** Not known (null or absent), or a non-empty list of gym clock times. */
 const clocksReadable = (times: unknown): boolean => times === undefined || times === null
-  || (Array.isArray(times) && times.length > 0 && times.every((t) => typeof t === 'string' && CLOCK.test(t)));
+  || (Array.isArray(times) && times.length > 0 && [...times].every((t) => typeof t === 'string' && CLOCK.test(t)));
 
 function mean(values: readonly number[]): number {
   let total = 0;
@@ -339,13 +339,14 @@ function targetReasons(input: EpisodeInput): TargetReason[] {
     && typeof e.confounded === 'boolean')) {
     reasons.push('UNREADABLE_EXECUTION');
   }
-  // As improvementRawFacts.ts gives them: two days or more, a times field on each, and no session listed twice.
+  // As improvementRawFacts.ts gives them: two different days or more, a times field on each, and no session listed
+  // twice. Spread copies, so that a hole is read as missing and is refused, not skipped (8245827750).
   const { splitSessions, allDisputedSessions } = input;
-  if (!Array.isArray(splitSessions) || !splitSessions.every((s) => isRecord(s) && isText(s.sessionId)
-    && Array.isArray(s.days) && s.days.length > 1 && s.days.every(isDay))
-    || !Array.isArray(allDisputedSessions) || !allDisputedSessions.every((s) => isRecord(s) && isText(s.sessionId)
+  if (!Array.isArray(splitSessions) || ![...splitSessions].every((s) => isRecord(s) && isText(s.sessionId)
+    && Array.isArray(s.days) && [...s.days].every(isDay) && new Set(s.days).size > 1)
+    || !Array.isArray(allDisputedSessions) || ![...allDisputedSessions].every((s) => isRecord(s) && isText(s.sessionId)
     && isDay(s.day) && s.times !== undefined && clocksReadable(s.times)
-    && Array.isArray(s.observers) && s.observers.every((o: unknown) => typeof o === 'string'))
+    && Array.isArray(s.observers) && [...s.observers].every((o: unknown) => typeof o === 'string'))
     || new Set([...splitSessions, ...allDisputedSessions].map((s) => s.sessionId)).size !== splitSessions.length + allDisputedSessions.length) {
     reasons.push('UNREADABLE_SESSIONS');
   }

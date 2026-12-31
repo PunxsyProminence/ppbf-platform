@@ -180,6 +180,24 @@ describe('inputs and rules', () => {
       expect(() => assertEpisodeRules(bad as unknown as EpisodeRules)).toThrow(/^EPISODE_RULES_INVALID/);
     }
   });
+
+  it('a list with a hole is unreadable, never a thrown error (App Overwatch 8245827750; JSON has no holes, so no golden case)', () => {
+    /** The items, then one hole at the end. */
+    const holed = <T,>(items: readonly T[]): T[] => Object.assign(new Array<T>(items.length + 1), items);
+    const ok = input([...range(11, 15), ...range(23, 27)], [], [work()]);
+    const session = { sessionId: 'd1', day: D(12), times: ['09:00:00'], observers: ['c1'] };
+    for (const [bad, reason] of [
+      [{ ...ok, splitSessions: new Array(1) }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, allDisputedSessions: new Array(1) }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, splitSessions: [{ sessionId: 's1', days: holed([D(12), D(13)]) }] }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, allDisputedSessions: [{ ...session, times: holed(session.times) }] }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, allDisputedSessions: [{ ...session, observers: holed(session.observers) }] }, 'UNREADABLE_SESSIONS'],
+      [{ ...ok, readings: ok.readings.map((r, i) => (i === 0 ? { ...r, times: holed(['09:00:00']) } : r)) }, 'UNREADABLE_READING'],
+    ] as const) {
+      expect(buildEpisodes(bad as EpisodeInput, STRICT)).toMatchObject({ state: 'unreadable', reasons: [reason] });
+    }
+    expect(buildEpisodes(ok, STRICT)).toMatchObject({ state: 'read' });
+  });
 });
 
 describe('a session on two days is never placed (8227183934 item 3; App Overwatch 8244387324)', () => {
