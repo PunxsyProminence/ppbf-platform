@@ -31,7 +31,8 @@
  * somebody started it, and an empty start only means the page could not vouch for its clock (ruling 8248499609). For each
  * option: every version of a drill's lineage, or a workout's version and its lineage's current one, with their steps,
  * gym drills and detail, in the same snapshot. A version the gym no longer holds is not supplied, and the pure module
- * counts it (C-11). Work never adds workouts of its own (change 7). No protocol names energy, so energy's earlier work
+ * counts it (C-11). A drill only work names adds no workout with a step on it (change 7); a workout work names is read
+ * as its own (lineage, version) pair, with its lineage's current version. No protocol names energy, so energy's earlier work
  * "cannot be identified".
  */
 import type { ActorIdentity } from './access';
