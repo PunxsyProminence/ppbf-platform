@@ -403,7 +403,8 @@ describe('each answer', () => {
     const other = run(1, { row_version: 'v-1b', option: { ...JAB_4_B, demand_level: 'A' }, option_recorded_on: '2026-12-31' });
     const notTheirs = await bothWays({ writes: [lost as Answer], after: [[other]] }, async () => { await jabB(); await press('Today, Dec 31, 2026'); await record(); });
     expect(notTheirs.words).toContain('P Not known');
-    expect(notTheirs.words).toContain('P Not known whether this was saved. It is read again: check its drill or workout and days. Record sends this again on the version this form opened on, so a save that did land is refused, not doubled.');
+    // Read at another version: Record would only be refused, so it is not offered.
+    expect(notTheirs.words).toContain('P Not known whether this was saved, and the record has changed since. It is read again: check it, then Cancel and open Drill or workout and days again to add to it as it is now.');
     // The coach's pick stays theirs, beside the record as read.
     expect(notTheirs.offers).toContain('BUTTON||Level B (its starting level)|button||true||false');
     expect(notTheirs.offers).toContain('BUTTON||Remove|button||||false');
@@ -507,7 +508,7 @@ describe('after "not known", the form stays on the version it opened on, so a sa
     const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
     await bothWays({ writes: ['lost', changed, changed, { status: 200, body: { item: another } }], after: [[another]] }, async () => {
       await jabB(); await press('Today, Dec 31, 2026'); await record();
-      expect(document.body.textContent).toContain('Not known whether this was saved. It is read again: check its drill or workout and days. Record sends this again on the version this form opened on, so a save that did land is refused, not doubled.');
+      expect(document.body.textContent).toContain('Not known whether this was saved, and the record has changed since. It is read again: check it, then Cancel and open Drill or workout and days again to add to it as it is now.');
       expect(screen.queryByText('Dec 30, 2026')).toBeNull();
       await record();
     });
@@ -1249,8 +1250,7 @@ describe('after the third mutation proof: each opening, record and message is it
     await press('Cancel');
     await press('Correct record'); await type('correct-reason-e-2', 'second reason'); await press('Record correction');
     expect(text()).toContain('Not known whether your earlier correction was saved, and this one was not: the record has a new version now, below.');
-    expect(text()).toContain('What you sent before: the reason "wrong one".');
-    expect(text()).not.toContain('second reason');
+    expect(text()).toContain('What you sent before: the reason "wrong one". What you sent now, not saved: the reason "second reason".');
     expect(text()).not.toContain('The record whose form was open is no longer on this list');
   });
 
@@ -1653,14 +1653,14 @@ describe('after the fifth two reviews: every Retry is busy, and the words fit th
     await open('old', { writes: [{ status: 502 }], after: ['fails', [run(5), RUNS[1]]] });
     await jabB(); await today(); await record();
     await another('2026-12-30'); await press('Retry');
-    expect(text()).toContain('What you sent: Drill: Jab ladder, version 4, level B; Sessions: Dec 31, 2026 (1). Not sent, what the form held since: Drill: Jab ladder, version 4, level B; Sessions: Dec 30, 2026; Dec 31, 2026 (2).');
+    expect(text()).toContain('What you sent: Drill: Jab ladder, version 4, level B; Sessions: Dec 31, 2026 (1). Not sent, what you changed on the form since: added Dec 30, 2026.');
   });
 
   it('a form closed by Retry with a pick begun since says so', async () => {
     await open('old', { writes: [{ status: 502 }], after: ['fails', [run(5), RUNS[1]]] });
     await jabB(); await today(); await record();
     await press('Pick another'); await type('deliver-e-1-find', 'slip'); await press('Slip line (drill)'); await press('Retry');
-    expect(text()).toContain('Not sent, what the form held since: a drill with no level yet; Sessions: Dec 31, 2026 (1).');
+    expect(text()).toContain('Not sent, what you changed on the form since: a drill with no level yet.');
   });
 
   it('a correction whose read shows its record at another version is not saved, and not offered again', async () => {
@@ -1704,5 +1704,147 @@ describe('after the fifth two reviews: every Retry is busy, and the words fit th
     expect(text()).toContain('Not saved: this record changed after you opened it.');
     await press('Show every athlete');
     expect(text()).toContain('Not saved: this record changed after you opened it. It is read again');
+  });
+});
+
+describe('after the sixth two reviews: a save remembered is judged, and Retry says only what changed', () => {
+  const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+  const text = () => document.body.textContent ?? '';
+  const today = () => press('Today, Dec 31, 2026');
+  const another = async (day: string) => { await type('deliver-e-1-day', day); await press('Add this day'); };
+  const theirs = run(1, { row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
+  const shut = [run(2, { status: 'completed', option: JAB_4_B, option_recorded_on: '2026-12-20', delivered_session_days: ['2026-12-21', '2026-12-22'] })];
+  const correcting = async (reason: string) => { await press('Correct record'); await type('correct-reason-e-2', reason); };
+
+  it('a refused send after a lost one, settled by Retry once the form is shut, is judged with the lost one', async () => {
+    const seen = await bothWays({ writes: ['lost', changed], after: [[RUNS[0], RUNS[1]], 'fails', [theirs, RUNS[1]]] }, async () => {
+      await jabB(); await today(); await record();
+      expect(text()).toContain('Record sends this again');
+      await record();
+      expect(text()).toContain('Not known whether your earlier save was saved, and this one was not');
+      await press('Cancel');
+      await press('Retry');
+    }, true, true);
+    expect(seen.words).toContain('P The record now holds what you sent.');
+    expect(seen.words.join(' ')).not.toContain('Not saved');
+    expect(patches).toHaveLength(2);
+  });
+
+  it('a correction refused after a lost one, settled by Retry once the form is shut, is judged with the lost one', async () => {
+    await open('old', { runs: shut, writes: ['lost', changed], after: [shut, 'fails', [run(7)]] });
+    await correcting('wrong one'); await press('Record correction');
+    expect(text()).toContain('press Record correction again');
+    await press('Record correction');
+    await press('Cancel');
+    await press('Retry');
+    expect(text()).toContain('Not known whether your earlier correction was saved, and this one was not: the record has a new version now, below.');
+    expect(text()).not.toContain('Not saved: the record was corrected since you opened it');
+  });
+
+  it('a correction already said as not saved is never later called an earlier one not known', async () => {
+    const moved = [{ ...shut[0], row_version: 'v-2b' }];
+    await open('old', { runs: shut, writes: [{ status: 500 }, changed], after: [moved, 'fails'] });
+    await correcting('r'); await press('Record correction');
+    expect(text()).toContain('Not saved: this record changed after you opened it.');
+    await press('Record correction');
+    expect(text()).not.toContain('Not known whether your earlier');
+    expect(text()).toContain('changed');
+  });
+
+  it('Retry closing a correction form quotes the correction as the form held it, unsent', async () => {
+    const seen = await bothWays({ runs: shut, writes: [{ status: 503 }], after: ['fails', [run(7)]] }, async () => {
+      await correcting('wrong one'); await press('Record correction');
+      await press('Pick another'); await type('correct-e-2-find', 'pads'); await press('Pads finisher (workout)');
+      await press('Remove Dec 21, 2026');
+      await press('Retry');
+    }, 'Hands home 2 (v2) · Jordan P.', true);
+    expect(seen.words).toContain('P Not known whether this correction was saved: the record has a new version now, below. Check it, and correct it again if it is not right. What you sent: the reason "wrong one". Not sent, the correction as the form held it since: the reason "wrong one"; Workout: Pads finisher, version 2; Sessions: Dec 22, 2026 (1).');
+  });
+
+  it('a correction form Retry closes unchanged quotes nothing unsent', async () => {
+    await open('old', { runs: shut, writes: [{ status: 503 }], after: ['fails', [run(7)]] });
+    await correcting('wrong one'); await press('Record correction');
+    await press('Retry');
+    expect(text()).toContain('What you sent: the reason "wrong one".');
+    expect(text()).not.toContain('Not sent');
+  });
+
+  it('a lost save read at another version is not offered Record, which could only be refused', async () => {
+    const moved = run(1, { row_version: 'v-1x', delivered_session_days: ['2026-12-30'] });
+    const seen = await bothWays({ writes: ['lost'], after: [[moved, RUNS[1]]] }, async () => { await jabB(); await today(); await record(); });
+    expect(seen.words).toContain('P Not known whether this was saved, and the record has changed since. It is read again: check it, then Cancel and open Drill or workout and days again to add to it as it is now.');
+    expect(seen.words.join(' ')).not.toContain('Record sends this again');
+  });
+
+  it('Retry on closed work names only what changed since: a day sent and held is never offered again', async () => {
+    const closed = run(1, { status: 'completed', row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
+    await open('old', { writes: [{ status: 502 }], after: ['fails', [closed, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await another('2026-12-30'); await press('Retry');
+    expect(text()).toContain('the work is closed now. Check it below, and change its drill or workout and days with Correct record. Not sent, what you changed on the form since: added Dec 30, 2026.');
+  });
+
+  it('Retry names a day taken off since, and a drill or workout picked since', async () => {
+    await open('old', { writes: [{ status: 502 }], after: ['fails', [run(5), RUNS[1]]] });
+    await jabB(); await today(); await another('2026-12-30'); await record();
+    await press('Remove Dec 30, 2026');
+    await press('Pick another'); await type('deliver-e-1-find', 'pads'); await press('Pads finisher (workout)');
+    await press('Retry');
+    expect(text()).toContain('Not sent, what you changed on the form since: Workout: Pads finisher, version 2; took off Dec 30, 2026.');
+  });
+
+  it('a day taken off and added back is no change', async () => {
+    await open('old', { writes: [{ status: 502 }], after: ['fails', [theirs, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await press('Remove Dec 31, 2026'); await today();
+    await press('Retry');
+    expect(text()).toContain('The record now holds what you sent.');
+    expect(text()).not.toContain('Not sent');
+    expect(screen.queryAllByRole('button', { name: /^Record$/ })).toHaveLength(0);
+  });
+
+  it('Retry on a record that had days already names only the days added since the send', async () => {
+    await open('old', { runs: [run(1, { delivered_session_days: ['2026-12-29'] }), RUNS[1]], writes: [{ status: 502 }], after: ['fails', [run(5), RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await another('2026-12-30'); await press('Retry');
+    expect(text()).toContain('Not sent, what you changed on the form since: added Dec 30, 2026.');
+    expect(text()).not.toContain('took off');
+  });
+
+  it('a pick taken away since is said as none picked', async () => {
+    await open('old', { writes: [{ status: 502 }], after: ['fails', [run(5), RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await press('Pick another'); await press('Retry');
+    expect(text()).toContain('Not sent, what you changed on the form since: no drill or workout picked.');
+  });
+
+  it('a correction form Retry closes with a drill begun since says so', async () => {
+    await open('old', { runs: shut, writes: [{ status: 503 }], after: ['fails', [run(7)]] });
+    await correcting('wrong one'); await press('Record correction');
+    await press('Pick another'); await type('correct-e-2-find', 'slip'); await press('Slip line (drill)');
+    await press('Retry');
+    expect(text()).toContain('Not sent, the correction as the form held it since: the reason "wrong one"; a drill with no level yet.');
+  });
+
+  it('a correction refused after a lost drill-and-days save, then changed, quotes the change when Retry finds the record replaced', async () => {
+    await open('old', { writes: ['lost', changed], after: ['fails', 'fails', [run(5), RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await press('Cancel');
+    await press('Correct record'); await type('correct-reason-e-1', 'r'); await press('Record correction');
+    expect(text()).toContain('This was not saved: the record changed, and the screen could not refresh.');
+    await today(); await press('Retry');
+    expect(text()).toContain('Not saved: the record was corrected since you opened it. Check its new version below, and correct it again if it is not right. What you sent: the reason "r". Not sent, the correction as the form held it since: the reason "r"; Sessions: Dec 31, 2026 (1).');
+  });
+
+  it("the names' Read the list again is offered once the form whose picker offered it has left the list", async () => {
+    handOffArrivalAthlete('ath-1', THE_WORK_PAGE);
+    await open('old', { drills: 'fails', runsFrom: { read: 3, rows: [run(5), RUNS[1]] } });
+    takeArrivalAthlete(THE_WORK_PAGE);
+    await opened();
+    expect(text()).toContain('The list of drills and workouts could not be read.');
+    await press('Show every athlete');
+    expect(text()).toContain('The record whose form was open is no longer on this list');
+    expect(text()).toContain('The names of the drills and workouts could not be read.');
+    expect(screen.getAllByRole('button', { name: 'Read the list again' }).length).toBeGreaterThan(0);
   });
 });

@@ -3,6 +3,7 @@
 
 import {
   closeBody,
+  daysBeyond,
   correctionDeliveryFields,
   deliveryBody,
   holdsWhatWasSent,
@@ -84,6 +85,15 @@ test('a record read again is called what was sent only when it holds exactly tha
   expect(holdsWhatWasSent({ ...RECORD, option: JAB_B, delivered_session_days: null }, body)).toBe(false);
   expect(holdsWhatWasSent({ ...RECORD, option: JAB_B, delivered_session_days: ['2026-12-31', '2026-12-31'] }, body)).toBe(false);
   expect(holdsWhatWasSent({ ...RECORD, option: null }, deliveryBody(RECORD, JAB_B, [])!)).toBe(false);
+});
+
+describe('the days of one list beyond another', () => {
+  it('counts each day as many times as it is not matched', () => {
+    expect(daysBeyond(['2026-12-30', '2026-12-31', '2026-12-31'], ['2026-12-31'])).toEqual(['2026-12-30', '2026-12-31']);
+    expect(daysBeyond(['2026-12-31'], ['2026-12-31', '2026-12-31'])).toEqual([]);
+    expect(daysBeyond([], ['2026-12-31'])).toEqual([]);
+    expect(daysBeyond(['2026-12-31', '2026-12-30'], ['2026-12-30', '2026-12-31'])).toEqual([]);
+  });
 });
 
 describe('an answer', () => {

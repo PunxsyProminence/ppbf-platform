@@ -58,6 +58,17 @@ export function correctionDeliveryFields(record: DeliveryRecord, option: Deliver
   };
 }
 
+/** The days of `a` beyond those of `b`, each as many times as it is not matched there. */
+export function daysBeyond(a: readonly string[], b: readonly string[]) {
+  const left = [...b];
+  return a.filter((day) => {
+    const at = left.indexOf(day);
+    if (at < 0) return true;
+    left.splice(at, 1);
+    return false;
+  });
+}
+
 /** True when the record as read holds what was sent: its option, and every day sent, as many times. */
 export function holdsWhatWasSent(record: DeliveryRecord, body: NonNullable<ReturnType<typeof deliveryBody>>) {
   const optionHeld = !('option' in body) || sameOption(record.option, body.option as DeliveryOption);
