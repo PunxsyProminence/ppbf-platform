@@ -1203,10 +1203,11 @@ async function scrubGymNotes(client, tables, organizationId, names) {
   if (tables.libraryNames) {
     // A drill or workout name, or a step named in words, that a person typed in the app and that names this
     // person (ALGO-IMPROVE slice 12, Overwatch 8257046563). A value an imported version of the lineage holds is
-    // left as it is: an import cannot name a member, and its words are often surnames ("Cross From the
-    // Transfer"). A version `v` is imported unless an in_app_edit audit row names it (drillLibraryEdit.ts,
-    // workoutTemplateEdit.ts); with no audit table nothing can say, so every match is scrubbed. Every version,
-    // across the gym. A current name that would come out the same as another takes its own row's id (Overwatch: A).
+    // left as it is: its words are often surnames ("Cross From the Transfer"), and nothing checks an import for a
+    // member's name (Overwatch 8260070274). A version `v` is imported unless an in_app_edit audit row names it
+    // (drillLibraryEdit.ts, workoutTemplateEdit.ts); with no audit table nothing can say, so every match is
+    // scrubbed. Every version, across the gym. A current name that would come out the same as another takes its
+    // own row's id (Overwatch: A).
     const inApp = (entity, id) => (tables.auditEvents
       ? `exists (select 1 from pilot.audit_events a where a.organization_id = v.organization_id
                    and a.entity_type = '${entity}' and a.entity_id = v.${id} and a.details->>'action' = 'in_app_edit')`

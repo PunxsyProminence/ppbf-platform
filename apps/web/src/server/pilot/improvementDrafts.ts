@@ -11,7 +11,9 @@
  * ORDER (GO 15). After the gate, a request key already used returns its draft as it was stored, even if a limit has
  * changed since; the same key with another athlete, target, gap or harder option is a conflict that names the draft.
  * Only then is the list gathered (loadImprovementGatherWithLimits), never taken from the caller. A stopped list writes
- * nothing. Two requests with one key at once write one row, and both get it.
+ * nothing. Two requests with one key at once write one row, and both get it. When the gather stops, or the insert
+ * writes nothing, the gate and then the key are looked at again before the answer (Overwatch 8260070274): a seat
+ * that ended meanwhile is refused, and a draft another request saved with the key is returned in place of a stop.
  *
  * WHAT IS STORED. The list is copied field by field from fixed key names (KEEP), so a key the gather adds later is
  * dropped, never stored, and a shape it does not know is refused. No name, stop rule or coach-set words; a limit is
@@ -154,6 +156,9 @@ async function reaches(actor: ActorIdentity, athleteId: string): Promise<PilotRo
 const notPermitted = () => new ForbiddenError('This account may not ask for options for this athlete.', 'IMPROVEMENT_DRAFT_NOT_PERMITTED');
 const hidden = () => new NotFoundError('That list of options was not found.', 'IMPROVEMENT_DRAFT_NOT_FOUND');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 1 to 200 printable ASCII characters, no space (Overwatch 8260070274). The table's own check (1 to 200 after btrim)
+// takes more than this, so it never refuses a key the writer takes.
+const REQUEST_KEY = /^[\x21-\x7e]{1,200}$/;
 
 interface DraftRow {
   draft_id: string; athlete_id: string; created_at: string; asked_on: string; target_chosen_on: string; target_kind: 'behaviour' | 'energy';
@@ -213,6 +218,12 @@ async function repeatOf(actor: ActorIdentity, request: ImprovementDraftRequest):
   return { kind: 'listed', created: false, draft: await draftOf(actor.organizationId, row) };
 }
 
+/** After the gather, before an answer that is not a new row: the gate again, then the key again. */
+async function lookAgain(actor: ActorIdentity, request: ImprovementDraftRequest): Promise<AskedDraft | null> {
+  if (!(await reaches(actor, request.athleteId))) throw notPermitted();
+  return repeatOf(actor, request);
+}
+
 // The table's refusals the writer answers in words; any other is a fault.
 const REFUSALS: Readonly<Record<string, () => Error>> = {
   pilot_improvement_drafts_list_size_check: () => new ValidationError('This list is too long to keep. Ask for it again with a narrower target.', 'IMPROVEMENT_DRAFT_LIST_TOO_LONG'),
@@ -225,9 +236,8 @@ const REFUSALS: Readonly<Record<string, () => Error>> = {
 /** Gathers a list for one athlete and keeps it as a draft (or returns the draft its request key already made). */
 export async function askImprovementDraft(actor: ActorIdentity, request: ImprovementDraftRequest): Promise<AskedDraft> {
   const key = request.requestKey;
-  // Measured as the table's check does (btrim takes spaces only), so the table never refuses a key this takes.
-  if (typeof key !== 'string' || key.trim().length === 0 || key.replace(/^ +| +$/g, '').length > 200) {
-    throw new ValidationError('A request key of 1 to 200 characters is required.', 'IMPROVEMENT_DRAFT_REQUEST_KEY');
+  if (typeof key !== 'string' || !REQUEST_KEY.test(key)) {
+    throw new ValidationError('A request key of 1 to 200 printable ASCII characters, with no space, is required.', 'IMPROVEMENT_DRAFT_REQUEST_KEY');
   }
   const role = await reaches(actor, request.athleteId);
   if (!role) throw notPermitted();
@@ -235,7 +245,7 @@ export async function askImprovementDraft(actor: ActorIdentity, request: Improve
   if (repeat) return repeat;
 
   const { result, limits } = await loadImprovementGatherWithLimits(actor, request.athleteId, request);
-  if (result.kind === 'stopped') return { kind: 'stopped', stop: result };
+  if (result.kind === 'stopped') return (await lookAgain(actor, request)) ?? { kind: 'stopped', stop: result };
   const { target, harderThan } = request;
   let row: DraftRow | undefined;
   try {
@@ -269,7 +279,7 @@ export async function askImprovementDraft(actor: ActorIdentity, request: Improve
   }
   if (!row) {
     // Nothing written: another request with this key committed first.
-    const first = await repeatOf(actor, request);
+    const first = await lookAgain(actor, request);
     if (!first) throw new Error('improvement_draft_key_lost');
     return first;
   }

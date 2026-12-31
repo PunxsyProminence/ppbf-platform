@@ -62,6 +62,7 @@ const OWNER = 'acct-dr-owner';
 const ADULT = 'ath-dr-adult';
 const MINOR = 'ath-dr-minor';
 const UNSET = 'ath-dr-unset';
+const CHANGES = 'ath-dr-changes';
 const GONE = 'ath-dr-gone';
 const KEY = 'bk_dr_jab';
 const OTHER_KEY = 'bk_dr_hook';
@@ -438,17 +439,22 @@ describe('the first row', () => {
     expect((await rowsOf(ADULT)).length).toBe(before);
   });
 
-  test('a request key is required, before anything is read', async () => {
+  test('a request key is 1 to 200 printable ASCII characters with no space, checked before anything is read', async () => {
     const spy = jest.spyOn(loader, 'loadImprovementGatherWithLimits');
-    // The last is 200 characters to JavaScript's trim, and 201 to the table's btrim.
-    for (const requestKey of ['', '   ', '\t\n', 'k'.repeat(201), `${'k'.repeat(200)}\t`]) {
-      expect([requestKey, await refusal(ask(coachA, { requestKey }))])
-        .toEqual([requestKey, expect.objectContaining({ status: 400, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY' })]);
+    // Spaces, a tab, NUL, a letter outside ASCII and half a surrogate pair are refused, as are 201 characters.
+    for (const requestKey of ['', '   ', '\t\n', 'k'.repeat(201), `${'k'.repeat(200)}\t`, `  ${'k'.repeat(200)} `, 'rk 1', ' rk', 'rk\u0000',
+      'rk-é', 'rk-\ud800']) {
+      expect([requestKey, await refusal(ask(coachA, { requestKey }))]).toEqual([requestKey, {
+        status: 400, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY', message: 'A request key of 1 to 200 printable ASCII characters, with no space, is required.',
+      }]);
     }
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
-    // Positive control: spaces around 200 characters are the table's to trim, and it keeps the key.
-    expect((await ask(coachA, { requestKey: `  ${'k'.repeat(200)} ` })).kind).toBe('listed');
+    // Positive control: 200 characters from the first printable one to the last.
+    const widest = `!${randomUUID()}${'k'.repeat(162)}~`;
+    expect(widest).toHaveLength(200);
+    expect((await ask(coachA, { requestKey: widest })).kind).toBe('listed');
+    expect((await sql('select count(*)::int as n from pilot.improvement_drafts where request_key = $1', [widest])).rows[0].n).toBe(1);
   });
 
   test('the cap is the table\'s count: a list under 1 MiB in JavaScript but over it as the database counts is refused in words', async () => {
@@ -527,11 +533,15 @@ describe('a repeat', () => {
     expect((await rowsOf(ADULT)).length + (await rowsOf(MINOR)).length).toBe(count);
   });
 
-  test('the same key with a harder option of another lineage, at the same version and level: a conflict', async () => {
+  test.each([
+    ['another lineage, at the same version and level', { lineage: 'hook', version: 1, demandLevel: 'A' as const }],
+    ['another version only', { lineage: 'jab', version: 2, demandLevel: 'A' as const }],
+    ['another level only', { lineage: 'jab', version: 1, demandLevel: 'B' as const }],
+  ])('the same key with a harder option of %s: a conflict', async (_label, harderThan) => {
     const request = usual({ harderThan: { lineage: 'jab', version: 1, demandLevel: 'A' } });
     const first = await drafts.askImprovementDraft(coachA, request);
     if (first.kind !== 'listed') throw new Error('not listed');
-    expect(await refusal(drafts.askImprovementDraft(coachA, { ...request, harderThan: { lineage: 'hook', version: 1, demandLevel: 'A' } })))
+    expect(await refusal(drafts.askImprovementDraft(coachA, { ...request, harderThan })))
       .toEqual(expect.objectContaining({ status: 409, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY_REUSED' }));
     expect(await drafts.askImprovementDraft(coachA, request)).toEqual({ ...first, created: false });
   });
@@ -595,6 +605,70 @@ describe('a repeat', () => {
     } finally {
       await held.end();
     }
+  });
+
+  test("the asker's seat ends while its insert waits on another with its key: refused, not given the held row", async () => {
+    const request = usual({ athleteId: LATE });
+    const held = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await held.connect();
+    try {
+      await held.query('begin');
+      const first = await held.query(
+        `insert into pilot.improvement_drafts (organization_id, row_id, draft_id, row_kind, athlete_id, created_by_account_id, request_key, limit_rows,
+           target_kind, behaviour_key, algorithm_version, ordering, list)
+         select $1, id, id, 'asked', $2, $3, $4, $5::jsonb, 'behaviour', $6, 'improve-held', 'unordered', '{"options":[],"pastALimit":[]}'::jsonb
+           from gen_random_uuid() id returning row_id::text as id`,
+        [GYM_A, LATE, COACH_A, request.requestKey, JSON.stringify({ ...minorRows }), KEY],
+      );
+      const asking = drafts.askImprovementDraft(actor(LATE_COACH, GYM_A, 'coach'), request).then((value) => ({ value }),
+        (error: { status?: number; code?: string; message?: string }) => ({ refused: { status: error.status, code: error.code, message: error.message } }));
+      for (let tries = 0; ; tries += 1) {
+        const waiting = await sql(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%improvement_drafts%'`);
+        if (waiting.rows[0].n > 0) break;
+        if (tries > 200) throw new Error('the writer never waited');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await sql('update pilot.organization_memberships set active_flag = false where account_id = $1', [LATE_COACH]);
+      await held.query('commit');
+      expect(await asking).toEqual({ refused: NOT_PERMITTED });
+      expect(await auditOf(first.rows[0].id)).toEqual([]);
+      expect((await sql('select count(*)::int as n from pilot.improvement_drafts where request_key = $1', [request.requestKey])).rows[0].n).toBe(1);
+    } finally {
+      await held.end();
+      await sql('update pilot.organization_memberships set active_flag = true where account_id = $1', [LATE_COACH]);
+    }
+  });
+
+  test('a limit that changes between two requests with one key: the one whose gather then stops is given the saved draft', async () => {
+    await athlete(GYM_A, CHANGES, '2012-04-03');
+    await limit(CHANGES, 'heat_exposure_minutes_per_session', 20, null, 'minutes');
+    await limit(CHANGES, 'weight_cut_max_percent_body_weight', 2, null, 'percent_body_weight');
+    await limit(CHANGES, 'supervision', null, 'Made-up supervision words', 'text');
+    await sql(
+      `insert into pilot.athlete_contact_caps (organization_id, cap_id, athlete_id, highest_allowed_stage, max_hard_open_sessions_per_7_days, note, set_by_account_id, set_by_role)
+       values ($1, gen_random_uuid(), $2, 'light_technical', 2, '', $3, 'coach')`,
+      [GYM_A, CHANGES, COACH_A],
+    );
+    const request = usual({ athleteId: CHANGES });
+    const real = loader.loadImprovementGatherWithLimits;
+    let saved: Awaited<ReturnType<typeof drafts.askImprovementDraft>> | undefined;
+    let inside = false;
+    // The second request's gather: the first request runs and saves its draft (its own gather is the real one), then a
+    // limit is cleared (a newer row with no value), and the second's own gather reads that and stops.
+    jest.spyOn(loader, 'loadImprovementGatherWithLimits').mockImplementation(async (...args) => {
+      if (inside) return real(...args);
+      inside = true;
+      saved = await drafts.askImprovementDraft(coachA, request);
+      await limit(CHANGES, 'supervision', null, null, 'text');
+      return real(...args);
+    });
+    const second = await drafts.askImprovementDraft(coachA, request);
+    if (saved?.kind !== 'listed') throw new Error('the first request did not save a draft');
+    expect(second).toEqual({ ...saved, created: false });
+    expect(await auditOf(saved.draft.draftId)).toHaveLength(1);
+    jest.restoreAllMocks();
+    // Positive control: the cleared limit does stop the gather; a new key gets the stop.
+    expect(await ask(coachA, { athleteId: CHANGES })).toEqual({ kind: 'stopped', stop: expect.objectContaining({ reason: 'limits_not_set' }) });
   });
 });
 

@@ -97,6 +97,16 @@ describe('the list as stored', () => {
     expect(Object.keys(storedList(usual)).sort()).toEqual(['askFor', 'athleteIsMinor', 'notes', 'options', 'pastALimit']);
   });
 
+  test('a step with no library drill is marked typed in an option past a limit too', () => {
+    // No golden case has one, so the usual list's workout is put past a limit.
+    const usual = golden.find((c) => c.id === 'usual-list')?.expected as Listed;
+    const workout = usual.options.find((o) => o.workout?.steps.some((s) => s.drill === null)) as Listed['options'][number];
+    const typed = (workout.workout?.steps ?? []).filter((s) => s.drill === null).map((s) => ({ ordinal: s.ordinal, drill: null, typed: true }));
+    expect(typed.length).toBeGreaterThan(0);
+    const stored = storedList({ ...usual, options: [], pastALimit: [workout] }) as { pastALimit: Array<Record<string, any>> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(stored.pastALimit[0].workout.steps.filter((s: { typed: boolean }) => s.typed)).toEqual(typed);
+  });
+
   test('a limit past is named by its name and keeps its own value; its row id is left out', () => {
     const past = golden.flatMap((c) => c.expected.pastALimit.map((o) => ({ id: c.id, o })))
       .find(({ o }) => o.limits.pastLimits.some((p) => p.limit === 'highest_allowed_stage'));

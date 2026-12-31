@@ -1,7 +1,7 @@
 // Real PostgreSQL proof that the retention purge (scripts/pilot-cleanup-deleted-data.mjs, run as its own process)
 // takes a deleted person's name out of the drill and workout names, and the steps named in words, that a person
-// TYPED IN THE APP, and leaves every imported one as it is (ALGO-IMPROVE slice 12, Overwatch 8257046563): an import
-// cannot name a member, and its words are often surnames. The in-app versions here are made by the app's own edit
+// TYPED IN THE APP, and leaves every imported one as it is (ALGO-IMPROVE slice 12, Overwatch 8257046563): its words
+// are often surnames, and nothing checks an import for a member's name. The in-app versions here are made by the app's own edit
 // paths (drillLibraryEdit.ts, workoutTemplateEdit.ts), so the audit row the purge reads is the one they write.
 // A current name that would come out the same as another takes its own row's id (Overwatch: answer A). The doubts the
 // PR names are pinned here, and a draft read after the purge shows the scrubbed names (improvementDrafts.ts).
@@ -134,7 +134,7 @@ async function newGym(organizationId: string) {
   await db.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [organizationId]);
   await db.query(
     `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
-     values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`,
+     values ($1, 'boxing', 'Boxing', 'striking', 'head_impact'), ($1, 'conditioning', 'Conditioning', 'non_contact', 'none')`,
     [organizationId],
   );
   await db.query(`insert into pilot.accounts (account_id, role, organization_id) values ($1, 'coach', $2), ($3, 'organization_admin', $2)`,
@@ -146,15 +146,15 @@ async function newGym(organizationId: string) {
 }
 
 /** One drill as an import leaves it: v1, two levels, a stop rule, a cue and a transfer claim. */
-async function importDrill(organizationId: string, drillId: string, name: string) {
+async function importDrill(organizationId: string, drillId: string, name: string, discipline = 'boxing') {
   await db.query(
     `insert into pilot.drill_library
        (organization_id, drill_id, lineage_id, version, name, discipline, category, difficulty,
         target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like,
         common_errors, corrections, equipment_needed, grounding_claim_ids, field_provenance, created_by_account_id, created_by_role)
-     values ($1,$2,$2,1,$3,'boxing','footwork','intermediate','Target.','Old purpose.','Setup.','Old execution.',
+     values ($1,$2,$2,1,$3,$4,'footwork','intermediate','Target.','Old purpose.','Setup.','Old execution.',
              'Good.','Bad.','Errors.','Corrections.','Gloves',array['A1-001'],'PPBF source manual v3','acct-import','organization_admin')`,
-    [organizationId, drillId, name],
+    [organizationId, drillId, name, discipline],
   );
   for (const [level, start] of [['A', false], ['B', true]] as const) {
     await db.query(
@@ -334,6 +334,8 @@ beforeAll(async () => {
   await editDrill(ORG, { drill_id: 'drl_ln_lake', name: 'Sam Lake ladder' });
   await importDrill(OTHER_ORG, 'drl_ln_other', 'Slip line');
   await editDrill(OTHER_ORG, { drill_id: 'drl_ln_other', name: 'Cross slip line' });
+  await importTemplate(OTHER_ORG, 'wtp_ln_other', 'Pad day', 'Skip rope', 'drl_ln_other');
+  await editTemplate(OTHER_ORG, 'wtp_ln_other', { name: 'Cross pad day', words: 'Shadow rounds with Cross' });
 
   // Answer A: a typed name that would come out as another current name, and two that would come out the same.
   await importDrill(ORG, 'drl_ln_taken', 'Hook ladder');
@@ -364,6 +366,22 @@ beforeAll(async () => {
   // An imported step a coach moved to another position is still the import's: the comparison is at any position.
   await importTemplate(ORG, 'wtp_ln_move', 'Move day', 'Cross slip rounds', 'drl_ln_slip');
   await editTemplate(ORG, 'wtp_ln_move', { reverse: true });
+  // A drill's clash is within its discipline: two typed names that come out the same in two disciplines keep no id.
+  await importDrill(ORG, 'drl_ln_box', 'Step box');
+  await editDrill(ORG, { drill_id: 'drl_ln_box', name: 'Cross step drill' });
+  await importDrill(ORG, 'drl_ln_cond', 'Step cond', 'conditioning');
+  await editDrill(ORG, { drill_id: 'drl_ln_cond', name: 'Ellis step drill' });
+  // The name twice in one value.
+  await importDrill(ORG, 'drl_ln_twice', 'Twice drill');
+  await editDrill(ORG, { drill_id: 'drl_ln_twice', name: 'Cross to Cross' });
+  // Typed, though another lineage imported the same name: the comparison is with this lineage's own, for drills and
+  // workouts as for steps. The other lineage's imported name ("Cross cut" above) is no longer current, so it is no clash.
+  await importDrill(ORG, 'drl_ln_lin', 'Lin cut');
+  await editDrill(ORG, { drill_id: 'drl_ln_lin', name: 'Cross cut' });
+  await importTemplate(ORG, 'wtp_ln_old', 'Cross old day', 'Skip rope', 'drl_ln_slip');
+  await editTemplate(ORG, 'wtp_ln_old', { name: 'Old day' });
+  await importTemplate(ORG, 'wtp_ln_lin', 'Lin day', 'Skip rope', 'drl_ln_slip');
+  await editTemplate(ORG, 'wtp_ln_lin', { name: 'Cross old day' });
 
   // A live athlete's list naming a typed drill version, an imported one and a typed workout version, as the writer
   // stores it.
@@ -410,7 +428,7 @@ describe('a deleted person\'s name in the drill and workout names', () => {
         where organization_id = $1 and details->>'action' = 'in_app_edit' group by 1 order by 1`,
       [ORG],
     );
-    expect(rows).toEqual([{ entity_type: 'drill_library', n: 12 }, { entity_type: 'workout_template', n: 7 }]);
+    expect(rows).toEqual([{ entity_type: 'drill_library', n: 16 }, { entity_type: 'workout_template', n: 9 }]);
     expect((await db.query(
       `select count(*)::int as n from pilot.audit_events where organization_id = $1 and entity_id = 'drl_ln_guard' and details->>'action' = 'withdraw'`,
       [ORG],
@@ -422,6 +440,9 @@ describe('a deleted person\'s name in the drill and workout names', () => {
         where i.organization_id = $1 and t.lineage_id = 'wtp_ln_move' and i.free_text_drill = 'Cross slip rounds' order by 1`,
       [ORG],
     )).rows).toEqual([{ version: 1, ordinal: 1 }, { version: 2, ordinal: 3 }]);
+    expect(await typedSteps(OTHER_ORG, 'wtp_ln_other')).toEqual(['Skip rope', 'Shadow rounds with Cross']);
+    expect(await templateNames(OTHER_ORG, 'wtp_ln_other')).toEqual(['Pad day', 'Cross pad day']);
+    expect(await drillNames(ORG, 'drl_ln_cond')).toEqual(['Step cond', 'Ellis step drill']);
     // Positive control for the read after the purge: before it, the list's names are as typed.
     expect((await readImprovementDraft(reader, draftId)).names)
       .toEqual({ typed: 'Cross slip line', imported: 'Cross From the Transfer', workout: 'Cross pad day' });
@@ -432,20 +453,20 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     const dry = await runCleanup(false);
     expect(dry).toMatchObject({
       event: 'retention.cleanup.dry-run',
-      would_scrub_drill_library_names: 8, would_scrub_workout_template_names: 4, would_scrub_workout_template_step_names: 3,
+      would_scrub_drill_library_names: 12, would_scrub_workout_template_names: 5, would_scrub_workout_template_step_names: 3,
     });
     expect(await everything(ORG)).toEqual(before);
   });
 
   test('with no audit table nothing can say what was typed, so every match is counted (a dry run)', async () => {
-    // Every name holding the person's name in this gym: 15 drill versions, 6 workout versions and 7 steps (counted by
+    // Every name holding the person's name in this gym: 19 drill versions, 8 workout versions and 7 steps (counted by
     // hand from the fixtures), the imported ones included.
     const before = await everything(ORG);
     await db.query('alter table pilot.audit_events rename to audit_events_away');
     try {
       expect(await runCleanup(false)).toMatchObject({
         event: 'retention.cleanup.dry-run',
-        would_scrub_drill_library_names: 15, would_scrub_workout_template_names: 6, would_scrub_workout_template_step_names: 7,
+        would_scrub_drill_library_names: 19, would_scrub_workout_template_names: 8, would_scrub_workout_template_step_names: 7,
       });
     } finally {
       await db.query('alter table pilot.audit_events_away rename to audit_events');
@@ -458,7 +479,7 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     const done = await runCleanup(true);
     expect(done).toMatchObject({
       event: 'retention.cleanup.completed',
-      drill_library_names_scrubbed: 8, workout_template_names_scrubbed: 4, workout_template_step_names_scrubbed: 3,
+      drill_library_names_scrubbed: 12, workout_template_names_scrubbed: 5, workout_template_step_names_scrubbed: 3,
     });
     expect((await db.query('select 1 from pilot.athletes where athlete_id = $1', [PURGED])).rows).toEqual([]);
 
@@ -481,6 +502,12 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     expect(await drillNames(ORG, 'drl_ln_more')).toEqual(['Cross cut', '[name] cut wide']);
     // An imported step moved to another position by a coach is left.
     expect(await typedSteps(ORG, 'wtp_ln_move')).toEqual(['Cross slip rounds', 'Cross slip rounds']);
+    // The name twice in one value goes twice; a typed value the same as another lineage's imported one is scrubbed.
+    expect(await drillNames(ORG, 'drl_ln_twice')).toEqual(['Twice drill', '[name] to [name]']);
+    expect(await drillNames(ORG, 'drl_ln_lin')).toEqual(['Lin cut', '[name] cut']);
+    expect(await drillNames(ORG, 'drl_ln_more')).toEqual(['Cross cut', '[name] cut wide']);
+    expect(await templateNames(ORG, 'wtp_ln_old')).toEqual(['Cross old day', 'Old day']);
+    expect(await templateNames(ORG, 'wtp_ln_lin')).toEqual(['Lin day', '[name] old day']);
   });
 
   test('a draft read after the purge shows the scrubbed names of the typed versions it lists, and the imported one as it was', async () => {
@@ -499,6 +526,9 @@ describe('a deleted person\'s name in the drill and workout names', () => {
     // The same for workouts; their imported first versions are not current.
     expect(await templateNames(ORG, 'wtp_ln_bag1')).toEqual(['Bag day', `[name] bag day (${bags.one})`]);
     expect(await templateNames(ORG, 'wtp_ln_bag2')).toEqual(['Bag work', `[name] bag day (${bags.two})`]);
+    // A drill's clash is within its discipline.
+    expect(await drillNames(ORG, 'drl_ln_box')).toEqual(['Step box', '[name] step drill']);
+    expect(await drillNames(ORG, 'drl_ln_cond')).toEqual(['Step cond', '[name] step drill']);
     // The superseded versions of the slip line drill came out the same and kept no id: nothing current to clash with.
     expect(await drillNames(ORG, 'drl_ln_slip')).toEqual(['Slip line', '[name] slip line', '[name] slip line']);
   });
