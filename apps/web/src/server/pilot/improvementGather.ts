@@ -23,18 +23,20 @@
  * loader asks too), and a stopped answer is returned as it is. An option past a limit is listed under its own heading.
  *
  * NOTHING IS FILLED IN. The order is fixed and means nothing: name, then key, by code unit. A mark not checked stays
- * "not_checked". "Not tried yet" is said only when nothing the athlete did could be the option (ruling 8248973620). In
- * order: its own work done is "recorded"; its version's work done at a level that version no longer has (a drill with
- * no level left, on its no-level option); done in a workout with a step on that drill at that level, at none, or (for
- * the no-level option) at any; then its own work only planned or not delivered; then work naming no level of it, work
- * done on a workout version not supplied (its steps cannot be read), or work naming no option. A "recorded" count is
- * the work naming that option itself, never the workouts it was a step of, so it is never all the work (ruling 2,
- * 8233317809, point 1). Contradictory rows throw, or are settled by a rule that ignores order. A row the caller had
- * to supply and did not throws wherever it can be told from a fact, never giving an empty list. The one exception is
- * a version earlier work names that is not supplied, or a level a drill version supplied does not have: the library
- * may have deleted it, which no fact here can tell from a missing row, so it is counted in a note and not listed
- * (C-11, ruling 8231072103 on #3212; detail 3 of 8247889925 on #3005). Such work adds nothing to the list: an active
- * drill found by no other way, done only at levels it no longer has, is counted in that note and not listed (R3221-01).
+ * "not_checked". "Not tried yet" is said only when nothing the athlete did on this target could be the option
+ * (rulings 8248973620 and 8250883776). In order: its own work done is "recorded"; its version's work done at a level
+ * that version no longer has (a drill with no level left, on its no-level option); done in a workout with a step on
+ * that drill at that level, at none, or (for the no-level option) at any; then its own work only planned or not
+ * delivered; then work naming no level of it, work done on a workout version not supplied (its steps cannot be read),
+ * work naming no option, and last, a workout done with a step typed in words, which may have been any drill (no words
+ * are matched to names). A "recorded" count is the work naming that option itself, never the workouts it was a step
+ * of, so it is never all the work (ruling 2, 8233317809, point 1). Contradictory rows throw, or are settled by a rule
+ * that ignores order. A row the caller had to supply and did not throws wherever it can be told from a fact, never
+ * giving an empty list. The one exception is a version earlier work names that is not supplied, or a level a drill
+ * version supplied does not have: the library may have deleted it, which no fact here can tell from a missing row,
+ * so it is counted in a note and not listed (C-11, ruling 8231072103 on #3212; detail 3 of 8247889925 on #3005).
+ * Such work adds nothing to the list: an active drill found by no other way, done only at levels it no longer has, is
+ * counted in that note and not listed (R3221-01).
  */
 import { breaksCueRule, isConditioningLabel } from '../../lib/drillCueRule';
 import type { ContactStage } from './athleteContactCaps';
@@ -161,6 +163,8 @@ export type EarlierStanding =
   | ({ state: 'not_known'; why: 'done_at_a_level_no_longer_held' } & Record<Delivery, number>)
   /** Work done on a workout version not supplied: its steps cannot be read, so any drill may have been one (ruling 8248973620). */
   | { state: 'not_known'; why: 'some_work_names_a_workout_no_longer_held' }
+  /** A workout done with a step typed in words, which may have been this drill (ruling 8250883776). */
+  | { state: 'not_known'; why: 'some_work_has_a_step_in_words' }
   | { state: 'not_tried_yet' }
   | ({ state: 'recorded' } & Record<Delivery, number>);
 
@@ -201,6 +205,8 @@ export type GatherNote =
   /** Rows naming a drill or workout version the gym no longer holds, or a level a drill version held no longer has (C-11):
    * counted, never listed, whatever their delivery. */
   | { note: 'earlier_work_option_no_longer_held'; count: number }
+  /** Rows delivered or not known on a workout version held with a step typed in words: it may have been any drill. */
+  | { note: 'earlier_work_step_in_words'; count: number }
   | { note: 'newer_version_level_not_on_drill'; lineage: string; version: number; demandLevel: ScaleLevel | null }
   | { note: 'harder_option_not_used_for_energy' };
 
@@ -382,6 +388,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
   // The lineage of each such step, at any level: a drill version with no level left was done at whichever it was.
   const doneInAWorkoutAtAnyLevel = new Set<string>();
   let workoutNotHeldDone = false;
+  // Work done (delivered or unknown) on a workout version with a step typed in words.
+  let stepInWords = 0;
   const earlier = input.earlierWork;
   if (earlier.state !== 'read') {
     notes.push({ note: earlier.state === 'not_read_yet' ? 'earlier_work_not_read_yet' : 'earlier_work_cannot_be_identified' });
@@ -419,6 +427,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
       tally.set(gatherOptionKey(identity), counts);
       if (delivery === 'planned' || delivery === 'not_delivered') { notDone += 1; continue; }
       if (!drill) {
+        if ((facts as GatherTemplate).items.some((item) => item.drill_lineage_id === null)) stepInWords += 1;
         for (const item of (facts as GatherTemplate).items) {
           if (item.drill_lineage_id === null) continue;
           doneInAWorkout.add(JSON.stringify([item.drill_lineage_id, item.scale_level]));
@@ -438,6 +447,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     if (noCurrentVersion > 0) notes.push({ note: 'earlier_work_no_current_version', count: noCurrentVersion });
     if (notDone > 0) notes.push({ note: 'earlier_work_planned_or_not_delivered', count: notDone });
     if (noLongerHeld > 0) notes.push({ note: 'earlier_work_option_no_longer_held', count: noLongerHeld });
+    if (stepInWords > 0) notes.push({ note: 'earlier_work_step_in_words', count: stepInWords });
   }
 
   const drillFacts = (drill: GatherDrill, marksAt: readonly ScaleLevel[]): DrillFacts => {
@@ -496,7 +506,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     if (counts) return { state: 'recorded', ...counts };
     if (drill && levelNotKnown.has(at(identity.lineage, identity.version))) return { state: 'not_known', why: 'some_work_names_no_level' };
     if (drill && workoutNotHeldDone) return { state: 'not_known', why: 'some_work_names_a_workout_no_longer_held' };
-    return namesNoOption > 0 ? { state: 'not_known', why: 'some_work_names_no_option' } : { state: 'not_tried_yet' };
+    if (namesNoOption > 0) return { state: 'not_known', why: 'some_work_names_no_option' };
+    return drill && stepInWords > 0 ? { state: 'not_known', why: 'some_work_has_a_step_in_words' } : { state: 'not_tried_yet' };
   };
 
   const rows = entries.map(({ key, identity, reasons }): GatheredOption => {

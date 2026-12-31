@@ -898,9 +898,11 @@ describe('earlier work', () => {
     if (input?.earlierWork.state !== 'read') throw new Error(`earlier work not read: ${JSON.stringify(input?.earlierWork)}`);
     expect(input.earlierWork.executions.length).toBe(19);
     expect(input.earlierWork.executions.filter((e) => e.delivery === 'planned')).toEqual([]);
+    // w-t-jab delivered t-jab, whose second step is typed in words (ruling 8250883776): the loader passes the typed step on.
     expect(list.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([
       { note: 'earlier_work_option_no_longer_held', count: 3 },
       { note: 'earlier_work_planned_or_not_delivered', count: 3 },
+      { note: 'earlier_work_step_in_words', count: 1 },
     ]);
     // Detail 2: only the option and the delivery leave the loader; nothing else of the row reaches the list.
     expect(new Set(input.earlierWork.executions.map((e) => Object.keys(e).sort().join()))).toEqual(new Set(['delivery,option']));
