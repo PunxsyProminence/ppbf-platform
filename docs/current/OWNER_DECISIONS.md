@@ -846,7 +846,7 @@ Jason, whole message: *"Yes"*
 
 **Ruling:** when a gym's admin adds someone who already has a login (OD-2026-12-30-001), the person is not in that gym until they accept.
 
-**Applied as:** not built yet. `GYM2_PLAN.md`, 1c.
+**Applied as:** `gymInvitations.ts`, for coaches and staff a gym's own admin asks. `GYM2_PLAN.md`, 1c, says what is left.
 
 **Not ruled here:** whether the platform owner's own add also waits for the person; how long an unanswered invitation lasts; whether a gym is told that someone said no.
 
