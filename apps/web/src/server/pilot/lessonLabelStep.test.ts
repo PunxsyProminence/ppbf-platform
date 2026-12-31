@@ -1344,6 +1344,15 @@ describe('watching a label', () => {
       }
     });
 
+    test("an attempt a machine read days before a person stands at the person's time in the run", () => {
+      const person = { ...inOrder(55, [0])[0], opportunityKey: 'one-attempt' };
+      const machine = { ...person, observationId: 'machine', interpretation: 'ai_proposed' as const, observedAt: at(53) };
+      // In time: two faults, the clear chance, one fault. By the machine's time the clear chance would come first.
+      const record = [...inOrder(54, [1, 1]), machine, person, ...inOrder(56, [1])];
+      expect(watch(record).standing).toBe('standing');
+      expect(watch([...record, ...inOrder(57, [1, 1])]).takenBack).toMatchObject([{ sessionId: 'later-57' }]);
+    });
+
     test('a reading made after asOf has not happened yet', () => {
       expect(watch(later(54, 4), { asOf: at(53) }).standing).toBe('standing');
     });
