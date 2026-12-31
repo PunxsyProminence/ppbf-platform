@@ -195,7 +195,7 @@ export interface Episode {
   readonly executionId: string;
   readonly option: RecordedOption | null;
   /** The recorded option is the accepted one (kind, lineage, version, demand level), accepted no later than the day of
-   * the first session (8226857496, ruling 2). */
+   * the first session (8226857496, ruling 2), or on any day when the work has no session day. */
   readonly chosenThroughOptions: boolean;
   readonly usable: boolean;
   readonly reasons: readonly EpisodeReason[];
