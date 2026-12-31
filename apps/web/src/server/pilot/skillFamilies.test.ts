@@ -420,7 +420,7 @@ describe('skill codes drafted for slice 5 (lanes ALGO-IMPROVE-S5-SKILLCODES, -S5
       'SK-SPAR-04': ['drl_a5db6a80e4690e'],
     },
     padwork: {
-      'SK-FEINT-01': ['drl_a0b7be41edc96c', 'drl_cdf4a0da01fbe6', 'drl_ea6069c6667eeb', 'drl_f1d3d0341858b9'],
+      'SK-FEINT-01': ['drl_cdf4a0da01fbe6', 'drl_ea6069c6667eeb', 'drl_f1d3d0341858b9'],
       'SK-STANCE-02': ['drl_2bb0239b1feb98', 'drl_85801e46148875', 'drl_8a53a7fe52bfd9'],
     },
     punch_integration: {
