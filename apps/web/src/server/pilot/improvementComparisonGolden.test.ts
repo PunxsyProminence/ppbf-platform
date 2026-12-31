@@ -6,8 +6,9 @@
  * for a fixed set of made-up records to research/sim/golden/improvement_comparison.json and fails when the file no longer
  * matches. Each case's input is the episodes result buildEpisodes really returns for its records, so the copy is held to
  * inputs 2a can produce. Each case also carries what a person wrote down for it before the run (the named option or why
- * none, and some answers), so a wrong answer cannot be written into the file without this suite failing. No Python copy
- * exists yet: slice 3a adds it, with its section in research/sim/README.md.
+ * none, and some answers), so a wrong answer cannot be written into the file without this suite failing. The Python
+ * copy, research/sim/ppbf_sim/improvement_comparison.py, is held to this file by
+ * research/sim/tests/test_improvement_comparison_golden.py; its section is in research/sim/README.md.
  *
  * NO POLICY LIVES HERE. The confidence, allowance, band edges, K0, smallest change and the ruling C values are fixtures
  * chosen to land on a branch, not values anyone approved. Every record is made up.
@@ -39,6 +40,7 @@ import { buildEpisodes, type EpisodeExecution, type EpisodeReading, type Episode
 import type { DualCriterionRule, SingleCaseDesignPolicy } from './patterns/inference/singleCase';
 
 const GOLDEN_FILE = path.resolve(__dirname, '../../../../..', 'research/sim/golden/improvement_comparison.json');
+const ERRORS_FILE = path.resolve(__dirname, '../../../../..', 'research/sim/golden/improvement_comparison_errors.json');
 
 // Parity fixtures, not policy (see header).
 const POLICY: SingleCaseDesignPolicy = {
@@ -62,11 +64,12 @@ const KW = optionKey(W);
 const CLEAR: OptionStanding = { limit: 'clear' };
 const allClear = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, CLEAR]));
 
-/** One piece of work: its option, five readings before, five after, its sessions, the days from first to last, and
- * whether the coach's review calls it confounded (its episode is then unusable, with its readings still filled). */
+/** One piece of work: its option, five readings before, five after, its sessions, the days from first to last,
+ * whether the coach's review calls it confounded (its episode is then unusable, with its readings still filled), and
+ * its execution id, w1, w2 and so on unless given. */
 interface Work {
   readonly option: RecordedOption; readonly before: readonly number[]; readonly after: readonly number[]; readonly sessions?: number; readonly days?: number;
-  readonly confounded?: boolean;
+  readonly confounded?: boolean; readonly id?: string;
 }
 const STRONG = { before: [2, 3, 2, 3, 2], after: [4, 5, 4, 5, 4] }; // change 2.0
 const FLAT = { before: [3, 2, 3, 2, 3], after: [3, 2, 3, 3, 2] }; // change 0
@@ -95,7 +98,7 @@ function episodes(works: readonly Work[], on: { readonly kind?: 'energy' | 'beha
     work.before.forEach((value, k) => readings.push({ day: D(start + 1 + k), value, ...seen }));
     work.after.forEach((value, k) => readings.push({ day: D(first + days + 1 + k), value, ...seen }));
     executions.push({
-      id: `w${i + 1}`, adherence: 'delivered_as_planned', startDay: D(first), option: work.option, recordedDay: D(start),
+      id: work.id ?? `w${i + 1}`, adherence: 'delivered_as_planned', startDay: D(first), option: work.option, recordedDay: D(start),
       acceptance: { option: work.option, day: D(start) }, sessionDays, confounded: work.confounded ?? false,
     });
   });
@@ -171,6 +174,31 @@ const review = (edges: number[] = [5]): ComparisonValues => ({ ...twoBands(edges
 const marks = (...words: Setting[]): Readonly<Record<string, WorkSetting>> => Object.fromEntries(words.map((standing, i) => [`w${i + 1}`, { standing }]));
 /** A against B, once each: A from [2, 3, 2, 3, 2] to `after`, B with no change. Spread (3.6 + A's after scatter) / 16. */
 const nearZero = (after: number[]) => episodes([{ option: A, before: [2, 3, 2, 3, 2], after }, { option: B, ...FLAT }]);
+
+// Slice 3a, the Python copy: text and numbers in option keys, and the order of a sort.
+const LONE = option('\uDC00dr\uD83Dill-\uD83D'); // a low half first, a high half inside and one last, each alone: JSON.stringify escapes all
+const ACCENTED = option('drill-\u00e9');
+const BIG: RecordedOption = { kind: 'drill', lineage: 'drill-a', version: 2 ** 60, demandLevel: 'A' };
+const HUGE: RecordedOption = { kind: 'drill', lineage: 'drill-b', version: 1e21, demandLevel: null };
+// U+1F94A is the pair D83E DD4A in UTF-16, so it sorts before U+E000; by code point it would sort after.
+const [AX, AY, PX, PY] = ['\u{1F94A}-x', '\u{1F94A}-y', '\uE000-x', '\uE000-y'].map((lineage) => option(lineage));
+/** A value of a type the TypeScript does not declare, as a caller in JavaScript could pass it. */
+const odd = <T>(value: unknown): T => value as T;
+/** A value or arm the setup check refuses, on TWO. */
+const refused = (id: string, why: string, values: ComparisonValues, arms: ComparisonArms = ARMS, kind?: string): GoldenCase => ({
+  id, why, episodes: TWO, standings: {}, values, arms, ...(kind === undefined ? {} : { kind }), want: { throws: 'COMPARISON_SETUP_INVALID' },
+});
+const pulled = (pull: number): ComparisonArms => ({ order: 'pulled', pull, range: 'simple' });
+const NONE_USABLE = episodes([{ option: A, ...STRONG, confounded: true }, { option: B, ...FLAT, confounded: true }]);
+const UNREADABLE = buildEpisodes({ target: { kind: 'energy', better: null, chosenDay: null, askDays: [], trigger: null }, readings: [], executions: [], splitSessions: [], allDisputedSessions: [] },
+  { rule2: { version: 'strict' }, afterWithinDays: null });
+const NO_POLICY: ComparisonValues = { ...VALUES, episodeBar: odd({ singleCasePolicy: null, dualCriterionRule: RULE }) };
+/** Every five readings the same: no spread. */
+const LEVEL = episodes([{ option: A, before: [2, 2, 2, 2, 2], after: [4, 4, 4, 4, 4] }, { option: B, before: [3, 3, 3, 3, 3], after: [3, 3, 3, 3, 3] }]);
+const NEAR_TIE = episodes([{ option: A, ...STRONG }, { option: A, before: [2, 3, 2, 3, 2], after: [3, 4, 3, 4, 3] }, { option: B, ...FLAT }]);
+const lay = (rows: readonly (readonly [RecordedOption, number[], number[]])[]) => episodes(rows.map(([o, before, after]) => ({ option: o, before, after })));
+const WIDER: ComparisonArms = { ...ARMS, range: 'wider' };
+const edgesOf = (bandEdges: unknown): ComparisonValues => ({ ...VALUES, bandEdges: odd(bandEdges) });
 
 const CASES: GoldenCase[] = [
   {
@@ -1133,6 +1161,175 @@ const CASES: GoldenCase[] = [
   { id: 'confidence-just-above-bound', why: 'the next number above 0.999 is refused, so with confidence-at-bound the bound is held exactly (C2 review, a bound of 0.9990999)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9990000000000001 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'confidence-above-bound', why: 'a confidence above 0.999 is refused: the t multiple cannot carry it (R3191-02)', episodes: TWO, standings: {}, values: { ...VALUES, confidence: 0.9991 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
   { id: 'allowance-below-one', why: 'the allowance is at least one', episodes: TWO, standings: {}, values: { ...VALUES, allowance: 0.5 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
+  // ── slice 3a, the Python copy (#3240): option keys, the order of a sort, and each value and arm refused ──
+  {
+    id: 'key-lone-surrogate', why: 'a lineage that starts with a low half of a surrogate pair, with a high half inside and another at the end, none in a pair: JSON.stringify writes each as \\udc00 or \\ud83d, six characters, in the key',
+    episodes: episodes([{ option: LONE, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(optionKey(LONE), KB), values: VALUES, arms: ARMS,
+    want: { named: '["drill","\\udc00dr\\ud83dill-\\ud83d",1,"A"]', abstain: null },
+  },
+  {
+    id: 'key-accented', why: 'a lineage with \u00e9: JSON.stringify keeps it as it is, not escaped',
+    episodes: episodes([{ option: ACCENTED, ...STRONG }, { option: B, ...FLAT }]), standings: allClear(optionKey(ACCENTED), KB), values: VALUES, arms: ARMS,
+    want: { named: '["drill","drill-\u00e9",1,"A"]', abstain: null },
+  },
+  {
+    id: 'key-large-versions', why: 'versions of 2^60 and 1e21 are written as JavaScript prints them, the second with a demand level of null',
+    episodes: episodes([{ option: BIG, ...STRONG }, { option: HUGE, ...FLAT }]), standings: allClear(optionKey(BIG), optionKey(HUGE)), values: VALUES, arms: ARMS,
+    want: {
+      named: '["drill","drill-a",1152921504606847000,"A"]', abstain: null,
+      comparable: { '0|0|0': ['["drill","drill-a",1152921504606847000,"A"]', '["drill","drill-b",1e+21,null]'] },
+    },
+  },
+  {
+    id: 'keys-sorted-by-utf16', why: 'lineages from U+1F94A and from U+E000, all flat. JavaScript sorts by UTF-16 units, so U+1F94A comes first in the band, among those unreadable and among those to confirm. Each X has no standing; each Y is to confirm',
+    episodes: episodes([{ option: PX, ...FLAT }, { option: AX, ...FLAT }, { option: PY, ...FLAT }, { option: AY, ...FLAT }]),
+    standings: { [optionKey(PY)]: { limit: 'confirm_first' }, [optionKey(AY)]: { limit: 'confirm_first' } }, values: VALUES, arms: ARMS,
+    want: {
+      named: null, abstain: 'INPUT_UNREADABLE', unreadable: [optionKey(AX), optionKey(PX)], confirm: [optionKey(AY), optionKey(PY)],
+      comparable: { '0|0|0': [optionKey(AY), optionKey(PY)] },
+    },
+  },
+  {
+    id: 'confidence-as-text', why: 'a confidence of " 0.9 " is read as JavaScript reads it, as 0.9: named-clear again',
+    episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, confidence: odd(' 0.9 ') }, arms: ARMS, want: { named: KA, abstain: null },
+  },
+  {
+    id: 'confidence-as-list', why: 'a confidence of [0.9] is read through its text, "0.9", as JavaScript reads it: named-clear again',
+    episodes: TWO, standings: allClear(KA, KB), values: { ...VALUES, confidence: odd([0.9]) }, arms: ARMS, want: { named: KA, abstain: null },
+  },
+  {
+    id: 'edge-minus-zero', why: 'a session edge of -0 is finite, so it is taken; every piece of work has at least one session, so all are above it',
+    episodes: TWO, standings: allClear(KA, KB), values: twoBands([-0]), arms: ARMS, want: { named: KA, abstain: null, bandOrder: ['1|0|0'] },
+  },
+  {
+    id: 'kind-next-line', why: 'a kind of U+0085 alone is not blank to JavaScript\'s trim, so it is taken; no option is of that kind',
+    episodes: TWO, standings: allClear(KA, KB), values: VALUES, arms: ARMS, kind: '\u0085', want: { named: null, abstain: 'FEWER_THAN_TWO_OPTIONS' },
+  },
+  refused('confidence-nan', 'a confidence of NaN is refused', { ...VALUES, confidence: NaN }),
+  refused('confidence-infinity', 'a confidence of Infinity is refused', { ...VALUES, confidence: Infinity }),
+  refused('confidence-minus-zero', 'a confidence of -0 is refused: it is not above 0', { ...VALUES, confidence: -0 }),
+  refused('confidence-null', 'a confidence of null is refused: JavaScript reads it as 0', { ...VALUES, confidence: odd(null) }),
+  refused('allowance-nan', 'an allowance of NaN is refused', { ...VALUES, allowance: NaN }),
+  refused('allowance-infinity', 'an allowance of Infinity is refused: it is not finite', { ...VALUES, allowance: Infinity }),
+  refused('allowance-minus-zero', 'an allowance of -0 is refused', { ...VALUES, allowance: -0 }),
+  refused('least-nan', 'a least number of episodes of NaN is refused', { ...VALUES, minEpisodesPerOption: NaN }),
+  refused('least-infinity', 'a least number of Infinity is refused: it is not a whole number', { ...VALUES, minEpisodesPerOption: Infinity }),
+  refused('least-minus-zero', 'a least number of -0 is refused: whole, but below 1', { ...VALUES, minEpisodesPerOption: -0 }),
+  refused('least-fraction', 'a least number of 1.5 is refused', { ...VALUES, minEpisodesPerOption: 1.5 }),
+  refused('edges-missing', 'band edges of null are refused', edgesOf(null)),
+  refused('edges-sessions-nan', 'a session edge of NaN is refused', edgesOf({ sessions: [NaN], days: [], startingLevel: [] })),
+  refused('edges-days-infinity', 'a days edge of Infinity is refused', edgesOf({ sessions: [], days: [Infinity], startingLevel: [] })),
+  refused('edges-starting-level-null', 'starting-level edges of null are refused: not a list', edgesOf({ sessions: [], days: [], startingLevel: null })),
+  refused('edges-minus-zero-then-zero', 'session edges -0 then 0 are refused: 0 is not above -0', twoBands([-0, 0])),
+  refused('smallest-nan', 'a smallest change of NaN is refused', { ...VALUES, smallestChange: NaN }),
+  refused('smallest-infinity', 'a smallest change of Infinity is refused', { ...VALUES, smallestChange: Infinity }),
+  refused('smallest-minus-zero', 'a smallest change of -0 is refused: it is not positive', { ...VALUES, smallestChange: -0 }),
+  refused('pull-nan', 'K0 of NaN is refused', VALUES, pulled(NaN)),
+  refused('pull-infinity', 'K0 of Infinity is refused', VALUES, pulled(Infinity)),
+  refused('pull-minus-zero', 'K0 of -0 is refused: it is not positive', VALUES, pulled(-0)),
+  refused('order-unknown', 'an order arm the comparison does not know is refused', VALUES, { ...ARMS, order: odd('ranked') }),
+  refused('range-unknown', 'a range arm the comparison does not know is refused', VALUES, { ...ARMS, range: odd('Simple') }),
+  refused('kind-blank', 'a kind of a space and U+FEFF is blank to JavaScript\'s trim, and is refused', VALUES, ARMS, ' \ufeff'),
+  refused('kind-not-text', 'a kind that is no text is refused', VALUES, ARMS, odd(5)),
+  {
+    id: 'bar-policy-missing', why: 'an episode bar with no single-case policy is refused by singleCase.ts at the setup check, before any episode is read: here no episode is usable, so ruling C never runs',
+    episodes: NONE_USABLE, standings: {},
+    values: { ...VALUES, episodeBar: { singleCasePolicy: odd(null), dualCriterionRule: RULE } }, arms: ARMS, want: { throws: 'SCD_POLICY_MISSING' },
+  },
+  {
+    id: 'bar-rule-invalid', why: 'an episode bar whose rule has an alpha of NaN is refused by singleCase.ts at the setup check, with no usable episode, as above',
+    episodes: NONE_USABLE, standings: {},
+    values: { ...VALUES, episodeBar: { singleCasePolicy: POLICY, dualCriterionRule: { ...RULE, alpha: NaN } } }, arms: ARMS, want: { throws: 'CDC_RULE_INVALID' },
+  },
+  {
+    id: 'wider-tie-by-rounding', why: 'the wider range. A rose 0 and fell 0.4, B rose 0.6, each from 2, 3, 2, 3, 2. A\'s scatter between its episodes, 0.04, equals its reading-error figure, but rounding puts it 4e-17 below. Within TIE the wider figure is taken, with its one degree of freedom, for A, for B and for each episode. The low is from t at one degree of freedom, tan(0.45 pi)',
+    episodes: episodes([
+      { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2] }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 2, 2, 2, 2] },
+      { option: B, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3] },
+    ]),
+    standings: allClear(KA, KB), values: VALUES, arms: { ...ARMS, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', lows: [[KA, KB, -2.987147682]] },
+  },
+  {
+    id: 'wider-just-outside-tie', why: 'the wider range. A rose 2 and 1, B not at all. At this allowance A\'s reading-error figure is 1e-10 above its scatter between episodes, 0.25: outside TIE, so the simple figure is taken, on the spread\'s 24 degrees of freedom, and A is named',
+    episodes: NEAR_TIE, standings: allClear(KA, KB), values: { ...VALUES, allowance: 4.166666667083331 }, arms: WIDER,
+    want: { named: KA, abstain: null },
+  },
+  // On TIE's edge to the last bit (found by search): the scatter and the spread come from sums, so a sum taken in any
+  // other order than the TypeScript's moves a last bit and takes the other range, with other degrees of freedom. No
+  // answer lies within 0.1 of a bound, so t's own last bits cannot move one.
+  {
+    id: 'wider-edge-running-mean', why: 'the wider range, on TIE\'s edge: at this allowance the scatter between A\'s four episodes reaches each episode\'s reading-error figure less TIE by the last bit, so the wider figure is taken. A mean summed otherwise than as a running total from 0 moves that bit',
+    episodes: lay([[A, [2, 2, 4, 4, 3], [3, 4, 4, 3, 2]], [A, [1, 3, 1, 2, 2], [3, 2, 3, 5, 5]], [A, [5, 4, 4, 2, 3], [5, 5, 3, 3, 2]], [B, [5, 1, 4, 2, 2], [4, 3, 4, 1, 3]], [A, [1, 1, 3, 1, 4], [5, 2, 1, 1, 3]]]),
+    standings: allClear(KA, KB), values: { ...VALUES, allowance: 1.022494887526585 }, arms: WIDER,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  {
+    id: 'wider-edge-pooling-order', why: 'the wider range, on TIE\'s edge the other way: here the scatter between episodes falls short of each episode\'s reading-error figure less TIE by the last bit, so the simple figure is kept. B\'s episodes come first: groups pooled in key order, or each episode\'s readings after before before, move a bit',
+    episodes: lay([[B, [3, 3, 4, 2, 1], [5, 2, 5, 3, 4]], [B, [3, 2, 2, 5, 2], [1, 1, 4, 4, 3]], [B, [2, 5, 2, 4, 1], [5, 4, 3, 3, 1]],
+      [A, [1, 2, 5, 5, 4], [5, 4, 5, 4, 5]], [A, [5, 3, 5, 5, 4], [3, 1, 1, 4, 4]], [A, [5, 2, 2, 1, 1], [4, 4, 5, 4, 3]], [A, [5, 3, 2, 4, 1], [3, 5, 4, 1, 1]]]),
+    standings: allClear(KA, KB), values: { ...VALUES, allowance: 2.2136969696991824 }, arms: WIDER,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE' },
+  },
+  refused('edges-starting-level-nan', 'a starting-level edge of NaN is refused, as a sessions\' edge of NaN is', edgesOf({ sessions: [], days: [], startingLevel: [NaN] })),
+  refused('edges-starting-level-descending', 'starting-level edges of 3, then 2, are not ascending: refused', edgesOf({ sessions: [], days: [], startingLevel: [3, 2] })),
+  refused('smallest-absent', 'no smallest change at all, not even null: refused', odd(Object.fromEntries(Object.entries(VALUES).filter(([key]) => key !== 'smallestChange')))),
+  refused('allowance-true', 'an allowance of true, which JavaScript arithmetic would read as 1, is no number: refused', { ...VALUES, allowance: odd(true) }),
+  {
+    id: 'bar-zero', why: 'an episode bar of 0 is not null, so its policy is read from it, and there is none: singleCase.ts refuses it',
+    episodes: TWO, standings: {}, values: { ...VALUES, episodeBar: odd(0) }, arms: ARMS, want: { throws: 'SCD_POLICY_MISSING' },
+  },
+  {
+    id: 'unreadable-bad-allowance', why: 'an unreadable target with an allowance of 0: the values are checked first, so it is refused, not answered',
+    episodes: UNREADABLE, standings: {}, values: { ...VALUES, allowance: 0 }, arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' },
+  },
+  {
+    id: 'bad-bar-and-bad-order', why: 'no single-case policy and an unknown order: the bar is checked before the arms, so singleCase.ts refuses it',
+    episodes: TWO, standings: {}, values: NO_POLICY, arms: odd({ ...ARMS, order: 'ranked' }), want: { throws: 'SCD_POLICY_MISSING' },
+  },
+  {
+    id: 'bad-bar-and-blank-kind', why: 'no single-case policy and a blank kind: the values are checked before the kind',
+    episodes: TWO, standings: {}, values: NO_POLICY, arms: ARMS, kind: ' ', want: { throws: 'SCD_POLICY_MISSING' },
+  },
+  {
+    id: 'confirm-before-disagree', why: 'three session bands: A leads the first and B the second, and in the third C has a limit to confirm. A limit to confirm is answered before bands that disagree',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: A, ...FLAT, sessions: 10 }, { option: B, ...STRONG, sessions: 10 },
+      { option: C, ...FLAT, sessions: 20, days: 20 }, { option: DRILL_D, ...FLAT, sessions: 20, days: 20 }]),
+    standings: { ...allClear(KA, KB, KD), [KC]: { limit: 'confirm_first' } }, values: twoBands([5, 15]), arms: ARMS,
+    want: { named: null, abstain: 'CONFIRM_LIMITS', confirm: [KC] },
+  },
+  {
+    id: 'pulled-spread-zero', why: 'the pulled arm when every five readings are the same: no spread, so no order to pull, and nothing is said',
+    episodes: LEVEL, standings: allClear(KA, KB), values: VALUES, arms: pulled(1),
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'not_known' } },
+  },
+  {
+    id: 'ruling-c-and-spread-zero', why: 'the same readings with a policy that needs six before: ruling C abstains and there is no spread, the two reasons given in that order',
+    episodes: LEVEL, standings: allClear(KA, KB), values: { ...VALUES, episodeBar: { singleCasePolicy: { ...POLICY, minimumBaselineObservations: 6 }, dualCriterionRule: RULE } }, arms: ARMS,
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'not_known', [KB]: 'not_known' } },
+  },
+  {
+    id: 'too-few-two-listed', why: 'at least two episodes each: A and B have one and C two, so both short options are listed, in key order',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }, { option: C, ...FLAT }]),
+    standings: allClear(KA, KB, KC), values: { ...VALUES, minEpisodesPerOption: 2 }, arms: ARMS,
+    want: { named: null, abstain: 'TOO_FEW_EPISODES' },
+  },
+  {
+    id: 'left-out-two-listed', why: 'C was not ordered and D is past its limit: both are left out, in key order, and A is named over B',
+    episodes: episodes([{ option: A, ...STRONG }, { option: B, ...FLAT }, { option: C, ...FLAT }, { option: DRILL_D, ...FLAT }]),
+    standings: { ...allClear(KA, KB), [KC]: { limit: 'not_ordered' }, [KD]: { limit: 'past_limit' } }, values: VALUES, arms: ARMS,
+    want: { named: KA, abstain: null, leftOutForLimit: [KC, KD] },
+  },
+  {
+    id: 'settings-as-list', why: 'setting standings given as a list of two, for execution ids 0, 01 and 2: Object.hasOwn finds index 0 of the list, but 01 is no index as JavaScript writes one and 2 is past its end, so only A\'s setting is read',
+    episodes: episodes([{ option: A, ...STRONG, id: '0' }, { option: B, ...FLAT, id: '01' }, { option: C, ...FLAT, id: '2' }]),
+    standings: allClear(KA, KB, KC), settings: odd([{ standing: 'shown_elsewhere' }, { standing: 'shown_elsewhere' }]), values: VALUES, arms: ARMS,
+    want: { named: null, abstain: 'INPUT_UNREADABLE', unreadable: [KB, KC] },
+  },
+  {
+    id: 'standings-null', why: 'standings of null: reading a standing throws, as Object.hasOwn does for null', episodes: TWO, standings: odd(null), values: VALUES,
+    arms: ARMS, want: { throws: 'Cannot convert undefined or null to object' },
+  },
   { id: 'edges-not-ascending', why: 'band edges ascend', episodes: TWO, standings: {}, values: twoBands([5, 5]), arms: ARMS, want: { throws: 'COMPARISON_SETUP_INVALID' } },
 ];
 
@@ -1154,6 +1351,19 @@ function run(c: GoldenCase): unknown {
   }
 }
 
+/** JSON has no NaN, Infinity or -0: each is written as a marker the Python copy reads back (golden_compare.decode). */
+const marker = (_key: string, value: unknown): unknown => {
+  if (typeof value === 'number' && !Number.isFinite(value)) return { $nonFinite: String(value) };
+  if (typeof value === 'number' && Object.is(value, -0)) return { $minusZero: true };
+  return value;
+};
+const revive = (_key: string, value: unknown): unknown => {
+  const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
+  if (keys.length === 1 && keys[0] === '$nonFinite') return Number((value as { $nonFinite: string }).$nonFinite);
+  if (keys.length === 1 && keys[0] === '$minusZero') return -0;
+  return value;
+};
+
 function buildGolden(): string {
   const head = JSON.stringify({
     note: 'Golden vectors for compareOptions (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 2b. Written by improvementComparisonGolden.test.ts; never edit by hand. Each input is what buildEpisodes returns for made-up records. Values and arms are fixtures chosen to land on a branch; none is approved. Options are keyed by optionKey, the JavaScript JSON.stringify of [kind, lineage, version, demand level] with no spaces; setting standings by execution id; the setting of an option in a band is the one its episodes there reduce to. A case that throws gives the error code before its colon. Numbers are as JavaScript computes them and must match within the stated tolerance; t_multiples come from the beta quantile. Each band lists the difference of every ordered pair of compared options with a spread, except those to or from an option with a limit to confirm, which has none: the figures the naming test reads.',
@@ -1163,8 +1373,34 @@ function buildGolden(): string {
     tolerance: { relative: 1e-12, absolute: 1e-12 },
     t_multiples: T_TABLE.map(([df, confidence]) => ({ df, confidence, t: tMultiple(df, confidence) })),
   }).slice(0, -1);
-  const lines = CASES.map((c) => JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, settings: settingsOf(c), values: c.values, arms: c.arms, kind: c.kind ?? 'drill' }, expected: run(c) }));
+  const lines = CASES.map((c) => ascii(JSON.stringify({ id: c.id, why: c.why, input: { episodes: c.episodes, standings: c.standings, settings: settingsOf(c), values: c.values, arms: c.arms, kind: c.kind ?? 'drill' }, expected: run(c) }, marker)));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
+}
+
+/** Every character outside ASCII is written escaped, so a file holds no invisible character; it parses to the same text. */
+const ascii = (line: string): string => line.replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** tMultiple's own refusals, which compareOptions never reaches: its setup check refuses such values first. */
+const T_REFUSED: readonly (readonly [number, number])[] = [[0, 0.9], [-0, 0.9], [NaN, 0.9], [Infinity, 0.9], [4, 0], [4, -0], [4, 1], [4, NaN], [4, Infinity]];
+
+const thrown = (call: () => unknown): { readonly name: string; readonly message: string } => {
+  try {
+    call();
+  } catch (error) {
+    return { name: (error as Error).name, message: (error as Error).message };
+  }
+  throw new Error('fixture: nothing was thrown');
+};
+
+/** A second file, so the first keeps every line it had: the whole of each error, which the first gives up to its colon. */
+function buildErrors(): string {
+  const head = JSON.stringify({
+    note: 'What compareOptions and tMultiple throw (apps/web/src/server/pilot/improvementComparison.ts), SHADOW item 21 slice 3a. Written by improvementComparisonGolden.test.ts; never edit by hand. For each case of improvement_comparison.json that throws, in its order, the error\'s name and whole message; then tMultiple\'s own refusals, which compareOptions never reaches, since its setup check refuses such values first. A RangeError is a ValueError in the Python copy.',
+  }).slice(0, -1);
+  const cases = CASES.filter((c) => 'throws' in c.want)
+    .map((c) => ascii(JSON.stringify({ id: c.id, ...thrown(() => compareOptions(c.episodes, c.standings, settingsOf(c), c.values, c.arms, c.kind ?? 'drill')) })));
+  const t = T_REFUSED.map(([df, confidence]) => ascii(JSON.stringify({ df, confidence, ...thrown(() => tMultiple(df, confidence)) }, marker)));
+  return `${head},\n"cases": [\n${cases.join(',\n')}\n],\n"t_multiple": [\n${t.join(',\n')}\n]}\n`;
 }
 
 describe('comparison golden vectors', () => {
@@ -1177,6 +1413,15 @@ describe('comparison golden vectors', () => {
       return;
     }
     expect(committed).toBe(text);
+  });
+
+  it('the committed errors file matches what the TypeScript throws', () => {
+    const errors = buildErrors();
+    if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) {
+      fs.writeFileSync(ERRORS_FILE, errors);
+      return;
+    }
+    expect(fs.existsSync(ERRORS_FILE) ? fs.readFileSync(ERRORS_FILE, 'utf8').replace(/\r\n/g, '\n') : '').toBe(errors);
   });
 
   // To the table's last digit, or within 1e-7 of it where that is wider: the precision MAX_CONFIDENCE rests on, which
@@ -1215,6 +1460,22 @@ describe('comparison golden vectors', () => {
     for (const [x, y, low] of want.lows ?? []) {
       const found = got.bands.flatMap((b) => b.differences).find((d) => d.option === x && d.against === y);
       expect(found?.low).toBeCloseTo(low, 9);
+    }
+  });
+
+  it('each case read back from the committed file gets the answer the file holds, as the Python copy reads it', () => {
+    // The file, not the objects in memory: these can hold what JSON cannot (undefined, a shared reference).
+    type Input = Pick<GoldenCase, 'episodes' | 'standings' | 'values' | 'arms'> & { readonly settings: Readonly<Record<string, WorkSetting>>; readonly kind: string };
+    const file = JSON.parse(fs.readFileSync(GOLDEN_FILE, 'utf8'), revive) as { cases: { readonly id: string; readonly input: Input; readonly expected: unknown }[] };
+    expect(file.cases.map((c) => c.id)).toEqual(CASES.map((c) => c.id));
+    for (const { id, input, expected } of file.cases) {
+      let got: unknown;
+      try {
+        got = compareOptions(input.episodes, input.standings, input.settings, input.values, input.arms, input.kind);
+      } catch (error) {
+        got = { throws: (error as Error).message.split(':')[0] };
+      }
+      expect([id, JSON.stringify(got, marker)]).toEqual([id, JSON.stringify(expected, marker)]);
     }
   });
 

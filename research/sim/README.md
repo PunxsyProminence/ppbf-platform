@@ -278,6 +278,33 @@ As for the limits: read the file with `json.loads(text, object_hook=golden_compa
 key left out is `js_compat.UNDEFINED`. A day is `YYYY-MM-DD` in the digits 0-9 with nothing after it, and a real day as
 `Date` reads it (0000-01-01 is one; 2026-02-30 is not). A clock is `HH:MM:SS` the same way.
 
+## Golden vectors for the comparison of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_comparison.py` is `compareOptions` (`improvementComparison.ts`): what each band names, if
+anything, the answer for each option and episode, and why nothing is named. `golden/improvement_comparison.json` holds
+the vectors, one case to a line. Every athlete, reading, value and arm in it is made up; none is approved. Research
+only: the app does not call the copy, and the two agreeing on every case shows only that they agree there, not that the
+comparison is right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementComparisonGolden
+```
+
+Read the file as for the limits. Answers, reasons, names, option keys and the order of every list must match exactly,
+and numbers within the file's 1e-12. An option key is JavaScript's `JSON.stringify`: no spaces, numbers as JavaScript
+prints them, and a lone surrogate escaped. Text is sorted by UTF-16 units, as `Array.prototype.sort` sorts it, so
+U+1F94A comes before U+E000. A case that throws is held to its colon there, and whole, with the error's name, in
+`golden/improvement_comparison_errors.json`, beside `tMultiple`'s own refusals.
+
+The t multiple comes from `recurrence.beta_quantile`, whose bisection stops at 1e-12, with `log`, `exp` and `log1p`
+from Python's own maths library. Where one rounds its last bit differently from Node's, t can move by up to about 5e-10
+of itself: at df 1 to 400, with 150 confidences each from 0.001 to 0.999, 6 of 60,000 values moved more than 1e-12. No
+golden case does. Where t moves, an answer can move only when a bound lies within that change of t, times the standard
+error, of the figure it is tested against: a tie, or all but one. For example, at df 1 and confidence 0.5 t is exactly 1, and a change of -0.3 with a spread of 0.3 puts the top of its range at exactly 0: the
+app works it out as -2.7e-13 and the copy as +2.7e-13. Unlike recurrence's `TIE_BAND`, the comparison has no tie band
+at these bounds, and is kept as it is (#3240, 8254917961). So answers are exact on every golden case, and on random
+inputs given the same t, but not on every input.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
