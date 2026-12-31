@@ -165,8 +165,10 @@ const WRITE_WORDS: Record<string, string> = {
   lbc_informed: 'the LBC date',
   void: 'the entered-in-error mark',
 };
+/** The server kept the restriction and left out an incident id that is not this gym's. */
+const SAVED_WITHOUT_INCIDENT = 'The restriction saved without the incident id: no incident in this gym has that id.';
 /** Lines that say a write saved: the "Not saved" stamp does not head a status line made only of these. */
-const SAVED_LINES: ReadonlySet<string> = new Set(Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')));
+const SAVED_LINES: ReadonlySet<string> = new Set([...Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')), SAVED_WITHOUT_INCIDENT]);
 
 export default function MedicalRestrictionsPanel({
   athletes = [],
@@ -382,6 +384,11 @@ export default function MedicalRestrictionsPanel({
         return false;
       }
       ok = true;
+      if (body.linked_incident_id) {
+        const answer = (await response.json().catch(() => ({}))) as { dropped?: unknown };
+        const left = Array.isArray(answer.dropped) && answer.dropped.includes('linked_incident_id');
+        if (left && shownFor.current === forAthlete) setRefusal(SAVED_WITHOUT_INCIDENT);
+      }
     } catch {
       // Not known either way: the re-read below decides what is said.
       dropped = true;
