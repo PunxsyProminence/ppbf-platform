@@ -1502,7 +1502,7 @@ describe('what both reviews of the first version found (8250802210)', () => {
       ['nor does one given on another of the days the lesson\'s last session may have been of', false],
       ['nor does one of a night on which it had too many possible looks, though its watch went on', true],
     ])('%s', (_name, tooMany) => {
-      // A third of the last class is dated a day early. The coach alone counts on the later of its two days, and not on the earlier.
+      // A third of the last class is dated a day early. The coach who codes alone counts when that class was on the earlier of its two days, and not on the later.
       const rows = [...PAIR, ...together(-90, -84, -78, -72, -66, -54, 40), ...coachC(session(5, 3, { athlete_id: 'athlete-6' })),
         ...FAULTS.filter((row) => !['athlete-1/24', 'athlete-1/28', 'athlete-1/31'].includes(row.session_key)), ...session(27, 6),
         ...session(31, 6, { session_key: 'last' }).map((row) => (/\/[01]$/.test(row.episode_id) ? { ...row, observed_at: plus(String(row.observed_at), -24 * 60) } : row)),
