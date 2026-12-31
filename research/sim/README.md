@@ -244,6 +244,21 @@ times the boundary where that is above 1), in the app and in the twin, so an exa
 a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
 library or is retired is open (OD-2026-12-20-004, D1).
 
+## Golden vectors for the limits of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_limits.py` is `checkImprovementLimits` and `optionContactLevel` (`improvementLimits.ts`), with
+`limitsStopReason` and the stage, limit and level lists behind them. `golden/improvement_limits.json` holds the vectors,
+one case to a line, and allows no tolerance. Every limit, level and answer in it is made up.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementLimitsGolden
+```
+
+Inputs are what `JSON.parse` gives, so read them with `json.loads(text, parse_int=float)`: every number is a double. A
+key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the module needs (truthiness, `===`, `trim`,
+`typeof`) are in `js_compat`. NaN, Infinity and -0 are written as markers
+(`{"$nonFinite": "NaN"}`, `{"$minusZero": true}`), and the test compares the sign of every zero.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.

@@ -10,7 +10,17 @@
 //   - each drill's detail equals getDrillWithDetail's, read once for the whole set (change 10), never cut short;
 //   - one read of the versions: a level another connection adds while the list is read is not in it; limits that are
 //     not this athlete's are refused; each gym drill row comes with its own id (App Overwatch's ruling 2 on #3212, D-05,
-//     and point 5 of its ruling 1).
+//     and point 5 of its ruling 1);
+//   - the limits the gate is given, and rows of every kind the reads must keep or leave out (App Overwatch's ruling
+//     8236278034 on #3213: the outside reviews' L-01 and L-02): a 7-day cap with a hard day, on the day asked; a step
+//     stored above its drill's level; a free-text step's words; a retired gym drill; a superseded gym-wide rule; two
+//     stop rules, cues and secondary codes on one drill; a retired and a superseded drill with no code; a version that
+//     does not exist; a label row of another kind; a retired behaviour key;
+//   - earlier work (PR 2b; GO change 1, C-11): the athlete's current executions on the target's exact key, every one,
+//     each with its delivery; a corrected row, another key's work, a protocol with no key, another athlete's and
+//     another gym's are left out; a row naming no option is counted; a version the gym no longer holds is counted in
+//     a note and the list is still given; the work is read in the same snapshot; a workout named only by earlier work
+//     is supplied with its current version, and a drill named only by it brings no workouts of its own (change 7).
 //
 // Spins up the disposable local-only embedded Postgres the other suites use. It NEVER connects to production or staging.
 
@@ -53,10 +63,18 @@ const MINOR = 'ath-gather-minor';
 const NO_LIMITS = 'ath-gather-no-limits';
 const NO_CAP = 'ath-gather-no-cap';
 const ONLY_IN_B = 'ath-gather-only-in-b';
+const CAPPED = 'ath-gather-capped';
+// Earlier work: WORKER's executions, one of each kind; OLD_WORKER's include one from before slice 9.
+const WORKER = 'ath-gather-work';
+const OLD_WORKER = 'ath-gather-old-work';
 const KEY = 'bk_gather_jab';
+const RETIRED_KEY = 'bk_gather_retired';
 const ONLY_IN_B_KEY = 'bk_gather_b_only';
 const CODE = 'SK-JAB-01';
 const MANY = 40;
+// CAPPED's one hard sparring day, and the gym day after it: a 7-day window that holds it. Today's window does not.
+const HARD_DAY = '2026-06-10';
+const DAY_AFTER = '2026-06-11';
 
 const actor = (accountId: string, organizationId: string, role: ActorIdentity['role'], athleteId: string | null = null): ActorIdentity => ({
   accountId, organizationId, athleteId, role,
@@ -65,8 +83,8 @@ const coachA = actor(COACH_A, GYM_A, 'coach');
 const coachB = actor(COACH_B, GYM_B, 'coach');
 const USUAL = { target: { kind: 'behaviour' as const, behaviourKey: KEY }, harderThan: null };
 
-// The tables a gathering read touches; the limits reads touch none of them.
-const GATHER_TABLES = /pilot\.(drill_library|drill_scale_levels|drill_stop_rules|drill_cues|drill_secondary_skills|universal_stop_rules|content_record_labels|drills|drill_easier_links|workout_templates|workout_template_items|behaviour_keys)\b/;
+// The tables a gathering read touches, earlier work's included; the limits reads touch none of them.
+const GATHER_TABLES = /pilot\.(drill_library|drill_scale_levels|drill_stop_rules|drill_cues|drill_secondary_skills|universal_stop_rules|content_record_labels|drills|drill_easier_links|workout_templates|workout_template_items|behaviour_keys|intervention_executions|intervention_protocols)\b/;
 
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
@@ -75,6 +93,7 @@ let loader: typeof import('./improvementGatherLoader');
 let gather: typeof import('./improvementGather');
 let pilotDb: typeof import('./db');
 let library: typeof import('./drillLibraryV3');
+let executions: typeof import('./interventionExecutions');
 
 const connectionStringFor = (database: string) => `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
 
@@ -136,7 +155,7 @@ async function athlete(org: string, athleteId: string, coach: string, withLimits
 }
 
 interface DrillOptions {
-  lineage?: string; version?: number; superseded?: boolean; skill?: string | null; contact?: string;
+  lineage?: string; version?: number; superseded?: boolean; retired?: boolean; skill?: string | null; contact?: string;
   levels?: readonly string[]; cue?: string | null; secondary?: readonly string[];
 }
 
@@ -147,9 +166,9 @@ async function drill(org: string, drillId: string, o: DrillOptions = {}) {
     `insert into pilot.drill_library
        (organization_id, drill_id, lineage_id, version, superseded_at, name, discipline, category, difficulty, skill_id, contact_level,
         target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like, active)
-     values ($1, $2, $3, $4, $5, $6, 'boxing', 'offense', 'beginner', $7, $8, 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', true)`,
+     values ($1, $2, $3, $4, $5, $6, 'boxing', 'offense', 'beginner', $7, $8, 'T.', 'P.', 'S.', 'E.', 'G.', 'B.', $9)`,
     [org, drillId, o.lineage ?? drillId, o.version ?? 1, o.superseded ? new Date('2026-12-01T00:00:00Z') : null, `Drill ${drillId}`,
-      o.skill === undefined ? CODE : o.skill, contact],
+      o.skill === undefined ? CODE : o.skill, contact, !o.retired],
   );
   for (const level of o.levels ?? ['A', 'B', 'C']) {
     await sql(
@@ -175,27 +194,31 @@ async function drill(org: string, drillId: string, o: DrillOptions = {}) {
   }
 }
 
-/** A gym drill of this gym pinning a library version. */
-async function runs(org: string, gymDrillId: string, referenceId: string) {
+/** A gym drill of this gym pinning a library version (live unless retired). */
+async function runs(org: string, gymDrillId: string, referenceId: string, active = true) {
   await sql(
     `insert into pilot.drills (organization_id, drill_id, name, category, focus, difficulty, active, cues, reference_drill_id)
-     values ($1, $2, $2, 'technical', 'focus', 'intermediate', true, '{"Hands home after the punch"}', $3)`,
-    [org, gymDrillId, referenceId],
+     values ($1, $2, $2, 'technical', 'focus', 'intermediate', $4, '{"Hands home after the punch"}', $3)`,
+    [org, gymDrillId, referenceId, active],
   );
 }
 
-async function template(org: string, templateId: string, steps: ReadonlyArray<{ drill: string | null; level: string | null }>, superseded = false) {
+/** A workout; a drill step is stored at light technical unless `contact` says otherwise, a free-text step at none. */
+async function template(
+  org: string, templateId: string, steps: ReadonlyArray<{ drill: string | null; level: string | null; contact?: string }>, superseded = false,
+  at: { lineage: string; version: number; supersedes: string | null } = { lineage: templateId, version: 1, supersedes: null },
+) {
   await sql(
-    `insert into pilot.workout_templates (organization_id, template_id, lineage_id, name, session_type, duration_minutes, intent, superseded_at)
-     values ($1, $2, $2, $2, 'technical', 30, 'intent', $3)`,
-    [org, templateId, superseded ? new Date('2026-12-01T00:00:00Z') : null],
+    `insert into pilot.workout_templates (organization_id, template_id, lineage_id, version, supersedes_template_id, name, session_type, duration_minutes, intent, superseded_at)
+     values ($1, $2, $4, $5, $6, $2, 'technical', 30, 'intent', $3)`,
+    [org, templateId, superseded ? new Date('2026-12-01T00:00:00Z') : null, at.lineage, at.version, at.supersedes],
   );
   for (const [index, step] of steps.entries()) {
     await sql(
       `insert into pilot.workout_template_items (organization_id, item_id, template_id, ordinal, block, drill_id, free_text_drill, scale_level, contact_level)
        values ($1, $2, $3, $4, 'main', $5, $6, $7, $8)`,
       [org, `${templateId}-${index + 1}`, templateId, index + 1, step.drill, step.drill === null ? 'Skipping' : null, step.level,
-        step.drill === null ? 'none' : 'light_technical'],
+        step.contact ?? (step.drill === null ? 'none' : 'light_technical')],
     );
   }
 }
@@ -205,6 +228,47 @@ async function link(org: string, drillId: string, easierDrillId: string, coach: 
     `insert into pilot.drill_easier_links (organization_id, drill_id, easier_drill_id, drill_lineage_id, easier_lineage_id, created_by_account_id, created_by_role)
      values ($1, $2, $3, 'filled', 'by-guard', $4, 'coach')`,
     [org, drillId, easierDrillId, coach],
+  );
+}
+
+/** A protocol version on a behaviour key or none; by default version 1 of its own lineage. */
+async function protocol(
+  org: string, protocolId: string, behaviourKey: string | null, coach: string,
+  at: { lineage: string; version: number; supersedes: string | null; status: string } = { lineage: protocolId, version: 1, supersedes: null, status: 'active' },
+) {
+  await sql(
+    `insert into pilot.intervention_protocols
+       (organization_id, protocol_id, lineage_id, version, supersedes_protocol_id, status, title, target_problem, hypothesis, intervention_description,
+        expected_outcome, created_by_account_id, behaviour_key)
+     values ($1, $2, $5, $6, $7, $8, 'Made-up protocol', 'P.', 'H.', 'I.', 'E.', $3, $4)`,
+    [org, protocolId, coach, behaviourKey, at.lineage, at.version, at.supersedes, at.status],
+  );
+}
+
+interface Work {
+  id: string; athlete: string; coach: string; protocol?: string;
+  /** [kind, lineage, version, level]; null is a row from before slice 9, naming none. */
+  option: readonly ['drill' | 'workout', string, number, string | null] | null;
+  adherence: string; status?: string; started?: boolean;
+  /** A correction: the execution this one supersedes, whose lineage it is on. */
+  corrects?: string;
+  /** Delivered session days, as record_delivery stores them. */
+  days?: readonly string[];
+}
+
+/** An execution, completed and started unless it says otherwise; a correction is version 2 of what it corrects. */
+async function work(org: string, w: Work) {
+  const [kind, lineage, version, level] = w.option ?? [null, null, null, null];
+  await sql(
+    `insert into pilot.intervention_executions
+       (organization_id, execution_id, lineage_id, version, supersedes_execution_id, athlete_id, protocol_id, protocol_version,
+        recorded_by_account_id, actual_start, status, adherence, deviations, stop_change_reason, correction_reason,
+        option_kind, option_lineage_id, option_version, option_demand_level, option_recorded_on, delivered_session_days)
+     values ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9, $10, $11, 'Made-up deviation', 'Made-up reason', 'Made-up correction',
+             $12, $13, $14, $15, $16, $17::date[])`,
+    [org, w.id, w.corrects ?? w.id, w.corrects ? 2 : 1, w.corrects ?? null, w.athlete, w.protocol ?? 'pro-jab', w.coach,
+      w.started === false ? null : new Date('2026-06-01T17:00:00Z'), w.status ?? 'completed', w.adherence,
+      kind, lineage, version, level, kind === null ? null : '2026-06-01', w.days ?? null],
   );
 }
 
@@ -256,11 +320,29 @@ beforeAll(async () => {
   await athlete(GYM_A, NO_LIMITS, COACH_A, false);
   await athlete(GYM_A, NO_CAP, COACH_A, true, false);
   await athlete(GYM_B, ONLY_IN_B, COACH_B, true);
+  // CAPPED: a minor whose cap allows controlled sparring, at most 1 hard or open day in 7, with one hard day on HARD_DAY.
+  await athlete(GYM_A, CAPPED, COACH_A, true, false);
+  await sql(
+    `insert into pilot.athlete_contact_caps (organization_id, cap_id, athlete_id, highest_allowed_stage, max_hard_open_sessions_per_7_days, note, set_by_account_id, set_by_role)
+     values ($1, gen_random_uuid(), $2, 'controlled_sparring', 1, '', $3, 'coach')`,
+    [GYM_A, CAPPED, COACH_A],
+  );
+  await sql(
+    `insert into pilot.sparring_exposure
+       (organization_id, exposure_id, activity_id, athlete_id, session_date, segment_number, sparring_type,
+        time_under_impact_sec, coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id)
+     values ($1, 'exp-gather-capped', null, $2, $3::date, 1, 'hard', 60, 'firm', 'none', $4)`,
+    [GYM_A, CAPPED, HARD_DAY, COACH_A],
+  );
+  // Reading 1 of #3213: a retired key is still read, since the coach chose the target.
+  await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, status, created_by_account_id) values ($1, $2, 'Jab returns home, retired', $3, 'retired', $4)`, [GYM_A, RETIRED_KEY, CODE, COACH_A]);
   await sql(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, $2, 'Only here', $3, $4)`, [GYM_B, ONLY_IN_B_KEY, CODE, COACH_B]);
 
   // Gym A. jab: v1, which the gym runs, and a ready v2 whose code is marked a draft. slip: v1, which the gym runs, and
   // a v2 with no demand levels, so not ready. sec: matched through a secondary code. spar: past a minor's contact cap.
-  // easy: jab's easier option. hard: records jab as its easier option. plain: no code at all.
+  // easy: jab's easier option. hard: records jab as its easier option. plain: no code at all. sec has two of each
+  // detail row and a gym drill the gym retired; plain-gone (retired) and plain-old (superseded) have no code and are
+  // not current, so they are not counted.
   await drill(GYM_A, 'jab-v1', { lineage: 'jab', superseded: true });
   await drill(GYM_A, 'jab', { lineage: 'jab', version: 2, secondary: ['SK-GUARD-01'] });
   await drill(GYM_A, 'slip-v1', { lineage: 'slip', superseded: true });
@@ -270,8 +352,24 @@ beforeAll(async () => {
   await drill(GYM_A, 'easy', { skill: 'SK-GUARD-01' });
   await drill(GYM_A, 'hard', { skill: 'SK-CROSS-01' });
   await drill(GYM_A, 'plain', { skill: null });
+  await drill(GYM_A, 'plain-gone', { skill: null, retired: true });
+  await drill(GYM_A, 'plain-old', { skill: null, superseded: true });
+  await sql(
+    `insert into pilot.drill_stop_rules (organization_id, stop_rule_id, drill_id, ordinal, condition_text, scope, rule_kind)
+     values ($1, 'sec-stop-2', 'sec', 2, 'Stop when the feet cross.', 'universal', 'safety')`,
+    [GYM_A],
+  );
+  await sql(
+    `insert into pilot.drill_cues (organization_id, cue_id, drill_id, cue_text, cue_family, focus_type, evidence_note, source_ref)
+     values ($1, 'sec-cue-2', 'sec', 'Chin down', 'guard', 'external', 'note', 'test')`,
+    [GYM_A],
+  );
+  await sql('insert into pilot.drill_secondary_skills (organization_id, drill_id, skill_id) values ($1, $2, $3)', [GYM_A, 'sec', 'SK-FEINT-01']);
   await runs(GYM_A, 'g-jab', 'jab-v1');
   await runs(GYM_A, 'g-slip', 'slip-v1');
+  await runs(GYM_A, 'g-sec', 'sec', false);
+  // hard is on no list of its own: its gym drill is read only because earlier work names it.
+  await runs(GYM_A, 'g-hard', 'hard');
   await link(GYM_A, 'jab', 'easy', COACH_A);
   await link(GYM_A, 'hard', 'jab', COACH_A);
   await sql(
@@ -291,16 +389,27 @@ beforeAll(async () => {
      values ($1, 'drill', 'slip', 1, $2::jsonb, 'imp-gather', $3, 'coach')`,
     [GYM_A, JSON.stringify({ skill_id: { draft: { by: 'model' } } }), COACH_A],
   );
+  // A label row of another kind on easy's version: it is not a drill's, so easy is still not a draft.
+  await sql(
+    `insert into pilot.content_record_labels (organization_id, target_kind, target_lineage_id, target_version, field_labels, import_id, recorded_by_account_id, recorded_by_role)
+     values ($1, 'workout_template', 'easy', 1, $2::jsonb, 'imp-gather', $3, 'coach')`,
+    [GYM_A, JSON.stringify({ skill_id: { draft: { by: 'model' } } }), COACH_A],
+  );
   await sql(
     `insert into pilot.universal_stop_rules (organization_id, universal_rule_id, lineage_id, ordinal, condition_text, rule_kind, applies_to_contact_levels)
      values ($1, 'ust_all', 'ust_all', 1, 'Stop for any injury.', 'safety', null),
             ($1, 'ust_spar', 'ust_spar', 2, 'Stop sparring at a standing count.', 'safety', array['controlled_sparring'])`,
     [GYM_A],
   );
-  // A withdrawn gym-wide rule: never shown as in force.
+  // A withdrawn gym-wide rule and a superseded one, for every level: neither is ever shown as in force.
   await sql(
     `insert into pilot.universal_stop_rules (organization_id, universal_rule_id, lineage_id, ordinal, condition_text, rule_kind, applies_to_contact_levels, active)
      values ($1, 'ust_gone', 'ust_gone', 3, 'A withdrawn rule.', 'safety', null, false)`,
+    [GYM_A],
+  );
+  await sql(
+    `insert into pilot.universal_stop_rules (organization_id, universal_rule_id, lineage_id, ordinal, condition_text, rule_kind, applies_to_contact_levels, superseded_at)
+     values ($1, 'ust_old', 'ust_old', 4, 'A superseded rule.', 'safety', null, '2026-12-01T00:00:00Z')`,
     [GYM_A],
   );
   await template(GYM_A, 't-jab', [{ drill: 'jab-v1', level: 'B' }, { drill: null, level: null }]);
@@ -308,8 +417,67 @@ beforeAll(async () => {
   await template(GYM_A, 't-easy', [{ drill: 'easy', level: 'A' }]);
   await template(GYM_A, 't-hard', [{ drill: 'hard', level: 'A' }]);
   await template(GYM_A, 't-plain', [{ drill: 'plain', level: 'A' }]);
+  // A step stored above its drill's level: sec is light technical, the step is stored at controlled sparring.
+  await template(GYM_A, 't-up', [{ drill: 'sec', level: 'A', contact: 'controlled_sparring' }]);
   // Still active, but superseded: not a current workout, so not read.
   await template(GYM_A, 't-old', [{ drill: 'easy', level: 'A' }], true);
+  // t-two: an older version and its current one, both with a step on plain (no code, so on no list of its own).
+  await template(GYM_A, 't-two-v1', [{ drill: 'plain', level: 'A' }], true, { lineage: 't-two', version: 1, supersedes: null });
+  await template(GYM_A, 't-two', [{ drill: 'plain', level: 'B' }], false, { lineage: 't-two', version: 2, supersedes: 't-two-v1' });
+  // The pair filter (R3221-04): work names t-x v1 and t-y v2. t-x v2 and t-y v1 are there and replaced: neither is read.
+  for (const lineage of ['t-x', 't-y']) {
+    for (const version of [1, 2, 3]) {
+      await template(GYM_A, version === 3 ? lineage : `${lineage}-v${version}`, [{ drill: 'plain', level: 'A' }], version < 3,
+        { lineage, version, supersedes: version === 1 ? null : version === 2 ? `${lineage}-v1` : `${lineage}-v2` });
+    }
+  }
+
+  // Earlier work (PR 2b). pro-jab is on KEY, pro-retired on RETIRED_KEY (the same code), pro-none on no key.
+  for (const athleteId of [WORKER, OLD_WORKER]) await athlete(GYM_A, athleteId, COACH_A, true);
+  await protocol(GYM_A, 'pro-jab', KEY, COACH_A);
+  await protocol(GYM_A, 'pro-retired', RETIRED_KEY, COACH_A);
+  await protocol(GYM_A, 'pro-none', null, COACH_A);
+  // A protocol whose version 1 is on KEY and whose current version 2 is on RETIRED_KEY: work under version 1 is KEY's.
+  await protocol(GYM_A, 'pro-moved-v1', KEY, COACH_A, { lineage: 'pro-moved', version: 1, supersedes: null, status: 'superseded' });
+  await protocol(GYM_A, 'pro-moved', RETIRED_KEY, COACH_A, { lineage: 'pro-moved', version: 2, supersedes: 'pro-moved-v1', status: 'active' });
+  const a = { athlete: WORKER, coach: COACH_A };
+  for (const w of [
+    { id: 'w-jab2-b', option: ['drill', 'jab', 2, 'B'], adherence: 'delivered_as_planned' },
+    // Detail 1 of 8247889925, as 8248499609 restates it: one option, a delivered, an unknown and a not-delivered piece.
+    { id: 'w-jab2-b-unk', option: ['drill', 'jab', 2, 'B'], adherence: 'unknown', status: 'in_progress', started: false },
+    { id: 'w-jab2-b-not', option: ['drill', 'jab', 2, 'B'], adherence: 'not_delivered' },
+    // An older version the gym runs. Stopped work is work too.
+    { id: 'w-jab1-a', option: ['drill', 'jab', 1, 'A'], adherence: 'delivered_with_deviations', status: 'stopped' },
+    { id: 'w-t-jab', option: ['workout', 't-jab', 1, null], adherence: 'under_delivered' },
+    { id: 'w-easy-a', option: ['drill', 'easy', 1, 'A'], adherence: 'not_delivered' },
+    // Unknown however it stands, never planned (ruling 8248499609): in progress with no start stored, completed with
+    // none, in progress and started, and in progress with no start but session days recorded (the reviews' case).
+    { id: 'w-easy-b', option: ['drill', 'easy', 1, 'B'], adherence: 'unknown', status: 'in_progress', started: false },
+    { id: 'w-plain-days', option: ['drill', 'plain', 1, 'C'], adherence: 'unknown', status: 'in_progress', started: false, days: ['2026-06-01', '2026-06-02'] },
+    { id: 'w-easy-c', option: ['drill', 'easy', 1, 'C'], adherence: 'unknown', started: false },
+    { id: 'w-jab2-c', option: ['drill', 'jab', 2, 'C'], adherence: 'unknown', status: 'in_progress' },
+    // Versions the gym does not hold (C-11): no foreign key names them.
+    { id: 'w-gone', option: ['drill', 'gone-drill', 1, 'A'], adherence: 'delivered_as_planned' },
+    { id: 'w-gone-t', option: ['workout', 't-gone', 1, null], adherence: 'delivered_as_planned' },
+    // Detail 3: a version the gym holds, at a level it does not have (slip v2 has none).
+    { id: 'w-slip-gone', option: ['drill', 'slip', 2, 'C'], adherence: 'delivered_as_planned' },
+    // A drill no code or link finds, and a workout none of whose steps is on a drill found.
+    { id: 'w-hard', option: ['drill', 'hard', 1, 'A'], adherence: 'delivered_as_planned' },
+    { id: 'w-two', option: ['workout', 't-two', 1, null], adherence: 'delivered_as_planned' },
+    { id: 'w-x', option: ['workout', 't-x', 1, null], adherence: 'delivered_as_planned' },
+    { id: 'w-y', option: ['workout', 't-y', 2, null], adherence: 'delivered_as_planned' },
+    // Corrected: the superseded version named sec A; the current one names easy A, not delivered.
+    { id: 'w-fix-v1', option: ['drill', 'sec', 1, 'A'], adherence: 'delivered_as_planned', status: 'superseded' },
+    { id: 'w-fix', option: ['drill', 'easy', 1, 'A'], adherence: 'not_delivered', corrects: 'w-fix-v1' },
+    // Another key's work, and a protocol with no key.
+    { id: 'w-other-key', protocol: 'pro-retired', option: ['drill', 'sec', 1, 'B'], adherence: 'delivered_as_planned' },
+    { id: 'w-no-key', protocol: 'pro-none', option: ['drill', 'sec', 1, 'C'], adherence: 'delivered_as_planned' },
+    // Under the protocol version on KEY, whose lineage's current version is on another key.
+    { id: 'w-moved', protocol: 'pro-moved-v1', option: ['drill', 'hard', 1, 'B'], adherence: 'delivered_as_planned' },
+  ] as const) await work(GYM_A, { ...a, ...w });
+  // OLD_WORKER: a row from before slice 9, and work on WORKER's jab v2 B that is not WORKER's.
+  await work(GYM_A, { id: 'w-old', athlete: OLD_WORKER, coach: COACH_A, option: null, adherence: 'delivered_as_planned' });
+  await work(GYM_A, { id: 'w-old-jab', athlete: OLD_WORKER, coach: COACH_A, option: ['drill', 'jab', 2, 'B'], adherence: 'delivered_as_planned' });
 
   // Gym B: the same ids for its own rows (jab, t-jab), a drill only it holds, and twelve more coded drills.
   await drill(GYM_B, 'jab');
@@ -321,12 +489,22 @@ beforeAll(async () => {
   await drill(GYM_B, 'slip-v1', { lineage: 'slip', superseded: true, contact: 'controlled_sparring' });
   await template(GYM_B, 't-jab', [{ drill: 'jab', level: 'A' }]);
   await template(GYM_B, 't-b-only', [{ drill: 'b-only', level: 'B' }]);
+  // Gym B's WORKER, with work under gym A's ids: pro-jab, and pro-none, which here is on KEY. Gym A must read neither.
+  await athlete(GYM_B, WORKER, COACH_B, true);
+  await protocol(GYM_B, 'pro-jab', KEY, COACH_B);
+  await protocol(GYM_B, 'pro-none', KEY, COACH_B);
+  await work(GYM_B, { id: 'w-jab2-b', athlete: WORKER, coach: COACH_B, option: ['drill', 'jab', 1, 'B'], adherence: 'delivered_as_planned' });
+  await work(GYM_B, { id: 'w-b-none', athlete: WORKER, coach: COACH_B, protocol: 'pro-none', option: ['drill', 'jab', 1, 'C'], adherence: 'delivered_as_planned' });
+  // Gym B's own t-two lineage, under another id than gym A's: gym A's read of the workouts its work names must not find
+  // it. Its one step is on a drill gym B's lists never reach, so gym B's lists do not change.
+  await template(GYM_B, 't-two-b', [{ drill: 'easy', level: 'A' }], false, { lineage: 't-two', version: 1, supersedes: null });
 
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(TEST_DB_NAME);
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   pilotDb = await import('./db');
   gather = await import('./improvementGather');
   library = await import('./drillLibraryV3');
+  executions = await import('./interventionExecutions');
   loader = await import('./improvementGatherLoader');
 });
 
@@ -417,16 +595,37 @@ describe("one gym's list", () => {
       'drill sec v1 A', 'drill sec v1 B', 'drill sec v1 C', 'drill slip v2 null',
       'workout t-easy v1 null', 'workout t-jab v1 null', 'workout t-slip v1 null',
     ]);
-    expect(keysOf(result.pastALimit)).toEqual(['drill spar v1 A', 'drill spar v1 B', 'drill spar v1 C']);
-    expect(result.notes).toEqual(expect.arrayContaining([{ note: 'uncoded_drills', count: 1 }, { note: 'earlier_work_not_read_yet' }]));
+    expect(keysOf(result.pastALimit)).toEqual(['drill spar v1 A', 'drill spar v1 B', 'drill spar v1 C', 'workout t-up v1 null']);
+    // plain only: plain-gone is retired and plain-old superseded.
+    expect(result.notes).toEqual(expect.arrayContaining([{ note: 'uncoded_drills', count: 1 }]));
+    // The athlete has no work: it is read, and no option is known to have been tried.
+    expect(result.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([]);
+    expect(new Set([...result.options, ...result.pastALimit].map((o) => o.earlier.state))).toEqual(new Set(['not_tried_yet']));
     const jab = option(result, 'drill', 'jab', 2, 'B');
     expect(jab?.drill).toMatchObject({ gym: 'runs_another_version', gymVersion: 1, assignable: false, skillCode: { primary: CODE, primaryMark: 'draft' } });
     expect(option(result, 'drill', 'sec', 1, 'A')?.reasons).toEqual([{ via: 'skill_code', code: 'secondary', mark: 'not_checked' }]);
     expect(option(result, 'drill', 'easy', 1, 'A')?.reasons).toEqual([{ via: 'easier_link', easierFor: 'jab' }]);
     expect(option(result, 'drill', 'easy', 1, 'A')?.drill?.gym).toBe('not_in_gym_drills_yet');
+    // The gym holds sec and runs none of it.
+    expect(option(result, 'drill', 'sec', 1, 'A')?.drill?.gym).toBe('retired_by_gym');
+    // easy's only label row is a workout's, not a drill's: easy has no drill label, so its code is not checked, never
+    // marked a draft as that row would make it.
+    expect(option(result, 'drill', 'easy', 1, 'A')?.drill?.skillCode.primaryMark).toBe('not_checked');
+    // ust_gone is withdrawn and ust_old superseded: neither is in force at any level.
     expect(option(result, 'drill', 'spar', 1, 'A')?.drill?.universalStopRules.map((rule) => rule.universal_rule_id)).toEqual(['ust_all', 'ust_spar']);
     expect(jab?.drill?.universalStopRules.map((rule) => rule.universal_rule_id)).toEqual(['ust_all']);
     expect(result.coachSet.supervision).toMatchObject({ words: 'Made-up supervision words' });
+    // t-up's one step is on a light drill but stored at controlled sparring: the stored level counts.
+    expect(option(result, 'workout', 't-up', 1, null)?.limits.pastLimits).toEqual([
+      expect.objectContaining({ limit: 'highest_allowed_stage', highestAllowedStage: 'light_technical', optionLevel: 'controlled_sparring' }),
+    ]);
+  });
+
+  test('a retired behaviour key is still read: the same list as the active key on the same code (reading 1 of #3213)', async () => {
+    const retired = listed(await loader.loadImprovementGather(coachA, MINOR, { target: { kind: 'behaviour', behaviourKey: RETIRED_KEY }, harderThan: null }));
+    const usual = listed(await loader.loadImprovementGather(coachA, MINOR, USUAL));
+    expect(retired.options.length).toBeGreaterThan(0);
+    expect([keysOf(retired.options), keysOf(retired.pastALimit)]).toEqual([keysOf(usual.options), keysOf(usual.pastALimit)]);
   });
 
   // Answer 2 in 8228971936: the loader's versions equal planTemplateIssue's items, for a step already at the newest
@@ -438,6 +637,7 @@ describe("one gym's list", () => {
     expect(steps('t-easy')).toEqual(['easy v1 not_in_gym_drills_yet']);
     expect(steps('t-jab')).toEqual(['jab v2 runs_another_version', 'free text']);
     expect(steps('t-slip')).toEqual(['slip v1 runs_this_version']);
+    expect(option(listed(result), 'workout', 't-jab', 1, null)?.workout?.steps.map((step) => step.freeText)).toEqual([null, 'Skipping']);
     expect(option(listed(result), 'workout', 't-slip', 1, null)?.workout?.steps[0].drill?.skillCode.primaryMark).toBe('draft');
     const issue = await import('./workoutTemplates');
     const cases: Array<[string, string | null, string | null, string | null]> = [];
@@ -499,6 +699,9 @@ describe("one gym's list", () => {
       .rejects.toMatchObject({ status: 404, code: 'BEHAVIOUR_KEY_NOT_FOUND' });
     await expect(loader.loadImprovementGather(coachA, MINOR, { ...USUAL, harderThan: { lineage: 'b-only', version: 1, demandLevel: 'A' } }))
       .rejects.toMatchObject({ status: 404, code: 'DRILL_NOT_FOUND' });
+    // A lineage this gym holds, at a version it does not.
+    await expect(loader.loadImprovementGather(coachA, MINOR, { ...USUAL, harderThan: { lineage: 'jab', version: 9, demandLevel: 'A' } }))
+      .rejects.toMatchObject({ status: 404, code: 'DRILL_NOT_FOUND' });
   });
 });
 
@@ -526,6 +729,9 @@ describe('the reads', () => {
     const { input, texts } = await traced(() => loader.loadImprovementGather(who, MINOR, USUAL));
     if (!input) throw new Error('no input');
     expect(input.drills.map((drill) => drill.drill_id).sort()).toEqual(ids);
+    // Positive control: gym A's sec has two stop rules, two cues and two secondary codes, so the comparison sees two.
+    const sec = input.drills.find((drill) => drill.drill_id === 'sec');
+    if (org === GYM_A) expect([sec?.stop_rules.length, sec?.cues.length, sec?.secondary_skills.length]).toEqual([2, 2, 2]);
     for (const drill of input.drills) {
       const full = await library.getDrillWithDetail(org, drill.drill_id);
       if (!full) throw new Error(`not found: ${drill.drill_id}`);
@@ -545,7 +751,7 @@ describe('the reads', () => {
   });
 
   // The loader's own label read (through query; the issue rule's go through queryOne, below). The failure is
-  // PostgreSQL's own, inside the loader's one snapshot: under its savepoint it does not end the snapshot, so the reads
+  // PostgreSQL's own, inside the loader's one snapshot: under its savepoint it does not abort the snapshot, so the reads
   // after it still run (D-05).
   test('a label read that fails gives "not checked" marks, never "not a draft", and the list is still given', async () => {
     jest.restoreAllMocks();
@@ -562,9 +768,9 @@ describe('the reads', () => {
   });
 
   // Point 5 of ruling 1 (8231072103 on #3212): the module settles two live gym rows on one version by id, so each row
-  // comes with its own. g-jab-2 is a successor of g-jab on the same library version, for this test only. One root per
-  // version is all pilot_drills_one_reference_per_org allows; a successor carries the root's pointer, and adopting a
-  // change makes the root inactive, but nothing in the schema stops both being active.
+  // comes with its own. g-jab-2 is a successor of g-jab on the same library version, for this test only. The schema
+  // limits only roots (pilot_drills_one_reference_per_org), so a root and its successor, or two successors, can both be
+  // live on one version; the loader supplies every row, so any pair is settled. g-sec is retired, and comes too.
   test('every gym drill row of the lineages read comes with its own id, two live rows on one version included', async () => {
     await sql(
       `insert into pilot.drills (organization_id, drill_id, lineage_id, version, supersedes_drill_id, name, category, focus, difficulty, active, cues, reference_drill_id)
@@ -575,7 +781,7 @@ describe('the reads', () => {
       const { input } = await traced(() => loader.loadImprovementGather(coachA, MINOR, USUAL));
       expect(input?.gymDrills.map((g) => [g.drill_id, g.reference_lineage_id, g.reference_version, g.active, g.cues])).toEqual([
         ['g-jab', 'jab', 1, true, ['Hands home after the punch']], ['g-jab-2', 'jab', 1, true, []],
-        ['g-slip', 'slip', 1, true, ['Hands home after the punch']],
+        ['g-sec', 'sec', 1, false, ['Hands home after the punch']], ['g-slip', 'slip', 1, true, ['Hands home after the punch']],
       ]);
     } finally {
       await sql('delete from pilot.drills where organization_id = $1 and drill_id = $2', [GYM_A, 'g-jab-2']);
@@ -583,7 +789,7 @@ describe('the reads', () => {
   });
 
   // The issue rule's label read (getDrillWithDetail, for t-jab's and t-slip's steps on an older version) catches its
-  // own failure with no savepoint. Inside the snapshot that ends the transaction: the list is refused, never given
+  // own failure with no savepoint. Inside the snapshot that aborts the transaction: the list is refused, never given
   // with a version it was not read with. The next list, on a fresh transaction, is given (Codex 5103396395).
   test("a failed label read inside the issue rule refuses the list, and the next list is given", async () => {
     jest.restoreAllMocks();
@@ -600,12 +806,14 @@ describe('the reads', () => {
   // Change 10, as the PR names it: after slice 1's limit reads, a list of N workouts takes 14 + 2N reads, one more when
   // a step's issued version was not otherwise read, and, for each workout with a step on an older version, 1 + 7 for
   // each newest version the gym neither runs nor retired (resolveStepsToHead: one lifecycle read, one getDrillWithDetail).
-  test('the reads for N workouts: 14 + 2N, plus the issue rule\'s own for steps on an older version', async () => {
+  // PR 2b adds one: the athlete's executions, of which this athlete has none.
+  test('the reads for N workouts: 15 + 2N, plus the issue rule\'s own for steps on an older version', async () => {
     const b = await traced(() => loader.loadImprovementGather(coachB, MINOR, USUAL));
-    expect(b.gatheringReads.length).toBe(14 + 2 * 2);
+    expect(b.gatheringReads.length).toBe(15 + 2 * 2);
     const a = await traced(() => loader.loadImprovementGather(coachA, MINOR, USUAL));
-    // N = 3; slip-v1 is read for t-slip's step; t-jab and t-slip each name an older version whose newest is read once.
-    expect(a.gatheringReads.length).toBe(14 + 2 * 3 + 1 + 2 * (1 + 7));
+    // N = 4 (t-up's step is at sec's newest version); slip-v1 is read for t-slip's step; t-jab and t-slip each name an
+    // older version whose newest is read once.
+    expect(a.gatheringReads.length).toBe(15 + 2 * 4 + 1 + 2 * (1 + 7));
     const energy = await traced(() => loader.loadImprovementGather(coachA, MINOR, { target: { kind: 'energy' }, harderThan: null }));
     expect(energy.gatheringReads.length).toBe(1);
   });
@@ -658,5 +866,199 @@ describe('one read of the versions', () => {
     }
     await expect(loader.loadImprovementGather(coachA, NO_LIMITS, USUAL)).rejects.toThrow('limits_not_this_athlete');
     expect(texts.filter((text) => GATHER_TABLES.test(text))).toEqual([]);
+  });
+});
+
+// L-01 of the outside review (8236277613 on #3213): the limits the gate is given are the ones read, for the day asked.
+describe('the limits the gate is given', () => {
+  test("a 7-day cap with a hard day: on the day after it, the sparring drill is past it; in today's window, it is not", async () => {
+    const after = await traced(() => loader.loadImprovementGather(coachA, CAPPED, USUAL, DAY_AFTER));
+    expect(after.input?.limits.hardOpenDaysIn7).toBe(1);
+    const spar = option(listed(after.result), 'drill', 'spar', 1, 'A');
+    expect(listed(after.result).pastALimit).toContain(spar);
+    expect(spar?.limits.pastLimits).toEqual([{ limit: 'max_hard_open_sessions_per_7_days', limitId: expect.any(String), most: 1 }]);
+    // Positive control: the same athlete with today's window, which does not hold HARD_DAY.
+    const now = await traced(() => loader.loadImprovementGather(coachA, CAPPED, USUAL));
+    expect(now.input?.limits.hardOpenDaysIn7).toBe(0);
+    expect(listed(now.result).options).toContain(option(listed(now.result), 'drill', 'spar', 1, 'A'));
+    expect(option(listed(now.result), 'drill', 'spar', 1, 'A')?.limits.pastLimits).toEqual([]);
+  });
+});
+
+// PR 2b (GO 8227113102, change 1; C-11, ruled in by 8231072103 on #3212; the 2b lines of #3212's loader table).
+describe('earlier work', () => {
+  const none = { delivered: 0, planned: 0, not_delivered: 0, unknown: 0 };
+  const recorded = (counts: Partial<typeof none>) => ({ state: 'recorded', ...none, ...counts });
+  const vias = (o: Listed['options'][number] | undefined) => o?.reasons.map((reason) => reason.via).sort();
+
+  test("the athlete's current work on this key, each with its delivery; the rest left out, and the list still given", async () => {
+    const { result, input } = await traced(() => loader.loadImprovementGather(coachA, WORKER, USUAL));
+    const list = listed(result);
+    // Nineteen current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
+    if (input?.earlierWork.state !== 'read') throw new Error(`earlier work not read: ${JSON.stringify(input?.earlierWork)}`);
+    expect(input.earlierWork.executions.length).toBe(19);
+    expect(input.earlierWork.executions.filter((e) => e.delivery === 'planned')).toEqual([]);
+    // w-t-jab delivered t-jab, whose second step is typed in words (ruling 8250883776): the loader passes the typed step on.
+    expect(list.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([
+      { note: 'earlier_work_option_no_longer_held', count: 3 },
+      { note: 'earlier_work_planned_or_not_delivered', count: 3 },
+      { note: 'earlier_work_step_in_words', count: 1 },
+    ]);
+    // Detail 2: only the option and the delivery leave the loader; nothing else of the row reaches the list.
+    expect(new Set(input.earlierWork.executions.map((e) => Object.keys(e).sort().join()))).toEqual(new Set(['delivery,option']));
+    expect(new Set(input.earlierWork.executions.map((e) => Object.keys(e.option ?? {}).sort().join()))).toEqual(new Set(['demandLevel,kind,lineage,version']));
+    for (const text of ['Made-up deviation', 'Made-up reason', 'Made-up correction', 'Made-up protocol', 'Test Athlete', 'w-jab2-b', 'pro-jab', '2026-06-01']) {
+      expect([text, JSON.stringify(list).includes(text)]).toEqual([text, false]);
+    }
+    // Detail 1: one option keeps each piece with its own state. Another athlete's and gym B's work is not counted.
+    expect(option(list, 'drill', 'jab', 2, 'B')?.earlier).toEqual(recorded({ delivered: 1, unknown: 1, not_delivered: 1 }));
+    // Delivered: as planned, with deviations (and stopped), under delivered.
+    expect(option(list, 'drill', 'jab', 1, 'A')?.earlier).toEqual(recorded({ delivered: 1 }));
+    expect(option(list, 'workout', 't-jab', 1, null)?.earlier).toEqual(recorded({ delivered: 1 }));
+    // Not delivered twice (the correction's current version counts, its old one does not), and unknown, three ways.
+    expect(option(list, 'drill', 'easy', 1, 'A')?.earlier).toEqual(recorded({ not_delivered: 2 }));
+    expect(option(list, 'drill', 'easy', 1, 'B')?.earlier).toEqual(recorded({ unknown: 1 }));
+    expect(option(list, 'drill', 'easy', 1, 'C')?.earlier).toEqual(recorded({ unknown: 1 }));
+    expect(option(list, 'drill', 'jab', 2, 'C')?.earlier).toEqual(recorded({ unknown: 1 }));
+    // sec's left-out rows are not counted. Its options have no work of their own, but w-gone-t delivered a workout
+    // version gym A does not hold, whose steps cannot be read: not known, never "not tried yet" (ruling 8248973620).
+    const gone = { state: 'not_known', why: 'some_work_names_a_workout_no_longer_held' };
+    for (const level of ['A', 'B', 'C']) expect([level, option(list, 'drill', 'sec', 1, level)?.earlier]).toEqual([level, gone]);
+    // The older version the gym runs is listed for its work, with its current version beside it.
+    expect(vias(option(list, 'drill', 'jab', 1, 'A'))).toEqual(['earlier_work']);
+    expect(vias(option(list, 'drill', 'jab', 2, 'A'))).toEqual(['newer_version', 'skill_code']);
+    expect(option(list, 'drill', 'jab', 1, 'A')?.drill?.gym).toBe('runs_this_version');
+    // Gym B's work names jab v1 B: never here.
+    expect(option(list, 'drill', 'jab', 1, 'B')).toBeUndefined();
+    // A drill only earlier work names is read and listed for it, and brings none of its workouts (change 7).
+    expect(vias(option(list, 'drill', 'hard', 1, 'A'))).toEqual(['earlier_work']);
+    expect(option(list, 'drill', 'hard', 1, 'A')?.earlier).toEqual(recorded({ delivered: 1 }));
+    expect(option(list, 'drill', 'hard', 1, 'A')?.drill?.gym).toBe('runs_this_version');
+    expect(option(list, 'workout', 't-hard', 1, null)).toBeUndefined();
+    // Work is on the key of the protocol version it names, not of that lineage's current version.
+    expect(option(list, 'drill', 'hard', 1, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
+    // A workout only earlier work names: its version and its lineage's current one are supplied, with their steps.
+    expect(vias(option(list, 'workout', 't-two', 1, null))).toEqual(['earlier_work']);
+    expect(vias(option(list, 'workout', 't-two', 2, null))).toEqual(['newer_version']);
+    // Only gym A's t-two rows: gym B's t-two-b is never read.
+    expect(input.templates.filter((t) => t.lineage_id === 't-two').map((t) => t.version).sort()).toEqual([1, 2]);
+    // More than one workout only work names, each read as a (lineage, version) pair: t-x v2 and t-y v1 are not.
+    const versionsOf = (lineage: string) => input.templates.filter((t) => t.lineage_id === lineage).map((t) => t.version).sort();
+    expect([versionsOf('t-x'), versionsOf('t-y')]).toEqual([[1, 3], [2, 3]]);
+    for (const [lineage, version] of [['t-x', 1], ['t-y', 2]] as const) {
+      expect([lineage, vias(option(list, 'workout', lineage, version, null)), option(list, 'workout', lineage, version, null)?.earlier])
+        .toEqual([lineage, ['earlier_work'], recorded({ delivered: 1 })]);
+      expect([lineage, vias(option(list, 'workout', lineage, 3, null))]).toEqual([lineage, ['newer_version']]);
+    }
+    expect(input?.templates.filter((t) => t.lineage_id === 't-two').map((t) => [t.version, t.items.map((i) => [i.drill_lineage_id, i.scale_level])]))
+      .toEqual(expect.arrayContaining([[1, [['plain', 'A']]], [2, [['plain', 'B']]]]));
+    // The plain drill, a step of both, is not listed for it: only plain C, for its own work, which had sessions
+    // delivered and no start stored. It shows, as unknown.
+    expect(keysOf([...list.options, ...list.pastALimit]).filter((key) => key.startsWith('drill plain'))).toEqual(['drill plain v1 C']);
+    expect(vias(option(list, 'drill', 'plain', 1, 'C'))).toEqual(['earlier_work']);
+    expect(option(list, 'drill', 'plain', 1, 'C')?.earlier).toEqual(recorded({ unknown: 1 }));
+    // Detail 3: work at a level slip v2 does not have is in the note and not listed. slip v2 has no level left, so its
+    // own option says it was done before, at a level it no longer has (ruling 8248499609), never "not tried yet".
+    expect(option(list, 'drill', 'slip', 2, 'C')).toBeUndefined();
+    expect(option(list, 'drill', 'slip', 2, null)?.earlier).toEqual({ state: 'not_known', why: 'done_at_a_level_no_longer_held', ...none, delivered: 1 });
+  });
+
+  test("another key's work counts for that key only; a row naming no option is counted, and nothing is then 'not tried yet'", async () => {
+    const retired = listed((await traced(() => loader.loadImprovementGather(coachA, WORKER, { ...USUAL, target: { kind: 'behaviour', behaviourKey: RETIRED_KEY } }))).result);
+    expect(option(retired, 'drill', 'sec', 1, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
+    expect(option(retired, 'drill', 'jab', 2, 'B')?.earlier).toEqual({ state: 'not_tried_yet' });
+    // w-moved's protocol version is on KEY: under RETIRED_KEY, the key of its lineage's current version, it is not work.
+    expect(option(retired, 'drill', 'hard', 1, 'B')).toBeUndefined();
+    expect(retired.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([]);
+
+    const old = listed((await traced(() => loader.loadImprovementGather(coachA, OLD_WORKER, USUAL))).result);
+    expect(old.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([{ note: 'earlier_work_names_no_option', count: 1 }]);
+    expect(option(old, 'drill', 'jab', 2, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
+    expect(option(old, 'drill', 'jab', 2, 'A')?.earlier).toEqual({ state: 'not_known', why: 'some_work_names_no_option' });
+  });
+
+  test("gym B's coach, for the athlete with gym A's ids, gets gym B's work only", async () => {
+    const b = listed((await traced(() => loader.loadImprovementGather(coachB, WORKER, USUAL))).result);
+    expect(option(b, 'drill', 'jab', 1, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
+    expect(option(b, 'drill', 'jab', 1, 'C')?.earlier).toEqual(recorded({ delivered: 1 }));
+    expect(option(b, 'drill', 'jab', 1, 'A')?.earlier).toEqual({ state: 'not_tried_yet' });
+    expect(b.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([]);
+  });
+
+  test('work another connection records after the snapshot began is not in the list; a read after the list sees it', async () => {
+    jest.restoreAllMocks();
+    const real = pilotDb.query;
+    let added = false;
+    jest.spyOn(pilotDb, 'query').mockImplementation((async (text: string, params?: unknown[]) => {
+      if (!added && text.includes('from pilot.intervention_executions e')) {
+        added = true;
+        await work(GYM_A, { id: 'w-late', athlete: WORKER, coach: COACH_A, option: ['drill', 'sec', 1, 'A'], adherence: 'delivered_as_planned' });
+      }
+      return real(text, params);
+    }) as never);
+    try {
+      const result = listed(await loader.loadImprovementGather(coachA, WORKER, USUAL));
+      expect(added).toBe(true);
+      // Seen, it would be recorded: unseen, sec A is as w-gone-t leaves it.
+      expect(option(result, 'drill', 'sec', 1, 'A')?.earlier).toEqual({ state: 'not_known', why: 'some_work_names_a_workout_no_longer_held' });
+      // Positive control: the row was there to be seen by a read that is not in the snapshot.
+      jest.restoreAllMocks();
+      expect((await executions.listExecutions(GYM_A, WORKER)).map((row) => row.execution_id)).toContain('w-late');
+    } finally {
+      await sql('delete from pilot.intervention_executions where organization_id = $1 and execution_id = $2', [GYM_A, 'w-late']);
+    }
+  });
+
+  test("one row of another athlete's among this athlete's own is refused too", async () => {
+    jest.restoreAllMocks();
+    const realList = executions.listExecutions;
+    jest.spyOn(executions, 'listExecutions').mockImplementation(async (org, athleteId) =>
+      [...await realList(org, athleteId), ...(await realList(org, OLD_WORKER)).slice(0, 1)]);
+    await expect(loader.loadImprovementGather(coachA, WORKER, USUAL)).rejects.toThrow('executions_not_this_athlete');
+  });
+
+  test('an adherence that is not one is refused, never read as unknown', async () => {
+    jest.restoreAllMocks();
+    const realList = executions.listExecutions;
+    jest.spyOn(executions, 'listExecutions').mockImplementation(async (org, athleteId) =>
+      (await realList(org, athleteId)).map((row) => ({ ...row, adherence: 'made_up' as never })));
+    await expect(loader.loadImprovementGather(coachA, WORKER, USUAL)).rejects.toThrow('execution_adherence_not_known');
+  });
+
+  // Ruling 8248499609: "not tried yet" must never come from a read that couldn't look.
+  test('with no behaviour key column to read, the list is refused: it never says "not tried yet"', async () => {
+    await sql('alter table pilot.intervention_protocols rename column behaviour_key to behaviour_key_moved');
+    try {
+      await expect(loader.loadImprovementGather(coachA, WORKER, USUAL)).rejects.toThrow(/behaviour_key/);
+    } finally {
+      await sql('alter table pilot.intervention_protocols rename column behaviour_key_moved to behaviour_key');
+    }
+    // Positive control: with the column back, the work is read.
+    expect(option(listed(await loader.loadImprovementGather(coachA, WORKER, USUAL)), 'drill', 'jab', 2, 'B')?.earlier)
+      .toEqual(recorded({ delivered: 1, unknown: 1, not_delivered: 1 }));
+  });
+
+  test('the work is read inside the snapshot: repeatable read, read only', async () => {
+    jest.restoreAllMocks();
+    const real = pilotDb.query;
+    const seen: unknown[] = [];
+    jest.spyOn(pilotDb, 'query').mockImplementation((async (text: string, params?: unknown[]) => {
+      if (text.includes('from pilot.intervention_executions e')) {
+        seen.push(...await real(`select current_setting('transaction_isolation') as isolation, current_setting('transaction_read_only') as read_only`));
+      }
+      return real(text, params);
+    }) as never);
+    expect(listed(await loader.loadImprovementGather(coachA, WORKER, USUAL)).options.length).toBeGreaterThan(0);
+    expect(seen).toEqual([{ isolation: 'repeatable read', read_only: 'on' }]);
+  });
+
+  test("work that is not this athlete's is refused, and nothing is listed", async () => {
+    jest.restoreAllMocks();
+    const realList = executions.listExecutions;
+    jest.spyOn(executions, 'listExecutions').mockImplementation((org) => realList(org, OLD_WORKER));
+    await expect(loader.loadImprovementGather(coachA, WORKER, USUAL)).rejects.toThrow('executions_not_this_athlete');
+    // Positive control: the athlete's own work is listed.
+    jest.restoreAllMocks();
+    expect(listed(await loader.loadImprovementGather(coachA, WORKER, USUAL)).options.length).toBeGreaterThan(0);
   });
 });

@@ -149,3 +149,74 @@ def to_fixed(value, digits: int) -> str:
     # The default 28-digit context refuses long answers such as (1e20).toFixed(10).
     quantized = Decimal(number).quantize(quantum, rounding=ROUND_HALF_UP, context=Context(prec=400))
     return format(quantized, "f")  # str() prints zero and tiny values with an exponent ("0E-7")
+
+
+# ── JavaScript values read from JSON (used by improvement_limits) ──
+#
+# JSON gives dicts, lists, strings, numbers, booleans and None. A key that is left out is JavaScript's ``undefined``,
+# which is not ``null``: ``UNDEFINED`` holds it, so that ``x === null`` and ``x === undefined`` stay two questions.
+
+
+class _Undefined:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "undefined"
+
+    def __bool__(self) -> bool:
+        return False
+
+
+UNDEFINED = _Undefined()
+
+
+def js_get(value, key):
+    """``value[key]``: a key that is not there is ``UNDEFINED``. A list or a string has none of the names read here.
+
+    Reading a key of null or undefined throws a ``TypeError``, as in JavaScript.
+    """
+    if value is None or value is UNDEFINED:
+        raise TypeError(f"Cannot read properties of {'null' if value is None else 'undefined'} (reading '{key}')")
+    return value.get(key, UNDEFINED) if isinstance(value, dict) else UNDEFINED
+
+
+def js_is_object(value) -> bool:
+    """``typeof value === 'object' && value !== null``: a list is an object too."""
+    return isinstance(value, (dict, list))
+
+
+def js_is_number(value) -> bool:
+    """``typeof value === 'number'``: true and false are not numbers."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def js_truthy(value) -> bool:
+    """JavaScript truthiness: every object is true, an empty one too (Python reads ``{}`` and ``[]`` as false)."""
+    if value is None or value is UNDEFINED or value is False:
+        return False
+    if js_is_number(value):
+        return not (value == 0 or math.isnan(value))
+    if isinstance(value, str):
+        return value != ""
+    return True
+
+
+def js_strict_equal(a, b) -> bool:
+    """``a === b``: true is not 1 (Python's ``True == 1`` is), NaN is not NaN, and objects only equal themselves."""
+    if js_is_number(a) and js_is_number(b):
+        return a == b
+    if isinstance(a, str) and isinstance(b, str):
+        return a == b
+    return a is b
+
+
+def js_same_value_zero(a, b) -> bool:
+    """SameValueZero, as ``Set`` and ``includes`` compare: ``===``, except that NaN equals NaN."""
+    if js_is_number(a) and js_is_number(b) and math.isnan(a) and math.isnan(b):
+        return True
+    return js_strict_equal(a, b)
+
+
+def js_trim(text: str) -> str:
+    """``String.prototype.trim``: U+FEFF is trimmed and U+001C to U+001F and U+0085 are not (``str.strip`` is the reverse)."""
+    return text.strip(_JS_WHITESPACE)
