@@ -1,7 +1,8 @@
 """Golden parity for the limits of the improvement options: improvement_limits.py against improvementLimits.ts.
 
 Every case in golden/improvement_limits.json is run, and the whole answer is compared with no tolerance: every key,
-every reason and the sign of every zero. A case of a kind this file does not know fails, never passes unread.
+every reason and the sign of every zero. A case of a kind this file does not know fails, never passes unread. The file
+is read as JSON.parse reads it, every number a double (parse_int=float).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from ppbf_sim import improvement_limits as twin  # noqa: E402
 from ppbf_sim.js_compat import UNDEFINED  # noqa: E402
 
 GOLDEN_FILE = SIM_ROOT / "golden" / "improvement_limits.json"
-GOLDEN = json.loads(GOLDEN_FILE.read_text(encoding="utf-8"), object_hook=decode)
+GOLDEN = json.loads(GOLDEN_FILE.read_text(encoding="utf-8"), object_hook=decode, parse_int=float)
 CASES = GOLDEN["cases"]
 MISMATCH = make_mismatch(0, 0, signed_zero=True)
 
@@ -60,7 +61,7 @@ def test_header_matches_the_twin():
 
 
 def test_every_case_is_one_this_file_reads():
-    assert len(CASES) >= 150
+    assert len(CASES) >= 178
     assert len({case["id"] for case in CASES}) == len(CASES)
     for case in CASES:
         assert set(case) == {"id", "fn", "covers", "input", "expected"}, case["id"]
@@ -77,7 +78,7 @@ def test_the_cases_reach_every_answer():
         "contact_level_not_known", "free_text_item", "hard_open_days_not_counted", "limit_not_read", "no_7_day_number"}
     assert {p["limit"] for o in listed for p in o["pastLimits"]} == {
         "heat_exposure_minutes_per_session", "highest_allowed_stage", "max_hard_open_sessions_per_7_days", "supervision"}
-    assert [r for r in checked if "throws" in r] == [{"throws": "duplicate_option_key"}]
+    assert [r for r in checked if "throws" in r] == [{"throws": "duplicate_option_key"}] * 3
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
@@ -91,6 +92,14 @@ def test_minus_zero_comes_out_as_it_went_in():
     mosts = [p["most"] for o in case["expected"]["options"] for p in o["pastLimits"]]
     assert mosts and all(str(most) == "-0.0" for most in mosts)
     assert MISMATCH(case["expected"], run(case["fn"], json.loads(json.dumps(case["input"]).replace("-0.0", "0")))) is not None
+
+
+def test_numbers_are_read_as_doubles():
+    """2**53 + 1 is 2**53 to JavaScript; read as a Python int, the 7-day case below would be past its most."""
+    case = next(case for case in CASES if case["id"] == "seven-day-beyond-2-53")
+    exact = json.loads(json.dumps(case["input"]).replace("9007199254740992.0", "9007199254740992"), object_hook=decode)
+    assert MISMATCH(case["expected"], run(case["fn"], case["input"])) is None
+    assert MISMATCH(case["expected"], run(case["fn"], exact)) is not None
 
 
 def test_a_null_reading_or_option_raises_as_the_app_throws():

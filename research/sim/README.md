@@ -254,8 +254,9 @@ one case to a line, and allows no tolerance. Every limit, level and answer in it
 cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementLimitsGolden
 ```
 
-Inputs are what `JSON.parse` gives. A key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the
-module needs (truthiness, `===`, `trim`, `typeof`) are in `js_compat`. NaN, Infinity and -0 are written as markers
+Inputs are what `JSON.parse` gives, so read them with `json.loads(text, parse_int=float)`: every number is a double. A
+key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the module needs (truthiness, `===`, `trim`,
+`typeof`) are in `js_compat`. NaN, Infinity and -0 are written as markers
 (`{"$nonFinite": "NaN"}`, `{"$minusZero": true}`), and the test compares the sign of every zero.
 
 ## Known gaps

@@ -1,14 +1,17 @@
 """Python twin of the limits of the improvement options (SHADOW item 21, slice 1; design section 6).
 
-Source of truth, in apps/web/src/server/pilot/: ``improvementLimits.ts`` (all of it), ``limitsStopReason`` of
-``shadowCoachRecommendation.ts``, ``CONTACT_STAGES`` and ``contactStageRank`` of ``athleteContactCaps.ts``,
-``MINOR_LIMIT_TYPES`` of ``athleteMinorLimits.ts``, ``isGatedContactLevel`` of ``medicalRestrictions.ts`` and the two
-page names of ``shadowContextBuilder.ts``. Copied line for line; when the TypeScript changes, this changes to match.
-``golden/improvement_limits.json`` proves the two agree. Nothing in the app calls the module yet.
+Source of truth, in apps/web/src/server/pilot/: ``improvementLimits.ts`` (all but ``WHERE_LIMIT_IS_SET``, which no
+function reads), ``limitsStopReason`` of ``shadowCoachRecommendation.ts``, ``CONTACT_STAGES`` (from
+``contentImport/vocabularies.ts``) and ``contactStageRank`` of ``athleteContactCaps.ts``, ``MINOR_LIMIT_TYPES`` of
+``athleteMinorLimits.ts`` and ``isGatedContactLevel`` of ``medicalRestrictions.ts``. Copied line for line; when the
+TypeScript changes, this changes to match. ``golden/improvement_limits.json`` proves the two agree. Nothing in the app
+calls the module yet.
 
 Parity details that matter:
 
-* Inputs are what ``JSON.parse`` gives, and results keep the TypeScript's key names. A key that is left out is
+* Inputs are what ``JSON.parse`` gives, and results keep the TypeScript's key names. Its numbers are doubles, so read
+  JSON with ``json.loads(text, parse_int=float)``: a Python int keeps 2**53 + 1 apart from 2**53, and holds a
+  401-digit number that no float can. A key that is left out is
   ``js_compat.UNDEFINED``, never ``None``; a result field that holds it is left out when written, as
   ``JSON.stringify`` leaves it out.
 * JavaScript's rules, from ``js_compat``: ``typeof x === 'object'`` is true for a list, so a step or a limit row
@@ -42,15 +45,6 @@ GATED_CONTACT_LEVELS = ("controlled_sparring", "open_sparring")
 MINOR_LIMIT_TYPES = ("heat_exposure_minutes_per_session", "weight_cut_max_percent_body_weight", "supervision")
 SCALE_LEVELS = ("A", "B", "C")
 LIMIT_NAMES = (*MINOR_LIMIT_TYPES, "highest_allowed_stage", "max_hard_open_sessions_per_7_days")
-ATHLETE_LIMITS_PAGE = "/coach/sparring-exposure#athlete-limits"
-SPARRING_CAPS_PAGE = "/coach/sparring-exposure#sparring-caps"
-WHERE_LIMIT_IS_SET = {
-    "heat_exposure_minutes_per_session": ATHLETE_LIMITS_PAGE,
-    "weight_cut_max_percent_body_weight": ATHLETE_LIMITS_PAGE,
-    "supervision": ATHLETE_LIMITS_PAGE,
-    "highest_allowed_stage": SPARRING_CAPS_PAGE,
-    "max_hard_open_sessions_per_7_days": SPARRING_CAPS_PAGE,
-}
 CONFIRMED_LIMITS = ("heat_exposure_minutes_per_session", "supervision")
 
 

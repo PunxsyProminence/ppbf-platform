@@ -8,7 +8,7 @@ import math
 def decode(obj):
     if set(obj) == {"$nonFinite"}:
         return float(obj["$nonFinite"].replace("Infinity", "inf"))
-    if obj == {"$minusZero": True}:  # JSON writes -0 as 0; a writer that keeps the sign marks it
+    if set(obj) == {"$minusZero"} and obj["$minusZero"] is True:  # JSON writes -0 as 0; a writer that keeps the sign marks it
         return -0.0
     return obj
 
