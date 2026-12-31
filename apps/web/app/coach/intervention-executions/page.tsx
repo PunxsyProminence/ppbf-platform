@@ -14,7 +14,7 @@ import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRoomLook } from '@/components/look/roomLook';
 import { DaysField, OptionPicker, optionLine, sessionsLine, UNFINISHED, Unread, useDeliveryLibrary } from '@/components/ExecutionDelivery';
-import { closeBody, correctionDeliveryFields, deliveryBody, holdsWhatWasSent, readSaveAnswer, without, type DeliveryOption } from '@/components/executionDeliveryRequest';
+import { closeBody, correctionDeliveryFields, deliveryBody, holdsWhatWasSent, readSaveAnswer, type DeliveryOption } from '@/components/executionDeliveryRequest';
 
 import s from './CarbonSlips.module.css';
 
@@ -107,13 +107,12 @@ const DELIVERY_UNREAD = 'Not known whether this was saved, and the record could 
 const DELIVERY_NOT_SAVED = 'This was not saved: the record changed, and the screen could not refresh. Use Retry, then check the record.';
 // A correction with no answer, or a 5xx, whose re-read also failed (GO 8248499934, 3): it may have landed.
 const CORRECTION_UNREAD = 'Not known whether this correction was saved, and the record could not be read again. Use Retry, then check the record.';
-const UNFINISHED_PICK = 'Finish the pick first: tap the level it was done at, or Pick another.';
-const NOW_NOT_DELIVERED = 'This work is now recorded as not delivered, so it takes no session days: take them out, or change that with Correct record.';
+const UNFINISHED_PICK = 'Finish the pick first (a drill needs the level it was done at), or press Pick another.';
 // The messages a save that is not settled leaves, kept until Retry settles it.
 const UNSETTLED = [DELIVERY_UNREAD, DELIVERY_NOT_SAVED, CORRECTION_UNREAD];
-// A save sent, as settle reads it: a correction, or the drill or workout and days with what the form added.
-type Send = { kind: 'correct'; row: ExecutionRow; refused: boolean }
-  | { kind: 'deliver'; row: ExecutionRow; body: NonNullable<ReturnType<typeof deliveryBody>>; added: string[]; refused: { code?: string; error: string } | null; sent: string };
+// A save sent, as settle reads it, with the form opening that sent it and what it said it sent.
+type Send = { opening: number; sent: string; prior: Send | null } & ({ kind: 'correct'; row: ExecutionRow; refused: boolean }
+  | { kind: 'deliver'; row: ExecutionRow; body: NonNullable<ReturnType<typeof deliveryBody>>; refused: { code?: string; error: string } | null });
 // The refusals after which the record is read again, so the form shows what it holds now.
 const REREAD_ON = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
 
@@ -162,6 +161,9 @@ export default function InterventionExecutionsPage() {
   const [noticeAt, setNoticeAt] = useState<string | null>(null);
   const [noticeAbout, setNoticeAbout] = useState('');
   const [said, setSaid] = useState(0);
+  // Which was said last, so a notice said after a "not known" kept about another record is shown beside it.
+  const sayRef = useRef(0);
+  const [lastSaid, setLastSaid] = useState({ failure: 0, notice: 0 });
   const failureRef = useRef<HTMLDivElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const fail = useCallback((words: string, at: string | null = null, about = '') => {
@@ -169,12 +171,16 @@ export default function InterventionExecutionsPage() {
     setFailedAt(at);
     setFailedAbout(about);
     setSaid((count) => count + 1);
+    const order = ++sayRef.current;
+    setLastSaid((last) => ({ ...last, failure: order }));
   }, []);
   const tell = (words: string, at: string | null = null, about = '') => {
     setNotice(words);
     setNoticeAt(at);
     setNoticeAbout(about);
     setSaid((count) => count + 1);
+    const order = ++sayRef.current;
+    setLastSaid((last) => ({ ...last, notice: order }));
   };
   // Brings it into sight, clear of the bars. In an effect, so it is on the page before it is looked for.
   useEffect(() => {
@@ -210,10 +216,16 @@ export default function InterventionExecutionsPage() {
   const [days, setDays] = useState<string[]>([]);
   const deliverSendingRef = useRef(false);
   const correctSendingRef = useRef(false);
-  // Saves not known to have landed, by form and record; and a settle whose read failed, which Retry runs again.
-  const pendingRef = useRef(new Map<string, Send>());
+  // Each opening of a form is its own, with the last save it sent whose answer was lost; and a settle whose read
+  // failed, which Retry runs again. A form always sends on the version it opened on, so an answer about one opening
+  // never moves another, and the writer refuses any send not built on the record as that form shows it.
+  const formRef = useRef<{ opening: number; unknown: Send | null }>({ opening: 0, unknown: null });
   const unreadRef = useRef<Send | null>(null);
-  const keyOf = (s: Send) => `${s.kind} ${s.row.execution_id}`;
+  // The record a "not known" said now is about: a later action on another record does not clear it.
+  const aboutRef = useRef<string | null>(null);
+  /** Clears what was said, but not a "not known" about another record: its own settle says what became of it. */
+  const clearSaid = (id?: string) => setErrorMessage((current) => (
+    current && aboutRef.current !== id && (UNSETTLED.includes(current) || current.startsWith('Not known')) ? current : null));
   const slotRef = useRef<HTMLButtonElement>(null);
   const library = useDeliveryLibrary(executions.flatMap((row) => (row.option ? [`${row.option.kind} ${row.option.lineage_id}`] : [])));
 
@@ -233,16 +245,24 @@ export default function InterventionExecutionsPage() {
   const lastRowsRef = useRef<ExecutionRow[]>([]);
   const [listAthlete, setListAthlete] = useState('');
 
-  const reload = useCallback(async (signal?: AbortSignal, forAthlete: string = listAthleteRef.current) => {
+  // A read with no athlete named keeps the newest read's: it never undoes "Show every athlete" on its way.
+  const wantedAthleteRef = useRef('');
+  const reload = useCallback(async (signal?: AbortSignal, forAthlete: string = wantedAthleteRef.current) => {
+    wantedAthleteRef.current = forAthlete;
     const request = ++listRequestRef.current;
+    // A newest read that fails leaves the list as shown, and so the scope a later read keeps.
+    const failed = (error: unknown): never => {
+      if (listRequestRef.current === request) wantedAthleteRef.current = listAthleteRef.current;
+      throw error;
+    };
     const filter = forAthlete ? `?athlete_id=${encodeURIComponent(forAthlete)}` : '';
     const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions${filter}`, {
       credentials: 'include',
       signal,
-    });
+    }).catch(failed);
     if (listRequestRef.current !== request) return false;
-    if (!response.ok) throw new Error('Unable to load executions.');
-    const payload = (await response.json()) as { items?: ExecutionRow[] };
+    if (!response.ok) failed(new Error('Unable to load executions.'));
+    const payload = (await response.json().catch(failed)) as { items?: ExecutionRow[] };
     if (listRequestRef.current !== request) return false;
     lastRowsRef.current = payload.items ?? [];
     setExecutions(payload.items ?? []);
@@ -254,7 +274,7 @@ export default function InterventionExecutionsPage() {
   const showEveryAthlete = () => {
     void reload(undefined, '')
       .then((applied) => {
-        if (applied) setErrorMessage((current) => (current && UNSETTLED.includes(current) ? current : null));
+        if (applied) clearSaid();
       })
       .catch(() => fail('Unable to load executions.'));
   };
@@ -366,7 +386,7 @@ export default function InterventionExecutionsPage() {
           // run is not made for the coach, who may only have meant to change the first.
           startKeysRef.current.delete(pair);
           const read = await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then(() => true, () => false);
-          if (read) setErrorMessage(null);
+          if (read) clearSaid();
           else fail(NOT_REFRESHED);
           tell(START_ANSWERS_CHANGED);
           return;
@@ -382,7 +402,7 @@ export default function InterventionExecutionsPage() {
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and
       // might start it twice. So that start reads every athlete's list.
-      setErrorMessage(null);
+      clearSaid();
       if (started.replayed === true) {
         // The earlier try may have said another start than this one did, so the notice says which is recorded.
         const recorded = formatGymDateTimeShort(started.item?.actual_start);
@@ -399,6 +419,7 @@ export default function InterventionExecutionsPage() {
 
   // Closing the form needs no reset: every way of opening it loads the record.
   const closeFactsForm = () => {
+    formRef.current = { opening: formRef.current.opening + 1, unknown: null };
     setNotice(null);
     setClosing(null);
     setCorrecting(null);
@@ -434,19 +455,12 @@ export default function InterventionExecutionsPage() {
 
   /** A form opens with nothing on it that was said about the one before: that is said over the page. */
   const openFresh = () => {
+    formRef.current = { opening: formRef.current.opening + 1, unknown: null };
     setFailedAt((at) => (at?.startsWith('start') ? at : null));
     setNoticeAt(null);
   };
   /** The form that is open, and whose it is. */
   const open = closing ? `close ${closing}` : correcting ? `correct ${correcting}` : delivering ? `deliver ${delivering}` : null;
-  // The form open now, for a settle whose read answers after the coach may have moved on.
-  const openRef = useRef<string | null>(null);
-  useEffect(() => { openRef.current = open; });
-  // A form opened again forgets a save not known, once the record has been read since and shown: while that read has
-  // not answered, the form is judged against it, as it was.
-  const forget = (key: string) => {
-    if (!unreadRef.current || keyOf(unreadRef.current) !== key) pendingRef.current.delete(key);
-  };
   const whose = (row: ExecutionRow) => `${row.protocol_title ?? row.protocol_id} (v${row.protocol_version}) · ${row.athlete_name ?? row.athlete_id}`;
 
   const startClosing = (row: ExecutionRow) => {
@@ -460,7 +474,6 @@ export default function InterventionExecutionsPage() {
 
   const startCorrecting = (row: ExecutionRow) => {
     openFresh();
-    forget(`correct ${row.execution_id}`);
     setClosing(null);
     setDelivering(null);
     setCorrecting(row.execution_id);
@@ -471,7 +484,6 @@ export default function InterventionExecutionsPage() {
 
   const startDelivering = (row: ExecutionRow) => {
     openFresh();
-    forget(`deliver ${row.execution_id}`);
     setClosing(null);
     setCorrecting(null);
     setDelivering(row.execution_id);
@@ -482,70 +494,69 @@ export default function InterventionExecutionsPage() {
     library.refresh();
   };
 
-  // A save whose answer was lost (or a 5xx), or refused because the record moved on: read the record again and say what
-  // it holds now (GO 8248499934, 3-4). A record form whose save is not known stays on the version it opened on, with
-  // that save pending, until a read shows it landed, so no step of the screen's own sends a day twice; "holds what you
-  // sent" is asked only of a save not known. Only the form of the record it is about is closed or moved.
+  // The record as read now; null when it is no longer listed, undefined when it could not be read. A read overtaken
+  // by a newer one is asked again, in the newest read's scope.
+  const readAgain = async (id: string) => {
+    for (let tries = 0; tries < 3; tries += 1) {
+      const asking = listRequestRef.current + 1;
+      const applied = await reload().catch(() => (listRequestRef.current === asking ? undefined : false));
+      if (applied === undefined) return undefined;
+      if (applied) return lastRowsRef.current.find((one) => one.execution_id === id) ?? null;
+    }
+    return undefined;
+  };
+
+  // A save whose answer was lost (or a 5xx), or refused because the record moved on: read the record again and say
+  // what it holds now (GO 8248499934, 3-4). "Holds what you sent" needs an exact match with a save of the same
+  // opening whose answer was lost, never a refusal alone. A form no longer open is not touched: that is said over
+  // the page, with where to go.
   const settle = async (s: Send) => {
     const id = s.row.execution_id;
-    const key = keyOf(s);
-    const fresh = await reload().then((applied) => (applied ? lastRowsRef.current.find((one) => one.execution_id === id) ?? null : undefined), () => undefined);
-    const mine = pendingRef.current.get(key) ?? null;
-    const unknown = mine ?? (s.refused ? null : s);
-    const ours = openRef.current === key;
-    const here = ours ? key : null;
-    const keep = (one: Send | null) => { if (one) pendingRef.current.set(key, one); };
+    const fresh = await readAgain(id);
+    const ours = formRef.current.opening === s.opening;
+    const here = ours ? `${s.kind} ${id}` : null;
+    const say = (words: string) => { aboutRef.current = id; fail(words, here, whose(s.row)); };
     const done = (words: string) => {
       if (ours) closeFactsForm();
-      pendingRef.current.delete(key);
-      setErrorMessage(null);
+      clearSaid(id);
       tell(words, null, whose(s.row));
     };
-    unreadRef.current = fresh === undefined ? s : null;
-    if (fresh === undefined) {
-      keep(unknown);
-      fail(s.kind === 'correct' ? CORRECTION_UNREAD : unknown ? DELIVERY_UNREAD : DELIVERY_NOT_SAVED, here, whose(s.row));
-      return;
-    }
+    // Only for what is said: a save of this opening whose answer was lost, or one whose read failed before the form
+    // was opened again. Neither ever moves a form or takes anything out of one.
+    const earlier = (ours ? formRef.current.unknown : null) ?? s.prior;
+    const unknown = s.refused ? earlier : s;
+    if (ours && !s.refused) formRef.current.unknown = s;
+    if (fresh === undefined) unreadRef.current = s;
+    else if (unreadRef.current?.row.execution_id === id) unreadRef.current = null;
+    if (fresh === undefined) return say(s.kind === 'correct' ? CORRECTION_UNREAD : unknown ? DELIVERY_UNREAD : DELIVERY_NOT_SAVED);
+    const where = (form: string) => (ours ? `It is read again: check it, then Cancel and open ${form} again`
+      : `Check it below, then open its ${form} again`);
     if (s.kind === 'correct') {
-      // A correction replaces the record, so a record still listed under its id was not replaced by this one.
-      if (!fresh) return done('Not known whether this correction was saved: the record has a new version now, below. Check it, and correct it again if it is not right.');
-      keep(unknown);
-      fail(s.refused ? 'Not saved: this record changed after you opened it. It is read again above: check it, then Cancel and open Correct record again.'
-        : 'Not known whether this correction was saved. The record is read again above: check it, then press Record correction again.', here, whose(s.row));
-      return;
+      // A correction replaces the record, so a record still listed under its id was not replaced by one.
+      if (!fresh) return done(`Not known whether this correction was saved: the record has a new version now, below. Check it, and correct it again if it is not right. What you sent: ${s.sent}.`);
+      return say(s.refused ? `Not saved: this record changed after you opened it. ${where('Correct record')}.`
+        : `Not known whether this correction was saved. ${ours ? 'It is read again: check it, then press Record correction again.' : `${where('Correct record')} if it is not right.`}`);
     }
-    const earlier = mine?.kind === 'deliver' ? mine : null;
-    const landed = !s.refused && fresh && holdsWhatWasSent(fresh, s.body) ? s : earlier && fresh && holdsWhatWasSent(fresh, earlier.body) ? earlier : null;
+    const held = (one: Send | null) => (one?.kind === 'deliver' && fresh && holdsWhatWasSent(fresh, one.body) ? one : null);
+    const landed = held(unknown);
+    if (landed && JSON.stringify(landed.body) === JSON.stringify(s.body)) return done('The record now holds what you sent.');
     if (!fresh || fresh.status !== 'in_progress') {
       // This form's action no longer applies to that record, so it closes, and the notice keeps what was sent.
-      if (landed === s) return done('The record now holds what you sent.');
-      const was = !s.refused ? 'Not known whether this was saved' : landed ? 'Your earlier save is in the record, but this was not saved'
+      const was = landed ? 'Your earlier save is in the record, but this was not saved' : !s.refused ? 'Not known whether this was saved'
         : earlier ? 'Not known whether your earlier save was saved, and this was not saved' : 'Not saved';
       return done(`${was}: ${fresh
         ? 'the work is closed now. Check it below, and change its drill or workout and days with Correct record.'
         : 'the record was corrected since you opened it. Check its new version below.'} What you sent: ${s.sent}.`);
     }
-    const moveTo = () => setDeliverBase((at) => (at?.execution_id === id ? fresh : at));
-    if (landed) {
-      // It is in: an open form of this record adds to the record as it is now, less what that save carried.
-      if (!ours) return done(landed === s ? 'The record now holds what you sent.' : `Your earlier save is in the record, below; this one was not saved. What you sent: ${s.sent}.`);
-      moveTo();
-      pendingRef.current.delete(key);
-      const rest = without(days, landed.added);
-      setDays((now) => without(now, landed.added));
-      if (!deliveryBody(fresh, optionPick === UNFINISHED ? null : optionPick ?? null, rest)) return done('The record now holds what you sent.');
-      fail('Your earlier save is in the record, above, and its days are taken out of the form; the rest was not saved. Check the form, then press Record again.', here, whose(s.row));
-    } else if (unknown) {
-      keep(unknown);
-      fail(s.refused ? 'Not known whether your earlier save was saved, and the record has changed since, so this was not saved. Check the record above, then Cancel and open this form again to add to it as it is now.'
-        : 'Not known whether this was saved. The record is read again above: check its drill or workout and days before you press Record again.', here, whose(s.row));
-    } else {
-      // Refused for certain, so nothing of this send landed: the form moves to the record as read now.
-      moveTo();
-      fail(s.refused?.code === 'INTERVENTION_EXECUTION_OPTION_RECORDED' ? s.refused.error
-        : 'Not saved: this record changed after you opened it. It is read again above: check it, then press Record again.', here, whose(s.row));
+    const addTo = `${where('Drill or workout and days')} to add to it as it is now.`;
+    if (landed) return say(`Your earlier save is in the record; this one was not saved. ${addTo}`);
+    if (!s.refused) {
+      return say(ours ? 'Not known whether this was saved. It is read again: check its drill or workout and days. Record sends this again on the version this form opened on, so a save that did land is refused, not doubled.'
+        : `Not known whether this was saved. ${addTo}`);
     }
+    say(`${s.refused?.code === 'INTERVENTION_EXECUTION_OPTION_RECORDED' ? s.refused.error
+      : earlier ? 'Not known whether your earlier save was saved, and the record has changed since, so this was not saved.'
+        : 'Not saved: this record changed after you opened it.'} ${addTo}`);
   };
 
   const handleDeliver = async (row: ExecutionRow) => {
@@ -554,20 +565,18 @@ export default function InterventionExecutionsPage() {
       fail(UNFINISHED_PICK, open, whose(row));
       return;
     }
-    // The record the form opened on, or moved to: only ever this row's.
-    const base = deliverBase?.execution_id === row.execution_id ? deliverBase : row;
-    if (base.adherence === 'not_delivered' && days.length > 0) {
-      fail(NOW_NOT_DELIVERED, open, whose(row));
-      return;
-    }
+    // The record as this form opened on it, always.
+    const base = deliverBase ?? row;
     const added = days;
     const body = deliveryBody(base, optionPick ?? null, added);
     if (!body) {
-      fail('Pick a drill or workout, or add a day, first.', open, whose(row));
+      fail(base.option ? 'Add a day first.' : 'Pick a drill or workout, or add a day, first.', open, whose(row));
       return;
     }
+    const opening = formRef.current.opening;
+    const prior = unreadRef.current?.kind === 'deliver' && unreadRef.current.row.execution_id === row.execution_id ? unreadRef.current : null;
     deliverSendingRef.current = true;
-    unreadRef.current = null;
+    if (unreadRef.current?.row.execution_id === row.execution_id) unreadRef.current = null;
     setNotice(null);
     setSending('deliver');
     try {
@@ -578,13 +587,12 @@ export default function InterventionExecutionsPage() {
         body: JSON.stringify(body),
       }).catch(() => null));
       if (answer.kind === 'saved') {
-        setErrorMessage(null);
+        clearSaid(row.execution_id);
         if (answer.unchanged) {
           tell('Nothing new to save: the record already holds this.', open, whose(row));
           return;
         }
         closeFactsForm();
-        pendingRef.current.delete(`deliver ${row.execution_id}`);
         const saved = answer.item as ExecutionRow | undefined;
         if (saved?.execution_id) setExecutions((rows) => rows.map((shown) => (shown.execution_id === row.execution_id ? saved : shown)));
         await reload().catch(() => fail(NOT_REFRESHED));
@@ -596,7 +604,7 @@ export default function InterventionExecutionsPage() {
         return;
       }
       const sent = [body.option ? optionLine(body.option, null, library.items) : '', added.length ? sessionsLine(added) : ''].filter(Boolean).join('; ');
-      await settle({ kind: 'deliver', row: base, body, added, refused, sent });
+      await settle({ kind: 'deliver', row: base, body, refused, sent, opening, prior });
     } finally {
       deliverSendingRef.current = false;
       setSending(null);
@@ -645,8 +653,14 @@ export default function InterventionExecutionsPage() {
     }
     const actualExposure = readExposure(row);
     if (!actualExposure) return;
+    const opening = formRef.current.opening;
+    const picked = optionPick === undefined || optionPick === UNFINISHED ? row.option ?? null : optionPick;
+    const fields = correctionDeliveryFields(row, picked, days);
+    const sent = [`the reason "${reason}"`, 'option' in fields ? (fields.option ? optionLine(fields.option, null, library.items) : 'no drill or workout') : '',
+      'delivered_session_days' in fields ? sessionsLine(fields.delivered_session_days) : ''].filter(Boolean).join('; ');
+    const prior = unreadRef.current?.kind === 'correct' && unreadRef.current.row.execution_id === row.execution_id ? unreadRef.current : null;
     correctSendingRef.current = true;
-    unreadRef.current = null;
+    if (unreadRef.current?.row.execution_id === row.execution_id) unreadRef.current = null;
     setNotice(null);
     setSending('correct');
     try {
@@ -673,14 +687,14 @@ export default function InterventionExecutionsPage() {
           // The box holds whole minutes, so an untouched start is not sent: it would lose its seconds.
           ...(closeForm.started !== closeForm.recordedStart ? { actual_start: closeForm.started } : {}),
           // The drill or workout and the days, only a part the coach changed (slice 10).
-          ...correctionDeliveryFields(row, optionPick === undefined || optionPick === UNFINISHED ? row.option ?? null : optionPick, days),
+          ...fields,
         }),
       }).catch(() => null);
       // It now carries the drill or workout and the days: no answer, or a 5xx, is not known (GO 8248499934, 3); and a
       // refusal after one not known is read again, since that one may be what the record holds now.
-      const pending = pendingRef.current.has(`correct ${row.execution_id}`);
+      const pending = (formRef.current.opening === opening && formRef.current.unknown?.kind === 'correct') || prior !== null;
       if (!response || response.status >= 500 || (pending && response.status === 409)) {
-        await settle({ kind: 'correct', row, refused: response?.status === 409 });
+        await settle({ kind: 'correct', row, refused: response?.status === 409, sent, opening, prior });
         return;
       }
       if (!response.ok) {
@@ -691,11 +705,10 @@ export default function InterventionExecutionsPage() {
       // reload that fails cannot leave the superseded record on screen.
       const corrected = ((await response.json().catch(() => ({}))) as { item?: ExecutionRow }).item;
       closeFactsForm();
-      pendingRef.current.delete(`correct ${row.execution_id}`);
       if (corrected?.execution_id) {
         setExecutions((rows) => rows.map((shown) => (shown.execution_id === row.execution_id ? corrected : shown)));
       }
-      setErrorMessage(null);
+      clearSaid(row.execution_id);
       await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Unable to correct the execution.', open, whose(row));
@@ -707,7 +720,7 @@ export default function InterventionExecutionsPage() {
 
   const retryRead = () => {
     const unread = unreadRef.current;
-    if (unread && errorMessage && UNSETTLED.includes(errorMessage)) {
+    if (unread) {
       // Busy while it reads, so no other form opens under the answer.
       setSending('retry');
       void settle(unread).finally(() => setSending(null));
@@ -752,7 +765,7 @@ export default function InterventionExecutionsPage() {
           // never silently thrown away.
           const now = lastRowsRef.current.find((r) => r.execution_id === executionId);
           if (now && now.status !== 'in_progress') {
-            setErrorMessage(null);
+            clearSaid(executionId);
             tell(ALREADY_CLOSED, open, whose(row));
           } else {
             // The form keeps the version it opened on, on purpose: saving it
@@ -771,7 +784,7 @@ export default function InterventionExecutionsPage() {
       if (closed?.execution_id) {
         setExecutions((rows) => rows.map((shown) => (shown.execution_id === executionId ? closed : shown)));
       }
-      setErrorMessage(null);
+      clearSaid(executionId);
       await reload().catch(() => fail(NOT_REFRESHED));
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Unable to close the execution.', open, whose(row));
@@ -795,7 +808,7 @@ export default function InterventionExecutionsPage() {
   const placeOf = (at: string | null) => (slips && (at === startOf || (shown && at === open)) ? at : null);
   const failureHere = (at: string | null) => placeOf(failedAt) === at;
   const noticeHere = (at: string | null) => placeOf(noticeAt) === at;
-  const news = notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
+  const news = notice && (!errorMessage || errorMessage === NOT_REFRESHED || lastSaid.notice > lastSaid.failure) && (
     <div ref={noticeRef} className="alert alert--info" role="status">
       <div className="alert-body">
         {slips && noticeHere(null) && noticeAbout && <p className="alert-msg">{noticeAbout}</p>}
@@ -891,8 +904,12 @@ export default function InterventionExecutionsPage() {
               </KioskSurface>
             )}
 
-            {loaded && library.items === 'failed' && !delivering && !correcting && executions.some((row) => row.option) && (
+            {/* Unless a picker on screen offers it itself (ruling 6). */}
+            {loaded && library.items === 'failed' && !((delivering || correcting) && picking) && executions.some((row) => row.option) && (
               <Unread words="The names of the drills and workouts could not be read." again="Read the list again" retry={library.refresh} busy={busy} />
+            )}
+            {loaded && [closing, delivering, correcting].some((id) => id && !executions.some((row) => row.execution_id === id)) && (
+              <p className="t-body" role="status">The record whose form was open is no longer on this list: it was corrected since, or the list now shows other work. Check the list below.</p>
             )}
             {loaded && (
               executions.length === 0 && !errorMessage ? (
@@ -976,7 +993,8 @@ export default function InterventionExecutionsPage() {
                               Close out
                             </button>
                           )}
-                          {row.status === 'in_progress' && (
+                          {/* Not where it could do nothing: a recorded drill or workout on work recorded as not delivered. */}
+                          {row.status === 'in_progress' && !(row.option && row.adherence === 'not_delivered') && (
                             <button type="button" className="btn btn--ghost" disabled={busy}
                               onClick={() => startDelivering(row)}>
                               Drill or workout and days
@@ -997,9 +1015,8 @@ export default function InterventionExecutionsPage() {
                             ? <OptionPicker idPrefix={`deliver-${row.execution_id}`} library={library} onPick={setOptionPick} busy={busy} />
                             : <p className="t-body">Change the drill or workout with Correct record.</p>}
                           {/* Work recorded as not delivered has no session days. */}
-                          {((deliverBase ?? row).adherence !== 'not_delivered' || days.length > 0) && (
-                            <DaysField idPrefix={`deliver-${row.execution_id}`} fixed={(deliverBase ?? row).delivered_session_days ?? []} days={days} onChange={setDays}
-                              adding={(deliverBase ?? row).adherence !== 'not_delivered'} busy={busy} />
+                          {(deliverBase ?? row).adherence !== 'not_delivered' && (
+                            <DaysField idPrefix={`deliver-${row.execution_id}`} fixed={(deliverBase ?? row).delivered_session_days ?? []} days={days} onChange={setDays} busy={busy} />
                           )}
                           <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                             <button type="button" className="btn" disabled={busy} onClick={() => void handleDeliver(row)}>

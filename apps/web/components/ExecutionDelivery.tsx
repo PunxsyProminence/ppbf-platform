@@ -19,6 +19,8 @@ export interface LibraryItem {
   name: string;
   /** The version this one replaced, or null. */
   supersedes: string | null;
+  /** A drill's discipline: two drills may share a name in two disciplines. */
+  discipline?: string;
 }
 interface Level { scale_level: DeliveryLevel; is_starting_point: boolean }
 type Reading<T> = 'reading' | 'failed' | T;
@@ -36,7 +38,8 @@ function itemOf(kind: LibraryItem['kind'], row: Row): LibraryItem {
   const id = row[kind === 'drill' ? 'drill_id' : 'template_id'];
   if (typeof id !== 'string' || typeof row.lineage_id !== 'string' || typeof row.version !== 'number') throw new Error('unreadable row');
   const supersedes = row[kind === 'drill' ? 'supersedes_drill_id' : 'supersedes_template_id'];
-  return { kind, id, lineage_id: row.lineage_id, version: row.version, name: String(row.name ?? ''), supersedes: typeof supersedes === 'string' ? supersedes : null };
+  return { kind, id, lineage_id: row.lineage_id, version: row.version, name: String(row.name ?? ''), supersedes: typeof supersedes === 'string' ? supersedes : null,
+    ...(typeof row.discipline === 'string' ? { discipline: row.discipline } : {}) };
 }
 function levelsOf(drill: unknown): Level[] {
   const levels = (drill as Row | undefined)?.scale_levels;
@@ -86,12 +89,18 @@ export function useDeliveryLibrary(shown: readonly string[]) {
 }
 export type DeliveryLibrary = ReturnType<typeof useDeliveryLibrary>;
 
+/** Its name, and its discipline when another of the list's drills has that name too. */
+export function nameOf(item: LibraryItem, items: DeliveryLibrary['items']) {
+  const twin = Array.isArray(items) && items.some((one) => one.kind === item.kind && one.name === item.name && one.lineage_id !== item.lineage_id);
+  return twin && item.discipline ? `${item.name} (${item.discipline})` : item.name;
+}
+
 /** "Drill: Jab ladder, version 3, level B. Recorded Dec 31, 2026", from what the record holds. */
 export function optionLine(option: DeliveryOption | null | undefined, recordedOn: string | null | undefined, items: DeliveryLibrary['items']) {
   if (!option) return 'No drill or workout recorded';
   const found = Array.isArray(items) ? items.find((item) => item.kind === option.kind && item.lineage_id === option.lineage_id) : undefined;
   // The list holds each lineage's newest version, whose name an older one may not have had.
-  const named = found && `${found.name}${found.version !== option.version ? ' (its current name)' : ''}`;
+  const named = found && `${nameOf(found, items)}${found.version !== option.version ? ' (its current name)' : ''}`;
   const name = named ?? (items === 'failed' ? '(its name could not be read)' : items === 'reading' ? '(reading its name)' : '(not in the current library)');
   const on = formatCalendarDay(recordedOn);
   return `${option.kind === 'drill' ? 'Drill' : 'Workout'}: ${name}, version ${option.version}`
@@ -173,10 +182,15 @@ export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = fals
     }
   };
 
-  if (library.items === 'reading' || !library.current) return <p className="t-body">Reading the gym&apos;s drills and workouts…</p>;
-  if (library.items === 'failed') return <Unread words="The list of drills and workouts could not be read." again="Read the list again" busy={busy}
-    retry={() => { focusTo.current = 'find'; library.refresh(); }} />;
+  // A pick made stays in sight whatever the list's read does next: it is what Record sends. Beside it, focus stays
+  // on "Read the list again" while the list is not read, and goes to the pick once it is.
+  const listUnread = library.items === 'failed' && (
+    <Unread words="The list of drills and workouts could not be read." again="Read the list again" busy={busy} focus={chosen ? undefined : grab('find')}
+      retry={() => { focusTo.current = chosen ? 'picked' : 'find'; library.refresh(); }} />
+  );
   if (!chosen || !head) {
+    if (library.items === 'reading' || !library.current) return <p className="t-body">Reading the gym&apos;s drills and workouts…</p>;
+    if (library.items === 'failed') return listUnread;
     const words = query.trim().toLowerCase();
     const matches = words ? library.items.filter((item) => item.name.toLowerCase().includes(words)) : [];
     return (
@@ -186,7 +200,7 @@ export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = fals
         {matches.slice(0, MOST_SHOWN).map((item) => (
           <button key={`${item.kind} ${item.id}`} type="button" className="btn btn--ghost" disabled={busy}
             onClick={() => { askingOlder.current += 1; focusTo.current = 'picked'; setHead(item); setOlder(null); choose(item); }}>
-            {item.name} ({item.kind})
+            {nameOf(item, library.items)} ({item.kind})
           </button>
         ))}
         {matches.length > MOST_SHOWN && <p className="t-body">{matches.length - MOST_SHOWN} more match: type more of the name.</p>}
@@ -197,7 +211,8 @@ export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = fals
   const versions = Array.isArray(older) ? [{ item: head, levels: null }, ...older] : null;
   return (
     <div className="field">
-      <p className="t-body" tabIndex={-1} ref={grab('picked')}><strong>{chosen.kind === 'drill' ? 'Drill' : 'Workout'}:</strong> {chosen.name}, version {chosen.version}</p>
+      {listUnread}
+      <p className="t-body" tabIndex={-1} ref={listUnread ? undefined : grab('picked')}><strong>{chosen.kind === 'drill' ? 'Drill' : 'Workout'}:</strong> {nameOf(chosen, library.items)}, version {chosen.version}</p>
       <button type="button" className="btn btn--ghost" disabled={busy}
         onClick={() => { asking.current += 1; askingOlder.current += 1; focusTo.current = 'find'; setChosen(null); onPick(undefined); }}>Pick another</button>
       {head.supersedes && older === null && (

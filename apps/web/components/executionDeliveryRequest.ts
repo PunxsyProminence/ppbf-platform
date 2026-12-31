@@ -65,13 +65,6 @@ export function holdsWhatWasSent(record: DeliveryRecord, body: NonNullable<Retur
   return optionHeld && (days === null || sameDays(record.delivered_session_days ?? [], days));
 }
 
-/** `days` with each of `taken` removed once: what a form still adds after a save that carried `taken` landed. */
-export function without(days: readonly string[], taken: readonly string[]) {
-  const left = [...days];
-  for (const day of taken) { const at = left.indexOf(day); if (at >= 0) left.splice(at, 1); }
-  return left;
-}
-
 const CLOSE_FIELDS = ['outcome', 'adherence', 'trained_context', 'deviations', 'deviation_reason', 'stop_change_reason', 'notes'] as const;
 /** The close-out The Work sends: the form's facts, the exposure, and `setting` (the trained setting) only when changed. */
 export function closeBody(executionId: string, version: string | undefined, facts: Record<(typeof CLOSE_FIELDS)[number], string>,
