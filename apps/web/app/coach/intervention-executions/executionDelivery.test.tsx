@@ -409,7 +409,7 @@ describe('each answer', () => {
 
   it('"not known" and no list either: says so, with Retry, never "not saved"', async () => {
     const seen = await bothWays({ writes: [{ status: 502 }], after: ['fails'] }, async () => { await jabB(); await record(); });
-    expect(seen.words).toContain('P Not known whether this was saved, and the record could not be read again. Use Retry, then check its drill or workout and days.');
+    expect(seen.words).toContain('P Not known whether this was saved: the record could not be read just after. Use Retry, then check its drill or workout and days.');
     expect(seen.offers.some((one) => one.startsWith('BUTTON||Retry'))).toBe(true);
   });
 
@@ -484,7 +484,7 @@ describe('after "not known", the form stays on the version it opened on, so a sa
   it('Retry judges the record as the first read would: it holds what was sent, so the form closes and nothing is sent again', async () => {
     const seen = await bothWays({ writes: [{ status: 502 }], after: ['fails', [theirs]] }, async () => {
       await jabB(); await press('Today, Dec 31, 2026'); await record();
-      expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+      expect(document.body.textContent).toContain('Not known whether this was saved: the record could not be read just after.');
       await press('Retry');
     }, true);
     expect(seen.words).toContain('P The record now holds what you sent.');
@@ -495,7 +495,7 @@ describe('after "not known", the form stays on the version it opened on, so a sa
   it('a Retry whose read fails again stays "not known"', async () => {
     const seen = await bothWays({ writes: [{ status: 502 }], after: ['fails'] }, async () => { await jabB(); await record(); await press('Retry'); });
     expect(seen.words).toContain('P Not known');
-    expect(seen.words).toContain('P Not known whether this was saved, and the record could not be read again. Use Retry, then check its drill or workout and days.');
+    expect(seen.words).toContain('P Not known whether this was saved: the record could not be read just after. Use Retry, then check its drill or workout and days.');
     expect(seen.words).not.toContain('P Saved');
   });
 
@@ -525,7 +525,7 @@ describe('after "not known", the form stays on the version it opened on, so a sa
     const both = run(1, { ...theirs, row_version: 'v-1c', delivered_session_days: ['2026-12-31', '2026-12-30'] });
     const seen = await bothWays({ writes: [{ status: 502 }, changed, changed, { status: 200, body: { item: both } }], after: ['fails', [theirs]] }, async () => {
       await jabB(); await press('Today, Dec 31, 2026'); await record();
-      expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+      expect(document.body.textContent).toContain('Not known whether this was saved: the record could not be read just after.');
       await type('deliver-e-1-day', '2026-12-30');
       await press('Add this day');
       await record();
@@ -712,7 +712,7 @@ describe('the correction, after the two reviews', () => {
   it('"not known" and no read, then Retry finds it replaced: the form closes and says so', async () => {
     const seen = await bothWays({ runs: shut(), writes: [{ status: 503 }], after: ['fails', [run(7)]] }, async () => {
       await correcting(); await press('Record correction');
-      expect(document.body.textContent).toContain('Not known whether this correction was saved, and the record could not be read again. Use Retry, then check the record.');
+      expect(document.body.textContent).toContain('Not known whether this correction was saved: the record could not be read just after. Use Retry, then check the record.');
       await press('Retry');
     }, 'Hands home 2 (v2) · Jordan P.');
     expect(seen.words).toContain('P Not known whether this correction was saved: the record has a new version now, below. Check it, and correct it again if it is not right. What you sent: the reason "wrong one".');
@@ -756,9 +756,9 @@ describe('after the second two reviews', () => {
     await open('old', { writes: ['lost'], after: ['fails', [theirs, RUNS[1]]] });
     takeArrivalAthlete(THE_WORK_PAGE);
     await jabB(); await press('Today, Dec 31, 2026'); await record();
-    expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+    expect(document.body.textContent).toContain('Not known whether this was saved: the record could not be read just after.');
     await press('Show every athlete');
-    expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+    expect(document.body.textContent).toContain('Not known whether this was saved: the record could not be read just after.');
     await press('Retry');
     expect(document.body.textContent).toContain('The record now holds what you sent.');
   });
@@ -767,7 +767,7 @@ describe('after the second two reviews', () => {
     const theirs = run(1, { row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
     await open('old', { writes: ['lost', { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } }], after: ['fails', [theirs, RUNS[1]]] });
     await jabB(); await press('Today, Dec 31, 2026'); await record();
-    expect(document.body.textContent).toContain('Not known whether this was saved, and the record could not be read again.');
+    expect(document.body.textContent).toContain('Not known whether this was saved: the record could not be read just after.');
     await press('Cancel');
     await jabB(); await press('Today, Dec 31, 2026'); await record();
     expect(patches.map((one) => one.expected_row_version)).toEqual(['v-1', 'v-1']);
@@ -853,7 +853,8 @@ describe('after the second two reviews', () => {
     await press('Record correction');
     expect(document.body.textContent).toContain('Not known whether this correction was saved. It is read again: check it, then press Record correction again.');
     await press('Record correction');
-    expect(document.body.textContent).toContain('Not known whether this correction was saved: the record has a new version now, below.');
+    expect(document.body.textContent).toContain('Not known whether your earlier correction was saved, and this one was not: the record has a new version now, below.');
+    expect(document.body.textContent).toContain('What you sent before: the reason "wrong one".');
     expect(patches).toHaveLength(2);
   });
 
@@ -864,6 +865,8 @@ describe('after the second two reviews', () => {
     await press('Record correction');
     await press('Record correction');
     expect(document.body.textContent).toContain('Not saved: this record changed after you opened it. It is read again: check it, then Cancel and open Correct record again.');
+    await press('Cancel');
+    expect(document.body.textContent).toContain('Not saved: this record changed after you opened it. Check it below, then open its Correct record again.');
   });
 
   it('two taps on Record correction send one correction', async () => {
@@ -952,7 +955,7 @@ describe('after the third two reviews: a form sends on the version it opened on,
     await jabB(); await press('Today, Dec 31, 2026'); await record();
     await press('Cancel'); await press('Drill or workout and days', 1);
     await type('deliver-e-3-find', 'pads'); await press('Pads finisher (workout)'); await record();
-    expect(text()).toContain('Not known whether this was saved, and the record could not be read again.');
+    expect(text()).toContain('Not known whether this was saved: the record could not be read just after.');
     await press('Retry');
     expect(text()).toContain('The record now holds what you sent.');
   });
@@ -966,7 +969,7 @@ describe('after the third two reviews: a form sends on the version it opened on,
     release();
     await settle();
     expect(text()).toContain('The record now holds what you sent.');
-    expect(text()).not.toContain('could not be read again');
+    expect(text()).not.toContain('could not be read just after');
     expect(screen.queryByRole('button', { name: 'Show every athlete' })).toBeNull();
   });
 
@@ -1097,7 +1100,7 @@ describe('after the third mutation proof: each opening, record and message is it
   const sam = run(3, { athlete_id: 'ath-3', athlete_name: 'Sam K.' });
   const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
   const text = () => document.body.textContent ?? '';
-  const UNREAD = 'Not known whether this was saved, and the record could not be read again. Use Retry, then check its drill or workout and days.';
+  const UNREAD = 'Not known whether this was saved: the record could not be read just after. Use Retry, then check its drill or workout and days.';
   const LOOK_BELOW = 'Not known whether this was saved. Check it below, then open its Drill or workout and days again to add to it as it is now.';
   const pads = async () => { await press('Drill or workout and days', 1); await type('deliver-e-3-find', 'pads'); await press('Pads finisher (workout)'); };
   const widened = async (server: Server) => {
@@ -1239,10 +1242,12 @@ describe('after the third mutation proof: each opening, record and message is it
     const shut = [run(2, { status: 'completed', option: JAB_4_B, option_recorded_on: '2026-12-20', delivered_session_days: ['2026-12-21', '2026-12-22'] })];
     await open('old', { runs: shut, writes: [{ status: 503 }, changed], after: ['fails', [run(7)]] });
     await press('Correct record'); await type('correct-reason-e-2', 'wrong one'); await press('Record correction');
-    expect(text()).toContain('Not known whether this correction was saved, and the record could not be read again.');
+    expect(text()).toContain('Not known whether this correction was saved: the record could not be read just after.');
     await press('Cancel');
-    await press('Correct record'); await type('correct-reason-e-2', 'wrong one'); await press('Record correction');
-    expect(text()).toContain('Not known whether this correction was saved: the record has a new version now, below.');
+    await press('Correct record'); await type('correct-reason-e-2', 'second reason'); await press('Record correction');
+    expect(text()).toContain('Not known whether your earlier correction was saved, and this one was not: the record has a new version now, below.');
+    expect(text()).toContain('What you sent before: the reason "wrong one".');
+    expect(text()).not.toContain('second reason');
     expect(text()).not.toContain('The record whose form was open is no longer on this list');
   });
 
@@ -1314,5 +1319,178 @@ describe('after the third mutation proof: each opening, record and message is it
     expect((screen.getByRole('button', { name: 'Read the list again' }) as HTMLButtonElement).disabled).toBe(true);
     release();
     await settle();
+  });
+});
+
+describe('after the fourth two reviews: a refused send is never one that may have landed', () => {
+  const changed: Answer = { status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: 'changed' } };
+  const text = () => document.body.textContent ?? '';
+  const today = () => press('Today, Dec 31, 2026');
+  const another = async (day: string) => { await type('deliver-e-1-day', day); await press('Add this day'); };
+  // Another coach recorded the morning session on Dec 31 (v-1b); this coach, on a form opened on v-1, adds the afternoon one.
+  const morning = run(1, { row_version: 'v-1b', delivered_session_days: ['2026-12-31'] });
+  const theirs = run(1, { row_version: 'v-1b', option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'] });
+  const sam = run(3, { athlete_id: 'ath-3', athlete_name: 'Sam K.' });
+  const pads = async () => { await press('Drill or workout and days', 1); await type('deliver-e-3-find', 'pads'); await press('Pads finisher (workout)'); };
+  const NOT_SAVED = 'This was not saved: the record changed, and the screen could not refresh. Use Retry, then check the record.';
+  const REFUSED = 'Not saved: this record changed after you opened it. It is read again: check it, then Cancel and open Drill or workout and days again to add to it as it is now.';
+  const shut = [run(2, { status: 'completed', option: JAB_4_B, option_recorded_on: '2026-12-20', delivered_session_days: ['2026-12-21', '2026-12-22'] })];
+
+  it('refused, its read failed, Record again refused: not saved, the form stays, in both looks', async () => {
+    const seen = await bothWays({ writes: [changed, changed], after: ['fails', [morning, RUNS[1]]] }, async () => {
+      await opened(); await today(); await record();
+      expect(text()).toContain(NOT_SAVED);
+      await record();
+    });
+    expect(seen.patches.map((one) => [one.expected_row_version, one.delivered_session_days])).toEqual([['v-1', ['2026-12-31']], ['v-1', ['2026-12-31']]]);
+    expect(text()).toContain(REFUSED);
+    expect(text()).not.toContain('The record now holds what you sent.');
+    expect(screen.getByRole('button', { name: /^Record$/ })).toBeTruthy();
+  });
+
+  it('refused, its read failed, opened again and refused again: not saved', async () => {
+    await open('old', { writes: [changed, changed], after: ['fails', [morning, RUNS[1]]] });
+    await opened(); await today(); await record();
+    await press('Cancel'); await opened(); await today(); await record();
+    expect(text()).toContain(REFUSED);
+    expect(text()).not.toContain('The record now holds what you sent.');
+  });
+
+  it('two refusals whose reads both fail are not saved, and Retry says not saved', async () => {
+    await open('old', { writes: [changed, changed], after: ['fails', 'fails', [morning, RUNS[1]]] });
+    await opened(); await today(); await record(); await record();
+    expect(text()).toContain(NOT_SAVED);
+    expect(text()).not.toContain('Not known');
+    await press('Retry');
+    expect(text()).toContain(REFUSED);
+    expect(screen.getByRole('button', { name: /^Record$/ })).toBeTruthy();
+  });
+
+  it('refused with a day added since is not "your earlier save is in the record"', async () => {
+    const recorded = run(1, { option: JAB_4_B, option_recorded_on: '2026-12-20' });
+    await open('old', { runs: [recorded], writes: [changed, changed], after: ['fails', [run(1, { ...recorded, row_version: 'v-1b', delivered_session_days: ['2026-12-31'] })]] });
+    await opened(); await today(); await record();
+    await another('2026-12-30'); await record();
+    expect(text()).toContain(REFUSED);
+    expect(text()).not.toContain('Your earlier save is in the record');
+  });
+
+  it('a lost save, then a refusal whose read failed: the lost one is not known, and Retry finds it in', async () => {
+    const EARLIER = 'Not known whether your earlier save was saved, and this one was not: the record changed, and could not be read just after. Use Retry, then check the record.';
+    await open('old', { writes: ['lost', changed], after: [[RUNS[0], RUNS[1]], 'fails', [theirs, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await record();
+    expect(text()).toContain(EARLIER);
+    expect(screen.getByRole('alert').textContent).toContain('Not known');
+    await press('Retry');
+    expect(text()).toContain('The record now holds what you sent.');
+    expect(screen.queryByRole('button', { name: /^Record$/ })).toBeNull();
+    expect(patches).toHaveLength(2);
+  });
+
+  it('Retry finds the save in but the coach added a day since: the form stays with it, in both looks', async () => {
+    const seen = await bothWays({ writes: [{ status: 502 }], after: ['fails', [theirs, RUNS[1]]] }, async () => {
+      await jabB(); await today(); await record();
+      await another('2026-12-30');
+      await press('Retry');
+    });
+    expect(seen.patches).toHaveLength(1);
+    expect(text()).toContain('The record now holds what you sent, but not what you changed on this form since. It is read again: check it, then Cancel and open Drill or workout and days again to add to it as it is now.');
+    expect(screen.getByRole('button', { name: /^Record$/ })).toBeTruthy();
+    expect(screen.getByText('Dec 30, 2026')).toBeTruthy();
+  });
+
+  it('Retry finds the save in, with another pick begun since: the form stays', async () => {
+    await open('old', { writes: [{ status: 502 }], after: ['fails', [theirs, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await press('Pick another'); await type('deliver-e-1-find', 'slip'); await press('Slip line (drill)');
+    await press('Retry');
+    expect(text()).toContain('The record now holds what you sent, but not what you changed on this form since.');
+    expect(screen.getByRole('button', { name: /^Record$/ })).toBeTruthy();
+  });
+
+  it('Retry finds the save in and the work closed, with a day added since: says the day was not sent', async () => {
+    await open('old', { writes: [{ status: 502 }], after: ['fails', [{ ...theirs, status: 'completed' }, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await another('2026-12-30');
+    await press('Retry');
+    expect(text()).toContain('The record now holds what you sent, but not what you changed on this form since: the work is closed now. Check it below, and change its drill or workout and days with Correct record.');
+    expect(text()).not.toContain('this was not saved');
+  });
+
+  it("another record's lost save does not take this record's: opened again, the same save is found in", async () => {
+    await open('old', { runs: [run(1), sam], writes: ['lost', 'lost', changed], after: ['fails', 'fails', [theirs, sam]] });
+    await jabB(); await today(); await record();
+    await press('Cancel'); await pads(); await record();
+    await press('Cancel'); await jabB(); await today(); await record();
+    expect(text()).toContain('The record now holds what you sent.');
+    expect(patches).toHaveLength(3);
+  });
+
+  it('a refusal in words between keeps the lost save: opened again, the same save is found in', async () => {
+    const words: Answer = { status: 400, body: { code: 'INTERVENTION_OPTION_NOT_IN_LIBRARY', error: "That option is not in this gym's library." } };
+    await open('old', { writes: ['lost', words, changed], after: ['fails', [theirs, RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await press('Cancel'); await jabB(); await another('2026-12-30'); await record();
+    expect(text()).toContain("That option is not in this gym's library.");
+    await press('Cancel'); await jabB(); await today(); await record();
+    expect(text()).toContain('The record now holds what you sent.');
+  });
+
+  it('"Record sends this again" is no longer said once that form is shut, or another opens', async () => {
+    const ONCE = 'Record sends this again on the version this form opened on';
+    const LATER = 'Not known whether this was saved. Check it below, then open its Drill or workout and days again to add to it as it is now.';
+    await open('old', { writes: ['lost'], after: [[RUNS[0], RUNS[1]]] });
+    await jabB(); await today(); await record();
+    expect(text()).toContain(ONCE);
+    await press('Cancel');
+    expect(text()).not.toContain(ONCE);
+    expect(text()).toContain(LATER);
+    await open('new', { writes: ['lost'], after: [[RUNS[0], RUNS[1]]] });
+    await jabB(); await today(); await record();
+    await press('Correct record', screen.getAllByRole('button', { name: 'Correct record' }).length - 1);
+    expect(screen.getByRole('button', { name: 'Record correction' })).toBeTruthy();
+    expect(text()).not.toContain(ONCE);
+    expect(text()).toContain(LATER);
+  });
+
+  it('"press Record correction again" is no longer said once that form is shut', async () => {
+    await open('old', { runs: shut, writes: [{ status: 500 }], after: [shut] });
+    await press('Correct record'); await type('correct-reason-e-2', 'r'); await press('Record correction');
+    expect(text()).toContain('press Record correction again');
+    await press('Cancel');
+    expect(text()).not.toContain('press Record correction again');
+    expect(text()).toContain('Not known whether this correction was saved. Check it below, then open its Correct record again if it is not right.');
+  });
+
+  it('a message said since, in place of the one about the form, is left as it was when the form shuts', async () => {
+    await open('old', { writes: ['lost'], after: [[RUNS[0], RUNS[1]]] });
+    await jabB(); await today(); await record();
+    expect(text()).toContain('Record sends this again');
+    await press('Pick another'); await type('deliver-e-1-find', 'slip'); await press('Slip line (drill)'); await record();
+    expect(text()).toContain('Finish the pick first');
+    expect(patches).toHaveLength(1);
+    await press('Cancel');
+    expect(text()).toContain('Finish the pick first');
+    expect(text()).not.toContain('Not known');
+  });
+
+  it('a correction that is saved ends the lost one before it: a later refusal is not called the earlier one', async () => {
+    await open('old', { runs: shut, writes: ['lost', { status: 200, body: {} }, changed], after: ['fails', 'fails', [run(5)]] });
+    await press('Correct record'); await type('correct-reason-e-2', 'first reason'); await press('Record correction');
+    await press('Cancel'); await press('Correct record'); await type('correct-reason-e-2', 'second reason'); await press('Record correction');
+    expect(text()).toContain('The list could not be refreshed.');
+    await press('Correct record'); await type('correct-reason-e-2', 'third reason'); await press('Record correction');
+    expect(patches).toHaveLength(3);
+    expect(text()).not.toContain('Not known whether your earlier correction was saved');
+    expect(text()).toContain('changed');
+  });
+
+  it('work recorded as not delivered, nothing picked: Record asks for the drill or workout only', async () => {
+    await open('old', { runs: [run(1, { adherence: 'not_delivered' }), RUNS[1]] });
+    await opened(); await record();
+    expect(document.getElementById('deliver-e-1-day')).toBeNull();
+    expect(text()).toContain('Pick a drill or workout first.');
+    expect(patches).toHaveLength(0);
   });
 });

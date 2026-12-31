@@ -102,14 +102,16 @@ const START_REPLAYED = 'This start was already recorded by your earlier try, so 
 // A close refused as out of date whose re-read also failed: NOT saved.
 const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
 // A drill-or-days save with no answer, or a 5xx, whose re-read also failed (GO 8248499934, 3): it may have landed.
-const DELIVERY_UNREAD = 'Not known whether this was saved, and the record could not be read again. Use Retry, then check its drill or workout and days.';
+const DELIVERY_UNREAD = 'Not known whether this was saved: the record could not be read just after. Use Retry, then check its drill or workout and days.';
 // A drill-or-days save refused because the record moved on, whose re-read also failed: NOT saved.
 const DELIVERY_NOT_SAVED = 'This was not saved: the record changed, and the screen could not refresh. Use Retry, then check the record.';
 // A correction with no answer, or a 5xx, whose re-read also failed (GO 8248499934, 3): it may have landed.
-const CORRECTION_UNREAD = 'Not known whether this correction was saved, and the record could not be read again. Use Retry, then check the record.';
+const CORRECTION_UNREAD = 'Not known whether this correction was saved: the record could not be read just after. Use Retry, then check the record.';
+// A save refused because the record moved on, after one whose answer was lost, and whose re-read also failed.
+const EARLIER_UNREAD = 'Not known whether your earlier save was saved, and this one was not: the record changed, and could not be read just after. Use Retry, then check the record.';
 const UNFINISHED_PICK = 'Finish the pick first (a drill needs the level it was done at), or press Pick another.';
 // The messages a save that is not settled leaves, kept until Retry settles it.
-const UNSETTLED = [DELIVERY_UNREAD, DELIVERY_NOT_SAVED, CORRECTION_UNREAD];
+const UNSETTLED = [DELIVERY_UNREAD, DELIVERY_NOT_SAVED, CORRECTION_UNREAD, EARLIER_UNREAD];
 // A save sent, as settle reads it, with the form opening that sent it and what it said it sent.
 type Send = { opening: number; sent: string; prior: Send | null } & ({ kind: 'correct'; row: ExecutionRow; refused: boolean }
   | { kind: 'deliver'; row: ExecutionRow; body: NonNullable<ReturnType<typeof deliveryBody>>; refused: { code?: string; error: string } | null });
@@ -216,11 +218,20 @@ export default function InterventionExecutionsPage() {
   const [days, setDays] = useState<string[]>([]);
   const deliverSendingRef = useRef(false);
   const correctSendingRef = useRef(false);
-  // Each opening of a form is its own, with the last save it sent whose answer was lost; and a settle whose read
-  // failed, which Retry runs again. A form always sends on the version it opened on, so an answer about one opening
-  // never moves another, and the writer refuses any send not built on the record as that form shows it.
+  // Each opening of a form is its own, with the last save it sent whose answer was lost; a settle whose read failed,
+  // which Retry runs again; and for each record and kind, a save whose answer was lost and not read since (never one
+  // refused). A form always sends on the version it opened on, so an answer about one opening never moves another,
+  // and the writer refuses any send not built on the record as that form shows it.
   const formRef = useRef<{ opening: number; unknown: Send | null }>({ opening: 0, unknown: null });
   const unreadRef = useRef<Send | null>(null);
+  const lostRef = useRef<Map<string, Send>>(new Map());
+  // What settle said into a form, and what it says once that form is shut: it no longer speaks of that form's Record.
+  const shutRef = useRef<{ words: string; shut: string } | null>(null);
+  const unbind = () => {
+    const bound = shutRef.current;
+    shutRef.current = null;
+    if (bound) setErrorMessage((current) => (current === bound.words ? bound.shut : current));
+  };
   // The record a "not known" said now is about: a later action on another record does not clear it.
   const aboutRef = useRef<string | null>(null);
   /** Clears what was said, but not a "not known" about another record: its own settle says what became of it. */
@@ -420,6 +431,7 @@ export default function InterventionExecutionsPage() {
   // Closing the form needs no reset: every way of opening it loads the record.
   const closeFactsForm = () => {
     formRef.current = { opening: formRef.current.opening + 1, unknown: null };
+    unbind();
     setNotice(null);
     setClosing(null);
     setCorrecting(null);
@@ -456,6 +468,7 @@ export default function InterventionExecutionsPage() {
   /** A form opens with nothing on it that was said about the one before: that is said over the page. */
   const openFresh = () => {
     formRef.current = { opening: formRef.current.opening + 1, unknown: null };
+    unbind();
     setFailedAt((at) => (at?.startsWith('start') ? at : null));
     setNoticeAt(null);
   };
@@ -510,12 +523,17 @@ export default function InterventionExecutionsPage() {
   // what it holds now (GO 8248499934, 3-4). "Holds what you sent" needs an exact match with a save of the same
   // opening whose answer was lost, never a refusal alone. A form no longer open is not touched: that is said over
   // the page, with where to go.
-  const settle = async (s: Send) => {
+  const settle = async (s: Send, edited = false) => {
     const id = s.row.execution_id;
     const fresh = await readAgain(id);
     const ours = formRef.current.opening === s.opening;
     const here = ours ? `${s.kind} ${id}` : null;
-    const say = (words: string) => { aboutRef.current = id; fail(words, here, whose(s.row)); };
+    const say = (words: string | ((mine: boolean) => string)) => {
+      aboutRef.current = id;
+      const now = typeof words === 'string' ? words : words(ours);
+      shutRef.current = typeof words === 'string' ? null : { words: now, shut: words(false) };
+      fail(now, here, whose(s.row));
+    };
     const done = (words: string) => {
       if (ours) closeFactsForm();
       clearSaid(id);
@@ -523,23 +541,39 @@ export default function InterventionExecutionsPage() {
     };
     // Only for what is said: a save of this opening whose answer was lost, or one whose read failed before the form
     // was opened again. Neither ever moves a form or takes anything out of one.
+    // A refused send is never one that may have landed: only the lost save before it, if any.
     const earlier = (ours ? formRef.current.unknown : null) ?? s.prior;
     const unknown = s.refused ? earlier : s;
     if (ours && !s.refused) formRef.current.unknown = s;
-    if (fresh === undefined) unreadRef.current = s;
-    else if (unreadRef.current?.row.execution_id === id) unreadRef.current = null;
-    if (fresh === undefined) return say(s.kind === 'correct' ? CORRECTION_UNREAD : unknown ? DELIVERY_UNREAD : DELIVERY_NOT_SAVED);
-    const where = (form: string) => (ours ? `It is read again: check it, then Cancel and open ${form} again`
+    const key = `${s.kind} ${id}`;
+    if (fresh === undefined) {
+      unreadRef.current = s;
+      if (unknown) lostRef.current.set(key, unknown);
+    } else {
+      if (unreadRef.current?.row.execution_id === id) unreadRef.current = null;
+      lostRef.current.delete(key);
+    }
+    if (fresh === undefined) return say(!s.refused ? (s.kind === 'correct' ? CORRECTION_UNREAD : DELIVERY_UNREAD) : unknown ? EARLIER_UNREAD : DELIVERY_NOT_SAVED);
+    const where = (form: string, mine: boolean) => (mine ? `It is read again: check it, then Cancel and open ${form} again`
       : `Check it below, then open its ${form} again`);
     if (s.kind === 'correct') {
       // A correction replaces the record, so a record still listed under its id was not replaced by one.
-      if (!fresh) return done(`Not known whether this correction was saved: the record has a new version now, below. Check it, and correct it again if it is not right. What you sent: ${s.sent}.`);
-      return say(s.refused ? `Not saved: this record changed after you opened it. ${where('Correct record')}.`
-        : `Not known whether this correction was saved. ${ours ? 'It is read again: check it, then press Record correction again.' : `${where('Correct record')} if it is not right.`}`);
+      if (!fresh) {
+        return done(`${s.refused && unknown ? 'Not known whether your earlier correction was saved, and this one was not' : 'Not known whether this correction was saved'}: the record has a new version now, below. Check it, and correct it again if it is not right. What you sent${s.refused && unknown ? ' before' : ''}: ${(s.refused && unknown ? unknown : s).sent}.`);
+      }
+      return say((mine) => (s.refused ? `Not saved: this record changed after you opened it. ${where('Correct record', mine)}.`
+        : `Not known whether this correction was saved. ${mine ? 'It is read again: check it, then press Record correction again.' : `${where('Correct record', mine)} if it is not right.`}`));
     }
     const held = (one: Send | null) => (one?.kind === 'deliver' && fresh && holdsWhatWasSent(fresh, one.body) ? one : null);
     const landed = held(unknown);
-    if (landed && JSON.stringify(landed.body) === JSON.stringify(s.body)) return done('The record now holds what you sent.');
+    const addTo = (mine: boolean) => `${where('Drill or workout and days', mine)} to add to it as it is now.`;
+    if (landed && JSON.stringify(landed.body) === JSON.stringify(s.body)) {
+      // The form closes only when it still holds what was sent: what the coach added since is kept on it.
+      if (!(ours && edited)) return done('The record now holds what you sent.');
+      const since = 'The record now holds what you sent, but not what you changed on this form since';
+      if (fresh?.status !== 'in_progress') return done(`${since}: the work is closed now. Check it below, and change its drill or workout and days with Correct record.`);
+      return say((mine) => `${since}. ${addTo(mine)}`);
+    }
     if (!fresh || fresh.status !== 'in_progress') {
       // This form's action no longer applies to that record, so it closes, and the notice keeps what was sent.
       const was = landed ? 'Your earlier save is in the record, but this was not saved' : !s.refused ? 'Not known whether this was saved'
@@ -548,15 +582,14 @@ export default function InterventionExecutionsPage() {
         ? 'the work is closed now. Check it below, and change its drill or workout and days with Correct record.'
         : 'the record was corrected since you opened it. Check its new version below.'} What you sent: ${s.sent}.`);
     }
-    const addTo = `${where('Drill or workout and days')} to add to it as it is now.`;
-    if (landed) return say(`Your earlier save is in the record; this one was not saved. ${addTo}`);
+    if (landed) return say((mine) => `Your earlier save is in the record; this one was not saved. ${addTo(mine)}`);
     if (!s.refused) {
-      return say(ours ? 'Not known whether this was saved. It is read again: check its drill or workout and days. Record sends this again on the version this form opened on, so a save that did land is refused, not doubled.'
-        : `Not known whether this was saved. ${addTo}`);
+      return say((mine) => (mine ? 'Not known whether this was saved. It is read again: check its drill or workout and days. Record sends this again on the version this form opened on, so a save that did land is refused, not doubled.'
+        : `Not known whether this was saved. ${addTo(mine)}`));
     }
-    say(`${s.refused?.code === 'INTERVENTION_EXECUTION_OPTION_RECORDED' ? s.refused.error
+    say((mine) => `${s.refused?.code === 'INTERVENTION_EXECUTION_OPTION_RECORDED' ? s.refused.error
       : earlier ? 'Not known whether your earlier save was saved, and the record has changed since, so this was not saved.'
-        : 'Not saved: this record changed after you opened it.'} ${addTo}`);
+        : 'Not saved: this record changed after you opened it.'} ${addTo(mine)}`);
   };
 
   const handleDeliver = async (row: ExecutionRow) => {
@@ -570,11 +603,12 @@ export default function InterventionExecutionsPage() {
     const added = days;
     const body = deliveryBody(base, optionPick ?? null, added);
     if (!body) {
-      fail(base.option ? 'Add a day first.' : 'Pick a drill or workout, or add a day, first.', open, whose(row));
+      fail(base.option ? 'Add a day first.' : base.adherence === 'not_delivered' ? 'Pick a drill or workout first.'
+        : 'Pick a drill or workout, or add a day, first.', open, whose(row));
       return;
     }
     const opening = formRef.current.opening;
-    const prior = unreadRef.current?.kind === 'deliver' && unreadRef.current.row.execution_id === row.execution_id ? unreadRef.current : null;
+    const prior = lostRef.current.get(`deliver ${row.execution_id}`) ?? null;
     deliverSendingRef.current = true;
     if (unreadRef.current?.row.execution_id === row.execution_id) unreadRef.current = null;
     setNotice(null);
@@ -587,6 +621,7 @@ export default function InterventionExecutionsPage() {
         body: JSON.stringify(body),
       }).catch(() => null));
       if (answer.kind === 'saved') {
+        lostRef.current.delete(`deliver ${row.execution_id}`);
         clearSaid(row.execution_id);
         if (answer.unchanged) {
           tell('Nothing new to save: the record already holds this.', open, whose(row));
@@ -658,7 +693,7 @@ export default function InterventionExecutionsPage() {
     const fields = correctionDeliveryFields(row, picked, days);
     const sent = [`the reason "${reason}"`, 'option' in fields ? (fields.option ? optionLine(fields.option, null, library.items) : 'no drill or workout') : '',
       'delivered_session_days' in fields ? sessionsLine(fields.delivered_session_days) : ''].filter(Boolean).join('; ');
-    const prior = unreadRef.current?.kind === 'correct' && unreadRef.current.row.execution_id === row.execution_id ? unreadRef.current : null;
+    const prior = lostRef.current.get(`correct ${row.execution_id}`) ?? null;
     correctSendingRef.current = true;
     if (unreadRef.current?.row.execution_id === row.execution_id) unreadRef.current = null;
     setNotice(null);
@@ -704,6 +739,7 @@ export default function InterventionExecutionsPage() {
       // The correction is in. Show it from the server's own answer, so a
       // reload that fails cannot leave the superseded record on screen.
       const corrected = ((await response.json().catch(() => ({}))) as { item?: ExecutionRow }).item;
+      lostRef.current.delete(`correct ${row.execution_id}`);
       closeFactsForm();
       if (corrected?.execution_id) {
         setExecutions((rows) => rows.map((shown) => (shown.execution_id === row.execution_id ? corrected : shown)));
@@ -721,9 +757,11 @@ export default function InterventionExecutionsPage() {
   const retryRead = () => {
     const unread = unreadRef.current;
     if (unread) {
-      // Busy while it reads, so no other form opens under the answer.
+      // Busy while it reads, so no other form opens under the answer. A form changed since the send is not shut.
+      const edited = unread.kind === 'deliver'
+        && JSON.stringify(optionPick === UNFINISHED ? null : deliveryBody(unread.row, optionPick ?? null, days)) !== JSON.stringify(unread.body);
       setSending('retry');
-      void settle(unread).finally(() => setSending(null));
+      void settle(unread, edited).finally(() => setSending(null));
       return;
     }
     void reload()
