@@ -114,6 +114,11 @@ function looked(over: Partial<LessonRecord> = {}, executionId = 'lesson-1') {
   return found;
 }
 const blockersOf = (over: Partial<LessonRecord> = {}) => looked(over).look.evaluation.blockers;
+/** What an answer says: whether a label stands, or why not and whose trouble it is, and the same of each other judging that withholds. */
+const said = (each: JudgedLesson): unknown[] => [
+  ...(each.state === 'no_look' ? each.reasons : [each.look.evaluation.blockers, ...(each.watch.state === 'refused' ? [...each.watch.reasons, each.watch.about] : [each.watch.standing, each.watch.decision.label])]),
+  ...(each.alsoWithheld ?? []).map(said),
+];
 
 test('the control: a lesson that meets everything has its look, is eligible and stands as "improved after"', () => {
   const { state, look, watch } = looked();
@@ -173,7 +178,7 @@ describe('whose readings count', () => {
       .filter((row) => row.observer_account_id === 'coach-a').map((row) => ({ ...row, observation_id: `alone-${index}-${row.observation_id}`, episode_id: `alone-${index}-${row.episode_id}` }))).flat();
     const { look, watch } = looked({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...alone], reviewPoint: dayEnd(52) });
     expect(look.evaluation).toMatchObject({ eligible: true, evaluatedAt: dayEnd(49) });
-    expect(watch).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
+    expect(watch).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['lesson-1'] });
   });
 
   test('a reading in a held attempt is not counted by the watch, and neither is one beside a coach in no pair', () => {
@@ -460,12 +465,6 @@ describe('the baseline window', () => {
       ];
       const pairs = Array.from({ length: 27 }, (_, each) => session(-31 + 6 * each, 3, { athlete_id: 'athlete-2' })).flat();
       const night = (over: Partial<LessonRecord> = {}) => judged({ gymReadings: [...pairs, ...own], executions, reviewPoint: dayEnd(126), firstEstablishedCutoff: dayEnd(27), ...over });
-      /** What the answer says: whether a label stands, or why not, and the same of the other judging when that withholds too. */
-      const said = (each: JudgedLesson): unknown[] => {
-        if (each.state === 'no_look') return [...each.reasons, ...(each.alsoWithheld ? [said(each.alsoWithheld)] : [])];
-        const { look, watch, alsoWithheld } = each;
-        return [look.evaluation.blockers, ...(watch.state === 'refused' ? watch.reasons : [watch.standing, watch.decision.label]), ...(alsoWithheld ? [said(alsoWithheld)] : [])];
-      };
       const apart = 'SESSION_DATED_DAYS_APART';
       /** The session of day 8 is the first lesson's only: one of its six chances is dated day 10. */
       const misdated = [...pairs, ...dated(own, 8, 10)];
@@ -480,14 +479,14 @@ describe('the baseline window', () => {
         // One coach alone reports the first chance of days 8 and 125; on day 125 it is a fault in the trained setting.
         const rows = [...mates, ...own.filter((row) => row.session_key !== 'athlete-1/125'), ...session(125, 1)].filter((row) => !['athlete-1/8/0/coach-b', 'athlete-1/125/0/coach-b'].includes(row.observation_id));
         const both = (gymReadings: StoredBehaviourReading[]) => night({ gymReadings }).map(said);
-        const lapsed = [[], 'LOOK_READINGS_NOT_COUNTED'];
+        const lapsed = [[], 'LOOK_READINGS_NOT_COUNTED', ['lesson-1']];
         const regressed = [['POST_INTERVENTION_REGRESSION'], 'no_label', null];
         expect(both(rows)).toEqual([lapsed, regressed]);
-        // Its wrong date is one day off, which no rule sees.
-        expect(both(dated(rows, 125, 126))).toEqual([lapsed, lapsed]);
+        // Its wrong date is one day off. With that session in one sitting it still has the relapse against it.
+        expect(both(dated(rows, 125, 126))).toEqual([lapsed, [...lapsed, regressed]]);
         const stopped = [[apart], 'no_label', null, lapsed];
         expect(both(dated(rows, 8, 10))).toEqual([stopped, [...regressed, regressed]]);
-        expect(both(dated(dated(rows, 125, 126), 8, 10))).toEqual([stopped, lapsed]);
+        expect(both(dated(dated(rows, 125, 126), 8, 10))).toEqual([stopped, [...lapsed, regressed]]);
         // The accepted cost: with that chance clear and rightly dated the second lesson earns the label by itself, and it stays refused.
         const clear = dated(rows, 8, 10).map((row) => (row.episode_id === 'athlete-1/125/0' ? { ...row, polarity: 'counterexample' as const } : row));
         expect(both(clear)).toEqual([stopped, lapsed]);
@@ -498,43 +497,43 @@ describe('the baseline window', () => {
         expect(night().map(said)).toEqual([[[], 'taken_back', 'improved_after'], [[], 'standing', 'likely_worked']]);
         watches.mockClear();
         const [first, second] = night({ gymReadings: misdated });
-        // Judged on the same engine runs, once without the reason and once with it.
-        expect(watches.mock.calls.map(([input]) => input.executionId)).toEqual(['lesson-1', 'lesson-1', 'lesson-2', 'lesson-2']);
-        const labels = watches.mock.results.slice(2).map(({ value }) => value.decision.label);
+        // Judged on the same engine runs, once without the reason and once with it. Then once more with the session of day 8 put together.
+        expect(watches.mock.calls.map(([input]) => input.executionId)).toEqual(['lesson-1', 'lesson-1', 'lesson-2', 'lesson-2', 'lesson-1', 'lesson-2']);
+        const labels = watches.mock.results.slice(2, 4).map(({ value }) => value.decision.label);
         expect(labels).toEqual(['likely_worked', 'improved_after']);
         expect(said(second)).toEqual([[], 'standing', 'improved_after']);
         expect(second).toMatchObject({ watch: { decision: { behind: [{ executionId: 'lesson-2' }], notCounted: [{ executionId: 'lesson-1', reasons: ['LESSON_NOT_ELIGIBLE', apart] }] } } });
         // The first lesson's label was taken back already, so the other judging withholds it too, and keeps what took it back.
         expect(said(first)).toEqual([[apart], 'no_label', null, [[], 'taken_back', 'improved_after']]);
-        expect(first.alsoWithheld).toMatchObject({ watch: { saved: expect.arrayContaining([expect.objectContaining({ rule: 'FAULTS_IN_A_ROW' })]) } });
+        expect(first.alsoWithheld).toMatchObject([{ watch: { saved: expect.arrayContaining([expect.objectContaining({ rule: 'FAULTS_IN_A_ROW' })]) } }]);
       });
 
       test('a stored take-back nobody can read still refuses the lesson that rests on it', () => {
         const savedTakeBacks = new Map([['lesson-1', [{ rule: 'FAULTS_IN_A_ROW' } as never]]]);
-        const unread = [[], 'SAVED_TAKE_BACK_UNREADABLE'];
+        const unread = [[], 'SAVED_TAKE_BACK_UNREADABLE', ['lesson-1']];
         expect(night({ savedTakeBacks }).map(said)).toEqual([unread, unread]);
-        expect(night({ gymReadings: misdated, savedTakeBacks }).map(said)).toEqual([[[apart], 'SAVED_TAKE_BACK_UNREADABLE', unread], unread]);
+        expect(night({ gymReadings: misdated, savedTakeBacks }).map(said)).toEqual([[[apart], ...unread.slice(1), unread], unread]);
       });
 
       test('when both judgings withhold, the answers of both are given whole, the stricter first', () => {
         // A third lesson has begun by tonight, so the second one's watch is over in either judging.
-        const savedTakeBacks = new Map([['lesson-1', [{ rule: 'FAULTS_IN_A_ROW' } as never]]]);
         const third = lesson({ executionId: 'lesson-3', startedAt: at(126, '09:00:00'), endedAt: at(126, '09:30:00'), review: null });
-        const found = night({ gymReadings: misdated, savedTakeBacks, executions: [...executions, third] });
-        expect(said(found[1])).toEqual([[], 'SAVED_TAKE_BACK_UNREADABLE', [[], 'watch_ended', 'improved_after']]);
-        expect(said(found[2])).toEqual(['NO_LOOK_YET', ['NO_LOOK_YET']]);
+        const found = night({ gymReadings: misdated, executions: [...executions, third] });
+        expect(said(found[1])).toEqual([[], 'watch_ended', 'improved_after', [[], 'watch_ended', 'likely_worked']]);
+        // Every judging says the same of the third, so it is said once.
+        expect(said(found[2])).toEqual(['NO_LOOK_YET']);
       });
 
       test('the record is judged twice only when a lesson has the reason, and the engine is not run again for it', () => {
-        // The window opens on day -53.
+        // The window opens on day -53. The session is also judged with both of its readings on either day, each time with a run of its own.
         for (const [day, times] of [[-54, 1], [-53, 2]] as const) {
           for (const each of [watches, engineRuns, tierRuns]) each.mockClear();
           const old = dated(session(-80, 6), -80, day).filter((row) => ['athlete-1/-80/0', 'athlete-1/-80/1'].includes(row.episode_id));
           const [found] = judged({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...old] });
           // Only one judging withholds, so there is one answer.
           expect(said(found)).toEqual(times === 1 ? [[], 'standing', 'improved_after'] : [[apart], 'no_label', null]);
-          expect(watches).toHaveBeenCalledTimes(times);
-          expect(engineRuns).toHaveBeenCalledTimes(1);
+          expect(watches).toHaveBeenCalledTimes(times + 2);
+          expect(engineRuns).toHaveBeenCalledTimes(1 + 2);
         }
       });
 
@@ -546,7 +545,7 @@ describe('the baseline window', () => {
         const restedOn = rows.filter((row) => row.athlete_id === 'athlete-1' && String(row.observed_at) < at(32)).map((row) => ({ observationId: row.observation_id, sessionId: row.session_key, counted: false }));
         const savedTakeBacks = new Map([['lesson-1', [{ rule: 'FAULTS_IN_A_ROW' as const, week: null, at: at(53), sessionId: 'gone', restedOn }]]]);
         const [found] = judged({ gymReadings: [...rows, ...old], savedTakeBacks, reviewPoint: dayEnd(54) });
-        expect(said(found)).toEqual([[apart], 'no_label', null, [[], 'NO_BASELINE_SESSION_COUNTS']]);
+        expect(said(found)).toEqual([[apart], 'no_label', null, [[], 'NO_BASELINE_SESSION_COUNTS', ['lesson-1']]]);
       });
     });
   });
@@ -555,7 +554,8 @@ describe('the baseline window', () => {
     // Nothing is coded near the window's start, so it is the same baseline from either day.
     const gymReadings = [...PAIR, ...EITHER_DAY, ...CLEAR];
     expect(looked({ gymReadings }).watch).toMatchObject({ standing: 'standing', decision: { label: 'improved_after' } });
-    expect(engineRuns).toHaveBeenCalledTimes(2);
+    // One for each day, and one for the record with the session held wholly on each.
+    expect(engineRuns).toHaveBeenCalledTimes(2 + 2);
   });
 
   describe('the strictest answer is kept, whichever day gives it', () => {
@@ -573,7 +573,8 @@ describe('the baseline window', () => {
 
     test('the control: it stands on both', () => {
       expect(looked({ gymReadings: base }).watch).toMatchObject({ standing: 'standing', decision: { label: 'improved_after' } });
-      expect(watches).toHaveBeenCalledTimes(2);
+      // Then once more for the record with that session held wholly on each day.
+      expect(watches).toHaveBeenCalledTimes(2 + 2);
     });
 
     test('no look on one day', () => {
@@ -593,8 +594,8 @@ describe('the baseline window', () => {
         .map((row) => ({ observationId: row.observation_id, sessionId: row.session_key, counted: false }));
       const saved = { rule: 'FAULTS_IN_A_ROW' as const, week: null, at: at(56), sessionId: 'gone', restedOn };
       expect(looked({ gymReadings: rows, reviewPoint: dayEnd(57), savedTakeBacks: new Map([['lesson-1', [saved]]]) }).watch)
-        .toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'] });
-      expect(watches.mock.results.map(({ value }) => value.state).sort()).toEqual(['refused', 'watched']);
+        .toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'], about: ['lesson-1'] });
+      expect(watches.mock.results.slice(0, 2).map(({ value }) => value.state).sort()).toEqual(['refused', 'watched']);
     });
 
     test('a session that several lessons share is one doubt, and one not delivered is none to the lessons after it (R3155-C07)', () => {
@@ -606,13 +607,14 @@ describe('the baseline window', () => {
         watches.mockClear();
         const found = judged({ gymReadings: rows, executions: [...undelivered(many), lesson()] });
         expect(found.at(-1)).toMatchObject({ executionId: 'lesson-1', watch: { standing: 'standing', decision: { label: 'improved_after' } } });
-        // The doubt is there: each of the others is asked about under both of its days, and the lesson once.
-        expect(watches).toHaveBeenCalledTimes(many * 2 + 1);
+        // The doubt is there: each of the others is asked about under both of its days, and the lesson once. With that session held wholly
+        // on either day there is none.
+        expect(watches).toHaveBeenCalledTimes(many * 2 + 1 + 2 * (many + 1));
       }
       // Seven delivered at once on the same doubt: two days, not 128 ways.
       watches.mockClear();
       expect(judged({ gymReadings: base, executions: Array.from({ length: 7 }, (_, each) => lesson({ executionId: `lesson-${each}` })) }).every((each) => each.state === 'looked')).toBe(true);
-      expect(watches).toHaveBeenCalledTimes(14);
+      expect(watches).toHaveBeenCalledTimes(14 + 2 * 7);
     });
 
     test('another lesson given earlier bears on this one only by when it closed', () => {
@@ -621,7 +623,8 @@ describe('the baseline window', () => {
       const answer = (rows: StoredBehaviourReading[], adherence: LessonExecution['adherence'] = 'delivered_as_planned') => {
         watches.mockClear();
         const { watch } = looked({ gymReadings: [...rows, ...later], executions: [{ ...lesson(), adherence }, next], reviewPoint: dayEnd(67) }, 'lesson-2');
-        const asked = watches.mock.calls.filter(([input]) => input.executionId === 'lesson-2').length;
+        // Less the two of the record with that session held wholly on either day, which leaves no doubt.
+        const asked = watches.mock.calls.filter(([input]) => input.executionId === 'lesson-2').length - 2;
         return [asked, watch.state === 'watched' && watch.decision.openAlongside];
       };
       // Closed at the same look on both of its days, and then on one of them never looked at, so never closed.
@@ -643,24 +646,14 @@ describe('the baseline window', () => {
         watches.mockClear();
         return judged({ gymReadings: rows, executions, reviewPoint: dayEnd(73) }).map((each) => (each.state === 'no_look' ? each.reasons : each.state));
       };
-      // None of them passed on any day, so none can be an earlier demonstration: each lesson has its own doubt only.
+      // None of them passed, and what one has against it can still hold the ones after it back, so all of their doubts count.
       const looks = Array.from({ length: 6 }, () => 'review_missing');
-      expect(answers()).toEqual([...looks, 'review_missing', 'review_missing', ['NO_ACTUAL_START']]);
-      expect(lessons.map(({ executionId }) => asked(executionId))).toEqual([2, 2, 2, 2, 2, 2, 2]);
-      // The same days with every one passed by the engine, which these records do not give it reason to.
-      const actual = jest.requireActual<typeof lessonsEngine>('./patterns/lessons').evaluateValidatedAthleteLesson;
-      try {
-        engineRuns.mockImplementation((input) => ({ ...actual(input), eligible: true, blockers: [] }));
-        expect(answers()).toEqual([...looks, ['TOO_MANY_POSSIBLE_LOOKS'], 'review_missing', ['NO_ACTUAL_START']]);
-        expect(lessons.map(({ executionId }) => asked(executionId))).toEqual([2, 4, 8, 16, 32, 64, 0]);
-        // A session of days -60 and -33 is read by the first six only. With them out the seventh has few enough days to try, and it is still
-        // not answered (8230344996).
-        const old = session(-60, 6).map((row) => (row.episode_id === 'athlete-1/-60/0' ? { ...row, observed_at: at(-33) } : row));
-        const seventh = judged({ gymReadings: [...rows, ...old], executions, reviewPoint: dayEnd(73) })[6];
-        expect(seventh).toMatchObject({ state: 'no_look', reasons: ['TOO_MANY_POSSIBLE_LOOKS'], alsoWithheld: { executionId: 'lesson-7', state: 'review_missing' } });
-      } finally {
-        engineRuns.mockImplementation(actual);
-      }
+      expect(answers()).toEqual([...looks, ['TOO_MANY_POSSIBLE_LOOKS'], 'review_missing', ['NO_ACTUAL_START']]);
+      // Less the two of the record with each of those sessions held wholly on either day.
+      expect(lessons.map(({ executionId }) => asked(executionId) - 2)).toEqual([2, 4, 8, 16, 32, 64, 0]);
+      // Those two leave no doubt, and answer the seventh alike. It is still not answered, and that answer goes with it, once (8230344996).
+      const seventh = judged({ gymReadings: rows, executions, reviewPoint: dayEnd(73) })[6];
+      expect(seventh).toMatchObject({ state: 'no_look', reasons: ['TOO_MANY_POSSIBLE_LOOKS'], alsoWithheld: [{ executionId: 'lesson-7', state: 'review_missing' }] });
     });
   });
 
@@ -893,7 +886,8 @@ describe('the lessons beside it', () => {
           return { ...answer, standing: label ? 'standing' : 'no_label', decision: { ...answer.decision, label } };
         });
         const found = judged({ gymReadings, executions: [lesson(), second({ protocolId: 'protocol-1', review: at(66, '20:00:00') })], reviewPoint: dayEnd(67) });
-        expect([...seen].sort()).toEqual([early, late]);
+        // Beside each of its two windows, and then once with its last session held wholly on either day.
+        expect([...seen].sort()).toEqual([early, early, late, late]);
         expect(found[1]).toMatchObject({ watch: { standing: 'no_label' } });
       }
     } finally {
@@ -1098,43 +1092,108 @@ describe('no wrong date or time gives a label that the right record does not (82
   const moved = (rows: readonly StoredBehaviourReading[], episode: string, time: string, coach?: string) => (
     rows.map((row) => (row.episode_id === `athlete-1/${episode}` && (!coach || row.observer_account_id === coach) ? { ...row, observed_at: time } : row))
   );
+  /** Every reading of a session a number of days later: a wrong date that nothing in the record shows. */
+  const whole = (rows: readonly StoredBehaviourReading[], day: number, by: number) => rows.map((row) => (
+    row.session_key === `athlete-1/${day}` ? { ...row, observed_at: plus(String(row.observed_at), by * 24 * 60) } : row
+  ));
   const mates = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 6) + 1 }, (_, each) => session(from + 6 * each, 3, { athlete_id: 'athlete-2' })).flat();
+  /** The pair coded together for the first lesson's look. By tonight one coach has coded too many sessions alone. */
+  const lapsed = [
+    ...[-10, -3, 4, 11, 18, 25].flatMap((day) => session(day, 3, { athlete_id: 'athlete-2' })), ...[17, 18, 19, 20].flatMap((day) => session(day, 3, { athlete_id: 'athlete-3' }, at(day, '12:00:00'))),
+    ...Array.from({ length: 49 }, (_, each) => session(79 + (each % 22), 3, { athlete_id: 'athlete-4', session_key: `alone-${each}` }).filter((row) => row.observer_account_id === 'coach-a')
+      .map((row) => ({ ...row, observation_id: `alone-${each}-${row.observation_id}`, episode_id: `alone-${each}-${row.episode_id}` }))).flat(),
+  ];
+  const nine = [-10, -5, 0, 4, 8, 13, 17, 22, 27].flatMap((day) => session(day, 6));
+  /** After the first lesson the fault shows less, and it comes back for two sessions before the second. */
+  const between = [
+    ...[31, 43, 54, 66, 77].flatMap((day) => session(day, 0).map((row) => (/\/[12]$/.test(row.episode_id) ? { ...row, polarity: 'occurrence' as const } : row))),
+    ...[90, 101].flatMap((day) => session(day, 6)),
+  ];
+  const second = [105, 110, 114, 119, 125].flatMap((day) => session(day, 0));
+  const first = { startedAt: at(28), endedAt: at(28, '18:30:00'), review: at(77, '20:00:00') };
+  /** Lessons on days 28 and 102. The second reads nothing from before day 17. */
+  const two = (gymReadings: readonly StoredBehaviourReading[], over: Partial<LessonRecord> = {}): Partial<LessonRecord> => ({
+    gymReadings, reviewPoint: dayEnd(126), firstEstablishedCutoff: dayEnd(27),
+    executions: [lesson(first), lesson({ executionId: 'lesson-2', startedAt: at(102), endedAt: at(102, '18:30:00'), review: at(125, '20:00:00') })], ...over,
+  });
 
   describe('an earlier lesson that drops out', () => {
-    // The pair coded together for the first lesson's look. By tonight one coach has coded too many sessions alone.
-    const lapsed = [
-      ...[-10, -3, 4, 11, 18, 25].flatMap((day) => session(day, 3, { athlete_id: 'athlete-2' })), ...[17, 18, 19, 20].flatMap((day) => session(day, 3, { athlete_id: 'athlete-3' }, at(day, '12:00:00'))),
-      ...Array.from({ length: 49 }, (_, each) => session(79 + (each % 22), 3, { athlete_id: 'athlete-4', session_key: `alone-${each}` }).filter((row) => row.observer_account_id === 'coach-a')
-        .map((row) => ({ ...row, observation_id: `alone-${each}-${row.observation_id}`, episode_id: `alone-${each}-${row.episode_id}` }))).flat(),
-    ];
-    /** Lessons on days 28 and 102. One coach alone reports a fault in the trained setting on day 125, which stops the second. */
+    /** One coach alone reports a fault in the trained setting on day 125, which stops the second lesson. */
     const own = (before: readonly StoredBehaviourReading[]) => [
-      ...before, ...[31, 43, 54, 66, 77].flatMap((day) => session(day, 0).map((row) => (/\/[12]$/.test(row.episode_id) ? { ...row, polarity: 'occurrence' as const } : row))),
-      ...[90, 101].flatMap((day) => session(day, 6)), ...[105, 110, 114, 119].flatMap((day) => session(day, 0)), ...session(125, 1).filter((row) => row.observation_id !== 'athlete-1/125/0/coach-b'),
+      ...lapsed, ...before, ...between, ...second.filter((row) => row.session_key !== 'athlete-1/125'), ...session(125, 1).filter((row) => row.observation_id !== 'athlete-1/125/0/coach-b'),
     ];
-    const over = (rows: readonly StoredBehaviourReading[]): Partial<LessonRecord> => ({
-      gymReadings: [...lapsed, ...rows], reviewPoint: dayEnd(126), firstEstablishedCutoff: dayEnd(27), executions: [
-        lesson({ startedAt: at(28), endedAt: at(28, '18:30:00'), review: at(77, '20:00:00') }),
-        lesson({ executionId: 'lesson-2', startedAt: at(102), endedAt: at(102, '18:30:00'), review: at(125, '20:00:00') }),
-      ],
-    });
-    const faults = [-10, -5, 0, 4, 8, 13, 17, 22, 27].flatMap((day) => session(day, 6));
     const clearLast = [...[-7, -3, 0, 4, 8, 13, 17, 20, 24].flatMap((day) => session(day, 6)), ...session(27, 5)];
 
     test.each([
       ['SESSION_DATED_ACROSS_START alone', clearLast, '27/5', undefined, ['SESSION_DATED_ACROSS_START']],
       ['a fault of the last session after the lesson', clearLast, '27/0', undefined, ['SESSION_DATED_ACROSS_START', 'POST_INTERVENTION_REGRESSION']],
-      ['a baseline of nine sessions that loses one', faults, '27/0', undefined, ['SESSION_DATED_ACROSS_START', 'BASELINE_SHORTER_THAN_TESTED', 'POST_INTERVENTION_REGRESSION']],
-      ['one coach\'s report only', faults, '27/0', 'coach-a', ['SESSION_DATED_ACROSS_START', 'BASELINE_SHORTER_THAN_TESTED', 'POST_INTERVENTION_REGRESSION']],
+      ['a baseline of nine sessions that loses one', nine, '27/0', undefined, ['SESSION_DATED_ACROSS_START', 'BASELINE_SHORTER_THAN_TESTED', 'POST_INTERVENTION_REGRESSION']],
+      ['one coach\'s report only', nine, '27/0', 'coach-a', ['SESSION_DATED_ACROSS_START', 'BASELINE_SHORTER_THAN_TESTED', 'POST_INTERVENTION_REGRESSION']],
     ])('%s: the lesson after it gets no label', (_name, before, episode, coach, reasons) => {
       const right = own(before);
-      expect(labels(over(right))).toEqual([null, null]);
-      expect(looked(over(right), 'lesson-2').look.evaluation.blockers).toEqual(['POST_INTERVENTION_REGRESSION']);
+      expect(labels(two(right))).toEqual([null, null]);
+      expect(looked(two(right), 'lesson-2').look.evaluation.blockers).toEqual(['POST_INTERVENTION_REGRESSION']);
       const late = moved(right, '125/0', at(126));
-      expect(labels(over(late))).toEqual([null, null]);
-      const both = over(moved(late, episode, at(28, '19:00:00'), coach));
+      expect(labels(two(late))).toEqual([null, null]);
+      const both = two(moved(late, episode, at(28, '19:00:00'), coach));
       expect(looked(both).look.evaluation.blockers).toEqual(reasons);
       expect(labels(both)).toEqual([null, null]);
+      // The coach is told whose readings they are, and not that this lesson's own no longer count.
+      expect(looked(both, 'lesson-2').watch).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['lesson-1'] });
+    });
+
+    const restedOn = nine.map((row) => ({ observationId: row.observation_id, sessionId: row.session_key, counted: false }));
+    const usual = [...mates(-31, 126), ...nine, ...between, ...second];
+    /** Two more coaches code days 4 and 43, and together elsewhere until the first look. By tonight they are no longer current. */
+    const lapse = (row: StoredBehaviourReading) => ({ ...row, observer_account_id: row.observer_account_id === 'coach-a' ? 'coach-c' : 'coach-d' });
+    const together = (...days: number[]) => [...lapsed, ...[...days, 31, 43, 54, 66, 77].flatMap((day) => session(day, 3, { athlete_id: 'athlete-3' }))]
+      .map((row) => ({ ...lapse(row), observation_id: `cd-${row.observation_id}`, episode_id: `cd-${row.episode_id}`, session_key: `cd-${row.session_key}` }));
+    const theirs = [...together(-31, -24, -17), ...usual.map((row) => (['athlete-1/4', 'athlete-1/43'].includes(row.session_key) ? lapse(row) : row))];
+    test.each([
+      ['LOOK_READINGS_NOT_COUNTED', theirs, []],
+      ['SAVED_TAKE_BACK_UNREADABLE', usual, [{ rule: 'FAULTS_IN_A_ROW' } as never]],
+      ['NO_BASELINE_SESSION_COUNTS', usual, [{ rule: 'FAULTS_IN_A_ROW' as const, week: null, at: at(90), sessionId: 'gone', restedOn }]],
+    ])('%s stays, though no reason of dates is there to say why it dropped out', (reason, rows, saved) => {
+      const savedTakeBacks = new Map([['lesson-1', saved]]);
+      expect(judged(two(rows, { savedTakeBacks })).map(said)).toEqual([[[], reason, ['lesson-1']], [[], reason, ['lesson-1']]]);
+      // A whole session that only the first lesson reads is dated before its window. That leaves eight.
+      const wrong = two(whole(rows, 13, -100), { savedTakeBacks });
+      expect(looked(wrong).look.evaluation.blockers).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
+      expect(said(judged(wrong)[1])).toEqual([[], reason, ['lesson-1']]);
+      // By itself the second lesson earns its label.
+      expect(labels({ ...wrong, executions: wrong.executions!.slice(1) })).toEqual(['improved_after']);
+    });
+
+    test('so it does when it is there on only one of the days its last session may have been of', () => {
+      // The last session before the first lesson ran past midnight, so its window begins on day -57 or on day -56. Those two coaches coded day -57.
+      const days = [-47, -15, 2, 7, 10, 17, 24].flatMap((day) => session(day, 6));
+      const past = session(27, 6, {}, at(27, '23:57:00')).filter((row) => row.observer_account_id === 'coach-a').map((row) => ({ ...row, observer_account_id: 'coach-x' }));
+      const rows = [...mates(-85, 125), ...together(-57, -50, -43, -36, -31, -24, -17), ...session(-57, 6).map(lapse), ...days, ...past, ...between, ...second];
+      expect(labels(two(rows))).toEqual([null, null]);
+      expect(judged(two(whole(rows, -15, -150))).map(said)).toEqual([
+        [['BASELINE_SHORTER_THAN_TESTED', 'SERIES_OBSERVERS_DIFFER'], 'no_label', null], [[], 'LOOK_READINGS_NOT_COUNTED', ['lesson-1']],
+      ]);
+    });
+
+    test('one that did not work holds nothing back', () => {
+      const failed = between.map((row) => ({ ...row, polarity: 'occurrence' as const }));
+      expect(judged(two([...mates(-31, 126), ...nine, ...failed, ...second])).map(said)).toEqual([[expect.arrayContaining(['SCD_NO_EFFECT_DETECTED']), 'no_label', null], [[], 'standing', 'improved_after']]);
+    });
+
+    test('the two reasons of dates, alone and together: neither removes a refusal the other causes, and each answer is given once', () => {
+      const savedTakeBacks = new Map([['lesson-1', [{ rule: 'FAULTS_IN_A_ROW' } as never]]]);
+      const rows = [...mates(-31, 126), ...clearLast, ...between, ...second];
+      const [across, apart] = [moved(rows, '27/5', at(28, '19:00:00')), moved(rows, '8/0', at(10))];
+      const unread = ['SAVED_TAKE_BACK_UNREADABLE', ['lesson-1']];
+      for (const [gymReadings, reasons] of [
+        [across, ['SESSION_DATED_ACROSS_START']], [apart, ['SESSION_DATED_DAYS_APART']],
+        [moved(across, '8/0', at(10)), ['SESSION_DATED_ACROSS_START', 'SESSION_DATED_DAYS_APART']],
+      ] as const) {
+        expect(judged(two(gymReadings, { savedTakeBacks })).map(said)).toEqual([[reasons, ...unread, [[], ...unread]], [[], ...unread]]);
+        // With nothing stored, the first lesson's own take-back is found where it is judged without the reasons, and is kept, once.
+        expect(said(judged(two(gymReadings))[0])).toEqual([reasons, 'no_label', null, [[], 'taken_back', 'improved_after']]);
+        expect(labels(two(gymReadings))).toEqual([null, 'improved_after']);
+      }
     });
   });
 
@@ -1150,14 +1209,14 @@ describe('no wrong date or time gives a label that the right record does not (82
         .filter((row) => !['athlete-1/60/5', 'athlete-1/64/5'].includes(row.episode_id) && row.observation_id !== 'athlete-1/0/0/coach-b');
       const after = [124, 127, 131, 134, 138];
       expect(blockersOf(over(rows, 121, after))).toEqual(stopped);
-      expect(labels(over(moved(rows, '0/0', at(-2)), 121, after))).toEqual([null]);
+      expect(judged(over(moved(rows, '0/0', at(-2)), 121, after)).map(said)).toEqual([[stopped, 'no_label', null]]);
     });
 
     test('the one early chance in the third setting (8230344066)', () => {
       const rows = [-94, -87, -80, -73, -66, -59, -52, -45, -38, -31, -24, -17, -10, -3, 4, 11, 18, 25, 31].flatMap((day) => session(day, 6)
         .filter((row) => row.task_context_key !== 'context:bag' || day >= 11 || row.episode_id === 'athlete-1/-59/2'));
       expect(blockersOf(over(rows, 32, AFTER))).toEqual(stopped);
-      for (const day of [-200, -424]) expect(labels(over(moved(rows, '-59/2', at(day)), 32, AFTER))).toEqual([null]);
+      for (const day of [-200, -424]) expect(judged(over(moved(rows, '-59/2', at(day)), 32, AFTER)).map(said)).toEqual([[stopped, 'no_label', null]]);
     });
 
     test('a year below 1000, when the first snapshot was saved late (R3208-02)', () => {
@@ -1165,7 +1224,95 @@ describe('no wrong date or time gives a label that the right record does not (82
       const saved = { firstEstablishedCutoff: dayEnd(-3) };
       expect(blockersOf(over(rows, 32, AFTER, saved))).toEqual(stopped);
       const year = `0026${at(-101).slice(4)}`;
-      expect(labels(over(moved(rows, '-101/0', year), 32, AFTER, saved))).toEqual([null]);
+      expect(judged(over(moved(rows, '-101/0', year), 32, AFTER, saved)).map(said)).toEqual([[stopped, 'no_label', null]]);
+    });
+  });
+
+  describe('a session that was not held in one sitting is also judged as if it had been', () => {
+    const reviewed = (day: number) => ({ executions: [lesson({ review: at(day, '20:00:00') })] });
+    const regressed = [['POST_INTERVENTION_REGRESSION'], 'no_label', null];
+    const weekly = (...days: number[]) => days.flatMap((day) => session(day, 0));
+    const clearly = (rows: StoredBehaviourReading[], episode: string) => rows.map((row) => ({ ...row, polarity: row.episode_id === `athlete-1/${episode}` ? 'counterexample' as const : 'occurrence' as const }));
+
+    test.each<[string, StoredBehaviourReading[], string, string, Partial<LessonRecord>, unknown[]]>([
+      ['a relapse on the day after the look, its one clear chance dated the look\'s day (R3155-04)',
+        [...FAULTS.filter((row) => row.session_key !== 'athlete-1/10'), ...session(10, 5), ...weekly(35, 42, 49, 56, 63), ...clearly(session(64, 0), '64/0')], '64/0', at(63),
+        { ...reviewed(63), reviewPoint: dayEnd(65) }, [[], 'taken_back', 'improved_after']],
+      ['a clear session a chance of which brings the look forward a day, to before the fault that blocks (R3155-D3-03)',
+        [...FAULTS, ...weekly(35, 42, 49, 56, 64), ...session(164, 1, {}, at(64))], '64/3', at(63), { ...reviewed(64), reviewPoint: dayEnd(65) }, regressed],
+      ['the clear session on the window\'s first day, one chance of it dated the day before (R3155-D-07)',
+        [...FAULTS, ...session(-53, 0), ...CLEAR], '-53/1', at(-54), {}, [['SCD_NO_EFFECT_DETECTED'], 'no_label', null]],
+      ['a fault in the trained setting on the look\'s day, dated the day after', [...FAULTS, ...weekly(35, 38, 42, 45), ...session(49, 1)], '49/0', at(50), {}, regressed],
+      ['one from the day after the lesson, dated while it was still being given',
+        [...FAULTS.filter((row) => row.session_key !== 'athlete-1/31'), ...session(33, 1), ...weekly(38, 42, 45, 49)], '33/0', at(32, '18:10:00'), {}, regressed],
+      ['a fault dated after the review point, so that nothing read it yet', [...FAULTS, ...weekly(35, 38, 42, 45), ...session(49, 1)], '49/0', at(51), {}, regressed],
+    ])('%s', (_name, rows, episode, time, over, right) => {
+      expect(judged({ ...over, gymReadings: [...PAIR, ...rows] }).map(said)).toEqual([right]);
+      expect(judged({ ...over, gymReadings: [...PAIR, ...moved(rows, episode, time)] }).map(said)).toEqual([right]);
+    });
+
+    test('a teammate\'s session is put together too, and a revision stays with the reading it replaces', () => {
+      // One coach read the first chance of day 45 as a fault and corrected it. Both rows have the wrong date.
+      const mistaken = { ...session(45, 1)[0], observation_id: 'mistaken' };
+      const corrected = CLEAR.map((row) => (row.observation_id === 'athlete-1/45/0/coach-a' ? { ...row, supersedes_observation_id: 'mistaken' } : row));
+      const wrong = moved([...corrected, mistaken], '45/0', at(46));
+      expect(judged({ gymReadings: [...PAIR, ...FAULTS, ...wrong] }).map(said)).toEqual([[[], 'standing', 'improved_after']]);
+      calibrations.mockClear();
+      judged({ gymReadings: [...PAIR.map((row) => (row.episode_id === 'athlete-2/22/0' ? { ...row, observed_at: at(-343) } : row)), ...FAULTS, ...CLEAR] });
+      const readAt = (time: string) => calibrations.mock.calls.filter(([input]) => input.calibrationReadings.some((each) => each.sessionId === 'athlete-2/22' && each.observedAt === time)).length;
+      expect([readAt(at(-343)) > 0, readAt(at(22)) > 0]).toEqual([true, true]);
+    });
+
+    test('one that only ran past midnight is not judged again', () => {
+      const late = session(52, 0, {}, at(52, '23:57:00'));
+      expect(judged({ reviewPoint: dayEnd(54), gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...late] }).map(said)).toEqual([[[], 'standing', 'improved_after']]);
+      expect([engineRuns, watches].map((each) => each.mock.calls.length)).toEqual([1, 1]);
+    });
+
+    test('with half of a session on another date it is tried on both, and every answer that withholds is given once, in order', () => {
+      // Three chances of day 21 are dated day 25. Nothing says which half is right, and a session on day 25 makes three in a week.
+      const half = FAULTS.map((row) => (/^athlete-1\/21\/[345]$/.test(row.episode_id) ? { ...row, observed_at: plus(String(row.observed_at), 4 * 24 * 60) } : row));
+      const found = judged({ gymReadings: [...PAIR, ...half, ...CLEAR.filter((row) => row.session_key !== 'athlete-1/49'), ...session(49, 1)] })[0];
+      const [often, relapse, apart] = ['CODED_MORE_OFTEN_THAN_TESTED', 'POST_INTERVENTION_REGRESSION', 'SESSION_DATED_DAYS_APART'];
+      expect(said(found)).toEqual([
+        [apart, often, relapse], 'no_label', null, [[often, relapse], 'no_label', null], [[relapse], 'no_label', null],
+      ]);
+      expect(watches).toHaveBeenCalledTimes(4);
+    });
+
+    test('of two answers as strict as each other, that of the record as it is dated comes first (D-02)', () => {
+      // As dated, days 14, 17 and 20 are three sessions in a week, and the fault of the look's day is dated the day after.
+      const rows = moved([...FAULTS, ...weekly(35, 38, 42, 45), ...session(49, 1)], '49/0', at(50));
+      expect(said(judged({ gymReadings: [...PAIR, ...moved(rows, '21/0', at(20))] })[0])).toEqual([['CODED_MORE_OFTEN_THAN_TESTED'], 'no_label', null, regressed]);
+    });
+  });
+
+  describe('the timing rule must also hold with any one report left out', () => {
+    /** The baseline is coded at six, and after the lesson all but the last session at twenty past five. */
+    const early = AFTER.flatMap((day) => session(day, 0, {}, at(day, day === 49 ? '18:00:00' : '17:20:00')));
+    const differs = [['SERIES_TIMING_DIFFERS'], 'no_label', null];
+
+    test('one wrong time of one coach does not let a lesson pass that the rule turns away', () => {
+      expect(judged({ gymReadings: [...PAIR, ...FAULTS, ...early] }).map(said)).toEqual([differs]);
+      expect(judged({ gymReadings: [...PAIR, ...moved(FAULTS, '10/0', at(10, '17:05:00'), 'coach-b'), ...early] }).map(said)).toEqual([differs]);
+      // Nor one report after the lesson.
+      const all = AFTER.flatMap((day) => session(day, 0, {}, at(day, '17:20:00')));
+      const mixed = FAULTS.map((row) => (['athlete-1/10', 'athlete-1/14'].includes(row.session_key) ? { ...row, observed_at: plus(String(row.observed_at), -40) } : row));
+      expect(judged({ gymReadings: [...PAIR, ...mixed, ...all] }).map(said)).toEqual([differs]);
+      expect(judged({ gymReadings: [...PAIR, ...mixed, ...moved(all, '45/5', at(45, '19:00:00'), 'coach-a')] }).map(said)).toEqual([differs]);
+    });
+
+    test('a lesson coded at two class times on both sides keeps its label', () => {
+      const mixed = FAULTS.map((row) => (['athlete-1/10', 'athlete-1/14'].includes(row.session_key) ? { ...row, observed_at: plus(String(row.observed_at), -40) } : row));
+      expect(judged({ gymReadings: [...PAIR, ...mixed, ...early] }).map(said)).toEqual([[[], 'standing', 'improved_after']]);
+    });
+
+    test('it may only withhold: the lesson after it still gets no label that it would not get without the reason', () => {
+      const savedTakeBacks = new Map([['lesson-1', [{ rule: 'FAULTS_IN_A_ROW' } as never]]]);
+      const rows = [...mates(-31, 126), ...nine, ...between, ...second].map((row) => (/^athlete-1\/(31|43|54|66)$/.test(row.session_key) ? { ...row, observed_at: plus(String(row.observed_at), -40) } : row));
+      const wrong = two(moved(rows, '8/0', at(8, '17:05:00'), 'coach-b'), { savedTakeBacks });
+      const unread = ['SAVED_TAKE_BACK_UNREADABLE', ['lesson-1']];
+      expect(judged(wrong).map(said)).toEqual([[[], ...unread, [['SERIES_TIMING_DIFFERS'], ...unread]], [[], ...unread]]);
     });
   });
 });
