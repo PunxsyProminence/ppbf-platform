@@ -300,6 +300,9 @@ export function sessionDatedDaysApart(readings: readonly CodedReading[], baselin
  * day. That day is not known to be the right one, and a session past midnight has two, so whoever judges the record judges it as it
  * is dated as well and takes the stricter answer (8243876119). There is one answer for each middle: two when half of a session is
  * on another day, and none when nothing moves. A date the gym's calendar cannot place (a year below 1000) is never the middle.
+ * A reading keeps its time of day, but in one hour a year. Put on the day the clocks skip an hour, a time in that hour does not
+ * exist and comes out an hour earlier, on the right day. On the day an hour comes twice, a time in it is taken as the first of the
+ * two (8250802210).
  */
 export function timesOnOneDay(readings: readonly CodedReading[]): readonly ((reading: CodedReading) => string)[] {
   const days = new Map<string, number[]>();
@@ -321,9 +324,9 @@ export function timesOnOneDay(readings: readonly CodedReading[]): readonly ((rea
 }
 
 /**
- * Whether the timing rule (patterns/lessons.ts) holds only because of one coach's report: with it left out, the rule fails. The
- * earliest and the latest report of each side are enough to ask about. Leaving out any other moves a side's middle no further,
- * and its range not at all.
+ * Whether the timing rule (patterns/lessons.ts) holds only because of one coach's report: with it left out, the rule fails. It is
+ * given the very reports the engine timed. The earliest and the latest report of each side are enough to ask about. Leaving out any
+ * other moves a side's middle no further, and its range not at all.
  */
 export function timingRestsOnOneReport(before: readonly BehaviourObservation[], after: readonly BehaviourObservation[]): boolean {
   const withoutAnEnd = (side: readonly BehaviourObservation[]): readonly (readonly BehaviourObservation[])[] => {

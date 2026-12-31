@@ -1,4 +1,4 @@
-import { decideLessonLabel, takeBacksTogether, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
+import { decideLessonLabel, takeBacksAsDated, takeBacksTogether, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { convertLessonBar } from './lessonPolicyConverter';
 import { assessRulingC } from './patterns/inference/singleCase';
@@ -1064,24 +1064,39 @@ describe('watching a label', () => {
         test('each once, by its rule, its week and its session, with every reading any of them named', () => {
           const [week4, week12] = [4, 12].map((week) => one({ rule: 'EFFECT_RULE_FAILS', week }));
           const lists = [[one({ restedOn: named(true, 'c', 'a') })], [week12, one({ at: at(60), restedOn: named(true, 'b') }), week4], [one({ sessionId: 't' })]];
-          const together = takeBacksTogether([], lists);
+          const together = takeBacksTogether([], lists, []);
           // The time is the first one's. Those of one time go by week and session.
           expect(together).toEqual([one({ restedOn: named(true, 'a', 'b', 'c') }), one({ sessionId: 't' }), week4, week12]);
-          expect(takeBacksTogether(together, [])).toEqual(together);
-          expect(takeBacksTogether([...together].reverse(), [...lists].reverse())).toEqual(together);
-          expect(takeBacksTogether([], [])).toEqual([]);
+          expect(takeBacksTogether(together, [], [])).toEqual(together);
+          expect(takeBacksTogether([...together].reverse(), [...lists].reverse(), lists)).toEqual(together);
+          expect(takeBacksTogether([], [], [])).toEqual([]);
         });
 
         test('a reading keeps the verdict it was first given: the stored one, then the first list\'s', () => {
           const stored = [one({ at: at(56), sessionId: 'later', restedOn: named(false, 'a') }), one({ restedOn: named(true, 'a') })];
           const found = [[one({ restedOn: named(false, 'a', 'b') })], [one({ restedOn: named(true, 'b', 'c') })]];
-          expect(takeBacksTogether(stored, found)).toEqual([
+          expect(takeBacksTogether(stored, found, [])).toEqual([
             one({ restedOn: [...named(true, 'a'), ...named(false, 'b'), ...named(true, 'c')] }), one({ at: at(56), sessionId: 'later', restedOn: named(true, 'a') }),
           ]);
         });
 
+        test('what moved dates alone show is marked until the record as dated shows it, and its verdict gives way', () => {
+          const moved = [one({ restedOn: named(false, 'a', 'b') }), one({ at: at(58), sessionId: 'moved', restedOn: named(false, 'b') })];
+          const mark = <T extends object>(each: T) => ({ ...each, datesMoved: true as const });
+          const first = takeBacksTogether([], [[one({})]], [moved]);
+          expect(first).toEqual([one({ restedOn: [...named(true, 'a'), ...named(false, 'b').map(mark)] }), mark(one({ at: at(58), sessionId: 'moved', restedOn: named(false, 'b').map(mark) }))]);
+          expect(takeBacksTogether(first, [], [moved])).toEqual(first);
+          // All that the judging of the record as dated is told.
+          expect(takeBacksAsDated(first)).toEqual([one({})]);
+          const found = [[one({}), one({ at: at(58), sessionId: 'moved', restedOn: named(true, 'b') })]];
+          expect(takeBacksTogether(first, found, [moved])).toEqual([one({ restedOn: named(true, 'a', 'b') }), found[0][1]]);
+        });
+
         test('a stored value nobody can read is handed back as it is', () => {
-          for (const broken of [undefined, null, 'x', [null], [one({ at: 'never' })], [one({ restedOn: [] })]] as never[]) expect(takeBacksTogether(broken, [[one({})]])).toBe(broken);
+          for (const broken of [undefined, null, 'x', [null], [one({ at: 'never' })], [one({ restedOn: [] })], [{ ...one({}), datesMoved: 'yes' }], [one({ restedOn: [{ ...named(true, 'a')[0], datesMoved: false }] as never })]] as never[]) {
+            expect(takeBacksTogether(broken, [[one({})]], [[one({})]])).toBe(broken);
+            expect(takeBacksAsDated(broken)).toBe(broken);
+          }
         });
       });
 
