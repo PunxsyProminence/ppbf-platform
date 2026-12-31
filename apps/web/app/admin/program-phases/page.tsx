@@ -200,26 +200,22 @@ export default function ProgramPhasesPage() {
       refuse('The last day cannot be before the first.', phaseId);
       return;
     }
-    // The day it has already is not saved again: a day set by hand stays when the next phase is cancelled, one that came
-    // from starting that phase does not.
-    if (phase?.ended_on === endDate) {
-      setEndingPhase(null);
-      setEndDate('');
-      setErrorMessage(null);
-      return;
-    }
     setBusy(true);
     let saved = false;
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phase_id: phaseId, ended_on: endDate }),
-      });
-      if (!response.ok) {
-        const err = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(response.status === 404 ? 'This phase is over, so its last day stays. Load the page again.' : err.error || `End failed (${response.status})`);
+      // The day it has already is not saved again, only read again: a day set by hand stays when the next phase is
+      // cancelled, one that came from starting that phase does not.
+      if (phase?.ended_on !== endDate) {
+        const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phase_id: phaseId, ended_on: endDate }),
+        });
+        if (!response.ok) {
+          const err = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(response.status === 404 ? 'This phase is over or was cancelled. Load the page again.' : err.error || `End failed (${response.status})`);
+        }
       }
       saved = true;
       setEndingPhase(null);

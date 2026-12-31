@@ -89,7 +89,7 @@ export default async function RootLayout({
 }>) {
   // The gym's profile for every browser component under this layout (print
   // sheets, the interest form, the wall, the names board, photo captions).
-  const gym = await getOperatingOrganizationProfileOrNull();
+  const [gym, worn] = await Promise.all([getOperatingOrganizationProfileOrNull(), gymWearToday()]);
   return (
     /* THE FONT VARIABLES BELONG ON <html>, NOT ON <body>, AND THE DIFFERENCE
        WAS NOT COSMETIC. globals.css declares --font-stencil, --font-body,
@@ -126,7 +126,7 @@ export default async function RootLayout({
           <PlateVariantGround>
             {/* What a program's wear has left on the walls. First, so that it is
                 painted right over the wall and under everything else. */}
-            <WallWear gym={gymWearToday()} />
+            <WallWear gym={worn} />
             <OrganizationProfileProvider profile={gym}>
               <GlobalRoleHeader />
               {children}

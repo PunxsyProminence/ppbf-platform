@@ -9,8 +9,8 @@ let playing: number | null = null;
 let told: number | null = null;
 const listeners = new Set<() => void>();
 
-/** The page where the dates are picked has them as they are now; what came with this page is as old as the page. */
-export function tellWear(share: number): void {
+/** The page where the dates are picked has them as they are now; what came with this page is as old as the page. Null lets go. */
+export function tellWear(share: number | null): void {
   told = share;
   for (const tell of listeners) tell();
 }

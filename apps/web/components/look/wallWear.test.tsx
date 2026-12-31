@@ -16,7 +16,7 @@ import path from 'node:path';
 import { LOOK_KEY } from './looks';
 import { ROOMS } from './roomOf';
 import WallWear from './WallWear';
-import { playWear } from './wearShare';
+import { playWear, tellWear } from './wearShare';
 import { beside, buttons, PLACES, post, rope, sheets, wall } from './wear/compose';
 import { landed, MARKS, MOCKUP, staysClean } from './wear/marks';
 import { HANG, NARROW, WIDE } from './wear/paper';
@@ -93,6 +93,17 @@ describe('the share', () => {
     page.unmount();
     window.history.replaceState(null, '', '/coach?wear=0');
     expect(layer(render(<WallWear gym={0.5} />))).toBeNull();
+  });
+
+  it("is what the office's page said until the server sends another one", async () => {
+    window.history.replaceState(null, '', '/coach');
+    const page = render(<WallWear gym={0.25} />);
+    act(() => tellWear(0.5));
+    await waitFor(() => expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.5))));
+    page.rerender(<WallWear gym={0.25} />);
+    expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.5)));
+    page.rerender(<WallWear gym={0.75} />);
+    expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.75)));
   });
 
   it('is the real one again after ?wear=off, which nothing else in the address does', async () => {
@@ -422,7 +433,9 @@ describe('the sheet it is written in', () => {
 
 it('hangs once, in the layout, before everything else that is drawn', () => {
   const layout = read('app/layout.tsx');
-  expect(layout.match(/<WallWear gym=\{gymWearToday\(\)\} \/>/g)).toHaveLength(1);
+  expect(layout.match(/<WallWear gym=\{worn\} \/>/g)).toHaveLength(1);
+  // Beside the profile, which every first page waits for anyway, and not after it.
+  expect(layout).toContain('await Promise.all([getOperatingOrganizationProfileOrNull(), gymWearToday()])');
   expect(layout.indexOf('<WallWear ')).toBeLessThan(layout.indexOf('<GlobalRoleHeader />'));
   expect(layout.indexOf('<WallWear ')).toBeGreaterThan(layout.indexOf('<PlateVariantGround>'));
 });
