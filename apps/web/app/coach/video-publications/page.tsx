@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -8,7 +8,10 @@ import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { fetchCoachVideoPage, readCoachVideosThrough } from '@/lib/coachVideoList';
 import ClusterNav from '@/components/ClusterNav';
+import { useRoomLook } from '@/components/look/roomLook';
 import { beginOlderRead, endOlderRead, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
+
+import s from './FilmLibrary.module.css';
 
 interface VideoPublication {
   publication_id: string;
@@ -115,8 +118,35 @@ function nextStep(pub: VideoPublication, isSubmitter: boolean | null): string {
   return 'Waiting on an organization admin to record a compliance check.';
 }
 
+/** Tabbed back into, a field a coach types in is scrolled only as far as its caret, which leaves its top under the app's
+ *  bar: bring all of it clear. By the keyboard only, so a press with a finger never moves the page under itself. */
+function clearOfTheBar(event: KeyboardEvent<HTMLElement>) {
+  if (event.key === 'Tab') event.currentTarget.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** What stands on the lending counter: a hand stamp and its pad. A drawing, which says nothing and has no date on it. */
+function StampAndPad() {
+  return (
+    <svg className={s.handstamp} viewBox="0 0 260 170" aria-hidden="true" focusable="false">
+      <path d="M8 150h244v12H8z" fill="#0d0a07" opacity=".55" />
+      <path d="M118 118h126v32H118z" fill="#8b8e89" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M118 118h126v9H118z" fill="#d5d6d1" /><path d="M128 106h106v14H128z" fill="#7a1510" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M130 100 146 44h88l-4 56z" fill="#5b5e5a" stroke="#0d0a07" strokeWidth="4" /><path d="M150 52h76l-3 40h-84z" fill="#6d706b" />
+      <path d="M20 122h78v28H20z" fill="#2a1809" stroke="#0d0a07" strokeWidth="4" /><path d="M28 100h62v24H28z" fill="#b98a35" stroke="#0d0a07" strokeWidth="4" /><path d="M28 100h62v7H28z" fill="#f0c266" />
+      <path d="M50 58h18v44H50z" fill="#8b8e89" stroke="#0d0a07" strokeWidth="4" />
+      <path d="M36 34c0-34 46-34 46 0 0 16-10 18-10 30H46c0-12-10-14-10-30z" fill="#7d3a1c" stroke="#0d0a07" strokeWidth="4" /><path d="M46 28c2-12 12-14 18-12" fill="none" stroke="#e0a070" strokeWidth="5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export default function CoachVideoPublicationsPage() {
   const session = usePilotSession();
+  // The lending counter, or the page as it was: one page and one set of reads and presses, dressed two ways.
+  const rebuilt = useRoomLook('filmLibrary') === 'new';
+  const wear = (old: string | undefined, dressed?: string) => (rebuilt ? dressed : old);
+  const paper = rebuilt ? '' : undefined;
+  const fields = useId();
+  const wire = (name: string) => (rebuilt ? `${fields}-${name}` : undefined);
   const [publications, setPublications] = useState<VideoPublication[]>([]);
   const [videos, setVideos] = useState<VideoSession[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
@@ -139,6 +169,23 @@ export default function CoachVideoPublicationsPage() {
   /* Whether the video list READ failed. Without it a failed read leaves the
      picker empty under "No videos linked to an athlete yet". */
   const [videosUnreadable, setVideosUnreadable] = useState(false);
+
+  /* Whether each list was ever read. Until it was, the counter says Loading,
+     never that there is nothing. */
+  const [publicationsRead, setPublicationsRead] = useState(false);
+  const [videosRead, setVideosRead] = useState(false);
+
+  /* A press that was refused is told of at the head of the page, and the
+     button can be far below it: each refusal is brought into sight. */
+  const [refusals, setRefusals] = useState(0);
+  const refusalRef = useRef<HTMLParagraphElement>(null);
+  const refuse = (message: string) => {
+    setErrorMessage(message);
+    setRefusals((before) => before + 1);
+  };
+  useEffect(() => {
+    if (rebuilt && refusals > 0) refusalRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [rebuilt, refusals]);
 
   /* The video list is the newest page of the gym's clips (COACHREACH-1 PR c;
      REVIEW-3P 30C-F2), and the picker keeps only the ready ones with an
@@ -181,6 +228,7 @@ export default function CoachVideoPublicationsPage() {
     const data = (await res.json()) as { items?: VideoPublication[] };
     if (mine !== listTicket.current) return;
     setPublications(data.items ?? []);
+    setPublicationsRead(true);
     setPublicationsUnreadable(false);
   };
 
@@ -203,6 +251,7 @@ export default function CoachVideoPublicationsPage() {
         const pubData = (await pubRes.json()) as { items?: VideoPublication[] };
         if (!signal.aborted && mine === listTicket.current) {
           setPublications(pubData.items ?? []);
+          setPublicationsRead(true);
           setPublicationsUnreadable(false);
         }
       } else if (!signal.aborted && mine === listTicket.current) {
@@ -220,6 +269,7 @@ export default function CoachVideoPublicationsPage() {
           setVideosMore(vidPage.more);
           setOlderVideosFailed(false);
         }
+        setVideosRead(true);
         setVideosUnreadable(false);
       } else if (!signal.aborted) {
         setVideosUnreadable(true);
@@ -282,7 +332,7 @@ export default function CoachVideoPublicationsPage() {
 
   const handleCreatePublication = async () => {
     if (!selectedVideo || !formData.title) {
-      setErrorMessage('Please select video and enter title');
+      refuse('Please select video and enter title');
       return;
     }
 
@@ -313,7 +363,7 @@ export default function CoachVideoPublicationsPage() {
 
       await loadPublications();
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Failed to create publication');
+      refuse(error instanceof Error ? error.message : 'Failed to create publication');
     }
   };
 
@@ -337,7 +387,7 @@ export default function CoachVideoPublicationsPage() {
 
       setErrorMessage('');
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Failed to submit for review');
+      refuse(error instanceof Error ? error.message : 'Failed to submit for review');
     } finally {
       // Reload on every terminal outcome, not only success: a 409 means this
       // row's rendered state is stale, and leaving it would keep a Submit
@@ -372,7 +422,7 @@ export default function CoachVideoPublicationsPage() {
       setErrorMessage('');
       await loadPublications();
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Failed to publish');
+      refuse(error instanceof Error ? error.message : 'Failed to publish');
       // A refusal can mean the row on screen is stale (it moved, or its
       // consent was withdrawn): read the list again so the row says why
       // (CONSENTFIX-1 16G-F3). The refusal stays on screen.
@@ -384,28 +434,29 @@ export default function CoachVideoPublicationsPage() {
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/video-publications" allowedRoles={['coach']} room="floor" showShellHeader={false}>
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={wear('space-y-[var(--s5)]', s.room)}>
+        <header className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
+          {rebuilt ? <StampAndPad /> : null}
           <p className="t-eyebrow">Video Management</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Video Publications</h1>
           <ClusterNav cluster="film" />
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <p className={wear('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', s.lead)}>
             Publish coaching videos to the research library. You create the publication and submit it for review, an
             organization admin records a compliance check, and a passing check clears it for you to publish.
           </p>
-          <ol className="mt-[var(--s3)] space-y-1 text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+          <ol className={wear('mt-[var(--s3)] space-y-1 text-[length:var(--t-xs)] text-[color:var(--bone-300)]', s.steps)} data-paper={paper}>
             <li>1. You create the publication from a released video. It starts as a draft.</li>
             <li>2. You submit the draft for review when it is ready.</li>
             <li>3. An organization admin records a compliance check against it.</li>
             <li>4. A passing check approves it; a failing check rejects it.</li>
             <li>5. You publish an approved publication to the research library.</li>
           </ol>
-          {errorMessage ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{errorMessage}</p> : null}
+          {errorMessage ? <p ref={refusalRef} role={wear(undefined, 'alert')} data-paper={paper} className={wear('mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]', s.refused)}>{errorMessage}</p> : null}
         </header>
 
         {/* Create Publication Form */}
-        <div>
-          <div className="flex items-center justify-between gap-[var(--s3)] mb-[var(--s4)]">
+        <div className={wear(undefined, s.counter)}>
+          <div className={wear('flex items-center justify-between gap-[var(--s3)] mb-[var(--s4)]', s.rail)}>
             <h2 className="t-command text-[length:var(--t-lg)]">Create Publication</h2>
             <button
               onClick={() => setShowCreateForm(!showCreateForm)}
@@ -416,11 +467,12 @@ export default function CoachVideoPublicationsPage() {
           </div>
 
           {showCreateForm && (
-            <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
+            <div className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]', s.slip)} data-paper={paper}>
               <div className="field">
-                <label className="t-label">Select Video</label>
+                <label className="t-label" htmlFor={wire('video')}>Select Video</label>
                 <select
                   ref={videoPickerRef}
+                  id={wire('video')}
                   value={selectedVideo}
                   onChange={(e) => setSelectedVideo(e.target.value)}
                   className="select"
@@ -437,6 +489,8 @@ export default function CoachVideoPublicationsPage() {
                     The video list could not be read, so this cannot say whether any footage is ready to publish.
                     Reload to try again.
                   </p>
+                ) : rebuilt && !videosRead ? (
+                  <p>Loading…</p>
                 ) : publishableVideos.length === 0 && !videosMore ? (
                   <p className="t-muted mt-[var(--s2)] text-[color:var(--bone-300)]">
                     No videos linked to an athlete yet. Upload footage with an athlete on it from Video Analysis.
@@ -459,9 +513,11 @@ export default function CoachVideoPublicationsPage() {
                 ) : null}
               </div>
               <div className="field">
-                <label className="t-label">Title</label>
+                <label className="t-label" htmlFor={wire('title')}>Title</label>
                 <input
                   type="text"
+                  id={wire('title')}
+                  onKeyUp={rebuilt ? clearOfTheBar : undefined}
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                   placeholder="Publication title..."
@@ -469,8 +525,10 @@ export default function CoachVideoPublicationsPage() {
                 />
               </div>
               <div className="field">
-                <label className="t-label">Description</label>
+                <label className="t-label" htmlFor={wire('description')}>Description</label>
                 <textarea
+                  id={wire('description')}
+                  onKeyUp={rebuilt ? clearOfTheBar : undefined}
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   placeholder="Publication description..."
@@ -479,8 +537,9 @@ export default function CoachVideoPublicationsPage() {
                 />
               </div>
               <div className="field">
-                <label className="t-label">Publication Type</label>
+                <label className="t-label" htmlFor={wire('type')}>Publication Type</label>
                 <select
+                  id={wire('type')}
                   value={formData.publication_type}
                   onChange={(e) => setFormData({ ...formData, publication_type: e.target.value })}
                   className="select"
@@ -491,9 +550,11 @@ export default function CoachVideoPublicationsPage() {
                 </select>
               </div>
               <div className="field">
-                <label className="t-label">Tags (comma-separated)</label>
+                <label className="t-label" htmlFor={wire('tags')}>Tags (comma-separated)</label>
                 <input
                   type="text"
+                  id={wire('tags')}
+                  onKeyUp={rebuilt ? clearOfTheBar : undefined}
                   value={formData.tags}
                   onChange={(e) => setFormData({ ...formData, tags: e.target.value })}
                   placeholder="technique, footwork, defense"
@@ -511,25 +572,29 @@ export default function CoachVideoPublicationsPage() {
         </div>
 
         {/* Publications List */}
-        <section>
-          <h2 className="t-command mb-[var(--s4)] text-[length:var(--t-lg)]">
+        <section className={wear(undefined, s.counter)}>
+          <h2 className={wear('t-command mb-[var(--s4)] text-[length:var(--t-lg)]', s.name)}>
             {/* A count of a list that failed to load is not a count. */}
-            Publications ({publicationsUnreadable ? 'unavailable' : publications.length})
+            {rebuilt && !publicationsRead && !publicationsUnreadable
+              ? 'Publications'
+              : <>Publications ({publicationsUnreadable ? 'unavailable' : publications.length})</>}
           </h2>
-          <div className="space-y-[var(--s3)]">
+          <div className={wear('space-y-[var(--s3)]', s.tins)}>
             {/* Said whether the list is empty or not. A failed RELOAD leaves the
                 previous answer on screen, which after a write is worse than an
                 empty list: the page has just reported the write succeeded, so
                 a stale row reads as confirmation of it. */}
             {publicationsUnreadable && (
-              <p className="t-body text-[var(--restricted-ink)]">
+              <p className={wear('t-body text-[var(--restricted-ink)]', s.unread)} data-paper={paper}>
                 Your publications could not be read. Anything shown below may be out of date, and
                 this is not a statement that you have published none — check before publishing
                 again.
               </p>
             )}
-            {publications.length === 0 && !publicationsUnreadable ? (
-              <p className="t-body text-[color:var(--bone-300)]">No publications yet.</p>
+            {rebuilt && !publicationsRead && !publicationsUnreadable ? (
+              <p className={s.scrap} data-paper="">Loading…</p>
+            ) : publications.length === 0 && !publicationsUnreadable ? (
+              <p className={wear('t-body text-[color:var(--bone-300)]', s.scrap)} data-paper={paper}>No publications yet.</p>
             ) : (
               publications.map((pub) => {
                 // Not cleared once its consent is withdrawn: publish refuses it, so no button (10E-F2).
@@ -541,47 +606,75 @@ export default function CoachVideoPublicationsPage() {
                 // and controls hold back rather than flashing the wrong claim.
                 const ownership = session.loading ? null : isSubmitter;
 
+                const about = (
+                  <>
+                    <p className={wear('font-semibold text-[color:var(--bone-100)]', s.title)}>{pub.title}</p>
+                    <p className={wear('t-muted text-[color:var(--bone-300)]')}>{pub.description}</p>
+                    <div className={wear('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.marks)}>
+                      <span className={`badge badge--${statusTone(pub.status)}`}>
+                        <i>{STATUS_GLYPH[statusTone(pub.status)]}</i>
+                        {pub.status}
+                      </span>
+                      <span className={`badge badge--${complianceTone(pub.compliance_check_status)}`}>
+                        <i>{STATUS_GLYPH[complianceTone(pub.compliance_check_status)]}</i>
+                        checks: {pub.compliance_check_status}
+                      </span>
+                    </div>
+                  </>
+                );
+                const standing = (
+                  <>
+                    <p className={wear('t-muted mt-[var(--s3)] text-[color:var(--bone-300)]')}>{nextStep(pub, ownership)}</p>
+                    {cleared && ownership === false ? (
+                      <p className={wear('t-muted mt-[var(--s2)] text-[color:var(--bone-300)]')}>
+                        Another coach submitted this one, so only they or an organization admin can publish it.
+                      </p>
+                    ) : null}
+                  </>
+                );
+                const presses = (
+                  <>
+                    {pub.status === 'draft' && ownership === true ? (
+                      <button
+                        onClick={() => { void handleSubmitForReview(pub.publication_id); }}
+                        disabled={submittingId === pub.publication_id}
+                        className="btn disabled:opacity-50"
+                      >
+                        {submittingId === pub.publication_id ? 'Submitting...' : 'Submit for review'}
+                      </button>
+                    ) : null}
+                    {cleared && ownership === true ? (
+                      <button
+                        onClick={() => { void handlePublish(pub.publication_id, pub.video_session_id); }}
+                        disabled={publishingId === pub.publication_id}
+                        className="btn disabled:opacity-50"
+                      >
+                        {publishingId === pub.publication_id ? 'Publishing...' : 'Publish'}
+                      </button>
+                    ) : null}
+                  </>
+                );
+
+                if (rebuilt) {
+                  // Every tin is shut. The strap is off only what is on the library's shelf; why, the words say.
+                  const onTheShelf = pub.status === 'published' && pub.publication_type !== 'private_archive';
+                  return (
+                    <div key={pub.publication_id} className={`${s.tin} ${onTheShelf ? '' : s.strapped}`}>
+                      <div className={s.card} data-paper="">{about}</div>
+                      <div className={s.side}>
+                        <div className={s.label} data-paper="">{standing}{presses}</div>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div key={pub.publication_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                     <div className="flex items-start justify-between gap-[var(--s4)]">
                       <div className="flex-1">
-                        <p className="font-semibold text-[color:var(--bone-100)]">{pub.title}</p>
-                        <p className="t-muted text-[color:var(--bone-300)]">{pub.description}</p>
-                        <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
-                          <span className={`badge badge--${statusTone(pub.status)}`}>
-                            <i>{STATUS_GLYPH[statusTone(pub.status)]}</i>
-                            {pub.status}
-                          </span>
-                          <span className={`badge badge--${complianceTone(pub.compliance_check_status)}`}>
-                            <i>{STATUS_GLYPH[complianceTone(pub.compliance_check_status)]}</i>
-                            checks: {pub.compliance_check_status}
-                          </span>
-                        </div>
-                        <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">{nextStep(pub, ownership)}</p>
-                        {cleared && ownership === false ? (
-                          <p className="t-muted mt-[var(--s2)] text-[color:var(--bone-300)]">
-                            Another coach submitted this one, so only they or an organization admin can publish it.
-                          </p>
-                        ) : null}
+                        {about}
+                        {standing}
                       </div>
-                      {pub.status === 'draft' && ownership === true ? (
-                        <button
-                          onClick={() => { void handleSubmitForReview(pub.publication_id); }}
-                          disabled={submittingId === pub.publication_id}
-                          className="btn disabled:opacity-50"
-                        >
-                          {submittingId === pub.publication_id ? 'Submitting...' : 'Submit for review'}
-                        </button>
-                      ) : null}
-                      {cleared && ownership === true ? (
-                        <button
-                          onClick={() => { void handlePublish(pub.publication_id, pub.video_session_id); }}
-                          disabled={publishingId === pub.publication_id}
-                          className="btn disabled:opacity-50"
-                        >
-                          {publishingId === pub.publication_id ? 'Publishing...' : 'Publish'}
-                        </button>
-                      ) : null}
+                      {presses}
                     </div>
                   </div>
                 );
@@ -590,7 +683,7 @@ export default function CoachVideoPublicationsPage() {
           </div>
         </section>
 
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div className={wear('flex flex-wrap gap-[var(--s3)]', s.doors)}>
           <Link href="/coach/video-analysis" className="btn btn--ghost">
             Back to Video Analysis
           </Link>

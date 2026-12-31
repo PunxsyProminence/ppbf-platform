@@ -399,6 +399,9 @@ about 30 minutes, stop and say so before the run.
 Steps 2 and 3 need no commit between them. Commit only files in `results/repeat_lesson/` during the run: a later step
 refuses if the code or the pre-registration has changed. To try a command: `--tiny --out <a folder outside research/sim>` before it.
 
+The study ran once, in December 2026, with `--processes 6`. `repeat_lesson_tables.py` checks its 89 files and builds
+`results/repeat_lesson/tables.md` from them, and `docs/current/SHADOW_REPEAT_LESSON_DESIGN.md` says what they mean.
+
 - `repeat_sim/rules.py`: the twins. `golden/lesson_repeat.json` (the lesson engine and the label step) and `golden/lesson_start.json` (the SQL
   behind SIA-23) hold them to the app; the file says which two parts have no app code to hold them.
 - `repeat_sim/season.py`: one athlete and the coach. `repeat_sim/run.py`: the cells, the counts and the rule.

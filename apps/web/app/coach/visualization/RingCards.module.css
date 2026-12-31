@@ -1,0 +1,71 @@
+/* GUIDED VISUALIZATION: the ring cards. The exposure is a stack of big show cards on an easel under one lamp, the kind
+   that is walked round the ring between rounds: the round is on the band across the top, and the coach reads what is on
+   the card and turns to the next. What the coach asked for on the side is a slip taped to the card. Drawn here; no
+   photograph, no logo. Buttons, fields and lettering are the house look's. */
+
+.room { max-width: 1080px; margin: 0 auto; }
+.room :is(a, button, textarea, [tabindex]) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+
+@media screen {
+  .room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; padding-bottom: 20px; font-size: 21px; line-height: 1.45; }
+  .room > * { min-width: 0; }
+  /* The last thing said, on a strip: always there for a screen reader, a strip only when there is something on it. */
+  .heard.heard { justify-self: start; margin: 0 0 -10px; padding: 11px 20px 12px; background: #17100b; box-shadow: 0 0 0 2px #ffd98c; color: #ffd98c; font: 700 20px/1.35 var(--font-body); }
+  .heard.heard:empty { padding: 0; margin-bottom: -30px; box-shadow: none; }
+  .top > p { font-size: 20px; }
+  .top > .about { max-width: 66ch; margin-top: 14px; font-size: 20px; line-height: 1.45; }
+
+  /* The easel: a lamp over it, the stack of cards on its ledge, two legs. */
+  .card.card::before { content: ''; position: absolute; bottom: calc(100% + 14px); left: 50%; width: 150px; height: 66px; translate: -50% 0; background: radial-gradient(ellipse 34px 9px at 50% 59px, #fff6cf 0 60%, rgb(255 220 130 / .6) 80%, transparent), linear-gradient(#17100b, #17100b) 50% 0 / 5px 20px no-repeat, linear-gradient(90deg, #14301f, #3d7350 40%, #0f2417) 50% 18px / 120px 40px no-repeat; clip-path: polygon(48% 0, 52% 0, 52% 28%, 60% 32%, 92% 88%, 92% 100%, 8% 100%, 8% 88%, 40% 32%, 48% 28%); }
+  .card.card { position: relative; margin-top: 70px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 0 34px 38px; border: 6px solid #17100b; background: radial-gradient(ellipse at 50% -10%, rgb(255 246 200 / .9), transparent 62%), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: 7px 7px 0 -1px #e2d8bd, 7px 7px 0 1px #17100b, 14px 14px 0 -1px #d2c6a6, 14px 14px 0 1px #17100b, 0 30px 34px rgb(0 0 0 / .7); }
+  .card.card::after { content: ''; position: absolute; inset: calc(100% + 20px) -22px auto; height: 22px; background: linear-gradient(#b98552, #7d5230 40%, #3f2514); box-shadow: 0 10px 12px rgb(0 0 0 / .6); }
+  .band.band { --ink: #fff8e6; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin: 0 -34px 6px; padding: 14px 30px 15px; border-bottom: 6px solid #17100b; background: #a3211a; color: #fff8e6; }
+  .band > .phase { font: 400 27px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+  .band > .count { font: 800 21px/1.2 var(--font-body); }
+  .title { margin-top: 26px; font-size: clamp(34px, 5vw, 56px); }
+  .band + .title { margin-top: 0; }
+  .say { max-width: 66ch; font-size: 23px; line-height: 1.45; }
+  .aside { max-width: 66ch; font-size: 20px; }
+  .small.small { font: 800 20px/1.35 var(--font-body); }
+  .held.held { padding: 12px 18px; border-left: 12px solid #17100b; background: #ffd98c; font: 800 20px/1.4 var(--font-body); }
+  .list { display: grid; gap: 10px; margin: 0; padding: 0 0 0 28px; list-style: disc; }
+  .list > li { font-size: 22px; line-height: 1.4; }
+  .list > li::marker { color: #a3211a; }
+  .rules { display: grid; gap: 12px; padding-top: 20px; border-top: 3px solid #17100b; }
+  .go { justify-self: start; }
+
+  .request { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 16px; padding-top: 20px; border-top: 3px dashed #17100b; }
+  .resource.resource { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; margin-top: 14px; padding: 34px 26px 26px; background: #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: 0 8px 14px rgb(0 0 0 / .45); }
+  .resource::before { content: ''; position: absolute; top: -15px; left: calc(50% - 70px); width: 140px; height: 36px; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
+  .resourceName { font-size: 26px; line-height: 1.15; }
+  .answers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .answer > p { font-size: 21px; font-weight: 700; }
+  .answer > textarea { width: 100%; min-width: 0; min-height: 96px; font-size: 21px; line-height: 1.4; }
+
+  .turn { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 26px; }
+
+  /* Where the script comes from: the slip kept with the cards. */
+  .source.source { display: grid; gap: 10px; margin-top: 30px; padding: 24px 26px; background: #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: 0 10px 16px rgb(0 0 0 / .55); font-size: 20px; line-height: 1.42; overflow-wrap: anywhere; }
+
+  @media (max-width: 767px) {
+    .room { gap: 26px; }
+    .card.card { padding: 0 16px 28px; border-width: 4px; margin-right: 12px; box-shadow: 5px 5px 0 -1px #e2d8bd, 5px 5px 0 1px #17100b, 10px 10px 0 -1px #d2c6a6, 10px 10px 0 1px #17100b, 0 24px 28px rgb(0 0 0 / .7); }
+    .card.card::after { inset-inline: -6px -14px; }
+    .band.band { margin-inline: -16px; padding: 12px 16px 13px; border-bottom-width: 4px; }
+    .band > .phase { font-size: 24px; }
+    .say { font-size: 21px; }
+    .list > li { font-size: 20px; }
+    .resource.resource { padding-inline: 16px; }
+    .source.source { padding: 20px 16px; }
+  }
+  /* A short window (a phone on its side, a page zoomed right in) keeps its few lines for the page. */
+  @media (max-height: 560px) { .room :is(a, button, textarea, [tabindex]) { scroll-margin-block: 24vh; } }
+  @media (forced-colors: active) { .card.card, .resource.resource, .source.source { border: 3px solid; } }
+}
+/* On paper it is the script. */
+@media print {
+  .room, .room :is(h1, h2, h3, p, li) { background: none; color: #000; text-shadow: none; }
+  .room > * + *, .card > * + * { margin-top: 14px; }
+  .list { padding-left: 26px; list-style: disc; }
+}

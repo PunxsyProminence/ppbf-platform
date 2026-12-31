@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
-  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionsSinceTier, type CodedReading,
+  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier, type CodedReading,
 } from './lessonTestedRange';
 import { patternWindowPhase } from './patterns/tiers';
 
@@ -162,6 +162,28 @@ describe('the baseline window', () => {
     // From the first moment of that day to its last.
     expect(dated(at(103, '00:00:00'), at(103))).toBe(false);
     expect(dated(at(103, '17:59:00'), new Date(Date.parse(at(104, '00:00:00')) - 1).toISOString())).toBe(false);
+  });
+
+  test('a session with readings on two gym days that are not next to each other, one of them from the window\'s start on', () => {
+    const dated = (...times: string[]) => sessionDatedDaysApart([...on(16, 97, 110), ...session('one', ...times)], at(90, '00:00:00'));
+    expect(dated(at(100))).toBe(false);
+    // Two days in a row, by a minute or by nearly two days; then a day between them, by just over one day.
+    expect(dated(at(100, '23:59:00'), at(101, '00:00:00'))).toBe(false);
+    expect(dated(at(100, '00:00:00'), at(101, '23:59:00'))).toBe(false);
+    expect(dated(at(100, '23:59:00'), at(102, '00:00:00'))).toBe(true);
+    // Three days in a row: the first and the last are not next to each other. Whatever the order.
+    expect(dated(at(102), at(100), at(101))).toBe(true);
+    expect(dated(at(100), at(100), at(-300))).toBe(true);
+    // A year below 1000 gives a day that cannot be counted, whichever chance has it (8230344996).
+    expect(dated(at(100), '0026-09-09T22:00:00.000Z')).toBe(true);
+    expect(dated(at(100, '09:00:00'), at(100), '0999-09-09T22:00:00.000Z')).toBe(true);
+    // Read from the window's first moment on; a session wholly before it is not.
+    expect(dated(at(80), at(90, '00:00:00'))).toBe(true);
+    expect(dated(at(80), new Date(Date.parse(at(90, '00:00:00')) - 1).toISOString())).toBe(false);
+    // The clocks go back on 1 November 2026: a day of 25 hours is still one day.
+    const [saturday, sunday, monday] = ['2026-10-31T23:59:00', '2026-11-01T23:59:00', '2026-11-02T00:00:00'].map((time) => parseInstantAsGymTime(time)!.toISOString());
+    const across = (...times: string[]) => sessionDatedDaysApart(session('one', ...times), at(0));
+    expect([across(saturday, sunday), across(sunday, monday), across(saturday, monday)]).toEqual([false, false, true]);
   });
 
   describe('the days several lessons are judged on together', () => {
