@@ -1289,6 +1289,12 @@ describe('no wrong date or time gives a label that the right record does not (82
       expect([engineRuns, watches].map((each) => each.mock.calls.length)).toEqual([3, 3]);
     });
 
+    test('a failed capture does not say which day a session was on', () => {
+      const failed = { ...session(45, 0)[0], observation_id: 'failed', episode_id: 'failed', observed_at: at(46), source_quality: 'failed' as const };
+      expect(judged({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, failed] }).map(said)).toEqual([[[], 'standing', 'improved_after']]);
+      expect([engineRuns, watches].map((each) => each.mock.calls.length)).toEqual([1, 1]);
+    });
+
     test('a session is the gym\'s: the other athletes\' readings of it show that one athlete\'s have a wrong date', () => {
       // One coach alone codes two athletes in each of 33 classes. One class fewer, and enough would be coded by both for a look.
       const classes = Array.from({ length: 33 }, (_, each) => ['athlete-5', 'athlete-6'].map((athlete) => ({
