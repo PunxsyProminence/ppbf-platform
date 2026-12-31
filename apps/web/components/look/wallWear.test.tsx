@@ -9,12 +9,14 @@
 import '@testing-library/jest-dom';
 import { act, render, waitFor } from '@testing-library/react';
 import { usePathname } from 'next/navigation';
+import { renderToString } from 'react-dom/server';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { LOOK_KEY } from './looks';
 import { ROOMS } from './roomOf';
 import WallWear from './WallWear';
+import { playWear } from './wearShare';
 import { beside, buttons, PLACES, post, rope, sheets, wall } from './wear/compose';
 import { landed, MARKS, MOCKUP, staysClean } from './wear/marks';
 import { HANG, NARROW, WIDE } from './wear/paper';
@@ -82,6 +84,31 @@ describe('the share', () => {
   it('is never more than the whole', async () => {
     const page = await open('/coach?wear=400');
     await waitFor(() => expect(layer(page)).toHaveAttribute('data-landed', String(MARKS.length)));
+  });
+
+  it("is the gym's, handed in by the layout; an address of this tab lies over it, nothing among them", async () => {
+    window.history.replaceState(null, '', '/coach');
+    const page = render(<WallWear gym={0.5} />);
+    await waitFor(() => expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.5))));
+    page.unmount();
+    window.history.replaceState(null, '', '/coach?wear=0');
+    expect(layer(render(<WallWear gym={0.5} />))).toBeNull();
+  });
+
+  it('is what Play says while it plays, and the real one again after it', async () => {
+    window.history.replaceState(null, '', '/coach');
+    const page = render(<WallWear gym={0.25} />);
+    await waitFor(() => expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.25))));
+    act(() => playWear(0.9));
+    expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.9)));
+    act(() => playWear(0));
+    expect(layer(page)).toBeNull();
+    act(() => playWear(null));
+    await waitFor(() => expect(layer(page)).toHaveAttribute('data-landed', String(landed(0.25))));
+  });
+
+  it('is not drawn by the server, which would work it out for every page it sends', () => {
+    expect(renderToString(<WallWear gym={1} />)).toBe('');
   });
 
   it('draws a layer that says nothing, takes nothing and asks for nothing', async () => {
@@ -383,7 +410,7 @@ describe('the sheet it is written in', () => {
 
 it('hangs once, in the layout, before everything else that is drawn', () => {
   const layout = read('app/layout.tsx');
-  expect(layout.match(/<WallWear \/>/g)).toHaveLength(1);
-  expect(layout.indexOf('<WallWear />')).toBeLessThan(layout.indexOf('<GlobalRoleHeader />'));
-  expect(layout.indexOf('<WallWear />')).toBeGreaterThan(layout.indexOf('<PlateVariantGround>'));
+  expect(layout.match(/<WallWear gym=\{gymWearToday\(\)\} \/>/g)).toHaveLength(1);
+  expect(layout.indexOf('<WallWear ')).toBeLessThan(layout.indexOf('<GlobalRoleHeader />'));
+  expect(layout.indexOf('<WallWear ')).toBeGreaterThan(layout.indexOf('<PlateVariantGround>'));
 });

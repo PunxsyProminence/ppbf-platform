@@ -141,7 +141,8 @@ test('an upcoming phase is not badged current, and the running one stays current
   expect(within(running).getByText('current')).toBeTruthy();
   expect(within(next).getByText('upcoming')).toBeTruthy();
   expect(within(next).queryByText('current')).toBeNull();
-  expect(within(running).queryByRole('button', { name: 'End phase' })).toBeNull();
+  expect(within(running).getByRole('button', { name: 'Change the last day' })).toBeTruthy();
+  expect(within(next).getByRole('button', { name: 'Set the last day' })).toBeTruthy();
 });
 
 test('only an upcoming phase can be cancelled, and only after a confirm', async () => {

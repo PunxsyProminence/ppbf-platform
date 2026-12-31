@@ -6,6 +6,7 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { OPERATING_ORGANIZATION_ID } from '@/src/server/pilot/organizationProfileStore';
 import { cancelPhase, endPhase, listPhases, startPhase } from '@/src/server/pilot/programPhases';
 
 export const runtime = 'nodejs';
@@ -38,7 +39,8 @@ export async function GET(request: NextRequest) {
 
     const programName = request.nextUrl.searchParams.get('program_name')?.trim() || undefined;
     const items = await listPhases(principal.organizationId, programName);
-    return NextResponse.json({ items });
+    // The walls, papers and ropes on every page wear with the operating gym's phases (gymWear.ts), and with no other gym's.
+    return NextResponse.json({ items, gym_wears: principal.organizationId === OPERATING_ORGANIZATION_ID });
   } catch (error) {
     return jsonError(error);
   }

@@ -1,0 +1,30 @@
+/**
+ * THE SHARE THAT IS DRAWN, 0 to 1, and what may be laid over the real one, in this tab and for nobody else: Play, on the
+ * page where the gym's dates are picked, while it runs; or `?wear=0` to `?wear=100` on any address, kept for the tab.
+ */
+const KEY = 'ppbf.wear';
+
+let playing: number | null = null;
+const listeners = new Set<() => void>();
+
+/** Lays a share over the real one until it is called with null. */
+export function playWear(share: number | null): void {
+  playing = share;
+  for (const tell of listeners) tell();
+}
+export function subscribeWear(tell: () => void): () => void {
+  listeners.add(tell);
+  return () => { listeners.delete(tell); };
+}
+
+export function wearNow(real: number): number {
+  if (playing !== null) return playing;
+  try {
+    const asked = new URLSearchParams(window.location.search).get('wear');
+    if (asked !== null && /^\d{1,3}$/.test(asked)) window.sessionStorage.setItem(KEY, String(Math.min(100, Number(asked))));
+    const kept = window.sessionStorage.getItem(KEY);
+    return kept === null ? real : Math.min(100, Number(kept) || 0) / 100;
+  } catch {
+    return real; // Storage is blocked in private mode and in some embedded webviews. Wear is never worth breaking a page over.
+  }
+}

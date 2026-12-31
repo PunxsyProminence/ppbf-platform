@@ -5,6 +5,7 @@ import { lazy, Suspense, useSyncExternalStore } from 'react';
 
 import { useRoomLook } from './roomLook';
 import { staysClean } from './wear/marks';
+import { subscribeWear, wearNow } from './wearShare';
 
 /**
  * THE GYM WEARS OVER THE LENGTH OF A PROGRAM: by time, not by how many people come.
@@ -18,33 +19,14 @@ import { staysClean } from './wear/marks';
  */
 const Drawn = lazy(() => import('./wear/DrawnWear'));
 
-const KEY = 'ppbf.wear';
-
 /**
- * THE SHARE OF THE WAY, 0 TO 1, AND THE ONE PLACE IT COMES FROM.
- *
- * The real share is handed in HERE, later: for an athlete, their own logged hours; for
- * everybody else, how far the gym's program is through its weeks. Nothing under ./wear
- * asks where it came from.
- *
- * Until then it is only for whoever looks at the drawing: `?wear=0` to `?wear=100` on any
- * address, kept for that tab.
+ * `gym` IS HOW FAR THE GYM IS THROUGH ITS PROGRAM TODAY, 0 to 1, worked out on the server for every page
+ * (src/server/pilot/gymWear.ts). It is drawn in the browser only, after the page: the server draws no wear.
  */
-function shareNow(): number {
-  try {
-    const asked = new URLSearchParams(window.location.search).get('wear');
-    if (asked !== null && /^\d{1,3}$/.test(asked)) window.sessionStorage.setItem(KEY, String(Math.min(100, Number(asked))));
-    return Math.min(100, Number(window.sessionStorage.getItem(KEY)) || 0) / 100;
-  } catch {
-    return 0; // Storage is blocked in private mode and in some embedded webviews. Wear is never worth breaking a page over.
-  }
-}
-const never = () => () => {};
-
-export default function WallWear() {
+export default function WallWear({ gym = 0 }: { readonly gym?: number }) {
   const pathname = usePathname();
   const newLook = useRoomLook('house') === 'new';
-  const share = useSyncExternalStore(never, shareNow, () => 0);
+  const share = useSyncExternalStore(subscribeWear, () => wearNow(gym), () => 0);
   if (!newLook || share <= 0 || staysClean(pathname)) return null;
   return <Suspense fallback={null}><Drawn share={share} pathname={pathname} /></Suspense>;
 }

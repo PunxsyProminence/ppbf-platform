@@ -19,7 +19,7 @@ export type Kind = 'sheet' | 'button' | 'card' | 'tag' | 'door' | 'pad' | 'brass
 type Named = readonly (readonly [sheet: string, name: string, inside?: string])[];
 /** Sheets of a room's own, by the room's style sheet and the name in it. Only ones without a border: a border picture would take its place (wallWear.test.tsx looks). */
 export const OWN_SHEETS: Named = [
-  ['FamilyFridge', 'note'], ['FrontDesk', 'rack', ' > tbody > tr'], ['FileCabinet', 'note'], ['GearDesk', 'card'], ['GearDesk', 'form'], ['KeyWindow', 'slip'], ['LobbyBoard', 'ask'], ['AthleteCheckInRoom', 'card'],
+  ['BannerPole', 'worn'], ['FamilyFridge', 'note'], ['FrontDesk', 'rack', ' > tbody > tr'], ['FileCabinet', 'note'], ['GearDesk', 'card'], ['GearDesk', 'form'], ['KeyWindow', 'slip'], ['LobbyBoard', 'ask'], ['AthleteCheckInRoom', 'card'],
   ['BackRoom', 'card'], ['BoundBook', 'pasted'], ['CueBoxes', 'card'], ['FilmLibrary', 'scrap'], ['LightBox', 'slip'], ['PlansRoom', 'slip'], ['RedString', 'slip'], ['SignUpBook', 'sheet'], ['TableTopRing', 'card'], ['TemplatesRoom', 'pad'], ['ToolRoll', 'card'],
 ];
 /** Cards that have a frame or a bound side of their own, and nothing drawn after them: worn a little, inside the frame. */

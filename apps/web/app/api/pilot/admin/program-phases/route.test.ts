@@ -50,6 +50,14 @@ const bodyRequest = (method: 'POST' | 'PATCH', body: Record<string, unknown>) =>
 
 const PHASE = { program_name: 'Youth Boxing', phase_name: 'Competition prep', started_on: '2026-03-01' };
 
+test("says whether the walls wear with this gym's phases: the operating gym's, and no other's", async () => {
+  for (const [organizationId, wears] of [['punxsy_prominence', true], ['another-gym', false]] as const) {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach', organizationId }));
+    const said = await (await GET(new NextRequest('http://localhost/api/pilot/admin/program-phases'))).json();
+    expect(said.gym_wears).toBe(wears);
+  }
+});
+
 test('coaches read phases but only admins declare them; athletes and parents have no path', async () => {
   mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
   expect((await GET(new NextRequest('http://localhost/api/pilot/admin/program-phases'))).status).toBe(200);

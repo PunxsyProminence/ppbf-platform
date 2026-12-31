@@ -15,6 +15,7 @@ import {
   getOperatingOrganizationProfileOrNull,
   OrganizationProfileUnavailableError,
 } from "@/src/server/pilot/organizationProfileStore";
+import { gymWearToday } from "@/src/server/pilot/gymWear";
 
 /* Golden-era pass: every face is now served from files in this repo — no
    Google Fonts fetch at build time or run time. That matches the design
@@ -125,7 +126,7 @@ export default async function RootLayout({
           <PlateVariantGround>
             {/* What a program's wear has left on the walls. First, so that it is
                 painted right over the wall and under everything else. */}
-            <WallWear />
+            <WallWear gym={gymWearToday()} />
             <OrganizationProfileProvider profile={gym}>
               <GlobalRoleHeader />
               {children}
