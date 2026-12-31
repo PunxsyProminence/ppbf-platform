@@ -1591,6 +1591,10 @@ const CASES: GoldenCase[] = [
     input: tenBefore([disputed(24, ['09:00:00'], ['c1', 'c2'])]), rules: STRICT, want: { e1: ['OBSERVERS_DIFFER'] },
   },
   {
+    id: 'disputed-new-coach-before', why: 'a session in "before" that coach c2 also saw, with c1 alone after: the coaches differ (a planted fault that dropped these coaches before stayed green without this case)',
+    input: tenBefore([disputed(8, ['09:00:00'], ['c1', 'c2'])]), rules: STRICT, want: { e1: ['OBSERVERS_DIFFER'] },
+  },
+  {
     id: 'disputed-outside-changes-nothing', why: 'sessions with nothing known, on day 3 and day 21, outside both phases: nothing changes',
     input: tenBefore([disputed(3, null, []), disputed(21, null, [])]), rules: STRICT, want: { e1: [] },
     phases: { e1: { before: range(6, 10), after: range(23, 27), sessions: 2, change: 0.05 } },
