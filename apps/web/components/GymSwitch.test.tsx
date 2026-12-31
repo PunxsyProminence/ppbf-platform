@@ -37,7 +37,12 @@ test.each([['one gym', [HERE]], ['no list', reply(500, {})], ['signed out', repl
 
 test('names the gym you are in, and the other with your role there; pressing it lands where that role signs in to', async () => {
   await show([HERE, THERE]);
-  expect(await screen.findByText('Gym One')).toBeInTheDocument();
+  const gym = await screen.findByRole('button', { name: /^Gym: Gym One/ });
+  expect(gym).toHaveAttribute('aria-expanded', 'false');
+  // The other gym is a press away, not a second control on the bar.
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(gym);
+  expect(gym).toHaveAttribute('aria-expanded', 'true');
   const button = screen.getByRole('button', { name: 'Switch to Gym Two (Parent)' });
   fireEvent.click(button);
   fireEvent.click(button);
@@ -54,9 +59,22 @@ test.each([
   ['no answer', async () => { throw new Error('offline'); }, /Could not confirm the switch/],
 ])('a switch that did not happen says so: %s', async (_, answer, words) => {
   await show([HERE, THERE], answer);
-  const button = await screen.findByRole('button', { name: /Switch to Gym Two/ });
+  fireEvent.click(await screen.findByRole('button', { name: /^Gym: Gym One/ }));
+  const button = screen.getByRole('button', { name: /Switch to Gym Two/ });
   fireEvent.click(button);
   expect(await screen.findByRole('alert')).toHaveTextContent(words);
   expect(goTo).not.toHaveBeenCalled();
   expect(button).toBeEnabled();
+});
+
+test('the list shuts on Escape, back on its button, and on a press elsewhere', async () => {
+  await show([HERE, THERE]);
+  const gym = await screen.findByRole('button', { name: /^Gym: Gym One/ });
+  fireEvent.click(gym);
+  fireEvent.keyDown(screen.getByRole('button', { name: /Switch to Gym Two/ }), { key: 'Escape' });
+  expect(screen.queryByRole('button', { name: /Switch to Gym Two/ })).toBeNull();
+  expect(gym).toHaveFocus();
+  fireEvent.click(gym);
+  fireEvent.mouseDown(document.body);
+  expect(screen.queryByRole('button', { name: /Switch to Gym Two/ })).toBeNull();
 });
