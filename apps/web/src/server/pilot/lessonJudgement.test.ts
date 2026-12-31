@@ -10,11 +10,16 @@ import { judgeLessons, type JudgedLesson, type LessonExecution, type LessonRecor
 import * as labelStep from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { APPROVED_LESSON_POLICY_SETS } from './lessonPolicyConverter';
+import * as range from './lessonTestedRange';
 import { evaluateStoredPatternStanding, type StoredBehaviourReading } from './patterns/fromStore';
 import * as calibrationStep from './patterns/lessonCalibration';
 import * as lessonsEngine from './patterns/lessons';
 import * as tiersEngine from './patterns/tiers';
 
+jest.mock('./lessonTestedRange', () => {
+  const actual = jest.requireActual('./lessonTestedRange');
+  return { ...actual, lastDaysTogether: jest.fn(actual.lastDaysTogether) };
+});
 jest.mock('./patterns/lessons', () => {
   const actual = jest.requireActual('./patterns/lessons');
   return { ...actual, evaluateValidatedAthleteLesson: jest.fn(actual.evaluateValidatedAthleteLesson) };
@@ -1493,7 +1498,10 @@ describe('what both reviews of the first version found (8250802210)', () => {
       expect(two.takeBacks[1].restedOn.filter((each) => each.sessionId === 'next').map((each) => each.counted)).toEqual([true, true, true, true, true, true]);
     });
 
-    test('nor does one given on another of the days the lesson\'s last session may have been of', () => {
+    test.each([
+      ['nor does one given on another of the days the lesson\'s last session may have been of', false],
+      ['nor does one of a night on which it had too many possible looks, though its watch went on', true],
+    ])('%s', (_name, tooMany) => {
       // A third of the last class is dated a day early. The coach alone counts on the later of its two days, and not on the earlier.
       const rows = [...PAIR, ...together(-90, -84, -78, -72, -66, -54, 40), ...coachC(session(5, 3, { athlete_id: 'athlete-6' })),
         ...FAULTS.filter((row) => !['athlete-1/24', 'athlete-1/28', 'athlete-1/31'].includes(row.session_key)), ...session(27, 6),
@@ -1501,7 +1509,9 @@ describe('what both reviews of the first version found (8250802210)', () => {
         ...session(-54, 0).map((row) => (row.episode_id.endsWith('/1') ? { ...row, polarity: 'occurrence' as const } : row)),
         ...CLEAR.filter((row) => row.session_key !== 'athlete-1/35'), ...session(35, 0).map((row) => (row.episode_id.endsWith('/1') ? { ...row, polarity: 'occurrence' as const } : row)),
         ...coachC(session(53, 6, { session_key: 'alone' })), ...relapse];
+      if (tooMany) jest.mocked(range.lastDaysTogether).mockReturnValueOnce(null);
       const { one, two, anew } = nights(rows, relapse);
+      expect(one.state === 'no_look' ? one.reasons : one.state).toEqual(tooMany ? ['TOO_MANY_POSSIBLE_LOOKS'] : 'looked');
       expect(one.takeBacks.map((each) => each.sessionId)).toEqual(['alone', 'relapse']);
       expect(one.takeBacks[0].restedOn.filter((each) => each.sessionId === 'alone').map((each) => each.counted)).toEqual([true, true, true, true, true, true]);
       expect([anew, two].map((each) => said(each).slice(0, 3))).toEqual([[[], 'taken_back', 'improved_after'], [[], 'taken_back', 'improved_after']]);

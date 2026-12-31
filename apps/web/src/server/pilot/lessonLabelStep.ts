@@ -301,7 +301,7 @@ export interface LessonTakeBack {
   readonly sessionId: string;
   /** Every reading from the baseline window on, of the whole sessions up to its own, and whether it counted when first named. */
   readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean; readonly datesMoved?: true }[];
-  /** Only in a list the judging hands over: found with moved dates alone (`onOneDay`, lessonJudgement.ts). On a reading: named, and its verdict given, with those alone. */
+  /** Found with moved dates alone (`onOneDay`, lessonJudgement.ts). On a reading: named, and its verdict given, with those alone. `takeBacksTogether` sets it. */
   readonly datesMoved?: true;
 }
 
@@ -405,8 +405,9 @@ type WatchInput = LessonLabelInput & {
    */
   readonly counting: ReadonlyMap<string, ReadonlySet<string>>;
   /**
-   * Every lesson's take-backs from this function's last answers (`saved`), by the lesson's current execution id (a corrected record has a
-   * new one), whole. A reading named there keeps the verdict it was first given (call O).
+   * Every lesson's take-backs as they were last stored (`takeBacksTogether`), by the lesson's current execution id (a corrected record has a
+   * new one): whole, but for the record as it is dated only what `takeBacksAsDated` leaves. A reading named there keeps the verdict it was
+   * first given (call O).
    */
   readonly savedTakeBacks: ReadonlyMap<string, readonly LessonTakeBack[]>;
   /** The gym days with a recorded visit (pilot.attendance_reconciled, status 'present') from the lesson's start on. Null when not read. */

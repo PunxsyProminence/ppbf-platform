@@ -426,6 +426,8 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
       });
       return { answer: { state: mine.state, executionId, look: mine.look, watch, datesMoved }, saved };
     };
+    // Its take-backs go with it, and those of no other: another day has another window, and who counted in that one is not for this one to keep.
+    const strictestOf = (asked: readonly ReturnType<typeof ask>[]) => asked.reduce((left, right) => (leniencyOf(right.answer) < leniencyOf(left.answer) ? right : left));
     // No look on one of its days: a label would not stand on every day, whatever the others show.
     const without = own.find((look) => look.state === 'no_look');
     if (without?.state === 'no_look') return { answer: Object.freeze({ ...none(...without.reasons), executionId, datesMoved }), found: [] };
@@ -435,10 +437,8 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
     if (ways === null) {
       // Its take-backs still: its own watch on each of its days, each other lesson closed as early as it can have been.
       const soonest = new Map(record.executions.map((each) => [each, looks.get(each)!.reduce((left, right) => (closesAt(forLabel(each, right)) < closesAt(forLabel(each, left)) ? right : left))]));
-      return {
-        answer: Object.freeze({ ...none('TOO_MANY_POSSIBLE_LOOKS'), executionId, datesMoved }),
-        found: own.flatMap((mine) => (mine.state === 'no_look' ? [] : [ask(mine, (each) => (each === execution ? mine : soonest.get(each)!)).saved])),
-      };
+      const watched = strictestOf(own.flatMap((mine) => (mine.state === 'no_look' ? [] : [ask(mine, (each) => (each === execution ? mine : soonest.get(each)!))])));
+      return { answer: Object.freeze({ ...none('TOO_MANY_POSSIBLE_LOOKS'), executionId, datesMoved }), found: [watched.saved] };
     }
     // The days of those that can only refuse are not multiplied. For each day of this lesson's own, all of them are put on their first
     // day in one round, on their second in the next, beside the first of the ways that has that day of this lesson's.
@@ -457,8 +457,7 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
       const mine = lookOf(execution);
       return mine.state === 'no_look' ? [] : [ask(mine, lookOf)];
     });
-    // Only the take-backs of the answer it gives: another day has another window, and who counted in that one is not for this one to keep.
-    const given = answers.reduce((left, right) => (leniencyOf(right.answer) < leniencyOf(left.answer) ? right : left));
+    const given = strictestOf(answers);
     return { answer: Object.freeze(given.answer), found: [given.saved] };
   };
 
