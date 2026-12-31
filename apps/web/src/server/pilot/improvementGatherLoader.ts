@@ -17,9 +17,9 @@
  * ONE READ OF THE VERSIONS (App Overwatch's ruling 2, 8233317809 on #3212, D-05). Every library row is read in one
  * REPEATABLE READ, read-only snapshot, one statement at a time, so a version published or retired while the list is
  * read cannot pair a step, link or level with a version it was not read with. A read that fails inside the snapshot
- * ends it, and the next read throws, so the list is refused, never given wrong. This loader's own label read alone runs
+ * aborts it, and the next read throws, so the list is refused, never given wrong. This loader's own label read alone runs
  * under a savepoint, so its failure gives "not checked" marks and the list is still given. The issue rule's label read
- * (getDrillWithDetail, for a step on an older version) catches its own failure with no savepoint: that ends the
+ * (getDrillWithDetail, for a step on an older version) catches its own failure with no savepoint: that aborts the
  * snapshot, and the list is refused. The limits are read first, outside it, for the athlete asked; a reading that
  * names another athlete is refused, since the pure module has no athlete id to compare it with. The 7-day number
  * carries no id: it comes from the same call.
