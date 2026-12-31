@@ -1,0 +1,263 @@
+/**
+ * Raw facts around a piece of work, second part, PR 2b (ALGO-IMPROVE slice 7, docs/current/SHADOW_IMPROVE_DESIGN.md
+ * sections 3.1 and 4.2; App Overwatch 8226800880, 8227065640, 8227183934 items 7 to 9 and 8252343788 on #3005). Pure:
+ * stored rows in, facts out. No query, no clock, no route, and nothing in the app calls it yet.
+ *
+ * TEST-DAY CHANGE (testDayChanges). For each test and side (the 505 stores a left and a right on one day): the results
+ * on the latest test day before the first session day, and on the FIRST test day after the last, of those recorded by
+ * asOf (8252343788: a later day also holds the training done since). A session day is on neither side. When one result
+ * on each side has one protocol version and one unit, the difference is buildRetestPairs' own: more or less by an
+ * amount, the same, not compared (two methods) or not computed (the shuttle). Otherwise each cause is named and the
+ * dated results stay. A later day is never searched for a better one; the days of later results are listed, with no
+ * difference. Beside each result, the height in force that day: the latest not replaced, measured on or before it and
+ * recorded by asOf, with its own date; else none. No growth label (OD-2026-10-17-026 1(b)).
+ *
+ * WHAT IT NEVER SAYS. No score, order, ratio or "rose"; never better, worse or caused by training; a difference is
+ * never said to be bigger than test error (no smallest real change is established, assessmentResults.ts header).
+ *
+ * REFUSED BY NAME, THE WHOLE ANSWER (item 9): a row of another gym or athlete, a row that cannot be read, two rows
+ * with one id. A subject or instant that cannot be read throws.
+ */
+
+import { gymDayOf, isDay } from './gapOutcome';
+import { buildRetestPairs, type RetestDifference, type RetestInput, type RetestKind, type RetestSide } from './retestTraining';
+
+/** The work: its delivered session days (interventionExecutions.ts executionDeliveryFacts), with whose they are. */
+export interface WorkDays {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly sessionDays: readonly string[];
+}
+
+export interface Refusal<Reason> {
+  readonly input: 'work' | 'result' | 'height';
+  /** The row's own id where it has one (assessment or height), else null. */
+  readonly id: string | null;
+  readonly reason: Reason;
+}
+
+const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const instant = (value: unknown): value is string => typeof value === 'string' && !isDay(value) && gymDayOf(value) !== null;
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+function subject(organizationId: unknown, athleteId: unknown, ...instants: Array<[unknown, string]>): void {
+  if (!text(organizationId) || !text(athleteId)) throw new TypeError('The subject must name a gym and an athlete.');
+  for (const [value, name] of instants) if (!instant(value)) throw new TypeError(`${name} must be an ISO instant with a zone.`);
+}
+
+/** The work's days, sorted, or null when one cannot be read; the gym and athlete checked against the subject. */
+function workDays(work: WorkDays, organizationId: string, athleteId: string, refuse: (r: Refusal<string>) => void): string[] | null {
+  if (work.organizationId !== organizationId) refuse({ input: 'work', id: null, reason: 'OTHER_GYM' });
+  if (work.athleteId !== athleteId) refuse({ input: 'work', id: null, reason: 'OTHER_ATHLETE' });
+  // Spread, so a hole in the list is read as a missing day and not skipped.
+  const days = Array.isArray(work.sessionDays) && [...work.sessionDays].every(isDay) ? [...work.sessionDays].sort() : null;
+  if (days === null) refuse({ input: 'work', id: null, reason: 'UNREADABLE_SESSION_DAY' });
+  return days;
+}
+
+export interface Refused<Reason> {
+  readonly state: 'refused';
+  readonly refusals: readonly Refusal<Reason>[];
+}
+
+function refused<Reason extends string>(refusals: Refusal<Reason>[], order: readonly Reason[]): Refused<Reason> {
+  const key = (r: Refusal<Reason>) => `${r.input}|${r.id ?? ''}|${String(order.indexOf(r.reason)).padStart(2, '0')}`;
+  const unique = [...new Map(refusals.map((r) => [key(r), Object.freeze({ ...r })])).values()];
+  return Object.freeze({ state: 'refused' as const, refusals: Object.freeze(unique.sort((a, b) => (key(a) < key(b) ? -1 : 1))) });
+}
+
+// --------------------------------------------------------------- test days
+
+/**
+ * One stored result of pilot.assessments, in the form retestTraining.ts readResults gives buildRetestPairs one
+ * (`order_id` is the assessment id), with whose it is and its protocol_version. The slice 8 loader leaves skill
+ * ratings out before it calls, as retestTraining.ts does: a rating is a coach's judgment, not a test (3.1), and one
+ * given here makes the answer refused as unreadable.
+ */
+export interface StoredTestResult {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  /** Null on a row stored before the column was set: its version is not known. */
+  readonly protocolVersion: number | null;
+  readonly result: RetestInput;
+}
+
+/** One row of pilot.athlete_heights. A correction names the reading it replaces. */
+export interface StoredHeight {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly heightId: string;
+  readonly measuredOn: string;
+  readonly heightCm: number;
+  readonly recordedAt: string;
+  readonly supersedesHeightId: string | null;
+}
+
+export const TEST_DAY_REFUSALS = [
+  'OTHER_GYM',
+  'OTHER_ATHLETE',
+  /** A field that cannot be read, a kind other than a test's, another kind than the protocol's other results, or a day after asOf's. */
+  'UNREADABLE_RESULT',
+  'DUPLICATE_RESULT',
+  'UNREADABLE_HEIGHT',
+  'DUPLICATE_HEIGHT',
+  'UNREADABLE_SESSION_DAY',
+] as const;
+export type TestDayRefusal = (typeof TEST_DAY_REFUSALS)[number];
+
+export const TEST_DAY_REASONS = [
+  /** The work has no delivered session day: the whole answer. */
+  'NO_SESSION_DAYS',
+  'NO_RESULT_BEFORE',
+  'NO_RESULT_AFTER',
+  /** Two results of one side on the chosen day, so which one stands is not stored. */
+  'TWO_ON_ONE_DAY',
+  /** A result's protocol_version is not stored. */
+  'VERSION_NOT_KNOWN',
+  'VERSIONS_DIFFER',
+  'UNITS_DIFFER',
+] as const;
+export type TestDayReason = (typeof TEST_DAY_REASONS)[number];
+
+export interface DatedResult {
+  readonly assessmentId: string;
+  readonly day: string;
+  /** The level, for the shuttle. */
+  readonly value: number;
+  readonly shuttle: number | null;
+  readonly unit: string;
+  readonly method: string | null;
+  readonly protocolVersion: number | null;
+  readonly height: { readonly heightCm: number; readonly measuredOn: string } | null;
+}
+
+export interface TestDayGroup {
+  readonly protocolId: string;
+  readonly side: RetestSide;
+  readonly kind: RetestKind;
+  /** The results on the latest test day before the first session day, in the order recorded. */
+  readonly before: readonly DatedResult[];
+  /** The results on the first test day after the last session day. */
+  readonly after: readonly DatedResult[];
+  /** The days of results after that one: listed, never compared. */
+  readonly laterDays: readonly string[];
+  /** Set only when `reasons` is empty. */
+  readonly difference: RetestDifference | null;
+  readonly reasons: readonly TestDayReason[];
+}
+
+export type TestDayResult =
+  | Refused<TestDayRefusal>
+  | { readonly state: 'not_stated'; readonly reasons: readonly TestDayReason[] }
+  | { readonly state: 'read'; readonly firstSessionDay: string; readonly lastSessionDay: string; readonly groups: readonly TestDayGroup[] };
+
+const KINDS: readonly string[] = ['jump', 'shuttle', 'timed', 'mobility'] satisfies RetestKind[];
+const SIDES: readonly string[] = ['left', 'right', 'none'] satisfies RetestSide[];
+
+function readableResult(row: StoredTestResult): boolean {
+  const r = row.result;
+  return typeof r === 'object' && r !== null && text(r.protocol_id) && KINDS.includes(r.kind) && SIDES.includes(r.side) && text(r.unit) && isDay(r.administered_on)
+    && finite(r.value) && (r.kind === 'shuttle' ? finite(r.shuttle) : r.shuttle === null)
+    && (r.method === null || typeof r.method === 'string') && instant(r.recorded_at) && text(r.order_id)
+    && (row.protocolVersion === null || (Number.isInteger(row.protocolVersion) && row.protocolVersion > 0));
+}
+
+const readableHeight = (h: StoredHeight): boolean => text(h.heightId) && isDay(h.measuredOn) && finite(h.heightCm) && h.heightCm > 0
+  && instant(h.recordedAt) && (h.supersedesHeightId === null || text(h.supersedesHeightId));
+
+export function testDayChanges(input: {
+  readonly organizationId: string;
+  readonly athleteId: string;
+  readonly work: WorkDays;
+  readonly results: readonly StoredTestResult[];
+  readonly heights: readonly StoredHeight[];
+  readonly asOf: string;
+}): TestDayResult {
+  subject(input.organizationId, input.athleteId, [input.asOf, 'asOf']);
+  const asOfMs = Date.parse(input.asOf);
+  const asOfDay = gymDayOf(input.asOf) as string;
+  const refusals: Refusal<TestDayRefusal>[] = [];
+  const refuse = (r: Refusal<string>) => refusals.push(r as Refusal<TestDayRefusal>);
+  const days = workDays(input.work, input.organizationId, input.athleteId, refuse);
+  const whose = (kind: 'result' | 'height', id: string | null, row: { organizationId: string; athleteId: string }) => {
+    if (row.organizationId !== input.organizationId) refuse({ input: kind, id, reason: 'OTHER_GYM' });
+    if (row.athleteId !== input.athleteId) refuse({ input: kind, id, reason: 'OTHER_ATHLETE' });
+  };
+
+  const seen = new Set<string>();
+  const kindOf = new Map<string, string>();
+  const results: StoredTestResult[] = [];
+  for (const row of input.results) {
+    const id = text(row.result?.order_id) ? row.result.order_id : null;
+    whose('result', id, row);
+    if (!readableResult(row)) { refuse({ input: 'result', id, reason: 'UNREADABLE_RESULT' }); continue; }
+    if (seen.has(row.result.order_id)) refuse({ input: 'result', id, reason: 'DUPLICATE_RESULT' });
+    seen.add(row.result.order_id);
+    const kind = kindOf.get(row.result.protocol_id) ?? row.result.kind;
+    kindOf.set(row.result.protocol_id, kind);
+    // A result recorded by asOf is dated on or before asOf's gym day: the writers refuse a future test day.
+    const visible = Date.parse(row.result.recorded_at) <= asOfMs;
+    if (kind !== row.result.kind || (visible && row.result.administered_on > asOfDay)) refuse({ input: 'result', id, reason: 'UNREADABLE_RESULT' });
+    else if (visible) results.push(row);
+  }
+  const heightIds = new Set<string>();
+  const heights: StoredHeight[] = [];
+  for (const row of input.heights) {
+    const id = text(row.heightId) ? row.heightId : null;
+    whose('height', id, row);
+    if (!readableHeight(row)) { refuse({ input: 'height', id, reason: 'UNREADABLE_HEIGHT' }); continue; }
+    if (heightIds.has(row.heightId)) refuse({ input: 'height', id, reason: 'DUPLICATE_HEIGHT' });
+    heightIds.add(row.heightId);
+    if (Date.parse(row.recordedAt) <= asOfMs) heights.push(row);
+  }
+  if (refusals.length > 0 || days === null) return refused(refusals, TEST_DAY_REFUSALS);
+  if (days.length === 0) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze(['NO_SESSION_DAYS' as const]) });
+
+  // A correction recorded by asOf replaces the reading it names from then on; a later one is not yet known.
+  const replaced = new Set(heights.map((h) => h.supersedesHeightId));
+  const inForce = heights.filter((h) => !replaced.has(h.heightId))
+    .sort((a, b) => b.measuredOn.localeCompare(a.measuredOn) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.heightId.localeCompare(a.heightId));
+  const dated = (row: StoredTestResult): DatedResult => {
+    const height = inForce.find((h) => h.measuredOn <= row.result.administered_on);
+    return Object.freeze({
+      assessmentId: row.result.order_id, day: row.result.administered_on, value: row.result.value, shuttle: row.result.shuttle,
+      unit: row.result.unit, method: row.result.method, protocolVersion: row.protocolVersion,
+      height: height ? Object.freeze({ heightCm: height.heightCm, measuredOn: height.measuredOn }) : null,
+    });
+  };
+
+  const [first, last] = [days[0], days[days.length - 1]];
+  const groups = new Map<string, StoredTestResult[]>();
+  for (const row of results) {
+    const key = `${row.result.protocol_id}|${row.result.side}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const out: TestDayGroup[] = [];
+  for (const rows of groups.values()) {
+    const ordered = [...rows].sort((a, b) => a.result.administered_on.localeCompare(b.result.administered_on)
+      || Date.parse(a.result.recorded_at) - Date.parse(b.result.recorded_at) || a.result.order_id.localeCompare(b.result.order_id));
+    const beforeDay = ordered.filter((row) => row.result.administered_on < first).at(-1)?.result.administered_on;
+    const afterDays = [...new Set(ordered.filter((row) => row.result.administered_on > last).map((row) => row.result.administered_on))];
+    if (beforeDay === undefined && afterDays.length === 0) continue;
+    const before = ordered.filter((row) => row.result.administered_on === beforeDay);
+    const after = ordered.filter((row) => row.result.administered_on === afterDays[0]);
+    const reasons: TestDayReason[] = [];
+    if (before.length === 0) reasons.push('NO_RESULT_BEFORE');
+    if (after.length === 0) reasons.push('NO_RESULT_AFTER');
+    if (before.length > 1 || after.length > 1) reasons.push('TWO_ON_ONE_DAY');
+    if (reasons.length === 0) {
+      const [b, a] = [before[0], after[0]];
+      if (b.protocolVersion === null || a.protocolVersion === null) reasons.push('VERSION_NOT_KNOWN');
+      else if (b.protocolVersion !== a.protocolVersion) reasons.push('VERSIONS_DIFFER');
+      if (b.result.unit !== a.result.unit) reasons.push('UNITS_DIFFER');
+    }
+    out.push(Object.freeze({
+      protocolId: ordered[0].result.protocol_id, side: ordered[0].result.side, kind: ordered[0].result.kind,
+      before: Object.freeze(before.map(dated)), after: Object.freeze(after.map(dated)), laterDays: Object.freeze(afterDays.slice(1)),
+      difference: reasons.length === 0 ? buildRetestPairs([before[0].result, after[0].result])[0].pairs[0].difference : null,
+      reasons: Object.freeze(reasons),
+    }));
+  }
+  out.sort((a, b) => a.protocolId.localeCompare(b.protocolId) || a.side.localeCompare(b.side));
+  return Object.freeze({ state: 'read' as const, firstSessionDay: first, lastSessionDay: last, groups: Object.freeze(out) });
+}
