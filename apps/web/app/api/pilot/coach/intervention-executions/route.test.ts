@@ -678,6 +678,8 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
       [{ delivered_session_days: '2026-11-02' }, /calendar days/],
       [{ delivered_session_days: ['2026-11-02T10:00:00Z'] }, /calendar days/],
       [{ delivered_session_days: Array(367).fill('2026-11-02') }, /holds at most 366 entries/],
+      // Counted before any entry is read: a long list is refused without walking it.
+      [{ delivered_session_days: Array(367).fill('not a day') }, /holds at most 366 entries/],
       [{ option: { ...JAB_B, lineage_id: `lin${String.fromCharCode(0)}jab` } }, /lineage_id must name/],
       [{ athlete_id: `ath${String.fromCharCode(0)}1`, option: JAB_B }, /athlete_id must not hold a NUL character/],
       [{ execution_id: `ex${String.fromCharCode(0)}1`, option: JAB_B }, /execution_id must not hold a NUL character/],
@@ -724,7 +726,7 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
-  test('every field record, close, correct or the start reads is refused by name with record_delivery', async () => {
+  test("the facts of record, close and correct, and the start's started_ms_ago, are refused by name with record_delivery", async () => {
     for (const field of ['actual_exposure', 'trained_context', 'task_constraint', 'partner_context', 'adherence', 'deviations',
       'deviation_reason', 'notes', 'actual_start', 'trained_task_context_key', 'outcome', 'stop_change_reason', 'actual_end',
       'correction_reason', 'started_ms_ago']) {
@@ -746,7 +748,7 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
           const response = await send({ action, outcome: 'completed', notes: 'x', [field]: value });
           expect({ action, field, value, status: response.status, error: ((await response.json()) as { error: string }).error }).toEqual({
             action, field, value, status: 400,
-            error: `${action} does not take ${field}. Send the option and the session days with record_delivery.`,
+            error: `${action} does not take ${field}. Send the option and the session days with record_delivery; clear them with a correction.`,
           });
         }
       }
@@ -773,16 +775,20 @@ describe('PATCH record_delivery (slice 9): which option, and on which days', () 
         trained_context: 'controlled', deviations: '', stop_change_reason: '', notes: '', actual_exposure: { rounds: 3 },
       },
     };
-    for (const [action, body] of Object.entries(bodies)) {
+    const delivery = { action: 'record_delivery', athlete_id: 'ath-1', expected_row_version: '901', option: JAB_B };
+    for (const [action, body] of Object.entries({ ...bodies, record_delivery: delivery })) {
       for (const [field, value] of [['execution_id', `ex${String.fromCharCode(0)}1`], ['athlete_id', `ath${String.fromCharCode(0)}1`]]) {
         const response = await PATCH(bodyRequest('PATCH', { execution_id: 'ex-1', ...body, [field]: value }));
         expect({ action, field, status: response.status }).toEqual({ action, field, status: 400 });
         expect(((await response.json()) as { error: string }).error).toBe(`${field} must not hold a NUL character.`);
       }
-      expect(mockGetExecution).not.toHaveBeenCalled();
+      // Neither the record nor the athlete was read.
+      expect({ action, record: mockGetExecution.mock.calls.length, athlete: mockAccess.mock.calls.length })
+        .toEqual({ action, record: 0, athlete: 0 });
       const passed = await PATCH(bodyRequest('PATCH', { execution_id: 'ex-1', ...body }));
       expect({ action, status: passed.status, body: await passed.json() }).toEqual({ action, status: 200, body: expect.anything() });
       mockGetExecution.mockClear();
+      mockAccess.mockClear();
     }
   });
 

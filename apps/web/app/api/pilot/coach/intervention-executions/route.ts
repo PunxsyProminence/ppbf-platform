@@ -152,7 +152,8 @@ function parseFacts(body: Record<string, unknown>): ExecutionFactsInput {
   };
 }
 
-// A field sent with an action that does not read it is refused by name, not dropped (ruling 8245198567).
+// Refused by name rather than dropped (ruling 8245198567): with record_delivery, the facts of record, close and
+// correct and the start's started_ms_ago; with record and close, the option and the session days.
 const FACT_FIELDS = ['actual_exposure', 'trained_context', 'task_constraint', 'partner_context', 'adherence', 'deviations',
   'deviation_reason', 'notes', 'actual_start', 'trained_task_context_key', 'outcome', 'stop_change_reason', 'actual_end',
   'correction_reason', 'started_ms_ago'];
@@ -327,7 +328,7 @@ export async function PATCH(request: NextRequest) {
     // action, reading nothing else of the record first. A hidden-not-found (not a 403) for an id in another org keeps
     // this from being an existence oracle, matching the reads.
     if (body.action === 'record' || body.action === 'close') {
-      refuseFields(body, DELIVERY_FIELDS, body.action, 'Send the option and the session days with record_delivery.');
+      refuseFields(body, DELIVERY_FIELDS, body.action, 'Send the option and the session days with record_delivery; clear them with a correction.');
     }
     const target = await getExecutionAthlete(principal.organizationId, executionId);
     if (!target) return hiddenNotFound();

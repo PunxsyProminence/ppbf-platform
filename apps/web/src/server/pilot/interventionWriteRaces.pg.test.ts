@@ -1429,7 +1429,8 @@ describe('the option and the session days, saved by two coaches at once (slice 9
     (requirePrincipal as jest.Mock).mockImplementationOnce(jest.requireActual('./http').requirePrincipal);
     expect((await recordDelivery(id, loaded, { option: drill('B') })).status).toBe(401);
 
-    // A deleted athlete's own record: refused as another gym's athlete is, before the record is read.
+    // A deleted athlete's own record: refused as another gym's athlete is (that the athlete is checked first is the
+    // route test's to show), and the record is left as it was.
     const gone = await startInClass();
     await db.query('update pilot.intervention_executions set athlete_id = $2 where organization_id = $1 and execution_id = $3', [ORG_ID, GONE, gone]);
     await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG_ID, GONE]);
@@ -1469,6 +1470,8 @@ describe('the option and the session days, saved by two coaches at once (slice 9
     const foreignVersion = (await db.query('select xmin::text as v from pilot.intervention_executions where execution_id = $1', [foreignId])).rows[0].v;
     const foreign = await recordDelivery(foreignId, foreignVersion, { option: drill('B') });
     expect({ status: foreign.status, error: foreign.body.error }).toEqual({ status: 404, error: expect.not.stringMatching(/lin-races-other/) });
+    // With any other version too: not found, not "changed", which would say the id is there.
+    expect((await recordDelivery(foreignId, loaded, { option: drill('B') })).status).toBe(404);
 
     expect([await everyColumnOf(id), await everyColumnOf(gone), await foreignRow()]).toEqual([before, goneBefore, foreignBefore]);
     expect(await auditCount('intervention_execution', [id, gone, foreignId])).toBe(2); // the two starts only
