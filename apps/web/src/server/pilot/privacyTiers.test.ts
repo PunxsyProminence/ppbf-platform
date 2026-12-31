@@ -197,6 +197,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.feedback',
       // A coach's words on how a child responded to frustration (FRUST-1). Staff only.
       'pilot.frustration_responses',
+      // A coach's list of options for one child, and what was chosen (ALGO-IMPROVE slice 12). Staff only.
+      'pilot.improvement_drafts',
       'pilot.intake_cases',
       // A child's saved pattern and lesson evaluations (SHADOW build item 13). Staff only.
       'pilot.knowledge_ladder',
