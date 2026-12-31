@@ -119,7 +119,7 @@ async function readTarget(client: PoolClient, accountId: string, organizationId:
 /**
  * Moves this session to another of the caller's gyms, in one transaction: the
  * current row is revoked and the next is copied from it in SQL, so it ends when
- * the old one would have and records the same sign-in. A refusal rolls back,
+ * the old one would have and records the same sign-in, at the time it was made. A refusal rolls back,
  * and the caller is still signed in where they were. The account's lock is the
  * one every new session row takes (auth.ts LOCK_ACCOUNT_SHARE_SQL).
  */
@@ -154,8 +154,10 @@ export async function switchGym(principal: PilotPrincipal, organizationId: strin
     }
 
     const minted = await client.query<{ seconds_left: number }>(
-      `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
-       select $1, account_id, $2, expires_at, sign_in_method from pilot.session_tokens where token_hash = $3
+      // Its age goes with it: a sign-in by emailed link proves the inbox for
+      // some minutes only (parentPassword.ts), and a switch proves nothing new.
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id, created_at, expires_at, sign_in_method)
+       select $1, account_id, $2, created_at, expires_at, sign_in_method from pilot.session_tokens where token_hash = $3
        returning greatest(0, floor(extract(epoch from expires_at - now())))::int as seconds_left`,
       [hashToken(token), organizationId, hashToken(principal.sessionToken)],
     );

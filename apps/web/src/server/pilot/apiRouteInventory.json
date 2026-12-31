@@ -580,7 +580,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :13 plus isOrganizationAdminRole :14; revokeAllSessionsForAccountInOrganization on any account_id in the org (athlete accounts included, but it only ends sessions and touches no athlete record).",
+    "notes": "requireRole :13 plus isOrganizationAdminRole :14; revokeEverySessionAsGymAdmin on any account_id with an active membership in the org (athlete accounts included, but it only ends sessions and touches no athlete record). It ends that login's sessions in every gym: one elsewhere could switch back.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -3575,7 +3575,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "logout-all/route.ts revokes the caller's own sessions in their org via revokeOwnSessionsInOrganization(principal.accountId, ...); no account_id parameter (header comment). Acts only on caller. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a bootstrap-PIN athlete can end their sessions; signOutGate.convention.test.ts pins its callers to the two logout routes.",
+    "notes": "logout-all/route.ts revokes the caller's own sessions, in every gym, via revokeOwnSessionsEverywhere(principal.accountId, ...); no account_id parameter (header comment). Acts only on caller. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a bootstrap-PIN athlete can end their sessions; signOutGate.convention.test.ts pins its callers to the two logout routes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipalForSignOut"

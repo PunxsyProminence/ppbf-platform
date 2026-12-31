@@ -15,6 +15,7 @@ import { guardianLinkEnded, refuseGuardianLinkToAdult } from './guardianAccess';
 // two later stops matching the other.
 import { lockGuardianLink, lockGuardianLinksForAthlete, MEDIA_CONSENT_WAIVER_TYPE } from './guardianConsent';
 import { otherGymUsingLogin } from './gymUsingLogin';
+import { refuseIfPlatformSwitchedOff } from './switchInGym';
 import { createVolunteer } from './volunteers';
 
 // Roles that can be provisioned as a Microsoft-authenticated account through
@@ -552,6 +553,10 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
   }
 
   const { guardianLink, volunteerLink } = await inTransaction(async (client) => {
+    if (existing && !existing.active_flag) {
+      await refuseIfPlatformSwitchedOff(client, accountId, organizationId);
+    }
+
     // CL-A19. Today the address cannot change here (the account is found by
     // it), so this is a guard for the day it can; it is in the same
     // transaction, so a refusal below rolls it back.

@@ -17,7 +17,7 @@ const dropRule: DropRule = (client, table, rule) => client.query(
 
 const COACH = 'coach-both';
 const other = (gym: Gym): Gym => (gym === GYM_A ? GYM_B : GYM_A);
-const CHANGED = ['accounts', 'organization_memberships', 'session_tokens', 'audit_events', 'parents'];
+const CHANGED = ['accounts', 'organizations', 'organization_memberships', 'session_tokens', 'audit_events', 'parents'];
 const BOTH = [['their home gym', GYM_A], ['the gym they joined second', GYM_B]] as const;
 
 let db: Client;
@@ -89,6 +89,16 @@ async function platformOff(gym: Gym) {
      values ('update', $1, 'account', $2, '{"action":"disable_user"}')`, [gym, COACH],
   );
 }
+/** The platform owner's other switch: a membership set to off, which takes the whole login off, or back to on. */
+async function platformMembership(gym: Gym, activeFlag: boolean) {
+  const { upsertOrganizationMembership } = await import('./auth');
+  await upsertOrganizationMembership(COACH, gym, 'coach', activeFlag);
+  await db.query(
+    `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
+     values ('update', $1, 'organization_membership', $1 || ':' || $2, jsonb_build_object('action', 'manage_organization_membership', 'role', 'coach', 'active_flag', $3::boolean))`,
+    [gym, COACH, activeFlag],
+  );
+}
 /** Leaves the coach in one gym only. */
 async function onlyIn(gym: Gym) {
   await db.query('delete from pilot.organization_memberships where account_id = $1 and organization_id = $2', [COACH, other(gym)]);
@@ -129,6 +139,39 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect([await member(gym), await member(other(gym))]).toEqual([true, false]);
   });
 
+  test.each(['staff', 'volunteer'])('%s go the same way as coaches', async (role) => {
+    await db.query('update pilot.organization_memberships set role = $2 where account_id = $1', [COACH, role]);
+    await db.query('update pilot.accounts set role = $2 where account_id = $1', [COACH, role]);
+    expect(await flip(gym, COACH, false)).toMatch(/^200 /);
+    expect([await member(gym), await member(other(gym))]).toEqual([false, true]);
+    expect([await live(gym), await live(other(gym))]).toEqual([0, 1]);
+    expect(await login()).toEqual({ organization_id: other(gym), role, active_flag: true });
+    expect(await flip(gym, COACH, true)).toMatch(/^200 /);
+    expect([await member(gym), await member(other(gym))]).toEqual([true, true]);
+  });
+
+  test('back on, a login whose home is a gym that has closed gets this one as its home', async () => {
+    await db.query(`update pilot.organizations set status = 'suspended' where organization_id = $1`, [other(gym)]);
+    await flip(gym, COACH, false);
+    expect(await login()).toEqual({ organization_id: other(gym), role: 'coach', active_flag: true });
+    await flip(gym, COACH, true);
+    expect(await login()).toEqual({ organization_id: gym, role: 'coach', active_flag: true });
+    expect([await member(gym), await member(other(gym))]).toEqual([true, true]);
+
+    // One that is off as a whole is not switched on by this.
+    await db.query('update pilot.accounts set organization_id = $2, active_flag = false where account_id = $1', [COACH, other(gym)]);
+    await flip(gym, COACH, true);
+    expect(await login()).toEqual({ organization_id: other(gym), role: 'coach', active_flag: false });
+  });
+
+  test('a login that wakes up wakes no session with it', async () => {
+    await flip(gym, COACH, false);
+    await flip(other(gym), COACH, false);
+    await db.query('update pilot.session_tokens set revoked_at = null where account_id = $1', [COACH]);
+    await flip(gym, COACH, true);
+    expect([await live(gym), await live(other(gym))]).toEqual([0, 0]);
+  });
+
   test('a login the platform owner switched off stays off, whatever the gyms switch', async () => {
     await platformOff(GYM_A);
     await flip(gym, COACH, true);
@@ -138,6 +181,20 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     await flip(gym, COACH, true);
     expect((await login()).active_flag).toBe(false);
     expect(await member(gym)).toBe(true);
+  });
+
+  test('nor one the platform owner switched off by its membership, until he switches it on', async () => {
+    await platformMembership(other(gym), false);
+    await flip(gym, COACH, false);
+    await flip(gym, COACH, true);
+    expect((await login()).active_flag).toBe(false);
+    // On again by him, then off and on by the gyms: theirs to switch once more.
+    await platformMembership(other(gym), true);
+    await flip(gym, COACH, false);
+    await flip(other(gym), COACH, false);
+    expect((await login()).active_flag).toBe(false);
+    await flip(gym, COACH, true);
+    expect((await login()).active_flag).toBe(true);
   });
 
   test('a login switched off as a whole while a gym still has them on is not switched on by that gym', async () => {
@@ -247,6 +304,17 @@ describe('inviting again', () => {
     await signedInBy('magic_link');
     await invite('organization_admin');
     expect(await live(GYM_B)).toBe(0);
+  });
+
+  test('does not bring back a login the platform owner switched off while another gym uses it; one only this gym uses, it does, as before', async () => {
+    await platformOff(GYM_A);
+    const before = await login();
+    await expect(invite('coach')).rejects.toMatchObject({ code: 'LOGIN_NOT_SWITCHED_ON', message: expect.not.stringMatching(/another gym|other gym/i) });
+    expect(await login()).toEqual(before);
+    expect(before.active_flag).toBe(false);
+    await onlyIn(GYM_A);
+    await invite('coach');
+    expect((await login()).active_flag).toBe(true);
   });
 
   test('of a login that was switched off ends every session', async () => {

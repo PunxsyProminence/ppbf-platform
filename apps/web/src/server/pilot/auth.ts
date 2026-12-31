@@ -965,20 +965,32 @@ export async function logoutWithToken(token: string): Promise<void> {
   );
 }
 
-// Used by organization-admin-triggered revocation. Authorizes the target
-// through an ACTIVE pilot.organization_memberships row for this specific
-// (account, organization) pair -- not the account's single denormalized
-// pilot.accounts.organization_id -- so a legitimate secondary membership
-// (the account's primary organization is elsewhere, but it also holds an
-// active membership here) is correctly revocable, while a foreign
-// organization, a missing membership, and an inactive membership are all
-// correctly denied. Rejects with the same generic error for every denial
-// reason (account doesn't exist, no membership in this organization, an
-// inactive membership, or a platform owner), so none of those conditions
-// can be distinguished from the response. Only revokes that account's
-// sessions scoped to this organization: sessions the same account holds in
-// any other organization are left untouched.
-export async function revokeAllSessionsForAccountInOrganization(accountId: string, organizationId: string): Promise<void> {
+/**
+ * Every live session of the login, in every gym. One that has moved to another
+ * gym (gymSwitch.ts) can move back, so ending only this gym's would leave a
+ * lost device able to walk in again. All it costs the person is signing in once
+ * more.
+ *
+ * The login's row first: a switch, like every sign-in, holds it while it writes
+ * the next session, and this must see that session or stop it.
+ */
+async function endEverySession(accountId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    await client.query('select 1 from pilot.accounts where account_id = $1 for no key update', [accountId]);
+    await revokeAllSessionsForAccountTx(client, accountId);
+  });
+}
+
+// Organization-admin session revocation: authorized purely by an ACTIVE
+// pilot.organization_memberships row for this specific (account, organization)
+// pair, never by pilot.accounts.organization_id (a person's home gym may be
+// another one), and refused for the platform owner. Every denial (no such
+// account, no membership here, an inactive one, the owner) is the same generic
+// error, so none of those conditions can be told from the response.
+//
+// It ends the login's sessions in every gym, because the page says "signed out
+// on every device" and a session elsewhere could switch back here.
+export async function revokeEverySessionAsGymAdmin(accountId: string, organizationId: string): Promise<void> {
   const membership = await queryOne<{ account_id: string; is_platform_owner: boolean }>(
     `select a.account_id, a.is_platform_owner
      from pilot.organization_memberships om
@@ -991,20 +1003,17 @@ export async function revokeAllSessionsForAccountInOrganization(accountId: strin
     throw new Error('Account not found or cannot be revoked');
   }
 
-  await query(
-    'update pilot.session_tokens set revoked_at = now() where account_id = $1 and organization_id = $2 and revoked_at is null',
-    [accountId, organizationId],
-  );
+  await endEverySession(accountId);
 }
 
-// The caller ending its OWN sessions in this organization
+// The caller ending its OWN sessions, in every gym
 // (/api/pilot/auth/logout-all). The same membership requirement as the admin
 // path above, without its platform-owner refusal: that refusal stops an
 // organization admin acting on the owner, and here the actor is the target.
 // The owner is the account that most needs to end its sessions after a
 // suspected compromise (audit CL-A17). Never call this with an account id
 // taken from a request; the route passes the resolved principal's.
-export async function revokeOwnSessionsInOrganization(accountId: string, organizationId: string): Promise<void> {
+export async function revokeOwnSessionsEverywhere(accountId: string, organizationId: string): Promise<void> {
   const membership = await queryOne<{ account_id: string }>(
     `select om.account_id
      from pilot.organization_memberships om
@@ -1016,10 +1025,7 @@ export async function revokeOwnSessionsInOrganization(accountId: string, organiz
     throw new Error('Account not found or cannot be revoked');
   }
 
-  await query(
-    'update pilot.session_tokens set revoked_at = now() where account_id = $1 and organization_id = $2 and revoked_at is null',
-    [accountId, organizationId],
-  );
+  await endEverySession(accountId);
 }
 
 // Deletes session rows once EITHER terminal condition has been true for at
