@@ -9,8 +9,8 @@ let playing: number | null = null;
 let told: number | null = null;
 const listeners = new Set<() => void>();
 
-/** The page where the dates are picked has them as they are now; what came with this page is as old as the page. */
-export function tellWear(share: number): void {
+/** The page where the dates are picked has them as they are now; what came with this page is as old as the page. Null lets go. */
+export function tellWear(share: number | null): void {
   told = share;
   for (const tell of listeners) tell();
 }
@@ -27,8 +27,8 @@ export function subscribeWear(tell: () => void): () => void {
 
 /** `own` is an athlete's own phone's (ownWear.ts), which follows no date; without one it is the gym's. */
 export function wearNow(gym: number, own: number | null = null): number {
-  const real = own ?? told ?? gym;
   if (playing !== null) return playing;
+  const real = own ?? told ?? gym;
   try {
     const asked = new URLSearchParams(window.location.search).get('wear');
     if (asked === 'off') window.sessionStorage.removeItem(KEY);

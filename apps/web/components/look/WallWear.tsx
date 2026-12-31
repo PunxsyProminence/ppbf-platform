@@ -1,12 +1,12 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
 
 import { useOwnWear } from './ownWear';
 import { useRoomLook } from './roomLook';
 import { staysClean } from './wear/marks';
-import { subscribeWear, wearNow } from './wearShare';
+import { subscribeWear, tellWear, wearNow } from './wearShare';
 
 /**
  * THE GYM WEARS OVER THE LENGTH OF A PROGRAM: by time, not by how many people come.
@@ -29,6 +29,8 @@ export default function WallWear({ gym = 0 }: { readonly gym?: number }) {
   const newLook = useRoomLook('house') === 'new';
   const own = useOwnWear(newLook);
   const share = useSyncExternalStore(subscribeWear, () => wearNow(gym, own), () => 0);
+  // A newer share from the server counts again over what the office's page said.
+  useEffect(() => () => tellWear(null), [gym]);
   if (!newLook || share <= 0 || staysClean(pathname)) return null;
   return <Suspense fallback={null}><Drawn share={share} pathname={pathname} /></Suspense>;
 }

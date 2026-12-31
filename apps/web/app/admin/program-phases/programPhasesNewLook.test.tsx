@@ -204,9 +204,9 @@ describe('a last day', () => {
 });
 
 describe('a last day that cannot be, or is already', () => {
-  it('is not saved again unchanged: the ask is put away, and nothing is sent', async () => {
+  it('is not saved again unchanged: the ask is put away, and the list is read again', async () => {
     const seen = await bothWays({ write: 'saved' }, async () => { await press('Change the last day'); await press('Save the last day'); });
-    expect(seen.asked).toHaveLength(2);
+    expect(seen.asked.slice(2)).toEqual(['GET /api/pilot/admin/program-phases ']);
     expect(seen.notices).toEqual([]);
     expect(seen.offers.join()).not.toContain('Save the last day');
   });
@@ -217,9 +217,9 @@ describe('a last day that cannot be, or is already', () => {
     expect(seen.asked).toHaveLength(2);
   });
 
-  it('says so when the phase was over before the press', async () => {
+  it('says so when the phase was over, or cancelled, before the press', async () => {
     const seen = await bothWays({ write: 'over' }, async () => { await press('Change the last day'); fill('Last day', '2099-06-30'); await press('Save the last day'); });
-    expect(seen.notices).toEqual(['▲FailedThis phase is over, so its last day stays. Load the page again.']);
+    expect(seen.notices).toEqual(['▲FailedThis phase is over or was cancelled. Load the page again.']);
   });
 });
 

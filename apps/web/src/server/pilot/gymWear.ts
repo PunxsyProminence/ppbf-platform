@@ -2,9 +2,9 @@
  * HOW WORN THE GYM IS TODAY, for the layout of every page: a share of the way, 0 to 1, and nothing else. It comes from the
  * operating gym's program phases (src/shared/gymWear.ts), and it is a number that anybody may see: no name, no date.
  *
- * NO PAGE EVER WAITS FOR IT. The dates last read are answered at once and read again behind the page after a minute; the
- * first page after a start is drawn clean. If they cannot be read, the last ones stand, or the gym is clean: wear is never
- * worth holding or breaking a page over. Only the office waits, when it has just saved a date.
+ * NO PAGE WAITS FOR IT, but the first after a start, which waits for the gym's profile from the same database anyway
+ * (organizationProfileStore.ts). After that the dates last read are answered at once, and read again behind the page after
+ * a minute. If they cannot be read, the last ones stand, or the gym is clean: wear is never worth breaking a page over.
  */
 import { gymDayIso } from '@/src/lib/gymTime';
 import { type WearingPhase, wearPhase, wearShare } from '@/src/shared/gymWear';
@@ -13,8 +13,10 @@ import { OPERATING_ORGANIZATION_ID } from './organizationProfileStore';
 import { listPhases } from './programPhases';
 
 const FRESH_MS = 60_000;
+/** The longest anybody waits for a read, as long as for the gym's profile. The read itself goes on. */
+const WAIT_MS = 2_500;
 
-interface Known { held: readonly WearingPhase[]; askedAt: number; reading: boolean; reads: number }
+interface Known { held: readonly WearingPhase[]; askedAt: number; reading: boolean; reads: number; first?: Promise<void> }
 const unread = (): Known => ({ held: [], askedAt: Number.NEGATIVE_INFINITY, reading: false, reads: 0 });
 /**
  * One for the whole server, not one for each copy of this module: the pages and the API routes are given copies of their
@@ -44,15 +46,24 @@ function read(now: number): Promise<void> {
     .finally(() => { if (mine === it.reads) it.reading = false; });
 }
 
-export function gymWearToday(asked: Asked = {}): number {
+function notForLong(reading: Promise<void>): Promise<void> {
+  let bell: ReturnType<typeof setTimeout>;
+  return Promise.race([reading, new Promise<void>((done) => { bell = setTimeout(done, WAIT_MS); })]).finally(() => clearTimeout(bell));
+}
+
+export async function gymWearToday(asked: Asked = {}): Promise<number> {
   const it = known();
   const now = (asked.now ?? Date.now)();
-  if (configured(asked) && !it.reading && now - it.askedAt >= FRESH_MS) void read(now);
+  if (configured(asked) && !it.reading && now - it.askedAt >= FRESH_MS) {
+    const reading = read(now);
+    it.first ??= notForLong(reading);
+  }
+  await it.first;
   const today = gymDayIso(new Date(now)) as string;
   return wearShare(wearPhase(it.held, today), today);
 }
 
 /** The operating gym's phases were changed: the next page is drawn by what they are now. */
 export async function gymDatesChanged(asked: Asked = {}): Promise<void> {
-  if (configured(asked)) await read((asked.now ?? Date.now)());
+  if (configured(asked)) await notForLong(read((asked.now ?? Date.now)()));
 }

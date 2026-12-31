@@ -9,75 +9,100 @@ const landed = () => new Promise((done) => { setImmediate(done); });
 
 beforeEach(() => { clearGymWear(); read.mockReset(); });
 
-it('holds no page: the first is drawn clean, and the ones after it by the dates of the operating gym', async () => {
-  read.mockResolvedValue([WINTER]);
-  expect(gymWearToday(at('2026-01-06T17:00:00Z'))).toBe(0);
-  await landed();
-  expect(gymWearToday(at('2026-01-06T17:00:01Z'))).toBe(0.5);
+it('the first pages after a start wait for the dates of the operating gym, read once for all of them', async () => {
+  read.mockReturnValue(landed().then(() => [WINTER]));
+  expect(await Promise.all([gymWearToday(at('2026-01-06T17:00:00Z')), gymWearToday(at('2026-01-06T17:00:00Z'))])).toEqual([0.5, 0.5]);
+  expect(await gymWearToday(at('2026-01-06T17:00:01Z'))).toBe(0.5);
   expect(read.mock.calls).toEqual([['punxsy_prominence']]);
 });
 
 it('asks again after a minute, once, and answers with what it has meanwhile', async () => {
   read.mockResolvedValueOnce([WINTER]);
-  gymWearToday(at('2026-01-06T17:00:00Z'));
+  void gymWearToday(at('2026-01-06T17:00:00Z'));
   await landed();
-  read.mockResolvedValueOnce([{ ...WINTER, ended_on: '2026-01-21' }]);
-  expect(gymWearToday(at('2026-01-06T17:00:59Z'))).toBe(0.5);
+  read.mockReturnValueOnce(landed().then(() => [{ ...WINTER, ended_on: '2026-01-21' }]));
+  expect(await gymWearToday(at('2026-01-06T17:00:59Z'))).toBe(0.5);
   expect(read).toHaveBeenCalledTimes(1);
-  expect(gymWearToday(at('2026-01-06T17:01:00Z'))).toBe(0.5);
-  gymWearToday(at('2026-01-06T17:01:00Z'));
+  expect(await gymWearToday(at('2026-01-06T17:01:00Z'))).toBe(0.5);
+  void gymWearToday(at('2026-01-06T17:01:00Z'));
   expect(read).toHaveBeenCalledTimes(2);
   await landed();
-  expect(gymWearToday(at('2026-01-06T17:01:01Z'))).toBe(0.25);
+  expect(await gymWearToday(at('2026-01-06T17:01:01Z'))).toBe(0.25);
 });
 
 it('keeps the last dates when they cannot be read, does not ask on every page, and never throws', async () => {
   read.mockRejectedValueOnce(new Error('no database'));
-  expect(gymWearToday(at('2026-01-06T17:00:00Z'))).toBe(0);
+  expect(await gymWearToday(at('2026-01-06T17:00:00Z'))).toBe(0);
   await landed();
-  expect(gymWearToday(at('2026-01-06T17:00:10Z'))).toBe(0);
+  expect(await gymWearToday(at('2026-01-06T17:00:10Z'))).toBe(0);
   expect(read).toHaveBeenCalledTimes(1);
   read.mockResolvedValueOnce([WINTER]);
-  gymWearToday(at('2026-01-06T17:01:10Z'));
+  void gymWearToday(at('2026-01-06T17:01:10Z'));
   await landed();
   read.mockRejectedValueOnce(new Error('no database'));
-  gymWearToday(at('2026-01-06T17:03:00Z'));
+  void gymWearToday(at('2026-01-06T17:03:00Z'));
   await landed();
-  expect(gymWearToday(at('2026-01-06T17:03:01Z'))).toBe(0.5);
+  expect(await gymWearToday(at('2026-01-06T17:03:01Z'))).toBe(0.5);
 });
 
 it("goes by the gym's day, not by the clock in Greenwich", async () => {
   read.mockResolvedValue([WINTER]);
-  gymWearToday(at('2026-01-07T04:59:00Z'));
+  void gymWearToday(at('2026-01-07T04:59:00Z'));
   await landed();
-  expect(gymWearToday(at('2026-01-07T04:59:00Z'))).toBe(0.5); // still the evening of the 6th in Punxsutawney
-  expect(gymWearToday(at('2026-01-07T05:01:00Z'))).toBe(0.6);
+  expect(await gymWearToday(at('2026-01-07T04:59:00Z'))).toBe(0.5); // still the evening of the 6th in Punxsutawney
+  expect(await gymWearToday(at('2026-01-07T05:01:00Z'))).toBe(0.6);
 });
 
-it('begins no second read while one hangs, however long it takes', async () => {
-  read.mockReturnValue(new Promise(() => {}));
-  for (const when of ['17:00:00', '17:02:00', '17:30:00']) expect(gymWearToday(at(`2026-01-06T${when}Z`))).toBe(0);
-  expect(read).toHaveBeenCalledTimes(1);
+it('a database that never answers holds the first page for two and a half seconds and no other, and is asked once', async () => {
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  try {
+    read.mockReturnValue(new Promise(() => {}));
+    let share: number | null = null;
+    void gymWearToday(at('2026-01-06T17:00:00Z')).then((one) => { share = one; });
+    jest.advanceTimersByTime(2_400);
+    await landed();
+    expect(share).toBeNull();
+    jest.advanceTimersByTime(200);
+    await landed();
+    expect(share).toBe(0);
+    for (const when of ['17:00:03', '17:02:00', '17:30:00']) expect(await gymWearToday(at(`2026-01-06T${when}Z`))).toBe(0);
+    expect(read).toHaveBeenCalledTimes(1);
+    // Whoever saves a date is not held for longer either.
+    let saved = false;
+    void gymDatesChanged(at('2026-01-06T17:30:00Z')).then(() => { saved = true; });
+    jest.advanceTimersByTime(2_600);
+    await landed();
+    expect(saved).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally { jest.useRealTimers(); }
+});
+
+it('holds no page after the first: a slow read goes on behind it', async () => {
+  read.mockResolvedValueOnce([WINTER]);
+  await gymWearToday(at('2026-01-06T17:00:00Z'));
+  read.mockReturnValueOnce(new Promise(() => {}));
+  expect(await gymWearToday(at('2026-01-06T17:05:00Z'))).toBe(0.5);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it('is right on the very next page after a save, also when an older read is still on its way', async () => {
   let late: (phases: object[]) => void = () => {};
   read.mockReturnValueOnce(new Promise((done) => { late = done; }));
-  gymWearToday(at('2026-01-06T17:00:00Z'));
+  void gymWearToday(at('2026-01-06T17:00:00Z'));
   read.mockReturnValueOnce(landed().then(() => [WINTER])); // the one who saved waits for it
   await gymDatesChanged(at('2026-01-06T17:00:05Z'));
-  expect(gymWearToday(at('2026-01-06T17:00:05Z'))).toBe(0.5);
+  expect(await gymWearToday(at('2026-01-06T17:00:05Z'))).toBe(0.5);
   late([]);
   await landed();
-  expect(gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
+  expect(await gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
   read.mockRejectedValueOnce(new Error('no database'));
   await expect(gymDatesChanged(at('2026-01-06T17:00:07Z'))).resolves.toBeUndefined();
-  expect(gymWearToday(at('2026-01-06T17:00:08Z'))).toBe(0.5);
+  expect(await gymWearToday(at('2026-01-06T17:00:08Z'))).toBe(0.5);
 });
 
 it('is one for the whole server: a save through a route reaches the copy of this module that the pages have', async () => {
   read.mockResolvedValue([]);
-  gymWearToday(at('2026-01-06T17:00:00Z'));
+  void gymWearToday(at('2026-01-06T17:00:00Z'));
   await landed();
   jest.isolateModules(() => {
     const routes = jest.requireActual<typeof import('./gymWear')>('./gymWear');
@@ -86,7 +111,7 @@ it('is one for the whole server: a save through a route reaches the copy of this
     void routes.gymDatesChanged(at('2026-01-06T17:00:05Z'));
   });
   await landed();
-  expect(gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
+  expect(await gymWearToday(at('2026-01-06T17:00:06Z'))).toBe(0.5);
 });
 
 describe('left to itself, as the layout asks', () => {
@@ -98,19 +123,19 @@ describe('left to itself, as the layout asks', () => {
 
   it('reads where a database is set, and only there', async () => {
     delete process.env.AZURE_POSTGRES_CONNECTION_STRING;
-    gymWearToday();
+    void gymWearToday();
     await gymDatesChanged();
     expect(read).not.toHaveBeenCalled();
     process.env.AZURE_POSTGRES_CONNECTION_STRING = 'postgres://nowhere';
     read.mockResolvedValue([{ phase_id: 'long', started_on: '2000-01-01', ended_on: '2100-01-01' }]);
-    gymWearToday();
+    void gymWearToday();
     await landed();
-    expect(gymWearToday()).toBeGreaterThan(0.2);
+    expect(await gymWearToday()).toBeGreaterThan(0.2);
     expect(read).toHaveBeenCalledTimes(1);
   });
 });
 
-it('asks nothing where there is no database', () => {
-  expect(gymWearToday({ now: () => Date.parse('2026-01-06T17:00:00Z'), databaseConfigured: false })).toBe(0);
+it('asks nothing where there is no database', async () => {
+  expect(await gymWearToday({ now: () => Date.parse('2026-01-06T17:00:00Z'), databaseConfigured: false })).toBe(0);
   expect(read).not.toHaveBeenCalled();
 });
