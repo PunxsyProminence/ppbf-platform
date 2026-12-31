@@ -130,6 +130,8 @@ describe('test-day change', () => {
       const fixed = height('h2', '2026-04-01', 150, { supersedesHeightId: 'h1', recordedAt: '2026-04-02T12:00:00Z' });
       expect(at([wrong, fixed])).toEqual([{ heightCm: 150, measuredOn: '2026-04-01' }, { heightCm: 150, measuredOn: '2026-04-01' }]);
       expect(at([wrong, { ...fixed, recordedAt: '2026-07-01T12:00:00Z' }])[0]).toEqual({ heightCm: 160, measuredOn: '2026-04-01' });
+      // A correction carries its own measured day (athleteHeights.ts), so it can move a reading earlier: the one replaced is still not used.
+      expect(at([{ ...wrong, measuredOn: '2026-04-10' }, fixed])[0]).toEqual({ heightCm: 150, measuredOn: '2026-04-01' });
     });
 
     test('two readings on one day: the one recorded last; a reading recorded after asOf is not known', () => {
@@ -165,7 +167,7 @@ describe('test-day change', () => {
       ['a value that is not finite', { value: Number.NaN }],
       ['a shuttle with no shuttle number', { kind: 'shuttle' as const, shuttle: null }],
       ['a jump with a shuttle number', { shuttle: 3 }],
-      ['a skill rating, which the loader leaves out', { kind: 'skill_rating' as unknown as 'jump' }],
+      ['a skill rating, which the loader leaves out', { kind: 'skill_rating' as unknown as 'jump', protocol_id: 'ppbf-skill-rubric-jab' }],
       ['an unknown side', { side: 'both' as unknown as 'none' }],
       ['no unit', { unit: ' ' }],
       ['a method that is not text', { method: 7 as unknown as string }],

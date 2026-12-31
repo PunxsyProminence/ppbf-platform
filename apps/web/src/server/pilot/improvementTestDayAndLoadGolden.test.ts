@@ -84,9 +84,9 @@ const TEST_DAY_CASES: ReadonlyArray<{ id: string; covers: string; input: TestDay
   { id: 'td-version-not-known', covers: 'a version not stored', input: td([BEFORE, result(2, '2026-05-20', 32, {}, { protocolVersion: null })]) },
   { id: 'td-versions-differ', covers: 'another version', input: td([BEFORE, result(2, '2026-05-20', 32, {}, { protocolVersion: 2 })]) },
   { id: 'td-units-differ', covers: 'another unit', input: td([BEFORE, result(2, '2026-05-20', 12.6, { unit: 'in' })]) },
-  { id: 'td-heights', covers: 'the height in force each day: a replaced reading is not used, the last recorded of a day is, a later one is not',
+  { id: 'td-heights', covers: 'the height in force each day: a reading replaced by a correction dated earlier is not used, the last recorded of a day is, a later one is not',
     input: td([BEFORE, AFTER], { heights: [
-      height('h1', '2026-04-01', 160), height('h2', '2026-04-01', 150, { supersedesHeightId: 'h1', recordedAt: '2026-04-02T12:00:00Z' }),
+      height('h1', '2026-04-10', 160), height('h2', '2026-04-01', 150, { supersedesHeightId: 'h1', recordedAt: '2026-04-02T12:00:00Z' }),
       height('h3', '2026-05-19', 152), height('h4', '2026-05-19', 151.5, { recordedAt: '2026-05-19T23:00:00Z' }), height('h5', '2026-05-25', 153)] }) },
   { id: 'td-height-corrected-late', covers: 'a correction recorded after asOf is not yet known: the reading it replaces stands',
     input: td([BEFORE, AFTER], { heights: [
@@ -96,7 +96,7 @@ const TEST_DAY_CASES: ReadonlyArray<{ id: string; covers: string; input: TestDay
     input: td([result(1, '2026-04-20', 30, {}, { organizationId: 'org-other' }), AFTER],
       { heights: [height('h1', '2026-04-01', 150, { athleteId: 'athlete-other' })], work: { ...WORK, athleteId: 'athlete-other' } }) },
   { id: 'td-skill-rating', covers: 'a skill rating is not a test: the loader leaves it out, and one given is unreadable',
-    input: td([BEFORE, result(2, '2026-05-20', 3, { kind: 'skill_rating' as unknown as 'jump' })]) },
+    input: td([BEFORE, AFTER, result(3, '2026-05-20', 3, { kind: 'skill_rating' as unknown as 'jump', protocol_id: 'ppbf-skill-rubric-jab' })]) },
   { id: 'td-duplicate-result', covers: 'two rows with one assessment id', input: td([BEFORE, result(1, '2026-05-20', 32)]) },
   { id: 'td-unreadable-height', covers: 'a height of 0', input: td([BEFORE, AFTER], { heights: [height('h1', '2026-04-01', 0)] }) },
   { id: 'td-duplicate-height', covers: 'two heights with one id', input: td([BEFORE, AFTER], { heights: [height('h1', '2026-04-01', 150), height('h1', '2026-05-01', 151)] }) },
