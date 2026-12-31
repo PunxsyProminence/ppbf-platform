@@ -488,6 +488,7 @@
     "test:migrations:behaviour-drafts-make": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/behaviourDrafts.pg.test.ts --testTimeout=180000",
     "test:migrations:goal-request-key": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/goalRequestKey.pg.test.ts --testTimeout=240000",
     "test:migrations:gym-invitations": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/gymInvitationsMigration.pg.test.ts --testTimeout=180000",
+    "test:migrations:gym-invitation-answers": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/gymInvitations.pg.test.ts --testTimeout=300000",
     "test:migrations:shadow-review-overflow-list": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowReviewOverflowList.pg.test.ts --testTimeout=300000",
     "test:migrations:sparring-exposure-contact-stage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringExposureContactStage.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-development-blocks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteDevelopmentBlocks.pg.test.ts --testTimeout=180000",

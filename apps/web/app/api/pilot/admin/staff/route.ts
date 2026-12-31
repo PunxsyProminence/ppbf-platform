@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { NotFoundError, ValidationError, neutralLoginRefusal } from '@/src/server/pilot/errors';
+import { LoginHeldElsewhereError, NotFoundError, ValidationError, neutralLoginRefusal } from '@/src/server/pilot/errors';
+import { askToJoin, isAskableRole } from '@/src/server/pilot/gymInvitations';
 import { listGuardianRecordedNames } from '@/src/server/pilot/guardianRecordedNames';
 import {
   jsonError,
@@ -155,7 +156,7 @@ export async function POST(request: NextRequest) {
         }
       : undefined;
 
-    const result = await createOrUpdateMicrosoftStaffAccount({
+    const provision = createOrUpdateMicrosoftStaffAccount({
       loginEmail,
       organizationId: principal.organizationId,
       role,
@@ -165,6 +166,21 @@ export async function POST(request: NextRequest) {
       // A role change from this route needs the confirmation; null means "none given".
       roleChangeConfirmedFrom: body.confirm_role_change_from?.trim() || null,
     });
+    let result: Awaited<typeof provision>;
+    try {
+      result = await provision;
+    } catch (error) {
+      // Another gym's login: this admin may ask its owner to join, and no more
+      // (OD-2026-12-30-001, OD-2026-12-31-001). Nothing is added until they
+      // accept. A login that cannot be asked keeps the one neutral refusal.
+      if (
+        error instanceof LoginHeldElsewhereError && error.reason === 'other_organization'
+        && isAskableRole(role) && await askToJoin(principal, loginEmail, role)
+      ) {
+        return NextResponse.json({ ok: true, invited: true, role, login_email: loginEmail }, { status: 202 });
+      }
+      throw error;
+    }
 
     await writePilotAuditEvent({
       event_type: result.created ? 'create' : 'update',

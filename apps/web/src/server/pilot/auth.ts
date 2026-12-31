@@ -18,6 +18,7 @@ import {
 import { writePilotAuditEvent, type PilotAuditEvent } from './audit';
 import { PILOT_SESSION_COOKIE } from './env';
 import { MicrosoftIdentityMismatchError, type MicrosoftDirectoryIdentity } from './federatedAuth';
+import { GUARDIAN_IN_ANOTHER_GYM_SQL } from './gymUsingLogin';
 import { clearMicrosoftIdentityTx } from './microsoftIdentityUnbind';
 import { isPlatformLibraryOrganization } from './platformLibraryScope';
 import { seedDefaultSafetyGates } from './safetyGateSeeds';
@@ -1872,9 +1873,7 @@ export async function upsertOrganizationMembership(accountId: string, organizati
       `select not exists (select 1 from pilot.accounts where account_id = $1 and organization_id = $2)
               and not exists (select 1 from pilot.organization_memberships
                                where account_id = $1 and organization_id = $2 and active_flag)
-              and (exists (select 1 from pilot.organization_memberships
-                            where account_id = $1 and organization_id <> $2 and role = 'parent' and active_flag)
-                   or exists (select 1 from pilot.parents where account_id = $1 and organization_id <> $2)) as guardian_elsewhere`,
+              and ${GUARDIAN_IN_ANOTHER_GYM_SQL} as guardian_elsewhere`,
       [accountId, organizationId],
     );
     if (joining.rows[0]?.guardian_elsewhere) {
