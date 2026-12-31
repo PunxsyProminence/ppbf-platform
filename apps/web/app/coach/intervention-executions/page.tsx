@@ -202,7 +202,7 @@ export default function InterventionExecutionsPage() {
   const correctSendingRef = useRef(false);
   // A save with no answer, or a 5xx (Overwatch 8258238934, 1-2): what was sent stays with its record in fixed words,
   // never judged, reworded or matched with the record, until the coach says it is checked. One for each such save.
-  const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; sent: string }>>([]);
+  const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; words: string }>>([]);
   const noteKey = useRef(0);
   const slotRef = useRef<HTMLButtonElement>(null);
   const library = useDeliveryLibrary(executions.flatMap((row) => (row.option ? [`${row.option.kind} ${row.option.lineage_id}`] : [])));
@@ -470,17 +470,22 @@ export default function InterventionExecutionsPage() {
     library.refresh();
   };
 
-  /** A save with no answer or a 5xx: its form closes and a note stays with the record. A refused one: its form closes
-   * and that is said. Either way the list is read again, once. */
-  const answered = async (row: ExecutionRow, sent: string, refusal: string | null) => {
-    closeFactsForm();
+  /** A save with no answer or a 5xx: a note stays with the record, and Record's form closes, since its note quotes all
+   * it sent. A correction's stays open: its note does not quote the other facts typed (Overwatch 8258860805). A
+   * refused Record: its form closes and that is said. Either way the list is read again, once. */
+  const answered = async (row: ExecutionRow, sent: string, refusal: string | null, correction = false) => {
+    if (!correction) closeFactsForm();
     if (refusal === null) {
-      setNotes((all) => [...all, { key: ++noteKey.current, id: row.execution_id, about: whose(row), sent }]);
+      const words = correction
+        ? `Not known whether this correction was saved. You sent: ${sent}. Check what the record holds before you send it again.`
+        : `Not known whether this was saved. You sent: ${sent}. Check what the record holds before you add anything.`;
+      setNotes((all) => [...all, { key: ++noteKey.current, id: row.execution_id, about: whose(row), words }]);
       setErrorMessage(null);
     }
     const read = await reload().then(() => true, () => false);
     const words = refusal === null ? '' : `Not saved: ${refusal}. You sent: ${sent}. Check what it holds now before you add anything.`;
-    if (words || !read) fail([words, read ? '' : NOT_READ].filter(Boolean).join(' '), null, whose(row));
+    // The list's own failure alone is not this record's: it is not named, beside a note that is.
+    if (words || !read) fail([words, read ? '' : NOT_READ].filter(Boolean).join(' '), null, words ? whose(row) : '');
   };
 
   const handleDeliver = async (row: ExecutionRow) => {
@@ -559,7 +564,7 @@ export default function InterventionExecutionsPage() {
     const picked = optionPick === undefined || optionPick === UNFINISHED ? row.option ?? null : optionPick;
     const fields = correctionDeliveryFields(row, picked, days);
     const sent = [`the reason "${correctionReason.trim()}"`, 'option' in fields ? (fields.option ? optionLine(fields.option, null, library.items) : 'no drill or workout') : '',
-      'delivered_session_days' in fields ? sessionsLine(fields.delivered_session_days) : ''].filter(Boolean).join('; ');
+      'delivered_session_days' in fields ? (fields.delivered_session_days ? sessionsLine(fields.delivered_session_days) : 'no session days') : ''].filter(Boolean).join('; ');
     return { fields, sent };
   };
 
@@ -616,9 +621,10 @@ export default function InterventionExecutionsPage() {
           ...fields,
         }),
       }).catch(() => null);
-      // It now carries the drill or workout and the days: no answer, or a 5xx, is not known (Overwatch 8258238934, 1).
+      // It now carries the drill or workout and the days: no answer, or a 5xx, is not known (Overwatch 8258238934, 1;
+      // 8258860805: its form stays open). If it landed, the next read replaces its row, and so takes its form away.
       if (!response || response.status >= 500) {
-        await answered(row, sent, null);
+        await answered(row, sent, null, true);
         return;
       }
       if (!response.ok) {
@@ -642,17 +648,18 @@ export default function InterventionExecutionsPage() {
     }
   };
 
-  // A plain read of the list (Overwatch 8258238934, 5). What was said of a refused save stays, without the line that
-  // the list could not be read; a note stays until the coach takes it away.
+  // A plain read of the list (Overwatch 8258238934, 5), speaking only of the words it was pressed on, while they stand.
+  // Its read, if the one shown, takes them off, or only the line that the list could not be read: what was said of a
+  // refused save stays. A failed one says them again, never "Saved": each one offering Retry already says to use it.
+  // A note stays until the coach takes it away.
   const retryRead = () => {
-    void reload()
-      .then(() => setErrorMessage((current) => (current?.endsWith(NOT_READ) ? current.slice(0, -NOT_READ.length).trim() || null : null)))
-      // A close that was refused stays "not saved" through a failed Retry:
-      // only a write that went through may be called Saved.
-      .catch(() => {
-        setErrorMessage((current) => (current === CLOSE_NOT_SAVED || current?.endsWith(NOT_READ) ? current : NOT_REFRESHED));
-        setSaid((count) => count + 1);
-      });
+    const pressedOn = errorMessage;
+    void reload().then(
+      (read) => {
+        if (read) setErrorMessage((current) => (current !== pressedOn ? current : current?.endsWith(NOT_READ) ? current.slice(0, -NOT_READ.length).trim() || null : null));
+      },
+      () => setSaid((count) => count + 1),
+    );
   };
 
   const handleClose = async (row: ExecutionRow) => {
@@ -758,7 +765,7 @@ export default function InterventionExecutionsPage() {
       <div className="alert-body">
         <p className="alert-title">Not known</p>
         <p className="alert-msg">{one.about}</p>
-        <p className="alert-msg">{`Not known whether this was saved. You sent: ${one.sent}. Check what the record holds before you add anything.`}</p>
+        <p className="alert-msg">{one.words}</p>
         <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setNotes((all) => all.filter((other) => other.key !== one.key))}>
           I&apos;ve checked it
         </button>

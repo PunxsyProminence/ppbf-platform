@@ -822,7 +822,7 @@ describe('a save not known, a refusal, and Retry (Overwatch 8258238934)', () => 
   const SAVED = run(1, { option: JAB_4_B, option_recorded_on: '2026-12-31', delivered_session_days: ['2026-12-31'], row_version: 'v-1b' });
   const text = () => document.body.textContent ?? '';
   const reads = () => asked.filter((one) => one.startsWith('GET /api/pilot/coach/intervention-executions')).length;
-  const notes = () => screen.queryAllByText(/^Not known whether this was saved\./);
+  const notes = () => screen.queryAllByText(/^Not known whether this (correction )?was saved\./);
   /** Over the page: before "Start an execution"; with its record: after it. */
   const overPage = (el: HTMLElement) => Boolean(el.compareDocumentPosition(screen.getByRole('heading', { name: 'Start an execution' })) & Node.DOCUMENT_POSITION_FOLLOWING);
   const send = async () => { await jabB(); await press('Today, Dec 31, 2026'); await record(); };
@@ -959,29 +959,130 @@ describe('a save not known, a refusal, and Retry (Overwatch 8258238934)', () => 
     expect(patches).toHaveLength(2);
   });
 
-  describe('a correction', () => {
+  describe('Retry speaks only of the words it was pressed on, while they stand', () => {
+    const titles = () => [...document.querySelectorAll('.alert-title')].map((one) => one.textContent);
+    const widened = async (look: 'old' | 'new', server: Server) => {
+      handOffArrivalAthlete('ath-1', THE_WORK_PAGE);
+      await open(look, server);
+      takeArrivalAthlete(THE_WORK_PAGE);
+    };
+
+    it.each(['old', 'new'] as const)('(%s) its read failing after "Show every athlete" read the list says nothing, never "Saved"', async (look) => {
+      for (const write of [CHANGED, 'lost'] as const) {
+        await widened(look, { writes: [write], after: ['fails', 'lost', RUNS], holdListAfterWrite: 2 });
+        await send();
+        await press('Retry');
+        await press('Show every athlete');
+        release(); await settle();
+        expect(titles()).not.toContain('Saved');
+        expect(text()).not.toContain('The list could not be refreshed.');
+        expect(notes()).toHaveLength(write === 'lost' ? 1 : 0);
+      }
+    });
+
+    it.each(['old', 'new'] as const)('(%s) its read failing after a later lost save read the list says nothing, never "Saved"', async (look) => {
+      await open(look, { writes: ['lost', 'lost'], after: ['fails', 'lost', RUNS], holdListAfterWrite: 2 });
+      await send();
+      await press('Retry');
+      await opened(); await press('Today, Dec 31, 2026'); await record();
+      release(); await settle();
+      expect(titles()).not.toContain('Saved');
+      expect(notes()).toHaveLength(2);
+    });
+
+    it.each(['old', 'new'] as const)('(%s) its read answering after a newer one leaves what the newer one said: a refusal, or the list not read', async (look) => {
+      await open(look, { writes: ['lost', CHANGED], after: ['fails', RUNS, RUNS], holdListAfterWrite: 2 });
+      await send();
+      await press('Retry');
+      await send();
+      release(); await settle();
+      expect(text()).toContain('Not saved: this record changed after you opened it.');
+      await open(look, { writes: ['lost', 'lost'], after: ['fails', RUNS, 'fails'], holdListAfterWrite: 2 });
+      await send();
+      await press('Retry');
+      await opened(); await press('Today, Dec 31, 2026'); await record();
+      release(); await settle();
+      expect(text()).toContain(READ_AFTER);
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    });
+
+    it.each(['old', 'new'] as const)('(%s) its own read, answering after other words were said, leaves them', async (look) => {
+      await open(look, { writes: ['lost'], after: ['fails', RUNS], holdListAfterWrite: 2 });
+      await send();
+      await press('Retry');
+      await opened(); await record();
+      expect(text()).toContain('Pick a drill or workout, or add a day, first.');
+      release(); await settle();
+      expect(text()).toContain('Pick a drill or workout, or add a day, first.');
+      expect(patches).toHaveLength(1);
+    });
+
+    it.each(['old', 'new'] as const)('(%s) the list not read, said alone beside a note, does not name the record', async (look) => {
+      await open(look, { writes: ['lost'], after: ['fails'] });
+      await send();
+      const failure = [...document.querySelectorAll('.alert')].find((one) => one.textContent?.includes(READ_AFTER))!;
+      expect(failure.textContent).not.toContain('Hands home 1 (v2) · Jordan P.');
+      expect(notes()[0].closest('[role="alert"]')!.textContent).toContain('Hands home 1 (v2) · Jordan P.');
+    });
+  });
+
+  describe('a correction (Overwatch 8258860805)', () => {
     const shut = [run(2, { status: 'completed', option: JAB_4_B, option_recorded_on: '2026-12-20', delivered_session_days: ['2026-12-21'] })];
     const CORRECTED = 'the reason "wrong one"; Sessions: Dec 21, 2026; Dec 22, 2026 (2)';
+    const lostNote = `Not known whether this correction was saved. You sent: ${CORRECTED}. Check what the record holds before you send it again.`;
     const correct = async () => {
       await press('Correct record'); await type('correct-reason-e-2', 'wrong one');
       await type('correct-e-2-day', '2026-12-22'); await press('Add this day'); await press('Record correction');
     };
+    const sent = () => patches.filter((one) => one.action === 'correct');
 
-    it.each([['no answer', 'lost'], ['a 500', { status: 500 }]] as const)('%s: the form closes, and a note says what was sent', async (_what, lost) => {
+    it.each([['no answer', 'lost'], ['a 500', { status: 500 }]] as const)('%s: the form stays open with all that was typed, and a note says what was sent', async (_what, lost) => {
       await bothWays({ runs: shut, writes: [lost as Answer] }, correct);
-      expect(document.getElementById('correct-reason-e-2')).toBeNull();
-      expect(notes().map((one) => one.textContent)).toEqual([note(CORRECTED)]);
+      expect((document.getElementById('correct-reason-e-2') as HTMLInputElement).value).toBe('wrong one');
+      expect(screen.getByRole('button', { name: 'Remove Dec 22, 2026' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Record correction' })).toBeTruthy();
+      expect(notes().map((one) => one.textContent)).toEqual([lostNote]);
+      expect(overPage(notes()[0])).toBe(false);
       expect(notes()[0].closest('[role="alert"]')!.textContent).toContain('Hands home 2 (v2) · Jordan P.');
       expect(reads()).toBe(2);
     });
 
-    it('when it landed, the record replaced is no longer listed: its note stands over the page', async () => {
+    it('every day taken out is said as no session days, never as what the record holds', async () => {
+      await bothWays({ runs: shut, writes: ['lost'] }, async () => {
+        await press('Correct record'); await type('correct-reason-e-2', 'wrong one'); await press('Remove Dec 21, 2026'); await press('Record correction');
+      });
+      expect(sent()[0].delivered_session_days).toBeNull();
+      expect(notes().map((one) => one.textContent)).toEqual(['Not known whether this correction was saved. You sent: the reason "wrong one"; no session days. Check what the record holds before you send it again.']);
+    });
+
+    it('when it landed, the read replaces the record: its form goes with its row, and its note stands over the page', async () => {
       for (const look of ['old', 'new'] as const) {
         await open(look, { runs: shut, writes: ['lost'], after: [[run(3, { status: 'completed', delivered_session_days: ['2026-12-21', '2026-12-22'] })]] });
         await correct();
-        expect(notes().map((one) => one.textContent)).toEqual([note(CORRECTED)]);
+        expect(document.getElementById('correct-reason-e-2')).toBeNull();
+        expect(text()).toContain('The record whose form was open is no longer on this list');
+        expect(notes().map((one) => one.textContent)).toEqual([lostNote]);
         expect(overPage(notes()[0])).toBe(true);
         expect(notes()[0].closest('[role="alert"]')!.textContent).toContain('Hands home 2 (v2) · Jordan P.');
+      }
+    });
+
+    it('sent again, it goes on the version the form opened on: refused in the server\'s words with the form kept, or saved; the note stays', async () => {
+      const changed = 'This record changed since it was loaded. Reload to see it as it stands now.';
+      for (const second of [{ status: 409, body: { code: 'INTERVENTION_RECORD_CHANGED', error: changed } }, { status: 200, body: { item: run(4, { status: 'completed' }) } }]) {
+        await open('new', { runs: shut, writes: ['lost', second] });
+        await correct();
+        await press('Record correction');
+        expect(sent()).toHaveLength(2);
+        expect(sent()[1]).toEqual(sent()[0]);
+        expect(sent()[0].expected_row_version).toBe('v-2');
+        expect(notes().map((one) => one.textContent)).toEqual([lostNote]);
+        if (second.status === 409) {
+          expect(text()).toContain(changed);
+          expect((document.getElementById('correct-reason-e-2') as HTMLInputElement).value).toBe('wrong one');
+        } else {
+          expect(document.getElementById('correct-reason-e-2')).toBeNull();
+        }
       }
     });
   });
