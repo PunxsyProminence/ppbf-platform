@@ -416,7 +416,7 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
     'SELF-SCOPED, and structurally so: the route takes NO account_id '
       + 'parameter and its header records that there must never be one. The '
       + 'account acted on is the caller\'s, read from the resolved principal. '
-      + 'revokeOwnSessionsInOrganization additionally refuses an account '
+      + 'revokeOwnSessionsEverywhere additionally refuses an account '
       + 'with no active membership in the organization; a platform owner may '
       + 'end its own sessions (audit CL-A17). Revoking somebody else\'s '
       + 'sessions stays on the admin route. Its session gate is '
