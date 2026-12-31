@@ -298,6 +298,12 @@ describe('load with check-in flags', () => {
     expect(loadAnswer({}, { ...WORK, sessionDays: [] })).toEqual({ state: 'not_stated', reasons: ['NO_SESSION_DAYS'] });
   });
 
+  test('a session still open on the last day, already rated, is a wait: the loads count it and the coverage does not', () => {
+    const open = { loads: [load(0, 4, 1500), ...read().loads.slice(1)] };
+    expect(loadAnswer({ ...open, openSessions: 1 })).toEqual({ state: 'not_stated', reasons: ['SESSION_OPEN'] });
+    expect(loadAnswer({ ...open, readAt: '2026-05-16T03:00:00Z' })).toEqual({ state: 'not_stated', reasons: ['DAY_NOT_ENDED'] });
+  });
+
   describe('refused by name, the whole answer', () => {
     test('a read of another gym, rows of another athlete, a work of another', () => {
       const other = { athlete_id: 'athlete-2' };
@@ -327,7 +333,8 @@ describe('load with check-in flags', () => {
       ['a coverage count that is not whole', { coverage: [cover(0, 2.5, 2.5), ...read().coverage.slice(1)], loads: [load(0, 2.5, 1200), ...read().loads.slice(1)] },
         [['coverage', 'UNREADABLE_ROW'], ['load', 'UNREADABLE_ROW']]],
       ['more marked days than a week has', { coverage: [...read().coverage.slice(0, 2), cover(2, 0, 0, 9), ...read().coverage.slice(3)] }, [['coverage', 'UNREADABLE_ROW']]],
-      ['a load that is not a figure', { loads: [load(0, 3, -5), ...read().loads.slice(1)] }, [['load', 'UNREADABLE_ROW']]],
+      ['a load below 0', { loads: [load(0, 3, -5), ...read().loads.slice(1)] }, [['load', 'UNREADABLE_ROW']]],
+      ['a load that is not a figure', { loads: [load(0, 3, Number.NaN), ...read().loads.slice(1)] }, [['load', 'UNREADABLE_ROW']]],
       ['rows that cannot hold, on a read of another day: refused, not only "not stated"',
         { asOf: '2026-05-16T22:00:00Z', readAt: '2026-05-17T12:00:00Z', loads: [...read().loads, load(0, 0, 0)] }, [['load', 'DUPLICATE_ROW']]],
     ])('%s', (_label, extra, expected) => {

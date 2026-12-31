@@ -9,7 +9,7 @@
  * neither side, and its day is listed. When one result
  * on each side has one protocol version and one unit, the difference is buildRetestPairs' own: more or less by an
  * amount, the same, not compared (two methods) or not computed (the shuttle). Otherwise each cause is named and the
- * dated results stay, every cause named. A later day is never searched for a better one; the days of later results are
+ * dated results stay; with results on both days, every cause is named. A later day is never searched for a better one; the days of later results are
  * listed, with no difference. Beside each result, the height in force that day: the latest not replaced, measured on or before it and
  * recorded by asOf, with its own date (two on one day: the one recorded last, as athleteHeights.ts growthRate reads
  * them); else none. No growth label (OD-2026-10-17-026 1(b)).
@@ -24,9 +24,11 @@
  * never said to be bigger than test error (no smallest real change is established, assessmentResults.ts header).
  *
  * REFUSED BY NAME, THE WHOLE ANSWER (item 9): a row of another gym or athlete, a row that cannot be read, two rows
- * with one id or for one week, a week's row missing, or totals that disagree. The load rows are checked against the
- * read's own weeks before its timing, so a row that cannot hold is refused even when the read is on another day. A
- * subject or instant that cannot be read throws.
+ * with one id or for one week, a week's row missing, or totals that disagree. A row that cannot hold on any day is
+ * refused before the read's timing is checked, so a read of another day hides none. The counts are checked against
+ * the coverage only after it, as slice 6 does: the loads count a session still open on the read's day and the
+ * coverage leaves it out (weeklySessionLoad.ts getWeeklyLoadCoverage), so an open session is a wait, not rows that
+ * disagree. A subject or instant that cannot be read throws.
  */
 
 import { WELLNESS_SCALE_MAX, WELLNESS_SCALE_MIN } from '../../shared/wellnessScales';
@@ -420,14 +422,13 @@ export function loadWithCheckIns(input: {
     refuse({ input: 'coverage', id: null, reason: 'UNREADABLE_ROW' });
   }
   if (read.wellness.length > 1) refuse({ input: 'check_ins', id: null, reason: 'DUPLICATE_ROW' });
-  // The rows are the read's own weeks, ending on its asOf's gym day, whatever the work's days.
+  const rowsOf = (index: number) => ({ loads: read.loads.filter((row) => row.week_index === index), covered: read.coverage.filter((row) => row.week_index === index) });
   if (refusals.length === 0) {
-    for (const [index, week] of loadWeeks(read.coverage, input.athleteId, gymDayOf(read.asOf) as string).entries()) {
-      const loads = read.loads.filter((row) => row.week_index === index);
-      const covered = read.coverage.filter((row) => row.week_index === index);
+    for (let index = 0; index < weekCount; index += 1) {
+      const { loads, covered } = rowsOf(index);
       if (covered.length === 0) refuse({ input: 'coverage', id: null, reason: 'MISSING_ROW' });
+      // The rated sessions are closed ones, so a load row holds them whatever is still open.
       else if (loads.length === 0 && covered[0].rated > 0) refuse({ input: 'load', id: null, reason: 'MISSING_ROW' });
-      else if (loadWeekRowsDisagree(loads, covered, week)) refuse({ input: 'week', id: null, reason: 'TOTALS_DISAGREE' });
     }
   }
   if (refusals.length > 0) return refused(refusals, LOAD_REFUSALS);
@@ -437,6 +438,11 @@ export function loadWithCheckIns(input: {
   if (readRefusal !== null) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze([readRefusal]) });
 
   const weeks = loadWeeks(read.coverage, input.athleteId, last);
+  for (const [index, week] of weeks.entries()) {
+    const { loads, covered } = rowsOf(index);
+    if (loadWeekRowsDisagree(loads, covered, week)) refuse({ input: 'week', id: null, reason: 'TOTALS_DISAGREE' });
+  }
+  if (refusals.length > 0) return refused(refusals, LOAD_REFUSALS);
   const firstWeekDay = weeks[weeks.length - 1].fromDay;
   return Object.freeze({
     state: 'read' as const,
