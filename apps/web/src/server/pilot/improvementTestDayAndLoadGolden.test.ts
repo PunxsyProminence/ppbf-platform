@@ -77,7 +77,7 @@ const TEST_DAY_CASES: ReadonlyArray<{ id: string; covers: string; input: TestDay
   { id: 'td-505-sides', covers: 'left and right on one day are two groups; two rights on the first day after are named for the right only',
     input: td([timed(1, '2026-04-20', 2.61, 'left'), timed(2, '2026-04-20', 2.58, 'right'), timed(3, '2026-05-20', 2.55, 'left'),
       timed(4, '2026-05-20', 2.6, 'right'), timed(5, '2026-05-20', 2.57, 'right'), timed(6, '2026-06-10', 2.5, 'right')]) },
-  { id: 'td-session-days', covers: 'results on and between session days are on neither side; a result recorded after asOf is not seen',
+  { id: 'td-session-days', covers: 'results on and between session days are on neither side, their days listed; a result recorded after asOf is not seen',
     input: td([BEFORE, result(3, '2026-05-04', 31), result(4, '2026-05-10', 31.5), result(5, '2026-05-15', 33),
       result(6, '2026-06-01', 34, { recorded_at: '2026-07-01T12:00:00Z' })]) },
   { id: 'td-no-before', covers: 'nothing before the work', input: td([AFTER]) },
@@ -134,6 +134,9 @@ const LOAD_CASES: ReadonlyArray<{ id: string; covers: string; input: LoadInput }
   { id: 'load-row-outside-weeks', covers: 'a load row of a sixth week', input: lw({ loads: [...LOADS, load(5, 1, 100)] }) },
   { id: 'load-duplicate-row', covers: 'two coverage rows for one week', input: lw({ coverage: [...COVERAGE, cover(3, 0, 0)] }) },
   { id: 'load-missing-row', covers: 'a week with no coverage row', input: lw({ coverage: COVERAGE.filter((row) => row.week_index !== 3) }) },
+  { id: 'load-unreadable-row', covers: 'a coverage count that is not whole, and a load row\'s with it', input: lw({ coverage: [cover(0, 2.5, 2.5), ...COVERAGE.slice(1)], loads: [load(0, 2.5, 1200), ...LOADS.slice(1)] }) },
+  { id: 'load-rows-before-timing', covers: 'rows that cannot hold, on a read of another day: refused by name, not only not stated',
+    input: lw({ asOf: '2026-05-16T22:00:00Z', readAt: '2026-05-17T12:00:00Z', loads: [...LOADS, load(0, 0, 0)] }) },
   { id: 'load-totals-disagree', covers: 'a session count that differs from the coverage\'s', input: lw({ loads: [load(0, 2, 1200), ...LOADS.slice(1)] }) },
 ];
 
@@ -191,6 +194,7 @@ describe('test-day change and load golden vectors', () => {
     const refusals = TEST_DAY_OUTCOMES.flatMap((c) => (c.expected.state === 'refused' ? c.expected.refusals.map((r) => r.reason) : []));
     expect([...new Set(refusals)].sort()).toEqual([...TEST_DAY_REFUSALS].sort());
     expect(groups.some((g) => g.laterDays.length > 0)).toBe(true);
+    expect(groups.some((g) => g.duringDays.length > 0)).toBe(true);
     expect(groups.flatMap((g) => [...g.before, ...g.after]).some((r) => r.height !== null)).toBe(true);
   });
 

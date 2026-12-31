@@ -50,7 +50,7 @@ describe('test-day change', () => {
     expect(answer).toEqual({
       state: 'read', firstSessionDay: '2026-05-04', lastSessionDay: '2026-05-15',
       groups: [{
-        protocolId: 'ppbf-jump-cmj-height', side: 'none', kind: 'jump', laterDays: [], reasons: [],
+        protocolId: 'ppbf-jump-cmj-height', side: 'none', kind: 'jump', duringDays: [], laterDays: [], reasons: [],
         before: [{ assessmentId: 'a-2', day: '2026-04-20', value: 30.5, shuttle: null, unit: 'cm', method: null, protocolVersion: 1, height: null }],
         after: [{ assessmentId: 'a-3', day: '2026-05-20', value: 32, shuttle: null, unit: 'cm', method: null, protocolVersion: 1, height: null }],
         difference: { kind: 'more', amount: 1.5 },
@@ -73,8 +73,9 @@ describe('test-day change', () => {
     expect(group.after.map((r) => r.assessmentId)).toEqual(['a-2', 'a-3']);
   });
 
-  test('a session day is on neither side, and a result recorded after asOf is not seen', () => {
-    expect(groups([result(1, '2026-05-04', 30), result(2, '2026-05-10', 31), result(3, '2026-05-15', 32)])).toEqual([]);
+  test('a result on or between the session days is on neither side and its day is listed; one recorded after asOf is not seen', () => {
+    expect(groups([result(1, '2026-05-04', 30), result(2, '2026-05-10', 31), result(3, '2026-05-15', 32)])).toEqual([expect.objectContaining({
+      before: [], after: [], duringDays: ['2026-05-04', '2026-05-10', '2026-05-15'], reasons: ['NO_RESULT_BEFORE', 'NO_RESULT_AFTER'] })]);
     const late = result(2, '2026-05-20', 31, { recorded_at: '2026-07-01T12:00:00Z' });
     expect(groups([result(1, '2026-04-20', 30), late])[0].reasons).toEqual(['NO_RESULT_AFTER']);
     expect(groups([result(1, '2026-05-20', 30)])[0].reasons).toEqual(['NO_RESULT_BEFORE']);
@@ -110,6 +111,11 @@ describe('test-day change', () => {
     const [group] = groups([result(1, '2026-04-20', 30), result(2, '2026-05-20', 31, extra, row)]);
     expect(group).toMatchObject({ reasons, difference: null });
     expect(group.after).toHaveLength(1);
+  });
+
+  test('two results on one day hide no other cause', () => {
+    const [group] = groups([result(1, '2026-04-20', 30), result(2, '2026-05-20', 12.1, { unit: 'in' }), result(3, '2026-05-20', 12.2, { unit: 'in' }, { protocolVersion: 2 })]);
+    expect(group.reasons).toEqual(['TWO_ON_ONE_DAY', 'VERSIONS_DIFFER', 'UNITS_DIFFER']);
   });
 
   describe('height beside each result', () => {
@@ -165,7 +171,7 @@ describe('test-day change', () => {
       ['a day that is not a calendar day', { administered_on: '2026-02-30' }],
       ['a value that is not a number', { value: '31' as unknown as number }],
       ['a value that is not finite', { value: Number.NaN }],
-      ['a shuttle with no shuttle number', { kind: 'shuttle' as const, shuttle: null }],
+      ['a shuttle with no shuttle number', { kind: 'shuttle' as const, protocol_id: 'ppbf-shuttle-20m', unit: 'level', shuttle: null }],
       ['a jump with a shuttle number', { shuttle: 3 }],
       ['a skill rating, which the loader leaves out', { kind: 'skill_rating' as unknown as 'jump', protocol_id: 'ppbf-skill-rubric-jab' }],
       ['an unknown side', { side: 'both' as unknown as 'none' }],
@@ -269,6 +275,8 @@ describe('load with check-in flags', () => {
     ['enough answers and an average off the scale', { soreness_prior_avg: 5.5 }, 'FIGURES_UNREADABLE'],
     ['an average that is not a number', { soreness_prior_avg: '2.5' as unknown as number }, 'FIGURES_UNREADABLE'],
     ['a count that is not a count', { soreness_recent_count: 2.5 }, 'FIGURES_UNREADABLE'],
+    ['an average beside no answers', { soreness_recent_count: 0, soreness_recent_avg: 4.5 }, 'FIGURES_UNREADABLE'],
+    ['one answer and no average', { soreness_recent_count: 1, soreness_recent_avg: null }, 'FIGURES_UNREADABLE'],
   ])('%s is not known, never "no decline flagged"', (_label, extra, reason) => {
     const answer = loadAnswer({ wellness: [wellness(extra)] });
     if (answer.state !== 'read') throw new Error('expected a read');
@@ -311,10 +319,17 @@ describe('load with check-in flags', () => {
       ['two check-in rows', { wellness: [wellness(), wellness()] }, [['check_ins', 'DUPLICATE_ROW']]],
       ['a week with no coverage row', { coverage: read().coverage.filter((row) => row.week_index !== 3) }, [['coverage', 'MISSING_ROW']]],
       ['rated sessions and no load row', { loads: read().loads.filter((row) => row.week_index !== 4) }, [['load', 'MISSING_ROW']]],
-      ['a count that differs from the coverage\'s', { loads: [load(0, 2, 1200), load(1, 3, 900), load(4, 2, 600)] }, [['load', 'TOTALS_DISAGREE']]],
-      ['more rated than attended', { coverage: [cover(0, 2, 3), ...read().coverage.slice(1)], loads: read().loads }, [['load', 'TOTALS_DISAGREE']]],
-      ['a load row dated outside its week', { loads: [{ ...load(0, 3, 1200), newest_day: '2026-05-08' }, ...read().loads.slice(1)] }, [['load', 'TOTALS_DISAGREE']]],
-      ['a coverage count that is not a count', { coverage: [cover(0, 3, 3, Number.NaN), ...read().coverage.slice(1)] }, [['load', 'TOTALS_DISAGREE']]],
+      ['a count that differs from the coverage\'s', { loads: [load(0, 2, 1200), load(1, 3, 900), load(4, 2, 600)] }, [['week', 'TOTALS_DISAGREE']]],
+      ['more rated than attended', { coverage: [cover(0, 2, 3), ...read().coverage.slice(1)], loads: read().loads }, [['week', 'TOTALS_DISAGREE']]],
+      ['a load row dated outside its week', { loads: [{ ...load(0, 3, 1200), newest_day: '2026-05-08' }, ...read().loads.slice(1)] }, [['week', 'TOTALS_DISAGREE']]],
+      ['a coverage row dated outside its week', { coverage: [{ ...cover(0, 3, 3), newest_day: '2026-05-08' }, ...read().coverage.slice(1)] }, [['week', 'TOTALS_DISAGREE']]],
+      ['a coverage count that is not a number', { coverage: [cover(0, 3, 3, Number.NaN), ...read().coverage.slice(1)] }, [['coverage', 'UNREADABLE_ROW']]],
+      ['a coverage count that is not whole', { coverage: [cover(0, 2.5, 2.5), ...read().coverage.slice(1)], loads: [load(0, 2.5, 1200), ...read().loads.slice(1)] },
+        [['coverage', 'UNREADABLE_ROW'], ['load', 'UNREADABLE_ROW']]],
+      ['more marked days than a week has', { coverage: [...read().coverage.slice(0, 2), cover(2, 0, 0, 9), ...read().coverage.slice(3)] }, [['coverage', 'UNREADABLE_ROW']]],
+      ['a load that is not a figure', { loads: [load(0, 3, -5), ...read().loads.slice(1)] }, [['load', 'UNREADABLE_ROW']]],
+      ['rows that cannot hold, on a read of another day: refused, not only "not stated"',
+        { asOf: '2026-05-16T22:00:00Z', readAt: '2026-05-17T12:00:00Z', loads: [...read().loads, load(0, 0, 0)] }, [['load', 'DUPLICATE_ROW']]],
     ])('%s', (_label, extra, expected) => {
       const answer = loadAnswer(extra as Partial<LoadCheckInRead>);
       expect(answer.state === 'refused' ? answer.refusals.map((r) => [r.input, r.reason]) : answer).toEqual(expected);

@@ -5,12 +5,14 @@
  *
  * TEST-DAY CHANGE (testDayChanges). For each test and side (the 505 stores a left and a right on one day): the results
  * on the latest test day before the first session day, and on the FIRST test day after the last, of those recorded by
- * asOf (8252343788: a later day also holds the training done since). A session day is on neither side. When one result
+ * asOf (8252343788: a later day also holds the training done since). A result on or between the session days is on
+ * neither side, and its day is listed. When one result
  * on each side has one protocol version and one unit, the difference is buildRetestPairs' own: more or less by an
  * amount, the same, not compared (two methods) or not computed (the shuttle). Otherwise each cause is named and the
- * dated results stay. A later day is never searched for a better one; the days of later results are listed, with no
- * difference. Beside each result, the height in force that day: the latest not replaced, measured on or before it and
- * recorded by asOf, with its own date; else none. No growth label (OD-2026-10-17-026 1(b)).
+ * dated results stay, every cause named. A later day is never searched for a better one; the days of later results are
+ * listed, with no difference. Beside each result, the height in force that day: the latest not replaced, measured on or before it and
+ * recorded by asOf, with its own date (two on one day: the one recorded last, as athleteHeights.ts growthRate reads
+ * them); else none. No growth label (OD-2026-10-17-026 1(b)).
  *
  * LOAD WITH CHECK-IN FLAGS (loadWithCheckIns). One read anchored on the work's last delivered session day, with slice 6's
  * read checks. Its five weeks, each with its days and coverage; a week's load is stated only when every attended
@@ -22,8 +24,9 @@
  * never said to be bigger than test error (no smallest real change is established, assessmentResults.ts header).
  *
  * REFUSED BY NAME, THE WHOLE ANSWER (item 9): a row of another gym or athlete, a row that cannot be read, two rows
- * with one id or for one week, a week's row missing, or totals that disagree. A subject or instant that cannot be
- * read throws.
+ * with one id or for one week, a week's row missing, or totals that disagree. The load rows are checked against the
+ * read's own weeks before its timing, so a row that cannot hold is refused even when the read is on another day. A
+ * subject or instant that cannot be read throws.
  */
 
 import { WELLNESS_SCALE_MAX, WELLNESS_SCALE_MIN } from '../../shared/wellnessScales';
@@ -49,7 +52,8 @@ export interface WorkDays {
 }
 
 export interface Refusal<Reason> {
-  readonly input: 'work' | 'result' | 'height' | 'read' | 'load' | 'coverage' | 'check_ins';
+  /** `week`: one week's load rows against its coverage row. */
+  readonly input: 'work' | 'result' | 'height' | 'read' | 'load' | 'coverage' | 'week' | 'check_ins';
   /** The row's own id where it has one (assessment or height), else null. */
   readonly id: string | null;
   readonly reason: Reason;
@@ -158,6 +162,8 @@ export interface TestDayGroup {
   readonly before: readonly DatedResult[];
   /** The results on the first test day after the last session day. */
   readonly after: readonly DatedResult[];
+  /** The days of results on and between the session days: on neither side, listed (review of #3237). */
+  readonly duringDays: readonly string[];
   /** The days of results after that one: listed, never compared. */
   readonly laterDays: readonly string[];
   /** Set only when `reasons` is empty. */
@@ -255,24 +261,26 @@ export function testDayChanges(input: {
   for (const rows of groups.values()) {
     const ordered = [...rows].sort((a, b) => a.result.administered_on.localeCompare(b.result.administered_on)
       || Date.parse(a.result.recorded_at) - Date.parse(b.result.recorded_at) || a.result.order_id.localeCompare(b.result.order_id));
-    const beforeDay = ordered.filter((row) => row.result.administered_on < first).at(-1)?.result.administered_on;
-    const afterDays = [...new Set(ordered.filter((row) => row.result.administered_on > last).map((row) => row.result.administered_on))];
-    if (beforeDay === undefined && afterDays.length === 0) continue;
+    const daysOf = (keep: (day: string) => boolean) => [...new Set(ordered.map((row) => row.result.administered_on).filter(keep))];
+    const beforeDay = daysOf((day) => day < first).at(-1);
+    const afterDays = daysOf((day) => day > last);
     const before = ordered.filter((row) => row.result.administered_on === beforeDay);
     const after = ordered.filter((row) => row.result.administered_on === afterDays[0]);
     const reasons: TestDayReason[] = [];
     if (before.length === 0) reasons.push('NO_RESULT_BEFORE');
     if (after.length === 0) reasons.push('NO_RESULT_AFTER');
     if (before.length > 1 || after.length > 1) reasons.push('TWO_ON_ONE_DAY');
-    if (reasons.length === 0) {
-      const [b, a] = [before[0], after[0]];
-      if (b.protocolVersion === null || a.protocolVersion === null) reasons.push('VERSION_NOT_KNOWN');
-      else if (b.protocolVersion !== a.protocolVersion) reasons.push('VERSIONS_DIFFER');
-      if (b.result.unit !== a.result.unit) reasons.push('UNITS_DIFFER');
+    // Over every result of both days, so two results on one day hide no other cause.
+    const both = [...before, ...after];
+    if (before.length > 0 && after.length > 0) {
+      if (both.some((row) => row.protocolVersion === null)) reasons.push('VERSION_NOT_KNOWN');
+      else if (new Set(both.map((row) => row.protocolVersion)).size > 1) reasons.push('VERSIONS_DIFFER');
+      if (new Set(both.map((row) => row.result.unit)).size > 1) reasons.push('UNITS_DIFFER');
     }
     out.push(Object.freeze({
       protocolId: ordered[0].result.protocol_id, side: ordered[0].result.side, kind: ordered[0].result.kind,
-      before: Object.freeze(before.map(dated)), after: Object.freeze(after.map(dated)), laterDays: Object.freeze(afterDays.slice(1)),
+      before: Object.freeze(before.map(dated)), after: Object.freeze(after.map(dated)),
+      duringDays: Object.freeze(daysOf((day) => day >= first && day <= last)), laterDays: Object.freeze(afterDays.slice(1)),
       difference: reasons.length === 0 ? buildRetestPairs([before[0].result, after[0].result])[0].pairs[0].difference : null,
       reasons: Object.freeze(reasons),
     }));
@@ -299,6 +307,8 @@ export const LOAD_REFUSALS = [
   'DUPLICATE_ROW',
   /** A week with no coverage row, or rated sessions and no load row. */
   'MISSING_ROW',
+  /** A count that is not a whole number, a load that is not a figure, or more marked days than a week has. */
+  'UNREADABLE_ROW',
   /** A week's rows against its coverage, as slice 6 checks them (loadWeekRowsDisagree). */
   'TOTALS_DISAGREE',
 ] as const;
@@ -311,7 +321,7 @@ export type LoadReason = (typeof LOAD_REASONS)[number];
 export const CHECK_IN_REASONS = [
   /** Fewer than WELLNESS_MIN_CHECKINS answers in either window. */
   'TOO_FEW_CHECK_INS',
-  /** A count that is not a count, or enough answers with an average missing or off the 1-5 scale. */
+  /** A count that is not a count; an average missing beside answers, given beside none, or off the 1-5 scale. */
   'FIGURES_UNREADABLE',
 ] as const;
 export type CheckInReason = (typeof CHECK_IN_REASONS)[number];
@@ -366,10 +376,16 @@ function checkInFlag(item: WellnessTrendItem, row: WellnessWindowRow | undefined
   const recent = side('recent', WELLNESS_RECENT_DAYS - 1, 0);
   const prior = side('prior', WELLNESS_RECENT_DAYS + WELLNESS_PRIOR_DAYS - 1, WELLNESS_RECENT_DAYS);
   const flag = (state: CheckInFlag['state'], reason: CheckInReason | null) => Object.freeze({ item, state, reason, recent, prior });
-  if (recent.count === null || prior.count === null) return flag('not_known', 'FIGURES_UNREADABLE');
-  if (recent.count < WELLNESS_MIN_CHECKINS || prior.count < WELLNESS_MIN_CHECKINS) return flag('not_known', 'TOO_FEW_CHECK_INS');
-  // Enough answers with no readable average is not known, never "no decline flagged" (8227183934 item 8).
-  if (row === undefined || recent.average === null || prior.average === null) return flag('not_known', 'FIGURES_UNREADABLE');
+  // An average is stored exactly when there are answers, and must be on the scale. Enough answers with no readable
+  // average is not known, never "no decline flagged" (8227183934 item 8).
+  const readable = (window: CheckInWindow, which: 'recent' | 'prior') => {
+    const stored = (row?.[`${item}_${which}_avg`] ?? null) !== null;
+    return window.count !== null && (window.count > 0) === stored && (!stored || window.average !== null);
+  };
+  if (!readable(recent, 'recent') || !readable(prior, 'prior')) return flag('not_known', 'FIGURES_UNREADABLE');
+  if (row === undefined || (recent.count as number) < WELLNESS_MIN_CHECKINS || (prior.count as number) < WELLNESS_MIN_CHECKINS) {
+    return flag('not_known', 'TOO_FEW_CHECK_INS');
+  }
   const flagged = readWellnessDeclines([row]).some((decline) => decline.item === item);
   return flag(flagged ? 'decline_flagged' : 'no_decline_flagged', null);
 }
@@ -391,31 +407,36 @@ export function loadWithCheckIns(input: {
   for (const [kind, rows] of [...weekly, ['check_ins', read.wellness] as const]) {
     if (rows.some((row) => row.athlete_id !== input.athleteId)) refuse({ input: kind, id: null, reason: 'OTHER_ATHLETE' });
   }
+  // Whose rows, first: another athlete's rows are not checked as this athlete's weeks.
   if (refusals.length > 0 || days === null) return refused(refusals, LOAD_REFUSALS);
-  if (days.length === 0) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze(['NO_SESSION_DAYS' as const]) });
-  const last = days[days.length - 1];
-  const readRefusal = loadReadRefusal(read, last);
-  if (readRefusal !== null) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze([readRefusal]) });
-
   const weekCount = LOAD_JUMP_PRIOR_WEEKS + 1;
   for (const [kind, rows] of weekly) {
     const indexes = rows.map((row) => row.week_index);
     if (indexes.some((index) => !(Number.isInteger(index) && index >= 0 && index < weekCount))) refuse({ input: kind, id: null, reason: 'ROW_OUTSIDE_WEEKS' });
     if (new Set(indexes).size !== indexes.length) refuse({ input: kind, id: null, reason: 'DUPLICATE_ROW' });
   }
+  if (read.loads.some((row) => !isCount(row.session_count) || !(finite(row.week_load) && row.week_load >= 0))) refuse({ input: 'load', id: null, reason: 'UNREADABLE_ROW' });
+  if (read.coverage.some((row) => ![row.attended, row.rated, row.marked_days].every(isCount) || row.marked_days > 7)) {
+    refuse({ input: 'coverage', id: null, reason: 'UNREADABLE_ROW' });
+  }
   if (read.wellness.length > 1) refuse({ input: 'check_ins', id: null, reason: 'DUPLICATE_ROW' });
-  const weeks = loadWeeks(read.coverage, input.athleteId, last);
+  // The rows are the read's own weeks, ending on its asOf's gym day, whatever the work's days.
   if (refusals.length === 0) {
-    for (const [index, week] of weeks.entries()) {
+    for (const [index, week] of loadWeeks(read.coverage, input.athleteId, gymDayOf(read.asOf) as string).entries()) {
       const loads = read.loads.filter((row) => row.week_index === index);
       const covered = read.coverage.filter((row) => row.week_index === index);
       if (covered.length === 0) refuse({ input: 'coverage', id: null, reason: 'MISSING_ROW' });
-      else if (loads.length === 0 && finite(covered[0].rated) && covered[0].rated > 0) refuse({ input: 'load', id: null, reason: 'MISSING_ROW' });
-      else if (loadWeekRowsDisagree(loads, covered, week)) refuse({ input: 'load', id: null, reason: 'TOTALS_DISAGREE' });
+      else if (loads.length === 0 && covered[0].rated > 0) refuse({ input: 'load', id: null, reason: 'MISSING_ROW' });
+      else if (loadWeekRowsDisagree(loads, covered, week)) refuse({ input: 'week', id: null, reason: 'TOTALS_DISAGREE' });
     }
   }
   if (refusals.length > 0) return refused(refusals, LOAD_REFUSALS);
+  if (days.length === 0) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze(['NO_SESSION_DAYS' as const]) });
+  const last = days[days.length - 1];
+  const readRefusal = loadReadRefusal(read, last);
+  if (readRefusal !== null) return Object.freeze({ state: 'not_stated' as const, reasons: Object.freeze([readRefusal]) });
 
+  const weeks = loadWeeks(read.coverage, input.athleteId, last);
   const firstWeekDay = weeks[weeks.length - 1].fromDay;
   return Object.freeze({
     state: 'read' as const,
