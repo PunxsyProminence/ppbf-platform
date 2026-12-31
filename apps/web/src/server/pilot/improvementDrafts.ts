@@ -223,7 +223,8 @@ const REFUSALS: Readonly<Record<string, () => Error>> = {
 /** Gathers a list for one athlete and keeps it as a draft (or returns the draft its request key already made). */
 export async function askImprovementDraft(actor: ActorIdentity, request: ImprovementDraftRequest): Promise<AskedDraft> {
   const key = request.requestKey;
-  if (typeof key !== 'string' || key.trim().length === 0 || key.trim().length > 200) {
+  // Measured as the table's check does (btrim takes spaces only), so the table never refuses a key this takes.
+  if (typeof key !== 'string' || key.trim().length === 0 || key.replace(/^ +| +$/g, '').length > 200) {
     throw new ValidationError('A request key of 1 to 200 characters is required.', 'IMPROVEMENT_DRAFT_REQUEST_KEY');
   }
   const role = await reaches(actor, request.athleteId);

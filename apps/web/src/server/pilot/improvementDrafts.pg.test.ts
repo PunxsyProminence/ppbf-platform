@@ -376,10 +376,15 @@ describe('the first row', () => {
 
   test('a request key is required, before anything is read', async () => {
     const spy = jest.spyOn(loader, 'loadImprovementGatherWithLimits');
-    for (const requestKey of ['', '   ', 'k'.repeat(201)]) {
-      expect(await refusal(ask(coachA, { requestKey }))).toEqual(expect.objectContaining({ status: 400, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY' }));
+    // The last is 200 characters to JavaScript's trim, and 201 to the table's btrim.
+    for (const requestKey of ['', '   ', '\t\n', 'k'.repeat(201), `${'k'.repeat(200)}\t`]) {
+      expect([requestKey, await refusal(ask(coachA, { requestKey }))])
+        .toEqual([requestKey, expect.objectContaining({ status: 400, code: 'IMPROVEMENT_DRAFT_REQUEST_KEY' })]);
     }
     expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    // Positive control: spaces around 200 characters are the table's to trim, and it keeps the key.
+    expect((await ask(coachA, { requestKey: `  ${'k'.repeat(200)} ` })).kind).toBe('listed');
   });
 
   test('the cap is the table\'s count: a list under 1 MiB in JavaScript but over it as the database counts is refused in words', async () => {
