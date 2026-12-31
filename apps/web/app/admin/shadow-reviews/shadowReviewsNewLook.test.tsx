@@ -128,6 +128,7 @@ describe('says, offers and asks for what the old look does', () => {
     ['the list on its way', { list: 'waiting' }, 'P Loading…'],
     ['a list that failed', { list: 'fails' }, 'SPAN Could not load the review queue.'],
     ['a list that was refused', { list: { error: 'Not for this account.' } }, 'SPAN Not for this account.'],
+    ['a list that was refused without a word', { list: { error: '' } }, 'SPAN Could not load the review queue.'],
     ['a list that never came', { list: 'lost' }, 'SPAN Could not reach the review queue.'],
   ] as [string, Server, string][])('with %s', async (_what, server, says) => {
     const { words } = await bothWays(server);
@@ -244,8 +245,8 @@ describe('the clipboards', () => {
     expect(screen.getByText('Nothing in Overflow.')).toBeTruthy();
   });
 
-  it('while another status is read, no ticket of the last one hangs under its name, or is counted', async () => {
-    const box = await open('new', {});
+  it.each(['old', 'new'] as const)('while another status is read, no ticket of the last one hangs under its name, or is counted, in the %s look', async (look) => {
+    const box = await open(look, {});
     expect(screen.getAllByRole('listitem')).toHaveLength(TICKETS.length);
     (global.fetch as jest.Mock).mockImplementation(() => new Promise(() => {}));
     await press('Resolved');
@@ -329,7 +330,7 @@ describe('the clipboards', () => {
     say.two({ error: 'The second no.' });
     await settle();
     expect(screen.queryByText(/^Nothing waiting/)).toBeNull();
-    expect(told()).toEqual(look === 'new' ? ['▲Could not reach the review queue.', '▲The second no.'] : ['▲The second no.']);
+    expect(told()).toEqual(['▲Could not reach the review queue.', '▲The second no.']);
     // Once a list is read, nothing is said over it.
     readable = true;
     await press('Resolved');
