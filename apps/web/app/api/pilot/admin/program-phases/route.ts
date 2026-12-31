@@ -5,6 +5,7 @@ import { requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ValidationError } from '@/src/server/pilot/errors';
+import { gymDatesChanged } from '@/src/server/pilot/gymWear';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { OPERATING_ORGANIZATION_ID } from '@/src/server/pilot/organizationProfileStore';
 import { cancelPhase, endPhase, listPhases, startPhase } from '@/src/server/pilot/programPhases';
@@ -32,6 +33,9 @@ function requireText(value: unknown, field: string): string {
   return value.trim();
 }
 
+/** The walls, papers and ropes on every page wear with the operating gym's phases (gymWear.ts), and with no other gym's. */
+const wearsWith = (principal: PilotPrincipal) => principal.organizationId === OPERATING_ORGANIZATION_ID;
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -39,8 +43,7 @@ export async function GET(request: NextRequest) {
 
     const programName = request.nextUrl.searchParams.get('program_name')?.trim() || undefined;
     const items = await listPhases(principal.organizationId, programName);
-    // The walls, papers and ropes on every page wear with the operating gym's phases (gymWear.ts), and with no other gym's.
-    return NextResponse.json({ items, gym_wears: principal.organizationId === OPERATING_ORGANIZATION_ID });
+    return NextResponse.json({ items, gym_wears: wearsWith(principal) });
   } catch (error) {
     return jsonError(error);
   }
@@ -70,6 +73,7 @@ export async function POST(request: NextRequest) {
     await audit(principal, item.phase_id, {
       action: 'start_phase', program_name: item.program_name, phase_name: item.phase_name, started_on: item.started_on,
     });
+    if (wearsWith(principal)) await gymDatesChanged();
     return NextResponse.json({ item });
   } catch (error) {
     return jsonError(error);
@@ -95,6 +99,7 @@ export async function PATCH(request: NextRequest) {
         }, client),
       });
       if (!result) return hiddenNotFound();
+      if (wearsWith(principal)) await gymDatesChanged();
       return NextResponse.json({ item: result.cancelled });
     }
 
@@ -109,6 +114,7 @@ export async function PATCH(request: NextRequest) {
     });
     if (!item) return hiddenNotFound();
 
+    if (wearsWith(principal)) await gymDatesChanged();
     return NextResponse.json({ item });
   } catch (error) {
     return jsonError(error);

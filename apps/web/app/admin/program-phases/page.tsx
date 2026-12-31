@@ -3,6 +3,7 @@
 import { type FocusEvent, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { formatCalendarDay } from '@/lib/calendarDay';
 import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
 
@@ -85,6 +86,7 @@ export default function ProgramPhasesPage() {
     const payload = (await response.json()) as { items?: PhaseRow[]; gym_wears?: boolean };
     setItems(payload.items ?? []);
     setGymWears(payload.gym_wears === true);
+    return payload.items ?? [];
   }, []);
 
   useEffect(() => {
@@ -127,18 +129,22 @@ export default function ProgramPhasesPage() {
   }, []);
 
   /** Gives the phase that was just started its last day. The phase is in either way, so what comes back is said, not thrown. */
-  const dateNewPhase = async (started: Response, ended_on: string): Promise<string | null> => {
+  const dateNewPhase = async (started: Response, ended_on: string): Promise<{ phaseId?: string; refused?: string }> => {
+    let phaseId: string | undefined;
     try {
-      const { item } = (await started.json()) as { item: { phase_id: string } };
+      phaseId = ((await started.json()) as { item: { phase_id: string } }).item.phase_id;
       const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phase_id: item.phase_id, ended_on }),
+        body: JSON.stringify({ phase_id: phaseId, ended_on }),
       });
-      if (response.ok) return null;
-    } catch { /* said below */ }
-    return 'The phase is started, but its last day was not saved. Set it on the phase below.';
+      if (response.ok || response.status >= 500) return { phaseId };
+      const err = (await response.json().catch(() => ({}))) as { error?: string };
+      return { phaseId, refused: err.error || `the answer was ${response.status}` };
+    } catch {
+      return { phaseId }; // It may be saved or not: the list says.
+    }
   };
 
   const handleStart = async () => {
@@ -166,8 +172,15 @@ export default function ProgramPhasesPage() {
       saved = true;
       setForm(EMPTY_FORM);
       setLastDay('');
-      const undated = lastDay ? await dateNewPhase(response, lastDay) : null;
-      await reload();
+      const dated = lastDay ? await dateNewPhase(response, lastDay) : null;
+      let undated = dated?.refused ? `The phase is started, but its last day was not saved: ${dated.refused}` : null;
+      try {
+        const made = (await reload()).find((phase) => phase.phase_id === dated?.phaseId);
+        if (dated && !undated && made?.ended_on !== lastDay) undated = 'The phase is started, but its last day was not saved. Set it on the phase below.';
+      } catch (error) {
+        if (!dated) throw error;
+        undated ??= 'The phase is started, but the list could not be read again. Load the page again and look at its last day.';
+      }
       if (undated) refuse(undated, '');
       else setErrorMessage(null);
     } catch (error) {
@@ -182,6 +195,19 @@ export default function ProgramPhasesPage() {
       refuse('Pick the last day of the phase.', phaseId);
       return;
     }
+    const phase = items.find((one) => one.phase_id === phaseId);
+    if (phase && endDate < phase.started_on) {
+      refuse('The last day cannot be before the first.', phaseId);
+      return;
+    }
+    // The day it has already is not saved again: a day set by hand stays when the next phase is cancelled, one that came
+    // from starting that phase does not.
+    if (phase?.ended_on === endDate) {
+      setEndingPhase(null);
+      setEndDate('');
+      setErrorMessage(null);
+      return;
+    }
     setBusy(true);
     let saved = false;
     try {
@@ -193,7 +219,7 @@ export default function ProgramPhasesPage() {
       });
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error || `End failed (${response.status})`);
+        throw new Error(response.status === 404 ? 'This phase is over, so its last day stays. Load the page again.' : err.error || `End failed (${response.status})`);
       }
       saved = true;
       setEndingPhase(null);
@@ -350,7 +376,7 @@ export default function ProgramPhasesPage() {
                       {phase.program_name} — {phase.phase_name}
                     </span>
                     <span {...hang('t-data', s.days)} style={newLook ? undefined : { fontSize: 'var(--t-xs)' }}>
-                      {phase.started_on} → {phase.ended_on ?? 'open'}
+                      {formatCalendarDay(phase.started_on)} → {phase.ended_on === null ? 'open' : formatCalendarDay(phase.ended_on)}
                     </span>
                     {phase.state !== 'closed' && endingPhase !== phase.phase_id && (
                       <button type="button" className="btn btn--ghost" disabled={busy}
