@@ -1,4 +1,4 @@
-import { decideLessonLabel, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
+import { decideLessonLabel, takeBacksTogether, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { convertLessonBar } from './lessonPolicyConverter';
 import { assessRulingC } from './patterns/inference/singleCase';
@@ -1057,6 +1057,34 @@ describe('watching a label', () => {
         expect(weeks(watch([], { ...over, readings: [...second, ...clear], savedTakeBacks }))).toEqual([4]);
       });
 
+      describe('takeBacksTogether: one list from several, for the caller to store', () => {
+        const named = (counted: boolean, ...ids: string[]) => ids.map((observationId) => ({ observationId, sessionId: 's', counted }));
+        const one = (over: Partial<LessonTakeBack>): LessonTakeBack => ({ rule: 'FAULTS_IN_A_ROW', week: null, at: at(54), sessionId: 's', restedOn: named(true, 'a'), ...over });
+
+        test('each once, by its rule, its week and its session, with every reading any of them named', () => {
+          const [week4, week12] = [4, 12].map((week) => one({ rule: 'EFFECT_RULE_FAILS', week }));
+          const lists = [[one({ restedOn: named(true, 'c', 'a') })], [week12, one({ at: at(60), restedOn: named(true, 'b') }), week4], [one({ sessionId: 't' })]];
+          const together = takeBacksTogether([], lists);
+          // The time is the first one's. Those of one time go by rule, week and session, in the order they are named here.
+          expect(together).toEqual([week4, week12, one({ restedOn: named(true, 'a', 'b', 'c') }), one({ sessionId: 't' })]);
+          expect(takeBacksTogether(together, [])).toEqual(together);
+          expect(takeBacksTogether([...together].reverse(), [...lists].reverse())).toEqual(together);
+          expect(takeBacksTogether([], [])).toEqual([]);
+        });
+
+        test('a reading keeps the verdict it was first given: the stored one, then the first list\'s', () => {
+          const stored = [one({ at: at(56), sessionId: 'later', restedOn: named(false, 'a') }), one({ restedOn: named(true, 'a') })];
+          const found = [[one({ restedOn: named(false, 'a', 'b') })], [one({ restedOn: named(true, 'b', 'c') })]];
+          expect(takeBacksTogether(stored, found)).toEqual([
+            one({ restedOn: [...named(true, 'a'), ...named(false, 'b'), ...named(true, 'c')] }), one({ at: at(56), sessionId: 'later', restedOn: named(true, 'a') }),
+          ]);
+        });
+
+        test('a stored value nobody can read is handed back as it is', () => {
+          for (const broken of [undefined, null, 'x', [null], [one({ at: 'never' })], [one({ restedOn: [] })]] as never[]) expect(takeBacksTogether(broken, [[one({})]])).toBe(broken);
+        });
+      });
+
       describe('only a change to the record moves it, a change in who counts never does', () => {
         const three = [bad[0], bad[1], { ...bad[2], observedAt: at(54, 3 / 60) }];
         const clear = (id: string, hour: number, observerAccountId = 'coach-a') => ({
@@ -1325,6 +1353,10 @@ describe('watching a label', () => {
         expect(watch([], { ...over, executionId: 'one', lessons: [one, blocked(two)], counting }).decision.label).toBe('improved_after');
         expect(watchAny([], { ...over, counting })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['two'] });
         expect(watchAny([], { ...over, counting: counting.set('one', without('one-pre-0-0')) })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one', 'two'] });
+        const savedTakeBacks = new Map(['two', 'one'].map((id) => [id, [{ ...saved, at: 'not a time' }]]));
+        for (const lessons of [over.lessons, [...over.lessons].reverse()]) {
+          expect(watchAny([], { ...over, lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'], about: ['one', 'two'] });
+        }
       });
 
       test.each(troubles)('%s: a take-back found that night is handed over, and holds when the coach who saw it no longer counts', (_reason, trouble) => {
@@ -1340,6 +1372,19 @@ describe('watching a label', () => {
         const later = { ...night, asOf: at(96), counting: countAll(readings) };
         expect(watch([], later).standing).toBe('standing');
         expect(watch([], { ...later, savedTakeBacks: new Map([['two', refused.state === 'refused' ? refused.saved! : []]]) }).standing).toBe('taken_back');
+      });
+
+      test('so is one found while a lesson behind the label is in doubt, but not while this one is', () => {
+        const relapse = readingsOf('two', { start: 80 }).post.slice(0, 4).map((reading, index) => ({
+          ...reading, observationId: `relapse-${index}`, opportunityKey: `relapse-${index}`, sessionId: 'relapse', polarity: 'occurrence' as const, observedAt: at(94, index),
+        }));
+        const all = [...readings, ...relapse];
+        const both = { ...over, lessons: [one, two], readings: all, asOf: at(95) };
+        const [found] = watch([], both).takenBack;
+        expect(watch([], both)).toMatchObject({ standing: 'taken_back', decision: { label: 'likely_worked', behind: [{ executionId: 'one' }, { executionId: 'two' }] } });
+        const lapsed = (id: string, reading: string) => countAll(all).set(id, new Set(all.map(({ observationId }) => observationId).filter((each) => each !== reading)));
+        expect(watchAny([], { ...both, counting: lapsed('one', 'one-pre-0-0') })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one'], saved: [found] });
+        expect(watchAny([], { ...both, counting: lapsed('two', 'two-pre-0-0') })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['two'] });
       });
 
       test('a baseline that is all under way since the lesson is none, with or without a saved take-back', () => {

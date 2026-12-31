@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { parseInstantAsGymTime } from '../../lib/gymTime';
+import { formatGymClock24, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
   busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier, timesOnOneDay,
@@ -527,7 +527,7 @@ describe('every session on one day', () => {
     }
     expect(put(session('s', at(11, '00:00:00'), ...rest))).toEqual([[at(10, '00:00:00'), ...rest]]);
     // Nothing smaller than a second is lost: a revision is told by its moment.
-    expect(put(session('s', at(11).replace('.000Z', '.250Z'), ...rest))).toEqual([[at(10).replace('.000Z', '.250Z'), ...rest]]);
+    expect(put(session('s', at(11, '18:00:07').replace('.000Z', '.250Z'), ...rest))).toEqual([[at(10, '18:00:07').replace('.000Z', '.250Z'), ...rest]]);
   });
 
   test('however near it is: a session past midnight too, but not the classes of one day', () => {
@@ -556,6 +556,23 @@ describe('every session on one day', () => {
     const [before, after] = ['2026-10-30', '2026-11-03'].map((day) => (clock: string) => gym(`${day}T${clock}`));
     expect(put(session('s', before('18:00:00'), before('18:01:00'), after('18:02:00')))).toEqual([[before('18:00:00'), before('18:01:00'), before('18:02:00')]]);
     expect(put(session('s', after('00:10:00'), after('00:11:00'), before('00:12:00')))).toEqual([[after('00:10:00'), after('00:11:00'), after('00:12:00')]]);
+  });
+});
+
+describe('the hour the clocks skip or repeat', () => {
+  const put = (...times: string[]) => timesOnOneDay(session('s', ...times)).map((timeOf) => session('s', ...times).map(timeOf));
+
+  test('a time in the hour that is skipped comes out an hour earlier, on the right day (R3235-03)', () => {
+    // Half past two on 7 March, put on 8 March, when the clocks went from two to three.
+    const rest = ['2026-03-08T07:30:00.000Z', '2026-03-08T07:31:00.000Z'];
+    const [[moved]] = put('2026-03-07T07:30:00.250Z', ...rest);
+    expect([moved, gymDayIso(moved), formatGymClock24(moved)]).toEqual(['2026-03-08T06:30:00.250Z', '2026-03-08', '01:30']);
+  });
+
+  test('a time in the hour that comes twice is taken as the first', () => {
+    const rest = ['2026-11-01T16:00:00.000Z', '2026-11-01T16:01:00.000Z'];
+    const [[moved]] = put('2026-10-31T05:30:00.250Z', ...rest);
+    expect([moved, gymDayIso(moved), formatGymClock24(moved)]).toEqual(['2026-11-01T05:30:00.250Z', '2026-11-01', '01:30']);
   });
 });
 
