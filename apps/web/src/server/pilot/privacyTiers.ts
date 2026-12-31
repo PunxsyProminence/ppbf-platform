@@ -492,6 +492,24 @@ const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
     + 'athlete (ON DELETE CASCADE), not de-identified. The public-surface denylist entry pilot.knowledge_ladder stays.',
 };
 
+/** Slice 12 of item 21 (ALGO-IMPROVE-S12-DRAFTS): pilot.improvement_drafts, every column, in the table's order. */
+export const IMPROVEMENT_DRAFT_COLUMNS = [
+  'organization_id', 'row_id', 'draft_id', 'row_kind', 'athlete_id', 'created_by_account_id', 'created_at', 'request_key',
+  'limit_rows', 'deidentified_at', 'target_kind', 'behaviour_key', 'gap_id', 'harder_lineage', 'harder_version', 'harder_level',
+  'asked_on', 'target_chosen_on', 'algorithm_version', 'ordering', 'list', 'outcome', 'option_kind', 'option_lineage',
+  'option_version', 'option_demand_level', 'option_contact_level', 'option_from_full_list', 'closed_as', 'reason',
+  'confirmations', 'without_7_day_number', 'decided_on', 'decision_id',
+] as const;
+const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+  note:
+    'A coach\'s list of options for one athlete, and its outcome (SHADOW_IMPROVE_DESIGN.md 7.2): ids, versions, levels, '
+    + 'days and codes, no names, no limit row id outside limit_rows. STAFF ONLY (7.2). Nothing reads or writes it yet: the slices '
+    + 'that add one name it here. The purge gives it the token of the person\'s reports and empties limit_rows, request_key, '
+    + 'gap_id and decision_id.',
+};
+
 /**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
@@ -1419,6 +1437,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'knowledge_ladder_supersessions.superseded_snapshot_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_supersessions.superseding_snapshot_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_supersessions.recorded_at': KNOWLEDGE_LADDER_TIER,
+  ...Object.fromEntries(IMPROVEMENT_DRAFT_COLUMNS.map((column) => [`improvement_drafts.${column}`, IMPROVEMENT_DRAFT_TIER])),
 };
 
 /**
@@ -1499,6 +1518,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.sparring_symptom_reports',
   // A coach's report of what a child did in a drill, and why (lane L49). Staff only.
   'pilot.behaviour_observations',
+  // A coach's list of options for one child, and what was chosen (ALGO-IMPROVE slice 12). Staff only.
+  'pilot.improvement_drafts',
   // A staff member's words on what held and what did not in a child's attempt (FAIL-1).
   'pilot.training_attempt_partials',
   // A coach's words on what a session did for one objective (OUTCOME-1). Staff only.

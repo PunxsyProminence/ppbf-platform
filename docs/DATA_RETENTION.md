@@ -386,6 +386,12 @@ from the same clip, which can lead back to the person through the audit log, so 
 footage) must clear or coarsen what links them first. The trigger
 `pilot_behaviour_observations_drafts_follow_athlete` deletes any draft still naming the athlete,
 with its chances, when the athlete row goes.
+The lists of options a coach asked for (`pilot.improvement_drafts`, ALGO-IMPROVE slice 12) take the same token
+as the child's reports. The cleanup empties the limit rows, whose ids the audit log keeps beside the athlete's,
+the request key, and the links to the gap and the decision, which go with the athlete. A list holds no free text,
+no drill or workout name and no limit row id, so nothing is scrubbed. A purged list keeps the gym, the maker,
+the target, its days, the options and the outcome. The trigger `pilot_improvement_drafts_follow_athlete` deletes
+any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,
