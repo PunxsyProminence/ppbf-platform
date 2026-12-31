@@ -45,7 +45,7 @@ export const DEACTIVATABLE_ROLES: readonly PilotRole[] = ['coach', 'staff', 'vol
  * on pilot.accounts and the organization membership in one transaction and
  * revokes every session the account holds, so a departed coach is signed out
  * now and cannot sign back in. When another gym uses the login, only this gym's
- * membership and sessions end (loginLeavesGym.ts switchInThisGymOnly), and the
+ * membership and sessions end (switchInGym.ts switchInThisGymOnly), and the
  * answer is the same: a gym is not told of another. The credential is not destroyed; reactivation
  * restores sign-in with nothing else changed (an athlete's own PIN works
  * again; no new activation code). A deleted login is changed in neither

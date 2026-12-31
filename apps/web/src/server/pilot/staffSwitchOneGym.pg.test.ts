@@ -147,6 +147,21 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect((await login()).active_flag).toBe(false);
   });
 
+  test('nor by the other gym, when it was that one the login was switched off under', async () => {
+    await db.query('update pilot.accounts set active_flag = false where account_id = $1', [COACH]);
+    await db.query('update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2', [COACH, gym]);
+    await flip(gym, COACH, true);
+    expect((await login()).active_flag).toBe(false);
+    expect([await member(gym), await member(other(gym))]).toEqual([true, true]);
+  });
+
+  test('ends here too for someone whose home is a gym they are no longer in', async () => {
+    await db.query('delete from pilot.organization_memberships where account_id = $1 and organization_id = $2', [COACH, other(gym)]);
+    await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, other(gym)]);
+    expect(await flip(gym, COACH, false)).toMatch(/^200 /);
+    expect([await member(gym), await live(gym)]).toEqual([false, 0]);
+  });
+
   test('a one-gym login is switched as before: the login and every session, then back on', async () => {
     await onlyIn(gym);
     expect(await flip(gym, COACH, false)).toBe(`200 ${JSON.stringify({ ok: true, account_id: COACH, active_flag: false, role: 'coach' })}`);
@@ -176,6 +191,8 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     await db.query(`update pilot.accounts set is_platform_owner = true where account_id = $1`, [COACH]);
     const { setAccountActiveStatus } = await import('./auth');
     await expect(setAccountActiveStatus(COACH, gym, true)).rejects.toThrow(/^Forbidden/);
+    // The route refuses other roles first. The switch does too: a role can change between the two.
+    for (const person of ['parent-both', 'board-both']) await expect(setAccountActiveStatus(person, gym, false)).rejects.toThrow(/^Forbidden/);
     await db.query(`update pilot.accounts set is_platform_owner = false, deleted_at = now(), active_flag = false where account_id = $1`, [COACH]);
     expect(await flip(gym, COACH, true)).toMatch(/^409 /);
     expect(await member(gym)).toBe(false);

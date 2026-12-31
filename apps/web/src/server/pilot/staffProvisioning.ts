@@ -14,6 +14,7 @@ import { guardianLinkEnded, refuseGuardianLinkToAdult } from './guardianAccess';
 // re-typed because a second copy of 'photo_media' is exactly how one of the
 // two later stops matching the other.
 import { lockGuardianLink, lockGuardianLinksForAthlete, MEDIA_CONSENT_WAIVER_TYPE } from './guardianConsent';
+import { otherGymUsingLogin } from './gymUsingLogin';
 import { createVolunteer } from './volunteers';
 
 // Roles that can be provisioned as a Microsoft-authenticated account through
@@ -649,16 +650,10 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     }
 
     // Until one login can switch between gyms, a guardian's is used in one
-    // (GYM2_PLAN.md, 1c). Read here, with the login's row held by the write above.
-    if (role === 'parent') {
-      const usedElsewhere = await client.query<{ used: boolean }>(
-        `select exists (select 1 from pilot.organization_memberships
-                         where account_id = $1 and organization_id <> $2 and active_flag) as used`,
-        [accountId, organizationId],
-      );
-      if (usedElsewhere.rows[0]?.used) {
-        throw new LoginHeldElsewhereError('Forbidden: this login is in use in another organization', 'other_organization');
-      }
+    // (GYM2_PLAN.md, 1c), by the deletion's own rule for "used". Read here, with
+    // the login's row held by the write above.
+    if (role === 'parent' && await otherGymUsingLogin(client, accountId, organizationId)) {
+      throw new LoginHeldElsewhereError('Forbidden: this login is in use in another organization', 'other_organization');
     }
 
     await client.query(

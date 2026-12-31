@@ -140,9 +140,13 @@ const ORGANIZATION_FEEDBACK_SELECT = `
   from pilot.feedback_submissions s
   left join pilot.accounts account
     on account.account_id = s.submitted_by_account_id
-   and account.organization_id = s.organization_id
+   and (account.organization_id = s.organization_id
+        or exists (select 1 from pilot.organization_memberships om
+                    where om.account_id = account.account_id and om.organization_id = s.organization_id and om.active_flag))
+  -- The login's athlete_id belongs to its home gym: in another gym the same id is another child.
   left join pilot.athletes athlete
     on athlete.athlete_id = account.athlete_id
+   and athlete.organization_id = account.organization_id
    and athlete.organization_id = s.organization_id
 `;
 

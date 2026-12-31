@@ -22,6 +22,8 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-31-001 | 2026-12-31 | A person must accept before a gym's admin adds them to that gym | PRIMARY |  | yes |
+| OD-2026-12-30-001 | 2026-12-30 | Each gym's admin may add someone who already has a login; a coach one gym switches off stays on in the other | PRIMARY |  | yes |
 | OD-2026-12-28-002 | 2026-12-28 | A gym removes a guardian only from itself; the login goes away once no gym uses it | PRIMARY |  | yes |
 | OD-2026-12-28-001 | 2026-12-28 | The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
@@ -834,6 +836,45 @@ and should not try to.
 
 ---
 
+## OD-2026-12-31-001 -- A person must accept before a gym's admin adds them to that gym
+
+**Provenance: PRIMARY.** Jason's typed message on 2026-12-31 in the claude.ai chat session that built PR #3222, read directly in that session at about 06:09 UTC.
+
+Asked: "should the person have to accept before a gym's admin adds them? I recommend yes. Otherwise an admin could put someone on their gym's list without that person knowing."
+
+Jason, whole message: *"Yes"*
+
+**Ruling:** when a gym's admin adds someone who already has a login (OD-2026-12-30-001), the person is not in that gym until they accept.
+
+**Applied as:** not built yet. `GYM2_PLAN.md`, 1c.
+
+**Not ruled here:** whether the platform owner's own add also waits for the person; how long an unanswered invitation lasts; whether a gym is told that someone said no.
+
+**Status:** recorded 2026-12-31 by PR.
+
+---
+
+## OD-2026-12-30-001 -- Each gym's admin may add someone who already has a login; a coach one gym switches off stays on in the other
+
+**Provenance: PRIMARY.** Jason's answers on a two-question card in the claude.ai chat session that built PR #3162, read directly in that session. The card was shown on 2026-12-30 at about 00:08 UTC. The time of the answers is not recorded; they were read on 2026-12-31 at 04:10 UTC.
+
+**Question 1**, as asked: "Who can add someone who already has a login to the second gym?" Options as written: "Only me (Recommended)": "Neither gym can find out who belongs to the other by trying email addresses." "Me and each gym's admin": "Faster, but a gym's admin could learn that a person already belongs to the other gym." Jason chose *"Me and each gym's admin"*.
+
+**Question 2**, as asked: "If one gym switches a coach off, what happens in the other gym?" Options as written: "They stay on there (Recommended)": "Same as your ruling for parents. You could still switch someone off everywhere yourself." "They are off in both": "One gym's decision ends the coach's access to both gyms." Jason chose *"They stay on there (Recommended)"*.
+
+**Rulings:**
+
+1. The platform owner and each gym's own admin may add a person who already has a login to that gym. That an admin may learn from this that the person belongs to the other gym is accepted.
+2. A gym that switches a coach off ends that coach's use of that gym only. The platform owner can still switch a login off everywhere.
+
+**Applied as:** ruling 2 is built in `switchInGym.ts` (step 1c-3), for coaches, and by the same reading, not asked, for staff and volunteers. Ruling 1 is not built yet: `GYM2_PLAN.md`, 1c. Until one gym's side of a guardian can be purged in full, a guardian is still refused a second gym, whoever asks.
+
+**Not ruled here:** whether the person must agree before a gym adds them (ruled since: OD-2026-12-31-001); whether ruling 2 covers staff who are not coaches; whether either holds for a gym that is not under PPBF; whether an athlete may be in both gyms on one login.
+
+**Status:** recorded 2026-12-31 by PR.
+
+---
+
 ## OD-2026-12-28-002 -- A gym removes a guardian only from itself; the login goes away once no gym uses it
 
 **Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3142, read directly in that session.
@@ -847,9 +888,9 @@ Jason, whole message: *"go with your recomendation"*
 1. A gym that deletes a guardian removes them from that gym only. Another gym that uses the same login keeps it, and nothing of that gym's changes.
 2. The login itself is deleted when no gym uses it.
 
-**Applied as:** what a deletion does inside the gym is unchanged: a child there with no other guardian is withdrawn, and the guardian record waits a year for the purge. The same rule is applied to the old login when a guardian is moved to a new email: it stops opening this gym, and is switched off when no gym uses it. INFERRED from ruling 1, not asked separately.
+**Applied as:** for a guardian only this gym uses, a deletion is unchanged. For one another gym uses, a child here with no other guardian is withdrawn, the guardian record waits a year for the purge, and the purge then clears what they wrote or read here too, in this gym only. Where the database does not allow that yet, the deletion is refused and nothing changes (GYM2_PLAN.md, 1c). The same rule is applied to the old login when a guardian is moved to a new email: it stops opening this gym, and is switched off when no gym uses it. INFERRED from ruling 1, not asked separately.
 
-**Not ruled here:** who may add a person to the second gym; whether an athlete may be in both gyms on one login.
+**Not ruled here:** who may add a person to the second gym (ruled since: OD-2026-12-30-001); whether an athlete may be in both gyms on one login.
 
 **Status:** recorded 2026-12-28 by PR.
 
