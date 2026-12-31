@@ -425,6 +425,9 @@ beforeAll(async () => {
   const a = { athlete: WORKER, coach: COACH_A };
   for (const w of [
     { id: 'w-jab2-b', option: ['drill', 'jab', 2, 'B'], adherence: 'delivered_as_planned' },
+    // Detail 1 of 8247889925: one option, a delivered, a planned and a not-delivered piece, each kept.
+    { id: 'w-jab2-b-plan', option: ['drill', 'jab', 2, 'B'], adherence: 'unknown', status: 'in_progress', started: false },
+    { id: 'w-jab2-b-not', option: ['drill', 'jab', 2, 'B'], adherence: 'not_delivered' },
     // An older version the gym runs.
     { id: 'w-jab1-a', option: ['drill', 'jab', 1, 'A'], adherence: 'delivered_with_deviations' },
     { id: 'w-t-jab', option: ['workout', 't-jab', 1, null], adherence: 'under_delivered' },
@@ -436,6 +439,8 @@ beforeAll(async () => {
     // Versions the gym does not hold (C-11): no foreign key names them.
     { id: 'w-gone', option: ['drill', 'gone-drill', 1, 'A'], adherence: 'delivered_as_planned' },
     { id: 'w-gone-t', option: ['workout', 't-gone', 1, null], adherence: 'delivered_as_planned' },
+    // Detail 3: a version the gym holds, at a level it does not have (slip v2 has none).
+    { id: 'w-slip-gone', option: ['drill', 'slip', 2, 'C'], adherence: 'delivered_as_planned' },
     // A drill no code or link finds, and a workout none of whose steps is on a drill found.
     { id: 'w-hard', option: ['drill', 'hard', 1, 'A'], adherence: 'delivered_as_planned' },
     { id: 'w-two', option: ['workout', 't-two', 1, null], adherence: 'delivered_as_planned' },
@@ -862,15 +867,22 @@ describe('earlier work', () => {
   test("the athlete's current work on this key, each with its delivery; the rest left out, and the list still given", async () => {
     const { result, input } = await traced(() => loader.loadImprovementGather(coachA, WORKER, USUAL));
     const list = listed(result);
-    // Twelve current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
-    expect(input?.earlierWork).toMatchObject({ state: 'read', executions: expect.any(Array) });
-    expect(input?.earlierWork.state === 'read' && input.earlierWork.executions.length).toBe(12);
+    // Fifteen current rows on KEY. sec's three are left out: a superseded version, another key's work and no key's.
+    if (input?.earlierWork.state !== 'read') throw new Error(`earlier work not read: ${JSON.stringify(input?.earlierWork)}`);
+    expect(input.earlierWork.executions.length).toBe(15);
     expect(list.notes.filter((n) => n.note.startsWith('earlier_work'))).toEqual([
-      { note: 'earlier_work_option_no_longer_held', count: 2 },
-      { note: 'earlier_work_planned_or_not_delivered', count: 3 },
+      { note: 'earlier_work_option_no_longer_held', count: 3 },
+      { note: 'earlier_work_planned_or_not_delivered', count: 5 },
     ]);
-    // Delivered: as planned, with deviations, under delivered. Another athlete's and gym B's work is not counted.
-    expect(option(list, 'drill', 'jab', 2, 'B')?.earlier).toEqual(recorded({ delivered: 1 }));
+    // Detail 2: only the option and the delivery leave the loader; nothing else of the row reaches the list.
+    expect(new Set(input.earlierWork.executions.map((e) => Object.keys(e).sort().join()))).toEqual(new Set(['delivery,option']));
+    expect(new Set(input.earlierWork.executions.map((e) => Object.keys(e.option ?? {}).sort().join()))).toEqual(new Set(['demandLevel,kind,lineage,version']));
+    for (const text of ['Made-up deviation', 'Made-up reason', 'Made-up correction', 'Made-up protocol', 'Test Athlete', 'w-jab2-b', 'pro-jab', '2026-06-01']) {
+      expect([text, JSON.stringify(list).includes(text)]).toEqual([text, false]);
+    }
+    // Detail 1: one option keeps each piece with its own state. Another athlete's and gym B's work is not counted.
+    expect(option(list, 'drill', 'jab', 2, 'B')?.earlier).toEqual(recorded({ delivered: 1, planned: 1, not_delivered: 1 }));
+    // Delivered: as planned, with deviations, under delivered.
     expect(option(list, 'drill', 'jab', 1, 'A')?.earlier).toEqual(recorded({ delivered: 1 }));
     expect(option(list, 'workout', 't-jab', 1, null)?.earlier).toEqual(recorded({ delivered: 1 }));
     // Not delivered twice (the correction's current version counts, its old one does not), planned, and unknown twice.
@@ -896,6 +908,9 @@ describe('earlier work', () => {
       .toEqual(expect.arrayContaining([[1, [['plain', 'A']]], [2, [['plain', 'B']]]]));
     // The plain drill, a step of both, is still not listed.
     expect(keysOf([...list.options, ...list.pastALimit]).filter((key) => key.startsWith('drill plain'))).toEqual([]);
+    // Detail 3: work at a level slip v2 does not have is in the note, not listed, and slip v2 is not made unknown.
+    expect(option(list, 'drill', 'slip', 2, 'C')).toBeUndefined();
+    expect(option(list, 'drill', 'slip', 2, null)?.earlier).toEqual({ state: 'not_tried_yet' });
   });
 
   test("another key's work counts for that key only; a row naming no option is counted, and nothing is then 'not tried yet'", async () => {

@@ -98,6 +98,7 @@ const base = (over: Partial<GatherInput> = {}): GatherInput => ({
 });
 const jabUpToC = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: levels({ B: 'light_technical', C: 'controlled_sparring' }) });
 const JAB1 = drill('jab', { skill_id: CODE, superseded_at: OLD, name: 'Jab on the line' });
+const JAB_AB = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: levels().slice(0, 2) });
 const JAB2 = drill('jab', { skill_id: CODE, version: 2, name: 'Jab on the line' });
 const OUT1 = drill('out', { superseded_at: OLD, name: 'Hook bag rounds' });
 const OUT2 = drill('out', { version: 2, name: 'Hook bag rounds' });
@@ -297,9 +298,13 @@ const CASES: readonly GoldenCase[] = [
     input: base({ templates: [template('t-jab', [{ ...step(1, JAB, 'A'), drill_id: 'lib-missing' }])] }) },
   // C-11 (ruling 8231072103 on #3212): a version the gym no longer holds is counted, whatever its delivery, and the list
   // is still given. Before, this was the throw earlier_work_not_supplied.
+  // Detail 3 of 8247889925 on #3005: a level the held version no longer has is counted the same way, and leaves the
+  // version's other levels as they would be without it.
   { id: 'earlier-work-no-longer-held', covers: 'earlier work names a drill version and a workout version not supplied, one delivered and '
-      + 'one planned: counted in one note, never listed, and the work on a version held is still listed',
-    input: base({ earlierWork: read(did(OUT, 'A'), did(OUT, 'B', 'planned'), didWorkout(template('t-gone', [step(1, JAB, 'A')])), did(JAB, 'C')) }) },
+      + 'one planned, and a level a drill version supplied no longer has: counted in one note, never listed; the work on a version '
+      + 'and level held is still listed, and the other level reads not tried yet',
+    input: base({ drills: [JAB_AB], earlierWork: read(did(OUT, 'A'), did(OUT, 'B', 'planned'), didWorkout(template('t-gone', [step(1, JAB, 'A')])),
+      did(JAB_AB, 'C'), did(JAB_AB, 'B')) }) },
   { id: 'throws-delivery', covers: 'earlier work with a delivery state that is not one',
     input: base({ earlierWork: read({ ...did(JAB, 'A'), delivery: 'done' as 'delivered' }) }) },
   { id: 'throws-linked-drill', covers: 'a live easier link names a lineage with no version supplied', input: base({ easierLinks: [link('jab', 'missing')] }) },
