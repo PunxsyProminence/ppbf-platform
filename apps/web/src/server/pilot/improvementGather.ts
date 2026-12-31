@@ -27,7 +27,9 @@
  * keeps "not tried yet" from being said. A "recorded" count is the work naming that option itself, never the workouts it
  * was a step of, so it is never all the work (ruling 2, 8233317809, point 1). Contradictory rows throw, or are settled
  * by a rule that ignores order. A row
- * the caller had to supply and did not throws wherever it can be told from a fact, never giving an empty list.
+ * the caller had to supply and did not throws wherever it can be told from a fact, never giving an empty list. The one
+ * exception is a version earlier work names that is not supplied: the library may have deleted it, which no fact here
+ * can tell from a missing row, so it is counted in a note and not listed (C-11, ruling 8231072103 on #3212).
  */
 import { breaksCueRule, isConditioningLabel } from '../../lib/drillCueRule';
 import type { ContactStage } from './athleteContactCaps';
@@ -186,6 +188,8 @@ export type GatherNote =
   | { note: 'earlier_work_no_current_version'; count: number }
   /** Rows that name an option only; a row naming none is counted in earlier_work_names_no_option. */
   | { note: 'earlier_work_planned_or_not_delivered'; count: number }
+  /** Rows naming a drill or workout version the gym no longer holds (C-11): counted, never listed, whatever their delivery. */
+  | { note: 'earlier_work_option_no_longer_held'; count: number }
   | { note: 'newer_version_level_not_on_drill'; lineage: string; version: number; demandLevel: ScaleLevel | null }
   | { note: 'harder_option_not_used_for_energy' };
 
@@ -368,12 +372,13 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
   } else {
     let noCurrentVersion = 0;
     let notDone = 0;
+    let noLongerHeld = 0;
     for (const { option, delivery } of earlier.executions) {
       if (!(DELIVERIES as readonly string[]).includes(delivery)) throw new Error('earlier_work_delivery');
       if (option === null) { namesNoOption += 1; continue; }
       const drill = option.kind === 'drill';
       const facts = (drill ? drillAt : templateAt).get(at(option.lineage, option.version));
-      if (!facts) throw new Error('earlier_work_not_supplied');
+      if (!facts) { noLongerHeld += 1; continue; }
       if (drill && !levelsOf(facts as GatherDrill).includes(option.demandLevel)) levelNotKnown.add(at(option.lineage, option.version));
       const identity: OptionIdentity = { kind: option.kind, lineage: option.lineage, version: option.version, demandLevel: drill ? option.demandLevel : null };
       // Counted first, then listed or not (ruling 8231072103, points 3 and 4).
@@ -394,6 +399,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
     if (namesNoOption > 0) notes.push({ note: 'earlier_work_names_no_option', count: namesNoOption });
     if (noCurrentVersion > 0) notes.push({ note: 'earlier_work_no_current_version', count: noCurrentVersion });
     if (notDone > 0) notes.push({ note: 'earlier_work_planned_or_not_delivered', count: notDone });
+    if (noLongerHeld > 0) notes.push({ note: 'earlier_work_option_no_longer_held', count: noLongerHeld });
   }
 
   const drillFacts = (drill: GatherDrill, marksAt: readonly ScaleLevel[]): DrillFacts => {

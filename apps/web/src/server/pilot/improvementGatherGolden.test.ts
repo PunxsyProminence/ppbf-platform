@@ -295,7 +295,11 @@ const CASES: readonly GoldenCase[] = [
     input: base({ templates: [template('t-jab', [step(1, JAB, 'A')]), template('t-jab', [step(1, JAB, 'A')])] }) },
   { id: 'throws-step-drill', covers: "a listed workout's step names a drill not supplied",
     input: base({ templates: [template('t-jab', [{ ...step(1, JAB, 'A'), drill_id: 'lib-missing' }])] }) },
-  { id: 'throws-earlier-work', covers: 'earlier work names a drill not supplied', input: base({ earlierWork: read(did(OUT, 'A')) }) },
+  // C-11 (ruling 8231072103 on #3212): a version the gym no longer holds is counted, whatever its delivery, and the list
+  // is still given. Before, this was the throw earlier_work_not_supplied.
+  { id: 'earlier-work-no-longer-held', covers: 'earlier work names a drill version and a workout version not supplied, one delivered and '
+      + 'one planned: counted in one note, never listed, and the work on a version held is still listed',
+    input: base({ earlierWork: read(did(OUT, 'A'), did(OUT, 'B', 'planned'), didWorkout(template('t-gone', [step(1, JAB, 'A')])), did(JAB, 'C')) }) },
   { id: 'throws-delivery', covers: 'earlier work with a delivery state that is not one',
     input: base({ earlierWork: read({ ...did(JAB, 'A'), delivery: 'done' as 'delivered' }) }) },
   { id: 'throws-linked-drill', covers: 'a live easier link names a lineage with no version supplied', input: base({ easierLinks: [link('jab', 'missing')] }) },
@@ -306,7 +310,7 @@ const CASES: readonly GoldenCase[] = [
     input: base({ harderThan: { lineage: 'missing', version: 1, demandLevel: 'A' } }) },
 ];
 
-const THROWS = ['duplicate_drill_version', 'duplicate_demand_level', 'duplicate_template_version', 'step_drill_not_supplied', 'earlier_work_not_supplied',
+const THROWS = ['duplicate_drill_version', 'duplicate_demand_level', 'duplicate_template_version', 'step_drill_not_supplied',
   'earlier_work_delivery', 'harder_than_not_supplied', 'linked_drill_not_supplied', 'uncoded_drills_not_counted'];
 
 function run(c: GoldenCase): unknown {
@@ -362,7 +366,7 @@ describe('gather options golden vectors', () => {
     expect(uniq(options.flatMap((o) => o.reasons.filter((r: Out) => r.via === 'skill_code').map((r: Out) => r.code)))).toEqual(['primary', 'secondary']);
     expect(uniq(facts.map((f) => f.gym))).toEqual(['cannot_be_picked', 'not_in_gym_drills_yet', 'retired_by_gym', 'runs_another_version', 'runs_this_version']);
     expect(uniq(listed.flatMap((c) => c.expected.notes.map((n: Out) => n.note)))).toEqual(['earlier_work_cannot_be_identified', 'earlier_work_names_no_option',
-      'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_planned_or_not_delivered', 'energy_has_no_skill_code',
+      'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_option_no_longer_held', 'earlier_work_planned_or_not_delivered', 'energy_has_no_skill_code',
       'harder_option_not_used_for_energy', 'linked_drill_has_no_current_version', 'newer_version_level_not_on_drill', 'next_demand_level_not_on_drill',
       'no_demand_level_above', 'uncoded_drills']);
     expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_in_a_workout', 'not_known:not_read_yet',
