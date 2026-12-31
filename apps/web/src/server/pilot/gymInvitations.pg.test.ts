@@ -18,7 +18,7 @@ import { resolvePrincipal, upsertOrganizationMembership, type SignInMethod } fro
 import { closePool } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { LOGIN_NOT_USABLE_HERE_MESSAGE } from './errors';
-import { INVITATION_GONE } from './gymInvitations';
+import { INVITATION_GONE, answerInvitation, askToJoin } from './gymInvitations';
 import { hashToken } from './security';
 
 jest.setTimeout(300_000);
@@ -181,6 +181,13 @@ describe('asking', () => {
     expect(await record()).toEqual([]);
   });
 
+  test('the platform owner\'s login is refused by the ask itself, not only by the route before it', async () => {
+    const admin = (await resolvePrincipal(request(await adminB(), 'admin/staff', 'GET')))!;
+    await given('update pilot.accounts set is_platform_owner = true where account_id = $1', [COACH]);
+    expect(await askToJoin(admin, EMAIL, 'coach')).toBe(false);
+    expect(await questions()).toEqual([]);
+  });
+
   test('only a gym\'s admin asks, lists or takes back, on a Microsoft sign-in', async () => {
     for (const token of [await signIn('coach-both', 'microsoft', GYM_B), await signIn('admin-b', 'magic_link', GYM_B)]) {
       expect((await invite({}, token)).status).toBe(403);
@@ -328,7 +335,6 @@ describe('the answer', () => {
       const token = await signIn(COACH, 'magic_link');
       const principal = (await resolvePrincipal(request(token, 'auth/gyms/invitations', 'GET')))!;
       await given(`update pilot.accounts set ${change} where account_id = $1`, [COACH]);
-      const { answerInvitation } = await import('./gymInvitations');
       await expect(answerInvitation(principal, GYM_B, 'coach', true)).rejects.toThrow(INVITATION_GONE);
       expect(await seat()).toBeUndefined();
       await given('update pilot.accounts set active_flag = true, deleted_at = null where account_id = $1', [COACH]);
