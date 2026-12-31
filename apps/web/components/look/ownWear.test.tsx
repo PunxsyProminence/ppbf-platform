@@ -31,6 +31,7 @@ async function load(role: string | null = null) {
   const { default: WallWear } = require('./WallWear') as typeof import('./WallWear');
   await require('./wear/DrawnWear');
   const session = require('@/components/roleSession') as typeof import('@/components/roleSession');
+  const wear = require('./wearShare') as typeof import('./wearShare');
   const tablet = require('@/src/lib/gymTabletMark') as typeof import('@/src/lib/gymTabletMark');
   const rtl = require('@testing-library/react/pure') as typeof import('@testing-library/react/pure');
   /* eslint-enable @typescript-eslint/no-require-imports */
@@ -51,6 +52,7 @@ async function load(role: string | null = null) {
     signIn: async (as: string) => { rtl.act(() => { session.createPersistentRoleSession(as as never); }); await settle(); },
     signOut: async () => { rtl.act(() => { session.clearRoleSession(); }); await settle(); },
     markTablet: async (on: boolean) => { rtl.act(() => { tablet.setGymTabletMark(on); }); await settle(); },
+    officeSays: (share: number) => { rtl.act(() => { wear.tellWear(share); }); },
     goTo: async (pathname: string) => { at(pathname); page.rerender(wall()); await settle(); },
     leave,
   };
@@ -94,6 +96,16 @@ it('an athlete with no hours yet has a new phone, however worn the gym is', asyn
   const page = await load('athlete');
   await page.goTo('/schedule');
   expect(page.seen).toEqual([0]);
+});
+
+it("what the office's page told this tab about the gym is not laid over an athlete's own phone", async () => {
+  const page = await load('admin');
+  page.officeSays(0.5);
+  await page.settle();
+  expect(page.drawn()).toBe(landed(0.5));
+  await page.signOut();
+  await page.signIn('athlete');
+  expect(page.drawn()).toBe(HOURS_100);
 });
 
 it("an athlete whose answer is slow sees a clean phone meanwhile, on any page, and not the gym's wear", async () => {

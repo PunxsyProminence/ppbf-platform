@@ -25,15 +25,17 @@ export function subscribeWear(tell: () => void): () => void {
   return () => { listeners.delete(tell); };
 }
 
-export function wearNow(real: number): number {
+/** `own` is an athlete's own phone's (ownWear.ts), which follows no date; without one it is the gym's. */
+export function wearNow(gym: number, own: number | null = null): number {
+  const real = own ?? told ?? gym;
   if (playing !== null) return playing;
   try {
     const asked = new URLSearchParams(window.location.search).get('wear');
     if (asked === 'off') window.sessionStorage.removeItem(KEY);
     else if (asked !== null && /^\d{1,3}$/.test(asked)) window.sessionStorage.setItem(KEY, String(Math.min(100, Number(asked))));
     const kept = window.sessionStorage.getItem(KEY);
-    return kept === null ? told ?? real : Math.min(100, Number(kept) || 0) / 100;
+    return kept === null ? real : Math.min(100, Number(kept) || 0) / 100;
   } catch {
-    return told ?? real; // Storage is blocked in private mode and in some embedded webviews. Wear is never worth breaking a page over.
+    return real; // Storage is blocked in private mode and in some embedded webviews. Wear is never worth breaking a page over.
   }
 }

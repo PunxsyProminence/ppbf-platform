@@ -27,8 +27,8 @@ const Drawn = lazy(() => import('./wear/DrawnWear'));
 export default function WallWear({ gym = 0 }: { readonly gym?: number }) {
   const pathname = usePathname();
   const newLook = useRoomLook('house') === 'new';
-  const real = useOwnWear(newLook) ?? gym;
-  const share = useSyncExternalStore(subscribeWear, () => wearNow(real), () => 0);
+  const own = useOwnWear(newLook);
+  const share = useSyncExternalStore(subscribeWear, () => wearNow(gym, own), () => 0);
   if (!newLook || share <= 0 || staysClean(pathname)) return null;
   return <Suspense fallback={null}><Drawn share={share} pathname={pathname} /></Suspense>;
 }
