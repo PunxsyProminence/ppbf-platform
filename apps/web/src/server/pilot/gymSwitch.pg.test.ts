@@ -249,6 +249,10 @@ test('a labelling session cannot switch', async () => {
   const got = await ask(token);
   expect(got).toMatchObject({ status: 401, token: undefined });
   expect(await entries()).toEqual([]);
+  // The route's own gate says that first. The switch says it too.
+  const { switchGym } = await import('./gymSwitch');
+  const principal = (await who(await signIn('coach-both', 'magic_link')))!;
+  await expect(switchGym({ ...principal, sessionToken: token }, GYM_B)).rejects.toThrow('Unauthorized');
 });
 
 describe('a role that needs another sign-in', () => {

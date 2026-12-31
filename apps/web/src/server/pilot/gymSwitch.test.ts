@@ -27,6 +27,12 @@ test('the ordinary moves are open', () => {
   expect(opens('parent', 'microsoft', 'coach')).toBe(true);
 });
 
+test('an athlete\'s login, and an athlete\'s place, get the neutral answer: no sign-in is named that would help', () => {
+  for (const [home, role] of [['athlete', 'coach'], ['athlete', 'parent'], ['coach', 'athlete']] as const) {
+    expect(gymOpensTo({ home_role: home, is_platform_owner: false, auth_provider: 'microsoft' }, 'microsoft', role)).toEqual({ opens: false, needs: null, signingInAgainHelps: false });
+  }
+});
+
 test('a local login opens nothing, nor does an owner\'s role without the owner\'s home role or flag', () => {
   for (const role of ROLES) expect(opens('coach', 'magic_link', role, false, 'ppbf_local')).toBe(false);
   expect(opens('organization_admin', 'microsoft', 'platform_owner', true)).toBe(false);

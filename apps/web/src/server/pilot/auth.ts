@@ -21,6 +21,7 @@ import { MicrosoftIdentityMismatchError, type MicrosoftDirectoryIdentity } from 
 import { clearMicrosoftIdentityTx } from './microsoftIdentityUnbind';
 import { isPlatformLibraryOrganization } from './platformLibraryScope';
 import { seedDefaultSafetyGates } from './safetyGateSeeds';
+import { switchInThisGymOnly } from './switchInGym';
 import { seedDefaultClearanceTypes } from './clearanceTypeSeeds';
 import { createOpaqueToken, hashPin, hashToken, verifyPin } from './security';
 import { computeSessionExpiry, parseRetentionDays, SESSION_TOKEN_RETENTION_DAYS } from './sessionPolicy';
@@ -1652,6 +1653,27 @@ export async function getAccountRoleInOrganization(
 }
 
 /**
+ * The role of one of this gym's people, wherever the login's home is: the home
+ * role here, or the role of their membership here. Null for anyone else, for an
+ * athlete's login of another gym, and for the platform owner visiting.
+ */
+export async function getMemberRoleInOrganization(
+  accountId: string,
+  organizationId: string,
+): Promise<PilotRole | null> {
+  const home = await getAccountRoleInOrganization(accountId, organizationId);
+  if (home) return home;
+  const rows = await query<{ role: PilotRole }>(
+    `select m.role from pilot.organization_memberships m
+       join pilot.accounts a on a.account_id = m.account_id
+      where m.account_id = $1 and m.organization_id = $2
+        and not a.is_platform_owner and a.role <> 'platform_owner' and ${notAthleteLoginSql('a')}`,
+    [accountId, organizationId],
+  );
+  return rows[0]?.role ?? null;
+}
+
+/**
  * The refusal for switching an athlete who has never activated (no PIN yet),
  * in either direction (Overwatch GO on lane SW, 2026-11-20). Their
  * active_flag is already false, meaning "not activated yet": there is no
@@ -1669,6 +1691,10 @@ export const ATHLETE_NOT_ACTIVATED_REFUSAL =
  * Both rows are read, because a session takes its role from the membership and
  * the two can disagree; and under lock, so a role changed after the route's own
  * read is still seen.
+ *
+ * Any other caller is the gym's own admin, who switches their own gym only
+ * (switchInThisGymOnly): the login itself goes off or on here when no other gym
+ * uses it. The platform owner's switch is still the whole login.
  */
 export async function setAccountActiveStatus(
   accountId: string,
@@ -1692,6 +1718,8 @@ export async function setAccountActiveStatus(
       if (roles.includes('athlete') || (activeFlag && roles.includes('parent'))) {
         throw new Error('Forbidden: athlete and parent accounts are administered by their own gym');
       }
+    } else if (await switchInThisGymOnly(client, accountId, organizationId, activeFlag)) {
+      return;
     }
 
     // A deleted login is changed in neither direction (OD-2026-09-30-004 e2):
@@ -1702,8 +1730,7 @@ export async function setAccountActiveStatus(
     // between the caller's read and this write is still refused. Every other
     // role passes the condition unchanged.
     //
-    // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken
-    // (for a platform caller, the read above already took it), the same first
+    // LOCK ORDER: THE ACCOUNT ROW FIRST. The reads above took it, the same first
     // lock activation-code issuance, redemption, PIN reset and deletion take
     // before they touch the account's codes (activation.ts).
     const rows = await client.query<{ account_id: string; role: PilotRole }>(

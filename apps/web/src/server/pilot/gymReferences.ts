@@ -7,9 +7,9 @@ import { ValidationError } from './errors';
 // an athlete is given. Where the column has no foreign key that carries the
 // gym, only these checks keep a record from naming another gym's, or an id
 // nobody holds. Both get the same refusal, so the answer does not say whether
-// the id exists elsewhere. A concern or a safety flag is saved without its bad
-// link instead: it must never be lost to one. gymWriteIsolation.pg.test.ts sends another gym's
-// ids to every route that takes one.
+// the id exists elsewhere. A concern, a safety flag or a medical restriction is
+// saved without its bad link instead: it must never be lost to one.
+// gymWriteIsolation.pg.test.ts sends another gym's ids to every route that takes one.
 
 type Runner = Pick<PoolClient, 'query'>;
 
@@ -68,6 +68,16 @@ export async function activityOfGym(
       where organization_id = $1 and activity_id = $2
         and ($3::text is null or athlete_id is null or athlete_id = $3)`,
     [organizationId, activityId, athleteId ?? null],
+  );
+  return found[0]?.id ?? null;
+}
+
+/** As above, for the sparring incident a medical restriction names. */
+export async function incidentOfGym(organizationId: string, incidentId: string | null | undefined): Promise<string | null> {
+  if (!incidentId) return null;
+  const found = await query<{ id: string }>(
+    'select incident_id::text as id from pilot.sparring_incidents where organization_id = $1 and incident_id::text = $2',
+    [organizationId, incidentId],
   );
   return found[0]?.id ?? null;
 }

@@ -14,6 +14,8 @@ interface FakeResult {
 function fakeClient(responder?: (sql: string, params?: unknown[]) => FakeResult | undefined) {
   return {
     query: jest.fn(async (sql: string, params?: unknown[]) => {
+      // gymUsingLogin.ts: no other gym uses the login. guardianLeavesOneGym.pg.test.ts has the case where one does.
+      if (sql.includes('as other') && sql.includes('m.organization_id <> $2')) return { rows: [], rowCount: 0 };
       const answered = responder?.(sql, params);
       if (answered) return answered;
       if (sql.includes('insert into pilot.accounts')) return { rows: [{ account_id: 'written' }], rowCount: 1 };
@@ -751,7 +753,8 @@ describe('guardian link provisioning', () => {
     });
 
     const lookup = currentClient.query.mock.calls.find(
-      (call) => typeof call[0] === 'string' && call[0].includes('from pilot.parents'),
+      // Not gymUsingLogin.ts's, which asks about other gyms first.
+      (call) => typeof call[0] === 'string' && call[0].includes('from pilot.parents') && !call[0].includes('as other'),
     );
 
     // Without the account_id-is-null branch the imported row is invisible and

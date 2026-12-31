@@ -245,6 +245,7 @@
     ]
   },
   "writeActions": [
+    "DELETE /api/pilot/admin/data-deletion entityType=guardian",
     "PATCH /api/pilot/admin/retraction-checks action=suppress",
     "PATCH /api/pilot/admin/retraction-checks action=unsuppress",
     "PATCH /api/pilot/coach/behaviour-drafts/[draftId] action=close",

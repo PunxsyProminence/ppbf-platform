@@ -220,7 +220,7 @@ describe('a gym admin reads their own gym, named', () => {
     expect(sqlOfCall(0)).toContain('coalesce(athlete.full_name, account.login_email) as submitter_name');
     // Both joins stay inside the same organization, so a shared account id can
     // never pull a name across a gym boundary.
-    expect(sqlOfCall(0)).toContain('and account.organization_id = s.organization_id');
+    expect(sqlOfCall(0)).toContain('and (account.organization_id = s.organization_id');
     expect(sqlOfCall(0)).toContain('and athlete.organization_id = s.organization_id');
   });
 

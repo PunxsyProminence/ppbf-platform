@@ -85,12 +85,20 @@ export async function emailAlertUserTypeFor(
 /** The athlete record an account is linked to, whatever its role (A5). */
 const ACCOUNT_LINK_SQL = 'select athlete_id from pilot.accounts where account_id = $1';
 
-/** The date of birth of the live athlete record linked to this very account in this gym. */
-const LINKED_ATHLETE_DOB_SQL = `select to_char(ath.dob, 'YYYY-MM-DD') as dob
+/**
+ * The date of birth of the live athlete record linked to this very account.
+ * accounts.athlete_id belongs to the login's home gym, so the record is read
+ * there: in another gym the same id is another person. A visiting athlete has
+ * no linked record in this gym, so only a visitor in another role is judged.
+ */
+export const LINKED_ATHLETE_DOB_SQL = `select to_char(ath.dob, 'YYYY-MM-DD') as dob
        from pilot.accounts acc
        join pilot.athletes ath
-         on ath.organization_id = $1 and ath.athlete_id = acc.athlete_id
-      where acc.account_id = $2 and acc.athlete_id = $3 and ath.deleted_at is null`;
+         on ath.organization_id = acc.organization_id and ath.athlete_id = acc.athlete_id
+      where acc.account_id = $2 and acc.athlete_id = $3 and ath.deleted_at is null
+        and (acc.organization_id = $1
+             or exists (select 1 from pilot.organization_memberships m
+                         where m.account_id = acc.account_id and m.organization_id = $1 and m.role <> 'athlete'))`;
 
 interface SwitchRow {
   user_type: EmailAlertUserType;
