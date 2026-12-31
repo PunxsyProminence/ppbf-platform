@@ -303,11 +303,12 @@ more than 1e-12. No golden case does. Where t moves, an answer can move only whe
 times the standard error, of the figure it is tested against: within about 5e-10 of the half-width. For example, at df 1
 and confidence 0.5 t is exactly 1, and a change of -0.3 with a spread of 0.3 puts the top of its range at exactly 0: the
 app works it out as -2.7e-13 and the copy as +2.7e-13. A difference's low is tested against 0 the same way, so the
-option named, or the reason none is, can move while every answer stays the same: A twice with changes 4 and 6 and B once
-with 4.72, under the wider range and the pulled order with K0 0.9968572964994377, at df 1 and confidence 0.5, put A less
-B's low at +2.2e-16 in the app, which names A, and at -1.8e-12 in the copy, which names nobody. Unlike recurrence's
-`TIE_BAND`, the comparison has no tie band at these bounds, and is kept as it is (#3240, 8254917961). So answers and
-names are exact on every golden case, and on random inputs given the same t, but not on every input.
+option named, or the reason none is, can move while every answer stays the same: A twice, from [2, 3, 2, 3, 2] to [4, 5,
+4, 5, 4] and to [3, 4, 3, 4, 3], and B once to [3, 4, 3, 4, 3], under the wider range and the pulled order with K0
+0.8944271909967533, at df 1 and confidence 0.5, put A less B's low at +1.1e-16 in the app, which names A, and at
+-9.3e-13 in the copy, which names nobody. Unlike recurrence's `TIE_BAND`, the comparison has no tie band at these
+bounds, and is kept as it is (#3240, 8254917961). So answers and names are exact on every golden case, and on random
+inputs given the same t, but not on every input.
 
 ## Known gaps
 

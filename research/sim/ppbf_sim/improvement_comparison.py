@@ -23,8 +23,8 @@ Parity details that matter:
 * ``values.confidence`` is compared and subtracted as JavaScript does it, after ``Number()``: text " 0.95 " is 0.95,
   null is 0, and a list is read through its text, so [0.9] is 0.9. Text JavaScript reads as hex, binary, octal or
   Infinity reads as NaN here (``js_compat.js_number``); each is 0, a whole number or infinite, refused either way.
-  Every other value must be a number. A list holding an object with its own ``toString``, as JSON can give, is not
-  read as JavaScript reads it: JavaScript throws, and the copy reads ``[object Object]``.
+  Every other value must be a number. An object with its own ``toString``, as JSON can give, alone or in a list, is
+  refused by both, with JavaScript's ``Cannot convert object to primitive value`` there and the setup check's here.
 * A bad value or arm raises ``TypeError`` with the TypeScript's message (``COMPARISON_SETUP_INVALID: ...``);
   ``tMultiple``, given df as a number, raises ``ValueError`` where the TypeScript throws a ``RangeError``.
 * ``Object.hasOwn`` of a list finds its indexes as JavaScript writes them: settings [x] give x for an id of "0", and
@@ -34,8 +34,8 @@ Parity details that matter:
   JavaScript's ``Date`` reads (``js_compat.parse_ms``) is refused, a policy given as a list is refused with
   ``SCD_POLICY_MISSING`` where the TypeScript names its ``policyVersion``, a rule given as a list with another
   message after ``CDC_RULE_INVALID:``, and a ``policyVersion`` or ``ratifiedByAccountId`` blank to one side's trim
-  only (``str.strip`` against ``trim``): U+FEFF alone is refused by the TypeScript and taken here, and U+0085 or
-  U+001C alone the other way.
+  only (``str.strip`` against ``trim``): U+FEFF alone is refused by the TypeScript and taken here, and U+001C to
+  U+001F or U+0085 alone the other way.
 """
 
 from __future__ import annotations
