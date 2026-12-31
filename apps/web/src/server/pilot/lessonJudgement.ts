@@ -1,6 +1,6 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { barFor, LESSON_LABELS, lessonBarInForce, type LearningPolicyRow, type ObserverCalibrationBar } from './learningPolicies';
-import { closesAt, takeBacksAsDated, takeBacksTogether, watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
+import { closesAt, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
 import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
@@ -203,7 +203,7 @@ function onOneDay(record: LessonRecord): readonly LessonRecord[] {
   }));
 }
 
-/** One judging's answer about a lesson, and its take-backs as the label step handed them over with it. */
+/** One judging's answer about a lesson, and the take-backs of the day on which this lesson's own watch is the strictest. */
 interface Answered {
   readonly answer: LessonAnswer;
   readonly found: readonly (readonly LessonTakeBack[])[];
@@ -414,9 +414,9 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
   const answer = (looks: Looks, execution: LessonExecution): Answered => {
     const { executionId } = execution;
     const own = looks.get(execution)!;
-    /** The label step's answer beside one look of each lesson, and the take-backs it hands over. */
+    /** The label step's answer beside one look of each lesson, and this lesson's own watch with its take-backs: the same one, unless that answer is a refusal. */
     const ask = (mine: Exclude<Look, { state: 'no_look' }>, lookOf: (each: LessonExecution) => Look) => {
-      const { saved = [], ...watch } = watchLessonLabel({
+      const input = {
         ...scope, improvementDirection, policies, executionId, asOf: reviewPoint, readings,
         lessons: record.executions.map((each) => forLabel(each, lookOf(each))),
         counting: new Map(record.executions.flatMap((each) => {
@@ -424,11 +424,18 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
           return found.state === 'no_look' ? [] : [[each.executionId, found.counting] as const];
         })),
         savedTakeBacks: record.savedTakeBacks, visitDays: record.visitDays,
-      });
-      return { answer: { state: mine.state, executionId, look: mine.look, watch, datesMoved }, saved };
+      };
+      const from = (watched: LessonLabelWatch) => {
+        const { saved, ...watch } = { saved: [] as readonly LessonTakeBack[], ...watched };
+        return { answer: { state: mine.state, executionId, look: mine.look, watch, datesMoved }, saved };
+      };
+      const shown = from(watchLessonLabel(input));
+      return { shown, itself: shown.answer.watch.state === 'refused' ? from(watchLessonAlone(input)) : shown };
     };
-    // Its take-backs go with it, and those of no other: another day has another window, and who counted in that one is not for this one to keep.
-    const strictestOf = (asked: readonly ReturnType<typeof ask>[]) => asked.reduce((left, right) => (leniencyOf(right.answer) < leniencyOf(left.answer) ? right : left));
+    const strictestOf = <One extends { readonly answer: LessonAnswer }>(days: readonly One[]): One => days.reduce((left, right) => (leniencyOf(right.answer) < leniencyOf(left.answer) ? right : left));
+    // The take-backs of one day, and of no other: another day has another window, and who counted in that one is not for this one to keep.
+    // The strictest by its own watch: a refusal over another lesson is as strict on every day it comes up, so it cannot tell which.
+    const takeBacksOf = (asked: readonly ReturnType<typeof ask>[]) => strictestOf(asked.map(({ itself }) => itself)).saved;
     // No look on one of its days: a label would not stand on every day, whatever the others show.
     const without = own.find((look) => look.state === 'no_look');
     if (without?.state === 'no_look') return { answer: Object.freeze({ ...none(...without.reasons), executionId, datesMoved }), found: [] };
@@ -438,8 +445,8 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
     if (ways === null) {
       // Its take-backs still: its own watch on each of its days, each other lesson closed as early as it can have been.
       const soonest = new Map(record.executions.map((each) => [each, looks.get(each)!.reduce((left, right) => (closesAt(forLabel(each, right)) < closesAt(forLabel(each, left)) ? right : left))]));
-      const watched = strictestOf(own.flatMap((mine) => (mine.state === 'no_look' ? [] : [ask(mine, (each) => (each === execution ? mine : soonest.get(each)!))])));
-      return { answer: Object.freeze({ ...none('TOO_MANY_POSSIBLE_LOOKS'), executionId, datesMoved }), found: [watched.saved] };
+      const asked = own.flatMap((mine) => (mine.state === 'no_look' ? [] : [ask(mine, (each) => (each === execution ? mine : soonest.get(each)!))]));
+      return { answer: Object.freeze({ ...none('TOO_MANY_POSSIBLE_LOOKS'), executionId, datesMoved }), found: [takeBacksOf(asked)] };
     }
     // The days of those that can only refuse are not multiplied. For each day of this lesson's own, all of them are put on their first
     // day in one round, on their second in the next, beside the first of the ways that has that day of this lesson's.
@@ -458,8 +465,7 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
       const mine = lookOf(execution);
       return mine.state === 'no_look' ? [] : [ask(mine, lookOf)];
     });
-    const given = strictestOf(answers);
-    return { answer: Object.freeze(given.answer), found: [given.saved] };
+    return { answer: Object.freeze(strictestOf(answers.map(({ shown }) => shown)).answer), found: [takeBacksOf(answers)] };
   };
 
   // These reasons may only withhold (8230344996). One takes a lesson from behind the label of those after it, and with it a

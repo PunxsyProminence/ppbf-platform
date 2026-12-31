@@ -1,4 +1,4 @@
-import { decideLessonLabel, takeBacksAsDated, takeBacksTogether, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
+import { decideLessonLabel, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelDecision, type LessonTakeBack } from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { convertLessonBar } from './lessonPolicyConverter';
 import { assessRulingC } from './patterns/inference/singleCase';
@@ -412,9 +412,9 @@ describe('watching a label', () => {
   const countAll = (readings: readonly BehaviourObservation[]) => (
     new Map(['one', 'two'].map((executionId) => [executionId, new Set(readings.map((reading) => reading.observationId))])));
 
-  function watchAny(readings: readonly BehaviourObservation[], over: Partial<Parameters<typeof watchLessonLabel>[0]> = {}) {
+  function watchAny(readings: readonly BehaviourObservation[], over: Partial<Parameters<typeof watchLessonLabel>[0]> = {}, step = watchLessonLabel) {
     const given = over.readings ?? [...pre, ...post, ...readings];
-    return watchLessonLabel({
+    return step({
       ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60, 2),
       readings: given, counting: countAll(given), savedTakeBacks: new Map(), visitDays: [], ...over,
     });
@@ -1381,12 +1381,14 @@ describe('watching a label', () => {
         const all = [...readings, ...relapse];
         const night = { ...over, readings: all, asOf: at(95) };
         const counting = trouble.counting ?? countAll(all);
-        const refused = watchAny([], { ...night, ...trouble, counting: new Map([...counting, ['two', new Set(all.map(({ observationId }) => observationId))]]) });
-        expect(refused).toMatchObject({ state: 'refused', about: ['one'], saved: [{ rule: 'FAULTS_IN_A_ROW', sessionId: 'relapse' }] });
+        const troubled = { ...night, ...trouble, counting: new Map([...counting, ['two', new Set(all.map(({ observationId }) => observationId))]]) };
+        expect(watchAny([], troubled)).toMatchObject({ state: 'refused', about: ['one'] });
+        const alone = watchAny([], troubled, watchLessonAlone);
+        expect(alone).toMatchObject({ standing: 'taken_back', saved: [{ rule: 'FAULTS_IN_A_ROW', sessionId: 'relapse' }] });
         // The next night the first lesson has nothing against it, and the relapse no longer counts.
         const later = { ...night, asOf: at(96), counting: countAll(readings) };
         expect(watch([], later).standing).toBe('standing');
-        expect(watch([], { ...later, savedTakeBacks: new Map([['two', refused.state === 'refused' ? refused.saved! : []]]) }).standing).toBe('taken_back');
+        expect(watch([], { ...later, savedTakeBacks: new Map([['two', alone.state === 'watched' ? alone.saved : []]]) }).standing).toBe('taken_back');
       });
 
       test('so is one found while a lesson behind the label is in doubt, but not while this one is', () => {
@@ -1398,8 +1400,10 @@ describe('watching a label', () => {
         const [found] = watch([], both).takenBack;
         expect(watch([], both)).toMatchObject({ standing: 'taken_back', decision: { label: 'likely_worked', behind: [{ executionId: 'one' }, { executionId: 'two' }] } });
         const lapsed = (id: string, reading: string) => countAll(all).set(id, new Set(all.map(({ observationId }) => observationId).filter((each) => each !== reading)));
-        expect(watchAny([], { ...both, counting: lapsed('one', 'one-pre-0-0') })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one'], saved: [found] });
-        expect(watchAny([], { ...both, counting: lapsed('two', 'two-pre-0-0') })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['two'] });
+        const [other, itself] = [{ ...both, counting: lapsed('one', 'one-pre-0-0') }, { ...both, counting: lapsed('two', 'two-pre-0-0') }];
+        expect(watchAny([], other)).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['one'] });
+        expect(watchAny([], other, watchLessonAlone)).toMatchObject({ standing: 'taken_back', saved: [found] });
+        for (const step of [watchLessonLabel, watchLessonAlone]) expect(watchAny([], itself, step)).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'], about: ['two'] });
       });
 
       test('a baseline that is all under way since the lesson is none, with or without a saved take-back', () => {

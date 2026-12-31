@@ -319,8 +319,6 @@ export type LessonLabelWatch =
     readonly reasons: readonly (Extract<LessonLabelDecision, { state: 'refused' }>['reasons'][number] | WatchRefusal)[];
     /** The lessons the reason is about, by execution id: this one, an earlier one that holds its label back, or both. Empty when it is about the whole record. */
     readonly about: readonly string[];
-    /** This lesson's own take-backs, when it has any and the trouble is another lesson's: kept like the `saved` below. Once who counts changes, one may not be found again. */
-    readonly saved?: readonly LessonTakeBack[];
   }
   | {
     readonly state: 'watched';
@@ -420,12 +418,17 @@ type WatchInput = LessonLabelInput & {
  */
 export function watchLessonLabel(input: WatchInput): LessonLabelWatch {
   const decision = decideLessonLabel(input);
-  if (decision.state === 'refused') return Object.freeze({ ...decision, about: Object.freeze([]) });
-  const answer = watchOf(input, decision, true);
-  if (answer.state === 'watched') return answer;
-  // Asked of this lesson alone: another one's trouble says nothing about what took this one back.
-  const own = watchOf(input, { ...decision, behind: decision.behind.filter(({ executionId }) => executionId === decision.executionId) }, false);
-  return own.state === 'watched' && own.saved.length > 0 ? Object.freeze({ ...answer, saved: own.saved }) : answer;
+  return decision.state === 'refused' ? Object.freeze({ ...decision, about: Object.freeze([]) }) : watchOf(input, decision, true);
+}
+
+/**
+ * The same watch asked of this lesson alone, for a night when that one refuses: another lesson's trouble says nothing about what took this
+ * one back. Its `saved` is to be kept then too, because once who counts changes, a take-back may not be found again.
+ */
+export function watchLessonAlone(input: WatchInput): LessonLabelWatch {
+  const decision = decideLessonLabel(input);
+  return decision.state === 'refused' ? Object.freeze({ ...decision, about: Object.freeze([]) })
+    : watchOf(input, { ...decision, behind: decision.behind.filter(({ executionId }) => executionId === decision.executionId) }, false);
 }
 
 /** The watch. What stops a label is asked of the lessons behind it, and with `everyEarlier` of every other earlier one of the same kind too. */

@@ -1500,6 +1500,13 @@ describe('what both reviews of the first version found (8250802210)', () => {
     const together = (...days: number[]) => days.flatMap((day) => others(session(day, 3, { athlete_id: 'athlete-5' })));
     const corrected = (rows: readonly StoredBehaviourReading[]) => rows.map((row) => ({ ...row, observation_id: `${row.observation_id}/rev`, supersedes_observation_id: row.observation_id, polarity: 'counterexample' as const }));
     const relapse = session(56, 6, { session_key: 'relapse' });
+    /** A third of the last class is dated a day early. The coach who codes alone counts when that class was on the earlier of its two days, and not on the later. */
+    const eitherDay = [...PAIR, ...together(-90, -84, -78, -72, -66, -54, 40), ...coachC(session(5, 3, { athlete_id: 'athlete-6' })),
+      ...FAULTS.filter((row) => !['athlete-1/24', 'athlete-1/28', 'athlete-1/31'].includes(row.session_key)), ...session(27, 6),
+      ...session(31, 6, { session_key: 'last' }).map((row) => (/\/[01]$/.test(row.episode_id) ? { ...row, observed_at: plus(String(row.observed_at), -24 * 60) } : row)),
+      ...session(-54, 0).map((row) => (row.episode_id.endsWith('/1') ? { ...row, polarity: 'occurrence' as const } : row)),
+      ...CLEAR.filter((row) => row.session_key !== 'athlete-1/35'), ...session(35, 0).map((row) => (row.episode_id.endsWith('/1') ? { ...row, polarity: 'occurrence' as const } : row)),
+      ...coachC(session(53, 6, { session_key: 'alone' })), ...relapse];
     /** Two nights: what the first hands over is stored, and by the second the relapse of day 56 turns out to be none. */
     const nights = (first: StoredBehaviourReading[], wrong: readonly StoredBehaviourReading[], later: readonly StoredBehaviourReading[] = []) => {
       const [one] = judged({ gymReadings: first, reviewPoint: dayEnd(58) });
@@ -1528,19 +1535,70 @@ describe('what both reviews of the first version found (8250802210)', () => {
       ['nor does one given on another of the days the lesson\'s last session may have been of', false],
       ['nor does one of a night on which it had too many possible looks, though its watch went on', true],
     ])('%s', (_name, tooMany) => {
-      // A third of the last class is dated a day early. The coach who codes alone counts when that class was on the earlier of its two days, and not on the later.
-      const rows = [...PAIR, ...together(-90, -84, -78, -72, -66, -54, 40), ...coachC(session(5, 3, { athlete_id: 'athlete-6' })),
-        ...FAULTS.filter((row) => !['athlete-1/24', 'athlete-1/28', 'athlete-1/31'].includes(row.session_key)), ...session(27, 6),
-        ...session(31, 6, { session_key: 'last' }).map((row) => (/\/[01]$/.test(row.episode_id) ? { ...row, observed_at: plus(String(row.observed_at), -24 * 60) } : row)),
-        ...session(-54, 0).map((row) => (row.episode_id.endsWith('/1') ? { ...row, polarity: 'occurrence' as const } : row)),
-        ...CLEAR.filter((row) => row.session_key !== 'athlete-1/35'), ...session(35, 0).map((row) => (row.episode_id.endsWith('/1') ? { ...row, polarity: 'occurrence' as const } : row)),
-        ...coachC(session(53, 6, { session_key: 'alone' })), ...relapse];
       if (tooMany) jest.mocked(range.lastDaysTogether).mockReturnValueOnce(null);
-      const { one, two, anew } = nights(rows, relapse);
+      const { one, two, anew } = nights(eitherDay, relapse);
       expect(one.state === 'no_look' ? one.reasons : one.state).toEqual(tooMany ? ['TOO_MANY_POSSIBLE_LOOKS'] : 'looked');
       expect(one.takeBacks.map((each) => each.sessionId)).toEqual(['alone', 'relapse']);
       expect(one.takeBacks[0].restedOn.filter((each) => each.sessionId === 'alone').map((each) => each.counted)).toEqual([true, true, true, true, true, true]);
       expect([anew, two].map((each) => said(each).slice(0, 3))).toEqual([[[], 'taken_back', 'improved_after'], [[], 'taken_back', 'improved_after']]);
+    });
+
+    describe('on a night when an earlier lesson refuses it, the list is that of its own strictest day (R3235-05)', () => {
+      test.each([['one take-back is on both days, and the other on one', false], ['past the limit too', true]])('%s', (_name, tooMany) => {
+        // Every reading of the earlier lesson's baseline is named as not counting. By the second night that lesson was of another drill.
+        const early = lesson({ executionId: 'early', startedAt: at(-40), endedAt: at(-40, '18:30:00'), review: at(20, '20:00:00') });
+        const prior = [{
+          rule: 'FAULTS_IN_A_ROW' as const, week: null, at: at(17), sessionId: 'athlete-1/17',
+          restedOn: eitherDay.filter((row) => row.athlete_id === 'athlete-1' && Date.parse(String(row.observed_at)) <= Date.parse(dayEnd(17)))
+            .map((row) => ({ observationId: row.observation_id, sessionId: row.session_key, counted: row.session_key !== 'athlete-1/-54' })),
+        }];
+        if (tooMany) jest.mocked(range.lastDaysTogether).mockReturnValueOnce(null);
+        const one = judged({ gymReadings: eitherDay, reviewPoint: dayEnd(58), executions: [early, lesson()], savedTakeBacks: new Map([['early', prior]]) })[1];
+        expect(said(one).slice(0, 3)).toEqual(tooMany ? ['TOO_MANY_POSSIBLE_LOOKS', expect.anything()] : [[], 'NO_BASELINE_SESSION_COUNTS', ['early']]);
+        const two = judged({
+          gymReadings: [...eitherDay, ...corrected(relapse)], reviewPoint: dayEnd(60), executions: [{ ...early, protocolId: 'protocol-2' }, lesson()],
+          savedTakeBacks: new Map([['early', prior], ['lesson-1', one.takeBacks]]),
+        })[1];
+        const alone = one.takeBacks.flatMap((each) => each.restedOn).filter((each) => each.sessionId === 'alone').map((each) => each.counted);
+        expect([one.takeBacks.map((each) => each.sessionId), new Set(alone), said(two).slice(0, 3)]).toEqual([['alone', 'relapse'], new Set([true]), [[], 'taken_back', 'improved_after']]);
+      });
+
+      test('the same coaches count in both windows, and one class more before the lesson hides that the effect did not last', () => {
+        const shown = ['000000', '001000', '100100', '101010', '110110', '110111'];
+        const inClass = (faults: number, ...days: number[]) => days.flatMap((day) => minutes(session(day, 0), ...['00', '05', '10', '15', '20', '25'].map((minute) => `18:${minute}:00`))
+          .map((row) => (shown[faults][Number(row.episode_id.split('/')[2])] === '1' ? { ...row, polarity: 'occurrence' as const } : row)));
+        /** Two of the chances of a class, or a teammate's whole class, coded by two others. */
+        const by = (coaches: readonly string[], rows: readonly StoredBehaviourReading[], tag: string) => rows.map((row) => ({
+          ...row, observer_account_id: coaches[row.observer_account_id === 'coach-a' ? 0 : 1], observation_id: `${tag}/${row.observation_id}`, episode_id: `${tag}/${row.episode_id}`,
+        }));
+        const mate = (athlete: string, ...days: number[]) => days.flatMap((day) => session(day, 3, { athlete_id: athlete }));
+        const [cd, gh] = [['coach-c', 'coach-d'], ['coach-g', 'coach-h']];
+        // Alone, coach-c codes so much from day 34 on that the pair of the class of day -60 has lapsed by the first night. By the second it is up to date.
+        const pairCD = [...by(cd, session(-60, 6), 'cd'), ...by(cd, mate('athlete-3', -70, -64, -58, -52, -40, -30, -20, -10, 0, 14, 20, 26, 32, 38, 44, 50, 56, 62), 'cd'),
+          ...Array.from({ length: 45 }, (_, each) => by(cd, session(34 + (each % 30), 3, { athlete_id: 'athlete-3', session_key: `solo-${each}` }), `solo-${each}`)
+            .filter((row) => row.observer_account_id === 'coach-c' && /\/[01]$/.test(row.episode_id))).flat(),
+          ...Array.from({ length: 12 }, (_, each) => by(cd, session(67 + (each % 5), 3, { athlete_id: 'athlete-3', session_key: `again-${each}` }), `again-${each}`)).flat()];
+        // They coded two chances of the class of day 16 and count from the second night on. Then the effect rule has no series by the same coaches to
+        // compare, so what it found on the first night is not found again.
+        const pairGH = [...by(gh, inClass(0, 16).filter((row) => /\/[01]$/.test(row.episode_id)), 'gh'), ...by(gh, mate('athlete-4', -20, 10, 40, 50, 67, 68, 69, 70), 'gh')];
+        const rows = [...mate('athlete-2', ...Array.from({ length: 29 }, (_, each) => 6 * each - 75)), ...pairCD, ...pairGH,
+          ...inClass(4, -50, 0, 4, 8, 20, 24, 28, 32, 36), ...inClass(5, 12, 16), ...inClass(0, 40, 44, 48, 56), ...inClass(1, 52), ...inClass(2, 58), ...inClass(3, 60), ...inClass(4, 57, 61, 63, 65)];
+        const executions = [
+          lesson({ executionId: 'early', startedAt: at(12, '12:00:00'), endedAt: at(12, '12:20:00'), review: at(30, '12:00:00'), patternEstablishedWhenBegun: false, patternSnapshotId: null }),
+          lesson({ startedAt: at(36, '18:12:00'), endedAt: at(36, '18:20:00'), review: at(57, '12:00:00') }),
+        ];
+        const night = (day: number, stored: readonly JudgedLesson[] = []) => judged({
+          gymReadings: rows.filter((row) => Date.parse(String(row.observed_at)) <= Date.parse(dayEnd(day))), executions, firstEstablishedCutoff: dayEnd(32), reviewPoint: dayEnd(day),
+          savedTakeBacks: new Map(stored.map((each) => [each.executionId, each.takeBacks])),
+        });
+        const one = night(66);
+        expect(said(one[1])).toEqual([[], 'LOOK_READINGS_NOT_COUNTED', ['early']]);
+        // 256 readings: without the twelve of the class of day -50, which is before the window of day 36.
+        expect([one[1].takeBacks.map(({ rule, restedOn, datesMoved }) => [rule, restedOn.length, datesMoved]), said(night(72, one)[1])])
+          .toEqual([[['EFFECT_RULE_FAILS', 256, undefined]], [[], 'taken_back', 'improved_after']]);
+        // With nothing stored the second night lets the label stand: only the list tells it what the first one saw.
+        expect(said(night(72)[1])).toEqual([[], 'standing', 'improved_after']);
+      });
     });
 
     test('a take-back that only moved dates show is marked, and the record as dated is not told of it', () => {
