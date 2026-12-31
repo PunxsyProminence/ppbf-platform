@@ -2867,7 +2867,7 @@ function PeopleConsoleContent({
                 {busy ? 'Adding...' : 'Add To My Gym'}
               </button>
             )}
-            <WaitingInvitations asked={askedCount} />
+            <WaitingInvitations asked={askedCount} onTooLate={() => void load()} />
           </form>
         )}
 

@@ -117,7 +117,12 @@ export default function GymSwitch({ goTo = loadPage }: { goTo?: (to: string) => 
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (response.ok) {
-        if (accept) setJoined(invitation.name);
+        // Shown at once, so a re-read that fails cannot leave the answered question beside the answer.
+        setInvitations((open) => open.filter((one) => one.organization_id !== invitation.organization_id));
+        if (accept) {
+          setGyms((own) => [...own.filter((gym) => gym.organization_id !== invitation.organization_id), { ...invitation, current: false }]);
+          setJoined(invitation.name);
+        }
       } else {
         setProblem(([403, 404, 409].includes(response.status) && payload.error) || 'Could not save your answer. Try again.');
       }
@@ -128,6 +133,8 @@ export default function GymSwitch({ goTo = loadPage }: { goTo?: (to: string) => 
     }
     busy.current = false;
     setSwitching(false);
+    // The button pressed is gone or was disabled: keep the keyboard here, where Escape shuts the list.
+    trigger.current?.focus();
   }
 
   const here = gyms.find((gym) => gym.current);

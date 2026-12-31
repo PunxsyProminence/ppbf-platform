@@ -16,14 +16,16 @@ jest.mock('@/src/server/pilot/auth', () => {
 });
 
 // The db layer is the mock boundary, NOT the auth module. These tests run the
-// real revokeAllSessionsForAccountInOrganization, so what they pin is the
-// route's actual revocation -- its organization scoping, its membership
+// real revokeEverySessionAsGymAdmin, so what they pin is the
+// route's actual revocation -- that it reaches every gym, its membership
 // requirement and its platform-owner refusal -- rather than a stub standing in
 // for it. Mocking the revoke function itself would have made every assertion
 // below a statement about the test's own double.
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
+  // The revoke locks the login, then writes: both statements land on the same mock.
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn({ query: jest.requireMock('@/src/server/pilot/db').query })),
   // The real one: the route's non-fatal audit helper logs only what it passes.
   sanitizedSqlState: jest.requireActual('@/src/server/pilot/db').sanitizedSqlState,
 }));
@@ -54,7 +56,7 @@ function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
 }
 
 /** An active membership for this (account, organization), which is what
-    revokeAllSessionsForAccountInOrganization authorizes against. */
+    revokeEverySessionAsGymAdmin authorizes against. */
 function membership(overrides: { account_id?: string; is_platform_owner?: boolean } = {}) {
   return { account_id: 'acct-guardian-1', is_platform_owner: false, ...overrides };
 }
@@ -101,7 +103,7 @@ describe('POST /api/pilot/auth/logout-all', () => {
     const response = await POST(makeRequest());
 
     expect(response.status).toBe(200);
-    expect(revocationCall()?.[1]).toEqual(['acct-athlete-1', 'org-1']);
+    expect(revocationCall()?.[1]).toEqual(['acct-athlete-1']);
     expect(mockAudit).toHaveBeenCalledTimes(1);
   });
 
@@ -114,7 +116,7 @@ describe('POST /api/pilot/auth/logout-all', () => {
     await expect(requirePrincipal(makeRequest())).rejects.toThrow('Forbidden: PIN change required');
   });
 
-  test('a guardian on a magic link revokes their own sessions in their own organization', async () => {
+  test('a guardian on a magic link revokes their own sessions, in every gym', async () => {
     mockResolvePrincipal.mockResolvedValueOnce(principal());
     mockQueryOne.mockResolvedValueOnce(membership());
 
@@ -122,7 +124,7 @@ describe('POST /api/pilot/auth/logout-all', () => {
 
     expect(response.status).toBe(200);
     // The account and organization come from the principal, not the request.
-    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1', 'org-1']);
+    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1']);
   });
 
   test('an account_id in the body cannot redirect the revocation', async () => {
@@ -138,7 +140,7 @@ describe('POST /api/pilot/auth/logout-all', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1', 'org-1']);
+    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1']);
   });
 
   test('the revoked caller stops carrying the token they arrived with', async () => {
@@ -179,7 +181,7 @@ describe('POST /api/pilot/auth/logout-all', () => {
 
     const response = await POST(makeRequest());
 
-    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1', 'org-1']);
+    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1']);
     expect(mockAudit).toHaveBeenCalledTimes(1);
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true });
@@ -218,7 +220,7 @@ describe('POST /api/pilot/auth/logout-all', () => {
     const response = await POST(makeRequest());
 
     expect(response.status).toBe(200);
-    expect(revocationCall()?.[1]).toEqual(['acct-owner', 'org-1']);
+    expect(revocationCall()?.[1]).toEqual(['acct-owner']);
     expect(mockAudit).toHaveBeenCalledTimes(1);
   });
 
@@ -252,6 +254,6 @@ describe('POST /api/pilot/auth/logout-all', () => {
     const response = await POST(makeRequest());
 
     expect(response.status).toBe(200);
-    expect(revocationCall()?.[1]).toEqual(['acct-athlete-1', 'org-1']);
+    expect(revocationCall()?.[1]).toEqual(['acct-athlete-1']);
   });
 });
