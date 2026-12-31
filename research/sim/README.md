@@ -262,6 +262,22 @@ A key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules th
 `trim`, `typeof`, `for ... of`) are in `js_compat`. The test compares the sign of every zero. An answer of
 `{"jsError": "TypeError"}` means the TypeScript throws a TypeError there, as on `options` that are no list.
 
+## Golden vectors for the episodes of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_episodes.py` is `buildEpisodes` (`improvementEpisodes.ts`): for each piece of work on a target,
+whether it gives a usable episode, its readings before and after, and why not. `golden/improvement_episodes.json` holds
+the vectors, one case to a line, and the test allows no tolerance. Every athlete, reading and rule value in it is made up.
+Research only: the app does not call the copy, and the two agreeing on every case shows only that they agree there, not
+that the rules are right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementEpisodesGolden
+```
+
+As for the limits: read the file with `json.loads(text, object_hook=golden_compare.decode, parse_int=float)`, and a
+key left out is `js_compat.UNDEFINED`. A day is `YYYY-MM-DD` in the digits 0-9 with nothing after it, and a real day as
+`Date` reads it (0000-01-01 is one; 2026-02-30 is not). A clock is `HH:MM:SS` the same way.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
