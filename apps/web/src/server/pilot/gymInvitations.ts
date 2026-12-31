@@ -13,7 +13,8 @@ import { GUARDIAN_IN_ANOTHER_GYM_SQL } from './gymUsingLogin';
  * (OD-2026-12-30-001), and the person is in that gym only once they accept
  * (OD-2026-12-31-001). A row of pilot.gym_invitations is a question that is
  * still open and gives no access; the membership is written by the person's own
- * answer and by nothing here before it.
+ * answer and by nothing here before it. Any other write of their membership in
+ * that gym closes the question (the table's migration, a trigger).
  */
 
 /** What may be asked for today. Not a parent: a guardian's login is used in one gym until a deletion can clear one gym's side of it. */
@@ -26,47 +27,73 @@ export const INVITATION_GONE = 'That invitation is no longer open.';
 
 const normal = (email: string) => email.trim().toLowerCase();
 
-/** A login that can be asked at all: one that can sign in, and is neither an athlete's nor the platform owner's. */
-const askableLoginSql = `a.active_flag and not ${accountDeletedSql('a')} and not a.is_platform_owner
+/** A login that can be asked at all: not deleted, and neither an athlete's nor the platform owner's. */
+const askableLoginSql = `not ${accountDeletedSql('a')} and not a.is_platform_owner
   and a.role not in ('platform_owner', 'athlete') and a.athlete_id is null and a.auth_provider <> 'ppbf_local'`;
+
+/**
+ * The gym's record of a question to someone who is not its own: by the address
+ * its admin typed, never the login's id, which is not this gym's to hold. Kept
+ * out of SHADOW's activity feed for the same reason.
+ */
+const questionRecord = (organizationId: string, email: string, action: string, role: PilotRole) => ({
+  organization_id: organizationId,
+  entity_type: 'gym_invitation',
+  entity_id: email,
+  details: { action, role },
+  shadow_mirror: false,
+});
+
+/** Before the table's migration has reached a database (42P01), nobody has been asked. */
+async function noneBeforeTheTable<T>(rows: Promise<T[]>): Promise<T[]> {
+  return rows.catch((error: unknown) => {
+    if ((error as { code?: unknown } | null)?.code === '42P01') return [];
+    throw error;
+  });
+}
 
 /**
  * Asks the person at that address to join the admin's gym. False when no login
  * there can be asked: the caller then gives its one neutral refusal, which
  * does not say why. Asking again replaces the open question.
+ *
+ * A login that is switched off is asked like any other, though it cannot answer
+ * until it is on. Refusing it would tell this gym, asked twice, when another
+ * one switched the person off.
  */
 export async function askToJoin(admin: PilotPrincipal, loginEmail: string, role: AskableRole): Promise<boolean> {
+  const email = normal(loginEmail);
   return withTransaction(async (client) => {
+    // Held first, so an answer to the last question is either in by now, and
+    // seen below, or waits and finds this one.
+    const login = (await client.query<{ account_id: string; at_home: boolean; askable: boolean }>(
+      `select a.account_id, a.organization_id = $1 as at_home, (${askableLoginSql}) as askable
+         from pilot.accounts a where lower(a.login_email) = $2 for no key update`,
+      [admin.organizationId, email],
+    )).rows[0];
+    if (!login) return false;
     const here = await client.query(
-      `select 1 from pilot.accounts a
-         join pilot.organization_memberships om on om.account_id = a.account_id and om.organization_id = $1 and om.active_flag
-        where lower(a.login_email) = $2`,
-      [admin.organizationId, normal(loginEmail)],
+      'select 1 from pilot.organization_memberships where account_id = $1 and organization_id = $2 and active_flag',
+      [login.account_id, admin.organizationId],
     );
     if (here.rows.length > 0) {
       throw new ConflictError('This person is already in your gym.', 'ALREADY_IN_THIS_GYM');
     }
-    const asked = await client.query<{ account_id: string }>(
+    if (login.at_home || !login.askable) return false;
+    const asked = await client.query(
       `insert into pilot.gym_invitations (organization_id, account_id, invited_email, role, invited_by_account_id)
-       select o.organization_id, a.account_id, $2, $3, $4
-         from pilot.accounts a
-         join pilot.organizations o on o.organization_id = $1 and o.status = 'active'
-        where lower(a.login_email) = $2 and a.organization_id <> $1 and ${askableLoginSql}
+       select o.organization_id, $2, $3, $4, $5 from pilot.organizations o where o.organization_id = $1 and o.status = 'active'
        on conflict (organization_id, account_id) do update
          set invited_email = excluded.invited_email, role = excluded.role,
-             invited_by_account_id = excluded.invited_by_account_id, invited_at = now()
-       returning account_id`,
-      [admin.organizationId, normal(loginEmail), role, admin.accountId],
+             invited_by_account_id = excluded.invited_by_account_id, invited_at = now()`,
+      [admin.organizationId, login.account_id, email, role, admin.accountId],
     );
-    if (asked.rows.length === 0) return false;
+    if (asked.rowCount !== 1) return false;
     await writePilotAuditEvent({
       event_type: 'create',
       actor_account_id: admin.accountId,
       actor_role: admin.role,
-      organization_id: admin.organizationId,
-      entity_type: 'account',
-      entity_id: asked.rows[0].account_id,
-      details: { action: 'gym_invitation_sent', role },
+      ...questionRecord(admin.organizationId, email, 'gym_invitation_sent', role),
     }, client);
     return true;
   });
@@ -80,29 +107,27 @@ export interface SentInvitation {
 
 /** The gym's open questions, by the address its admin typed: nothing else about the person is this gym's yet. */
 export async function listSentInvitations(organizationId: string): Promise<SentInvitation[]> {
-  return query<SentInvitation>(
+  return noneBeforeTheTable(query<SentInvitation>(
     `select invited_email as login_email, role, invited_at
        from pilot.gym_invitations where organization_id = $1 order by invited_at desc, invited_email`,
     [organizationId],
-  );
+  ));
 }
 
 export async function withdrawInvitation(admin: PilotPrincipal, loginEmail: string): Promise<void> {
+  const email = normal(loginEmail);
   await withTransaction(async (client) => {
-    const gone = await client.query<{ account_id: string; role: PilotRole }>(
-      'delete from pilot.gym_invitations where organization_id = $1 and invited_email = $2 returning account_id, role',
-      [admin.organizationId, normal(loginEmail)],
+    const gone = await client.query<{ role: PilotRole }>(
+      'delete from pilot.gym_invitations where organization_id = $1 and invited_email = $2 returning role',
+      [admin.organizationId, email],
     );
     if (gone.rows.length === 0) throw new NotFoundError(INVITATION_GONE);
-    for (const row of gone.rows) {
+    for (const { role } of gone.rows) {
       await writePilotAuditEvent({
         event_type: 'update',
         actor_account_id: admin.accountId,
         actor_role: admin.role,
-        organization_id: admin.organizationId,
-        entity_type: 'account',
-        entity_id: row.account_id,
-        details: { action: 'gym_invitation_withdrawn', role: row.role },
+        ...questionRecord(admin.organizationId, email, 'gym_invitation_withdrawn', role),
       }, client);
     }
   });
@@ -116,15 +141,15 @@ export interface OpenInvitation {
 
 /** The questions put to the signed-in person, at the address they have now. */
 export async function listOpenInvitations(principal: PilotPrincipal): Promise<OpenInvitation[]> {
-  return query<OpenInvitation>(
+  return noneBeforeTheTable(query<OpenInvitation>(
     `select o.organization_id, o.organization_name as name, i.role
        from pilot.gym_invitations i
        join pilot.organizations o on o.organization_id = i.organization_id and o.status = 'active'
-       join pilot.accounts a on a.account_id = i.account_id and lower(a.login_email) = i.invited_email and ${askableLoginSql}
+       join pilot.accounts a on a.account_id = i.account_id and lower(a.login_email) = i.invited_email and a.active_flag and ${askableLoginSql}
       where i.account_id = $1
       order by lower(o.organization_name), o.organization_id`,
     [principal.accountId],
-  );
+  ));
 }
 
 /**
@@ -140,7 +165,7 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
     // The account, then its membership: the order every membership writer takes them in.
     const login = (await client.query<{ home_role: PilotRole; is_platform_owner: boolean; auth_provider: AuthProvider; login_email: string }>(
       `select a.role as home_role, a.is_platform_owner, a.auth_provider, lower(a.login_email) as login_email
-         from pilot.accounts a where a.account_id = $1 and ${askableLoginSql} for share`,
+         from pilot.accounts a where a.account_id = $1 and a.active_flag and ${askableLoginSql} for share`,
       [principal.accountId],
     )).rows[0];
     const gym = await client.query(
@@ -171,8 +196,9 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
           'GUARDIAN_IN_ANOTHER_GYM',
         );
       }
-      // A seat this gym switched off comes back in the role asked for; one that is on is left as it is.
-      await client.query(
+      // A seat this gym switched off comes back in the role asked for. One that
+      // is on was given some other way, and then this is no longer the question.
+      const joined = await client.query(
         `insert into pilot.organization_memberships as om (account_id, organization_id, role, active_flag)
          values ($1, $2, $3, true)
          on conflict (account_id, organization_id) do update
@@ -180,16 +206,27 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
          where not om.active_flag`,
         [principal.accountId, organizationId, asked.role],
       );
+      if (joined.rowCount !== 1) throw new NotFoundError(INVITATION_GONE);
+    }
+    if (!accept) {
+      // Someone who said no is still not this gym's: no login id, theirs as the one who answered included.
+      await writePilotAuditEvent({
+        event_type: 'update',
+        actor_account_id: null,
+        actor_role: null,
+        ...questionRecord(organizationId, login.login_email, 'gym_invitation_declined', asked.role),
+      }, client);
+      return;
     }
     // The gym's record of who joined, by their own hand. It does not say where they came from.
     await writePilotAuditEvent({
-      event_type: accept ? 'create' : 'update',
+      event_type: 'create',
       actor_account_id: principal.accountId,
       actor_role: asked.role,
       organization_id: organizationId,
       entity_type: 'account',
       entity_id: principal.accountId,
-      details: { action: accept ? 'gym_invitation_accepted' : 'gym_invitation_declined', role: asked.role },
+      details: { action: 'gym_invitation_accepted', role: asked.role },
     }, client);
   });
 }

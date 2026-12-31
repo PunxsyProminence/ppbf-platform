@@ -50,9 +50,8 @@ const HELD_ELSEWHERE: Array<[string, Login, string]> = [
 ];
 
 let warn: jest.SpyInstance;
-// The ask (gymInvitations.ts) is one statement that itself picks who can be
-// asked; gymInvitations.pg.test.ts shows whom. Here it finds nobody, so it is
-// not a write.
+// The ask (gymInvitations.ts) keeps its question in a table of its own;
+// gymInvitations.pg.test.ts shows whom it asks.
 const wrote = () => currentClient.query.mock.calls.some(([sql]) => /insert into(?! pilot\.gym_invitations)|update pilot/.test(String(sql)));
 
 async function send(handler: (request: NextRequest) => Promise<Response>, body: Record<string, unknown>) {
@@ -110,7 +109,10 @@ describe('POST /api/pilot/admin/staff', () => {
 
   test('an address the ask does find is answered as asked, and is written nowhere else', async () => {
     staffRows({ byEmail: login() });
-    currentClient.query.mockImplementation(async (sql: string) => ({ rows: sql.includes('insert into pilot.gym_invitations') ? [{ account_id: 'acct-x' }] : [] }));
+    currentClient.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('for no key update')) return { rows: [{ account_id: 'acct-x', at_home: false, askable: true }] };
+      return { rows: [], rowCount: sql.includes('insert into pilot.gym_invitations') ? 1 : 0 };
+    });
     expect(await send(inviteStaff, invite)).toEqual({ status: 202, body: { ok: true, invited: true, role: 'coach', login_email: ADDRESS } });
     expect(warn).not.toHaveBeenCalled();
     expect(wrote()).toBe(false);
