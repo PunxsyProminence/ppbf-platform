@@ -61,7 +61,7 @@ def test_header_matches_the_twin():
 
 
 def test_every_case_is_one_this_file_reads():
-    assert len(CASES) >= 178
+    assert len(CASES) >= 179
     assert len({case["id"] for case in CASES}) == len(CASES)
     for case in CASES:
         assert set(case) == {"id", "fn", "covers", "input", "expected"}, case["id"]

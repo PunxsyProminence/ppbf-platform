@@ -244,13 +244,15 @@ const CASES: readonly GoldenCase[] = [
   limits('keys-not-text', 'keys 1 and true are two keys, and an answer for true is not one for 1 (Python reads True == 1)', heatSet,
     [{ ...drill('fake-drill-a', 'none'), key: 1 } as unknown as ImprovementOption, { ...drill('fake-drill-b', 'none'), key: true } as unknown as ImprovementOption],
     { confirmations: fits([true as unknown as string]) }),
-  limits('empty-objects-are-true', 'a cap that is an empty object is not null: a cap whose two numbers cannot be read (Python\'s if cap: would read none)', adult({} as unknown as Cap), SPARRING),
+  limits('empty-objects-are-true', 'a cap that is an empty object is not null: a cap whose stage and 7-day number cannot be read (Python\'s if cap: would read none)', adult({} as unknown as Cap), SPARRING),
 
   // ── more places a copy could be wrong and still pass (fresh-context review of b0e87126) ──
+  limits('empty-cap-level-unknown', 'an empty cap is not null, so with levels not known a contact limit applies (Python\'s bool({}) is false)',
+    adult({} as unknown as Cap), UNKNOWN),
   limits('reading-left-out', 'a reading left out (key absent) is a refused read', undefined as unknown as null),
   limits('reading-false', 'a reading of false is a refused read', false as unknown as null),
   limits('reading-nan', 'a reading of NaN is a refused read: NaN is falsy', NaN as unknown as null),
-  limits('no-row-record-cap-unread', 'no row record and a cap not read: the early stop names all five', withRows(adult('unavailable'), undefined)),
+  limits('no-row-record-cap-unread', 'no row record (key absent) and a cap not read: the early stop names all five', withRows(adult('unavailable'), undefined)),
   limits('minor-stage-blank', 'a minor whose stage is empty text: set, so not missing, but not a rung', minor(cap('', 2))),
   limits('minor-stage-left-out', 'a minor whose cap has no stage (key absent): unreadable, not missing', minor(leaveOut(cap(null, 2), 'highest_allowed_stage'))),
   limits('adult-stage-blank-unknown', 'an adult whose stage is empty text, with levels not known: a contact limit applies', adult(cap('', null)), UNKNOWN),
@@ -371,16 +373,18 @@ describe('improvement limits golden vectors', () => {
     expect(committed).toBe(text);
   });
 
-  it('each answer is the same when its input is read back from the file, as the Python copy reads it', () => {
+  it('each case read back from the committed file gets the answer the file holds, as the Python copy reads it', () => {
     const revive = (_key: string, value: unknown) => {
       const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
       if (keys.length === 1 && keys[0] === '$nonFinite') return Number((value as Out).$nonFinite);
       if (keys.length === 1 && keys[0] === '$minusZero') return -0;
       return value;
     };
-    for (const c of OUTCOMES) {
-      const input = JSON.parse(JSON.stringify(c.input, marker), revive) as Out;
-      expect([c.id, JSON.stringify(run({ ...c, input }) ?? null, marker)]).toEqual([c.id, JSON.stringify(c.expected, marker)]);
+    // The file, not the objects in memory: these can hold what JSON cannot (a shared reference, undefined in a list).
+    const file = JSON.parse(fs.readFileSync(GOLDEN_FILE, 'utf8'), revive) as { cases: (GoldenCase & { readonly expected: unknown })[] };
+    expect(file.cases.map((c) => c.id)).toEqual(OUTCOMES.map((c) => c.id));
+    for (const c of file.cases) {
+      expect([c.id, JSON.stringify(run(c) ?? null, marker)]).toEqual([c.id, JSON.stringify(c.expected, marker)]);
     }
   });
 
