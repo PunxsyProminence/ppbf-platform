@@ -138,13 +138,37 @@ describe('the order arms change the difference test only', () => {
     });
   });
 
-  it('(d) with the wider range uses the scatter of the per-session values, not of the changes', () => {
-    // A: changes 2.6 and 0 over two sessions each, so per-session 1.3 and 0: scatter 0.845 on one degree; B adds one.
+  it('(d) with the wider range: the scatter of the changes times sum(1/n²) over m², not the scatter of per-session values', () => {
+    // A: changes 2.6 over two sessions and 0 over four, per-session 1.3 and 0. The scatter of the changes is 3.38 on one
+    // degree, and B's two zeros add one: 1.69 on two, times (1/4 + 1/16) / 4. The per-session values' scatter would give
+    // 0.845 / 2 / 2 instead.
     const c = compareOptions(episodes([
-      { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 2 },
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 4 },
       { option: B, before: LOW, after: LOW, sessions: 2 }, { option: B, before: LOW, after: LOW, sessions: 2 },
     ]), STANDINGS, VALUES, { order: 'per_session', pull: null, range: 'wider' });
-    expect(option0(c, KA).order).toEqual({ value: expect.closeTo(0.65, 12), variance: expect.closeTo(0.845 / 2 / 2, 12), df: 2 });
+    expect(option0(c, KA).order).toEqual({ value: expect.closeTo(0.65, 12), variance: expect.closeTo(1.69 * (1 / 4 + 1 / 16) / 4, 12), df: 2 });
+  });
+
+  it('(d) with the wider range: long work does not narrow short work\'s range (LOW 3 of #3191 comment 8228029625)', () => {
+    // Edge at 5. One session each: A up 2.6 and 1.2, B up 0 and 0.8. Twelve each: C up 1.4, 0, 1.4 and 0. The scatter of
+    // the changes, 0.98 + 0.32 + 1.96 over five degrees, is 0.652; over m = 2 it is above the simple 0.2625 x 0.4 / 2.
+    // A less B, 1.5, plus or minus t(5) x sqrt(0.652), does not clear zero. The per-session values' scatter took C's at
+    // 1/144 of the size, 0.263 over five, and named A with a low of 0.467.
+    const C = option('drill-c');
+    const works: Work[] = [
+      { option: A, before: LOW, after: [5, 5, 5, 5, 5] }, { option: A, before: LOW, after: [3, 4, 3, 4, 4] },
+      { option: B, before: LOW, after: LOW }, { option: B, before: LOW, after: [3, 3, 3, 4, 3] },
+      ...[1.4, 0, 1.4, 0].map((up) => ({ option: C, before: LOW, after: up === 0 ? LOW : [4, 4, 3, 4, 4], sessions: 12 })),
+    ];
+    const edged = { ...VALUES, bandEdges: { sessions: [5], days: [], startingLevel: [] } };
+    const standings = { ...STANDINGS, [optionKey(C)]: CLEAR };
+    const [c, d] = (['difference', 'per_session'] as const).map((order) => compareOptions(episodes(works), standings, edged, { order, pull: null, range: 'wider' }));
+    expect(d.bands[0].differences).toEqual(c.bands[0].differences);
+    expect([d.named, d.abstain, c.named, c.abstain]).toEqual([null, 'NO_CLEAR_DIFFERENCE', null, 'NO_CLEAR_DIFFERENCE']);
+    const ab = d.bands[0].differences.find((x) => x.option === KA && x.against === KB)!;
+    expect([ab.value, ab.low, ab.df]).toEqual([expect.closeTo(1.5, 12), expect.closeTo(1.5 - tMultiple(5, 0.9) * Math.sqrt(0.652), 12), 5]);
+    // In C's band of twelve-session pieces the same scatter is taken times 4/144 over 4².
+    expect(d.bands[1].options[0].order).toEqual({ value: expect.closeTo(0.7 / 12, 12), variance: expect.closeTo(0.652 * (4 / 144) / 16, 12), df: 5 });
   });
 
   it('(e) pulled: m x average / (m + K0), error scaled by m / (m + K0)', () => {
@@ -212,7 +236,7 @@ describe('the wider range', () => {
       { option: W, before: LOW, after: LOW }, { option: W, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },
     ]), STANDINGS, VALUES, { ...ARMS, range: 'wider' });
     expect(option0(c, KA).order).toEqual({ value: expect.closeTo(1.3, 12), variance: expect.closeTo(0.845, 12), df: 2 });
-    // Under (d), one session each: the per-session scatter is the same figure, pooled over the workout too.
+    // Under (d), one session each: sum(1/n²) over m² is 1/m, so the same figure, pooled over the workout too.
     const d = compareOptions(episodes([
       { option: A, before: LOW, after: [5, 5, 5, 5, 5] }, { option: A, before: LOW, after: LOW },
       { option: W, before: LOW, after: LOW }, { option: W, before: LOW, after: LOW }, { option: B, before: LOW, after: LOW },

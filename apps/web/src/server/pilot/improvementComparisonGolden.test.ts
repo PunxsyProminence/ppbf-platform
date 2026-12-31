@@ -1,6 +1,7 @@
 /**
  * Golden vectors for the comparison (SHADOW item 21, slice 2b; docs/current/SHADOW_IMPROVE_DESIGN.md sections 3.2, 3.3,
- * 4.3 and 4.5; the arms of section 8, with (d) and (e) as App Overwatch defined them in #3005 comment 8188849183).
+ * 4.3 and 4.5; the arms of section 8, with (d) and (e) as App Overwatch defined them in #3005 comment 8188849183, and
+ * (d)'s wider range as #3005 comment 8260149734 changed it).
  *
  * The simulation (slice 3) will run a Python copy of improvementComparison.ts. This suite writes what the TypeScript gives
  * for a fixed set of made-up records to research/sim/golden/improvement_comparison.json and fails when the file no longer
@@ -868,12 +869,21 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' } },
   },
   {
-    id: 'mixed-figures-smaller-df', why: '(d) with the wider range: A, over 2 sessions, uses the scatter between episodes (2 df) and B the simple figure (32 df), so the smaller df applies and B is not named',
+    id: 'per-session-wider-unequal-sessions', why: '(d) with the wider range: A over 2 sessions and B over 1 both take the scatter of the changes, 0.13 on 2 df, times sum(1/n^2) / m^2, as under (c), since it and the simple figure are scaled alike; B is not named. The per-session values\' scatter gave A the scatter and B the simple figure (was mixed-figures-smaller-df, low -0.1563073725)',
     episodes: episodes([
       { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 }, { option: A, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3], sessions: 2 },
       { option: B, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 3, 3], sessions: 1 }, { option: B, before: [2, 3, 2, 3, 2], after: [3, 4, 3, 4, 3], sessions: 1 },
     ]), standings: allClear(KA, KB), values: VALUES, arms: { order: 'per_session', pull: null, range: 'wider' },
-    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'after_better' }, lows: [[KB, KA, -0.1563073725]] },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'after_better' }, lows: [[KB, KA, -0.1823239501]] },
+  },
+  {
+    id: 'per-session-wider-long-work', why: 'LOW 3 of #3191 comment 8228029625, edge at 5: A up 2.6 and 1.2 and B up 0 and 0.8 over one session each, C up 1.4, 0, 1.4 and 0 over twelve. The scatter of the changes, 0.652 on 5 df, rules in the short band as under (c), so A less B has low -0.1271 and nothing is named. The per-session values\' scatter, narrowed by C\'s, gave a low of 0.4672 and named A',
+    episodes: episodes([
+      { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5], sessions: 1 }, { option: A, before: [2, 3, 2, 3, 2], after: [3, 4, 3, 4, 4], sessions: 1 },
+      { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 1 }, { option: B, before: [2, 3, 2, 3, 2], after: [3, 3, 3, 4, 3], sessions: 1 },
+      ...[[4, 4, 3, 4, 4], [2, 3, 2, 3, 2], [4, 4, 3, 4, 4], [2, 3, 2, 3, 2]].map((after) => ({ option: C, before: [2, 3, 2, 3, 2], after, sessions: 12 })),
+    ]), standings: allClear(KA, KB, KC), values: twoBands([5]), arms: { order: 'per_session', pull: null, range: 'wider' },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null }, lows: [[KA, KB, -0.1270813764]] },
   },
   {
     id: 'little-change-first', why: 'smallest change 1.5: A rose 0.6 and its whole range is inside plus or minus 1.5, so its answer is 2, not 4; 3.2, "the first line that fits wins"',

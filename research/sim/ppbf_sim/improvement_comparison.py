@@ -7,6 +7,10 @@ of ``APPROVED_ATHLETE_LESSON_V1`` (``improvement_episodes``). Copied line for li
 changes to match. ``golden/improvement_comparison.json`` shows that the two agree on every case it holds: agreement on
 those inputs, not proof that the comparison is right. Research only: nothing in the app calls it.
 
+Under ``per_session`` with the wider range the scatter is that of the changes, as under ``difference``, times
+sum(1/n^2) / m^2; the per-session values' own scatter is not used (App Overwatch, #3005 comment 8260149734; the
+TypeScript's header says why).
+
 Parity details that matter:
 
 * Inputs are what ``JSON.parse`` gives: read the file with ``json.loads(text, object_hook=golden_compare.decode,
@@ -264,7 +268,6 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
     for r in rated:
         groups.setdefault(f"{band_key(r)}#{r['key']}", []).append(r)
     between_change = _pooled([[r["episode"]["change"] for r in g] for g in groups.values()])
-    between_per_session = _pooled([[r["perSession"] for r in g] for g in groups.values()])
 
     def estimate(value, reading_term, between, m):
         """The estimate of an average under the range arm: the reading-error figure, or the between-episode one if larger or tied."""
@@ -322,7 +325,9 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
                 inverse_squares = 0
                 for r in group:
                     inverse_squares += 1 / (r["episode"]["sessions"] * r["episode"]["sessions"])
-                order = estimate(_mean([r["perSession"] for r in group]), inverse_squares / (m * m), between_per_session, m)
+                # The scatter of the changes times sum(1/n^2) / m^2 once estimate divides by m; with one session each, (c)'s exactly.
+                scaled = None if between_change is None else {"variance": between_change["variance"] * (inverse_squares / m), "df": between_change["df"]}
+                order = estimate(_mean([r["perSession"] for r in group]), inverse_squares / (m * m), scaled, m)
             elif js_strict_equal(arms["order"], "pulled") and shown is not None:
                 f = m / (m + arms["pull"])
                 order = {"value": f * change, "variance": f * f * shown["variance"], "df": shown["df"]}
