@@ -45,7 +45,7 @@ function bandBadge(band: string) {
 }
 
 /** Sent, and no answer came: it may be in. */
-const NOT_KNOWN = 'It is not known whether that document arrived. Reload the page and look at its card before you upload it again.';
+const NOT_KNOWN = 'It is not known whether that document arrived. Reload the page and look at its card. A card that was awaiting review already looks the same either way: upload it again then, the newest one counts.';
 
 export default function StaffCredentialsUploadPage() {
   // One page, two drawings. In the new look each credential is a licence card in a stitched leather wallet, with the

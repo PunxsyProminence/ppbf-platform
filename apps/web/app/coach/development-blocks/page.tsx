@@ -287,7 +287,7 @@ interface BlockTemplate {
 }
 
 /** A server error says no more than silence does: the route can fail after it has saved. Dealt with where a reply that was
-    lost is, and there the page reads again before it says anything. */
+    lost is: there the page reads again before it says anything, or says that it is not known. */
 function orLost(response: Response) {
   if (response.status >= 500) throw new Error('No answer to go by.');
 }
@@ -320,6 +320,20 @@ const EMPTY_OBJECTIVE_FORM = { domain: '', objective: '', status: 'draft' as Blo
 // (OD-2026-10-01-003 item 3, A; WRONGREC-1).
 const PREVIOUS_ATHLETE_SEND_FAILED =
   'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+/** The same, sent with no answer to go by: it may be in. */
+const PREVIOUS_ATHLETE_NOT_KNOWN =
+  'It is not known whether something you submitted for the athlete you were on before was saved. Go back to them and check before you send it again.';
+
+/** Whose account is signed in here. Asked only when a reply was lost and it matters whose record is in the list. */
+async function signedInAccount(): Promise<string | null> {
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store' });
+    const said = (response.ok ? await response.json() : {}) as { account_id?: unknown };
+    return typeof said.account_id === 'string' ? said.account_id : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Where on the page an answer belongs: a part of one block's sheet, or the new plan (no block). `title` names the block. */
 type BlockPart = 'route' | 'target' | 'sessions' | 'review' | 'edit' | 'objectives';
@@ -1435,14 +1449,21 @@ export default function CoachDevelopmentBlocksPage() {
       await loadReviewForBlock(blockId);
     } catch {
       const list = await loadReviewForBlock(blockId);
-      const found = list !== null && reviewsBefore !== null
-        && list.some((row) => !reviewsBefore.has(row.review_id));
-      reportLostReply(
-        tell,
-        list === null || reviewsBefore === null ? 'unread' : found ? 'done' : 'missing',
-        'the review was recorded',
-        'the review is not in the list',
-      );
+      const arrived = list === null || reviewsBefore === null ? [] : list.filter((row) => !reviewsBefore.has(row.review_id));
+      // Another coach can have recorded one meanwhile: this one is in only if it is this coach's and says what was sent.
+      const me = arrived.length > 0 ? await signedInAccount() : null;
+      const found = me !== null && arrived.some((row) => row.reviewed_by_account_id === me
+        && (Object.keys(form) as (keyof typeof form)[]).every((part) => row[part] === form[part].trim()));
+      if (arrived.length > 0 && !found) {
+        setErrorMessage('It is not known whether your review was recorded. Look at the reviews below before you send it again.');
+      } else {
+        reportLostReply(
+          tell,
+          list === null || reviewsBefore === null ? 'unread' : found ? 'done' : 'missing',
+          'the review was recorded',
+          'the review is not in the list',
+        );
+      }
       if (found) {
         // Only while the form still holds what was sent; words typed since stay.
         setReviewForms((prior) => (
@@ -1536,7 +1557,7 @@ export default function CoachDevelopmentBlocksPage() {
       const list = await loadBlocks(savedFor);
       if (!stillOn()) {
         unconfirmedSaveRef.current = null;
-        setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+        setErrorMessage(PREVIOUS_ATHLETE_NOT_KNOWN);
         return;
       }
       if (list === null) {
@@ -1764,8 +1785,8 @@ export default function CoachDevelopmentBlocksPage() {
       // Re-read, so a rule that no longer holds stops proposing.
       await loadBlocks(forAthleteId);
     } catch {
-      // The coach moved on: the ruled words, under the next athlete's name, and not this block's title.
-      if (blocksAthleteRef.current !== forAthleteId) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+      // The coach moved on: under the next athlete's name, and so without a name or this block's title.
+      if (blocksAthleteRef.current !== forAthleteId) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_NOT_KNOWN);
       else setErrorMessage(NOT_KNOWN);
     } finally {
       setProposalBusyKey(null);

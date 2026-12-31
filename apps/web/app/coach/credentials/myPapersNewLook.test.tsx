@@ -116,8 +116,8 @@ describe('My Credentials says, offers and asks for what the old look does', () =
   it.each([
     ['saved', 'alert alert--success ✓UploadedUploaded. An administrator verifies it before it shows as current.'],
     ['refused', 'alert alert--warning ▲FailedThat file is too big.'],
-    ['fails', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card before you upload it again.'],
-    ['lost', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card before you upload it again.'],
+    ['fails', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card. A card that was awaiting review already looks the same either way: upload it again then, the newest one counts.'],
+    ['lost', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card. A card that was awaiting review already looks the same either way: upload it again then, the newest one counts.'],
     ['waiting', undefined],
   ] as const)('with an upload that is %s', async (how, says) => {
     const seen = await mine({ write: how }, async () => { choose(); await press(6); });

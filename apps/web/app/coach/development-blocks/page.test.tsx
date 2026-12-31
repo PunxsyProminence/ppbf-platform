@@ -153,6 +153,8 @@ interface Stubs {
   holdOutcomeWrite?: () => Promise<void>;
   /** 21B-F3: a write that reaches the server but whose reply never arrives. */
   loseReply?: boolean;
+  /** Whose session it is, for the one press that asks; left out, that cannot be read. */
+  signedInAs?: string;
   /** Runs when a write reaches the server, to change what a later read returns. */
   onWrite?: () => void;
   /** Every read of blocks, objectives, sessions and reviews fails once a write has been seen. */
@@ -316,10 +318,10 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
       writeSeen = true;
       stubs.onWrite?.();
-      if (stubs.loseReply) throw new TypeError('network lost');
       if (stubs.holdWrite) {
         await stubs.holdWrite();
       }
+      if (stubs.loseReply) throw new TypeError('network lost');
       return {
         ok: stubs.writeOk ?? true,
         status: stubs.writeOk === false ? 400 : 200,
@@ -327,6 +329,10 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
           ? { error: stubs.writeError ?? 'refused' }
           : { ok: true, block: blockRow() }),
       } as Response;
+    }
+    if (url.includes('/api/pilot/auth/session')) {
+      if (stubs.signedInAs === undefined) throw new TypeError('network lost');
+      return { ok: true, status: 200, json: async () => ({ authenticated: true, account_id: stubs.signedInAs }) } as Response;
     }
     if (url.includes('/api/pilot/coach/block-review')) {
       const method = init?.method ?? 'GET';
@@ -3395,6 +3401,59 @@ describe('a save whose reply is lost (21B-F3)', () => {
 
     expect(screen.getByText('The reply was lost and the session is not linked. You can try again.')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Nothing was stored/);
+  });
+
+  describe('a lost review, with a new one in the list', () => {
+    const SENT = { review_id: 'rev-new', adherence_state: 'not_delivered', reason: 'Snow again.', reviewed_by_account_id: 'acct-me' };
+    const NOT_KNOWN = 'It is not known whether your review was recorded. Look at the reviews below before you send it again.';
+    const sendAndLose = async (arrives: Record<string, unknown>[], signedInAs?: string) => {
+      const stubs: Stubs = {
+        blocks: [blockRow()], reviews: [reviewRow()], loseReply: true, signedInAs,
+        onWrite: () => { stubs.reviews = [...arrives.map((one) => reviewRow(one)), reviewRow()]; },
+      };
+      await renderPage(stubs);
+      await pickAthlete('ath-1');
+      await openReview();
+      fireEvent.change(screen.getByLabelText('How did it go'), { target: { value: 'not_delivered' } });
+      fireEvent.change(screen.getByLabelText('Why'), { target: { value: '  Snow again. ' } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record review' })); });
+      return (screen.getByLabelText('Why') as HTMLTextAreaElement).value;
+    };
+
+    test("is recorded when it is this coach's and says what was sent, trimmed as the server stores it", async () => {
+      expect(await sendAndLose([SENT, { ...SENT, review_id: 'rev-other', reviewed_by_account_id: 'acct-other' }], 'acct-me')).toBe('');
+      expect(screen.getByText('The reply was lost, but the review was recorded. The list below shows it.')).toBeTruthy();
+    });
+
+    test.each([
+      ["is another coach's", { reviewed_by_account_id: 'acct-other' }, 'acct-me'],
+      ["is this coach's and says something else", { reason: 'Something else.' }, 'acct-me'],
+      ['says the same, and nobody can tell whose it is', {}, undefined],
+    ])('is not known when the new one %s, and the form keeps what was typed', async (_what, change, signedInAs) => {
+      expect(await sendAndLose([{ ...SENT, ...change }], signedInAs)).toBe('  Snow again. ');
+      expect(screen.getByText(NOT_KNOWN)).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/was recorded\. The list|not in the list/);
+    });
+
+    test('is not in the list when none came, and nobody is asked who is signed in', async () => {
+      expect(await sendAndLose([], 'acct-me')).toBe('  Snow again. ');
+      expect(screen.getByText('The reply was lost and the review is not in the list. You can try again.')).toBeTruthy();
+      expect((global.fetch as jest.Mock).mock.calls.some((call) => String(call[0]).includes('auth/session'))).toBe(false);
+    });
+  });
+
+  test('a new plan whose reply is lost after the coach moved on: not known, and nobody is named', async () => {
+    let release: (() => void) | undefined;
+    await renderPage({ blocks: [], loseReply: true, holdWrite: () => new Promise<void>((resolve) => { release = resolve; }) });
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save plan' })); });
+    await pickAthlete('ath-2');
+    await act(async () => { release?.(); });
+    expect(screen.getByText(
+      'It is not known whether something you submitted for the athlete you were on before was saved. Go back to them and check before you send it again.',
+    )).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/did not go through/);
   });
 
   test('a lost review whose re-read fails claims nothing either way', async () => {

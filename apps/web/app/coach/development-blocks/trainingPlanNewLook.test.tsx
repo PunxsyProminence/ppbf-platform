@@ -352,7 +352,7 @@ describe('the new table', () => {
 describe.each(['old', 'new'] as const)('an answer that comes late, in the %s look', (look) => {
   const edit = (title: string) => sheet(title).getAllByRole('button').filter((one) => /^(Save changes|Saving…)$/.test(one.textContent ?? ''));
   const box = (id: string) => document.getElementById(id) as HTMLInputElement;
-  const RULED = 'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+  const ONE_BEFORE = 'It is not known whether something you submitted for the athlete you were on before was saved. Go back to them and check before you send it again.';
 
   it('an edit left open is shut by a change of athlete, so it cannot put an old end date back', async () => {
     await open(look, { write: 'waiting' });
@@ -425,8 +425,8 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     await choose('Which athlete', 'ath-2');
     if (then === 'ath-1') await choose('Which athlete', 'ath-1');
     await answerOldest(how);
-    expect(answered()).toEqual([then === 'ath-2' ? RULED : 'It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
-    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|not known whether/);
+    expect(answered()).toEqual([then === 'ath-2' ? ONE_BEFORE : 'It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
+    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|did not go through|look at this block/);
   });
 
   it('an objective that is sent says so on its own block, and on no other', async () => {
