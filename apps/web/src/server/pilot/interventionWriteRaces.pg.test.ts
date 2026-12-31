@@ -1443,6 +1443,7 @@ describe('the option and the session days, saved by two coaches at once (slice 9
     expect(elsewhere.status).toBe(403);
 
     // Another gym's record, of its athlete under the same id, named with this gym's own athlete: not found, untouched.
+    // It holds its own gym's option, so an answer read from it would name that option (a 409) instead of not found.
     const foreignId = randomUUID();
     await db.query(
       `insert into pilot.intervention_protocols
@@ -1455,7 +1456,9 @@ describe('the option and the session days, saved by two coaches at once (slice 9
       `insert into pilot.intervention_executions
        select (jsonb_populate_record(null::pilot.intervention_executions,
          to_jsonb(e) || jsonb_build_object('organization_id', $2::text, 'athlete_id', $3::text, 'execution_id', $4::text,
-           'lineage_id', $4::text, 'session_run_id', null, 'decision_id', null, 'request_key', null))).*
+           'lineage_id', $4::text, 'session_run_id', null, 'decision_id', null, 'request_key', null,
+           'option_kind', 'drill', 'option_lineage_id', 'lin-races-other', 'option_version', 1, 'option_demand_level', 'A',
+           'option_recorded_on', '2026-09-01'))).*
        from pilot.intervention_executions e where e.organization_id = $1 and e.execution_id = $5`,
       [ORG_ID, OTHER_ORG_ID, ATHLETE_ID, foreignId, id],
     );
@@ -1464,7 +1467,8 @@ describe('the option and the session days, saved by two coaches at once (slice 9
     )).rows);
     const foreignBefore = await foreignRow();
     const foreignVersion = (await db.query('select xmin::text as v from pilot.intervention_executions where execution_id = $1', [foreignId])).rows[0].v;
-    expect((await recordDelivery(foreignId, foreignVersion, { option: drill('B') })).status).toBe(404);
+    const foreign = await recordDelivery(foreignId, foreignVersion, { option: drill('B') });
+    expect({ status: foreign.status, error: foreign.body.error }).toEqual({ status: 404, error: expect.not.stringMatching(/lin-races-other/) });
 
     expect([await everyColumnOf(id), await everyColumnOf(gone), await foreignRow()]).toEqual([before, goneBefore, foreignBefore]);
     expect(await auditCount('intervention_execution', [id, gone, foreignId])).toBe(2); // the two starts only
