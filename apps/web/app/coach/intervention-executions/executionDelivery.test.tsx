@@ -998,6 +998,25 @@ describe('a save not known, a refusal, and Retry (Overwatch 8258238934)', () => 
     }
   });
 
+  it('a form sends on the version it opened on, also when the list is read again while it is open', async () => {
+    // Another coach's day landed meanwhile (v-1b); this form, opened on v-1, still sends v-1 and only what it shows.
+    const theirs = run(1, { delivered_session_days: ['2026-12-30'], row_version: 'v-1b' });
+    for (const look of ['old', 'new'] as const) {
+      handOffArrivalAthlete('ath-1', THE_WORK_PAGE);
+      await open(look, { runsFrom: { read: 3, rows: [theirs, RUNS[1]] }, writes: [CHANGED] });
+      takeArrivalAthlete(THE_WORK_PAGE);
+      await opened();
+      expect(asked.filter((one) => one.startsWith('GET /api/pilot/coach/intervention-executions'))).toHaveLength(2);
+      expect(text()).not.toContain('Dec 30, 2026');
+      await press('Show every athlete');
+      expect(text()).toContain('Sessions: Dec 30, 2026 (1)');
+      expect(document.getElementById('deliver-e-1-find')).not.toBeNull();
+      await press('Today, Dec 31, 2026'); await record();
+      expect(patches).toEqual([{ action: 'record_delivery', execution_id: 'e-1', athlete_id: 'ath-1', expected_row_version: 'v-1', delivered_session_days: ['2026-12-31'] }]);
+      expect(text()).toContain('Not saved: this record changed after you opened it.');
+    }
+  });
+
   it('a form opened after it landed lists that day, and adds to the record as read', async () => {
     for (const look of ['old', 'new'] as const) {
       await open(look, { writes: ['lost', { status: 200, body: { item: SAVED } }], after: [[SAVED, RUNS[1]]] });
