@@ -100,10 +100,10 @@ async function database(name: string, { migrated = true } = {}): Promise<Client>
   return client;
 }
 
-function ask(client: Client, { gym = GYM, login = COACH, role = 'coach', by = ADMIN as string | null } = {}) {
+function ask(client: Client, { gym = GYM, login = COACH, email = 'coach@example.test', role = 'coach', by = ADMIN as string | null } = {}) {
   return client.query(
-    `insert into ${TABLE} (organization_id, account_id, role, invited_by_account_id) values ($1, $2, $3, $4)`,
-    [gym, login, role, by],
+    `insert into ${TABLE} (organization_id, account_id, invited_email, role, invited_by_account_id) values ($1, $2, $3, $4, $5)`,
+    [gym, login, email, role, by],
   );
 }
 
@@ -231,10 +231,13 @@ describe('what a row can be', () => {
     expect(await asked(client)).toHaveLength(2);
   });
 
-  test('never an athlete, never an owner, never a gym or a login that is not there', async () => {
+  test('never an athlete, an owner, an address not in lower case, or a gym or a login that is not there', async () => {
     const client = await database('gym_inv_roles');
     for (const role of ['athlete', 'platform_owner', 'admin', 'Coach', '']) {
       await expect(ask(client, { role })).rejects.toThrow(/pilot_gym_invitations_role_check/);
+    }
+    for (const email of ['', 'Coach@example.test']) {
+      await expect(ask(client, { email })).rejects.toThrow(/pilot_gym_invitations_email_check/);
     }
     await expect(ask(client, { gym: 'org-inv-missing' })).rejects.toThrow(/pilot_gym_invitations_organization_fk/);
     await expect(ask(client, { login: 'acct-inv-missing' })).rejects.toThrow(/pilot_gym_invitations_account_fk/);
@@ -263,7 +266,7 @@ describe('the runner', () => {
   test('refuses a database the migration never reached', async () => {
     const client = await database('gym_inv_gate', { migrated: false });
     await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
-      'GYM_INVITATIONS_NOT_READY: columns_ready, pkey_ready, role_check_ready, organization_fk_ready, account_fk_ready, invited_by_fk_ready, constraint_count_ready, account_index_ready',
+      'GYM_INVITATIONS_NOT_READY: columns_ready, pkey_ready, email_check_ready, role_check_ready, organization_fk_ready, account_fk_ready, invited_by_fk_ready, constraint_count_ready, account_index_ready',
     );
   });
 
@@ -276,6 +279,7 @@ describe('the runner', () => {
       [`alter table ${TABLE} add column note text`, 'columns_ready'],
       [`alter table ${TABLE} alter column invited_at drop not null`, 'columns_ready'],
       [add('pkey', 'primary key (organization_id, account_id, role)'), 'pkey_ready'],
+      [add('email_check', "check (invited_email <> '')"), 'email_check_ready'],
       [add('role_check', "check (role in ('coach', 'athlete'))"), 'role_check_ready'],
       [add('organization_fk', 'foreign key (organization_id) references pilot.organizations(organization_id)'), 'organization_fk_ready'],
       // The shape that would hold up the purge of a login.

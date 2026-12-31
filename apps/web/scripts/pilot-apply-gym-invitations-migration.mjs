@@ -20,12 +20,13 @@ function sslConfig() {
 const TABLE = 'pilot.gym_invitations';
 
 // Every column, in order, with type, nullability and default, as PostgreSQL prints them.
-const COLUMNS = 'organization_id text not null, account_id text not null, role text not null, '
+const COLUMNS = 'organization_id text not null, account_id text not null, invited_email text not null, role text not null, '
   + 'invited_by_account_id text, invited_at timestamp with time zone not null default now()';
 
 // The constraints as pg_get_constraintdef prints them with only the catalog on the search_path.
 const KEYS = [
   ['pkey', 'PRIMARY KEY (organization_id, account_id)'],
+  ['email_check', "CHECK (((invited_email <> ''::text) AND (invited_email = lower(invited_email))))"],
   ['role_check', "CHECK ((role = ANY (ARRAY['organization_admin'::text, 'coach'::text, 'staff'::text, 'volunteer'::text, 'parent'::text])))"],
   ['organization_fk', 'FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE'],
   ['account_fk', 'FOREIGN KEY (account_id) REFERENCES pilot.accounts(account_id) ON DELETE CASCADE'],

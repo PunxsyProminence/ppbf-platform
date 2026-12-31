@@ -14,6 +14,11 @@
 -- happened. So there is no state column to read wrongly, and one gym has at
 -- most one open question to one login (the primary key).
 --
+-- THE EMAIL is the address the admin typed, in lower case. The question is to
+-- the person at that address, so if the login's address changes before they
+-- answer it is no longer theirs to answer, and the gym that asked is never
+-- shown the new one. It is the one personal detail here and goes with the row.
+--
 -- THE ROLES are those a gym can give a login that signs in by Microsoft or by
 -- an emailed link. An athlete has a PIN and one gym; a platform owner is made
 -- only by the bootstrap. Which of these may be asked for today is the code's
@@ -50,10 +55,13 @@ $$;
 create table if not exists pilot.gym_invitations (
   organization_id        text not null,
   account_id             text not null,
+  invited_email          text not null,
   role                   text not null,
   invited_by_account_id  text null,
   invited_at             timestamptz not null default now(),
   constraint pilot_gym_invitations_pkey primary key (organization_id, account_id),
+  constraint pilot_gym_invitations_email_check
+    check (invited_email <> '' and invited_email = lower(invited_email)),
   constraint pilot_gym_invitations_role_check
     check (role in ('organization_admin', 'coach', 'staff', 'volunteer', 'parent')),
   constraint pilot_gym_invitations_organization_fk
