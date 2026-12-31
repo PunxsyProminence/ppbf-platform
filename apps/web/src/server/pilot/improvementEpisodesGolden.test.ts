@@ -6,8 +6,8 @@
  * writes what the TypeScript gives for a fixed set of made-up records to research/sim/golden/improvement_episodes.json and
  * fails when the file no longer matches. Each case also carries the reasons a person wrote down for it before the run, and
  * the cases about which readings a phase takes also carry its days, sessions and change, so a wrong answer of those kinds
- * cannot be written into the file without this suite failing. No Python copy exists yet: slice 3a adds it, with its section
- * in research/sim/README.md.
+ * cannot be written into the file without this suite failing. The Python copy, research/sim/ppbf_sim/improvement_episodes.py,
+ * is held to this file by research/sim/tests/test_improvement_episodes_golden.py; its section is in research/sim/README.md.
  *
  * NO POLICY LIVES HERE. N and the after-time limit are chosen to land on an edge, not values anyone approved. Every
  * record is made up.
@@ -1903,6 +1903,69 @@ const CASES: GoldenCase[] = [
   {
     id: 'coaches-trim-keeps', why: 'coaches named U+0085, U+180E, U+200B and U+001C to U+001F are named: JavaScript trim keeps each', rules: STRICT, want: { e1: [] },
     input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, () => ['\u0085', '\u180e', '\u200b', '\u001c', '\u001d', '\u001e', '\u001f']) }),
+  },
+  // ── after the outside reviews of #3238 (8253895681, with 8253935093) ──
+  {
+    id: 'timing-median-half-a-second', why: 'clocks all 13:00:00 before; each reading after states 13:00:00 and 13:00:01, so the median after is half a second later', rules: STRICT, want: { e1: ['TIMING_DIFFERS'] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, (day) => (day % 2 ? ['c1', 'c2'] : ['c2', 'c1']), (_day, i) => (i < 5 ? '13:00:00' : ['13:00:00', '13:00:01'])) }),
+  },
+  {
+    id: 'demand-level-null-in-acceptance', why: 'the acceptance has no demand level and the record has B: not the same option, so hand-picked', rules: STRICT, want: { e1: [] },
+    input: base({ executions: [work({ acceptance: { option: { ...A, demandLevel: null }, day: D(10) } })] }), phases: { e1: { ...FIVE_FIVE, sessions: 2, chosen: false } },
+  },
+  {
+    id: 'demand-level-null-in-record', why: 'the record has no demand level and the acceptance has B: not the same option, so hand-picked', rules: STRICT, want: { e1: [] },
+    input: base({ executions: [work({ option: { ...A, demandLevel: null } })] }), phases: { e1: { ...FIVE_FIVE, sessions: 2, chosen: false } },
+  },
+  {
+    id: 'day-split-before-confounded', why: 'a split day before, and the coach called it confounded: rule 4 counts it as removed', rules: STRICT, want: { e1: ['DAY_SPLIT', 'CONFOUNDED'] }, removed: 1,
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour([11, 11, 12, 13, 14, 15, ...range(23, 27)], () => ['c1']), executions: [work({ confounded: true })] }),
+  },
+  { id: 'no-readings', why: 'no reading at all: too few both sides', input: base({ readings: [] }), rules: STRICT, want: { e1: ['TOO_FEW_BEFORE', 'TOO_FEW_AFTER'] } },
+  { id: 'no-executions', why: 'no piece of work: the target is read, with no episode', input: base({ executions: [] }), rules: STRICT, want: {} },
+  { id: 'chosen-day-leap-2024', why: 'chosen on 2024-02-29, a real day', input: base({ target: target({ chosenDay: '2024-02-29' }) }), rules: STRICT, want: { e1: [] } },
+  { id: 'chosen-day-leap-2026', why: '2026-02-29 is not a day', input: base({ target: target({ chosenDay: '2026-02-29' }) }), rules: STRICT, want: { target: ['UNREADABLE_TARGET'] } },
+  { id: 'split-three-days-in-before', why: 'a session on 1, 2 and 12 April: one of its days is in "before"', input: usualSplit([split(0, 1, 11)]), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  {
+    id: 'after-limit-85-days', why: 'the fifth reading after is on 17 July, 85 days after the last session on 23 April, and the limit is 85', rules: { ...STRICT, afterWithinDays: 85 }, want: { e1: [] },
+    input: base({ readings: energy([...range(11, 15), 23, 24, 25, 26, 107]) }),
+  },
+  {
+    id: 'lighter-last-n-86', why: 'lighter, N of 86, with 84 readings from 13 January to 6 April and two more up to the ask: all go, so before is short', rules: lighter(86), want: { e1: ['TOO_FEW_BEFORE'] },
+    input: base({
+      target: target({ chosenDay: D(7), askDays: [D(7)] }), readings: energy([...range(-78, 7), ...range(12, 15), ...range(23, 27)]),
+      executions: [work({ recordedDay: D(16), acceptance: { option: A, day: D(16) } })],
+    }),
+    phases: { e1: { before: range(12, 15), after: range(23, 27), sessions: 2 } },
+  },
+  ...([['nan', NaN], ['infinity', Infinity], ['minus-infinity', -Infinity]] as const).map(([name, version]) => ({
+    id: `option-version-${name}`, why: `a recorded option whose version is ${String(version)}: not a whole number`,
+    input: base({ executions: [work({ option: { ...A, version } })] }), rules: STRICT, want: { target: ['UNREADABLE_EXECUTION'] as TargetReason[] },
+  })),
+  {
+    id: 'execution-ids-differ-by-a-space', why: 'ids e1 and " e1" are two pieces of work, not one listed twice: text is never trimmed when compared', rules: STRICT,
+    input: base({ executions: [work(), work({ id: ' e1' })] }), want: { e1: ['OTHER_WORK_IN_SPAN'], ' e1': ['OTHER_WORK_IN_SPAN'] },
+  },
+  {
+    id: 'session-ids-differ-by-a-space', why: 'disputed sessions "disputed-12" and " disputed-12" are two sessions', rules: STRICT, want: { e1: [] },
+    input: base({ allDisputedSessions: [disputed(12, ['17:30:00']), { ...disputed(12, ['17:30:00']), sessionId: ' disputed-12' }] }),
+  },
+  {
+    id: 'acceptance-lineage-with-a-space', why: 'an acceptance of " drill-a" is not the recorded drill-a', rules: STRICT, want: { e1: ['TOO_FEW_BEFORE'] },
+    input: base({ executions: [work({ acceptance: { option: { ...A, lineage: ' drill-a' }, day: D(5) }, recordedDay: D(12) })] }),
+  },
+  ...[' c1', 'C1'].map((coach) => ({
+    id: `coach-${coach === 'C1' ? 'upper-case' : 'with-a-space'}`, why: `"${coach}" after is another coach than c1: never trimmed or folded`, rules: STRICT,
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, (day) => (day === 25 ? ['c1', coach] : ['c1'])) }), want: { e1: ['OBSERVERS_DIFFER'] as EpisodeReason[] },
+  })),
+  {
+    id: 'same-coaches-other-order-first-after', why: 'the first reading after lists the two coaches in the other order: the same coaches', rules: STRICT, want: { e1: [] },
+    input: base({ target: target({ kind: 'behaviour' }), readings: behaviour(PHASES, (day) => (day === 23 || day % 2 === 0 ? ['c2', 'c1'] : ['c1', 'c2'])) }),
+  },
+  { id: 'energy-split-in-before', why: 'energy work, a session on 13 and 14 April in "before"', input: base({ splitSessions: [split(12, 13)] }), rules: STRICT, want: { e1: ['SESSION_ON_TWO_DAYS'] } },
+  {
+    id: 'no-option-no-session-days-confounded', why: 'no option, no session day, and the coach called it confounded: all three are listed', rules: STRICT,
+    input: base({ executions: [work({ option: null, sessionDays: [], confounded: true })] }), want: { e1: ['OPTION_NOT_RECORDED', 'NO_SESSION_DAYS', 'CONFOUNDED'] },
   },
   {
     id: 'session-in-both-lists', why: 'one session listed as on two days and as disputed',
