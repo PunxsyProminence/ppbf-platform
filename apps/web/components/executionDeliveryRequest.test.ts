@@ -2,11 +2,17 @@
 // reads their answers (slice 10, GO 8248499934). The route and the writer are held in the option suite.
 
 import {
+  CLOSES_ON,
   closeBody,
   correctionDeliveryFields,
   deliveryBody,
+  nothingToSend,
+  notKnownWords,
+  notSavedWords,
   readSaveAnswer,
+  refusalOf,
   sameOption,
+  UNFINISHED_PICK,
   type DeliveryOption,
   type DeliveryRecord,
 } from './executionDeliveryRequest';
@@ -113,4 +119,30 @@ test("the close-out is the form's facts, in the order the page always sent them,
     trained_context: 'live', deviations: 'd', deviation_reason: 'r', stop_change_reason: '', notes: 'n', actual_exposure: { rounds: 5 },
     trained_task_context_key: null,
   }));
+});
+
+describe('the words a save leaves, one set for every screen (moved from The Work, Overwatch 8281217451)', () => {
+  const SENT = 'Drill: Jab ladder, version 4, level B; Sessions: Dec 31, 2026 (1)';
+
+  test('no answer or a 5xx: fixed words quoting what was sent, for Record and for a correction', () => {
+    expect(notKnownWords(SENT)).toBe(`Not known whether this was saved. You sent: ${SENT}. Check what the record holds before you add anything.`);
+    expect(notKnownWords('the reason "wrong one"', true))
+      .toBe('Not known whether this correction was saved. You sent: the reason "wrong one". Check what the record holds before you send it again.');
+  });
+
+  test("Record's three 409s close its form; the record changed is said as such, another in the writer's words without its period", () => {
+    expect(CLOSES_ON).toEqual(['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED']);
+    expect(refusalOf({ code: 'INTERVENTION_RECORD_CHANGED', error: 'This record changed since it was loaded. Reload to see it as it stands now.' }))
+      .toBe('this record changed after you opened it');
+    expect(refusalOf({ code: 'INTERVENTION_EXECUTION_CLOSED', error: 'This work is already closed.' })).toBe('This work is already closed');
+    expect(notSavedWords('this record changed after you opened it', SENT))
+      .toBe(`Not saved: this record changed after you opened it. You sent: ${SENT}. Check what it holds now before you add anything.`);
+  });
+
+  test('a form holding nothing to send, and a drill picked without its level', () => {
+    expect(nothingToSend({ option: JAB_B })).toBe('Add a day first.');
+    expect(nothingToSend({ option: null, adherence: 'not_delivered' })).toBe('Pick a drill or workout first.');
+    expect(nothingToSend({ option: null, adherence: 'delivered_as_planned' })).toBe('Pick a drill or workout, or add a day, first.');
+    expect(UNFINISHED_PICK).toBe('Finish the pick first (a drill needs the level it was done at), or press Pick another.');
+  });
 });
