@@ -786,8 +786,8 @@ describe('asOf is the caller\'s clock: one that is missing or not an instant wit
   });
 });
 
-describe('nothing in the app calls it yet', () => {
-  test('no file under apps/web but its two tests imports the module', () => {
+describe('only its named callers import it', () => {
+  test('no file under apps/web but its tests and its named callers imports the module', () => {
     const webRoot = path.resolve(__dirname, '../../..');
     const found: string[] = [];
     const walk = (folder: string) => {
@@ -805,6 +805,9 @@ describe('nothing in the app calls it yet', () => {
       'src/server/pilot/improvementRawFacts.test.ts', 'src/server/pilot/improvementRawFactsGolden.test.ts',
       // Slice 7's second part reads the load checks (App Overwatch 8252343788, call 2).
       'src/server/pilot/improvementTestDayAndLoad.ts',
+      // Slice 8 reads the readings around each piece of work: the pure read, its loader and the read's tests (8281330162).
+      'src/server/pilot/improvementWorkReadings.test.ts', 'src/server/pilot/improvementWorkReadings.ts',
+      'src/server/pilot/improvementWorkReadingsLoader.ts',
     ]);
   });
 });

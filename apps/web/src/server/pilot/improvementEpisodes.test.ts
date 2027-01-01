@@ -2,7 +2,7 @@
  * The episode (improvementEpisodes.ts): what its golden file cannot say by itself. The golden suite holds every rule to
  * a written reason; this holds the phases a rule picks, that the answer does not depend on the order executions come in,
  * that a session on two days leaves an episode it does not refuse as it would be wherever the session fell, and that
- * nothing in the app calls the module yet (slice 2 of item 21 is not wired to anything).
+ * only its named readers import the module (slice 8's read of the readings around each piece of work is the first).
  */
 
 import fs from 'node:fs';
@@ -307,7 +307,7 @@ describe('a session on two days is never placed (8227183934 item 3; App Overwatc
   });
 });
 
-describe('nothing in the app calls it (slice 2 is not wired)', () => {
+describe('only its named readers import it', () => {
   const APP = path.resolve(__dirname, '../../..');
   // The comparison (slice 2b) is the one module that reads episodes, and it is not wired either.
   const ALLOWED = new Set([
@@ -315,6 +315,8 @@ describe('nothing in the app calls it (slice 2 is not wired)', () => {
     'improvementComparison.ts', 'improvementComparison.test.ts', 'improvementComparisonGolden.test.ts',
     // A test, not a caller: it reads The Work's own saved requests as episodes (slice 10 PR 1, GO 8248499934).
     'interventionExecutionOptionSessions.pg.test.ts',
+    // Slice 8: the readings around each piece of work run it once for each piece (8281330162, 8281437526).
+    'improvementWorkReadings.ts',
   ]);
 
   function sources(dir: string): string[] {
@@ -326,7 +328,7 @@ describe('nothing in the app calls it (slice 2 is not wired)', () => {
     });
   }
 
-  it('no file under apps/web imports improvementEpisodes but its own tests', () => {
+  it('no file under apps/web imports improvementEpisodes but its own tests and its named readers', () => {
     const importers = sources(APP)
       .filter((file) => !file.endsWith(`${path.sep}improvementEpisodes.ts`))
       .filter((file) => /improvementEpisodes['"]/.test(fs.readFileSync(file, 'utf8')))
