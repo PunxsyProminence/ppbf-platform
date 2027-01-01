@@ -181,6 +181,44 @@ describe("the gym's own screens", () => {
     resume.mockRestore();
   });
 
+  it.each([
+    ['a phone', false, false],
+    ['a marked gym tablet', true, false],
+    ['the TV', false, true],
+  ])('off pressed while sound is still starting is what is kept, on %s', async (_device, marked, gymTv) => {
+    let start: () => void = () => {};
+    const resume = jest.spyOn(Audio.prototype, 'resume').mockImplementation(function resumeLater(this: Audio) {
+      return new Promise<void>((done) => { start = () => { this.state = 'running'; done(); }; });
+    });
+    if (marked) setGymTabletMark(true);
+    const view = render(<Probe gymTv={gymTv} />);
+    let on: Promise<boolean> = Promise.resolve(true);
+    await act(async () => { on = setGymSoundEnabled(true); });
+    await act(async () => { await setGymSoundEnabled(false); });
+    await act(async () => { start(); await on; await new Promise((done) => setTimeout(done, 150)); });
+    expect(said()).toBe('off/false/false');
+    expect(playGymSound('bell')).toBe(false);
+    expect(kept()).toBe('0');
+    view.unmount();
+    resetGymSoundForTests();
+    render(<Probe gymTv={gymTv} />);
+    expect(said()).toBe('off/false/false');
+    resume.mockRestore();
+  });
+
+  it('sound turned on is kept once it plays, and not when this browser refuses it', async () => {
+    render(<Probe />);
+    await act(async () => { await setGymSoundEnabled(true); });
+    expect(kept()).toBe('1');
+    await act(async () => { await setGymSoundEnabled(false); });
+    resetGymSoundForTests();
+    window.localStorage.clear();
+    const resume = jest.spyOn(Audio.prototype, 'resume').mockRejectedValue(new Error('no'));
+    await act(async () => { await setGymSoundEnabled(true); });
+    expect(kept()).toBeNull();
+    resume.mockRestore();
+  });
+
   it('a tablet that was locked lost its audio: it says so at the next sound, and the next tap starts it again', async () => {
     setGymTabletMark(true);
     render(<Probe />);
@@ -203,6 +241,28 @@ describe("the gym's own screens", () => {
     await act(async () => { fireEvent.pointerDown(button); fireEvent.click(button); await Promise.resolve(); });
     expect(button.textContent).toContain('Sound off');
     expect(kept()).toBe('0');
+  });
+
+  it('the space bar on the waiting switch starts it too: its click comes only when the key is let go', async () => {
+    setGymTabletMark(true);
+    render(<SoundToggle />);
+    const button = screen.getByRole('button');
+    await act(async () => { fireEvent.keyDown(button, { key: ' ' }); await Promise.resolve(); });
+    expect(button.textContent).toContain('Sound waiting');
+    await act(async () => { fireEvent.click(button); await Promise.resolve(); });
+    expect(button.textContent).toContain('Sound on');
+  });
+
+  it('a press on the switch that is dropped before it lands leaves nothing behind for the next one', async () => {
+    setGymTabletMark(true);
+    render(<SoundToggle />);
+    const button = screen.getByRole('button');
+    await act(async () => { fireEvent.pointerDown(button); await Promise.resolve(); });
+    expect(button.textContent).toContain('Sound waiting');
+    await press(); // somewhere else on the page
+    expect(button.textContent).toContain('Sound on');
+    await act(async () => { fireEvent.click(button); await Promise.resolve(); });
+    expect(button.textContent).toContain('Sound off');
   });
 });
 

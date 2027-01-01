@@ -100,7 +100,8 @@ const WAITING: GymSoundSnapshot = { enabled: true, ready: false, status: 'arming
 
 /* The engine's own key (ppbf-sound.js, STORAGE_KEY). Read here so the first
    paint can label the control without constructing anything, and written here
-   only for "off" — the engine writes "on" itself, and only on success. */
+   alone: "off" at once, "on" only once audio is live and nobody has pressed
+   "off" since. The engine is told to store nothing. */
 const PREFERENCE_KEY = 'ppbf.sound.enabled';
 
 let engine: SoundEngine | null = null;
@@ -149,9 +150,9 @@ function reconsider(): void {
   void engine?.setEnabled(false, { remember: false }).catch(() => {});
 }
 
-function forgetPreference(): void {
+function keepPreference(on: boolean): void {
   try {
-    globalThis.localStorage?.setItem(PREFERENCE_KEY, '0');
+    globalThis.localStorage?.setItem(PREFERENCE_KEY, on ? '1' : '0');
   } catch {
     /* same */
   }
@@ -203,10 +204,10 @@ function getServerSnapshot(): GymSoundSnapshot {
  *
  * De-duplicated: several components hold this hook and each arms on the first
  * gesture, which without the guard would be four enable() calls racing for one
- * context. `remember` is for the switch alone: a first tap on a gym tablet
- * starts its sound, and is nobody's choice to keep.
+ * context. Stores nothing: a first tap on a gym tablet starts its sound, and
+ * is nobody's choice to keep.
  */
-function arm(remember = false): Promise<boolean> {
+function arm(): Promise<boolean> {
   if (snapshot.ready) {
     return Promise.resolve(true);
   }
@@ -219,7 +220,7 @@ function arm(remember = false): Promise<boolean> {
     let live = false;
     if (snd) {
       try {
-        live = await snd.enable({ remember });
+        live = await snd.enable({ remember: false });
       } catch {
         live = false;
       }
@@ -270,7 +271,7 @@ export async function setGymSoundEnabled(on: boolean): Promise<boolean> {
     // Written directly as well as through the engine: the engine may never
     // have been constructed on this visit, and a preference left saying "on"
     // after somebody switched it off is the one storage failure that matters.
-    forgetPreference();
+    keepPreference(false);
     try {
       await engine?.setEnabled(false);
     } catch {
@@ -280,7 +281,10 @@ export async function setGymSoundEnabled(on: boolean): Promise<boolean> {
   }
 
   publish(WAITING);
-  return arm(true);
+  // arm() answers no when somebody pressed "off" while it was starting, so that "off" stands.
+  const live = await arm();
+  if (live) keepPreference(true);
+  return live;
 }
 
 /**
@@ -367,12 +371,15 @@ export default function useGymSound({ gymTv = false }: { readonly gymTv?: boolea
     if (gymTv) void startUnpressed().catch(() => {});
 
     let cancelled = false;
-    const onGesture = () => {
+    const onGesture = (event: Event) => {
+      // A press on a sound switch is that switch's to answer, at its click. Started here first, the
+      // click that follows (a space bar's comes on key up) would read "on" and turn it off.
+      if (event.target instanceof Element && event.target.closest('[data-sound-switch]')) return;
       if (!cancelled) {
         void arm();
       }
     };
-    const options = { once: true, capture: true, passive: true } as const;
+    const options = { capture: true, passive: true } as const;
     window.addEventListener('pointerdown', onGesture, options);
     window.addEventListener('keydown', onGesture, options);
 

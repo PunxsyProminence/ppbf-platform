@@ -841,19 +841,13 @@ function WallSound() {
     setGymRecording('bell', WALL_BELL_RECORDING_URL);
     return () => setGymRecording('bell', null);
   }, []);
-  // What this press means, decided as it begins. The hook's own pointerdown listener starts audio
-  // on a waiting TV during the same gesture, and can turn the status to "on" before the click
-  // lands; reading the status at click time would then switch sound OFF (Codex review). A press
-  // with no pointerdown (a remote's OK key) decides at the click.
-  const intent = useRef<boolean | null>(null);
-
   async function toggle() {
     // Inside the press, which is what lets the browser start audio. Only a
     // screen whose sound is on turns it off; "Press for sound" (a reloaded TV)
     // and "No audio" are a press to start it.
-    const turnOn = intent.current ?? status !== 'on';
-    intent.current = null;
-    const live = await setEnabled(turnOn);
+    // The hook's first-press listener leaves this switch's own press alone (data-sound-switch), so
+    // the status read here is the one the press was made on (Codex review).
+    const live = await setEnabled(status !== 'on');
     if (live) play('bell');
   }
 
@@ -868,7 +862,7 @@ function WallSound() {
         className="btn btn--ghost px-[var(--s5)]"
         style={WALL_CONTROL_SIZE}
         aria-pressed={enabled}
-        onPointerDown={() => { intent.current = status !== 'on'; }}
+        data-sound-switch=""
         onClick={() => { void toggle(); }}
       >
         {WALL_SOUND_LABEL[status]}

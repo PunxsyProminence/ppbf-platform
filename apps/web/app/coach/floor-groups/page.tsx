@@ -170,7 +170,6 @@ export default function FloorGroupsPage() {
         throw new Error(err.error || `${failure} (${response.status})`);
       }
       setErrorMessage(null);
-      playGymSound('chalk');
       return (await response.json()) as { item?: { plan_id?: string }; groups?: GroupRow[] };
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : failure);
@@ -196,6 +195,7 @@ export default function FloorGroupsPage() {
       rotation_minutes: rotation === '' ? undefined : Number(rotation),
     }, 'Unable to start the floor plan.');
     if (!result?.item?.plan_id) return;
+    playGymSound('chalk');
     setPlanForm({ plan_on: today(), title: '', rotation_minutes: '' });
     // The coach may pick another day while the list re-reads; the new plan
     // is chosen only if they have not (WRONGREC-1).
@@ -223,6 +223,7 @@ export default function FloorGroupsPage() {
       rotation_order: groupForm.station_name.trim() === '' ? undefined : groups.length + 1,
     }, 'Unable to add the group.');
     if (!result) return;
+    playGymSound('chalk');
     setGroupForm({ group_name: '', station_name: '', focus: '' });
     await reloadGroups(selectedPlanId);
   };
@@ -239,6 +240,7 @@ export default function FloorGroupsPage() {
     if (result?.groups && pickedPlan.current === placedOn) {
       groupsAnswer.current += 1;
       setGroups(result.groups);
+      playGymSound('chalk');
     }
     setPlaceAthleteId('');
   };
@@ -255,6 +257,7 @@ export default function FloorGroupsPage() {
     if (result?.groups) {
       groupsAnswer.current += 1;
       setGroups(result.groups);
+      playGymSound('chalk');
     } else if (!result) {
       // Refused (for example the athlete was moved on another screen): the
       // error stays and the list is read again, so it shows where they are.

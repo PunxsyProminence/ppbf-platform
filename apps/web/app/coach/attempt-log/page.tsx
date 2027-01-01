@@ -761,10 +761,10 @@ export default function AttemptLogPage() {
       // Cleared only while the coach is still on that athlete: once they have
       // moved on, the form on screen is the next athlete's (WRONGREC-1).
       pendingAttempt.current = null;
-      playGymSound('stamp');
       // Only what was sent is cleared (R2 B-F8): text typed while the save ran
       // stays.
       if (currentAthlete.current === athleteId) {
+        playGymSound('stamp');
         const now = latestForm.current;
         const keep = (field: 'target_value' | 'achieved_value' | 'note') =>
           (now && now.form[field] !== sent.form[field] ? now.form[field] : '');

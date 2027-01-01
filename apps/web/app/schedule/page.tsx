@@ -1366,7 +1366,7 @@ export default function SchedulerPage() {
                 )
                 : successMessage;
       if (payload.action === 'attendance_checkin') {
-        if (result.recorded !== false) playGymSound('chalk');
+        if (result.recorded !== false && !movedOn()) playGymSound('chalk');
         const warned = checkInHoldWarningFrom(result.hold_warning);
         setCheckInHold(warned ? { athleteId: String(payload.athlete_id ?? ''), hold: warned } : null);
         const restricted = checkInRestrictionFrom(result.restriction_note);

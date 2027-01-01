@@ -27,8 +27,6 @@
  * label says.
  */
 
-import { useRef } from 'react';
-
 import useGymSound, { type GymSoundStatus } from './useGymSound';
 import { CONTROL_QUIET } from './sessionBarControls';
 
@@ -78,16 +76,10 @@ const CONTROL = `${CONTROL_QUIET} gap-[var(--s2)]`;
 export default function SoundToggle() {
   const { enabled, status, setEnabled, play } = useGymSound();
   const face = FACES[status];
-  // What this press means, decided as it begins: the hook starts a waiting device's audio on the
-  // same press, and the click that follows must not then read "on" and turn it off (WallDisplay's
-  // switch does the same).
-  const turnOn = useRef<boolean | null>(null);
 
   async function toggle() {
-    // Inside the click, which is what makes it a user gesture.
-    const on = turnOn.current ?? (status === 'arming' || !enabled);
-    turnOn.current = null;
-    const live = await setEnabled(on);
+    // Inside the click, which is what makes it a user gesture. Pressed while it is waiting, it starts.
+    const live = await setEnabled(status === 'arming' || !enabled);
     // The one sound that is its own confirmation: a latch engaging, so the
     // listener hears immediately that audio actually works. The label flipping
     // beside it carries the same message on its own.
@@ -99,7 +91,7 @@ export default function SoundToggle() {
   return (
     <button
       type="button"
-      onPointerDown={() => { turnOn.current = status === 'arming' || !enabled; }}
+      data-sound-switch=""
       onClick={() => { void toggle(); }}
       aria-pressed={enabled}
       title={face.title}

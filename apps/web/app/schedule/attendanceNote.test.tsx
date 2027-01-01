@@ -420,6 +420,30 @@ describe('a lost answer or a 5xx is not known (wave 5; Q1 = A)', () => {
     expect(noteBox().value).toBe('');
   });
 
+  test('a mark that lands after the coach moved to another athlete makes no sound: nothing on screen is about it', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    installServer({
+      register: [],
+      answer: async () => {
+        await held;
+        return { status: 200, body: { ok: true, method: 'coach_override', recorded: true } };
+      },
+    });
+    const { athletePicker } = await openStaff();
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
+    await act(async () => {
+      release();
+      await held;
+    });
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(posts).toHaveLength(1);
+    expect(mockSounds).toEqual([]);
+  });
+
   test('a 4xx is a refusal: the server words show, not "not known"', async () => {
     installServer({ register: [], storeOnPost: false, answer: () => ({ status: 400, body: { error: 'This class was cancelled.' } }) });
     await openStaff();

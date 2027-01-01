@@ -3011,6 +3011,43 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
   });
 
+  it.each([
+    ['the next block', ['Next block'], 'card'],
+    ['a completed finish', ['End session...', 'Record as completed'], 'bell'],
+    ['an intervention log', ['Log an intervention...', 'Log intervention'], 'stamp'],
+  ])('%s that lands after the coach left the page makes no sound; on the page it does', async (_what, taps, voice) => {
+    jest.useFakeTimers();
+    for (const stays of [true, false]) {
+      let sends = 0;
+      mockSounds.length = 0;
+      await renderKept(liveRun(), {
+        logPost: () => {
+          sends += 1;
+          if (sends === 1) throw new TypeError('Failed to fetch');
+          return jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } });
+        },
+        patch: (body) => {
+          sends += 1;
+          if (sends === 1) throw new TypeError('Failed to fetch');
+          return jsonResponse({ run: body.action === 'finish' ? { ...liveRun(), run_state: body.run_state, ended_at: 'x' } : liveRun({ current_block_id: String(body.to_block_id) }) });
+        },
+      });
+      await tap(taps[0]);
+      if (voice === 'stamp') {
+        await wait(0);
+        fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+        fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+      }
+      if (taps[1]) await tap(taps[1]);
+      expect(mockSounds).toEqual([]);
+      if (!stays) cleanup();
+      await wait(RESEND_MS);
+      expect(sends).toBe(2);
+      expect(mockSounds).toEqual(stays ? [voice] : []);
+      cleanup();
+    }
+  });
+
   it('a run action refused because the session is no longer live reads the server again, as today', async () => {
     jest.useFakeTimers();
     const { onRunGone } = await renderKept(liveRun(), {

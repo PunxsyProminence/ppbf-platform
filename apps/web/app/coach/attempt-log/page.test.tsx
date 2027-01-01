@@ -1191,6 +1191,20 @@ describe('ATTEMPTLINK-1 one id per press, the session an attempt was for, only w
     expect((screen.getByLabelText(/Note/) as HTMLInputElement).value).toBe('first and next one');
   });
 
+  test('an attempt saved after the coach moved off that athlete makes no sound', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await open(capture, { gate });
+    await type(/Achieved/, '12');
+    await record();
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: '' } }); });
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
+    await act(async () => { release(); });
+    expect(capture.posts).toHaveLength(1);
+    expect(mockSounds).toEqual([]);
+  });
+
   test('on "Session" the coach picks one of the athlete\'s sessions and the pick is posted as the context id', async () => {
     const capture = { posts: [] as Array<Record<string, unknown>> };
     await open(capture);

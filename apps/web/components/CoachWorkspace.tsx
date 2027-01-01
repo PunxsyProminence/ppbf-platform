@@ -3375,7 +3375,6 @@ export default function CoachWorkspace() {
       reviewSendKeyRef.current = null;
       // The review's id is the database's business, not the coach's (F-072).
       showResult('Coach review saved.', false);
-      playGymSound('stamp');
       // Close the loop: the review just written comes back from the server's
       // own read, so the panel shows what was actually stored, not what this
       // tab believes it sent. Only while that session is still the one open;
@@ -3384,6 +3383,7 @@ export default function CoachWorkspace() {
       // a decision or notes changed while the save was out stay, both of them
       // (WRONGREC-1 PR b).
       if (stillOnSubmitted()) {
+        playGymSound('stamp');
         const current = reviewFormRef.current;
         if (current.decision === sentDecision && current.notes === sentNotes) {
           setReviewDecision('approved');

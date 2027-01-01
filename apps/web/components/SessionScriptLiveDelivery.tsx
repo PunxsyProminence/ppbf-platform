@@ -614,6 +614,15 @@ export default function SessionScriptLiveDelivery({
     reachedNow.current = { runId, ids: order ? order.filter((id) => union.includes(id)) : union };
     setReachedFor(reachedNow.current);
   }, []);
+  // While this console is on the page; a save that resolves after it has gone gives its words to
+  // the page's list instead, so they are said somewhere.
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
   /** A move this screen made was saved: the block moved to counts as reached from now, before the run
    *  the answer brings is applied, so its tick never drops in between. */
   const movedHere = useCallback((runId: string, blockId: string) => {
@@ -621,7 +630,7 @@ export default function SessionScriptLiveDelivery({
     landedHere.current.add(`${runId}:${blockId}`);
     addReached(runId, [blockId]);
     // Not the wooden knock: on the gym TV that one means ten seconds left in the round.
-    playGymSound('card');
+    if (onPage.current) playGymSound('card');
   }, [addReached]);
   /** A kept finish's ticked blocks that only a kept move ahead of it reached (see keptRunAction). */
   const keptOnlyBlocks = useRef(new WeakMap<object, readonly string[]>());
@@ -739,15 +748,6 @@ export default function SessionScriptLiveDelivery({
       : null,
   ].filter((words): words is string => words !== null);
   const askedLineId = `asked-not-saved-${run.run_id}`;
-  // While this console is on the page; a save that resolves after it has gone gives its words to
-  // the page's list instead, so they are said somewhere.
-  const onPage = useRef(true);
-  useEffect(() => {
-    onPage.current = true;
-    return () => {
-      onPage.current = false;
-    };
-  }, []);
   // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
   // can name them in what the finish answered, and the save queue's drop count then. One finish is
   // in hand at a time.
@@ -779,7 +779,7 @@ export default function SessionScriptLiveDelivery({
     // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
     const current = settled.run_id === runIdNow.current;
     if (current) settledHere.current = true;
-    if (current && settled.run_state === 'completed') playGymSound('bell');
+    if (current && onPage.current && settled.run_state === 'completed') playGymSound('bell');
     // A drop of the kept saves since the finish was sent (a sign-out, another account, a 401): the
     // members' names and P22's words never reach the screen, even when its answer is read after the
     // drop (lane SP14; reviewer on e3a0183d). The run's settle is handed over all the same.
@@ -1163,7 +1163,7 @@ export default function SessionScriptLiveDelivery({
               : landedItem;
             if (item) {
               showLogged(item);
-              playGymSound('stamp');
+              if (onPage.current) playGymSound('stamp');
             }
           })();
           const words = (name: string | null) => (answersDropped ? alreadyLogged(protocolTitle, name) : SAVED_WITHOUT_START);

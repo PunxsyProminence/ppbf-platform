@@ -18,7 +18,7 @@
    1. OFF ON ANYONE'S OWN DEVICE until they ask. The gym's own screens, its TV
       and its marked tablets, start with sound on (Jason 2026-12-26: sound on
       for the gym TV and the coach tablet, phones quiet unless switched on).
-      Browsers require a user gesture before audio can start either way.
+      Most browsers want a press before audio can start; some TVs do not.
 
    2. NEVER THE ONLY CHANNEL. Law 3 does not stop applying because the channel
       is audio. Every sound accompanies a visible change — a stamp, a badge, a

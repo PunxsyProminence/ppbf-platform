@@ -143,6 +143,28 @@ test('where the browser wants a press the TV says so, and the first press of the
   expect(FakeAudioContext.oscillators).toBeGreaterThanOrEqual(5);
 });
 
+// The hook starts a waiting TV's audio on the first press anywhere, and leaves the switch's own press
+// to the switch: started first, the click that follows would read "on" and turn it off (Codex review).
+test.each([
+  ['a pointer', (button: HTMLElement) => fireEvent.pointerDown(button)],
+  ['the space bar', (button: HTMLElement) => fireEvent.keyDown(button, { key: ' ' })],
+])('"Press for sound" pressed with %s turns sound on and rings the bell', async (_how, begin) => {
+  render(<WallDisplay />);
+  await settle();
+  FakeAudioContext.allowed = true;
+  await act(async () => {
+    begin(screen.getByRole('button', { name: 'Press for sound' }));
+  });
+  await settle();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Press for sound' }));
+  });
+  await settle();
+  expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
+  expect(FakeAudioContext.oscillators).toBe(5);
+  expect(window.localStorage.getItem('ppbf.sound.enabled')).toBe('1');
+});
+
 test('a TV somebody turned off stays off, even where its browser would let it ring, and the clock still shows', async () => {
   FakeAudioContext.allowed = true;
   window.localStorage.setItem('ppbf.sound.enabled', '0');
