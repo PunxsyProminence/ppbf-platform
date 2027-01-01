@@ -577,7 +577,7 @@ export default function PerformanceAnalyticsPage() {
               const signal = floorSignal(item);
               const badge = signal ? SEVERITY_BADGE[signal.rung] : null;
               return (
-                <li key={item.athlete_id} className={table ? s.sheet : 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]'} data-paper={table ? true : undefined}>
+                <li data-kept="" key={item.athlete_id} className={table ? s.sheet : 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]'} data-paper={table ? true : undefined}>
                   <div className={table ? s.who : 'flex flex-wrap items-center gap-[var(--s3)]'}>
                     <span className={table ? s.name : 'font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]'}>{item.full_name}</span>
                     {signal && badge ? (

@@ -30,7 +30,7 @@ const PROTOCOLS = [
   protocol(4, { status: 'retired', behaviour_key: 'gone' }),
 ];
 type Read = object[] | 'fails' | 'waiting';
-interface Server { protocols?: Read; roster?: Read; names?: Read; versions?: Read; write?: 'saved' | 'refused' | 'waiting' | 'late'; rereadFails?: true; rereadWaits?: true }
+interface Server { protocols?: Read; roster?: Read; names?: Read; versions?: Read; write?: 'saved' | 'refused' | 'waiting' | 'late' | 'lost' | 'broken'; rereadFails?: true; rereadWaits?: true }
 let asked: string[] = [];
 /** Lets a write that is `late` be kept, or refused, at last. */
 let answerNow: (kept: boolean) => void = () => {};
@@ -46,6 +46,8 @@ async function open(look: 'old' | 'new', server: Server) {
     const answer = (body: object, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     const read = (what: Read, key = 'items') => (what === 'waiting' ? new Promise(() => {}) : what === 'fails' ? answer({}, 500) : answer({ [key]: what }));
     if (init?.method && server.write === 'late') return new Promise((resolve) => { answerNow = (kept) => resolve({ ok: kept, status: kept ? 200 : 409, json: async () => (kept ? { item: {} } : { error: 'Not while it is in use.' }) }); });
+    if (init?.method && server.write === 'broken') return answer({ error: 'Internal error.' }, 500);
+    if (init?.method && server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     if (init?.method) return server.write === 'waiting' ? new Promise(() => {}) : server.write === 'refused' ? answer({ error: 'Not while it is in use.' }, 409) : answer({ item: init.method === 'POST' ? {} : protocol(9, { title: 'As the server has it' }) });
     if (url.includes('lineage_id')) return read(server.versions ?? [protocol(20, { status: 'superseded', title: 'Hands' }), protocol(2, { version: 2, supersedes_protocol_id: 'p-20' })]);
     if (server.rereadWaits && asked.some((one) => one.startsWith('POST'))) return new Promise(() => {});
@@ -111,7 +113,11 @@ describe('says, offers and asks for what the old look does', () => {
     ['a revision kept and the list not read again', { rereadFails: true }, async () => { await press('Revise'); await press('File revision'); }, 'SPAN As the server has it'],
     ['one retired', {}, () => press('Retire'), 'SPAN retired'],
     ['one that could not be retired', { write: 'refused' }, () => press('Retire', 1), 'P Not while it is in use.'],
-    ['one retired and the list not read again', { rereadFails: true }, () => press('Retire'), 'P Unable to load protocols.'],
+    ['one retired and the list not read again', { rereadFails: true }, () => press('Retire'), 'P Saved'],
+    ['one retired and no answer', { write: 'lost' }, () => press('Retire'), 'P Not known'],
+    ['one retired and a server error', { write: 'broken' }, () => press('Retire'), 'P Not known'],
+    ['a new one sent and a server error', { write: 'broken' }, async () => { fill(); await press('File protocol'); }, 'P Not known'],
+    ['a new one sent and no answer', { write: 'lost' }, async () => { fill(); await press('File protocol'); }, 'P Not known'],
     ['two versions side by side', {}, () => press('Compare versions'), 'H3 Compare versions'],
     ['versions that could not be read', { versions: 'fails' }, () => press('Compare versions'), 'P Unable to load the versions to compare.'],
   ] as [string, Server, () => Promise<void> | void, string][])('with %s', async (_what, server, then, says) => {

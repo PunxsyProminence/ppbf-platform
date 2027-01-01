@@ -2000,7 +2000,7 @@
     {
       "id": "cdc-square-rounding-3",
       "fn": "conservativeDualCriterion",
-      "covers": "a point one bit beyond the line",
+      "covers": "a point one bit beyond the line: a tie, so not beyond",
       "input": {
         "baseline": [
           0.1384768290821392,
@@ -2028,12 +2028,366 @@
         }
       },
       "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": 1,
+        "immediacy": true,
+        "baselineTrendNap": 0
+      }
+    },
+    {
+      "id": "cdc-flat-mean-rounded-up",
+      "fn": "conservativeDualCriterion",
+      "covers": "ten times 4/6 has a mean one bit above 4/6: only the better class counts",
+      "input": {
+        "baseline": [
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666
+        ],
+        "treatment": [
+          0.5,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666,
+          0.6666666666666666
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 1,
+        "afterPoints": 5,
+        "pValue": 0.96875,
+        "immediacy": true,
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-inside-the-band",
+      "fn": "conservativeDualCriterion",
+      "covers": "half the band past both lines: not beyond",
+      "input": {
+        "baseline": [
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25
+        ],
+        "treatment": [
+          0.2499999995,
+          0.2499999995,
+          0.2499999995,
+          0.2499999995,
+          0.2499999995
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": 1,
+        "immediacy": false,
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-outside-the-band",
+      "fn": "conservativeDualCriterion",
+      "covers": "twice the band past both lines: beyond",
+      "input": {
+        "baseline": [
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25
+        ],
+        "treatment": [
+          0.249999998,
+          0.249999998,
+          0.249999998,
+          0.249999998,
+          0.249999998
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
         "verdict": "effect",
         "pointsBeyondBothLines": 5,
         "afterPoints": 5,
         "pValue": 0.03125,
         "immediacy": true,
-        "baselineTrendNap": 0
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-inside-the-band-of-a-large-line",
+      "fn": "conservativeDualCriterion",
+      "covers": "the band grows with a line above 1: not beyond",
+      "input": {
+        "baseline": [
+          8,
+          8,
+          8,
+          8,
+          8
+        ],
+        "treatment": [
+          8.000000005,
+          8.000000005,
+          8.000000005,
+          8.000000005,
+          8.000000005
+        ],
+        "direction": "increase",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": 1,
+        "immediacy": false,
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-outside-the-band-of-a-large-line",
+      "fn": "conservativeDualCriterion",
+      "covers": "past the band of a line above 1: beyond",
+      "input": {
+        "baseline": [
+          8,
+          8,
+          8,
+          8,
+          8
+        ],
+        "treatment": [
+          8.000000016,
+          8.000000016,
+          8.000000016,
+          8.000000016,
+          8.000000016
+        ],
+        "direction": "increase",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": true,
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-inside-the-band-of-the-trend-line",
+      "fn": "conservativeDualCriterion",
+      "covers": "far past the average, but inside the band of the trend line: not beyond",
+      "input": {
+        "baseline": [
+          8,
+          4,
+          6,
+          4,
+          3
+        ],
+        "treatment": [
+          1.9999999995,
+          0.9999999995,
+          -5e-10,
+          -1.0000000005,
+          -2.0000000005
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": 1,
+        "immediacy": true,
+        "baselineTrendNap": 0.75
+      }
+    },
+    {
+      "id": "cdc-immediacy-rounded",
+      "fn": "conservativeDualCriterion",
+      "covers": "two equal averages of three that differ in the last bit: no immediacy",
+      "input": {
+        "baseline": [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0,
+          0.16666666666666666,
+          1
+        ],
+        "treatment": [
+          0,
+          0.5,
+          0.6666666666666666,
+          0,
+          0
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 3,
+        "afterPoints": 5,
+        "pValue": 0.5,
+        "immediacy": false,
+        "baselineTrendNap": 0.6666666666666666
+      }
+    },
+    {
+      "id": "cdc-immediacy-inside-the-band",
+      "fn": "conservativeDualCriterion",
+      "covers": "immediacy by half the band is none, though p passes",
+      "input": {
+        "baseline": [
+          10,
+          10,
+          10,
+          0,
+          10,
+          10,
+          10
+        ],
+        "treatment": [
+          10.000000005,
+          10.000000005,
+          10.000000005,
+          10.000000005,
+          10.000000005
+        ],
+        "direction": "increase",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": false,
+        "baselineTrendNap": 0.625
+      }
+    },
+    {
+      "id": "cdc-immediacy-outside-the-band",
+      "fn": "conservativeDualCriterion",
+      "covers": "immediacy by twice the band",
+      "input": {
+        "baseline": [
+          10,
+          10,
+          10,
+          0,
+          10,
+          10,
+          10
+        ],
+        "treatment": [
+          10.00000002,
+          10.00000002,
+          10.00000002,
+          10.00000002,
+          10.00000002
+        ],
+        "direction": "increase",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": true,
+        "baselineTrendNap": 0.625
       }
     },
     {

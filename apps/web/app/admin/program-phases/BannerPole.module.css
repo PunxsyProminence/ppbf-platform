@@ -16,6 +16,14 @@
   .stretched > .failed { margin-top: 24px; }
   .banner > .failed { order: 4; flex: 1 1 100%; }
   .wait { padding: 40px 0; text-align: center; font-size: 22px; }
+  /* What the gym wears with: a sheet on the wall beside the banners, which wears like any other while it plays. */
+  .worn.worn {
+    display: grid; justify-items: start; gap: 14px; max-width: 900px; padding: 46px 32px 30px;
+    background: radial-gradient(circle at 50% 16px, #f4f0e2 0 2px, #6f6a5c 3px 6px, transparent 7px), #f6f2e6 url('/look/white.webp') 0 0 / 512px;
+    box-shadow: 0 9px 12px rgb(0 0 0 / .55);
+  }
+  .worn h2 { margin: 0; font-size: 32px; }
+  .worn p { margin: 0; font-size: 20px; line-height: 1.45; }
 
   /* The next one, tacked to a stretcher, with the lines snapped for its lettering. */
   .stretched.stretched {
@@ -101,6 +109,7 @@
 
   @media (max-width: 620px) {
     .stretched.stretched { padding: 28px 16px 32px; border-width: 11px; }
+    .worn.worn { padding-inline: 20px; }
     .banner.banner { padding-inline: 22px; }
     .banner::before { inset-inline: 4px; }
     .name { font-size: 30px; }
@@ -108,6 +117,6 @@
     .ask { padding: 14px; }
   }
 }
-@media (forced-colors: active) { .banner.banner, .blank.blank, .stretched.stretched { border: 2px solid; } }
+@media (forced-colors: active) { .worn.worn, .banner.banner, .blank.blank, .stretched.stretched { border: 2px solid; } }
 /* On paper: one phase after another, ruled off. */
 @media print { .room { display: block; } .room > * + * { margin-top: 20px; } .banner { padding: 10px 0; border-top: 1px solid #000; break-inside: avoid; } .painted { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .name { font-weight: 700; } }

@@ -457,7 +457,7 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
         : plan.steps.some((s) => s.step_id === notice.where)));
 
   return (
-    <section aria-label="Return plan" data-surface="kiosk"
+    <section aria-label="Return plan" data-kept="" data-surface="kiosk"
       className="mt-[var(--s3)] rounded-[var(--r-md)] border border-[var(--hide-700)] p-[var(--s3)] text-[length:var(--t-md)]">
       <h3 className="t-label">Return plan</h3>
 

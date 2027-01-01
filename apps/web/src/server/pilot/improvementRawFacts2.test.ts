@@ -18,7 +18,7 @@ const BAR = '00000000-0000-4000-8000-0000000000b1';
 const CALIBRATION = '00000000-0000-4000-8000-0000000000c1';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const REPORTS = [id(1), id(2), id(3)];
-/** The reports before, and one new chance since. */
+/** The reports before, and one report admitted since (about a new chance, or an old one). */
 const NEW = [...REPORTS, id(4)];
 
 /** The work's sessions are 2026-05-04 to 2026-05-10, so the start is the end of 05-03 and the end the end of 05-10 (EDT). */
@@ -238,6 +238,12 @@ describe('which saves are read (item 4)', () => {
     }
   });
 
+  test('a save made in the millisecond its cutoff reads as is read (R3-01)', () => {
+    const quick = save(2, END, evaluation(UP_TO.pattern), { createdAt: '2026-05-11T03:59:59.999Z' });
+    expect(Date.parse(quick.createdAt)).toBe(Date.parse(END));
+    expect(tiers(move([save(1, START, evaluation(UP_TO.none)), quick]))).toEqual([id(101), id(102)]);
+  });
+
   test('a save cut off after it was made is a row the table cannot hold: refused by name, not skipped', () => {
     const ahead = save(3, '2026-05-21T03:59:59.999999Z', evaluation(UP_TO.established), { createdAt: '2026-05-20T06:00:00.000Z' });
     expect(tiers(move([save(1, START, evaluation(UP_TO.none)), save(2, END, evaluation(UP_TO.pattern)), ahead])))
@@ -288,6 +294,25 @@ describe('saves cut off at the start that disagree (R3218-02, App Overwatch 8244
     }
     expect(move([save(1, START, evaluation(UP_TO.none)), save(2, START, evaluation(UP_TO.emerging)), after]))
       .toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+  });
+
+  test('a disagreement on the pattern tier alone counts (R3-01)', () => {
+    const [pattern, emerging] = [evaluation(UP_TO.pattern), evaluation(UP_TO.emerging)];
+    expect((['emerging', 'established'] as const).map((tier) => pattern.standings[tier].met === emerging.standings[tier].met)).toEqual([true, true]);
+    expect(move([save(1, START, pattern), save(2, START, emerging), after])).toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+  });
+
+  test('a disagreement below the highest tier counts, though both saves store one tier (D-02)', () => {
+    const lower = evaluation({ emerging: ['sessions'], established: ['span'] });
+    const [one, two] = [save(1, START, evaluation(UP_TO.pattern)), save(2, START, lower)];
+    expect([one.tier, two.tier]).toEqual(['pattern', 'pattern']);
+    expect(move([one, two, after])).toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+  });
+
+  test('Emerging, Pattern, Emerging at the start: the first and last agree, the middle does not (R3-01)', () => {
+    const result = move([save(1, START, evaluation(UP_TO.emerging)), save(2, START, evaluation(UP_TO.pattern)), save(3, START, evaluation(UP_TO.emerging)), after]);
+    expect(result).toMatchObject({ state: 'not_stated', reasons: ['START_DISAGREES'] });
+    expect(result.state === 'not_stated' && result.before?.snapshotId).toBe(id(103));
   });
 
   test('with no save since the work, both reasons', () => {
@@ -388,6 +413,7 @@ describe('refused by name, the whole answer (item 9)', () => {
     ['a tier with no calibration bar (tier_evidence_check)', { calibrationPolicyId: null, calibrationPolicyVersion: null, evaluation: evaluation(UP_TO.emerging), tier: 'emerging' }],
     ['a tier with no admitted report (tier_evidence_check)', { admittedObservationIds: [], evaluation: evaluation(UP_TO.emerging), tier: 'emerging' }],
     ['an engine version with a space (record_check)', { algorithmVersion: 'tiers@4 +abc' }],
+    ['an engine version that is not text (D-02)', { algorithmVersion: 7 as unknown as string }],
     ['a tier met with a shortfall', { evaluation: { ...evaluation(UP_TO.none), standings: { ...evaluation(UP_TO.none).standings, emerging: { met: true, shortfalls: ['lapsed'] } } }, tier: 'emerging' }],
     ['a tier not met with no shortfall and nothing withheld or held', { evaluation: { ...evaluation(UP_TO.pattern), standings: { ...evaluation(UP_TO.pattern).standings, pattern: { met: false, shortfalls: [] } } }, tier: 'emerging' }],
     ['a cutoff in Postgres\'s own text form (the loader writes ISO text)', { evidenceCutoff: '2026-05-09 03:59:59.999999+00' }],

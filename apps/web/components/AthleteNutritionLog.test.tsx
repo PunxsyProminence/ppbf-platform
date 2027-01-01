@@ -9,6 +9,7 @@
  * adult, a refused save shows the server's words and keeps what was typed, a failed first read says so with no form, and nothing here is a number, score or band.
  */
 
+import { formatCalendarDay } from '@/lib/calendarDay';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { gymDayIso } from '@/src/lib/gymTime';
@@ -222,7 +223,8 @@ test('a day a COACH wrote says "Corrected by your coach on <date>", and "See wha
   })]);
   await ready(<AthleteNutritionLog isAdult />);
   const line = screen.getByTestId('corrected-by-coach').textContent as string;
-  expect(line).toMatch(/^Corrected by your coach on \S+/);
+  expect(line).toMatch(new RegExp(`^Corrected by your coach on ${formatCalendarDay(TODAY)}`));
+  expect(formatCalendarDay(TODAY)).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
   expect(screen.getByText(`${INTAKE_BOX_LABELS.intake_before}: Coach words`)).toBeTruthy();
   expect(screen.queryByTestId('what-you-wrote')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'See what you wrote' }));

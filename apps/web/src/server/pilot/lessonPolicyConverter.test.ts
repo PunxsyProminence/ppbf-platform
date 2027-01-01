@@ -543,4 +543,12 @@ describe('isEffectRuleRegression (D26)', () => {
     expect(split.reasons).toContain('SCD_TESTS_DISAGREE');
     expect(isEffectRuleRegression(bar, split)).toBe(false);
   });
+  it('a flat fault, one better class and then the same rate again is a regression: a last bit no longer makes the tests disagree (ALGO-ENGINE-TIE)', () => {
+    const result = convert(approve(ratified()));
+    if (result.state !== 'converted') throw new Error('expected conversion');
+    const { verdictPolicy, dualCriterionRule } = result.policies.behaviourLesson;
+    const back = assessRulingC({ baseline: Array(10).fill(4 / 6), treatment: [3 / 6, 4 / 6, 4 / 6, 4 / 6, 4 / 6], direction: 'decrease' }, verdictPolicy, dualCriterionRule);
+    expect([back.singleCase.verdict, back.dualCriterion.verdict, back.reasons.includes('SCD_TESTS_DISAGREE')]).toEqual(['no_effect_detected', 'no_effect', false]);
+    expect(isEffectRuleRegression(bar, back)).toBe(true);
+  });
 });

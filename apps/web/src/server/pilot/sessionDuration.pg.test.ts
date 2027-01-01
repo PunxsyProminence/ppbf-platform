@@ -49,6 +49,7 @@ jest.mock('./db', () => ({
 import type { PilotSession } from './contracts';
 import { getSessionById, upsertSession } from './entities';
 import { getPerformanceRollup } from './performanceAnalytics';
+import { getMinutesTrained } from './timeTrained';
 import { validateSessionPayload } from './validation';
 
 jest.setTimeout(180_000);
@@ -442,6 +443,40 @@ describe('the coach rollup computes session load and never stores it', () => {
          where table_schema = 'pilot' and table_name = 'sessions' and column_name like '%load%'`,
       );
       expect(columns).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('all the minutes an athlete has trained', () => {
+  test('typed minutes win; a session the app closed counts check-in to last activity; the rest count nothing', async () => {
+    const client = await freshDatabase('duration_total');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      activeClient = client;
+      expect(await getMinutesTrained(ORG_ID, ATHLETE_ID)).toBe(0);
+
+      await insertRaw(client, 't-typed', { rpe: null, rpe_method: 'UNKNOWN', duration_minutes: 60 });
+      await insertRaw(client, 't-none', { rpe: 7, rpe_method: SELF_REPORT, duration_minutes: null });
+      await insertRaw(client, 't-other', { rpe: 7, rpe_method: SELF_REPORT, duration_minutes: 90, athlete_id: OTHER_ATHLETE_ID });
+      expect(await getMinutesTrained(ORG_ID, ATHLETE_ID)).toBe(60);
+
+      const closed = async (id: string, minutes: number | null, after: string) => {
+        await insertRaw(client, id, { rpe: null, rpe_method: 'UNKNOWN', duration_minutes: minutes });
+        await client.query(
+          `update pilot.sessions set completed_flag = true, close_method = 'auto_inactivity', inactivity_minutes = 20,
+                  last_activity_at = created_at + $2::interval, checked_out_at = created_at + $2::interval + interval '20 minutes'
+            where session_id = $1`,
+          [id, after],
+        );
+      };
+      await closed('t-closed', null, '34 minutes 40 seconds'); // 35, without the 20 idle ones
+      await closed('t-closed-typed', 50, '10 minutes');
+      await closed('t-backwards', null, '-5 minutes'); // never less than nothing
+      expect(await getMinutesTrained(ORG_ID, ATHLETE_ID)).toBe(60 + 35 + 50);
+      expect(await getMinutesTrained(ORG_ID, OTHER_ATHLETE_ID)).toBe(90);
+      expect(await getMinutesTrained('another-gym', ATHLETE_ID)).toBe(0);
     } finally {
       await client.end();
     }
