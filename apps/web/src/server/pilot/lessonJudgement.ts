@@ -1,6 +1,6 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { barFor, LESSON_LABELS, lessonBarInForce, type LearningPolicyRow, type ObserverCalibrationBar } from './learningPolicies';
-import { closesAt, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
+import { closesAt, delayRestsOnOneTime, takeBacksAsDated, takeBacksTogether, watchLessonAlone, watchLessonLabel, type LessonForLabel, type LessonLabelWatch, type LessonTakeBack } from './lessonLabelStep';
 import type { LessonLedgerInputs } from './lessonLedgerInputs';
 import { convertLessonBar } from './lessonPolicyConverter';
 import {
@@ -85,14 +85,15 @@ type LessonAnswer = (
 
 export type JudgedLesson = LessonAnswer & {
   /**
-   * What the caller stores for the lesson in place of what it had: every take-back so far, once each, from all its judgings, with all
-   * the readings any of them named. What only moved dates show is marked, and the record as dated is never told of it. The list is there
-   * to be handed in again, not to be shown.
+   * What the caller stores for the lesson in place of what it had: every take-back so far, once each, from all its judgings but the one
+   * for a delayed check that rests on one time, with all the readings any of them named. What only moved dates show is marked, and the
+   * record as dated is never told of it. The list is there to be handed in again, not to be shown.
    */
   readonly takeBacks: readonly LessonTakeBack[];
   /**
    * Only in a record judged more than once (design section 8d, steps 5 and 8): the other answers that let no label stand, each whole,
-   * in the order of the judgings, and once when two say the same. Absent when there is none.
+   * in the order of the judgings, and once when two say the same. Absent when there is none. The judging for a delayed check that rests
+   * on one time has one here only when its answer is lower than that of the first judging of the same dates.
    */
   readonly alsoWithheld?: readonly LessonAnswer[];
 };
@@ -203,7 +204,7 @@ function onOneDay(record: LessonRecord): readonly LessonRecord[] {
   }));
 }
 
-/** One judging's answer about a lesson, and the take-backs of the day on which this lesson's own watch is the strictest. */
+/** One judging's answer about a lesson, and the take-backs it hands over: of the day on which this lesson's own watch is the strictest, or none. */
 interface Answered {
   readonly answer: LessonAnswer;
   readonly found: readonly (readonly LessonTakeBack[])[];
@@ -224,7 +225,10 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
 }
 
-/** Every lesson's answers from one state of the record, taking its dates as they are: one, or two when a lesson has a reason that may only withhold. */
+/**
+ * Every lesson's answers from one state of the record, taking its dates as they are: one, a second when a lesson has a reason that may only
+ * withhold, and one more when a delayed check that rests on one time gives a lower answer than the first.
+ */
 function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<LessonJudgement, { state: 'not_judged' }> | { readonly state: 'judged'; readonly answers: readonly (readonly [Answered, ...Answered[]])[] } {
   const { organizationId, athleteId, behaviourKey, reviewPoint, activePolicies, improvementDirection } = record;
   const scope = { organizationId, athleteId, behaviourKey };
@@ -279,7 +283,7 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
 
   const lookUnder = (
     { baselineFrom }: LessonBaselineWindow, intervention: PatternIntervention,
-    { inputs: { outcome }, patternSnapshotId, patternEstablishedWhenBegun }: LessonExecution, datedDaysApart: boolean,
+    { endedAt, inputs: { outcome }, patternSnapshotId, patternEstablishedWhenBegun }: LessonExecution, datedDaysApart: boolean,
   ) => {
     const { startedAt } = intervention;
     const beforeStart = (reading: BehaviourObservation): boolean => at(reading) < Date.parse(startedAt);
@@ -334,8 +338,9 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
     const timed = observationsAt(found.asOf).filter((reading) => (
       !leftOut.has(reading.observationId) && calibrationAt(found.asOf).verdicts.get(reading.observationId) === 'counting'
     ));
+    const timedAfter = timed.filter((reading) => !beforeStart(reading));
     // Only of a lesson that passed: there is nothing to withhold from another.
-    const timedByOne = engine.eligible && timingRestsOnOneReport(timed.filter(beforeStart), timed.filter((reading) => !beforeStart(reading)));
+    const timedByOne = engine.eligible && timingRestsOnOneReport(timed.filter(beforeStart), timedAfter);
     const mayOnlyWithhold = [
       ...(across ? ['SESSION_DATED_ACROSS_START' as const] : []), ...(datedDaysApart ? ['SESSION_DATED_DAYS_APART' as const] : []),
       ...(timedByOne ? ['SERIES_TIMING_DIFFERS' as const] : []),
@@ -347,15 +352,21 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
       });
       return Object.freeze({ evaluation, baselineFrom, patternSnapshotId, patternEstablishedWhenBegun });
     };
+    const [look, stopped] = [lookNaming(), mayOnlyWithhold.length > 0 ? lookNaming(...mayOnlyWithhold) : null];
+    // Of a lesson nothing else stops. It withholds the stronger labels only, so it is no blocker: the label step gives it as their reason.
+    const delayByOne = look.evaluation.eligible && stopped === null && engine.compared !== null
+      && delayRestsOnOneTime({ startedAt, endedAt }, engine.compared, timedAfter, policies.labelRules.delayedProbe);
     // Whose readings count is asked again tonight (Q8, #3005 comment 8149460254): a pair that lapsed suspends the label.
     const { verdicts, held } = calibrationAt(reviewPoint);
     const inHeld = new Set(held.flatMap(({ observationIds }) => observationIds));
     const reviewed = outcome !== null && Date.parse(outcome.reviewedAt ?? '') <= Date.parse(reviewPoint);
     return {
       state: reviewed ? 'looked' as const : 'review_missing' as const,
-      look: lookNaming(),
+      look,
       /** The same look with the reasons that may only withhold a label; null when the lesson has none. */
-      stopped: mayOnlyWithhold.length > 0 ? lookNaming(...mayOnlyWithhold) : null,
+      stopped,
+      /** The same look when its delayed check rests on one recorded time; null when it does not. */
+      marked: delayByOne ? Object.freeze({ ...look, delayRestsOnOneTime: true }) : null,
       counting: new Set([...verdicts].flatMap(([id, verdict]) => (verdict === 'counting' && !inHeld.has(id) ? [id] : []))),
     };
   };
@@ -479,7 +490,15 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
   const judgedTwice = [...looks.values()].some((each) => each.some((look) => look.state !== 'no_look' && look.stopped !== null));
   const stoppedLook = (look: Look): Look => (look.state === 'no_look' || look.stopped === null ? look : { ...look, look: look.stopped });
   const stoppedLooks: Looks = new Map([...looks].map(([execution, [first, ...others]]) => [execution, [stoppedLook(first), ...others.map(stoppedLook)]]));
-  const answers = record.executions.filter((execution) => execution.behaviourKey !== null)
-    .map((execution) => [answer(looks, execution), ...(judgedTwice ? [answer(stoppedLooks, execution)] : [])] as const);
+  // A delayed check that rests on one time is asked in a judging of its own, with those reasons named too, and its answer is taken only when it
+  // is lower than the first one. Its take-backs are not: it can choose another of the days the last session may have been on, and with it other ones.
+  const markedOnce = [...looks.values()].some((each) => each.some((look) => look.state !== 'no_look' && look.marked !== null));
+  const markedLook = (look: Look): Look => (look.state === 'no_look' || look.marked === null ? stoppedLook(look) : { ...look, look: look.marked });
+  const markedLooks: Looks = new Map([...looks].map(([execution, [first, ...others]]) => [execution, [markedLook(first), ...others.map(markedLook)]]));
+  const answers = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => {
+    const without = answer(looks, execution);
+    const lowered = (markedOnce ? [answer(markedLooks, execution).answer] : []).filter((each) => gradeOf(each) < gradeOf(without.answer));
+    return [without, ...(judgedTwice ? [answer(stoppedLooks, execution)] : []), ...lowered.map((each) => ({ answer: each, found: [] }))] as const;
+  });
   return { state: 'judged', answers };
 }

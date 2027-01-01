@@ -1037,6 +1037,146 @@ describe('what repeated lessons can earn under the rules in force (docs/current/
     // Two different drills replicate nothing.
     expect(answers([first, { ...second, protocolId: 'protocol-2' }], reached)[1]).toEqual([[], 'standing', 'improved_after']);
   });
+
+  describe('a delayed check that one recorded time decides (8250802210)', () => {
+    const reached = days.find(established)!;
+    const [right, early] = ['12:35:00', '12:20:00'];
+    /**
+     * The record with one lesson on another day, and its first session held the day after it at 12:35, a day and five minutes after its end.
+     * `faulty` are the faults of ten in that session and the ones after it. Its first chance is coded at the clock time `chance` gives for each
+     * coach who coded it. At 12:20 it makes the session too early to be the delayed check, and the next one answers.
+     */
+    const night = (which: 0 | 1, faulty: readonly number[], chance: Partial<Record<'coach-a' | 'coach-b', string>>, {
+      alone = false, ends = days.length - 1, later = 0, tierFrom = reached, more = [] as StoredBehaviourReading[],
+      saved = new Map() as LessonRecord['savedTakeBacks'], edit = (rows: StoredBehaviourReading[]) => rows,
+    } = {}) => {
+      const [first, last] = [starts[which], days[starts[which] - 1]];
+      const day = days.map((each, index) => (index < first ? each : last + ([4, 9, 13, 18, 22][index - first] ?? each - last + 7)));
+      const rows = gymReadings.flatMap((row): StoredBehaviourReading[] => {
+        const index = days.indexOf(Number(row.session_key.split('/')[1]));
+        const again = (clock?: string): string => plus(at(day[index], clock), (Date.parse(String(row.observed_at)) - Date.parse(at(days[index]))) / 60_000);
+        const shownThen = faulty[index - first];
+        if (shownThen === undefined || row.athlete_id !== 'athlete-1') return [{ ...row, observed_at: again() }];
+        const nth = Number(row.episode_id.split('/')[2]);
+        const time = index > first ? '18:00:00' : nth === 0 ? chance[row.observer_account_id as 'coach-a' | 'coach-b'] : right;
+        const shows = nth >= 10 - shownThen;
+        return time === undefined ? [] : [{
+          ...row, observed_at: again(time), task_context_key: (shows ? [bag, sparring] : [sparring, mitts])[nth % 2], polarity: shows ? 'occurrence' as const : 'counterexample' as const,
+        }];
+      });
+      const lessons = [given(0), given(1)].map((each, index) => {
+        const begun = index === which ? last + 3 : day[starts[index] - 1] + 1;
+        return lesson({
+          executionId: each.executionId, startedAt: at(begun, '12:00:00'), endedAt: at(begun, '12:30:00'), review: at(day[starts[index] + 4], '20:00:00'),
+          patternEstablishedWhenBegun: each.patternEstablishedWhenBegun,
+        });
+      });
+      return judged({
+        gymReadings: edit([...more, ...rows]), savedTakeBacks: saved, executions: alone ? [lessons[which]] : lessons, reviewPoint: dayEnd(day[ends] + later), firstEstablishedCutoff: dayEnd(tierFrom),
+      });
+    };
+    const decisionOf = (each: JudgedLesson) => {
+      if (each.state === 'no_look' || each.watch.state !== 'watched') throw new Error(JSON.stringify(each).slice(0, 400));
+      const { decision, standing } = each.watch;
+      return [standing, decision.label, decision.standings.find(({ label }) => label === 'likely_worked')!.reasons, decision.notCounted.map(({ reasons }) => reasons)];
+    };
+    const few = 'TOO_FEW_DEMONSTRATIONS';
+    const rests = 'DELAYED_PROBE_RESTS_ON_ONE_TIME';
+
+    test.each([
+      ['the one coach who coded it', { 'coach-a': early }],
+      ['one of its two coaches', { 'coach-a': early, 'coach-b': right }],
+      ['both coaches, as the store times a moment', { 'coach-a': early, 'coach-b': early }],
+    ])('a first chance timed a quarter of an hour early by %s does not give the stronger label', (_, chance) => {
+      // Seven faults of ten is no better than the best session before the lesson, and the next session has two.
+      const coaches = Object.keys(chance);
+      const asItWas = Object.fromEntries(coaches.map((coach) => [coach, right]));
+      expect(decisionOf(night(1, [7], asItWas)[1])).toEqual(['standing', 'improved_after', ['DELAYED_PROBE_NOT_HELD', few], []]);
+      expect(decisionOf(night(1, [7], chance)[1])).toEqual(['standing', 'improved_after', [rests, few], []]);
+    });
+
+    test('nor does it on the lesson before it, which then counts toward no stronger label', () => {
+      const both = (time: string) => decisionOf(night(0, [8, 7], { 'coach-a': time, 'coach-b': time })[1]);
+      expect(both(right)).toEqual(['standing', 'improved_after', [few], [['DELAYED_PROBE_NOT_HELD']]]);
+      expect(both(early)).toEqual(['standing', 'improved_after', [few], [[rests]]]);
+    });
+
+    test('when the session it moves would hold as well, the stronger label stands, and so it does with every time right', () => {
+      for (const time of [right, early]) expect(decisionOf(night(1, [6], { 'coach-a': time, 'coach-b': time })[1])).toEqual(['standing', 'likely_worked', [], []]);
+    });
+
+    test('a lesson alone keeps "improved after", and what took it back', () => {
+      for (const time of [right, early]) {
+        const until = (ends: number) => night(0, [8, 7], { 'coach-a': time, 'coach-b': time }, { alone: true, ends })[0];
+        expect(said(until(starts[0] + 4))).toEqual([[], 'standing', 'improved_after']);
+        // The session after it shows the fault every time.
+        const taken = until(starts[0] + 5);
+        expect(said(taken)).toEqual([[], 'taken_back', 'improved_after']);
+        expect(taken.takeBacks).toMatchObject([{ rule: 'FAULTS_IN_A_ROW' }]);
+      }
+    });
+
+    test('a lesson outside a tested limit is not judged again for it', () => {
+      const [, second] = night(1, [7], { 'coach-a': early, 'coach-b': early }, { tierFrom: days[0] });
+      expect(said(second)).toEqual([['STARTED_LONGER_AFTER_TIER_THAN_TESTED'], 'no_label', null]);
+    });
+
+    describe('when the last session before the lesson may have been on two days', () => {
+      const ten = (day: number, shown: number, settings: string[]) => coded(0).map((row) => {
+        const nth = Number(row.episode_id.split('/')[2]);
+        return {
+          ...row, session_key: `ten/${day}`, episode_id: `ten/${day}/${nth}`, observation_id: `ten/${day}/${nth}/${row.observer_account_id}`, observed_at: plus(at(day), nth),
+          polarity: nth >= 10 - shown ? 'occurrence' as const : 'counterexample' as const, task_context_key: settings[nth % 2],
+        };
+      });
+      const by = (coach: string) => (row: StoredBehaviourReading) => ({ ...row, observer_account_id: coach, observation_id: `${row.observation_id}/${coach}` });
+      const others = (row: StoredBehaviourReading) => by(row.observer_account_id === 'coach-a' ? 'coach-c' : 'coach-d')(row);
+      const pairOn = (on: number[]) => on.flatMap((day) => session(day, 3, { athlete_id: 'athlete-5' }, at(day, '19:30:00')).map(others));
+      // It is on day 78 with one chance dated the day before. A session 85 days before it, with six faults of ten, is in the window of one of the two days
+      // only. On that day six of ten is no better than before, so the delayed check rests on its first chance's time. On the other day it does not.
+      const old = [...ten(-7, 6, [sparring, mitts]), ...[-7, 103, 107, 111].flatMap((day) => session(day, 3, { athlete_id: 'athlete-2' }))];
+      const edit = (rows: StoredBehaviourReading[]) => rows.map((row) => (row.session_key === 'athlete-1/77' && row.episode_id !== 'athlete-1/77/0' ? { ...row, observed_at: plus(String(row.observed_at), 24 * 60) } : row));
+      // The fault comes back after the look, twice.
+      const back = [...ten(103, 10, [bag, sparring]), ...ten(111, 6, [bag, sparring])];
+      const both = { 'coach-a': early, 'coach-b': early };
+
+      test('it is asked on each of them, and its judging hands over no take-backs', () => {
+        // The old session, the last one and one after the lesson are coded by two coaches who count by this lesson, and did not by the one before it.
+        const theirs = new Set(['ten/-7', 'athlete-1/77', `athlete-1/${days[starts[1] + 2]}`]);
+        const on = (more: StoredBehaviourReading[], later: number) => night(1, [6], both, {
+          more: [...old, ...more, ...pairOn([75, 79, 82, 86, 90, 94, 98, 103, 110])], edit: (rows) => edit(rows).map((row) => (theirs.has(row.session_key) ? others(row) : row)), later,
+        })[1];
+        expect(decisionOf(on([], 0))).toEqual(['standing', 'improved_after', [rests, few], []]);
+        const taken = on(back, 13);
+        expect(decisionOf(taken)).toEqual(['taken_back', 'improved_after', [rests, few], []]);
+        expect(taken.takeBacks).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', sessionId: 'ten/103' }]);
+      });
+
+      test('so what is stored takes the label back the next night as it did', () => {
+        // A session between the two, all faults, is coded by one coach who does not count yet.
+        const more = [...old, ...back, ...ten(107, 10, [bag, sparring]).filter((row) => row.observer_account_id === 'coach-a').map(by('coach-c'))];
+        const [, found] = night(1, [6], both, { more, edit, later: 13 });
+        expect(found.takeBacks).toMatchObject([{ rule: 'FAULTS_IN_A_ROW', sessionId: 'ten/103' }]);
+        expect(said(found)).toEqual([[], 'taken_back', 'improved_after']);
+        // Both coaches correct what they saw in both, and the other coach counts by now: the faults of the session between are three in a row.
+        const corrected = back.filter((row) => row.polarity === 'occurrence')
+          .map((row) => ({ ...row, observation_id: `${row.observation_id}/rev`, supersedes_observation_id: row.observation_id, polarity: 'counterexample' as const }));
+        const pair = pairOn(Array.from({ length: 17 }, (_, each) => 7 * each));
+        const [, next] = night(1, [6], both, { more: [...more, ...corrected, ...pair], edit, later: 13, saved: new Map([['lesson-2', found.takeBacks]]) });
+        expect(said(next)).toEqual([[], 'taken_back', 'improved_after']);
+        expect(next.takeBacks.map(({ sessionId }) => sessionId)).toEqual(['ten/103', 'ten/107']);
+      });
+    });
+
+    test('it does not hide that the look of the lesson before it is out of date', () => {
+      // A session only the first lesson's window holds. One chance of it is dated after both looks, and the first one read the session as one before the lesson.
+      const old = [...session(-14, 3, { athlete_id: 'athlete-2' }), ...session(-14, 6).map((row) => ({ ...row, task_context_key: row.task_context_key === bag ? mitts : row.task_context_key }))];
+      const more = old.map((row) => (row.episode_id === 'athlete-1/-14/0' ? { ...row, observed_at: at(106) } : row));
+      const chance = { 'coach-a': early, 'coach-b': early };
+      expect(decisionOf(night(1, [7], chance, { more: old })[1])).toEqual(['standing', 'improved_after', [rests, few], []]);
+      expect(said(night(1, [7], chance, { more, later: 8 })[1])).toEqual([['SESSION_DATED_ACROSS_START', 'SESSION_DATED_DAYS_APART'], 'no_label', null, [[], 'LOOK_OUT_OF_DATE', ['lesson-1']]]);
+    });
+  });
 });
 
 describe('what each step is given', () => {

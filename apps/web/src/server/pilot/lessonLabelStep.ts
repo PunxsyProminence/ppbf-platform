@@ -58,6 +58,8 @@ export interface LessonForLabel {
      */
     readonly patternSnapshotId: string | null;
     readonly patternEstablishedWhenBegun: boolean;
+    /** `delayRestsOnOneTime`, below. The judging sets it beside the reasons that may only withhold (lessonJudgement.ts). */
+    readonly delayRestsOnOneTime?: boolean;
   } | null;
 }
 
@@ -74,6 +76,7 @@ export type LessonLabelReason =
   | 'NO_DELAYED_PROBE_IN_WINDOW'
   | 'BASELINE_RANGE_REACHES_ZERO'
   | 'DELAYED_PROBE_NOT_HELD'
+  | 'DELAYED_PROBE_RESTS_ON_ONE_TIME' // it held, and without one recorded time it would not
   | 'LESSON_IDENTITY_UNKNOWN'
   | 'ANOTHER_LESSON'
   | 'NOT_EARLIER'
@@ -125,7 +128,7 @@ function lookOutOfDate(lesson: LessonForLabel): boolean {
 }
 
 /** The lesson's recorded end; NaN when it has none, or one before its start, which is no end. */
-function endOf(lesson: LessonForLabel): number {
+function endOf(lesson: Pick<LessonForLabel, 'startedAt' | 'endedAt'>): number {
   const ended = timeOf(lesson.endedAt);
   return ended < timeOf(lesson.startedAt) ? Number.NaN : ended;
 }
@@ -171,19 +174,47 @@ const bestBaselineRate = (before: Parameters<typeof buildSessionRateSeries>[0]):
   Math.min(...buildSessionRateSeries(before).map((session) => session.rate))
 );
 
-/** Calls E and F: the first coded session in the probe window, better than every baseline session. Null when it held. */
-function probeFailure(lesson: LessonForLabel, window: LessonLabelRules['delayedProbe']): LessonLabelReason | null {
+type Compared = NonNullable<AthleteLessonEvaluation['compared']>;
+
+/**
+ * Calls E and F: the first coded session in the probe window, better than every baseline session. Null when it held. `timed` is what the
+ * sessions' times are read from; their rates are always of all that was compared.
+ */
+function probeFailure(
+  lesson: Pick<LessonForLabel, 'startedAt' | 'endedAt'>, { before, after }: Compared, window: LessonLabelRules['delayedProbe'], timed: Compared['after'] = after,
+): LessonLabelReason | null {
   const ended = endOf(lesson);
   if (Number.isNaN(ended)) return 'LESSON_NOT_ENDED';
-  const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
-  const probe = buildSessionRateSeries(after).find((session) => {
+  const probe = buildSessionRateSeries(timed).find((session) => {
     const waited = Date.parse(session.observedAt) - ended;
     return waited >= window.minimumHours * MS_PER_HOUR && waited <= window.withinDays * MS_PER_DAY;
   });
   if (!probe || before.length === 0) return 'NO_DELAYED_PROBE_IN_WINDOW';
   const best = bestBaselineRate(before);
   if (best === 0) return 'BASELINE_RANGE_REACHES_ZERO';
-  return probe.rate < best ? null : 'DELAYED_PROBE_NOT_HELD';
+  const [{ rate }] = buildSessionRateSeries(after.filter(({ sessionId }) => sessionId === probe.sessionId));
+  return rate < best ? null : 'DELAYED_PROBE_NOT_HELD';
+}
+
+/**
+ * Whether the delayed check held only because of one recorded time (8250802210): with the time of one report left out, or of one chance, it does
+ * not hold. The chance is left out as well as the report because a later report of a moment takes the first one's time (behaviourObservations.ts),
+ * so one wrong time is mostly on both coaches' reports. A session with no time left is not placed. `reports` are those the engine timed.
+ */
+export function delayRestsOnOneTime(
+  lesson: Pick<LessonForLabel, 'startedAt' | 'endedAt'>, compared: Compared, reports: readonly BehaviourObservation[], window: LessonLabelRules['delayedProbe'],
+): boolean {
+  if (probeFailure(lesson, compared, window) !== null) return false;
+  const { readingsOf } = collapseToEpisodes(reports);
+  const firstOf = new Map(buildSessionRateSeries(compared.after).map(({ sessionId, observedAt }) => [sessionId, timeOf(observedAt)]));
+  return compared.after.some((chance) => {
+    const reported = readingsOf.get(chance.observationId) ?? [];
+    // With every time of it after the first of its session, it moves nothing.
+    if ([chance, ...reported].every(({ observedAt }) => timeOf(observedAt) > firstOf.get(chance.sessionId)!)) return false;
+    const others = compared.after.filter((each) => each !== chance);
+    return [[], ...reported.map((one) => reported.filter((each) => each !== one))]
+      .some((left) => probeFailure(lesson, compared, window, [...others, ...collapseToEpisodes(left).episodes]) !== null);
+  });
 }
 
 /** What a label is asked for: the lesson, its behaviour, the bar and every lesson on the behaviour. */
@@ -238,8 +269,9 @@ export function decideLessonLabel(input: LessonLabelInput): LessonLabelDecision 
       if (openAlongside(of, lessons).length > 0) reasons.push('OTHER_LESSON_OPEN');
       if (lessons.some((other) => startUnknownTo(of, other))) reasons.push('OTHER_LESSON_START_UNKNOWN');
     }
-    const probe = needs.delayedProbe ? probeFailure(of, policies.labelRules.delayedProbe) : null;
+    const probe = needs.delayedProbe ? probeFailure(of, evaluation.compared ?? { before: [], after: [] }, policies.labelRules.delayedProbe) : null;
     if (probe) reasons.push(probe);
+    else if (needs.delayedProbe && of.look.delayRestsOnOneTime) reasons.push('DELAYED_PROBE_RESTS_ON_ONE_TIME');
     return [...new Set(reasons)];
   };
   const others = lessons.filter((other) => other !== lesson)
