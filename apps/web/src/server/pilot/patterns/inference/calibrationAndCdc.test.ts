@@ -238,4 +238,35 @@ describe('conservative dual-criterion', () => {
     expect(conservativeDualCriterion([5, 6, 5], [1, 1, 1, 1, 1], 'decrease', rule).verdict).toBe('too_few_points');
     expect(conservativeDualCriterion([5, 6, 5, 6, 5], [1, 1, 1], 'decrease', rule).verdict).toBe('too_few_points');
   });
+
+  describe('a point on a line is not beyond it, whichever way the last bit was rounded (ALGO-ENGINE-TIE)', () => {
+    const of = (faults: readonly number[], chances = 6) => faults.map((count) => count / chances);
+    const flat = (rate: number, classes = 10) => Array<number>(classes).fill(rate);
+
+    // Ten times 4/6 has a mean one bit above 4/6, and ten times 3/5 one bit below 3/5. The mean of ten times 3/6 is exact.
+    test.each([['4/6', 4 / 6], ['3/5', 3 / 5], ['3/6', 3 / 6]])('a flat baseline at %s, then the same rate: no point, in either direction', (_name, rate) => {
+      for (const direction of ['decrease', 'increase'] as const) {
+        const result = conservativeDualCriterion(flat(rate), flat(rate, 5), direction, rule);
+        expect(result).toMatchObject({ verdict: 'no_effect', pointsBeyondBothLines: 0, pValue: 1, immediacy: false });
+      }
+    });
+
+    test('one better class after a flat baseline, then the same rate again, is one point and not five', () => {
+      expect(conservativeDualCriterion(flat(4 / 6), of([3, 4, 4, 4, 4]), 'decrease', rule)).toMatchObject({ verdict: 'no_effect', pointsBeyondBothLines: 1, immediacy: true });
+    });
+
+    test('three classes with as many faults as the three before are no jump, however the faults are spread over them', () => {
+      // 0, 1 and 6 of six average one bit more than 0, 3 and 4 of six.
+      const { immediacy } = conservativeDualCriterion([...flat(3 / 6, 5), ...of([0, 1, 6])], of([0, 3, 4, 0, 0]), 'decrease', rule);
+      expect(immediacy).toBe(false);
+    });
+
+    test('a small real difference still counts', () => {
+      // 19 of 30 against 20 of 30, and a rate a millionth lower.
+      for (const rate of [19 / 30, 4 / 6 - 1e-6]) {
+        expect(conservativeDualCriterion(flat(4 / 6), flat(rate, 5), 'decrease', rule)).toMatchObject({ verdict: 'effect', pointsBeyondBothLines: 5, immediacy: true });
+        expect(conservativeDualCriterion(flat(rate), flat(4 / 6, 5), 'increase', rule)).toMatchObject({ verdict: 'effect', pointsBeyondBothLines: 5, immediacy: true });
+      }
+    });
+  });
 });

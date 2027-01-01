@@ -14,9 +14,10 @@ Parity details that matter:
 * Return values are dicts with the TypeScript field names (camelCase), so the
   golden comparison is a plain structural compare.
 * Squares are written ``d * d``. V8 computes ``d ** 2`` as ``d * d``;
-  CPython's ``d ** 2`` can differ from that in the last bit, and a point that
-  sits on a criterion line to the last bit then lands on the other side
-  (ChatGPT review F1; pinned by the ``*-square-rounding*`` vectors).
+  CPython's ``d ** 2`` can differ from that in the last bit (ChatGPT review F1).
+* A point within ``_tie_band`` of a criterion line, or two averages of three
+  that near, are a tie, as in the TypeScript: no last bit decides one (pinned
+  by the ``*-square-rounding*`` and ``*-the-band*`` vectors).
 * Point counts that arrive as whole floats (3.0) are used as integers, as
   JavaScript does; Python refuses a float slice index or range bound.
 * Refusals raise ``TypeError`` with the TypeScript message, word for word.
@@ -34,6 +35,8 @@ from __future__ import annotations
 import math
 import re
 from datetime import datetime
+
+from .recurrence import _tie_band
 
 # The offset is range-checked here: fromisoformat would read "+00:60" as an hour,
 # where JavaScript refuses it (ChatGPT review F5).
@@ -318,7 +321,7 @@ def conservative_dual_criterion(baseline, after, direction, rule: dict) -> dict:
     shift = (-1 if direction == "decrease" else 1) * rule["shiftSd"] * sd
 
     def beyond(value, line):
-        return value < line if direction == "decrease" else value > line
+        return value < line - _tie_band(line) if direction == "decrease" else value > line + _tie_band(line)
 
     points_beyond_both_lines = 0
     for index, value in enumerate(after):
