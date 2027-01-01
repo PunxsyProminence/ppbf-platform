@@ -78,6 +78,8 @@ export interface KeptPiece {
   /** The readings of this piece's own run: the episode's indexes point into them. */
   readonly readings: readonly ImprovementReading[];
   readonly uncounted: readonly UncountedSession[];
+  /** The reports that count for this piece: the setting is read from these only. */
+  readonly counted: readonly BehaviourObservation[];
 }
 
 export type WorkEpisodes =
@@ -138,9 +140,8 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
   const runs = record.executions.map((execution, index) => {
     const start = firstDay(execution.sessionDays);
     const why = start === null ? null : whyNotCounted(record, start);
-    const counted = behaviourReadings({
-      organizationId, athleteId, behaviourKey, asOf, reports: why === null ? [] : record.reports.filter((report) => why.get(report.observationId)?.length === 0),
-    });
+    const reports = why === null ? [] : record.reports.filter((report) => why.get(report.observationId)?.length === 0);
+    const counted = behaviourReadings({ organizationId, athleteId, behaviourKey, asOf, reports });
     if (counted.state !== 'read') return { unreadable: counted.reasons, piece: null };
     const readings = counted.readings.filter((reading) => !split.has(reading.sessionId as string));
     const disputed = counted.allDisputedSessions.filter((session) => !split.has(session.sessionId));
@@ -165,22 +166,24 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
       ...full.splitSessions.map((session) => ({ sessionId: session.sessionId, days: [...session.days], reasons: ['ON_TWO_DAYS' as const] })),
       ...withDay.filter(([sessionId]) => !shown.has(sessionId)).map(([sessionId, day]) => ({ sessionId, days: [day], reasons: reasonsOf(sessionId) })),
     ];
-    return { unreadable: null, piece: { execution, episode: run.episodes[index], readings, uncounted } };
+    return { unreadable: null, piece: { execution, episode: run.episodes[index], readings, uncounted, counted: reports } };
   });
   const unreadable = [...new Set(runs.flatMap((run) => run.unreadable ?? []))];
   if (unreadable.length > 0) return Object.freeze({ state: 'unreadable' as const, reasons: unreadable });
 
-  // Rule 3 across the runs: each run cut the other pieces from its own readings, so one session can be in two kept episodes.
+  // Rule 3 across the kept episodes only (8281437526). Each run also applied it against the other pieces as that run saw them;
+  // an episode it marked READING_SHARED was otherwise usable there, so it is judged again here. No level or change is kept.
   const kept = runs.map((run) => run.piece!);
   const sessionsOf = ({ episode, readings }: KeptPiece) => new Set([...episode.before, ...episode.after].map((i) => readings[i].sessionId));
   const open = kept.filter(({ episode }) => episode.usable || (episode.reasons.length === 1 && episode.reasons[0] === 'READING_SHARED'));
   const uses = new Map<string | null, number>();
   for (const piece of open) for (const sessionId of sessionsOf(piece)) uses.set(sessionId, (uses.get(sessionId) ?? 0) + 1);
-  const pieces = kept.map((piece): KeptPiece => (
-    open.includes(piece) && [...sessionsOf(piece)].some((sessionId) => (uses.get(sessionId) ?? 0) > 1)
-      ? { ...piece, episode: { ...piece.episode, usable: false, reasons: ['READING_SHARED'], startingLevel: null, change: null } }
-      : piece
-  ));
+  const pieces = kept.map((piece): KeptPiece => {
+    const episode = { ...piece.episode, startingLevel: null, change: null };
+    if (!open.includes(piece)) return { ...piece, episode };
+    const shared = [...sessionsOf(piece)].some((sessionId) => (uses.get(sessionId) ?? 0) > 1);
+    return { ...piece, episode: { ...episode, usable: !shared, reasons: shared ? ['READING_SHARED'] : [] } };
+  });
   const rule4: readonly EpisodeReason[] = ['OTHER_WORK_NOT_PLACED', 'OTHER_WORK_IN_SPAN', 'CONFOUNDED'];
   return Object.freeze({
     state: 'read' as const,
@@ -205,13 +208,22 @@ export interface PieceFacts {
   readonly restrictions: readonly DaySpan[];
 }
 
-/** The days the piece is read around: its first reading shown before to its last shown after, or its sessions. */
-export function pieceDays({ episode, readings }: KeptPiece): { readonly fromDay: string; readonly toDay: string } | null {
-  if (episode.firstSessionDay === null || episode.lastSessionDay === null) return null;
-  return {
-    fromDay: episode.before.length > 0 ? readings[episode.before[0]].day : episode.firstSessionDay,
-    toDay: episode.after.length > 0 ? readings[episode.after[episode.after.length - 1]].day : episode.lastSessionDay,
-  };
+/** The readings listed before the work: the last five before its first session, with what rule 2 kept (4.2). */
+const listedBefore = (episode: Episode): number[] => [...new Set([...episode.lastFiveBeforeFirstSession, ...episode.before])].sort((a, b) => a - b);
+
+/**
+ * The days the piece is read around: from its first reading listed, or the fifth session before it with a day, counted or
+ * not, to the last such after it. A session that does not count is listed where a full reading would have reached.
+ */
+export function pieceDays({ episode, readings, uncounted }: KeptPiece): { readonly fromDay: string; readonly toDay: string } | null {
+  const first = episode.firstSessionDay;
+  const last = episode.lastSessionDay;
+  if (first === null || last === null) return null;
+  const sessions = [...readings.map((reading) => [reading.day]), ...uncounted.map((session) => [...session.days].sort())];
+  const before = sessions.map((days) => days[days.length - 1]).filter((day) => day < first).sort().slice(-APPROVED_ATHLETE_LESSON_V1.baselinePoints);
+  const after = sessions.map((days) => days[0]).filter((day) => day > last).sort().slice(0, APPROVED_ATHLETE_LESSON_V1.afterPoints);
+  const days = [first, last, ...before, ...after, ...[...listedBefore(episode), ...episode.after].map((i) => readings[i].day)].sort();
+  return { fromDay: days[0], toDay: days[days.length - 1] };
 }
 
 const overlaps = (span: DaySpan, days: { fromDay: string; toDay: string }): boolean => span.fromDay <= days.toDay && (span.toDay === null || span.toDay >= days.fromDay);
@@ -234,7 +246,7 @@ export function pieceOfWork(piece: KeptPiece, facts: PieceFacts) {
     usable: episode.usable,
     reasons: [...episode.reasons],
     session_days: [...execution.sessionDays].sort(),
-    before: episode.before.map(dated),
+    before: listedBefore(episode).map((i) => ({ ...dated(i), left_out_by_rule_2: !episode.before.includes(i) })),
     after: episode.after.map(dated),
     sessions_without_reading: days === null ? [] : piece.uncounted
       .filter((session) => session.days.some((day) => day >= days.fromDay && day <= days.toDay))

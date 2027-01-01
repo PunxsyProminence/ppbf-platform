@@ -27,7 +27,8 @@ import { type DaySpan, type PieceOfWork, type WorkExecution, pieceOfWork, workEp
 import { listExecutions } from './interventionExecutions';
 import { barFor, listActiveLearningPolicies, type ObserverCalibrationBar } from './learningPolicies';
 import { barInForce, observationFromStored } from './patterns/fromStore';
-import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
+import { readBehaviourReadingsWithReplaced } from './behaviourObservations';
+import { liveRows } from './lessonJudgement';
 import { readHolds } from './retestTraining';
 import { getWeeklyLoadCoverage, getWeeklySessionLoads } from './weeklySessionLoad';
 
@@ -97,7 +98,7 @@ function calibrationBar(policies: Parameters<typeof barInForce>[0]): ObserverCal
   }
 }
 
-type Client = Parameters<typeof readBehaviourReadingsForEvaluation>[0];
+type Client = Parameters<typeof readBehaviourReadingsWithReplaced>[0];
 
 async function behaviourTarget(client: Client, org: string, athleteId: string, behaviourKey: string, asOf: string): Promise<TargetAnswer | null> {
   const key = await queryOne<{ improvement_direction: ImprovementDirection | null }>(
@@ -111,7 +112,8 @@ async function behaviourTarget(client: Client, org: string, athleteId: string, b
       where organization_id = $1 and athlete_id = $2 and row_kind = 'asked' and target_kind = 'behaviour' and behaviour_key = $3`,
     [org, athleteId, behaviourKey],
   );
-  const gymReports = (await readBehaviourReadingsForEvaluation(client, org, behaviourKey)).map(observationFromStored);
+  // Read as the lesson path reads them: only a coach's own revision replaces a report (lessonJudgement.ts liveRows).
+  const gymReports = liveRows(await readBehaviourReadingsWithReplaced(client, org, behaviourKey)).map(observationFromStored);
   const reports = gymReports.filter((report) => report.athleteId === athleteId);
   const record = {
     organizationId: org, athleteId, behaviourKey, asOf, reports, gymReports, executions,
@@ -132,7 +134,7 @@ async function behaviourTarget(client: Client, org: string, athleteId: string, b
   const restrictions: DaySpan[] = (await query<{ start_date: string; last_day: string | null }>(
     `select start_date::text,
             case when release_signed_on is not null then (greatest(release_signed_on, minimum_end_date + 1) - 1)::text end as last_day
-       from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 and voided_at is null`,
+       from pilot.medical_restrictions where organization_id = $1 and athlete_id = $2 and voided_at is null order by start_date, restriction_id`,
     [org, athleteId],
   )).map((row) => ({ fromDay: row.start_date, toDay: row.last_day }));
   const pieces: PieceOfWork[] = [];
@@ -145,7 +147,7 @@ async function behaviourTarget(client: Client, org: string, athleteId: string, b
     });
     const setting = settingStanding({
       organizationId: org, athleteId, behaviourKey, direction: key.improvement_direction, trainedSettingKey: execution.trainedSettingKey,
-      lastSessionDay: episode.lastSessionDay, reports, asOf,
+      lastSessionDay: episode.lastSessionDay, reports: piece.counted, asOf,
     });
     pieces.push(pieceOfWork(piece, { optionName: await optionName(org, execution), costs, setting, holds, restrictions }));
   }

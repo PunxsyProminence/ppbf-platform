@@ -177,7 +177,7 @@ const TABLE_FILES = [
 // improvementRawFacts2.ts (SHADOW_IMPROVE slice 7) takes only the writer's pure pieces, to read saved snapshots its caller
 // passes in: the evaluation check and its refusal, the review point, and two types. It reads nothing, files nothing and
 // opens no window, and nothing may import it until its caller is declared here (see its case below).
-// improvementWorkReadingsLoader.ts (SHADOW_IMPROVE slice 8) takes the same one read of the reports, for the readings around
+// improvementWorkReadingsLoader.ts (SHADOW_IMPROVE slice 8) takes the lesson evaluator's one read of the reports, for the readings around
 // each piece of work; it files nothing and opens no window, and only the staff work-readings route imports it (its case below).
 const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows|Drafts)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
@@ -523,7 +523,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
 
   it('the work readings loader takes one read of the reports, and only the staff work-readings route imports it (SHADOW_IMPROVE slice 8)', () => {
     const text = source(path.join(PILOT_DIR, 'improvementWorkReadingsLoader.ts'));
-    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsForEvaluation } from './behaviourObservations';"]);
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
     expect(text).not.toMatch(/\b(?:import|require)\s*\(/);
     // Every export but a type: these two, and nothing passed on from the writer.
     const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());

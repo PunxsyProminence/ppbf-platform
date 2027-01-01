@@ -88,13 +88,13 @@ const addDays = (day: string, days: number): string => new Date(Date.parse(`${da
 
 let pairs = 0;
 /** One coach's report of one chance, at 15:00 on the gym's clock. */
-async function observe(athlete: string, day: string, coach: string, session: string, chance: string, polarity: string): Promise<void> {
+async function observe(athlete: string, day: string, coach: string, session: string, chance: string, polarity: string, setting = 'context:mitts'): Promise<void> {
   await db.query(
     `insert into pilot.behaviour_observations
        (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity,
         attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
-     values ($1, $2, $3, $4, $5, 'context:mitts', 'controlled', $6, 'athlete', 'probable', 'coach_tag', 'moderate', $7, 'coach', $8)`,
-    [GYM, athlete, KEY, `attempt:${chance}`, `run:${session}`, polarity, coach, parseInstantAsGymTime(`${day}T15:00:00`)!.toISOString()],
+     values ($1, $2, $3, $4, $5, $9, 'controlled', $6, 'athlete', 'probable', 'coach_tag', 'moderate', $7, 'coach', $8)`,
+    [GYM, athlete, KEY, `attempt:${chance}`, `run:${session}`, polarity, coach, parseInstantAsGymTime(`${day}T15:00:00`)!.toISOString(), setting],
   );
 }
 
@@ -169,7 +169,7 @@ async function draft(athleteId: string, gapId: string | null, days: { asked: str
 }
 
 /** A piece of work on the behaviour: drill lin-slip v1 at B, recorded on `recorded`, delivered on `days`. */
-async function work(athleteId: string, id: string, days: string[], recorded: string, options: { decision?: string; corrects?: string } = {}): Promise<void> {
+async function work(athleteId: string, id: string, days: string[], recorded: string, options: { decision?: string; corrects?: string; trained?: string } = {}): Promise<void> {
   if (options.corrects) {
     await db.query(`update pilot.intervention_executions set status = 'superseded' where organization_id = $1 and execution_id = $2`, [GYM, options.corrects]);
   }
@@ -177,11 +177,11 @@ async function work(athleteId: string, id: string, days: string[], recorded: str
     `insert into pilot.intervention_executions
        (organization_id, execution_id, lineage_id, version, supersedes_execution_id, athlete_id, decision_id, protocol_id, protocol_version,
         recorded_by_account_id, actual_start, status, adherence, deviations, stop_change_reason, correction_reason,
-        option_kind, option_lineage_id, option_version, option_demand_level, option_recorded_on, delivered_session_days)
+        option_kind, option_lineage_id, option_version, option_demand_level, option_recorded_on, delivered_session_days, trained_task_context_key)
      values ($1, $2, $3, $4, $5, $6, $7::uuid, 'pro-wr', 1, $8, $9, 'completed', 'delivered_as_planned', '', '', $10,
-             'drill', 'lin-slip', 1, 'B', $11, $12::date[])`,
+             'drill', 'lin-slip', 1, 'B', $11, $12::date[], $13)`,
     [GYM, id, options.corrects ?? id, options.corrects ? 2 : 1, options.corrects ?? null, athleteId, options.decision ?? null, COACH(GYM),
-      parseInstantAsGymTime(`${days[0]}T16:00:00`)!.toISOString(), options.corrects ? 'Made-up correction' : '', recorded, days],
+      parseInstantAsGymTime(`${days[0]}T16:00:00`)!.toISOString(), options.corrects ? 'Made-up correction' : '', recorded, days, options.trained ?? null],
   );
 }
 
@@ -263,8 +263,24 @@ beforeAll(async () => {
   const decided = await decision(ATHLETE);
   await gap(GYM, ATHLETE, 'gap-wr-1');
   await draft(ATHLETE, 'gap-wr-1', { asked: '2026-03-01', chosen: '2026-03-01' }, { decision: decided, on: '2026-03-01' });
-  await work(ATHLETE, 'exe-wr-1', ['2026-03-12'], '2026-03-01', { decision: decided });
-  await work(ATHLETE, 'exe-wr-1b', ['2026-03-12', '2026-03-14'], '2026-03-01', { decision: decided, corrects: 'exe-wr-1' });
+  await work(ATHLETE, 'exe-wr-1', ['2026-03-12'], '2026-03-01', { decision: decided, trained: 'context:drill_assignment' });
+  await work(ATHLETE, 'exe-wr-1b', ['2026-03-12', '2026-03-14'], '2026-03-01', { decision: decided, corrects: 'exe-wr-1', trained: 'context:drill_assignment' });
+  // A coach in no checked pair sees the wanted side in another setting two days after the work: it does not count, so it is
+  // no sighting either.
+  await observe(ATHLETE, '2026-03-17', COACH(GYM), `${ATHLETE}-elsewhere`, `${ATHLETE}-elsewhere`, 'counterexample', 'context:open_floor');
+  // A hold lifted after two days, and a restriction released on 03-09: both ended, both overlap the days read around.
+  await db.query(
+    `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation, placed_by_account_id, placed_by_role,
+       placed_at, status, lifted_at, lifted_by_account_id)
+     values ($1, 'hold-wr-0', $2, 'all_training', 'fatigue', 'Made-up explanation', $3, 'coach', '2026-03-05T15:00:00Z', 'lifted', '2026-03-07T15:00:00Z', $3)`,
+    [GYM, ATHLETE, COACH(GYM)],
+  );
+  await db.query(
+    `insert into pilot.medical_restrictions (organization_id, restriction_id, athlete_id, source, loss_of_consciousness, start_date, minimum_end_date,
+       release_signed_on, release_recorded_by_account_id, release_recorded_by_role, release_recorded_at, recorded_by_account_id, recorded_by_role)
+     values ($1, gen_random_uuid(), $2, 'other', 'none', '2026-03-01', '2026-03-03', '2026-03-09', $3, 'coach', now(), $3, 'coach')`,
+    [GYM, ATHLETE, COACH(GYM)],
+  );
   await db.query(
     `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, reason_text, athlete_explanation, placed_by_account_id, placed_by_role, placed_at)
      values ($1, 'hold-wr-1', $2, 'contact_only', 'medical', 'Private reason words', 'Private explanation words', $3, 'coach', '2026-03-19T15:00:00Z')`,
@@ -347,8 +363,12 @@ describe('the read', () => {
     expect(piece.after.map((each: { day: string }) => each.day)).toEqual(AFTER);
     expect(piece.costs.sessions).toEqual({ known: true, value: 2 });
     // Kind and days only: no reason, explanation, note or source.
-    expect(piece.holds).toEqual([{ kind: 'contact_only', from_day: '2026-03-19', to_day: null }]);
-    expect(piece.restrictions).toEqual([{ from_day: '2026-03-23', to_day: null }]);
+    expect(piece.holds).toEqual([{ kind: 'all_training', from_day: '2026-03-05', to_day: '2026-03-07' }, { kind: 'contact_only', from_day: '2026-03-19', to_day: null }]);
+    // Released on 03-09, past its minimum end: in force to the day before.
+    expect(piece.restrictions).toEqual([{ from_day: '2026-03-01', to_day: '2026-03-08' }, { from_day: '2026-03-23', to_day: null }]);
+    // The setting reads only the reports that count: the unchecked coach's on 03-17 is listed, and is no sighting.
+    expect(piece.setting).toMatchObject({ standing: 'not_known' });
+    expect(piece.sessions_without_reading).toEqual([{ days: ['2026-03-17'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] }]);
     expect(JSON.stringify(read)).not.toMatch(/Private|medical|concussion|under_1_min|change|average|rate/i);
   });
 
@@ -358,6 +378,41 @@ describe('the read', () => {
     await work(TEN, 'exe-wr-ten-0', ['2026-03-12'], '2026-03-01', { decision: decided });
     const read = await answer(`?athlete_id=${TEN}&behaviour_key=${KEY}`);
     expect(read.targets[0].pieces[0]).toMatchObject({ execution_id: 'exe-wr-ten-0', chosen_through_options: false });
+  });
+
+  test('a confounded review on an earlier version of the work removes it by rule 4', async () => {
+    const CONFOUNDED = 'ath-wr-confounded';
+    await athlete(GYM, CONFOUNDED);
+    for (const day of [...BEFORE, ...AFTER]) await reading(CONFOUNDED, day);
+    await work(CONFOUNDED, 'exe-wr-conf', ['2026-03-12', '2026-03-14'], '2026-03-01');
+    await db.query(
+      `insert into pilot.intervention_outcome_reviews
+         (organization_id, review_id, execution_id, performance_result, performance_notes, hypothesis_result, learning_signal, reviewed_by_account_id)
+       values ($1, 'rev-wr-conf', 'exe-wr-conf', 'mixed', 'Made-up note', 'confounded', 'unresolved', $2)`, [GYM, COACH(GYM)],
+    );
+    await work(CONFOUNDED, 'exe-wr-conf-2', ['2026-03-12', '2026-03-14'], '2026-03-01', { corrects: 'exe-wr-conf' });
+    const [target] = (await answer(`?athlete_id=${CONFOUNDED}&behaviour_key=${KEY}`)).targets;
+    expect(target.pieces.map((piece: { execution_id: string; reasons: string[] }) => [piece.execution_id, piece.reasons])).toEqual([['exe-wr-conf-2', ['CONFOUNDED']]]);
+    expect(target.removed_by_rule_4).toBe(1);
+  });
+
+  test('the reports are read as the lesson path reads them: a failed capture that names a report takes nothing away', async () => {
+    const FAILED = 'ath-wr-failed';
+    await athlete(GYM, FAILED);
+    for (const day of [...BEFORE, ...AFTER]) await reading(FAILED, day);
+    await work(FAILED, 'exe-wr-failed', ['2026-03-12', '2026-03-14'], '2026-03-01');
+    await db.query(
+      `insert into pilot.behaviour_observations
+         (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity, attribution_target,
+          attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, supersedes_observation_id)
+       select organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity, attribution_target,
+              attribution_certainty, source_type, 'failed', observer_account_id, author_role, observed_at, observation_id
+         from pilot.behaviour_observations where organization_id = $1 and athlete_id = $2 and session_key = $3`,
+      [GYM, FAILED, `run:${FAILED}-${BEFORE[2]}`],
+    );
+    const [piece] = (await answer(`?athlete_id=${FAILED}&behaviour_key=${KEY}`)).targets[0].pieces;
+    expect(piece.before.map((each: { day: string }) => each.day)).toEqual(BEFORE);
+    expect(piece).toMatchObject({ usable: true, reasons: [] });
   });
 
   test('a gap with no target is not measured by the app; a rule gap on energy is work that cannot be identified', async () => {

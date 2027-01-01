@@ -180,6 +180,30 @@ describe('rule 4 across the runs', () => {
   });
 });
 
+describe('rule 3 is judged across the kept episodes only (8281437526)', () => {
+  test('a piece is not shared with work that is not usable in its own run, though its own run alone would say so', () => {
+    const P_BEFORE = ['2026-01-05', '2026-01-07', '2026-01-09', '2026-01-11', '2026-01-13'];
+    const P_AFTER = ['2026-01-17', '2026-01-19', '2026-01-21', '2026-01-23', '2026-01-25'];
+    const Q_AFTER = ['2026-04-14', '2026-04-16', '2026-04-18', '2026-04-20', '2026-04-22'];
+    const p = work('p', ['2026-01-15'], '2026-01-04');
+    const q = work('q', ['2026-04-12'], '2026-01-18');
+    // Coach-g is checked in December, so it counts for p; in May too few chances are paired, so it does not for q. In p's run,
+    // q's episode takes p's last four readings after it and coach-g's on 04-10, and is usable; in q's own run it is short.
+    const reports = [
+      ...weeklyPair(),
+      ...['2025-12-01', '2025-12-08', '2025-12-15'].flatMap((day) => paired(day, 'coach-g', 'coach-h', 10)),
+      ...['2026-05-04', '2026-05-11'].flatMap((day) => paired(day, 'coach-g', 'coach-h', 2)),
+      ...[...P_BEFORE, ...P_AFTER].map((day) => report(day)),
+      report('2026-04-10', { observerAccountId: 'coach-g' }), report(Q_AFTER[0], { observerAccountId: 'coach-g' }),
+      ...Q_AFTER.slice(1).map((day) => report(day)),
+    ];
+    const [withP, withQ] = read(record(reports, [p, q])).pieces;
+    expect(withQ.episode).toMatchObject({ usable: false, reasons: expect.not.arrayContaining(['READING_SHARED']) });
+    expect(withP.episode).toMatchObject({ usable: true, reasons: [], startingLevel: null, change: null });
+    expect(read(record(reports, [p])).pieces[0].episode.usable).toBe(true);
+  });
+});
+
 describe('what a piece shows', () => {
   const costs = { sessions: { known: true, value: 2 } } as unknown as WorkCosts;
   const facts = (overrides = {}) => ({ optionName: 'Slip line', costs, setting: null, holds: [], restrictions: [], ...overrides });
@@ -188,7 +212,7 @@ describe('what a piece shows', () => {
     const [piece] = read(record(onePiece(), [ONE])).pieces;
     const shown = pieceOfWork(piece, facts());
     expect(JSON.stringify(shown)).not.toMatch(/change|startingLevel|average|rate/i);
-    expect(shown.before[0]).toEqual({ day: BEFORE[0], value: expect.any(Number), chances: 1, shown: expect.any(Number) });
+    expect(shown.before[0]).toEqual({ day: BEFORE[0], value: expect.any(Number), chances: 1, shown: expect.any(Number), left_out_by_rule_2: false });
     expect(shown).toMatchObject({ execution_id: 'w1', usable: true, session_days: ['2026-03-12', '2026-03-14'], option: { name: 'Slip line', version: 1, demand_level: 'B' } });
   });
 
@@ -203,6 +227,32 @@ describe('what a piece shows', () => {
     }));
     expect(shown.holds).toEqual([{ kind: 'contact_only', from_day: '2026-03-20', to_day: null }]);
     expect(shown.restrictions).toEqual([{ from_day: '2026-03-24', to_day: '2026-04-30' }]);
+  });
+
+  test.each([
+    ['with no bar in force', () => record([...onePiece(), report('2026-02-20')], [ONE], { calibration: null }), 'NO_CHECK_IN_FORCE'],
+    ['with no checked pair', () => record([...BEFORE, ...AFTER, '2026-02-20'].map((day) => report(day)), [ONE]), 'COACHES_NOT_CHECKED'],
+  ] as const)('%s, each session a full reading would reach is listed with its reason, and so are the holds and restrictions of those days', (_name, make, reason) => {
+    const [piece] = read(make()).pieces;
+    expect(piece.counted).toEqual([]);
+    const shown = pieceOfWork(piece, facts({
+      holds: [{ kind: 'all_training', fromDay: '2026-03-03', toDay: '2026-03-05' }, { kind: 'all_training', fromDay: '2026-02-19', toDay: '2026-02-21' }],
+      restrictions: [{ fromDay: '2026-03-20', toDay: null }],
+    }));
+    expect(shown).toMatchObject({ before: [], after: [], holds: [{ from_day: '2026-03-03' }], restrictions: [{ from_day: '2026-03-20', to_day: null }] });
+    expect(shown.holds).toHaveLength(1);
+    // The five nearest on each side: 02-20, a sixth before, is past where a full reading would reach.
+    expect(shown.sessions_without_reading).toEqual([
+      ...BEFORE.map((day) => ({ days: [day], phase: 'before', reasons: [reason] })),
+      ...AFTER.map((day) => ({ days: [day], phase: 'after', reasons: [reason] })),
+    ]);
+  });
+
+  test('the last five readings before the first session are listed even where rule 2 leaves some out, each flagged (4.2)', () => {
+    const [piece] = read(record(onePiece(), [work('w1', ['2026-03-12', '2026-03-14'], '2026-03-07')])).pieces;
+    expect(piece.episode.reasons).toContain('TOO_FEW_BEFORE');
+    expect(pieceOfWork(piece, facts()).before.map((each) => [each.day, each.left_out_by_rule_2])).toEqual(BEFORE.map((day) => [day, day < '2026-03-07']));
+    expect(piece.counted).toHaveLength(10);
   });
 
   test('a session with reports but no reading is listed in its phase', () => {
