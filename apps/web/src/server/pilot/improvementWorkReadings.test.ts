@@ -207,7 +207,7 @@ describe('what a piece shows', () => {
 
   test('a session with reports but no reading is listed in its phase', () => {
     const unchecked = new Set(['2026-03-04', '2026-03-18']);
-    const reports = onePiece().map((each) => (unchecked.has(gymDayIso(each.observedAt)) ? { ...each, observerAccountId: 'coach-c' } : each));
+    const reports = onePiece().map((each) => (unchecked.has(gymDayIso(each.observedAt) ?? '') ? { ...each, observerAccountId: 'coach-c' } : each));
     const [piece] = read(record([...reports, report('2026-03-13', { observerAccountId: 'coach-c' })], [ONE])).pieces;
     expect(pieceOfWork(piece, facts()).sessions_without_reading).toEqual([
       { days: ['2026-03-04'], phase: 'before', reasons: ['COACHES_NOT_CHECKED'] },
