@@ -1,0 +1,89 @@
+/* COHORTS: the corridor at the back of the gym. Every room has a door, and its rule is painted on the glass; the levels
+   are the rungs of the ladder that stands at the end; and the card in front asks for one athlete and gives a pass for
+   each room, "Fits" or "Not yet", with the reasons under it. A DESK ROOM: a coach reads this sitting down. Drawn here; no
+   photograph, no logo. Buttons, fields, tags and plaques are the house look's. A colour is never the only sign. */
+
+.room { --t-xs: 17px; --t-sm: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px 34px; align-items: start; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; }
+/* A box or a button reached with Tab, either way, stops clear of the top bar and of the phone's foot bar. */
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+
+@media screen {
+  .top > p { max-width: 74ch; font-size: 18px; line-height: 1.45; }
+
+  .card.card label { font-size: 17.5px; }
+  .name { padding-bottom: 8px; border-bottom: 4px solid #17100b; font-size: 28px; }
+  .small.small.small { font: 400 22px/1.16 var(--head); letter-spacing: .01em; overflow-wrap: anywhere; text-transform: uppercase; }
+  .says { font-size: 17.5px; line-height: 1.45; overflow-wrap: anywhere; }
+
+  /* The card in front: heavy manila, a brass eyelet in its corner, thumbed grey along the foot. */
+  .card.card { position: relative; padding: 28px 28px 32px; background: radial-gradient(circle at calc(100% - 32px) 32px, #2b1c10 0 7px, #b98a3a 8px 13px, #6d4c17 14px 15px, transparent 16px), linear-gradient(transparent calc(100% - 60px), rgb(60 40 20 / .22)), #dec48e url('/look/manila.webp') 0 0 / 512px; box-shadow: inset 0 0 34px rgb(120 84 40 / .28), 0 3px 0 #a98d58, 0 14px 20px rgb(0 0 0 / .6); }
+  .card > .name { padding-right: 44px; }
+  .ask, .fields { display: flex; flex-wrap: wrap; align-items: end; gap: 16px 18px; margin-top: 20px; }
+  .ask > div { flex: 0 1 380px; min-width: 0; }
+  .room :is(input, select) { width: 100%; min-width: 0; font-size: 18px; }
+  .report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 26px; padding-top: 24px; border-top: 3px dashed #4a3e30; }
+  .time { font: 800 20px/1.35 var(--font-body); }
+  .levels { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .level { max-width: 100%; padding: 8px 14px; border: 2px solid #17100b; border-left-width: 10px; background: #fbf6e8; font-size: 17.5px; font-weight: 700; overflow-wrap: anywhere; }
+  .set { padding: 18px 20px 24px; border: 3px solid #17100b; background: rgb(255 253 244 / .6); }
+  .fields > div { flex: 1 1 210px; min-width: 0; }
+  .fields > div:nth-of-type(3) { flex: 3 1 260px; }
+
+  .bad.bad { margin-top: 16px; padding: 12px 16px; border: 3px solid #6b2a04; border-left-width: 14px; background: #ffe2bf; color: #6b2a04; font-size: 18px; font-weight: 700; line-height: 1.4; }
+  .done { margin-top: 16px; padding: 11px 16px; border-left: 12px solid #17100b; background: #fbf6e8; font-size: 18px; font-weight: 700; line-height: 1.4; }
+
+  /* A pass for each room. The word is stamped on its stub; one that fits is a whole ticket, one that does not is an outline. */
+  .passes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-items: start; gap: 18px; margin: 0; padding: 0; list-style: none; }
+  .pass { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; justify-items: start; min-width: 0; padding: 18px 18px 22px; }
+  .fits { border: 4px solid #1c5230; background: linear-gradient(#1c5230, #1c5230) 0 0 / 100% 7px no-repeat, #fbf6e8; box-shadow: 0 7px 10px rgb(60 40 20 / .45); }
+  .notYet { border: 4px dashed #574937; background: rgb(255 253 244 / .42); }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; width: 100%; }
+  .head > :first-child { flex: 1 1 150px; min-width: 0; }
+  .mark { padding: 4px 13px 5px; font: 400 20px/1.2 var(--head); letter-spacing: .05em; text-transform: uppercase; }
+  .fits .mark { border: 4px double #1c5230; background: #dcefd9; color: #1c5230; rotate: -2deg; }
+  .notYet .mark { border: 3px solid #3b3126; background: #e9e1cd; color: #3b3126; }
+  .needs { padding-left: 12px; border-left: 6px solid #17100b; font-size: 17.5px; font-weight: 700; line-height: 1.4; }
+  .why { display: grid; gap: 7px; width: 100%; margin: 0; padding: 0 0 0 20px; list-style: square; }
+  .reason { font-size: 17.5px; line-height: 1.4; overflow-wrap: anywhere; }
+  .signed { font: 400 18px/1.4 var(--typed); overflow-wrap: anywhere; }
+  .pass > :is(.bad, .done) { width: 100%; margin: 0; }
+
+  /* The corridor. */
+  .hall, .climb { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-content: start; }
+  .sign { font-size: 32px; }
+  .slip.slip { justify-self: start; max-width: 100%; margin: 0; padding: 14px 20px; background: #f6f2e6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .55); font-size: 18px; line-height: 1.45; }
+  .failed.failed { border: 4px solid #6b2a04; border-left-width: 16px; background: #ffe2bf; }
+  .what { margin-bottom: 6px; color: #6b2a04; font-size: 19px; font-weight: 800; }
+
+  /* A door: a wooden frame round a pane of rubbed glass, a kick plate at the foot, a china knob. */
+  .doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 30px 26px; }
+  .door.door { --foot: 104px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-height: 330px; padding: 26px 22px 24px; border: 24px solid transparent; border-bottom-width: var(--foot); background: linear-gradient(118deg, transparent 18%, rgb(255 255 255 / .5) 19% 25%, transparent 26% 60%, rgb(255 255 255 / .28) 61% 64%, transparent 65%) padding-box, radial-gradient(ellipse at 50% 40%, #f0f1e6, #dbe0d3 62%, #b9c1b4) padding-box, linear-gradient(90deg, rgb(255 226 170 / .16) 0 3px, transparent 4px calc(100% - 5px), rgb(0 0 0 / .6)) border-box, linear-gradient(rgb(18 10 5 / .1), rgb(18 10 5 / .5)) border-box, #5b3820 url('/class-board/wood-wall.webp') center / 620px border-box; box-shadow: inset 0 0 0 4px #1d1008, inset 0 6px 14px rgb(30 38 34 / .55), 0 0 0 4px #1d1008, 0 18px 24px rgb(0 0 0 / .65); }
+  .door::before { content: ''; position: absolute; right: -22px; bottom: -40px; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #fff 0 3px, #ece6d4 8px, #9b937c 14px); box-shadow: 0 0 0 4px #7a5a20, 0 0 0 6px #1d1008, 3px 7px 7px rgb(0 0 0 / .65); }
+  .door::after { content: ''; position: absolute; inset: auto -8px calc(16px - var(--foot)); height: 42px; border: 1px solid #1d1008; background: radial-gradient(circle at 9px 9px, #3b2a0c 0 2px, transparent 3px), radial-gradient(circle at calc(100% - 9px) 9px, #3b2a0c 0 2px, transparent 3px), linear-gradient(100deg, rgb(255 244 200 / .5), transparent 26% 62%, rgb(255 244 200 / .28) 70%, transparent), #9a7430; }
+  .painted { font-size: 29px; overflow-wrap: anywhere; }
+  .rule.rule { padding-block: 7px; border-block: 3px solid #17100b; font: 400 24px/1.16 var(--head); letter-spacing: .02em; }
+  .door .head > span { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+
+  /* The ladder: two ash rails and a tread for each level, trodden pale in the middle. */
+  .ladder { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; margin: 0; padding: 26px 0 34px; list-style: none; background: linear-gradient(90deg, #3a2210, #a87a46 22%, #8a5d30 70%, #2e1a0b) 24px 0 / 24px 100% no-repeat, linear-gradient(90deg, #3a2210, #a87a46 22%, #8a5d30 70%, #2e1a0b) calc(100% - 24px) 0 / 24px 100% no-repeat; }
+  .rung.rung { padding: 15px 20px 18px; border: 0; border-bottom: 7px solid #4a2d14; background: radial-gradient(ellipse at 50% 45%, rgb(255 246 220 / .62), transparent 72%), radial-gradient(circle at 12px 14px, #3a2210 0 3px, transparent 4px), radial-gradient(circle at calc(100% - 12px) 14px, #3a2210 0 3px, transparent 4px), repeating-linear-gradient(1deg, rgb(90 54 20 / .16) 0 2px, transparent 2px 9px), #cda66d; box-shadow: 0 9px 12px rgb(0 0 0 / .6); }
+  .step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px; }
+  .step > h3 { flex: 1 1 140px; min-width: 0; }
+
+  @media (min-width: 1100px) {
+    .room { grid-template-columns: minmax(0, 1fr) 390px; }
+    .room > :is(.top, .card) { grid-column: 1 / -1; }
+    .hall:last-child { grid-column: 1 / -1; }
+  }
+  @media (max-width: 620px) {
+    .card.card { padding: 22px 16px 26px; }
+    .set { padding-inline: 14px; }
+    .ask > :is(div, button), .fields > button { flex: 1 1 100%; justify-content: center; }
+    .door.door { border-width: 18px 16px var(--foot); padding-inline: 16px; }
+    .door::before { right: -16px; }
+  }
+}
+@media (forced-colors: active) { .card.card, .door.door, .rung.rung, .pass, .slip.slip { border: 2px solid; } .notYet { border-style: dashed; } }
+/* On paper: the rooms with their rules, and the ladder. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .door, .rung, .pass { margin-top: 10px; padding: 8px 0; border-top: 1px solid #000; break-inside: avoid; } }

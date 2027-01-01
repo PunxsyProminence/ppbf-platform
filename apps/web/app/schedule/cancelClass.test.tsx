@@ -76,7 +76,7 @@ function posts(fetchMock: jest.Mock): Record<string, unknown>[] {
 }
 
 function rowFor(title: string): HTMLElement {
-  const row = screen.getByText(title).closest('div.mat-leather--raised');
+  const row = screen.getByText(title).closest('[data-class-row]');
   if (!(row instanceof HTMLElement)) throw new Error(`no row for ${title}`);
   return row;
 }

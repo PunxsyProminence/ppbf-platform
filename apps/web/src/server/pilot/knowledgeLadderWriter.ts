@@ -387,8 +387,10 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
   'tiers@3': 'b7d7ac8229beea030b6fd57c721fe9edcba6fb00dbc7f0fcd5b3814d495fc05e',
   // A tap in a pose draft that is not closed is left out of the evidence read (ALGO-POSE-SLICE-3A).
   'tiers@4': '4276b3dddfd816ae50b3cf604ab42c2adc1de7cab910fb82a9ed6f4fe5bca265',
+  // Chances at one instant keep one order, and the latest misses are counted an instant at a time (ALGO-TIER-TIES).
+  'tiers@5': '42bcc329b869402bf5bbb0551486a0ec9dfff0bbd1007bc3a0c14fda183c7afb',
 });
-export const PATTERN_ENGINE_VERSION = 'tiers@4';
+export const PATTERN_ENGINE_VERSION = 'tiers@5';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts

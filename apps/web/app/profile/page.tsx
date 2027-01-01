@@ -2,6 +2,8 @@
 
 import ProfileSettings from '@/components/ProfileSettings';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
+import locker from '@/components/ProfileLocker.module.css';
 import { useRoomNames } from '@/src/client/roomNames';
 
 /**
@@ -24,6 +26,7 @@ export default function ProfilePage() {
   // The page's title and its door's label read one name, the gym's word for
   // this card (lane W4-9, RN-3; OW27-15; OD-2026-10-17-001 item 1).
   const names = useRoomNames();
+  const newLook = useRoomLook('myProfile') === 'new';
   const title = names.name('card:your-profile');
   return (
     <RoleStandaloneView
@@ -36,7 +39,7 @@ export default function ProfilePage() {
       room="office"
       breadcrumbs={[{ label: title }]}
     >
-      <div className="mx-auto w-full max-w-[987px] px-[var(--s5)] py-[var(--s6)]">
+      <div className={newLook ? locker.page : 'mx-auto w-full max-w-[987px] px-[var(--s5)] py-[var(--s6)]'}>
         <ProfileSettings />
       </div>
     </RoleStandaloneView>

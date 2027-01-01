@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { isOrganizationAdminSessionRole, usePilotSession, type PilotSessionRole } from '@/components/usePilotSession';
@@ -28,6 +29,7 @@ import {
   type EvidenceApprovalState,
   type EvidenceVerificationState,
 } from './researchLabels';
+import s from './ReadingDesk.module.css';
 
 interface ShadowResearchItem {
   event_id: number;
@@ -212,7 +214,24 @@ const GAP_DOOR_WORDS = {
   chosen: (title: string) => `"${title}" is chosen above. Submit it to attach it to this gap; it answers nothing until evidence review says so.`,
 };
 
+/** In the new look the tabs and what is on them lie on the reading desk; in the old one nothing stands round them. */
+function OnTheDesk({ drawn, children }: { readonly drawn: boolean; readonly children: ReactNode }) {
+  return drawn ? <div className={s.desk}><div className={`${s.ground} ${s.inbox}`}>{children}</div></div> : children;
+}
+
+/** The panel that takes a source's text keeps its own shared parts; in the new look its small print is set bigger. */
+function OnASheet({ drawn, children }: { readonly drawn: boolean; readonly children: ReactNode }) {
+  return drawn ? <div className={s.textin}>{children}</div> : children;
+}
+
 export default function ResearchIntakePage() {
+  // The page's own drawing in the new look: the reading desk that /research/chat and /research/review share. One page, two
+  // drawings: the reads, the actions and the words are the same lines below. What SHADOW wrote down by itself is on cards
+  // off a machine; a question somebody asked is on a card in a brass frame.
+  const newLook = useRoomLook('researchDesk') === 'new';
+  const hang = (old: string, desk: string, paper = false) =>
+    newLook ? { className: desk, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const heading = newLook ? { className: 't-command' } : { className: 't-command', style: { fontSize: 'var(--t-md)' } };
   // RINT-05b (OD-2026-10-02-013 1B; OD-2026-10-02-015 D2/D3). The platform
   // owner's curator block works the platform shelf and only that shelf: every
   // Library read and write below names shelf 'platform' for it, and the
@@ -278,6 +297,13 @@ export default function ResearchIntakePage() {
   // N6-02-Q1 A). '' means none picked.
   const [closingSubmissionId, setClosingSubmissionId] = useState('');
   const [closingError, setClosingError] = useState<string | null>(null);
+  // The button that was pressed goes away with its field. In the new look the keyboard then goes to the card, which now says
+  // Resolved: only when it was left on nothing, never from somebody who has gone on to something else.
+  const [resolvedCard, setResolvedCard] = useState<{ id: number } | null>(null);
+  useEffect(() => {
+    if (!newLook || !resolvedCard || (document.activeElement && document.activeElement !== document.body)) return;
+    document.getElementById(`research-requirement-${resolvedCard.id}`)?.focus();
+  }, [newLook, resolvedCard]);
   // The sources submitted against each requirement, read on demand for staff
   // ('unread' when the read was refused or failed).
   const [submissionsFor, setSubmissionsFor] = useState<Record<number, RequirementSubmission[] | 'unread'>>({});
@@ -298,14 +324,17 @@ export default function ResearchIntakePage() {
   // Mirrors answeringId for the async registration: a source registered under
   // one card is chosen only if that card is still the one being answered.
   const answeringIdRef = useRef<number | null>(null);
+  // Counts each time the answer form is opened or shut, so a source answered late never shuts one opened since.
+  const answerFormRef = useRef(0);
   const setAnsweringId = (id: number | null) => {
     answeringIdRef.current = id;
+    answerFormRef.current += 1;
     setAnsweringIdState(id);
     setGapDoor(null);
     setHeldSource(null);
   };
   const [answerDraft, setAnswerDraft] = useState({ sourceId: '', doi: '', provider: '', note: '' });
-  const [answerBusy, setAnswerBusy] = useState(false);
+  const [answerBusyIds, setAnswerBusyIds] = useState<ReadonlySet<number>>(new Set());
   // Scoped to one requirement so a message from card A never renders under
   // card B when several gaps are open at once.
   const [answerMessage, setAnswerMessage] = useState<{ forId: number; text: string } | null>(null);
@@ -320,6 +349,13 @@ export default function ResearchIntakePage() {
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const [generalBusy, setGeneralBusy] = useState(false);
   const [generalMessage, setGeneralMessage] = useState('');
+  // In the new look what came back for a corrected label is said on that source's own card, under its id: never beside the
+  // form, where an answer that comes late would read as being about the form or about another source.
+  const [corrections, setCorrections] = useState<Record<string, string>>({});
+  const sayCorrected = (sourceId: string, text: string) => {
+    if (newLook) setCorrections((current) => ({ ...current, [sourceId]: text }));
+    else if (text) setGeneralMessage(text);
+  };
   // One id per registration, kept until the server confirms it (L54). A retry
   // after a lost answer sends the same id and gets the source already saved,
   // never a second one.
@@ -328,7 +364,8 @@ export default function ResearchIntakePage() {
   // sends what the first request sent. An edited draft under the same id would
   // be answered with the source the first request saved, and the edit lost.
   const [generalUnconfirmed, setGeneralUnconfirmed] = useState(false);
-  const [reclassifyingId, setReclassifyingId] = useState<string | null>(null);
+  // Every source whose correction is on its way: one answered never lets go of another.
+  const [reclassifyingIds, setReclassifyingIds] = useState<ReadonlySet<string>>(new Set());
   // The correction list reads a SERVER-FILTERED general-research page, not a
   // client-side sift of the newest-200 overall list -- in a corpus of
   // thousands, a general source would otherwise fall out of the window and
@@ -503,6 +540,7 @@ export default function ResearchIntakePage() {
     return { sources: all, truncated: beyond === null || beyond.length > 0 };
   };
 
+  const generalReadsRef = useRef({ asked: 0, shown: 0 });
   const refreshCuratorSources = async (signal?: AbortSignal) => {
     const loaded = await fetchSources(signal);
     if (loaded !== null && !signal?.aborted) {
@@ -512,9 +550,25 @@ export default function ResearchIntakePage() {
     return loaded;
   };
 
+  // Two re-reads can come back in the other order: a list asked for before the one shown is not put over it.
   const refreshGeneralSources = async (signal?: AbortSignal) => {
+    const asked = ++generalReadsRef.current.asked;
     const general = await fetchSourcesPage(signal, true, 0);
-    if (general !== null && !signal?.aborted) setGeneralSources(general);
+    if (general !== null && !signal?.aborted && asked > generalReadsRef.current.shown) {
+      generalReadsRef.current.shown = asked;
+      setGeneralSources(general);
+    }
+    return general;
+  };
+
+  // What was sent is in by now. A list that does not come back is said as that, never as a save that failed.
+  const reread = async (saved: string, ...reads: readonly (() => Promise<unknown>)[]): Promise<string> => {
+    try {
+      for (const read of reads) if ((await read()) === null) throw new Error('not read');
+      return saved;
+    } catch {
+      return `${saved} The list could not be read again, so this screen may not show it.`;
+    }
   };
 
   useEffect(() => {
@@ -626,15 +680,15 @@ export default function ResearchIntakePage() {
         // before either check).
         generalRequestIdRef.current = null;
         setGeneralUnconfirmed(false);
-        setGeneralMessage(publicationTaken
+        const taken = publicationTaken
           ? SOURCE_REGISTRATION_WORDS.publicationTaken(takenBy)
-          : SOURCE_REGISTRATION_WORDS.urlTaken(takenBy));
+          : SOURCE_REGISTRATION_WORDS.urlTaken(takenBy);
+        setGeneralMessage(taken);
         // Under Answer a Gap the held source is offered as the choice.
         if (forRequirementId !== undefined && typeof heldId === 'string') {
           setHeldSource({ forId: forRequirementId, source_id: heldId, title: takenBy });
         }
-        await refreshCuratorSources();
-        await refreshGeneralSources();
+        setGeneralMessage(await reread(taken, refreshCuratorSources, refreshGeneralSources));
         return;
       }
       if (response.status >= 500) {
@@ -649,11 +703,11 @@ export default function ResearchIntakePage() {
       setGeneralUnconfirmed(false);
       setGeneralDraft({ title: '', sourceType: 'peer_reviewed', url: '', classification: '', doi: '', provider: '', filename: '' });
       setProvenanceDraft(EMPTY_PROVENANCE_DRAFT);
-      setGeneralMessage(payload.recovered === true
+      const registered = payload.recovered === true
         ? SOURCE_REGISTRATION_WORDS.recovered
-        : 'Source registered and classified. Evidence review still decides what becomes citable.');
-      await refreshCuratorSources();
-      await refreshGeneralSources();
+        : 'Source registered and classified. Evidence review still decides what becomes citable.';
+      setGeneralMessage(registered);
+      setGeneralMessage(await reread(registered, refreshCuratorSources, refreshGeneralSources));
       // Under Answer a Gap the new source becomes the one to link; the link
       // call (Submit source) stays the only thing that makes a submission.
       if (forRequirementId !== undefined && typeof payload.source?.source_id === 'string') {
@@ -671,7 +725,8 @@ export default function ResearchIntakePage() {
   }
 
   async function handleReclassify(sourceId: string, classificationDomain: string) {
-    setReclassifyingId(sourceId);
+    setReclassifyingIds((current) => new Set(current).add(sourceId));
+    sayCorrected(sourceId, '');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/library/sources`, {
         credentials: 'include',
@@ -683,12 +738,11 @@ export default function ResearchIntakePage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Reclassification failed (${response.status})`);
       }
-      await refreshGeneralSources();
-      setGeneralMessage('Classification corrected.');
+      sayCorrected(sourceId, await reread('Classification corrected.', refreshGeneralSources));
     } catch (error) {
-      setGeneralMessage(error instanceof Error ? error.message : 'Unable to correct the classification.');
+      sayCorrected(sourceId, error instanceof Error ? error.message : 'Unable to correct the classification.');
     } finally {
-      setReclassifyingId(null);
+      setReclassifyingIds((current) => new Set([...current].filter((id) => id !== sourceId)));
     }
   }
 
@@ -697,7 +751,8 @@ export default function ResearchIntakePage() {
       setAnswerMessage({ forId: requirementId, text: 'Pick the library source that answers this requirement.' });
       return;
     }
-    setAnswerBusy(true);
+    setAnswerBusyIds((current) => new Set(current).add(requirementId));
+    const form = answerFormRef.current;
     try {
       const provenance: Record<string, string> = {};
       if (answerDraft.doi.trim()) provenance.doi_or_pmid = answerDraft.doi.trim();
@@ -718,8 +773,11 @@ export default function ResearchIntakePage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Submission failed (${response.status})`);
       }
-      setAnsweringId(null);
-      setAnswerDraft({ sourceId: '', doi: '', provider: '', note: '' });
+      // Only the form it was sent from: the words in one opened since are somebody's, and not sent yet.
+      if (answerFormRef.current === form) {
+        setAnsweringId(null);
+        setAnswerDraft({ sourceId: '', doi: '', provider: '', note: '' });
+      }
       setAnswerMessage({ forId: requirementId, text: 'Source submitted. It answers nothing until evidence review says so.' });
       await refreshAnswerStates(requirements.map((item) => item.research_requirement_id));
       // A list already shown would otherwise miss the source just attached.
@@ -727,7 +785,7 @@ export default function ResearchIntakePage() {
     } catch (error) {
       setAnswerMessage({ forId: requirementId, text: error instanceof Error ? error.message : 'Unable to submit the source.' });
     } finally {
-      setAnswerBusy(false);
+      setAnswerBusyIds((current) => new Set([...current].filter((id) => id !== requirementId)));
     }
   }
 
@@ -839,6 +897,7 @@ export default function ResearchIntakePage() {
         setClosingId(null);
         setClosingNote('');
         setClosingSubmissionId('');
+        setResolvedCard({ id: researchRequirementId });
       }
       setSubmitMessage('Research requirement resolved.');
     } catch (error) {
@@ -866,7 +925,7 @@ export default function ResearchIntakePage() {
   // tab and, for curators, under Answer a Gap (#345 PR "F"; forRequirementId).
   const renderRegistrationForm = (forRequirementId?: number) => (
     <>
-      <div className="grid gap-[var(--s3)] md:grid-cols-2">
+      <div {...hang('grid gap-[var(--s3)] md:grid-cols-2', `${s.fields} ${s.twos}`)}>
         <label className="field md:col-span-2">
           <span className="t-label">Title</span>
           <input className="input" value={generalDraft.title} disabled={generalUnconfirmed}
@@ -919,7 +978,7 @@ export default function ResearchIntakePage() {
           onOpenChange={setProvenanceOpen}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-[var(--s4)]">
+      <div {...hang('flex flex-wrap items-center gap-[var(--s4)]', s.press)}>
         <button type="button" className="btn" disabled={generalBusy} onClick={() => void handleRegisterGeneral(forRequirementId)}>
           {generalBusy ? 'Registering…' : 'Register general research'}
         </button>
@@ -995,15 +1054,15 @@ export default function ResearchIntakePage() {
           them. Same seam .ge-floorboard and .ge-locker use. The children below
           are deliberately NOT re-indented: a 400-line whitespace diff would
           have buried the fact that nothing else moved in that pass. */}
-      <div className="ge-file">
-      <header className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]">
+      <div className={newLook ? undefined : 'ge-file'}>
+      <header {...hang('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.masthead)}>
+        <div {...hang('mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]', s.top)}>
           <div>
             <p className="t-eyebrow">Research Intake</p>
-            <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
               Research Inbox
             </h1>
-            <p className="t-body mt-[var(--s3)] max-w-[64ch]">
+            <p {...hang('t-body mt-[var(--s3)] max-w-[64ch]', s.lead)}>
               SHADOW research projection showing requirements, gaps, evidence labels, and review state.
             </p>
           </div>
@@ -1028,7 +1087,7 @@ export default function ResearchIntakePage() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]', s.room)}>
         <DevelopmentPipelineBanner currentStage="research" />
 
         <section aria-label="Research intake status" className="flex flex-wrap gap-[var(--s3)]">
@@ -1042,18 +1101,19 @@ export default function ResearchIntakePage() {
         {/* Above the tabs, as before them: a failed projection read is said
             whichever tab is open. */}
         {errorMessage ? (
-          <section role="alert" className="mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]">
+          <section role="alert" {...hang('mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]', s.failed, true)}>
             <span className="badge badge--restricted">
               <i>▲</i>Projection Unavailable
             </span>
-            <p className="t-body mt-[var(--s3)]">{errorMessage}</p>
+            <p {...hang('t-body mt-[var(--s3)]', '')}>{errorMessage}</p>
           </section>
         ) : null}
 
+        <OnTheDesk drawn={newLook}>
         <div
           role="tablist"
           aria-label="Research workflows"
-          className="flex flex-wrap gap-[var(--s2)]"
+          {...hang('flex flex-wrap gap-[var(--s2)]', s.tabs)}
           onKeyDown={(event) => {
             const at = visibleTabs.findIndex((item) => item.key === shownTab);
             const target: Record<string, number> = {
@@ -1093,10 +1153,10 @@ export default function ResearchIntakePage() {
           id="research-panel-intake"
           aria-labelledby="research-tab-intake"
           hidden={shownTab !== 'intake'}
-          className="space-y-[var(--s5)]"
+          {...hang('space-y-[var(--s5)]', s.panel)}
         >
         {!errorMessage && projectionLoading ? (
-          <section aria-busy="true" className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
+          <section aria-busy="true" {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)}>
             {/* .working pins --brass-300 (tuned for leather, ~1.2:1 on paper).
                 --brass-800 is the rung .mat-paper already restates .t-eyebrow
                 to for the same reason; the ◴ glyph is a ::before on this
@@ -1106,70 +1166,70 @@ export default function ResearchIntakePage() {
         ) : null}
 
         {!errorMessage && !projectionLoading && items.length === 0 ? (
-          <section className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
-            <p className={PAPER_LABEL}>Empty State</p>
-            <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
+          <section {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)}>
+            <p {...hang(PAPER_LABEL, s.kind)}>Empty State</p>
+            <p {...hang('t-typed mt-[var(--s2)] text-[length:var(--t-sm)]', '')}>
               No SHADOW research projection items exist for this organization yet.
             </p>
           </section>
         ) : null}
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.part)}>
+          <h2 {...heading}>
             Review State Summary
           </h2>
-          <div className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2 xl:grid-cols-4">
+          <div {...hang('mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2 xl:grid-cols-4', s.summary)}>
             {[
               { label: 'Pending', value: shownCount(counts.pending) },
               { label: 'Approved', value: shownCount(counts.approved) },
               { label: 'Rejected', value: shownCount(counts.rejected) },
               { label: 'Promoted', value: shownCount(counts.promoted) },
             ].map((entry) => (
-              <article key={entry.label} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                <p className="t-label">{entry.label}</p>
-                <p className="t-data t-data--lg mt-[var(--s2)]">{entry.value}</p>
+              <article key={entry.label} {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.count, true)} {...(newLook ? { 'data-own': true } : {})}>
+                <p {...hang('t-label', '')}>{entry.label}</p>
+                <p {...hang('t-data t-data--lg mt-[var(--s2)]', 't-data')}>{entry.value}</p>
               </article>
             ))}
           </div>
         </section>
 
-        <section className="space-y-[var(--s4)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+        <section {...hang('space-y-[var(--s4)]', s.part)}>
+          <h2 {...heading}>
             <span className="text-[color:var(--hide-900)]">Research Intake Cards</span>
           </h2>
-          <div className="grid gap-[var(--s4)] lg:grid-cols-2">
+          <div {...hang('grid gap-[var(--s4)] lg:grid-cols-2', s.cards)}>
             {items.map((item) => {
               const badge = REVIEW_STATE_BADGES[item.review_state];
               return (
-                <article key={item.event_id} className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s5)]">
-                  <span className="pin pin--brass" aria-hidden="true" />
-                  <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
-                    <p className="t-typed text-[length:var(--t-md)] font-bold">{item.source_event_name}</p>
+                <article key={item.event_id} {...hang('relative mat-paper rounded-[var(--r-sm)] p-[var(--s5)]', s.punched, true)}>
+                  {newLook ? null : <span className="pin pin--brass" aria-hidden="true" />}
+                  <div {...hang('flex flex-wrap items-start justify-between gap-[var(--s3)]', s.about)}>
+                    <p {...hang('t-typed text-[length:var(--t-md)] font-bold', s.event)}>{item.source_event_name}</p>
                     <span className={badge.className}>
                       <i>{badge.glyph}</i>
                       {badge.label}
                     </span>
                   </div>
-                  <dl className="mt-[var(--s4)] grid gap-x-[var(--s4)] gap-y-[var(--s3)] sm:grid-cols-2">
+                  <dl {...hang('mt-[var(--s4)] grid gap-x-[var(--s4)] gap-y-[var(--s3)] sm:grid-cols-2', s.facts)}>
                     <div>
-                      <dt className={PAPER_LABEL}>Requirement</dt>
-                      <dd className="t-typed mt-[var(--s1)] text-[length:var(--t-sm)]">{item.requirement || 'Not provided'}</dd>
+                      <dt {...hang(PAPER_LABEL, '')}>Requirement</dt>
+                      <dd {...hang('t-typed mt-[var(--s1)] text-[length:var(--t-sm)]', '')}>{item.requirement || 'Not provided'}</dd>
                     </div>
                     <div>
-                      <dt className={PAPER_LABEL}>Knowledge Gap</dt>
-                      <dd className="t-typed mt-[var(--s1)] text-[length:var(--t-sm)]">{item.knowledge_gap || 'Not provided'}</dd>
+                      <dt {...hang(PAPER_LABEL, '')}>Knowledge Gap</dt>
+                      <dd {...hang('t-typed mt-[var(--s1)] text-[length:var(--t-sm)]', '')}>{item.knowledge_gap || 'Not provided'}</dd>
                     </div>
                     <div>
-                      <dt className={PAPER_LABEL}>Evidence Label</dt>
-                      <dd className="t-typed mt-[var(--s1)] text-[length:var(--t-sm)]">{item.evidence_label || 'Not provided'}</dd>
+                      <dt {...hang(PAPER_LABEL, '')}>Evidence Label</dt>
+                      <dd {...hang('t-typed mt-[var(--s1)] text-[length:var(--t-sm)]', '')}>{item.evidence_label || 'Not provided'}</dd>
                     </div>
                     <div>
-                      <dt className={PAPER_LABEL}>Source Status</dt>
-                      <dd className="t-typed mt-[var(--s1)] text-[length:var(--t-sm)]">{item.source_status}</dd>
+                      <dt {...hang(PAPER_LABEL, '')}>Source Status</dt>
+                      <dd {...hang('t-typed mt-[var(--s1)] text-[length:var(--t-sm)]', '')}>{item.source_status}</dd>
                     </div>
                   </dl>
-                  <div className="mt-[var(--s4)] flex flex-wrap items-center justify-between gap-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s4)]">
-                    <p className={PAPER_LABEL}>Next: Evidence Review</p>
+                  <div {...hang('mt-[var(--s4)] flex flex-wrap items-center justify-between gap-[var(--s3)] border-t border-[color:rgba(51,41,27,.26)] pt-[var(--s4)]', s.next)}>
+                    <p {...hang(PAPER_LABEL, '')}>Next: Evidence Review</p>
                     {opensEvidence ? (
                       <Link href="/evidence" className="btn">
                         Evidence Review Queue
@@ -1189,15 +1249,15 @@ export default function ResearchIntakePage() {
           id="research-panel-needs_evidence"
           aria-labelledby="research-tab-needs_evidence"
           hidden={shownTab !== 'needs_evidence'}
-          className="space-y-[var(--s5)]"
+          {...hang('space-y-[var(--s5)]', s.panel)}
         >
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]', s.part)}>
+          <h2 {...heading}>
             Operational Research Requirements
           </h2>
           {mayFileRequirement(session.role) && (
-            <form onSubmit={handleCreateRequirement} className="space-y-[var(--s4)]">
-              <div className="grid gap-[var(--s4)] md:grid-cols-2">
+            <form onSubmit={handleCreateRequirement} {...hang('space-y-[var(--s4)]', `${s.pad} ${s.fields}`, true)}>
+              <div {...hang('grid gap-[var(--s4)] md:grid-cols-2', `${s.fields} ${s.twos}`)}>
                 <label className="field">
                   <span className="t-label">Source event name</span>
                   <input
@@ -1231,7 +1291,7 @@ export default function ResearchIntakePage() {
                 <textarea
                   value={requirementDraft.researchRequirement}
                   onChange={(event) => setRequirementDraft((current) => ({ ...current, researchRequirement: event.target.value }))}
-                  className="textarea h-[89px]"
+                  className={newLook ? 'textarea' : 'textarea h-[89px]'}
                   placeholder="Research requirement"
                 />
               </label>
@@ -1240,11 +1300,11 @@ export default function ResearchIntakePage() {
                 <textarea
                   value={requirementDraft.knowledgeGap}
                   onChange={(event) => setRequirementDraft((current) => ({ ...current, knowledgeGap: event.target.value }))}
-                  className="textarea h-[55px]"
+                  className={newLook ? 'textarea' : 'textarea h-[55px]'}
                   placeholder="Knowledge gap"
                 />
               </label>
-              <div className="flex flex-wrap items-center gap-[var(--s4)]">
+              <div {...hang('flex flex-wrap items-center gap-[var(--s4)]', s.press)}>
                 <button type="submit" className="btn">
                   Save Requirement
                 </button>
@@ -1254,7 +1314,9 @@ export default function ResearchIntakePage() {
               </div>
             </form>
           )}
-          <div className="space-y-[var(--s3)]">
+          <div {...hang('space-y-[var(--s3)]', s.queries)}>
+            {/* Down until the questions were read, as on /research/review. */}
+            {newLook && requirementsRead !== 'ok' ? <div className={s.rolltop} aria-hidden="true" /> : null}
             {/* Lane BT, BOA-17: the list said nothing when empty. Worded like this
                 page's submitted-sources lines ("No sources submitted yet." / "The
                 submitted sources could not be read."); a failed read is not "none".
@@ -1262,17 +1324,21 @@ export default function ResearchIntakePage() {
                 athletes they reach), so an empty list says nothing about the gym:
                 "to show", never "none filed". */}
             {requirementsRead === 'ok' && requirements.length === 0 ? (
-              <p className="t-muted">No research requirements to show.</p>
+              <p {...hang('t-muted', s.slip, true)}>No research requirements to show.</p>
             ) : null}
             {requirementsRead === 'unread' ? (
-              <p className="t-muted" role="status">The research requirements could not be read.</p>
+              <p {...hang('t-muted', s.failed, true)} role="status">The research requirements could not be read.</p>
             ) : null}
             {requirements.map((requirement) => (
-              <article key={requirement.research_requirement_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
+              <article
+                key={requirement.research_requirement_id}
+                {...(newLook ? { id: `research-requirement-${requirement.research_requirement_id}`, tabIndex: -1 } : {})}
+                {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.query, true)}
+              >
+                <div {...hang('flex flex-wrap items-center justify-between gap-[var(--s3)]', s.about)}>
                   {/* A question a coach filed from an unanswered SHADOW reply (#1466)
                       is named in words; every other source keeps its event name. */}
-                  <p className="t-body font-bold text-[color:var(--bone-100)]">
+                  <p {...hang('t-body font-bold text-[color:var(--bone-100)]', s.event)}>
                     {requirement.source_event_name === 'shadow_unanswered_question' ? 'Asked in SHADOW' : requirement.source_event_name}
                   </p>
                   {requirement.status === 'open' ? (
@@ -1285,16 +1351,16 @@ export default function ResearchIntakePage() {
                     </span>
                   )}
                 </div>
-                <p className="t-body mt-[var(--s3)]">{requirement.research_requirement}</p>
-                <p className="t-muted mt-[var(--s2)]">Gap: {requirement.knowledge_gap}</p>
+                <p {...hang('t-body mt-[var(--s3)]', s.title)}>{requirement.research_requirement}</p>
+                <p {...hang('t-muted mt-[var(--s2)]', s.line)}>Gap: {requirement.knowledge_gap}</p>
                 {/* Law 4: sourcing facts a reviewer checks against are records -- mono voice. */}
-                <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">
+                <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-300)]', `t-data ${s.line}`)}>
                   Source: {requirement.source_status} | Confidence: {requirement.source_confidence_tier} | Verification: {requirement.source_verification_state}
                 </p>
                 {/* #345: created date, context and evidence label -- never an athlete's or account's id. */}
                 {(() => {
                   const record = requirementRecordLine(requirement);
-                  return record ? <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">{record}</p> : null;
+                  return record ? <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-300)]', `t-data ${s.line}`)}>{record}</p> : null;
                 })()}
                 {requirement.status === 'open' && answerStates[String(requirement.research_requirement_id)] ? (
                   (() => {
@@ -1307,7 +1373,7 @@ export default function ResearchIntakePage() {
                   })()
                 ) : null}
                 {requirement.status === 'resolved' && typeof requirement.metadata?.closing_note === 'string' && requirement.metadata.closing_note ? (
-                  <p className="t-body mt-[var(--s3)]">Closing note: {requirement.metadata.closing_note}</p>
+                  <p {...hang('t-body mt-[var(--s3)]', s.wrote)}>Closing note: {requirement.metadata.closing_note}</p>
                 ) : null}
                 {requirement.status === 'resolved' && typeof requirement.metadata?.closing_submission_id === 'string' && requirement.metadata.closing_submission_id ? (
                   (() => {
@@ -1316,14 +1382,14 @@ export default function ResearchIntakePage() {
                       ? loaded.find((submission) => submission.submission_id === requirement.metadata?.closing_submission_id)
                       : undefined;
                     return (
-                      <p className="t-body mt-[var(--s3)]">
+                      <p {...hang('t-body mt-[var(--s3)]', s.wrote)}>
                         {closing ? `Answered by: ${sourceTitle(closing.source_id)}` : 'Closed with a submission reviewed Responsive.'}
                       </p>
                     );
                   })()
                 ) : null}
                 {mayOfferResolve(session.role) ? (
-                  <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+                  <div {...hang('mt-[var(--s3)] space-y-[var(--s2)]', s.below)}>
                     <button
                       type="button"
                       className="btn btn--ghost"
@@ -1344,7 +1410,7 @@ export default function ResearchIntakePage() {
                         if (loaded === 'unread') return <p className="t-muted" role="status">The submitted sources could not be read.</p>;
                         if (loaded.length === 0) return <p className="t-muted">No sources submitted yet.</p>;
                         return (
-                          <ul aria-label="Submitted sources" className="space-y-[var(--s1)]">
+                          <ul aria-label="Submitted sources" {...hang('space-y-[var(--s1)]', s.sentin)}>
                             {loaded.map((submission) => (
                               <li key={submission.submission_id} className="t-body">
                                 {sourceTitle(submission.source_id)} — {APPLICABILITY_LABEL[submission.applicability_state]}
@@ -1360,7 +1426,7 @@ export default function ResearchIntakePage() {
                 ) : null}
                 {requirement.status === 'open' && mayOfferResolve(session.role) ? (
                   closingId === requirement.research_requirement_id ? (
-                    <div className="mt-[var(--s4)] space-y-[var(--s2)]">
+                    <div {...hang('mt-[var(--s4)] space-y-[var(--s2)]', `${s.inner} ${s.fields}`)}>
                       {(() => {
                         const loaded = submissionsFor[requirement.research_requirement_id];
                         const responsive = Array.isArray(loaded)
@@ -1448,8 +1514,8 @@ export default function ResearchIntakePage() {
                 {requirement.status === 'open' && !onPlatformShelf && curatorSources && (curatorSources.length > 0 || mayGeneralResearch) ? (
                   <div className="mt-[var(--s3)]">
                     {answeringId === requirement.research_requirement_id ? (
-                      <div className="mat-paper rounded-[var(--r-sm)] p-[var(--s4)] space-y-[var(--s3)]">
-                        <p className={PAPER_LABEL}>Answer this gap — submission is not an answer until review says so</p>
+                      <div {...hang('mat-paper rounded-[var(--r-sm)] p-[var(--s4)] space-y-[var(--s3)]', `${s.inner} ${s.fields}`)}>
+                        <p {...hang(PAPER_LABEL, s.kind)}>Answer this gap — submission is not an answer until review says so</p>
                         <LibrarySourcePicker
                           sources={curatorSources}
                           value={answerDraft.sourceId}
@@ -1458,7 +1524,7 @@ export default function ResearchIntakePage() {
                           placeholder="Choose a registered source…"
                           truncated={curatorSourcesTruncated}
                           showType
-                          labelClassName={PAPER_LABEL}
+                          labelClassName={newLook ? s.kind : PAPER_LABEL}
                         />
                         {/* Curators only (the General Research tab's own gate): a coach attaches. */}
                         {mayGeneralResearch ? (
@@ -1477,27 +1543,27 @@ export default function ResearchIntakePage() {
                             ) : null}
                           </div>
                         ) : null}
-                        <div className="grid gap-[var(--s3)] md:grid-cols-2">
+                        <div {...hang('grid gap-[var(--s3)] md:grid-cols-2', `${s.fields} ${s.twos}`)}>
                           <label className="field">
-                            <span className={PAPER_LABEL}>DOI / PMID</span>
+                            <span {...hang(PAPER_LABEL, s.kind)}>DOI / PMID</span>
                             <input className="input" value={answerDraft.doi}
                               onChange={(event) => setAnswerDraft((current) => ({ ...current, doi: event.target.value }))} />
                           </label>
                           <label className="field">
-                            <span className={PAPER_LABEL}>Provider (e.g. Penn State Library)</span>
+                            <span {...hang(PAPER_LABEL, s.kind)}>Provider (e.g. Penn State Library)</span>
                             <input className="input" value={answerDraft.provider}
                               onChange={(event) => setAnswerDraft((current) => ({ ...current, provider: event.target.value }))} />
                           </label>
                         </div>
                         <label className="field">
-                          <span className={PAPER_LABEL}>Why this source answers it</span>
-                          <textarea className="textarea h-[55px]" value={answerDraft.note}
+                          <span {...hang(PAPER_LABEL, s.kind)}>Why this source answers it</span>
+                          <textarea className={newLook ? 'textarea' : 'textarea h-[55px]'} value={answerDraft.note}
                             onChange={(event) => setAnswerDraft((current) => ({ ...current, note: event.target.value }))} />
                         </label>
                         <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                          <button type="button" className="btn" disabled={answerBusy}
+                          <button type="button" className="btn" disabled={answerBusyIds.has(requirement.research_requirement_id)}
                             onClick={() => void handleAnswerGap(requirement.research_requirement_id)}>
-                            {answerBusy ? 'Submitting…' : 'Submit source'}
+                            {answerBusyIds.has(requirement.research_requirement_id) ? 'Submitting…' : 'Submit source'}
                           </button>
                           <button type="button" className="btn btn--ghost"
                             onClick={() => { setAnsweringId(null); setAnswerMessage(null); }}>
@@ -1523,13 +1589,13 @@ export default function ResearchIntakePage() {
                     )}
                     {gapDoor?.forId === requirement.research_requirement_id && gapDoor.kind === 'register' ? (
                       <section aria-label={GAP_DOOR_WORDS.register}
-                        className="mat-leather rounded-[var(--r-md)] p-[var(--s4)] mt-[var(--s3)] space-y-[var(--s3)]">
-                        <p className="t-body text-[color:var(--bone-300)]">{GAP_DOOR_WORDS.registerHelp}</p>
+                        {...hang('mat-leather rounded-[var(--r-md)] p-[var(--s4)] mt-[var(--s3)] space-y-[var(--s3)]', `${s.inner} ${s.fields}`)}>
+                        <p {...hang('t-body text-[color:var(--bone-300)]', s.line)}>{GAP_DOOR_WORDS.registerHelp}</p>
                         {renderRegistrationForm(requirement.research_requirement_id)}
                       </section>
                     ) : null}
                     {gapDoor?.forId === requirement.research_requirement_id && gapDoor.kind === 'file' && answerDraft.sourceId ? (
-                      <div className="mt-[var(--s3)]">
+                      <div {...hang('mt-[var(--s3)]', s.textin)}>
                         <LibraryTextIntakePanel
                           sources={curatorSources}
                           truncated={curatorSourcesTruncated}
@@ -1562,20 +1628,20 @@ export default function ResearchIntakePage() {
           id="research-panel-general_research"
           aria-labelledby="research-tab-general_research"
           hidden={shownTab !== 'general_research'}
-          className="space-y-[var(--s5)]"
+          {...hang('space-y-[var(--s5)]', s.panel)}
         >
         {curatorSources !== null && mayCurateLibrary(session.role) ? (
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)] space-y-[var(--s4)]', `${s.pad} ${s.fields}`, true)}>
+            <h2 {...heading}>
               General Research Intake
             </h2>
             {onPlatformShelf ? (
               <div className="space-y-[var(--s2)]">
                 <span className="plaque">{PLATFORM_SHELF_LABEL.toUpperCase()}</span>
-                <p className="t-body">{SHELF_WORDS.platformNotice}</p>
+                <p {...hang('t-body', s.line)}>{SHELF_WORDS.platformNotice}</p>
               </div>
             ) : null}
-            <p className="t-body text-[color:var(--bone-300)]">
+            <p {...hang('t-body text-[color:var(--bone-300)]', s.line)}>
               Register useful research nobody asked for yet. Classification is a filing label you pick and can
               correct — it changes no gate, no tier, no review state. A general source becomes linkable to a
               requirement later through Answer a Gap, and citable only through evidence review.
@@ -1583,18 +1649,18 @@ export default function ResearchIntakePage() {
             {renderRegistrationForm()}
 
             {generalSources.length > 0 ? (
-              <div className="space-y-[var(--s3)]">
-                <h3 className="t-label">Registered general research</h3>
+              <div {...hang('space-y-[var(--s3)]', s.queries)}>
+                <h3 {...hang('t-label', s.kind)}>Registered general research</h3>
                 {generalSources.map((source) => (
-                  <article key={source.source_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
-                    <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-                      <p className="t-body font-bold text-[color:var(--bone-100)]">{source.title}</p>
+                  <article key={source.source_id} {...hang('mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]', s.inner)}>
+                    <div {...hang('flex flex-wrap items-center justify-between gap-[var(--s3)]', s.about)}>
+                      <p {...hang('t-body font-bold text-[color:var(--bone-100)]', s.title)}>{source.title}</p>
                       <span className="badge badge--filed"><i aria-hidden="true">◌</i>
                         {researchClassificationLabel(source.metadata?.classification_domain ?? '')}
                       </span>
                     </div>
                     {savedProvenanceLines(source).map((line) => (
-                      <p key={line.label} className="t-muted mt-[var(--s1)]">{`${line.label}: ${line.value}`}</p>
+                      <p key={line.label} {...hang('t-muted mt-[var(--s1)]', s.line)}>{`${line.label}: ${line.value}`}</p>
                     ))}
                     <label className="field mt-[var(--s3)]">
                       <span className="t-label">Correct classification</span>
@@ -1602,7 +1668,7 @@ export default function ResearchIntakePage() {
                         aria-label={`Correct classification for ${source.title}`}
                         className="select"
                         value={source.metadata?.classification_domain ?? ''}
-                        disabled={reclassifyingId === source.source_id}
+                        disabled={reclassifyingIds.has(source.source_id)}
                         onChange={(event) => {
                           if (event.target.value) void handleReclassify(source.source_id, event.target.value);
                         }}
@@ -1613,6 +1679,8 @@ export default function ResearchIntakePage() {
                         ))}
                       </select>
                     </label>
+                    {/* Always there, so that what is put in it is announced. */}
+                    {newLook ? <p role="status" className={s.corrected}>{corrections[source.source_id] ?? ''}</p> : null}
                   </article>
                 ))}
               </div>
@@ -1620,15 +1688,18 @@ export default function ResearchIntakePage() {
           </section>
         ) : null}
         {curatorSources !== null && mayCurateLibrary(session.role) ? (
+          <OnASheet drawn={newLook}>
           <LibraryTextIntakePanel
             sources={curatorSources}
             shelf={onPlatformShelf ? 'platform' : 'gym'}
             truncated={curatorSourcesTruncated}
             onSaved={() => void refreshCuratorSources()}
           />
+          </OnASheet>
         ) : null}
         </div>
         ) : null}
+        </OnTheDesk>
       </div>
       </div>
     </RoleStandaloneView>

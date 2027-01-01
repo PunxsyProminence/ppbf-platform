@@ -998,3 +998,30 @@ export async function readBehaviourReadingsForEvaluation(
   );
   return rows.rows;
 }
+
+/**
+ * The same reports for the lesson evaluator, with the replaced ones and every row that names one: the label step follows a
+ * revision back to what it replaced, and the judging decides for itself what a row replaces (lessonJudgement.ts), because a
+ * failed capture that names a reading takes nothing away. An open window's or draft's taps stay left out.
+ */
+export async function readBehaviourReadingsWithReplaced(
+  client: PoolClient,
+  organizationId: string,
+  behaviourKey: string,
+): Promise<StoredBehaviourReading[]> {
+  const hidden = [
+    ...await openWindowEpisodes(client, organizationId, { behaviourKey }),
+    ...await openDraftEpisodes(client, organizationId, { behaviourKey }),
+  ];
+  const rows = await client.query<StoredBehaviourReading>(
+    `select o.observation_id, o.organization_id, o.athlete_id, o.behaviour_key, o.episode_id, o.session_key, o.task_context_key,
+            o.task_constraint, o.fatigue_context, o.polarity, o.attribution_target, o.attribution_certainty,
+            o.source_type, o.source_quality, o.interpretation, o.observer_account_id, o.supersedes_observation_id,
+            o.observed_at
+       from pilot.behaviour_observations o
+      where o.organization_id = $1 and o.behaviour_key = $2 and o.deidentified_at is null and o.episode_id <> all($3::text[])
+      order by o.observed_at, o.observation_id`,
+    [organizationId, behaviourKey, hidden],
+  );
+  return rows.rows;
+}

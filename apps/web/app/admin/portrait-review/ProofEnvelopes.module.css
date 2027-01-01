@@ -1,0 +1,102 @@
+/* PORTRAIT REVIEW, the coach's and the office's: the photographer's bench by the window. Every portrait that waits is a
+   proof envelope with the member's name and the day it came in written on the front, flap down. Asked for, the flap goes
+   up and the print is laid on a white mount under its own envelope, with the name on the mount as well. The loupe and
+   the grease pencil lie at the top of the bench and never on a print. The button that lets a portrait out is always on
+   the left and the one that turns it down on the right, so whatever moves up when an envelope leaves, neither is ever
+   found where the other was. Drawn here; no photograph, no logo. Tags, notices and the way home are the house look's. */
+
+.room { max-width: 1240px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
+/* Clear of the app's bar above and a phone's foot bar below. */
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.whose, .of, .word { overflow-wrap: anywhere; }
+/* When an envelope leaves, a browser would keep the one after it still and bring the one before it down under the finger. */
+.bench { overflow-anchor: none; }
+.heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media screen {
+  .lead.lead { max-width: 900px; margin-top: 14px; font-size: 20px; line-height: 1.45; }
+  .top > p:first-child { font-size: 20px; line-height: 1.3; }
+  .top > div, .top > [role='alert'] { margin-top: 20px; }
+
+  /* Before the list is read, when it cannot be, and when nobody waits: a card on the wall, never an empty bench. */
+  .blank.blank { max-width: 760px; margin-top: 34px; padding: 30px 26px; border: 3px solid #17100b; box-shadow: 0 12px 18px rgb(0 0 0 / .55); }
+  .unread.unread { border-left: 16px solid #6b2a04; }
+
+  /* The bench: dark boards with a nosing, and the light the blinds let in. */
+  .bench { position: relative; min-width: 0; margin-top: 40px; padding: 34px clamp(12px, 2.6vw, 34px) 40px; border-bottom: 20px solid #1d1008; background: linear-gradient(#7d5230, #4a2a16 5px, transparent 6px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 250 132'%3E%3Cg transform='rotate(-14 178 78)'%3E%3Crect x='118' y='72' width='104' height='13' rx='2' fill='%238d1b14'/%3E%3Crect x='118' y='72' width='104' height='4' fill='%23d4574a'/%3E%3Crect x='150' y='72' width='26' height='13' fill='%23e9ddbd'/%3E%3Cpath d='M118 72l-15 5v3l15 5z' fill='%23e9ddbd'/%3E%3Cpath d='M108 75l-9 3 9 4z' fill='%23c1291d'/%3E%3Cpath d='M222 72h7v13h-7z' fill='%235c120d'/%3E%3C/g%3E%3Cellipse cx='58' cy='74' rx='54' ry='54' fill='%23000' opacity='.45'/%3E%3Ccircle cx='56' cy='64' r='54' fill='%2317120e'/%3E%3Ccircle cx='56' cy='64' r='50' fill='none' stroke='%237d7567' stroke-width='2'/%3E%3Ccircle cx='56' cy='64' r='44' fill='none' stroke='%233b342b' stroke-width='7' stroke-dasharray='4 3'/%3E%3Ccircle cx='56' cy='64' r='38' fill='%23080605'/%3E%3Ccircle cx='56' cy='64' r='34' fill='%234c5550'/%3E%3Ccircle cx='56' cy='64' r='34' fill='none' stroke='%23b7a06a' stroke-width='3'/%3E%3Cpath d='M32 56a26 26 0 0 1 22-18l4 7a19 19 0 0 0-17 15z' fill='%23e6efe9' opacity='.8'/%3E%3Cpath d='M74 84a24 24 0 0 1-14 6l-1-4a19 19 0 0 0 11-6z' fill='%23e6efe9' opacity='.4'/%3E%3C/svg%3E") right 34px top 26px / 214px 113px no-repeat, repeating-linear-gradient(171deg, rgb(255 226 150 / .1) 0 24px, transparent 30px 66px, rgb(255 226 150 / .1) 72px), linear-gradient(rgb(24 13 6 / .5), rgb(24 13 6 / .68)), #3c2312 url('/class-board/wood-wall.webp') center / 900px; box-shadow: inset 0 0 0 2px #1d1008, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .list, .list > tbody, .print, .print > td { display: block; width: 100%; }
+  .list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tape.tape { display: block; width: fit-content; max-width: calc(100% - 250px); min-height: 74px; margin: 0 0 14px; padding: 18px 34px 14px; background: url('/look/tape.webp') center / 100% 100% no-repeat; color: #17120e; font: 700 30px/1.1 var(--marker); text-align: left; rotate: -.8deg; }
+
+  /* An envelope. The front is ruled for the name and the day. */
+  .envelope { --paper-mark: #4f0c08; --paper-soft: #2a2117; --kraft: #c49e6a url('/look/kraft.webp') 0 0 / 512px; position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); grid-template-rows: auto 1fr; gap: 18px 40px; margin-top: 58px; padding: 74px 30px 26px; background: linear-gradient(90deg, rgb(70 38 12 / .3), transparent 12px calc(100% - 12px), rgb(70 38 12 / .3)), var(--kraft); box-shadow: 0 12px 16px rgb(0 0 0 / .6); }
+  .envelope:first-child { margin-top: 84px; }
+  .envelope::before { content: ''; position: absolute; z-index: -1; inset: 0 0 auto; height: 52px; background: linear-gradient(transparent calc(100% - 4px), rgb(46 22 6 / .7) 0), linear-gradient(rgb(255 236 196 / .16), rgb(70 38 12 / .26)), var(--kraft); clip-path: polygon(0 0, 100% 0, calc(100% - 58px) 100%, 58px 100%); }
+  .envelope::after { content: ''; position: absolute; top: 32px; left: calc(50% - 15px); width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #e9ddbd 0 3px, #5a100c 4px 5px, transparent 6px), linear-gradient(62deg, transparent 45%, #efe4c8 46% 54%, transparent 55%), #8a2a1c; box-shadow: 0 0 0 2px #4a120d, 2px 4px 4px rgb(0 0 0 / .5); }
+  /* Its flap is up while its print is out. */
+  .open.envelope::before { top: -40px; height: 42px; background: linear-gradient(transparent calc(100% - 3px), rgb(30 14 4 / .85) 0), linear-gradient(rgb(255 246 224 / .34), rgb(255 246 224 / .2)), var(--kraft); clip-path: polygon(58px 0, calc(100% - 58px) 0, 100% 100%, 0 100%); }
+  .open.envelope::after { background: radial-gradient(circle, #e9ddbd 0 3px, #5a100c 4px 5px, transparent 6px), #8a2a1c; }
+  .envelope > td { min-width: 0; padding: 0; border: 0; }
+  .envelope > :is(.whose, .when) { padding: 0 2px 7px; border-bottom: 2px solid rgb(23 16 11 / .7); font: 400 21px/1.3 var(--typed); white-space: normal; }
+  .envelope > .whose { align-self: end; font-size: 29px; line-height: 1.15; }
+  .envelope > .when { align-self: start; }
+  .envelope > :is(.whose, .when)::before { content: attr(data-label); content: attr(data-label) / ''; display: block; margin-bottom: 3px; color: #2a2117; font: 800 19.5px/1.2 var(--font-body); }
+  .envelope > .act { grid-area: 1 / 2 / span 2; }
+
+  /* Look, then the two answers, each in its own column on every screen. */
+  .levers { display: grid; grid-template: 'show show' auto 'yes no' auto 'unseen unseen' auto 'why why' auto / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 26px; align-content: start; min-height: 236px; }
+  .show, .yes, .no { display: grid; place-items: center; width: 100%; min-height: 56px; padding: 8px 10px; border: 3px solid #17100b; box-shadow: 0 5px 0 #17100b; font: 400 22px/1.1 var(--head); letter-spacing: .03em; text-align: center; text-transform: uppercase; }
+  .show { grid-area: show; background: #f0c266; color: #17120e; }
+  .yes { grid-area: yes; background: #fff8e6; color: #17120e; }
+  /* What it takes cannot be brought back, and it is striped as such a button is all over the house. */
+  .no { grid-area: no; border-color: #17100b; background: repeating-linear-gradient(135deg, #17100b 0 14px, #4a120d 14px 28px); color: #fff8e6; }
+  .levers > button:not(:disabled):hover { filter: brightness(1.1); translate: 0 1px; box-shadow: 0 4px 0 #17100b; }
+  .levers > button:not(:disabled):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
+  .levers > button:disabled { opacity: 1; border-style: dashed; background: #cbbfa2; box-shadow: none; color: #3b3126; }
+  .unseen.unseen { grid-area: unseen; justify-self: start; margin: 2px 0 0; font-size: 21px; rotate: -1.4deg; }
+  .why { grid-area: why; margin: -4px 0 0; color: #17120e; font: 600 19.5px/1.32 var(--font-body); }
+
+  /* The print on its mount, slid half out from under its own envelope. */
+  .print > td { padding: 0 clamp(8px, 2.4vw, 30px); border: 0; }
+  .mount { width: fit-content; min-width: min(100%, 520px); max-width: 100%; padding: 24px clamp(24px, 2.6vw, 34px) 34px; background: linear-gradient(rgb(0 0 0 / .3), transparent 12px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 0 2px rgb(23 16 11 / .28), 0 12px 16px rgb(0 0 0 / .55); }
+  .of.of { font-size: 22px; line-height: 1.3; }
+  /* Only what has painted has a print's white edge: a print that did not come has none, and nothing stands in for it. */
+  .mount > img { border-radius: 0; }
+  .seen > img { margin-top: 24px; box-shadow: 0 0 0 10px #fffdf6, 0 0 0 12px #17100b, 5px 9px 12px 12px rgb(0 0 0 / .35); }
+  .gone { display: grid; justify-items: start; gap: 12px; max-width: 760px; margin-top: 18px; padding: 16px 18px; border-left: 14px solid #6b2a04; background: #ffe2bf; }
+  .gone > p { font-size: 20px; line-height: 1.4; }
+
+  /* The word of the last decision: a slip left on the bench where the envelope lies, or lay. */
+  .slip, .slip > td { display: block; padding: 0; border: 0; }
+  /* It takes this much room so that the buttons of the next envelope never come to lie where the ones just pressed were. */
+  .word { width: fit-content; max-width: 100%; min-height: 84px; margin-top: 56px; padding: 12px 20px; border: 3px solid #17100b; border-left-width: 16px; background: #fff8e6; box-shadow: 0 8px 14px rgb(0 0 0 / .6); font: 700 20px/1.35 var(--font-body); text-shadow: none; }
+  .slip:first-child > td > .word { margin-top: 82px; }
+  .own > td > .word { margin: 16px 0 16px 16px; max-width: calc(100% - 16px); }
+  .word > p { font: 700 20px/1.35 var(--font-body); }
+  .release, .approve { border-left-color: #1c5230; background: #dcefd9; }
+  .block, .reject { border-left-color: #a3211a; }
+  .failed { border-left-color: #6b2a04; background: #ffe2bf; }
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 34px; }
+
+  @media (max-width: 899px) {
+    .envelope { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 14px; padding: 68px 18px 22px; }
+    .envelope > .act { grid-area: auto; margin-top: 6px; }
+    .levers { min-height: 0; }
+  }
+  @media (max-width: 620px) {
+    .bench { margin-inline: -4px; padding-top: 22px; background-size: auto, 0 0, auto, auto, 900px; }
+    .envelope:first-child { margin-top: 48px; }
+    .tape.tape { max-width: 100%; padding-inline: 26px; font-size: 27px; }
+    .envelope { padding-inline: 14px; }
+    .envelope::before { clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 34px 100%); }
+    .open.envelope::before { clip-path: polygon(34px 0, calc(100% - 34px) 0, 100% 100%, 0 100%); }
+    .envelope > .whose { font-size: 26px; }
+    .levers { column-gap: 18px; }
+    /* A picture is never drawn bigger than the plain list drew it. */
+    .mount { padding-inline: 36px; }
+  }
+  @media (max-width: 330px) { .mount { padding-inline: 20px; } }
+}
+@media (forced-colors: active) { .envelope, .mount, .show, .yes, .word, .gone, .bench { border: 2px solid; } .no { border: 6px double; } }
+/* On paper the list is a ruled table again. */
+@media print { .room { min-height: 0 !important; } .list { width: 100%; border-collapse: collapse; } .list :is(th, td) { padding: 5px 7px; border: 1px solid #000; text-align: left; vertical-align: top; } .list tr { break-inside: avoid; } .levers > * { display: block; margin-top: 4px; } .levers > .unseen { display: inline-block; rotate: none; transform: none; } .mount { padding: 12px 64px; } .doors { margin-top: 16px; } }
