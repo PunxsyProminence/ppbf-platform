@@ -954,7 +954,7 @@ export default function SessionScriptLiveDelivery({
   // "Drill and day" under each piece of work logged here (slice 10): tonight's plan, once read, and this class's day.
   const delivery = useConsoleDelivery({
     account: logAccount, plan: isPlain ? 'none' : detailState === 'loaded' ? blocks : null, currentId: run.current_block_id, classDay: run.delivered_on,
-    reread: rereadRunLogs, away: notLiveFor === run.run_id,
+    reread: rereadRunLogs, away: notLiveFor === run.run_id, offPanel: () => finishKeptNow.current || !logOpenNow.current,
   });
   const deliveryHolds = delivery.holds;
   // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.

@@ -175,7 +175,7 @@ async function endHere() {
 }
 // A second piece of work in progress, for another athlete.
 const RIA = { ...RECORD, execution_id: 'exec-3', lineage_id: 'exec-3', athlete_id: 'ath-3', athlete_name: 'Ria T.', row_version: '79' };
-const ENDED = () => json({ run: liveRun({ run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' }) });
+const ENDED = () => json({ run: { ...liveRun(), run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' } });
 
 describe.each(['new', 'old'] as const)('the live console in the %s look: Drill and day', (look) => {
   beforeEach(() => {
@@ -448,6 +448,78 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     });
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
     expect(within(screen.getByTestId('run-not-live-here')).getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a refusal', () => json({ error: 'This record changed.', code: 'INTERVENTION_RECORD_CHANGED' }, 409), FAILED_WORDS, /this record changed after you opened it/],
+    ['no answer', () => Promise.reject(new TypeError('Failed to fetch')), UNKNOWN_WORDS, NOTE],
+    ['a refusal that keeps the form open', () => json({ error: 'That drill cannot be recorded here.', code: 'INTERVENTION_EXECUTION_OPTION_INVALID' }, 422), FAILED_WORDS, /That drill cannot be recorded here\./],
+  ] as const)('%s that lands with the log panel closed, the class still running, is on the page\'s list once, and not again on opening the panel or ending the class (8288131910)', async (_label, answer, heading, words) => {
+    let release: () => void = () => {};
+    await openOnPage({ patch: () => new Promise<Response>((resolve, reject) => { release = () => { void Promise.resolve(answer()).then(resolve, reject); }; }), runPatch: ENDED });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await tap('Done logging');
+    await act(async () => { release(); await jest.advanceTimersByTimeAsync(0); });
+    expect(console_()).not.toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(heading);
+    expect(within(screen.getByRole('alert')).getByText(words)).toBeInTheDocument();
+    expect(screen.getAllByText(words)).toHaveLength(1);
+    await tap('Log an intervention...');
+    await flush();
+    expect(screen.getAllByText(words)).toHaveLength(1);
+    await endHere();
+    expect(console_()).toBeNull();
+    expect(screen.getAllByText(words)).toHaveLength(1);
+  });
+
+  it('a refusal that lands while the finish is being sent is on the list once, before and after the console goes (8288131910)', async () => {
+    let release: () => void = () => {};
+    let finish: () => void = () => {};
+    await openOnPage({
+      patch: () => new Promise<Response>((resolve) => { release = () => resolve(json({ error: 'This record changed.', code: 'INTERVENTION_RECORD_CHANGED' }, 409) as Response); }),
+      runPatch: () => new Promise<Response>((resolve) => { finish = () => resolve(ENDED() as Response); }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    await tap('Record as completed');
+    await act(async () => { release(); await jest.advanceTimersByTimeAsync(0); });
+    const refused = /this record changed after you opened it/;
+    expect(console_()).not.toBeNull();
+    expect(within(screen.getByRole('alert')).getByText(refused)).toBeInTheDocument();
+    expect(screen.getAllByText(refused)).toHaveLength(1);
+    await act(async () => { finish(); await jest.advanceTimersByTimeAsync(0); });
+    await flush();
+    expect(console_()).toBeNull();
+    expect(screen.getAllByText(refused)).toHaveLength(1);
+  });
+
+  it('a refusal that lands after the class ended elsewhere, the panel closed, is on the list, and stays once when the screen is closed (Codex 5118272924)', async () => {
+    let ended = false;
+    let release: () => void = () => {};
+    await openOnPage({
+      patch: () => new Promise<Response>((resolve) => { release = () => resolve(json({ error: 'This record changed.', code: 'INTERVENTION_RECORD_CHANGED' }, 409) as Response); }),
+      runs: () => json({ run: ended ? null : liveRun() }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await tap('Done logging');
+    ended = true;
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 5_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
+    await act(async () => { release(); await jest.advanceTimersByTimeAsync(0); });
+    const refused = /this record changed after you opened it/;
+    expect(within(screen.getByRole('alert')).getByText(refused)).toBeInTheDocument();
+    expect(screen.getAllByText(refused)).toHaveLength(1);
+    await tap('Close this screen');
+    await flush();
+    expect(console_()).toBeNull();
+    expect(screen.getAllByText(refused)).toHaveLength(1);
   });
 
   it('another person signs in: the list empties of these, and a save that lands after adds nothing (8287661779, 3)', async () => {

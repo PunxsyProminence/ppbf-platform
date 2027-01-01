@@ -30,10 +30,12 @@ type DrillRead = 'reading' | 'failed' | { item: LibraryItem; levels: Level[] };
 /** A plan suggestion names itself; a pick from the library is named by the library's list. */
 type Pick = { option: DeliveryOption; named: LibraryItem[] | 'library' } | typeof UNFINISHED | undefined;
 
-export function useConsoleDelivery({ account, plan, currentId, classDay, reread, away }: {
+export function useConsoleDelivery({ account, plan, currentId, classDay, reread, away, offPanel }: {
   /** Who the log panel is read as; null while not known. `plan` is null until tonight's plan is read, and 'none' for a session
-   *  with no script, which has no plan to say anything about. `away`: the run is not live, so the notes show outside the guard. */
+   *  with no script, which has no plan to say anything about. `away`: the run is not live, so the notes show outside the guard.
+   *  `offPanel`: the log's own rule for words nobody would see there, a finish kept or the panel closed (8288131910). */
   account: number | null; plan: readonly PlanStep[] | null | 'none'; currentId: string | null; classDay: string; reread: () => void; away: boolean;
+  offPanel: () => boolean;
 }) {
   const [forAccount, setForAccount] = useState(account);
   // The record as the form opened on it, always (The Work's rule): a later read does not change what Record adds to.
@@ -153,13 +155,13 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread,
       const refused = answer.kind === 'refused' ? answer : null;
       // A plan pick by its own drill first, then tonight's drills as read now, for a name two of them share.
       const sent = () => recordSentLine(body.option, added, pick?.named === 'library' ? library.items : [...(pick?.named ?? []), ...found]);
-      if (!onPage.current) {
-        // A clean save says nothing there, as a log's does.
-        if (refused) sayOnPage({ label, words: CLOSES_ON.includes(refused.code ?? '') ? notSavedWords(refusalOf(refused), sent()) : refused.error, known: true }, sentIn);
-        else if (answer.kind !== 'saved') sayOnPage({ label, words: notKnownWords(sent()), known: false, note: true }, sentIn);
-        return;
-      }
-      if (refused && !CLOSES_ON.includes(refused.code ?? '')) return say(refused.error);
+      // Off the panel (the console gone, a finish kept, the panel closed), what the coach must see is said once, in the page's
+      // list; a clean save says nothing there, as a log's does. What the panel keeps for its next opening stays as it is.
+      const off = !onPage.current || offPanel();
+      if (off && refused) sayOnPage({ label, words: CLOSES_ON.includes(refused.code ?? '') ? notSavedWords(refusalOf(refused), sent()) : refused.error, known: true }, sentIn);
+      else if (off && answer.kind !== 'saved') sayOnPage({ label, words: notKnownWords(sent()), known: false, note: true }, sentIn);
+      if (!onPage.current) return;
+      if (refused && !CLOSES_ON.includes(refused.code ?? '')) return off ? undefined : say(refused.error);
       setBase(null);
       // Saved, or already held: either way the record holds what was sent. ("Unchanged" does not come back to a body built
       // from the record as the form opened on it: the server checks its version first.)
@@ -167,7 +169,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread,
         say('Recorded.', true);
         const item = answer.item as ConsoleRecord | undefined;
         if (item?.execution_id === id) setSaved((all) => ({ ...all, [id]: { older: [...(all[id]?.older ?? []), at.row_version], record: item } }));
-      } else {
+      } else if (!off) {
         if (refused) say(notSavedWords(refusalOf(refused), sent()));
         else setNotes((all) => [...all, { key: ++noteKey.current, id, about, label, sentIn, words: notKnownWords(sent()) }]);
       }
