@@ -72,7 +72,6 @@
     "young people's records": [
       "POST /api/pilot/achievements/independent",
       "POST /api/pilot/achievements/milestones",
-      "POST /api/pilot/admin/accounts/deactivate",
       "POST /api/pilot/admin/coach-coverage",
       "POST /api/pilot/admin/floor-hours",
       "POST /api/pilot/admin/guardian-login",
@@ -96,7 +95,6 @@
       "PUT /api/pilot/calibration/body-points/points",
       "DELETE /api/pilot/calibration/body-points/stance",
       "PUT /api/pilot/calibration/body-points/stance",
-      "POST /api/pilot/calibration/clips",
       "DELETE /api/pilot/calibration/events",
       "PATCH /api/pilot/calibration/events",
       "POST /api/pilot/calibration/events",

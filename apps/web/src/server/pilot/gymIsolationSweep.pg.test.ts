@@ -25,12 +25,16 @@
 // a time: listFamilyInjuries, listInjuriesForAthlete, listPainReportsForAthletes,
 // listParentMessages, listFamilyThreadsForStaff, listRecentCheckIns,
 // listLeagueSeasons and the board's planned-season count. The first two passed
-// unnoticed until rows were seeded with their columns' own defaults.
+// unnoticed until rows were seeded with their columns' own defaults. 2027-01-01:
+// 18 more at once, all reported. Before a route's other views were asked for
+// (modesIn) and the rows its readers need were seeded, none of them was.
 //
 // BLIND SPOTS. Reads only, not writes. Proof is per route, not per query: a
 // figure withheld under five people can hide one leaking count behind another.
 // A route that needs storage, an outside service or an id this file cannot
-// guess is not proven. platform_owner is cross-gym by design and is not swept.
+// guess is not proven. A view asked for in a way modesIn does not recognise is
+// not asked for, or listed. One switch is stood in for, on two routes
+// (STAGING_ONLY). platform_owner is cross-gym by design and is not swept.
 // docs/current/GYM2_PLAN.md lists the routes and tables still open.
 //
 // Test data only. It NEVER connects to production or staging.
