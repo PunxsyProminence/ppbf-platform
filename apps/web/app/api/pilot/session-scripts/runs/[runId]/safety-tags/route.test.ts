@@ -31,6 +31,7 @@ const other = (row: Record<string, unknown>): Row => ({ organization_id: OTHER_G
 const MEMBERS = [
   own({ account_id: 'coach-1', role: 'coach' }),
   own({ account_id: 'coach-2', role: 'coach' }),
+  own({ account_id: 'coach-ended', role: 'coach', ended: true }),
   other({ account_id: 'coach-9', role: 'coach' }),
 ];
 let runs: Row[];
@@ -48,7 +49,7 @@ const WHY = {
 };
 const hold = (organization_id: string, athlete_id: string, over = {}): Row => ({ organization_id, athlete_id, status: 'active', ...WHY, ...over });
 
-/** Keeps the rows that pass each filter the statement (or one `exists` of it) spells out. */
+/** Keeps the rows that pass each filter the statement spells out. */
 function asked(rows: Row[], text: string, filters: Array<[string, (row: Row) => boolean]>) {
   return rows.filter((row) => filters.every(([words, passes]) => !text.includes(words) || passes(row)));
 }
@@ -56,7 +57,11 @@ function asked(rows: Row[], text: string, filters: Array<[string, (row: Row) => 
 async function database(sql: string, params: unknown[]): Promise<unknown[]> {
   if (failing && sql.includes(failing)) throw new Error('connection lost');
   if (sql.includes('pilot.organization_memberships')) {
-    return MEMBERS.filter((row) => row.account_id === params[0] && row.organization_id === params[1]);
+    return asked(MEMBERS, sql, [
+      ['om.account_id = $1', (row) => row.account_id === params[0]],
+      ['om.organization_id = $2', (row) => row.organization_id === params[1]],
+      ['om.active_flag = true', (row) => !row.ended],
+    ]);
   }
   if (sql.includes('from pilot.session_script_runs')) {
     return asked(runs, sql, [
@@ -65,22 +70,24 @@ async function database(sql: string, params: unknown[]): Promise<unknown[]> {
       ['delivered_by_account_id = $3', (row) => row.delivered_by_account_id === params[2]],
     ]);
   }
-  if (sql.includes('from pilot.athletes a')) {
-    const [main, ...clauses] = sql.split('exists (');
-    const tables: Record<string, Row[]> = { session_run_athletes: marks, scheduler_registrations: registrations, scheduler_attendance: register };
-    return asked(athletes, main, [
-      ['a.organization_id = $1', (row) => row.organization_id === params[0]],
-      ['a.deleted_at is null', (row) => !row.deleted],
-    ]).filter((athlete) => clauses.some((clause) =>
-      asked(tables[/from pilot\.(\w+)/.exec(clause)![1]], clause, [
-        ['.organization_id = a.organization_id', (row) => row.organization_id === athlete.organization_id],
-        ['.athlete_id = a.athlete_id', (row) => row.athlete_id === athlete.athlete_id],
-        ['.run_id = $2', (row) => row.run_id === params[1]],
-        ['.removed_at is null', (row) => !row.removed],
-        ['.class_id = $3', (row) => row.class_id === params[2]],
-        [".status = 'registered'", (row) => row.status === 'registered'],
-        [".status = 'present'", (row) => row.status === 'present'],
-      ]).length > 0));
+  const live = (row: Row) => !athletes.some((one) => one.organization_id === row.organization_id && one.athlete_id === row.athlete_id && one.deleted);
+  if (sql.includes('from pilot.session_run_athletes m')) {
+    return asked(marks, sql, [
+      ['m.organization_id = $1', (row) => row.organization_id === params[0]],
+      ['m.run_id = $2', (row) => row.run_id === params[1]],
+      ['m.removed_at is null', (row) => !row.removed],
+      ['a.deleted_at is null', live],
+    ]);
+  }
+  for (const [table, rows] of [['scheduler_registrations', registrations], ['scheduler_attendance', register]] as const) {
+    if (!sql.includes(`from pilot.${table}`)) continue;
+    return asked(rows, sql, [
+      ['where organization_id = $1', (row) => row.organization_id === params[0]],
+      ['class_id = $2', (row) => row.class_id === params[1]],
+      ["status = 'registered'", (row) => row.status === 'registered'],
+      ["status = 'present'", (row) => row.status === 'present'],
+      ['deleted_athlete.deleted_at is not null', live],
+    ]);
   }
   if (sql.includes('with swept as')) return [];
   if (sql.includes('from pilot.training_holds')) {
@@ -114,12 +121,14 @@ beforeEach(() => {
   mockQuery.mockImplementation(database);
   runs = [
     own({ run_id: 'run-1', delivered_by_account_id: 'coach-1', run_state: 'in_progress', class_id: 'class-1' }),
+    // Left running when this coach's membership ended.
+    own({ run_id: 'run-3', delivered_by_account_id: 'coach-ended', run_state: 'in_progress', class_id: 'class-1' }),
     other({ run_id: 'run-9', delivered_by_account_id: 'coach-9', run_state: 'in_progress', class_id: 'class-1' }),
   ];
   // The same ids in both gyms: only the gym tells them apart.
   const ids = ['marked', 'signed-up', 'self-checked-in', 'waitlisted', 'absent', 'taken-back', 'elsewhere', 'deleted'];
   athletes = [GYM, OTHER_GYM].flatMap((organization_id) => ids.map((athlete_id) => ({ organization_id, athlete_id, deleted: athlete_id === 'deleted' })));
-  marks = [own({ run_id: 'run-1', athlete_id: 'marked' }), own({ run_id: 'run-1', athlete_id: 'taken-back', removed: true }), own({ run_id: 'run-2', athlete_id: 'elsewhere' })];
+  marks = [own({ run_id: 'run-1', athlete_id: 'marked' }), own({ run_id: 'run-1', athlete_id: 'deleted' }), own({ run_id: 'run-1', athlete_id: 'taken-back', removed: true }), own({ run_id: 'run-2', athlete_id: 'elsewhere' })];
   registrations = [
     own({ class_id: 'class-1', athlete_id: 'signed-up', status: 'registered' }),
     own({ class_id: 'class-1', athlete_id: 'waitlisted', status: 'waitlisted' }),
@@ -129,6 +138,7 @@ beforeEach(() => {
   register = [
     own({ class_id: 'class-1', athlete_id: 'self-checked-in', status: 'present', method: 'self' }),
     own({ class_id: 'class-1', athlete_id: 'absent', status: 'absent' }),
+    own({ class_id: 'class-1', athlete_id: 'deleted', status: 'present' }),
   ];
   holds = ids.map((athlete_id) => hold(GYM, athlete_id));
   restrictions = ids.map((athlete_id) => own({ athlete_id, minimum_end_date: '2027-03-04', release_needed: true }));
@@ -170,7 +180,7 @@ describe('who may read who carries a tag', () => {
     ["another gym's coach, this gym's run", { accountId: 'coach-9', organizationId: OTHER_GYM }, 'run-1'],
     ["this gym's coach, another gym's run", {}, 'run-9'],
     ["another coach's run in this gym", { accountId: 'coach-2' }, 'run-1'],
-    ['a coach whose membership here has ended', { accountId: 'gone' }, 'run-1'],
+    ['a coach whose membership here has ended, their own live run', { accountId: 'coach-ended' }, 'run-3'],
     ['a run that does not exist', {}, 'run-none'],
   ])('%s: 404, never an empty list, and no hold is read', async (_who, who, runId) => {
     mockPrincipal.mockResolvedValue(principal(who));
@@ -258,8 +268,8 @@ describe('a list that could not be read is said, never shown as nobody', () => {
     expect(await body(response)).toEqual(expected);
   });
 
-  it('who is in the session could not be read: a 500, with no list', async () => {
-    failing = 'from pilot.athletes a';
+  it.each(['session_run_athletes m', 'scheduler_registrations', 'scheduler_attendance'])('who is in the session could not be read (%s): a 500, with no list', async (table) => {
+    failing = `from pilot.${table}`;
     const response = await get();
     expect(response.status).toBe(500);
     expect(await response.json()).not.toHaveProperty('held');

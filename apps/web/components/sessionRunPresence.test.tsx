@@ -13,7 +13,7 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 
 // The hold and restriction tags have their own suite (sessionSafetyTags.test.tsx): a quiet read here.
 jest.mock('@/components/useSafetyTags', () => {
-  const quiet = { line: { failed: false, text: '' }, rowTags: () => null, recheck: () => undefined };
+  const quiet = { line: { failed: false, text: '' }, rowTags: () => null };
   return { useSafetyTags: () => quiet };
 });
 

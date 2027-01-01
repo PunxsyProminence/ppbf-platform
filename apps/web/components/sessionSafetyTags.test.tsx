@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import CoachClassPage from '@/app/coach/class/page';
 import { createPersistentRoleSession } from '@/components/roleSession';
 import { formatGymTimeOfDay } from '@/src/lib/gymTime';
-import { resetSaveQueueForTests } from '@/src/lib/saveQueue';
+import { prepareSaveQueue, RESEND_MS, resetSaveQueueForTests } from '@/src/lib/saveQueue';
 import { LOOK_KEY } from './look/looks';
 import SessionRunPresence from './SessionRunPresence';
 import { TAGS_WAIT_MS } from './useSafetyTags';
@@ -29,7 +29,7 @@ const BEN = { athlete_id: 'a2', full_name: 'Ben Sample' };
 const CY = { athlete_id: 'a3', full_name: 'Cy Sample' };
 const RUN = { organization_id: 'o', run_id: 'r1', script_id: null, script_version: null, activity_id: null, delivered_by_account_id: 'me', delivered_on: '2027-01-04', athletes_present: null, blocks_completed: null, reset_protocol_used: false, deviation_note: '', what_worked: '', what_did_not: '', created_at: '2027-01-04T22:00:00Z', run_state: 'in_progress', started_at: '2027-01-04T22:00:00Z', ended_at: null, current_block_id: null, paused_at: null, paused_seconds: 0, show_on_wall: false, class_id: 'class-1', class_cancelled: false, class_title: 'Youth boxing', elapsed_seconds: 1080, is_paused: false };
 
-type Tags = { held: unknown; restricted: unknown } | 'refused' | 'hangs' | 'offline';
+type Tags = { held: unknown; restricted: unknown } | 'refused' | 'hangs' | 'offline' | Promise<Response>;
 const server = {
   tags: { held: [], restricted: [] } as Tags,
   /** athlete id to how they were marked Present on the class register. */
@@ -37,6 +37,10 @@ const server = {
   present: [] as typeof ADA[],
   gym: [ADA, BEN, CY],
   sent: [] as string[],
+  /** The next taps whose answer is lost: the mark landed, or the send never arrived. */
+  lost: [] as Array<'answer' | 'send'>,
+  /** Whether the page learns who is signed in, which is what lets a tap be kept and sent again. */
+  known: false,
 };
 const answer = (body: unknown, status = 200) => {
   const response = { ok: status < 400, status, json: async () => body, clone: () => response };
@@ -48,20 +52,25 @@ beforeEach(() => {
   window.localStorage.clear();
   resetSaveQueueForTests();
   createPersistentRoleSession('coach');
-  Object.assign(server, { tags: { held: [], restricted: [] }, register: {}, present: [], gym: [ADA, BEN, CY], sent: [] });
+  Object.assign(server, { tags: { held: [], restricted: [] }, register: {}, present: [], gym: [ADA, BEN, CY], sent: [], lost: [], known: false });
   global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     server.sent.push(`${method} ${url}`);
+    if (url.endsWith('/auth/session')) return answer(server.known ? { authenticated: true, account_id: 'me' } : {});
     if (url.endsWith('/safety-tags')) {
+      if (server.tags instanceof Promise) return server.tags;
       if (server.tags === 'offline') throw new TypeError('Failed to fetch');
       if (server.tags === 'hangs') return new Promise<Response>(() => {});
       return server.tags === 'refused' ? answer({ error: 'x' }, 500) : answer(server.tags);
     }
     if (url.endsWith('/athletes') && method === 'POST') {
       const { athlete_id } = JSON.parse(String(init?.body)) as { athlete_id: string };
+      const lost = server.lost.shift();
+      if (lost === 'send') throw new TypeError('Failed to fetch');
       server.present = [...server.present, server.gym.find((one) => one.athlete_id === athlete_id)!];
-      return answer({ outcome: 'marked', hold_warning: null, restriction_warning: null });
+      if (lost === 'answer') throw new TypeError('Failed to fetch');
+      return answer({ outcome: 'marked', hold_warning: null, restriction_note: null });
     }
     if (url.endsWith('/athletes')) return answer({ present: server.present.map((one) => ({ ...one, marked_at: '2027-01-04T22:05:00Z' })), gym: server.gym });
     if (url.includes('/api/pilot/scheduler')) {
@@ -126,8 +135,77 @@ describe('the tag is there before anyone taps', () => {
     expect(server.sent).toContain('POST /api/pilot/session-scripts/runs/r1/athletes');
     expect(within(row('Ada Sample')).getByRole('button', { pressed: true })).toBeEnabled();
     expect(tag('Ada Sample')).toBeInTheDocument();
-    // A saved tap reads again: a walk-in just marked here has a tag too if on a hold.
+    // Someone joined the list, so it is read again.
     expect(tagReads()).toBe(before + 1);
+  });
+
+  // The server names a walk-in only once they are in the session or on its register, so the tags read
+  // before that say nothing about them.
+  describe('a held walk-in who joins the list has the tag in the same refresh, not 30 seconds later', () => {
+    const joined = () => server.present.some((one) => one === CY) || 'a3' in server.register;
+    beforeEach(() => {
+      Object.defineProperty(server, 'tags', { configurable: true, get: () => ({ held: joined() ? ['a3'] : [], restricted: [] }), set: () => undefined });
+    });
+    afterEach(() => { Object.defineProperty(server, 'tags', { configurable: true, writable: true, value: { held: [], restricted: [] } }); });
+
+    test('marked at the desk, then "Read the class register again"', async () => {
+      await show();
+      expect(tag('Cy Sample')).toBeNull();
+      server.register = { a3: 'walk_in' };
+      fireEvent.click(screen.getByRole('button', { name: 'Read the class register again' }));
+      await settle();
+      expect(row('Cy Sample')).toHaveTextContent('Present on the class register, via walk-in. Not marked here yet.');
+      expect(tag('Cy Sample')).toBeInTheDocument();
+    });
+
+    test("marked at the desk, then the register's own 30-second read, even when its answer comes after the tags'", async () => {
+      await show();
+      // The tags are read first and do not name them; the mark lands before the register is read.
+      const answerWith = global.fetch;
+      global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
+        if (!String(input).includes('/api/pilot/scheduler')) return answerWith(input as string, init);
+        await new Promise((resolve) => { setTimeout(resolve, 500); });
+        server.register = { a3: 'walk_in' };
+        return answerWith(input as string, init);
+      }) as unknown as typeof fetch;
+      await settle(30_000);
+      expect(tag('Cy Sample')).toBeNull();
+      await settle(500);
+      expect(row('Cy Sample')).toHaveTextContent('via walk-in');
+      expect(tag('Cy Sample')).toBeInTheDocument();
+    });
+
+    test('a tap whose answer was lost, though the mark landed', async () => {
+      await show(null);
+      server.lost = ['answer'];
+      fireEvent.click(screen.getByRole('button', { name: 'Mark here Cy Sample' }));
+      await settle();
+      expect(screen.getByText(/It is not known whether Cy Sample was marked; the list has been read again\./)).toBeInTheDocument();
+      expect(tag('Cy Sample')).toBeInTheDocument();
+    });
+
+    test('a kept tap, once it is saved', async () => {
+      server.known = true;
+      prepareSaveQueue();
+      await show(null);
+      server.lost = ['send'];
+      fireEvent.click(screen.getByRole('button', { name: 'Mark here Cy Sample' }));
+      await settle();
+      expect(row('Cy Sample')).toHaveTextContent('Marked here: not saved yet.');
+      expect(tag('Cy Sample')).toBeNull();
+      await settle(RESEND_MS);
+      expect(row('Cy Sample')).not.toHaveTextContent('not saved yet');
+      expect(tag('Cy Sample')).toBeInTheDocument();
+    });
+
+    test('nobody joined: the register read again asks for no tags', async () => {
+      server.register = { a3: 'walk_in' };
+      await show();
+      const before = tagReads();
+      fireEvent.click(screen.getByRole('button', { name: 'Read the class register again' }));
+      await settle();
+      expect(tagReads()).toBe(before);
+    });
   });
 
   test.each([['self', 'self check-in'], ['parent', 'parent']])('a check-in by %s while the screen is open shows its tag on the next refresh', async (method, via) => {
@@ -165,6 +243,46 @@ describe('the tag is there before anyone taps', () => {
     await settle();
     expect(tagReads()).toBe(before + 1);
     expect(screen.getByText(CHECKED)).toBeInTheDocument();
+  });
+
+  test.each(['before', 'after'])('another class: "Checking" until its own answer is in, and an answer for the old class landing %s it is dropped', async (order) => {
+    server.tags = { held: ['a1'], restricted: [] };
+    const view = await show('class-1');
+    expect(tag('Ada Sample')).toBeInTheDocument();
+    // The next read for class-1 is on its way when the class changes; class-2's answer is slow too.
+    const waiting: Array<(response: Response) => void> = [];
+    const slow = () => new Promise<Response>((resolve) => { waiting.push(resolve); });
+    server.tags = slow();
+    await settle(30_000);
+    server.tags = slow();
+    view.rerender(list('class-2'));
+    await settle();
+    const checking = () => screen.queryByText('Checking training holds and medical restrictions…');
+    expect(checking()).toBeInTheDocument();
+    expect(screen.queryByText(/checked at/)).toBeNull();
+    expect(tag('Ada Sample')).toBeNull();
+    const old = async () => { waiting[0](answer({ held: ['a1'], restricted: ['a1'] })); await settle(); };
+    if (order === 'before') {
+      await old();
+      expect(checking()).toBeInTheDocument();
+      expect(tag('Ada Sample', 'No sparring')).toBeNull();
+    }
+    waiting[1](answer({ held: ['a2'], restricted: [] }));
+    await settle();
+    if (order === 'after') await old();
+    expect(checking()).toBeNull();
+    expect(tag('Ada Sample')).toBeNull();
+    expect(tag('Ben Sample')).toBeInTheDocument();
+  });
+
+  test('another class whose first read fails: none of the old class\'s tags or time, and "Check before contact"', async () => {
+    server.tags = { held: ['a1'], restricted: [] };
+    const view = await show('class-1');
+    server.tags = 'refused';
+    view.rerender(list('class-2'));
+    await settle();
+    expect(screen.getByText(/^Holds and medical restrictions could not be checked just now\./)).toHaveTextContent(/Check before contact\.$/);
+    expect(tag('Ada Sample')).toBeNull();
   });
 });
 

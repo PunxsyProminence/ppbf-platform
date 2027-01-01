@@ -288,7 +288,6 @@ export default function SessionRunPresence({
   // A register read is on its way: its button says so, so a press is never met with silence.
   const [registerBusy, setRegisterBusy] = useState(false);
   const latestRegisterRead = useRef(0);
-  const { line: tagsLine, rowTags, recheck: recheckTags } = useSafetyTags(runId, registerClassId);
 
   // An answer for another run is not this run's: until this run's read lands, it is loading.
   const reading: Reading | { state: 'loading' } = useMemo(
@@ -502,7 +501,6 @@ export default function SessionRunPresence({
           return { ...current, present: next };
         });
         void readRegister();
-        recheckTags();
         return reread || pendingRead.current !== null ? read() : undefined;
       };
       return {
@@ -649,7 +647,7 @@ export default function SessionRunPresence({
         },
       };
     },
-    [forgetRefusal, isFinishWaiting, onRunNotLive, read, readRegister, recheckTags, runId, tied],
+    [forgetRefusal, isFinishWaiting, onRunNotLive, read, readRegister, runId, tied],
   );
 
   // The marks as read: what onPresentCount reports, and what the "marked here" line shows.
@@ -754,7 +752,6 @@ export default function SessionRunPresence({
           if (pendingRead.current !== null) void read();
           // A tap on a tied session writes the class register too: what it now has is read again.
           void readRegister();
-          recheckTags();
           return;
         }
         const payload = (await response.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
@@ -770,7 +767,7 @@ export default function SessionRunPresence({
         setBusy(null);
       }
     },
-    [busy, forgetRefusal, keptTap, onRunNotLive, read, readRegister, recheckTags, runId],
+    [busy, forgetRefusal, keptTap, onRunNotLive, read, readRegister, runId],
   );
 
   const needle = filter.trim().toLowerCase();
@@ -790,6 +787,12 @@ export default function SessionRunPresence({
     }
     return { named, unnamed };
   }, [onRegister, reading]);
+  // Everyone marked here or Present on the register: when someone joins, the tags are read again (OPEN-1).
+  const listed = useMemo(
+    () => [...(reading.state === 'loaded' ? reading.present : []), ...(onRegister?.keys() ?? [])],
+    [onRegister, reading],
+  );
+  const { line: tagsLine, rowTags } = useSafetyTags(runId, registerClassId, listed);
   const shown = useMemo(() => {
     if (reading.state !== 'loaded') return [];
     const matching = reading.gym.filter((athlete) => needle === '' || athlete.full_name.toLowerCase().includes(needle));

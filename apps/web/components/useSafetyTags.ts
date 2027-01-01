@@ -13,12 +13,14 @@ import { saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 //
 // Reads GET runs/[runId]/safety-tags, two lists of athlete ids: for everyone marked here, and on a tied
 // session everyone signed up for the class or Present on its register. It reads when the list opens, when
-// the screen comes back into view, every 30 seconds while in view (so an athlete's or a parent's own
-// check-in shows its tag), after each saved tap, and when the session's class changes. It warns and blocks
-// nothing (OD-2026-10-06-024). It says THAT there is a hold, never why: the server sends no reason or date.
+// the screen comes back into view, every 30 seconds while in view, when the session's class changes, and
+// whenever someone joins those marked here or Present (`listed`), however they did: a tap, a tap whose
+// answer was lost, an athlete's or a parent's own check-in, the desk. It warns and blocks nothing
+// (OD-2026-10-06-024). It says THAT there is a hold, never why: the server sends no reason or date.
 //
 // A LIST NOT READ NEVER LOOKS LIKE NOBODY. Each list fails on its own; the last good one stays, and the
-// screen says it could not be checked and how old the tags are. An answer that takes too long is a failure.
+// screen says it could not be checked and, once one has been read, how old the tags are. An answer that
+// takes too long is a failure. One for another run or class is not this one's: until its own, "Checking".
 
 /** How often the open class screen checks again, as it reads the class register (REREAD-2). */
 const TAGS_REREAD_MS = 30_000;
@@ -52,7 +54,6 @@ export interface SafetyTags {
   line: { failed: boolean; text: string };
   /** What to draw on one athlete's row, or null for nothing. `here`: marked here or Present on the register. */
   rowTags: (athleteId: string, here: boolean) => RowTags | null;
-  recheck: () => void;
 }
 
 const NOT_CHECKED: Record<Unread, string> = {
@@ -80,8 +81,9 @@ function lineFrom(held: ListRead, restricted: ListRead, unread: Unread | null, t
   };
 }
 
-export function useSafetyTags(runId: string, classId: string | null): SafetyTags {
-  const [state, setState] = useState<{ runId: string; held: ListRead; restricted: ListRead } | null>(null);
+/** `listed`: everyone marked here or Present on the class register, a stable list while nobody changes. */
+export function useSafetyTags(runId: string, classId: string | null, listed: readonly string[]): SafetyTags {
+  const [state, setState] = useState<{ runId: string; classId: string | null; held: ListRead; restricted: ListRead } | null>(null);
 
   const read = useCallback(async (signal: AbortSignal) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -100,19 +102,19 @@ export function useSafetyTags(runId: string, classId: string | null): SafetyTags
     }
     if (signal.aborted) return;
     setState((current) => {
-      const last = current?.runId === runId ? current : { held: NEVER, restricted: NEVER };
-      return { runId, held: listFrom(answer?.held, last.held), restricted: listFrom(answer?.restricted, last.restricted) };
+      const last = current?.runId === runId && current.classId === classId ? current : { held: NEVER, restricted: NEVER };
+      return { runId, classId, held: listFrom(answer?.held, last.held), restricted: listFrom(answer?.restricted, last.restricted) };
     });
-  }, [runId]);
+  }, [classId, runId]);
+  // A new run or class is a new `read`: the hook drops the answer on its way for the old one and asks at once.
   const recheck = useRereadOnReturn(read, { everyMs: TAGS_REREAD_MS });
 
-  // Tied, untied or tied to another class: other people are signed up.
-  const readClass = useRef(classId);
+  const seen = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (readClass.current === classId) return;
-    readClass.current = classId;
-    recheck();
-  }, [classId, recheck]);
+    const before = seen.current;
+    seen.current = new Set(listed);
+    if (listed.some((id) => !before.has(id))) recheck();
+  }, [listed, recheck]);
 
   // Any drop of the save queue (a sign-out, another account, a 401) takes the tags off this shared screen
   // at once, as it does the list's own hold lines; whoever is signed in now is read for afresh.
@@ -126,8 +128,8 @@ export function useSafetyTags(runId: string, classId: string | null): SafetyTags
     });
   }, [recheck]);
 
-  const shown = useMemo((): Omit<SafetyTags, 'recheck'> => {
-    const { held, restricted } = state?.runId === runId ? state : { held: NEVER, restricted: NEVER };
+  return useMemo((): SafetyTags => {
+    const { held, restricted } = state?.runId === runId && state.classId === classId ? state : { held: NEVER, restricted: NEVER };
     const unread: Unread | null = held.failed && restricted.failed ? 'both' : held.failed ? 'holds' : restricted.failed ? 'restrictions' : null;
     return {
       line: lineFrom(held, restricted, unread, classId !== null),
@@ -141,5 +143,4 @@ export function useSafetyTags(runId: string, classId: string | null): SafetyTags
       },
     };
   }, [classId, runId, state]);
-  return { ...shown, recheck };
 }

@@ -7,6 +7,7 @@ import { VOCABULARIES } from './contentImport/vocabularies';
 import { query, queryOne, withTransaction } from './db';
 import { ForbiddenError } from './errors';
 import { gymDayOf, isGatedContactLevel, MEDICAL_RESTRICTION_REFUSAL_CODE, type MedicalRestrictionNote, medicalRestrictionNote, medicalRestrictionRefusal } from './medicalRestrictions';
+import { listPresentAthleteIdsForClass, listRegisteredAthleteIdsForClass } from './schedulerDb';
 import { copyTapToRegister, type RegisterResult, undoTapOnRegister } from './sessionRunClass';
 import { closeRunWindows, type FinishExtra, SessionScriptRunError, type SessionScriptRunRow } from './sessionScriptRuns';
 import { lockLiveAthlete, lockStaffMembership, staffNoteRoleInOrganization, staffRoleReachingAthlete, type StaffNoteRole } from './sessionStaffNotes';
@@ -385,8 +386,8 @@ export async function staffPermittedAthletes(actor: ActorIdentity): Promise<Perm
  * REFUSED, NEVER EMPTY: an empty list reads as "nobody to check", so a caller with no active staff
  * membership here, another coach's run, another gym's and a missing one all answer
  * SESSION_RUN_NOT_FOUND, and a run that is over SESSION_RUN_NOT_LIVE, as a mark on it would.
- * Only live athletes of this gym: a deleted athlete's active hold stays in the holds table until it
- * is lifted or lapses, so the athletes row decides, never the hold's.
+ * Each read is this gym's and leaves out a deleted athlete, whose active hold stays in the holds table
+ * until it is lifted or lapses.
  */
 export async function athletesToCheckInOwnRun(actor: ActorIdentity, runId: string): Promise<string[]> {
   const run = (await staffNoteRoleInOrganization(actor))
@@ -399,22 +400,19 @@ export async function athletesToCheckInOwnRun(actor: ActorIdentity, runId: strin
     : null;
   if (!run) throw new SessionScriptRunError('SESSION_RUN_NOT_FOUND', 404);
   if (run.run_state !== 'in_progress') throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
-  const rows = await query<{ athlete_id: string }>(
-    `select a.athlete_id
-       from pilot.athletes a
-      where a.organization_id = $1 and a.deleted_at is null
-        and (exists (select 1 from pilot.session_run_athletes m
-                      where m.organization_id = a.organization_id and m.athlete_id = a.athlete_id
-                        and m.run_id = $2 and m.removed_at is null)
-          or exists (select 1 from pilot.scheduler_registrations r
-                      where r.organization_id = a.organization_id and r.athlete_id = a.athlete_id
-                        and r.class_id = $3 and r.status = 'registered')
-          or exists (select 1 from pilot.scheduler_attendance p
-                      where p.organization_id = a.organization_id and p.athlete_id = a.athlete_id
-                        and p.class_id = $3 and p.status = 'present'))`,
-    [actor.organizationId, runId, run.class_id],
+  const marked = await query<{ athlete_id: string }>(
+    `select m.athlete_id
+       from pilot.session_run_athletes m
+       join pilot.athletes a
+         on a.organization_id = m.organization_id and a.athlete_id = m.athlete_id and a.deleted_at is null
+      where m.organization_id = $1 and m.run_id = $2 and m.removed_at is null`,
+    [actor.organizationId, runId],
   );
-  return rows.map((row) => row.athlete_id);
+  const ofClass = run.class_id === null ? [] : [
+    ...await listRegisteredAthleteIdsForClass(actor.organizationId, run.class_id),
+    ...await listPresentAthleteIdsForClass(actor.organizationId, run.class_id),
+  ];
+  return [...new Set([...marked.map((row) => row.athlete_id), ...ofClass])];
 }
 
 // THE CONTACT LEVEL REACHED (SP-14, D-SP14; lane SP14, PR SP14-2a): what the session reached, on the

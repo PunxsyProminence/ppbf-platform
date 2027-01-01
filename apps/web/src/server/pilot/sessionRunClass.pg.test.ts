@@ -2211,13 +2211,20 @@ describe('who a live session checks for a hold or a restriction before a tap', (
     expect(await who(gym.coach, runId)).toEqual([gym.ada]);
   });
 
-  test("another coach, an admin, another gym's coach and a run that is over are refused, never answered with nobody", async () => {
+  test("another coach, an admin, another gym's coach, a coach whose membership ended and a run that is over are refused, never answered with nobody", async () => {
     const gym = await newGym('tags-refused');
     const other = await newGym('tags-refused-b');
     const { run_id: runId } = await start(gym, gym.coach);
     for (const by of [gym.otherCoach, gym.admin, other.coach, { ...gym.coach, role: 'parent' as const }]) {
       expect(await refusal(athletesToCheckInOwnRun(by, runId))).toMatchObject({ message: 'SESSION_RUN_NOT_FOUND', status: 404 });
     }
+    const setMember = (active: boolean) => client.query(
+      `update pilot.organization_memberships set active_flag = $3 where organization_id = $1 and account_id = $2`,
+      [gym.organizationId, gym.coach.accountId, active],
+    );
+    await setMember(false);
+    expect(await refusal(athletesToCheckInOwnRun(gym.coach, runId))).toMatchObject({ message: 'SESSION_RUN_NOT_FOUND', status: 404 });
+    await setMember(true);
     await client.query(`update pilot.session_script_runs set run_state = 'completed', ended_at = now() where organization_id = $1 and run_id = $2`, [gym.organizationId, runId]);
     expect(await refusal(athletesToCheckInOwnRun(gym.coach, runId))).toMatchObject({ message: 'SESSION_RUN_NOT_LIVE', status: 409 });
   });
