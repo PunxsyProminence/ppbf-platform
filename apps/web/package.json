@@ -976,7 +976,7 @@
   "dependencies": {
     "@azure/identity": "^4.14.1",
     "@azure/storage-blob": "^12.34.0",
-    "googleapis": "^190.0.0",
+    "googleapis": "^191.0.0",
     "gym-tv-timer": "github:PunxsyProminence/gym-tv-timer#d24b44d123cf31b42699ee150d219479106ec474",
     "jose": "^6.2.19",
     "next": "16.4.6",
@@ -999,7 +999,7 @@
     "@types/node": "^22",
     "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "async-exit-hook": "^2.0.1",
     "csv-parse": "^7.0.3",
