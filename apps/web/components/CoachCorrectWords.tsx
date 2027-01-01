@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { gymDayIso } from '@/src/lib/gymTime';
 import {
   COACH_CORRECT_CANCEL_LABEL,
   COACH_CORRECT_CHANGED_AGAIN_LINE,
@@ -41,7 +41,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 /** The writer's name on a re-read row, by the one rule (coachWriterName.ts): a non-empty string, else null ("a coach"). */
 const nameOf = (row: Record<string, unknown>): string | null => { const writer = readWriterName(row); return writer.ok ? writer.name : null; };
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-export const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
+export const WHEN = (time: string): string => formatCalendarDay(gymDayIso(new Date(time)));
 const hasOwn = (table: object, key: string): boolean => Object.prototype.hasOwnProperty.call(table, key);
 
 type DayKey = (typeof INTAKE_BOX_KEYS)[number] | 'body_mass_coach_note';

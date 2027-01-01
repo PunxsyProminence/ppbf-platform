@@ -158,6 +158,7 @@ export default function CoachNeedsYouStrip({ counts, items, feeds, painWindowDay
   return (
     <section
       aria-labelledby="coach-needs-you-heading"
+      data-kept=""
       className="coach-floor-focus__panel coach-floor-focus__card text-[length:var(--t-md)]"
     >
       {/* Polite on the position line only (design review of 7b): the counts

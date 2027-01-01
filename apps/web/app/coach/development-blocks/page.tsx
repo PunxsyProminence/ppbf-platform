@@ -286,6 +286,14 @@ interface BlockTemplate {
   evidence: { tag: 'SR/MA' | 'PS' | 'AI-H'; text: string }[];
 }
 
+/** A server error says no more than silence does: the route can fail after it has saved. Dealt with where a reply that was
+    lost is: there the page reads again before it says anything, or says that it is not known. */
+function orLost(response: Response) {
+  if (response.status >= 500) throw new Error('No answer to go by.');
+}
+/** Sent, and no answer to go by: it may be in. */
+const NOT_KNOWN = 'It is not known whether that was saved. Reload the page and look at this block before you send it again.';
+
 const EMPTY_FORM = {
   title: '',
   training_emphasis: '',
@@ -312,6 +320,20 @@ const EMPTY_OBJECTIVE_FORM = { domain: '', objective: '', status: 'draft' as Blo
 // (OD-2026-10-01-003 item 3, A; WRONGREC-1).
 const PREVIOUS_ATHLETE_SEND_FAILED =
   'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+/** The same, sent with no answer to go by: it may be in. */
+const PREVIOUS_ATHLETE_NOT_KNOWN =
+  'It is not known whether something you submitted for the athlete you were on before was saved. Go back to them and check before you send it again.';
+
+/** Whose account is signed in here. Asked only when a reply was lost and it matters whose record is in the list. */
+async function signedInAccount(): Promise<string | null> {
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store' });
+    const said = (response.ok ? await response.json() : {}) as { account_id?: unknown };
+    return typeof said.account_id === 'string' ? said.account_id : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Where on the page an answer belongs: a part of one block's sheet, or the new plan (no block). `title` names the block. */
 type BlockPart = 'route' | 'target' | 'sessions' | 'review' | 'edit' | 'objectives';
@@ -1038,7 +1060,7 @@ export default function CoachDevelopmentBlocksPage() {
     missing: string,
   ) {
     if (verdict === 'done') {
-      setMessage(`The reply was lost, but ${done}. The list below shows it.`);
+      setMessage(`The reply was lost, but ${done}. The list shows it.`);
     } else if (verdict === 'missing') {
       setErrorMessage(`The reply was lost and ${missing}. You can try again.`);
     } else {
@@ -1078,6 +1100,7 @@ export default function CoachDevelopmentBlocksPage() {
         body: JSON.stringify({ run_id: runId, block_id: blockId }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string; created?: boolean };
+      orLost(response);
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That session could not be linked.');
         return;
@@ -1116,6 +1139,7 @@ export default function CoachDevelopmentBlocksPage() {
         { method: 'DELETE', credentials: 'include' },
       );
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That link could not be removed.');
         return;
@@ -1238,6 +1262,7 @@ export default function CoachDevelopmentBlocksPage() {
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         // The server's own words again. An objective refused for a blank
         // sentence must say so rather than "something went wrong".
@@ -1290,6 +1315,7 @@ export default function CoachDevelopmentBlocksPage() {
         body: JSON.stringify({ objective_id: objectiveId, status }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That objective could not be moved.');
         return;
@@ -1351,6 +1377,7 @@ export default function CoachDevelopmentBlocksPage() {
           body: JSON.stringify({ run_id: runId, objective_id: objectiveId, block_id: blockId }),
         });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         // The server's own words. An objective refused because the session
         // does not support its block must say that.
@@ -1408,6 +1435,7 @@ export default function CoachDevelopmentBlocksPage() {
         body: JSON.stringify({ block_id: blockId, ...form }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         // The server's own words. A review refused for claiming deviations
         // without naming them must say that.
@@ -1421,14 +1449,21 @@ export default function CoachDevelopmentBlocksPage() {
       await loadReviewForBlock(blockId);
     } catch {
       const list = await loadReviewForBlock(blockId);
-      const found = list !== null && reviewsBefore !== null
-        && list.some((row) => !reviewsBefore.has(row.review_id));
-      reportLostReply(
-        tell,
-        list === null || reviewsBefore === null ? 'unread' : found ? 'done' : 'missing',
-        'the review was recorded',
-        'the review is not in the list',
-      );
+      const arrived = list === null || reviewsBefore === null ? [] : list.filter((row) => !reviewsBefore.has(row.review_id));
+      // Another coach can have recorded one meanwhile: this one is in only if it is this coach's and says what was sent.
+      const me = arrived.length > 0 ? await signedInAccount() : null;
+      const found = me !== null && arrived.some((row) => row.reviewed_by_account_id === me
+        && (Object.keys(form) as (keyof typeof form)[]).every((part) => row[part] === form[part].trim()));
+      if (arrived.length > 0 && !found) {
+        setErrorMessage("It is not known whether your review was recorded. Look at this plan's reviews before you send it again.");
+      } else {
+        reportLostReply(
+          tell,
+          list === null || reviewsBefore === null ? 'unread' : found ? 'done' : 'missing',
+          'the review was recorded',
+          'the review is not in the list',
+        );
+      }
       if (found) {
         // Only while the form still holds what was sent; words typed since stay.
         setReviewForms((prior) => (
@@ -1522,7 +1557,7 @@ export default function CoachDevelopmentBlocksPage() {
       const list = await loadBlocks(savedFor);
       if (!stillOn()) {
         unconfirmedSaveRef.current = null;
-        setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+        setErrorMessage(PREVIOUS_ATHLETE_NOT_KNOWN);
         return;
       }
       if (list === null) {
@@ -1582,6 +1617,7 @@ export default function CoachDevelopmentBlocksPage() {
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         if (!stillOn()) {
           setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
@@ -1622,7 +1658,10 @@ export default function CoachDevelopmentBlocksPage() {
     const tell = tellAtBlock(blockId, 'edit');
     const { setMessage, setErrorMessage } = tell;
     if (editBusyId || !editForms[blockId]) return;
-    const editForm = editOf(block);
+    /* Only what was typed. What is left out the route keeps as it is stored, so a Save cannot put back a status, a date or
+       words that another coach has changed since this page last read the block. A value that was typed and put back is
+       sent too: after a save nobody answered, the block may hold the other one. */
+    const typed = editForms[blockId];
     setEditBusyId(blockId);
     setMessage('');
     setErrorMessage('');
@@ -1631,16 +1670,10 @@ export default function CoachDevelopmentBlocksPage() {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          block_id: blockId,
-          title: editForm.title,
-          training_emphasis: editForm.training_emphasis,
-          starts_on: editForm.starts_on,
-          ends_on: editForm.ends_on,
-          status: editForm.status,
-        }),
+        body: JSON.stringify({ block_id: blockId, ...typed }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That change could not be saved.');
         return;
@@ -1649,7 +1682,7 @@ export default function CoachDevelopmentBlocksPage() {
       setMessage('Block updated.');
       await loadBlocks(athleteId);
     } catch {
-      setErrorMessage('That change could not be saved. The block is unchanged.');
+      setErrorMessage(NOT_KNOWN);
     } finally {
       setEditBusyId(null);
     }
@@ -1680,6 +1713,7 @@ export default function CoachDevelopmentBlocksPage() {
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      orLost(response);
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That target could not be saved.');
         return;
@@ -1687,7 +1721,7 @@ export default function CoachDevelopmentBlocksPage() {
       setMessage(option ? 'Target saved.' : 'Target cleared.');
       await loadBlocks(athleteId);
     } catch {
-      setErrorMessage('That target could not be saved. The block is unchanged.');
+      setErrorMessage(NOT_KNOWN);
     } finally {
       setTargetBusyId(null);
     }
@@ -1727,8 +1761,12 @@ export default function CoachDevelopmentBlocksPage() {
           }),
         });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      // The coach moved to another athlete mid-save: say nothing under them.
-      if (blocksAthleteRef.current !== forAthleteId) return;
+      orLost(response);
+      // The coach moved to another athlete mid-save: a refusal is said in the ruled words, and nothing else under them.
+      if (blocksAthleteRef.current !== forAthleteId) {
+        if (!response.ok) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+        return;
+      }
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That change could not be saved. The block is unchanged.');
         return;
@@ -1739,21 +1777,20 @@ export default function CoachDevelopmentBlocksPage() {
       if (change.kind === 'add_objective' && openObjectivesId === proposal.block_id) {
         void loadObjectives(proposal.block_id);
       }
-      // ROUTE-1b: keep an open edit form in step, or its next Save would put the
-      // old end date back, typed or not (the re-read may not come). Only the date
-      // moves; unsaved typing is kept. No form can be opened or saved until this
-      // Apply's re-read finishes (buttons below).
+      // ROUTE-1b: an end date typed in an open edit form goes, or its next Save would put it back over the one just
+      // applied. Unsaved typing in the other fields is kept, and an end date nobody typed is never sent. No form can be
+      // opened or saved until this Apply's re-read finishes (buttons below).
       if (change.kind === 'set_ends_on') {
         setEditForms((prior) => (prior[proposal.block_id]
-          ? { ...prior, [proposal.block_id]: { ...prior[proposal.block_id], ends_on: change.to } }
+          ? { ...prior, [proposal.block_id]: Object.fromEntries(Object.entries(prior[proposal.block_id]).filter(([part]) => part !== 'ends_on')) }
           : prior));
       }
       // Re-read, so a rule that no longer holds stops proposing.
       await loadBlocks(forAthleteId);
     } catch {
-      // The coach moved on: the ruled words, under the next athlete's name, and not this block's title.
-      if (blocksAthleteRef.current !== forAthleteId) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
-      else setErrorMessage('That change could not be saved. The block is unchanged.');
+      // The coach moved on: under the next athlete's name, and so without a name or this block's title.
+      if (blocksAthleteRef.current !== forAthleteId) tellAt(NEW_PLAN).setErrorMessage(PREVIOUS_ATHLETE_NOT_KNOWN);
+      else setErrorMessage(NOT_KNOWN);
     } finally {
       setProposalBusyKey(null);
     }

@@ -760,7 +760,7 @@ export default function CoachCardsPage() {
 
         {/* Group issuance report, verbatim */}
         {report && (
-          <section {...sheet(s.report, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')} aria-label="Issuance report">
+          <section data-kept="" {...sheet(s.report, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')} aria-label="Issuance report">
             <h2 className="t-command text-[length:var(--t-lg)]">Issued to {report.program_name}</h2>
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
               {report.issued.length} issued,{' '}

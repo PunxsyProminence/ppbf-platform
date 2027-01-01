@@ -174,7 +174,7 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
   }, [athleteId, hasPairs, readKey]);
 
   return (
-    <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="miss-to-make-heading">
+    <section data-kept="" className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="miss-to-make-heading">
       <h2 id="miss-to-make-heading" className="t-label">Missed, then made: what was recorded differently</h2>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Each missed attempt that was later made at the same or a harder target, beside the make, and what was

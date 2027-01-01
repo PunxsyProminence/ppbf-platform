@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, formatGymStamp } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { formatGymStamp } from '@/src/lib/gymTime';
 import { staffListLabels, type StaffListSource } from '@/src/shared/staffListNames';
 
 import s from './TimeCards.module.css';
@@ -446,7 +447,7 @@ export default function AdminFloorHoursPage() {
       setUnknownFiling('');
       setNotice(
         `Correction recorded: ${payload.adjustment.delta_minutes > 0 ? '+' : ''}`
-        + `${payload.adjustment.delta_minutes} minutes on ${formatGymDateNumeric(row.occurred_on) ?? row.occurred_on}. `
+        + `${payload.adjustment.delta_minutes} minutes on ${formatCalendarDay(row.occurred_on)}. `
         + 'The original entry is unchanged and both now show against this session.',
       );
       /* Re-read rather than adjusting the numbers here. The effective minutes
@@ -583,7 +584,7 @@ export default function AdminFloorHoursPage() {
             <h2 className={cards ? undefined : 't-eyebrow'}>Sessions for {personName(selectedPerson)}</h2>
             {personRows.length > 0 && (
               <p className="t-muted mt-[var(--s2)]">
-                First recorded {formatGymDateNumeric(personRows[0].first_recorded) ?? personRows[0].first_recorded}.
+                First recorded {formatCalendarDay(personRows[0].first_recorded)}.
               </p>
             )}
 
@@ -622,7 +623,7 @@ export default function AdminFloorHoursPage() {
                         >
                           <div className={cards ? s.punched : 'flex flex-wrap items-center justify-between gap-[var(--s2)]'}>
                             <span className={cards ? undefined : 't-body font-semibold'}>
-                              {formatGymDateNumeric(row.occurred_on) ?? row.occurred_on} · {row.activity_domain} · {row.activity_type}
+                              {formatCalendarDay(row.occurred_on)} · {row.activity_domain} · {row.activity_type}
                             </span>
                             <span className={cards ? undefined : 't-muted'}>
                               {row.recorded_minutes} min recorded
@@ -729,7 +730,7 @@ export default function AdminFloorHoursPage() {
                           ) : (
                             <button
                               type="button"
-                              aria-label={`Correct the session on ${formatGymDateNumeric(row.occurred_on) ?? row.occurred_on}`}
+                              aria-label={`Correct the session on ${formatCalendarDay(row.occurred_on)}`}
                               onClick={() => openActivity(row)}
                               // Held while a correction is out, so its answer and
                               // re-read land on the session it was for (WRONGREC-1).

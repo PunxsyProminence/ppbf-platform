@@ -341,7 +341,7 @@ function ScoutReportView() {
 
         {/* METRICS DASHBOARD */}
         {scoreboard ? (
-          <section {...hang('mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', `space-y-[var(--s4)] ${s.form}`)}>
+          <section data-kept="" {...hang('mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', `space-y-[var(--s4)] ${s.form}`)}>
             <p className="t-eyebrow">SHADOW Observed — {scoreboard.period}</p>
 
             {/* Profile tiers */}
@@ -387,7 +387,7 @@ function ScoutReportView() {
                     caption="Reviewed Score"
                     percent={scoreboard.effectiveness.avgRecommendationScore}
                   />
-                  <div className="stat">
+                  <div className="stat" data-kept="">
                     <span className="stat-label">Human Escalations</span>
                     <span {...hang('stat-val', `stat-val ${s.reading}`, false)}>{scoreboard.safety.escalationsToHuman}</span>
                   </div>
@@ -470,7 +470,7 @@ function ScoutReportView() {
         ) : null}
 
         {/* SCOUT REPORTS */}
-        <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.desk, false)}>
+        <section data-kept="" {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.desk, false)}>
           <div className="flex items-center justify-between gap-[var(--s3)]">
             <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
               Scout Reports ({loadingJobs || jobsUnavailable ? '--' : scoutJobs.length})
