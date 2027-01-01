@@ -79,6 +79,8 @@ interface Handlers {
   logPost?: () => Answer;
   /** The live run's read, as a return to the page asks it. */
   runs?: () => Answer;
+  /** A run action this console sends (pause, a move). */
+  runPatch?: () => Answer;
 }
 function mockFetch(handlers: Handlers) {
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -107,6 +109,7 @@ function mockFetch(handlers: Handlers) {
     if (url.endsWith('/timer')) return json({ timer: null });
     if (url.endsWith('/athletes')) return json({ present: [], gym: [] });
     if (url.includes('/api/pilot/gym-tvs')) return json({ tvs: [] });
+    if (url.includes('/api/pilot/session-scripts/runs/')) return handlers.runPatch ? handlers.runPatch() : json({ run: liveRun() });
     if (url.endsWith('/api/pilot/session-scripts/runs') && (init?.method ?? 'GET') === 'GET') return handlers.runs ? handlers.runs() : json({ run: liveRun() });
     if (url.includes('script_id=')) return handlers.plan ? handlers.plan() : plan();
     throw new Error(`Unexpected fetch: ${url}`);
@@ -274,6 +277,26 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     } else {
       expect(screen.getByText(/Not known whether this was saved/)).toBeInTheDocument();
     }
+  });
+
+  it('a note not yet checked keeps the console when a tap here finds the session ended elsewhere (8285764570, 3)', async () => {
+    let ended = false;
+    const onRunGone = jest.fn();
+    await openForm({
+      patch: () => Promise.reject(new TypeError('Failed to fetch')),
+      runs: () => json({ run: ended ? null : liveRun() }),
+      runPatch: () => json({ error: 'SESSION_RUN_NOT_LIVE' }, 409),
+    }, liveRun(), onRunGone);
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    ended = true;
+    await tap('Pause session');
+    await flush();
+    expect(onRunGone).not.toHaveBeenCalled();
+    // Only typed words open the End session form to be copied.
+    expect(screen.queryByLabelText('What worked')).toBeNull();
+    expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
+    expect(screen.getByText(/Not known whether this was saved/)).toBeInTheDocument();
   });
 
   it('while a save is on its way the form is locked, and no other form can open; the day is the class\'s own, not the UTC start\'s', async () => {
