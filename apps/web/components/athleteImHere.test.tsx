@@ -16,6 +16,14 @@ import { gymDayIso } from '@/src/lib/gymTime';
 
 import AthleteImHere, { todaysClassesFor, todaysOpenClassesFor, useTodaySchedulerRead } from './AthleteImHere';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => <a href={href}>{children}</a>,
@@ -98,6 +106,7 @@ test("a class today the athlete is registered for offers I'm here, and pressing 
   expect(posts[0].body).toEqual({ action: 'attendance_checkin', class_id: 'cls_today', athlete_id: 'ath_1', status: 'present' });
   expect(await screen.findByText('You are marked here. Your coach can see it.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: "I'm here" })).toBeNull();
+  expect(mockSounds).toEqual(['accept']);
 });
 
 test("the card's read asks for today's gym day on, not the gym's whole history (SCHEDWIN-1)", async () => {
@@ -133,6 +142,7 @@ test("a refusal is shown in the server's words", async () => {
     fireEvent.click(screen.getByRole('button', { name: "I'm here" }));
   });
   expect(screen.getByRole('alert').textContent).toBe('Check-in is open on the day of the class only.');
+  expect(mockSounds).toEqual([]);
 });
 
 test("when the coach's register stood (recorded: false), it says so, as /schedule does", async () => {
@@ -145,6 +155,7 @@ test("when the coach's register stood (recorded: false), it says so, as /schedul
     fireEvent.click(screen.getByRole('button', { name: "I'm here" }));
   });
   expect(screen.getByRole('alert').textContent).toBe('Your coach has already taken the register for this class.');
+  expect(mockSounds).toEqual([]);
 });
 
 test('a coach mark shows instead of the button', async () => {

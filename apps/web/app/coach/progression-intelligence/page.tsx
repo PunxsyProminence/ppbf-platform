@@ -21,6 +21,7 @@ import BackHome from '@/components/BackHome';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import { orderAssignedWork, readIssuedWorkouts, type IssuedWorkoutView } from '@/src/lib/issuedWorkouts';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import { useTabInSight } from '@/components/look/useTabInSight';
 import s from './BagBacks.module.css';
 
@@ -972,6 +973,7 @@ export default function CoachProgressionIntelligencePage() {
       }
       if (warned && warned !== 'unreadable') setActiveHold({ athleteId, hold: warned });
       setShowAssignForm(false);
+      playGymSound('card');
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setAssignForm(EMPTY_ASSIGN);
       await reloadAthleteData(athleteId);

@@ -296,21 +296,26 @@
       <b>Accept</b><span>A check-in cleared. Two notes, a fifth apart.</span></button>
     <button class="voice-btn" data-voice="refuse" disabled>
       <b>Refuse</b><span>Layer&nbsp;20 declines. Firm, not shrill.</span></button>
+    <button class="voice-btn" data-voice="knock" disabled>
+      <b>Knock</b><span>Ten seconds left in the round. Dry hardwood.</span></button>
+    <button class="voice-btn" data-voice="chalk" disabled>
+      <b>Chalk</b><span>A mark made. Two strokes on the board.</span></button>
+    <button class="voice-btn" data-voice="card" disabled>
+      <b>Card</b><span>The next card turned over and laid down.</span></button>
   </div>
 
   <h3 class="sub">Five rules, stricter than the visual system's</h3>
   <ol class="rules">
-    <li><b>Off by default.</b> Always opt-in. Browsers require a user gesture before audio starts,
-        so a page that wants sound has to ask for it.</li>
+    <li><b>Off on anyone's own device</b> until they ask. The gym's own TV and marked tablets start
+        with sound on. Most browsers want a press before audio can start; some TVs do not.</li>
     <li><b>Never the only channel.</b> Law 3 does not stop applying because the channel is audio.
         Every sound accompanies a visible change. A user with the volume down, on a loud floor, or
         with a hearing impairment loses <em>nothing</em>. Sound is confirmation, never information.</li>
     <li><b>State changes only.</b> A check-in accepted, a lock engaged, a round bell. Never hover,
         never focus, never keystrokes &mdash; UI chrome that clicks is how a tool starts feeling like
         a toy, and this one holds medical clearances.</li>
-    <li><b>The floor is loud.</b> A gym floor at session time drowns a tablet speaker, so floor
-        kiosks should generally leave this off. Sound earns its place on quiet surfaces: the office,
-        the clinic, an after-hours kiosk.</li>
+    <li><b>The floor is loud.</b> A gym floor at session time can drown a tablet speaker, so what is
+        on screen always carries the whole message there too.</li>
     <li><b>One at a time, and short.</b> Nothing runs past ~1.2s, and an overlapping call is
         dropped rather than stacked. A queue of chimes is noise.</li>
   </ol>

@@ -21,6 +21,15 @@ import type { AssignmentCompletion, DrillAssignment } from '@/src/server/pilot/p
 import { PASSBOOK_PAGE, PROGRESSION_INTELLIGENCE_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import CoachProgressionIntelligencePage from './page';
+import { fullForm } from '@/src/testing/fullDrillForm';
+
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
 
 /* The role list the page hands its shell, captured on every render. The shell
    is stubbed out here -- it fetches a session and would gate every test in
@@ -1000,6 +1009,7 @@ describe('assigning a drill requires an operational drill', () => {
     expect(alert.textContent).toBe(refusal);
     expect(document.activeElement).toBe(alert);
     expect(alert.nextElementSibling).toBe(screen.getByRole('button', { name: 'Assign drill' }));
+    expect(mockSounds).toEqual([]);
   });
 
   test('a drill the server would refuse for a missing cue is labelled and cannot be picked', async () => {
@@ -1690,7 +1700,10 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
    * instruction. Not in the live region, which says only what the toggle
    * produced.
    */
-  function headerNote(article: HTMLElement, text: string): HTMLElement {
+  function headerNote(shortCard: HTMLElement, text: string): HTMLElement {
+    // On the short card too: it is what a reader must know now.
+    expect(shortCard.querySelector('header')?.textContent).toContain(text);
+    const article = fullForm(shortCard);
     const note = within(article).getByText(text);
     expect(note.closest('header')?.parentElement).toBe(article);
 
@@ -1785,7 +1798,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       const article = await screen.findByRole('article', { name: 'Seeded jab return' });
       // Safety is the first section and always open: the stop rule reads
       // without another click.
-      expect(within(article).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(article)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the hand stops coming home.',
       );
 
@@ -1858,7 +1871,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       await jab.release();
 
       const hook = screen.getByRole('article', { name: 'Seeded lead hook' });
-      expect(within(hook).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(hook)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the elbow drops below the fist.',
       );
       expect(toggle('assign-picked-instructions').getAttribute('aria-label')).toBe('Hide instructions: Lead hook check');
@@ -1970,7 +1983,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       await click(screen.getByRole('button', { name: 'View instructions: Jab return' }));
 
       const article = await screen.findByRole('article', { name: 'Seeded jab return' });
-      expect(within(article).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(article)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the hand stops coming home.',
       );
 
@@ -2127,7 +2140,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       expect(within(article).getByText(/Retracted\./)).toBeTruthy();
       // The full drill still opens for the coach: the note qualifies it, it
       // does not replace it.
-      expect(within(article).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(article)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the hand stops coming home.',
       );
       expectLiveRegionSaysOnlyOpened('Seeded jab return');
@@ -2186,7 +2199,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       await jab.release();
 
       const hook = screen.getByRole('article', { name: 'Seeded lead hook' });
-      expect(within(hook).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(hook)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the elbow drops below the fist.',
       );
       expect(screen.getAllByRole('article')).toHaveLength(1);
@@ -3188,6 +3201,7 @@ describe('drill assignment warns on an active training hold and does not block',
     expect(posted).toHaveLength(1);
     expect(await screen.findByText(/Drill assigned\. This athlete has an active training hold \(CONTACT WORK\)/)).toBeTruthy();
     expect(screen.getByText(/Assigning was NOT blocked/)).toBeTruthy();
+    expect(mockSounds).toEqual(['card']);
   });
 
   test('a hold the page did not know about is picked up from the assignment answer', async () => {
