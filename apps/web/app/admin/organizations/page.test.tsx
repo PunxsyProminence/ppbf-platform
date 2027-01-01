@@ -42,7 +42,7 @@ const OWNER: PilotSessionState = {
 const EXISTING_GYMS = [{ organization_id: 'punxsy_prominence', organization_name: 'Punxsy Prominence' }];
 
 /** The gym-list GET answers with EXISTING_GYMS; every POST is recorded. */
-async function mountWizard({ invited = false }: { invited?: boolean } = {}) {
+async function mountWizard({ invited = false, answer = { ok: true, invited: true } }: { invited?: boolean; answer?: Record<string, unknown> } = {}) {
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     if (init?.method !== 'POST') {
@@ -50,7 +50,7 @@ async function mountWizard({ invited = false }: { invited?: boolean } = {}) {
     }
     posts.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) });
     const asked = invited && String(url).endsWith('/platform/staff');
-    return { ok: true, status: asked ? 202 : 200, json: async () => (asked ? { ok: true, invited: true } : { ok: true }) } as Response;
+    return { ok: true, status: asked ? 202 : 200, json: async () => (asked ? answer : { ok: true }) } as Response;
   }) as unknown as typeof fetch;
   // Let the gym-list GET settle inside act(), so its state update is not
   // reported as an un-acted-on one.
@@ -222,8 +222,8 @@ describe('F-094: no onboarding write without the gym named at the press', () => 
 
 // OD-2026-12-31-002: someone another gym has is asked, and is nobody's admin until they say yes.
 describe('the gym admin belongs to another gym', () => {
-  async function addAdmin(invited: boolean) {
-    await mountWizard({ invited });
+  async function addAdmin(invited: boolean, answer?: Record<string, unknown>) {
+    await mountWizard({ invited, answer });
     await finishStep1();
     fireEvent.change(screen.getByPlaceholderText('owner@goldenboxing.org'), { target: { value: 'owner@golden.org' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add Gym Admin & Finish' }));
@@ -242,6 +242,16 @@ describe('the gym admin belongs to another gym', () => {
     // Step 1 is done; step 2 says Asked.
     expect(page.match(/✓Done/g)).toHaveLength(1);
     expect(page).toContain('✓Asked');
+  });
+
+  test('asked, with their login switched off: says they cannot answer yet', async () => {
+    expect(await addAdmin(true, { ok: true, invited: true, login_off: true })).toContain('Their login is switched off, so they cannot answer until you restore it on the platform page.');
+  });
+
+  test('a 202 whose words were lost is still asked, not added', async () => {
+    const page = await addAdmin(true, {});
+    expect(page).toContain('Gym Made, Admin Asked');
+    expect(page).not.toMatch(/is now the gym admin|Setup Complete/);
   });
 
   test('added: the page says so, and nothing about asking', async () => {

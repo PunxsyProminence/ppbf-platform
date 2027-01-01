@@ -4,11 +4,13 @@ Authority: OD-2026-12-24-005 and OD-2026-12-28-001. First read on `main` `ac8285
 
 One app, one schema, one set of safety rules. The wrestling gym is an ordinary organization row plus a sport setting, not a copy of the code.
 
+Its name is **Punxsy Prominence Wrestling**, and the main gym's opening list is reviewed before it (OD-2027-01-01-004). A gym's id cannot be changed once it is made, and no screen renames a gym; the id to enter is `punxsy_prominence_wrestling`.
+
 ## Step 1: a safe second gym
 
 No real member's record goes into the second gym until step 1 is done, 1a's open routes included.
 
-**Who it starts with (OD-2027-01-01-001): Jason, one coach and the athletes.** Nobody there signs in as a parent, so a parent's login in two gyms is not needed to open it. An athlete under 18 still has a guardian on the gym's record, by name and relationship, without a login.
+**Who it starts with (OD-2027-01-01-001): Jason, one coach and the athletes.** Nobody there signs in as a parent, so a parent's login in two gyms is not needed to open it. An athlete under 18 still has a guardian on the gym's record, by name and relationship, without a login. Some athletes will be in both gyms (OD-2027-01-01-003): to start, as two people to the app, with a record and a sign-in ID in each, and nothing carried between them.
 
 | PR | What | State |
 |---|---|---|
@@ -87,8 +89,8 @@ What is missing:
   - Any other write of the person's membership in that gym closes the question (a trigger, in the migration), so it cannot be used to come back in later.
   - Until the person joins, the gym's record names them by the address its admin typed, never by their login's id.
   - Not yet: anyone who is a guardian in another gym (the refusal below). Someone who coaches at home may be an administrator or a board member in the other gym: they accept and switch on a Microsoft sign-in, which is the same one for both roles.
-  - The platform owner asks too (OD-2026-12-31-002), from both of his forms and by one rule (`setMembershipOrAsk`), in any role but a parent's. He still sets straight away someone no open gym has, and a role change inside a gym. His Membership Off takes an open question back; for someone in both gyms it ends that gym alone, whatever their role there, which is how an administrator or board member who visits is removed; for someone who is not on in that gym it is refused, whoever else has them, because Off and then On would put them in unasked. Account Status switches the whole login: off from the page of any gym they are on in, back on from their home gym's page only, because that switches their place there on as well.
-  - Known and left: a gym that had switched someone off, asked them back and was told no can still switch them on (not ruled). Someone added while their first gym was closed or had let them go is in both, unasked there, if that gym then takes them back. Asked twice, a gym can tell that a login was deleted in between. An old switch-off by the platform owner still keeps a login off after two gyms have each switched it off, until he switches it on.
+  - The platform owner asks too (OD-2026-12-31-002), from both of his forms and by one rule (`setMembershipOrAsk`), in any role but a parent's. He still sets straight away someone no open gym has, and a role change inside a gym. His Membership Off takes an open question back; for someone in both gyms it ends that gym alone, whatever their role there, which is how an administrator or board member who visits is removed; for someone who is not on in that gym it is refused, whoever else has them, because Off and then On would put them in unasked. Account Status switches the whole login: off from the page of any gym they are on in, back on from their home gym's page only, because that switches their place there on as well. While it is off that way they are still their gym's: adding them to the other one asks them, and they can answer once he restores them. It put them straight in before (review of 2027-01-01). If their gym itself lets them go, or he ends their place there with Membership Off, they are nobody's and are set straight away.
+  - Known and left: a change of role in someone's home gym signs them out of both gyms; a gym's only admin can be switched off with no warning, by the platform owner as by the app before this; when someone's home gym is closed, Membership On in their other gym switches a login he had switched off back on and makes that gym their home, as it does for anyone no open gym has; someone a gym had let go, whose login he then switched off as well, is asked as if still theirs, until he restores them and ends that place himself; a gym that had switched someone off, asked them back and was told no can still switch them on (not ruled). Someone added while their first gym was closed or had let them go is in both, unasked there, if that gym then takes them back. Asked twice, a gym can tell that a login was deleted in between. An old switch-off by the platform owner still keeps a login off after two gyms have each switched it off, until he switches it on.
   - A volunteer who accepts gets their line on the volunteer roster then, by their address, pending.
   - Not ruled, and built the plain way: no end date, and the asking gym is not told of a "no" beyond its own record.
 - **Switching a coach off, as ruled (OD-2026-12-30-001):** ends that gym's use only. Built in `switchInGym.ts` for coaches, staff and volunteers: either gym can switch off, and back on, its own side; the login goes off when both have; the platform owner's Account Status is still the whole login. What he switched off no gym switches on while another gym uses the login; a login only one gym uses is as before, and that gym's admin can switch it back on.
@@ -100,6 +102,8 @@ What is missing:
 ### 1d: each gym's name
 
 `pilot.organization_profiles` holds one profile per gym. `screenGym.ts` chooses for the root layout: with nobody signed in, the operating gym (`OPERATING_ORGANIZATION_ID`), as before; signed in, the session's gym. A gym with no profile shows its organization name and no other fact. The homepage and `/wall` name the operating gym whoever reads them, because their content is the operating gym's.
+
+In the browser the name follows the session: any sign-in, sign-out or gym switch this page hears of takes it down until the server says whose it is (`ScreenGymProvider.tsx`). Left: the tab's title can name the last gym until the next page; a page whose script had not started when somebody else signed in from another tab does not hear of it.
 
 Still the operating gym's name for everybody:
 

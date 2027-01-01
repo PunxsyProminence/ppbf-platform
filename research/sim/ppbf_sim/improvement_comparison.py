@@ -7,6 +7,14 @@ of ``APPROVED_ATHLETE_LESSON_V1`` (``improvement_episodes``). Copied line for li
 changes to match. ``golden/improvement_comparison.json`` shows that the two agree on every case it holds: agreement on
 those inputs, not proof that the comparison is right. Research only: nothing in the app calls it.
 
+Under ``per_session`` with the wider range the scatter is that of the changes round each option's per-session fit
+through zero in the band, n_i x sum(n_i x change_i) / sum(n_i^2), pooled as under ``difference``, with m - 1 degrees
+of freedom for each, times the same sum(1/n_i^2) / m^2 (App Overwatch, #3242 comment 8275103378); where an option's
+pieces in a band have the same sessions the fit is its average change, as under ``difference``; with mixed sessions,
+centring on the average would count the sessions' own differences as scatter. The per-session values' own scatter is
+not used (App Overwatch, #3005 comment 8260149734). It assumes an episode's own variation adds the same variance to
+its change whatever its sessions; the TypeScript's header says why, and what happens when it does not hold.
+
 Parity details that matter:
 
 * Inputs are what ``JSON.parse`` gives: read the file with ``json.loads(text, object_hook=golden_compare.decode,
@@ -134,15 +142,31 @@ def _mean(values) -> float:
     return total / len(values)
 
 
-def _pooled(groups):
-    """Sum of squares round each group's own mean, and its degrees of freedom (groups of one add nothing)."""
+def _pooled(groups, sessions=None):
+    """The pooled variance round each group's own mean, and its degrees of freedom (groups of one add nothing).
+
+    Given each value's sessions, round the group's per-session fit through zero instead, n x sum(n x value) / sum(n^2),
+    the least squares line through zero; where a group's sessions are all the same that fit is its mean, and the mean's
+    own arithmetic is kept.
+    """
     squares = 0
     df = 0
-    for group in groups:
+    for g, group in enumerate(groups):
         if len(group) < 2:
             continue
+        n = None if sessions is None else sessions[g]
+        if n is not None and not all(count == n[0] for count in n):
+            cross = 0
+            square = 0
+            for i, value in enumerate(group):
+                cross += n[i] * value
+                square += n[i] * n[i]
+            rate = cross / square
+            for i, value in enumerate(group):
+                d = value - n[i] * rate
+                squares += d * d
         # Readings all the same add nothing: the average of five 1/9s is not exactly 1/9.
-        if not all(value == group[0] for value in group):
+        elif not all(value == group[0] for value in group):
             centre = _mean(group)
             for value in group:
                 d = value - centre
@@ -263,8 +287,10 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
     groups: dict = {}
     for r in rated:
         groups.setdefault(f"{band_key(r)}#{r['key']}", []).append(r)
-    between_change = _pooled([[r["episode"]["change"] for r in g] for g in groups.values()])
-    between_per_session = _pooled([[r["perSession"] for r in g] for g in groups.values()])
+    grouped = list(groups.values())
+    between_change = _pooled([[r["episode"]["change"] for r in g] for g in grouped])
+    # (d)'s: round each group's per-session fit through zero (App Overwatch, #3242 comment 8275103378).
+    between_fit = _pooled([[r["episode"]["change"] for r in g] for g in grouped], [[r["episode"]["sessions"] for r in g] for g in grouped])
 
     def estimate(value, reading_term, between, m):
         """The estimate of an average under the range arm: the reading-error figure, or the between-episode one if larger or tied."""
@@ -322,7 +348,9 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
                 inverse_squares = 0
                 for r in group:
                     inverse_squares += 1 / (r["episode"]["sessions"] * r["episode"]["sessions"])
-                order = estimate(_mean([r["perSession"] for r in group]), inverse_squares / (m * m), between_per_session, m)
+                # The scatter round the fit times sum(1/n^2) / m^2 once estimate divides by m; with one session each, (c)'s exactly.
+                scaled = None if between_fit is None else {"variance": between_fit["variance"] * (inverse_squares / m), "df": between_fit["df"]}
+                order = estimate(_mean([r["perSession"] for r in group]), inverse_squares / (m * m), scaled, m)
             elif js_strict_equal(arms["order"], "pulled") and shown is not None:
                 f = m / (m + arms["pull"])
                 order = {"value": f * change, "variance": f * f * shown["variance"], "df": shown["df"]}
@@ -344,6 +372,7 @@ def compare_options(result, standings, settings, values, arms, kind) -> dict:
                 if y is x or x["order"] is None or y["order"] is None:
                     continue
                 value = x["order"]["value"] - y["order"]["value"]
+                # Options take different figures only by rounding at TIE's edge (golden wider-edge-pooling-order); 4.3's smaller df.
                 df = min(x["order"]["df"], y["order"]["df"])
                 half = t_multiple(df, values["confidence"]) * math.sqrt(x["order"]["variance"] + y["order"]["variance"])
                 differences.append({"option": x["option"], "against": y["option"], "value": value, "low": value - half,

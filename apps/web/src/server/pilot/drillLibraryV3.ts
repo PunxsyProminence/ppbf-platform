@@ -1,5 +1,6 @@
 import { INLINE_CLAIM_TAG_PATTERN } from './contentImport/ids';
 import { query, queryOne } from './db';
+import { NOT_PARKED } from './parkedDrills';
 import { memberCodesForFamily } from './skillFamilies';
 
 // pilot.drill_library, pilot.drill_scale_levels, pilot.drill_stop_rules and
@@ -364,6 +365,7 @@ export async function listDrillLibrary(
      where d.organization_id = $1
        and d.active
        and d.superseded_at is null
+       and${NOT_PARKED}
        and ($2::text is null or d.discipline = $2)
        and ($3::text is null or d.category = $3)
        and ($4::text is null or d.difficulty = $4)
@@ -857,6 +859,7 @@ export async function listCueLibrary(
      where c.organization_id = $1
        and d.active = true
        and d.superseded_at is null
+       and${NOT_PARKED}
        and ($2::text is null or c.focus_type = $2)
        and ($3::text is null or c.cue_text ilike '%' || $3 || '%' or c.cue_family ilike '%' || $3 || '%' or d.name ilike '%' || $3 || '%')
      order by c.cue_family asc, c.cue_text asc`,
@@ -1225,6 +1228,7 @@ export async function listAthleteDrillLibrary(
      where d.organization_id = $1
        and d.active
        and${ATHLETE_PROMOTED_AND_LIVE}${homeSafe}
+       and${NOT_PARKED}
      order by d.name`,
     [organizationId],
   );
@@ -1245,6 +1249,7 @@ export async function listAthleteDrillLibrary(
      where c.organization_id = $1
        and d.active
        and${ATHLETE_PROMOTED_AND_LIVE}${homeSafe}
+       and${NOT_PARKED}
      order by c.cue_family asc, c.cue_text asc`,
     [organizationId],
   );
@@ -1396,6 +1401,7 @@ export async function listAthleteCueLibrary(
      where c.organization_id = $1
        and d.active
        and${ATHLETE_PROMOTED_AND_LIVE}
+       and${NOT_PARKED}
        and ($2::text is null or c.focus_type = $2)
        and ($3::text is null or c.cue_text ilike '%' || $3 || '%' or c.cue_family ilike '%' || $3 || '%' or d.name ilike '%' || $3 || '%')
      order by c.cue_family asc, c.cue_text asc`,

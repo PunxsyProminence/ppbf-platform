@@ -36,3 +36,13 @@ export function wearShare(phase: WearingPhase | null, today: string): number {
   const share = (dayNumber(today) - dayNumber(phase.started_on)) / length(phase);
   return Number.isFinite(share) ? Math.floor(Math.min(1, Math.max(0, share)) * 100 + 1e-9) / 100 : 0;
 }
+
+/** An athlete's own phone is as worn as it gets at this many hours trained. */
+const PHONE_HOURS = 2000;
+/**
+ * How worn an athlete's own phone is, from the minutes they have trained: quicker at first, and a small mark now
+ * and then after that. It follows no program and never starts over (the owner).
+ */
+export function ownWear(minutes: number): number {
+  return Number.isFinite(minutes) && minutes > 0 ? Math.min(1, (minutes / 60 / PHONE_HOURS) ** 0.6) : 0;
+}

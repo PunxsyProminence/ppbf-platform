@@ -13,6 +13,8 @@ import { AthleteNameLink } from '@/components/AthleteRecordLinks';
 import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { useRoomLook } from '@/components/look/roomLook';
+import { DaysField, OptionPicker, optionLine, sessionsLine, UNFINISHED, Unread, useDeliveryLibrary } from '@/components/ExecutionDelivery';
+import { closeBody, correctionDeliveryFields, deliveryBody, readSaveAnswer, type DeliveryOption } from '@/components/executionDeliveryRequest';
 
 import s from './CarbonSlips.module.css';
 
@@ -50,6 +52,10 @@ interface ExecutionRow {
   trained_task_context_key?: string | null;
   actual_start?: string | null;
   decision_id?: string | null;
+  /** The drill or workout it was and its session days (slice 9): null, or left out by an older answer, when none. */
+  option?: DeliveryOption | null;
+  option_recorded_on?: string | null;
+  delivered_session_days?: string[] | null;
 }
 
 interface AthleteOption {
@@ -95,6 +101,11 @@ const ALREADY_CLOSED = 'This run is already closed, so this close-out was not sa
 const START_REPLAYED = 'This start was already recorded by your earlier try, so no new run was made. The run below is that one.';
 // A close refused as out of date whose re-read also failed: NOT saved.
 const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
+const UNFINISHED_PICK = 'Finish the pick first (a drill needs the level it was done at), or press Pick another.';
+// Record's refusals that close its form (Overwatch 8258238934, 3). Each speaks only of the send it answers.
+const CLOSES_ON = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
+// After a save with no answer, or a refused one, when the list read just after failed: what is on screen may be old.
+const NOT_READ = 'The list could not be read just after: use Retry to read it again.';
 
 // A start refused because its key already started a run with other answers: that run is in the list.
 const START_ANSWERS_CHANGED = 'Your earlier try was already recorded, with the answers it had then. It is in the list below: '
@@ -177,6 +188,33 @@ export default function InterventionExecutionsPage() {
   // and a blank one would overwrite what was recorded.
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
+  // Which drill or workout and which days (slice 10). The form for work in progress adds to the record as the form
+  // opened on it (`deliverBase`), never a later read; the correction form starts from the record. `optionPick` is
+  // undefined until a pick is made (and in a correction:
+  // keep the recorded one), UNFINISHED while a drill's level is not, null for "No drill or workout".
+  const [delivering, setDelivering] = useState<string | null>(null);
+  const [deliverBase, setDeliverBase] = useState<ExecutionRow | null>(null);
+  const [optionPick, setOptionPick] = useState<DeliveryOption | typeof UNFINISHED | null | undefined>(undefined);
+  const [picking, setPicking] = useState(false);
+  // Work in progress: the days added. A correction: the whole list.
+  const [days, setDays] = useState<string[]>([]);
+  const deliverSendingRef = useRef(false);
+  const correctSendingRef = useRef(false);
+  // A save with no answer, or a 5xx (Overwatch 8258238934, 1-2): what was sent stays with its record in fixed words,
+  // never judged, reworded or matched with the record, until the coach says it is checked. One for each such save.
+  const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; words: string }>>([]);
+  const noteKey = useRef(0);
+  // The newest note is brought into sight once it is drawn, as it may stand above a long open form; a note taken
+  // away moves nothing (Overwatch 8275857099, 2).
+  const noteInSight = useRef(0);
+  useEffect(() => {
+    const newest = notes.length > 0 ? notes[notes.length - 1].key : 0;
+    if (newest <= noteInSight.current) return;
+    noteInSight.current = newest;
+    document.getElementById(`not-known-${newest}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [notes]);
+  const slotRef = useRef<HTMLButtonElement>(null);
+  const library = useDeliveryLibrary(executions.flatMap((row) => (row.option ? [`${row.option.kind} ${row.option.lineage_id}`] : [])));
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
   // line): undefined until it is taken, once, on the first mount; then the id
@@ -194,16 +232,26 @@ export default function InterventionExecutionsPage() {
   const lastRowsRef = useRef<ExecutionRow[]>([]);
   const [listAthlete, setListAthlete] = useState('');
 
-  const reload = useCallback(async (signal?: AbortSignal, forAthlete: string = listAthleteRef.current) => {
+  // A read with no athlete named keeps the newest read's: it never undoes "Show every athlete" on its way.
+  const wantedAthleteRef = useRef('');
+  const reload = useCallback(async (signal?: AbortSignal, forAthlete: string = wantedAthleteRef.current) => {
+    wantedAthleteRef.current = forAthlete;
     const request = ++listRequestRef.current;
+    // Only the newest read fails, and leaves the list as shown, and so the scope a later read keeps. A replaced one
+    // that gets no answer, or no list, answers false like any other replaced read: the newest speaks for itself.
+    const failed = (error: unknown): null => {
+      if (listRequestRef.current !== request) return null;
+      wantedAthleteRef.current = listAthleteRef.current;
+      throw error;
+    };
     const filter = forAthlete ? `?athlete_id=${encodeURIComponent(forAthlete)}` : '';
     const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions${filter}`, {
       credentials: 'include',
       signal,
-    });
-    if (listRequestRef.current !== request) return false;
-    if (!response.ok) throw new Error('Unable to load executions.');
-    const payload = (await response.json()) as { items?: ExecutionRow[] };
+    }).catch(failed);
+    if (listRequestRef.current !== request || !response) return false;
+    if (!response.ok) failed(new Error('Unable to load executions.'));
+    const payload = (await response.json().catch(failed)) as { items?: ExecutionRow[] };
     if (listRequestRef.current !== request) return false;
     lastRowsRef.current = payload.items ?? [];
     setExecutions(payload.items ?? []);
@@ -326,9 +374,8 @@ export default function InterventionExecutionsPage() {
           // The earlier try did land, before these answers were changed. Its key is spent; a second
           // run is not made for the coach, who may only have meant to change the first.
           startKeysRef.current.delete(pair);
-          const read = await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then(() => true, () => false);
-          if (read) setErrorMessage(null);
-          else fail(NOT_REFRESHED);
+          // A read a newer one replaced clears nothing: the newer one speaks (Overwatch 8275857099, 1).
+          await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then((applied) => { if (applied) setErrorMessage(null); }, () => fail(NOT_REFRESHED));
           tell(START_ANSWERS_CHANGED);
           return;
         }
@@ -363,10 +410,14 @@ export default function InterventionExecutionsPage() {
     setNotice(null);
     setClosing(null);
     setCorrecting(null);
+    setDelivering(null);
   };
 
   const loadFacts = (row: ExecutionRow) => {
     setCorrectionReason('');
+    setOptionPick(undefined);
+    setPicking(false);
+    setDays(row.delivered_session_days ?? []);
     setCloseForm({
       ...EMPTY_FACTS,
       outcome: row.status === 'stopped' ? 'stopped' : 'completed',
@@ -395,12 +446,13 @@ export default function InterventionExecutionsPage() {
     setNoticeAt(null);
   };
   /** The form that is open, and whose it is. */
-  const open = closing ? `close ${closing}` : correcting ? `correct ${correcting}` : null;
+  const open = closing ? `close ${closing}` : correcting ? `correct ${correcting}` : delivering ? `deliver ${delivering}` : null;
   const whose = (row: ExecutionRow) => `${row.protocol_title ?? row.protocol_id} (v${row.protocol_version}) · ${row.athlete_name ?? row.athlete_id}`;
 
   const startClosing = (row: ExecutionRow) => {
     openFresh();
     setCorrecting(null);
+    setDelivering(null);
     setClosing(row.execution_id);
     setFactsVersion(row.row_version);
     loadFacts(row);
@@ -409,9 +461,92 @@ export default function InterventionExecutionsPage() {
   const startCorrecting = (row: ExecutionRow) => {
     openFresh();
     setClosing(null);
+    setDelivering(null);
     setCorrecting(row.execution_id);
     setFactsVersion(row.row_version);
     loadFacts(row);
+    library.refresh();
+  };
+
+  const startDelivering = (row: ExecutionRow) => {
+    openFresh();
+    setClosing(null);
+    setCorrecting(null);
+    setDelivering(row.execution_id);
+    setDeliverBase(row);
+    setOptionPick(undefined);
+    setPicking(!row.option);
+    setDays([]);
+    library.refresh();
+  };
+
+  /** A save with no answer or a 5xx: a note stays with the record, and Record's form closes, since its note quotes all
+   * it sent. A correction's stays open: its note does not quote the other facts typed (Overwatch 8258860805). A
+   * refused Record: its form closes and that is said. Either way the list is read again, once. */
+  const answered = async (row: ExecutionRow, sent: string, refusal: string | null, correction = false) => {
+    if (!correction) closeFactsForm();
+    if (refusal === null) {
+      const words = correction
+        ? `Not known whether this correction was saved. You sent: ${sent}. Check what the record holds before you send it again.`
+        : `Not known whether this was saved. You sent: ${sent}. Check what the record holds before you add anything.`;
+      setNotes((all) => [...all, { key: ++noteKey.current, id: row.execution_id, about: whose(row), words }]);
+      setErrorMessage(null);
+    }
+    const read = await reload().then(() => true, () => false);
+    const words = refusal === null ? '' : `Not saved: ${refusal}. You sent: ${sent}. Check what it holds now before you add anything.`;
+    // The list's own failure alone is not this record's: it is not named, beside a note that is.
+    if (words || !read) fail([words, read ? '' : NOT_READ].filter(Boolean).join(' '), null, words ? whose(row) : '');
+  };
+
+  const handleDeliver = async (row: ExecutionRow) => {
+    if (deliverSendingRef.current) return;
+    if (optionPick === UNFINISHED) {
+      fail(UNFINISHED_PICK, open, whose(row));
+      return;
+    }
+    // The record as this form opened on it, always.
+    const base = deliverBase ?? row;
+    const added = days;
+    const body = deliveryBody(base, optionPick ?? null, added);
+    if (!body) {
+      fail(base.option ? 'Add a day first.' : base.adherence === 'not_delivered' ? 'Pick a drill or workout first.'
+        : 'Pick a drill or workout, or add a day, first.', open, whose(row));
+      return;
+    }
+    deliverSendingRef.current = true;
+    setNotice(null);
+    setSending('deliver');
+    try {
+      const answer = await readSaveAnswer(await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }).catch(() => null));
+      if (answer.kind === 'saved') {
+        setErrorMessage(null);
+        if (answer.unchanged) {
+          tell('Nothing new to save: the record already holds this.', open, whose(row));
+          return;
+        }
+        closeFactsForm();
+        const saved = answer.item as ExecutionRow | undefined;
+        if (saved?.execution_id) setExecutions((rows) => rows.map((shown) => (shown.execution_id === row.execution_id ? saved : shown)));
+        await reload().catch(() => fail(NOT_REFRESHED));
+        return;
+      }
+      const refused = answer.kind === 'refused' ? answer : null;
+      if (refused && !CLOSES_ON.includes(refused.code ?? '')) {
+        fail(refused.error, open, whose(row));
+        return;
+      }
+      const sent = [body.option ? optionLine(body.option, null, library.items) : '', added.length ? sessionsLine(added) : ''].filter(Boolean).join('; ');
+      await answered(base, sent, refused && (refused.code === 'INTERVENTION_RECORD_CHANGED' ? 'this record changed after you opened it'
+        : refused.error.replace(/\.$/, '')));
+    } finally {
+      deliverSendingRef.current = false;
+      setSending(null);
+    }
   };
 
   /** The exposure fields as numbers, or null (with the reason shown) when one is not a positive number. */
@@ -434,10 +569,24 @@ export default function InterventionExecutionsPage() {
     ? {}
     : { trained_task_context_key: closeForm.setting || null });
 
+  /** What the correction form would send for this record, and in words: its reason, the drill or workout and days it changes. */
+  const correctionNow = (row: ExecutionRow) => {
+    const picked = optionPick === undefined || optionPick === UNFINISHED ? row.option ?? null : optionPick;
+    const fields = correctionDeliveryFields(row, picked, days);
+    const sent = [`the reason "${correctionReason.trim()}"`, 'option' in fields ? (fields.option ? optionLine(fields.option, null, library.items) : 'no drill or workout') : '',
+      'delivered_session_days' in fields ? (fields.delivered_session_days ? sessionsLine(fields.delivered_session_days) : 'no session days') : ''].filter(Boolean).join('; ');
+    return { fields, sent };
+  };
+
   const handleCorrect = async (row: ExecutionRow) => {
+    if (correctSendingRef.current) return;
     const reason = correctionReason.trim();
     if (!reason) {
       fail('Say what was wrong with the record before correcting it.', open, whose(row));
+      return;
+    }
+    if (picking && (optionPick === undefined || optionPick === UNFINISHED)) {
+      fail(optionPick ? UNFINISHED_PICK : 'Pick a drill or workout, or press Keep as recorded.', open, whose(row));
       return;
     }
     const closed = row.status !== 'in_progress';
@@ -451,6 +600,8 @@ export default function InterventionExecutionsPage() {
     }
     const actualExposure = readExposure(row);
     if (!actualExposure) return;
+    const { fields, sent } = correctionNow(row);
+    correctSendingRef.current = true;
     setNotice(null);
     setSending('correct');
     try {
@@ -476,8 +627,16 @@ export default function InterventionExecutionsPage() {
           ...changedSetting(row),
           // The box holds whole minutes, so an untouched start is not sent: it would lose its seconds.
           ...(closeForm.started !== closeForm.recordedStart ? { actual_start: closeForm.started } : {}),
+          // The drill or workout and the days, only a part the coach changed (slice 10).
+          ...fields,
         }),
-      });
+      }).catch(() => null);
+      // It now carries the drill or workout and the days: no answer, or a 5xx, is not known (Overwatch 8258238934, 1;
+      // 8258860805: its form stays open). If it landed, the next read replaces its row, and so takes its form away.
+      if (!response || response.status >= 500) {
+        await answered(row, sent, null, true);
+        return;
+      }
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Correction failed (${response.status})`);
@@ -494,19 +653,23 @@ export default function InterventionExecutionsPage() {
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Unable to correct the execution.', open, whose(row));
     } finally {
+      correctSendingRef.current = false;
       setSending(null);
     }
   };
 
+  // A plain read of the list (Overwatch 8258238934, 5), speaking only of the words it was pressed on, while they stand.
+  // Its read, if the one shown, takes them off, or only the line that the list could not be read: what was said of a
+  // refused save stays. A failed one says again what stands, never "Saved": each one offering Retry already says to use it.
+  // A note stays until the coach takes it away.
   const retryRead = () => {
-    void reload()
-      .then(() => setErrorMessage(null))
-      // A close that was refused stays "not saved" through a failed Retry:
-      // only a write that went through may be called Saved.
-      .catch(() => {
-        setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED));
-        setSaid((count) => count + 1);
-      });
+    const pressedOn = errorMessage;
+    void reload().then(
+      (read) => {
+        if (read) setErrorMessage((current) => (current !== pressedOn ? current : current?.endsWith(NOT_READ) ? current.slice(0, -NOT_READ.length).trim() || null : null));
+      },
+      () => setSaid((count) => count + 1),
+    );
   };
 
   const handleClose = async (row: ExecutionRow) => {
@@ -520,20 +683,7 @@ export default function InterventionExecutionsPage() {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'close',
-          execution_id: executionId,
-          expected_row_version: factsVersion,
-          outcome: closeForm.outcome,
-          adherence: closeForm.adherence,
-          trained_context: closeForm.trained_context,
-          deviations: closeForm.deviations,
-          deviation_reason: closeForm.deviation_reason,
-          stop_change_reason: closeForm.stop_change_reason,
-          notes: closeForm.notes,
-          actual_exposure: actualExposure,
-          ...changedSetting(row),
-        }),
+        body: JSON.stringify(closeBody(executionId, factsVersion, closeForm, actualExposure, changedSetting(row))),
       });
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
@@ -590,14 +740,16 @@ export default function InterventionExecutionsPage() {
   };
 
   // What is about a form on a slip stands on it while that form is open. Once it is shut it is said over the page, as in the old look.
-  const shown = executions.some((row) => row.execution_id === (closing ?? correcting));
-  const placeOf = (at: string | null) => (slips && (at === startOf || (shown && at === open)) ? at : null);
+  const shown = executions.some((row) => row.execution_id === (closing ?? correcting ?? delivering));
+  // Said over the page in either look, so both name the record it is about.
+  const overPage = (at: string | null) => !(at === startOf || (shown && at === open));
+  const placeOf = (at: string | null) => (slips && !overPage(at) ? at : null);
   const failureHere = (at: string | null) => placeOf(failedAt) === at;
   const noticeHere = (at: string | null) => placeOf(noticeAt) === at;
   const news = notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
     <div ref={noticeRef} className="alert alert--info" role="status">
       <div className="alert-body">
-        {slips && noticeHere(null) && noticeAbout && <p className="alert-msg">{noticeAbout}</p>}
+        {overPage(noticeAt) && noticeAbout && <p className="alert-msg">{noticeAbout}</p>}
         <p className="alert-msg">{notice}</p>
       </div>
     </div>
@@ -607,12 +759,26 @@ export default function InterventionExecutionsPage() {
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
         <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
-        {slips && failureHere(null) && failedAbout && <p className="alert-msg">{failedAbout}</p>}
+        {overPage(failedAt) && failedAbout && <p className="alert-msg">{failedAbout}</p>}
         {/* Written anew each time it is said, so that a screen reader says the same refusal twice. Not the whole notice: the keyboard may be on its Retry. */}
         <p key={said} className="alert-msg">{errorMessage}</p>
-        {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
+        {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED || errorMessage.endsWith(NOT_READ)) && (
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
         )}
+      </div>
+    </div>
+  );
+  // Fixed words (Overwatch 8258238934, 2): with its record while it is listed, over the page when it is not.
+  const noteOf = (one: (typeof notes)[number]) => (
+    <div key={one.key} id={`not-known-${one.key}`} className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">Not known</p>
+        <p className="alert-msg">{one.about}</p>
+        <p className="alert-msg">{one.words}</p>
+        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setNotes((all) => all.filter((other) => other.key !== one.key))}>
+          I&apos;ve checked it
+        </button>
       </div>
     </div>
   );
@@ -634,6 +800,7 @@ export default function InterventionExecutionsPage() {
           {noticeHere(null) && news}
 
           {failureHere(null) && failure}
+          {notes.filter((one) => !executions.some((row) => row.execution_id === one.id)).map(noteOf)}
 
           <section data-paper={slips ? '' : undefined} className={slips ? s.book : 'mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]'}>
             <h2 className={slips ? undefined : 't-label mb-[var(--s3)]'}>Start an execution</h2>
@@ -690,6 +857,13 @@ export default function InterventionExecutionsPage() {
               </KioskSurface>
             )}
 
+            {/* Unless a picker on screen offers it itself (ruling 6): not one whose record has left the list. */}
+            {loaded && library.items === 'failed' && !((delivering || correcting) && picking && shown) && executions.some((row) => row.option) && (
+              <Unread words="The names of the drills and workouts could not be read." again="Read the list again" retry={library.refresh} busy={busy} />
+            )}
+            {loaded && [closing, delivering, correcting].some((id) => id && !executions.some((row) => row.execution_id === id)) && (
+              <p className="t-body" role="status">The record whose form was open is no longer on this list: it was corrected since, or the list now shows other work. Check the list below.</p>
+            )}
             {loaded && (
               executions.length === 0 && !errorMessage ? (
                 <div data-paper={slips ? '' : undefined} className={slips ? s.none : 'mat-leather rounded-[var(--r-lg)]'}>
@@ -742,6 +916,10 @@ export default function InterventionExecutionsPage() {
                         {' · '}<strong>Started:</strong> {formatGymDateTimeShort(row.actual_start) ?? 'not recorded'}
                         {' · '}<strong>Decision:</strong> {row.decision_id ? 'named at the start' : 'none named'}
                       </p>
+                      <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                        {optionLine(row.option, row.option_recorded_on, library.items)} · {sessionsLine(row.delivered_session_days)}
+                      </p>
+                      {notes.filter((one) => one.id === row.execution_id).map(noteOf)}
                       {row.deviations ? (
                         <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
                           <strong>Deviations:</strong> {row.deviations}
@@ -761,12 +939,19 @@ export default function InterventionExecutionsPage() {
                         </p>
                       ) : null}
 
-                      {closing !== row.execution_id && correcting !== row.execution_id && (
+                      {closing !== row.execution_id && correcting !== row.execution_id && delivering !== row.execution_id && (
                         <div className={slips ? s.acts : 'mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]'}>
                           {row.status === 'in_progress' && (
                             <button type="button" className="btn btn--ghost" disabled={busy}
                               onClick={() => startClosing(row)}>
                               Close out
+                            </button>
+                          )}
+                          {/* Not where it could do nothing: a recorded drill or workout on work recorded as not delivered. */}
+                          {row.status === 'in_progress' && !(row.option && row.adherence === 'not_delivered') && (
+                            <button type="button" className="btn btn--ghost" disabled={busy}
+                              onClick={() => startDelivering(row)}>
+                              Drill or workout and days
                             </button>
                           )}
                           <button type="button" className="btn btn--ghost" disabled={busy}
@@ -776,10 +961,32 @@ export default function InterventionExecutionsPage() {
                         </div>
                       )}
 
+                      {delivering === row.execution_id && (
+                        <div className={slips ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
+                          {noticeHere(open) && news}
+                          {failureHere(open) && failure}
+                          {picking
+                            ? <OptionPicker idPrefix={`deliver-${row.execution_id}`} library={library} onPick={setOptionPick} busy={busy} />
+                            : <p className="t-body">Change the drill or workout with Correct record.</p>}
+                          {/* Work recorded as not delivered has no session days. */}
+                          {(deliverBase ?? row).adherence !== 'not_delivered' && (
+                            <DaysField idPrefix={`deliver-${row.execution_id}`} fixed={(deliverBase ?? row).delivered_session_days ?? []} days={days} onChange={setDays} busy={busy} />
+                          )}
+                          <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
+                            <button type="button" className="btn" disabled={busy} onClick={() => void handleDeliver(row)}>
+                              {sending === 'deliver' ? 'Recording…' : 'Record'}
+                            </button>
+                            <button type="button" className="btn btn--ghost" disabled={busy} onClick={closeFactsForm}>Cancel</button>
+                          </div>
+                        </div>
+                      )}
+
                       {(closing === row.execution_id || correcting === row.execution_id) && (
                         <div className={slips ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
                           {noticeHere(open) && news}
                           {failureHere(open) && failure}
+                          {/* Nothing is typed while a save is on its way (Overwatch 8258238934, 6; 8275857099, 3). */}
+                          <fieldset disabled={busy} className={slips ? s.held : 'm-0 min-w-0 border-0 p-0'}>
                           {correcting === row.execution_id && (
                             <div className={slips ? 'field' : 'field mb-[var(--s2)]'}>
                               <label className="t-label" htmlFor={`correct-reason-${row.execution_id}`}>What was wrong? (required)</label>
@@ -865,6 +1072,28 @@ export default function InterventionExecutionsPage() {
                                 onChange={(e) => setCloseForm((f) => ({ ...f, notes: e.target.value }))} />
                             </div>
                           </div>
+                          {correcting === row.execution_id && (
+                            <div className={slips ? undefined : 'mt-[var(--s2)]'}>
+                              <fieldset className="field">
+                                <legend className="t-label">Drill or workout</legend>
+                                {optionPick === null ? <p className="t-body">None: the recorded one is taken out.</p>
+                                  : !picking && <p className="t-body">{optionLine(row.option, row.option_recorded_on, library.items)}</p>}
+                                {picking && <OptionPicker idPrefix={`correct-${row.execution_id}`} library={library} onPick={setOptionPick} busy={busy} focusFind />}
+                                {picking || optionPick === null
+                                  ? <button type="button" className="btn btn--ghost" ref={slotRef} disabled={busy} onClick={() => { setPicking(false); setOptionPick(undefined); }}>Keep as recorded</button>
+                                  : <button type="button" className="btn btn--ghost" ref={slotRef} disabled={busy} onClick={() => setPicking(true)}>{row.option ? 'Pick another' : 'Pick one'}</button>}
+                                {row.option && optionPick !== null && (
+                                  <button type="button" className="btn btn--ghost" disabled={busy}
+                                    onClick={() => { setPicking(false); setOptionPick(null); slotRef.current?.focus(); }}>No drill or workout</button>
+                                )}
+                              </fieldset>
+                              {/* Work recorded as not delivered takes no new day; a recorded one can still be taken out. */}
+                              {(closeForm.adherence !== 'not_delivered' || days.length > 0) && (
+                                <DaysField idPrefix={`correct-${row.execution_id}`} fixed={[]} days={days} onChange={setDays} adding={closeForm.adherence !== 'not_delivered'} busy={busy} />
+                              )}
+                            </div>
+                          )}
+                          </fieldset>
                           <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                             {correcting === row.execution_id ? (
                               <button type="button" className="btn" disabled={busy}

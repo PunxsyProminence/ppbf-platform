@@ -1764,7 +1764,7 @@ export async function setAccountActiveStatus(
         );
         throw new ConflictError(
           `Conflict: this login's home gym is ${home.rows[0]?.organization_name ?? organizationId}. ${activeFlag
-            ? 'Restore it from that gym\'s page, or use Gym Membership to put them in this one.'
+            ? 'Restore it from that gym\'s page.'
             : 'Disable it from that gym\'s page.'} Nothing was changed.`,
           'USE_HOME_GYM_PAGE',
         );
@@ -1933,6 +1933,8 @@ export async function upsertOrganizationMembership(
     if (targetRow.platform_owner === true) {
       throw new Error('Forbidden: the platform owner account is not managed through organization memberships');
     }
+    // Off changes nothing of a deleted login, and says why, whoever they were.
+    if (!activeFlag) await refuseIfLoginDeleted(client, accountId, null);
     // Joining this gym moves the login here, so a guardian in another gym could
     // no longer open their children's pages there; joining as switched off would
     // shut them out of both. Refused until one login can switch between gyms
@@ -1952,8 +1954,8 @@ export async function upsertOrganizationMembership(
       );
     }
 
-    const seat = (await client.query<{ at_home: boolean; on: boolean; login_on: boolean }>(
-      `select a.organization_id = $2 as at_home, coalesce(m.active_flag, false) as on, a.active_flag as login_on
+    const seat = (await client.query<{ at_home: boolean; on: boolean; login_on: boolean; role: PilotRole }>(
+      `select a.organization_id = $2 as at_home, coalesce(m.active_flag, false) as on, a.active_flag as login_on, coalesce(m.role, a.role) as role
          from pilot.accounts a
          left join pilot.organization_memberships m on m.account_id = a.account_id and m.organization_id = $2
         where a.account_id = $1`,
@@ -1965,6 +1967,9 @@ export async function upsertOrganizationMembership(
     if (!activeFlag && !seat.on && !(seat.at_home && seat.login_on)) {
       throw new ConflictError('Conflict: this person is not in this gym. Nothing was changed.', 'NOT_IN_THIS_GYM');
     }
+
+    // Off changes no role, so its record names the one they had, not the one picked in the form.
+    const record = audit && !activeFlag ? { ...audit, details: { ...audit.details, role: seat.role } } : audit;
 
     // Someone another gym has: this form then changes this gym's side and
     // nothing of the other's (OD-2026-12-30-001, ruling 2; the whole login has
@@ -1996,7 +2001,7 @@ export async function upsertOrganizationMembership(
           await endUseOfGym(client, accountId, organizationId);
         }
         // Marked, so that it is never read as his word on the whole login (platformSwitchedOff).
-        if (audit) await writePilotAuditEvent({ ...audit, details: { ...audit.details, this_gym_only: true } }, client);
+        if (record) await writePilotAuditEvent({ ...record, details: { ...record.details, this_gym_only: true } }, client);
         return { thisGymOnly: true, loginOff: !seat.login_on };
       }
     }
@@ -2019,7 +2024,7 @@ export async function upsertOrganizationMembership(
         throw new Error('Missing account_id');
       }
       await revokeAllSessionsForAccountTx(client, accountId);
-      if (audit) await writePilotAuditEvent(audit, client);
+      if (record) await writePilotAuditEvent(record, client);
       return { thisGymOnly: false, loginOff: true };
     }
 

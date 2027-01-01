@@ -50,7 +50,15 @@ jest.mock('./db', () => ({
   }),
 }));
 
+// The executions route as a screen calls it (slice 10): the session is the only thing stood in for.
+jest.mock('./http', () => ({ ...jest.requireActual('./http'), requirePrincipal: jest.fn() }));
+
+import { NextRequest } from 'next/server';
+
+import { closeBody, deliveryBody, type DeliveryOption, type DeliveryRecord } from '../../../components/executionDeliveryRequest';
 import { gymDayIso } from '../../lib/gymTime';
+import { requirePrincipal } from './http';
+import { buildEpisodes, type Episode } from './improvementEpisodes';
 import { ConflictError, ValidationError } from './errors';
 import {
   closeExecution,
@@ -1517,6 +1525,124 @@ describe('the runner', () => {
       expect(describeFailure(failure)).toMatch(/^INTERVENTION_EXECUTION_OPTION_SESSIONS_APPLY_FAILED \(SQLSTATE [0-9A-Z]{5}\)$/);
     } finally {
       await empty.end();
+    }
+  });
+});
+
+describe("The Work's own requests, through the route, read by slice 2 (slice 10)", () => {
+  // Slice 2's golden energy readings (strict-chosen-after-sessions): five before the sessions of 21 and 23 April, five after.
+  const READINGS = [['04-12', 2], ['04-13', 2], ['04-14', 3], ['04-15', 2], ['04-16', 3], ['04-24', 4], ['04-25', 4], ['04-26', 3], ['04-27', 4], ['04-28', 5]]
+    .map(([day, value]) => ({ day: `2026-${day}`, value: value as number, observers: null }));
+  const JAB_4_B: DeliveryOption = { kind: 'drill', lineage_id: 'lin-jab-ladder', version: 4, demand_level: 'B' };
+  const SESSIONS = ['2026-04-21', '2026-04-23'];
+  const FACTS = { outcome: 'completed', trained_context: 'unknown', deviations: '', deviation_reason: '', stop_change_reason: '', notes: '' };
+
+  test('the option alone on an earlier day, the days later, the close-out as delivered: usable; on the first session day, or at unknown, not', async () => {
+    const client = await freshDatabase('iopt_screen_requests');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      // The database's clock, set for each request (the evening test's stand-in, read from a table).
+      await client.query('create schema iopt_clock');
+      await client.query('create table iopt_clock.at (t timestamptz not null)');
+      await client.query(`insert into iopt_clock.at values (now())`);
+      await client.query('create function iopt_clock.clock_timestamp() returns timestamptz language sql stable as $$ select t from iopt_clock.at $$');
+      await client.query('set search_path = iopt_clock, "$user", public, pg_catalog');
+      const onDay = async (day: string) => {
+        await client.query('update iopt_clock.at set t = $1', [`${day} 16:00:00+00`]);
+        expect(await gymToday(client)).toBe(day);
+      };
+      (requirePrincipal as jest.Mock).mockResolvedValue({
+        accountId: COACH, role: 'coach', organizationId: ORG, athleteId: null, sessionToken: 'token-iopt', authProvider: 'microsoft',
+      });
+      const route = await import('@/app/api/pilot/coach/intervention-executions/route');
+      const URL = 'http://localhost/api/pilot/coach/intervention-executions';
+      const record = async (id: string) => {
+        const { items } = await (await route.GET(new NextRequest(`${URL}?athlete_id=${ATHLETE}`))).json() as { items: Array<DeliveryRecord & Record<string, unknown>> };
+        return items.find((item) => item.execution_id === id)!;
+      };
+      const send = async (body: object) => {
+        const response = await route.PATCH(new NextRequest(URL, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+        expect(response.status).toBe(200);
+      };
+
+      /** Work started on 11 April, its drill picked on `pickedOn`, its sessions recorded on the 23rd, then closed. */
+      const episode = async (pickedOn: string, adherence: string): Promise<Episode> => {
+        const id = await insertExecution(client, { actual_start: '2026-04-11T16:00:00Z' });
+        await onDay(pickedOn);
+        await send(deliveryBody(await record(id), JAB_4_B, [])!);
+        await onDay('2026-04-23');
+        const picked = await record(id);
+        expect(picked).toMatchObject({ option: JAB_4_B, option_recorded_on: pickedOn, delivered_session_days: null });
+        await send(deliveryBody(picked, null, SESSIONS)!);
+        const delivered = await record(id);
+        await send(closeBody(id, delivered.row_version, { ...FACTS, adherence }, { sessions: 2 }, {}));
+        const closed = await record(id);
+        expect(closed).toMatchObject({ status: 'completed', adherence, option: JAB_4_B, option_recorded_on: pickedOn, delivered_session_days: SESSIONS });
+        const execution = {
+          id, adherence: closed.adherence as never, startDay: gymDayIso(closed.actual_start as string), acceptance: null, confounded: false,
+          ...executionDeliveryFacts(closed as never),
+        };
+        const read = buildEpisodes({
+          target: { kind: 'energy', better: 'increase', chosenDay: null, askDays: [], trigger: null },
+          readings: READINGS, executions: [execution], splitSessions: [], allDisputedSessions: [],
+        }, { rule2: { version: 'strict' }, afterWithinDays: null });
+        return read.episodes[0];
+      };
+
+      expect(await episode('2026-04-11', 'delivered_as_planned')).toMatchObject({ usable: true, reasons: [], sessions: 2, before: [0, 1, 2, 3, 4], after: [5, 6, 7, 8, 9] });
+      // The two that show the test turns on the day and the adherence: picked on the first session's day, nothing before
+      // counts (rule 2, strict); left at unknown, it was not delivered (improvementEpisodes.ts DELIVERED_ADHERENCE).
+      expect(await episode('2026-04-21', 'delivered_as_planned')).toMatchObject({ usable: false, reasons: ['TOO_FEW_BEFORE'] });
+      expect(await episode('2026-04-11', 'unknown')).toMatchObject({ usable: false, reasons: ['NOT_DELIVERED'] });
+    } finally {
+      await client.end();
+    }
+  });
+
+  // Overwatch 8258238934: a save whose answer was lost may land after the list read just after it.
+  test('a form opened before the save landed is refused by its version, also when the save lands late; a form opened after it lists that day', async () => {
+    const client = await freshDatabase('iopt_screen_versions');
+    activeClient = client;
+    try {
+      await seedLibrary(client);
+      (requirePrincipal as jest.Mock).mockResolvedValue({
+        accountId: COACH, role: 'coach', organizationId: ORG, athleteId: null, sessionToken: 'token-iopt', authProvider: 'microsoft',
+      });
+      const route = await import('@/app/api/pilot/coach/intervention-executions/route');
+      const URL = 'http://localhost/api/pilot/coach/intervention-executions';
+      const record = async (id: string) => {
+        const { items } = await (await route.GET(new NextRequest(`${URL}?athlete_id=${ATHLETE}`))).json() as { items: DeliveryRecord[] };
+        return items.find((item) => item.execution_id === id)!;
+      };
+      const send = async (body: object) => {
+        const response = await route.PATCH(new NextRequest(URL, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+        return { status: response.status, code: ((await response.json()) as { code?: string }).code };
+      };
+      const JAB_4_B: DeliveryOption = { kind: 'drill', lineage_id: 'lin-jab-ladder', version: 4, demand_level: 'B' };
+      const today = await gymToday(client);
+      const id = await insertExecution(client);
+
+      // Both forms open on the same read; the first one's save lands (its answer lost on the way), late or not.
+      const read = await record(id);
+      expect(await send(deliveryBody(read, JAB_4_B, [today])!)).toEqual({ status: 200, code: undefined });
+      const landed = await everyRow(client);
+      // The form opened before it landed, sending the same again or only the day: refused by its version, never doubled.
+      for (const body of [deliveryBody(read, JAB_4_B, [today])!, deliveryBody(read, null, [today])!]) {
+        expect(await send(body)).toEqual({ status: 409, code: 'INTERVENTION_RECORD_CHANGED' });
+      }
+      expect(await everyRow(client)).toBe(landed);
+
+      // A form opened after it landed lists that day and adds to it: a second session on the same day.
+      const after = await record(id);
+      expect(after).toMatchObject({ option: JAB_4_B, delivered_session_days: [today] });
+      const next = deliveryBody(after, null, [today])!;
+      expect(next).toMatchObject({ expected_row_version: after.row_version, delivered_session_days: [today, today] });
+      expect(next.expected_row_version).not.toBe(read.row_version);
+      expect(await send(next)).toEqual({ status: 200, code: undefined });
+      expect(await record(id)).toMatchObject({ option: JAB_4_B, delivered_session_days: [today, today] });
+    } finally {
+      await client.end();
     }
   });
 });

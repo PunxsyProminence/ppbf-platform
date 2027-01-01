@@ -203,6 +203,17 @@ describe('Gym Membership', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent(/membership on/);
   });
 
+  test.each([[true], [false]])('invited by email, set straight away, with their login switched off %s: says whether they can sign in', async (off) => {
+    mountDesk(() => jsonResponse({ ok: true, created: false, login_off: off }));
+    await chooseGym();
+    fireEvent.change(screen.getByPlaceholderText('name@example.org'), { target: { value: 'coach@example.org' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add To Gym' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Press again: add/ }));
+    const said = await screen.findByText(/coach@example\.org is now/);
+    expect(/switched off, so they cannot sign in/.test(said.textContent ?? '')).toBe(off);
+    expect(/They sign in with/.test(said.textContent ?? '')).toBe(!off);
+  });
+
   test('what was asked stays to be read; what was set goes after a few seconds, as before', async () => {
     jest.useFakeTimers();
     try {

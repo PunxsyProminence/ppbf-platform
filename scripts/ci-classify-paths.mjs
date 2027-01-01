@@ -89,6 +89,8 @@ export const PG_SUITE_DEPENDENCIES = [
   // parentResources.ts (PH-11) checks internal links against the building map.
   'apps/web/components/buildingMap.ts',
   'apps/web/components/drills/drillDetailView.ts',
+  // The Work's drill-and-days requests; the option suite sends them through the route (slice 10).
+  'apps/web/components/executionDeliveryRequest.ts',
   'apps/web/components/operationsAccess.ts',
   'apps/web/components/roleRoutes.ts',
   // DOC-154 sheets 3-4 (lane PL2); yrContentPackage.pg.test.ts builds lane YR's row with its withoutSheets.
