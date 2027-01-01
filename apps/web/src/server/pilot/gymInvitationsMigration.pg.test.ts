@@ -243,7 +243,7 @@ describe('what a row can be', () => {
     await expect(ask(client, { login: 'acct-inv-missing' })).rejects.toThrow(/pilot_gym_invitations_account_fk/);
     await expect(ask(client, { by: 'acct-inv-missing' })).rejects.toThrow(/pilot_gym_invitations_invited_by_fk/);
     expect(await asked(client)).toEqual([]);
-    for (const role of ['organization_admin', 'coach', 'staff', 'volunteer', 'parent']) {
+    for (const role of ['organization_admin', 'board', 'coach', 'staff', 'volunteer', 'parent']) {
       await ask(client, { role });
       await client.query(`delete from ${TABLE}`);
     }

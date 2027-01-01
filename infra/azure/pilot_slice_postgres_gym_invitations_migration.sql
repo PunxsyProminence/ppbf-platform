@@ -76,7 +76,7 @@ create table if not exists pilot.gym_invitations (
   constraint pilot_gym_invitations_email_check
     check (invited_email <> '' and invited_email = lower(invited_email)),
   constraint pilot_gym_invitations_role_check
-    check (role in ('organization_admin', 'coach', 'staff', 'volunteer', 'parent')),
+    check (role in ('organization_admin', 'board', 'coach', 'staff', 'volunteer', 'parent')),
   constraint pilot_gym_invitations_organization_fk
     foreign key (organization_id) references pilot.organizations(organization_id) on delete cascade,
   constraint pilot_gym_invitations_account_fk

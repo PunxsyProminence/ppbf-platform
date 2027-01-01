@@ -27,7 +27,7 @@ const COLUMNS = 'organization_id text not null, account_id text not null, invite
 const KEYS = [
   ['pkey', 'PRIMARY KEY (organization_id, account_id)'],
   ['email_check', "CHECK (((invited_email <> ''::text) AND (invited_email = lower(invited_email))))"],
-  ['role_check', "CHECK ((role = ANY (ARRAY['organization_admin'::text, 'coach'::text, 'staff'::text, 'volunteer'::text, 'parent'::text])))"],
+  ['role_check', "CHECK ((role = ANY (ARRAY['organization_admin'::text, 'board'::text, 'coach'::text, 'staff'::text, 'volunteer'::text, 'parent'::text])))"],
   ['organization_fk', 'FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE'],
   ['account_fk', 'FOREIGN KEY (account_id) REFERENCES pilot.accounts(account_id) ON DELETE CASCADE'],
   ['invited_by_fk', 'FOREIGN KEY (invited_by_account_id) REFERENCES pilot.accounts(account_id) ON DELETE SET NULL'],
