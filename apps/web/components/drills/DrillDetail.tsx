@@ -178,7 +178,7 @@ function GymSafety({ view, boxRef }: { view: DrillDetailView; boxRef: RefObject<
   if (!hasGymSafety(view)) return null;
   const { everyDrill, readiness } = gymRules(view);
   return (
-    <section ref={boxRef} id={`gym-safety-${view.id}`} aria-label={DRILL_WORDS.gymSafety} className={`mat-leather--raised scroll-mt-[12rem] ${SECTION} rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]`}>
+    <section data-kept="" ref={boxRef} id={`gym-safety-${view.id}`} aria-label={DRILL_WORDS.gymSafety} className={`mat-leather--raised scroll-mt-[12rem] ${SECTION} rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]`}>
       <p className="t-label">{DRILL_WORDS.gymSafety}</p>
       {view.stopRules.length === 0 && <p className={BODY}>{DRILL_WORDS.noStopRules}</p>}
       {everyDrill.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={everyDrill} />}
@@ -211,7 +211,7 @@ function ShortDrill({ view, audience, actions, chosenScale = null, toggle }: Dri
   const draft = audience === 'coach' ? draftLine(view) : null;
   const outOfDate = view.coach && (view.coach.supersededAt || !view.coach.active);
   return (
-    <article aria-labelledby={headingId} className="mat-leather--raised space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
+    <article data-kept="" aria-labelledby={headingId} className="mat-leather--raised space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
       <header className="space-y-[var(--s2)]">
         <h2 id={headingId} tabIndex={-1} aria-describedby={hasGymSafety(view) ? `gym-safety-${view.id}` : undefined} className="t-command text-[length:var(--t-lg)]">{view.name}</h2>
         <p className="flex flex-wrap gap-[var(--s2)]">
