@@ -1057,7 +1057,7 @@ function AthleteRecordsConsoleContent() {
                 a full CRUD surface for pilot.emergency_contacts is a larger
                 change than relabeling this page, and is not built by this
                 fix. */}
-            <section className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <section data-kept="" className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Emergency Contacts on File</h2>
                 <p className="t-body mt-[var(--s3)]">
@@ -1127,7 +1127,7 @@ function AthleteRecordsConsoleContent() {
               )}
             </section>
 
-            <form onSubmit={saveCorrection} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <form data-kept="" onSubmit={saveCorrection} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>{selected.full_name}</h2>
                 <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">Record ID {selected.athlete_id}</p>
@@ -1286,7 +1286,7 @@ function AthleteRecordsConsoleContent() {
               athleteName={selected.full_name}
             />
 
-            <section className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <section data-kept="" className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
                   {openActive ? 'This athlete has left the gym' : 'This athlete is back'}

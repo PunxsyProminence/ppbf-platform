@@ -827,7 +827,7 @@ export default function PlatformConsole() {
       }}
     >
       <div ref={room} className={desk ? s.room : 'mx-auto w-full max-w-3xl space-y-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
-        <header className={desk ? s.top : 'mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
+        <header data-kept="" className={desk ? s.top : 'mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Platform Desk</p>
           <h1 className="t-command" style={desk ? undefined : { fontSize: 'var(--t-xl)' }}>Omega</h1>
           <p className="t-body">
@@ -1032,7 +1032,7 @@ export default function PlatformConsole() {
             the job, the consequences are stated before the click rather than
             after it, and the fact that it is NOT a deletion is on the form
             itself, where the question gets asked. */}
-        <section {...sheet(onTheLine)}>
+        <section data-kept="" {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Close A Gym</h2>
 
           <p className="t-eyebrow mt-[var(--s4)]">Standing right now</p>

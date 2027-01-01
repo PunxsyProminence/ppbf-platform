@@ -145,7 +145,7 @@ export default function ParentRecoveryCard({ athleteId }: { readonly athleteId: 
 
   if (shown.state === 'failed') {
     return (
-      <div className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-recovery">
+      <div data-kept="" className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-recovery">
         <p className="t-body" role="status">Your child&apos;s sleep and recovery notes could not be read just now.</p>
       </div>
     );
@@ -160,7 +160,7 @@ export default function ParentRecoveryCard({ athleteId }: { readonly athleteId: 
   if (shown.checkIns.length === 0 && shown.logs.length === 0) return null;
 
   return (
-    <div className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-recovery">
+    <div data-kept="" className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-recovery">
       <p className="t-label">Sleep and recovery</p>
       <p className="t-data mt-[var(--s2)]" data-parent-recovery-line>{RECOVERY_PARENT_CARD_LINE}</p>
       {shown.checkIns.length > 0 && (

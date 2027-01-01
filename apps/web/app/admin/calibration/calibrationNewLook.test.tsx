@@ -53,7 +53,7 @@ const desk = (adjudications: object[], b: object[] = [mark('b1')]) => ({
 const THREE = { ok: true, pair_selection_required: true, candidate_sets: ['a', 'b', 'c'].map((one) => ({ annotation_set_id: `set-${one}`, annotator_account_id: `coach-${one}` })) };
 
 type Answer = object | 'refused' | 'lost' | 'waiting';
-interface Server { at?: string; answers?: Answer[]; studies?: Answer; clips?: Answer; post?: 'saved' | 'refused' | 'answered' | 'lost' | 'waiting' }
+interface Server { at?: string; answers?: Answer[]; studies?: Answer; clips?: Answer; post?: 'saved' | 'refused' | 'broken' | 'answered' | 'lost' | 'waiting' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
@@ -76,6 +76,7 @@ async function open(look: 'old' | 'new', Page: () => ReactNode, server: Server) 
     if (how === 'waiting') return new Promise(() => {});
     if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
     if (how === 'refused') return answer({ error: 'This clip is not ready for adjudication.' }, 409);
+    if (how === 'broken') return answer({ error: 'Internal error.' }, 500);
     if (how === 'answered') return answer({ error: 'Somebody answered this first.', code: 'CALIBRATION_ADJUDICATION_SUPERSEDED' }, 409);
     if (how === 'saved') return answer({ ok: true, adjudication: { adjudication_id: 'adj-9' } });
     return answer(how as object);
@@ -173,7 +174,8 @@ describe('the adjudication desk says, offers and asks for what the old look does
     ['saved', 3, 'P is on the record.', ''],
     ['refused', 2, 'P This clip is not ready for adjudication.', 'Looked twice.'],
     ['answered', 3, 'P Somebody answered this first.', 'Looked twice.'],
-    ['lost', 2, 'P Failed to fetch', 'Looked twice.'],
+    ['broken', 2, 'P It is not known whether this decision was recorded. Reload this clip and look at what is settled before you send it again.', 'Looked twice.'],
+    ['lost', 2, 'P It is not known whether this decision was recorded. Reload this clip and look at what is settled before you send it again.', 'Looked twice.'],
     ['waiting', 2, 'BUTTON Recording…', 'Looked twice.'],
   ] as const)('with a decision that is %s', async (post, requests, says, notes) => {
     const { last } = await bothWays(AdjudicatePage, { post, answers: [desk(SETTLED)] }, [...written, press('Record this decision')]);

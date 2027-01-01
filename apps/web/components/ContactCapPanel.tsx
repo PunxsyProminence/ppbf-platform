@@ -274,7 +274,7 @@ export default function ContactCapPanel({ athleteId, athleteName, openAtStart = 
       </button>
 
       {open ? (
-        <div id={panelId} className="mat-paper mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
+        <div data-kept="" id={panelId} className="mat-paper mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
           <p className="t-eyebrow">Sparring cap — {athleteName}</p>
 
           {reading.state === 'loading' ? (
