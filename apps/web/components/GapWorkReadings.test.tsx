@@ -193,16 +193,17 @@ describe('the card', () => {
     expect(shown()).toContain('Slip and return, version 2, level B');
   });
 
-  test('a read still open when the card goes is dropped', async () => {
-    let answer!: (value: Response) => void;
-    global.fetch = jest.fn(() => new Promise<Response>((resolve) => { answer = resolve; })) as unknown as typeof fetch;
+  test('a read still open when the card goes is stopped', async () => {
+    let signal: AbortSignal | undefined;
+    global.fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
     const view = render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
     await toggle();
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect(signal?.aborted).toBe(false);
     view.unmount();
-    await act(async () => { answer({ ok: true, status: 200, json: async () => read(piece()) } as Response); });
-    expect(error).not.toHaveBeenCalled();
-    error.mockRestore();
+    expect(signal?.aborted).toBe(true);
   });
 
   test('with no athlete whose data is on screen, there is no card', () => {
