@@ -89,10 +89,12 @@ export interface RecurrenceAssessment {
  * closest result on that grid that is not a tie (1.4e-6 from its boundary).
  * Only error rates that sum to within about 1e-9 of 1 put no evidence at all
  * inside it; such a policy tests nothing.
+ *
+ * The conservative dual criterion uses the same band for its lines (singleCase.ts says why it fits there).
  */
 const TIE_BAND = 1e-9;
 
-function tieBand(boundary: number): number {
+export function tieBand(boundary: number): number {
   return TIE_BAND * Math.max(1, Math.abs(boundary));
 }
 
