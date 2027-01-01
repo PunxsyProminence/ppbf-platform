@@ -6,6 +6,7 @@
 import '@testing-library/jest-dom';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Activity, useState } from 'react';
 
 import { EPISODE_REASONS } from '@/src/server/pilot/improvementEpisodes';
 import { NOT_COUNTED_REASONS, type PieceOfWork } from '@/src/server/pilot/improvementWorkReadings';
@@ -269,7 +270,7 @@ describe('the card', () => {
   });
 
   test.each([
-    ['a gap with no target', { state: 'not_measured' }, ['Not measured by the app.', 'No target has been chosen for this gap through “Show options”.']],
+    ['a gap with no target', { state: 'not_measured' }, ['Not measured by the app.', 'No target has been chosen for this gap.']],
     ['energy', { state: 'read', targets: [{ target: { kind: 'energy' }, state: 'work_not_identified' }] }, ['Energy', 'Which work was done for it cannot be identified, so nothing is listed.']],
     ['readings that cannot be read', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', check_in_force: true, reasons: ['DUPLICATE_SESSION'] }] }, ['Behaviour slip', 'Its readings could not be read cleanly, so nothing is listed.']],
     ['no work', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', check_in_force: true, pieces: [], removed_by_rule_4: 0 }] }, ['Behaviour slip', 'No recorded work on it.']],
@@ -346,5 +347,50 @@ describe('the card', () => {
   test('with no athlete whose data is on screen, there is no card', () => {
     render(<GapWorkReadings athleteId="" gapId="gap-1" gapName="Name gap-1" />);
     expect(screen.queryByTestId('gap-work-readings-gap-1')).toBeNull();
+  });
+});
+
+describe('what the card may say and when it reads (OVERWATCH 8289503595)', () => {
+  test('work with no option recorded says nothing on how it was picked', () => {
+    const { title, lines } = pieceWords(piece({ option: null, chosen_through_options: false }));
+    expect(title).toBe('Option not recorded');
+    expect(lines.some((line) => /Picked by hand|Show options/.test(line))).toBe(false);
+    expect(pieceWords(piece()).lines).toContain('Picked by hand.');
+  });
+
+  test('a session with no usable coach’s report before the work is worded as that', () => {
+    const { lines } = pieceWords(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_SESSION_BEFORE_WORK'] }] }));
+    expect(lines).toContain('Sessions with reports but no reading: March 9, 2026, before the work: no reading, because there is no session before the work with a usable coach’s report on this behaviour, so its coaches cannot be checked.');
+  });
+
+  // The page as RoleSessionGate draws it: hidden by an Activity, which keeps state (consoleDelivery.test.tsx has the same).
+  function GatedCard() {
+    const [hidden, setHidden] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setHidden((now) => !now)}>Hide or show the page</button>
+        <Activity mode={hidden ? 'hidden' : 'visible'}><GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" /></Activity>
+      </>
+    );
+  }
+  const hideOrShow = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Hide or show the page' })); }); };
+
+  test('a read the hidden page stopped is a failed read, and closing and opening reads again', async () => {
+    let first = true;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      if (first) { first = false; return new Promise<Response>(() => {}); }
+      return { ok: true, status: 200, json: async () => read(piece()) } as Response;
+    }) as unknown as typeof fetch;
+    render(<GatedCard />);
+    await toggle();
+    expect(screen.getByRole('status').textContent).toBe('Reading...');
+    await hideOrShow();
+    await hideOrShow();
+    expect(screen.getByRole('status').textContent).toBe(FAILED);
+    await toggle('Hide');
+    await toggle();
+    expect(asked).toHaveLength(2);
+    expect(shown()).toContain('Slip and return, version 2, level B');
   });
 });
