@@ -319,6 +319,12 @@ describe('the refusals that need a database (design 7.2)', () => {
     expect((await get(`?athlete_id=${ATHLETE}&gap_id=gap-wr-1`)).status).toBe(404);
   });
 
+  test('the read itself answers nothing for a deleted athlete or another gym\'s, behind the reach check', async () => {
+    expect(await readWorkReadings(GYM, GONE, { behaviourKey: KEY })).toBeNull();
+    expect(await readWorkReadings(GYM, ELSEWHERE, { behaviourKey: KEY })).toBeNull();
+    expect(await readWorkReadings(GYM, ATHLETE, { behaviourKey: KEY })).toMatchObject({ state: 'read' });
+  });
+
   test('an organization admin of the gym may read it', async () => {
     as('organization_admin');
     expect((await get(`?athlete_id=${ATHLETE}&gap_id=gap-wr-1`)).status).toBe(200);

@@ -206,10 +206,14 @@ describe('what a piece shows', () => {
   });
 
   test('a session with reports but no reading is listed in its phase', () => {
-    const reports = onePiece().map((each) => (gymDayIso(each.observedAt) === '2026-03-18' ? { ...each, observerAccountId: 'coach-c' } : each));
-    const [piece] = read(record(reports, [ONE])).pieces;
-    expect(pieceOfWork(piece, facts()).sessions_without_reading)
-      .toEqual([{ days: ['2026-03-18'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] }]);
+    const unchecked = new Set(['2026-03-04', '2026-03-18']);
+    const reports = onePiece().map((each) => (unchecked.has(gymDayIso(each.observedAt)) ? { ...each, observerAccountId: 'coach-c' } : each));
+    const [piece] = read(record([...reports, report('2026-03-13', { observerAccountId: 'coach-c' })], [ONE])).pieces;
+    expect(pieceOfWork(piece, facts()).sessions_without_reading).toEqual([
+      { days: ['2026-03-04'], phase: 'before', reasons: ['COACHES_NOT_CHECKED'] },
+      { days: ['2026-03-13'], phase: 'during', reasons: ['COACHES_NOT_CHECKED'] },
+      { days: ['2026-03-18'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] },
+    ]);
   });
 
   test('an acceptance counts only for its own option, accepted no later than the first session (rule 2 of 4.1)', () => {
