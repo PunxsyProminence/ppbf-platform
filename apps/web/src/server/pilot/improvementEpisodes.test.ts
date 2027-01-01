@@ -317,6 +317,8 @@ describe('only its named readers import it', () => {
     'interventionExecutionOptionSessions.pg.test.ts',
     // Slice 8: the readings around each piece of work run it once for each piece (8281330162, 8281437526).
     'improvementWorkReadings.ts',
+    // Slice 8's card takes only the reason type, to word every reason; its test reads the reason list (8281330162).
+    'GapWorkReadings.tsx', 'GapWorkReadings.test.tsx',
   ]);
 
   function sources(dir: string): string[] {
