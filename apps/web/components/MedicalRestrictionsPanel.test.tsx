@@ -369,7 +369,7 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   /** What a Save by fillAndSave() records, as the list reads it back. */
   const LANDED = { ...NEW_ROW, loss_of_consciousness: 'unknown', note: '', linked_incident_id: null, state: 'in_force' };
   const SAVED_LINE = 'The connection dropped, and the screen checked again: the restriction record saved.';
-  const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
+  const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: an earlier Save recorded the restriction. The change made after that was not saved.';
 
   const WITHOUT_INCIDENT = 'The restriction saved without the incident id: no incident in this gym has that id.';
   const LISTED_WITHOUT = 'The list shows this new restriction, without an incident id.';

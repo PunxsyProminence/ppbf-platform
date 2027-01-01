@@ -162,7 +162,7 @@ function leftOut(sent: SentRecord, row: SentRecord): boolean {
 }
 
 /** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
-const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: an earlier Save recorded the restriction. The change made after that was not saved.';
 
 /** What each write is called in its own recheck line, so two lines never name the same thing. */
 const WRITE_WORDS: Record<string, string> = {
