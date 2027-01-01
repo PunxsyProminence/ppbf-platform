@@ -213,7 +213,7 @@ The screen says which options it was compared with, and names any option with a 
 
 **Scatter between episodes.** An option may work differently from one episode to the next. The simple range does not allow for that, so it can be too narrow, most of all for an option used often. The screen shows each episode's own change once section 8 passes. The simulation also tests a **wider range**:
 
-- the scatter of episode changes round their own option's average is pooled over all this athlete's options on the target that have two or more usable episodes. With *m* episodes, an option adds *m* − 1 degrees of freedom;
+- the scatter of episode changes round their own option's average is pooled over all this athlete's options on the target that have two or more usable episodes. With *m* episodes, an option adds *m* − 1 degrees of freedom. Under section 8's (d), ordering by change divided by sessions, the scatter is instead round that option's per-session fit through zero: each episode's sessions times the one gain per session that best fits the option's changes, with the same degrees of freedom (App Overwatch, #3242 comment 8275103378);
 - for each option, that variance divided by *m* is set against the simple figure, and the larger is used, with the degrees of freedom of the figure used. If the two options use different figures, the smaller degrees of freedom apply;
 - with no option repeated, it is the same as the simple range.
 

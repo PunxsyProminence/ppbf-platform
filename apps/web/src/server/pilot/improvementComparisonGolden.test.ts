@@ -1,7 +1,7 @@
 /**
  * Golden vectors for the comparison (SHADOW item 21, slice 2b; docs/current/SHADOW_IMPROVE_DESIGN.md sections 3.2, 3.3,
  * 4.3 and 4.5; the arms of section 8, with (d) and (e) as App Overwatch defined them in #3005 comment 8188849183, and
- * (d)'s wider range as #3005 comment 8260149734 changed it).
+ * (d)'s wider range as #3005 comment 8260149734 changed it, centred on (d)'s own fit by #3242 comment 8275103378).
  *
  * The simulation (slice 3) will run a Python copy of improvementComparison.ts. This suite writes what the TypeScript gives
  * for a fixed set of made-up records to research/sim/golden/improvement_comparison.json and fails when the file no longer
@@ -886,12 +886,12 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null }, lows: [[KA, KB, -0.1270813764]] },
   },
   {
-    id: 'per-session-wider-mixed-sessions', why: '(d) with the wider range, one option over pieces of unequal sessions: A rose 2.6 over 2 sessions and 0 over 4, B 0 and 0 over 2 each. The scatter of the changes, 1.69 on 2 df, times (1/4 + 1/16) / 4 for A and (1/4 + 1/4) / 4 for B, so A less B, 0.65, has low -1.0608 and nothing is named',
+    id: 'per-session-wider-mixed-sessions', why: '(d) with the wider range, one option over pieces of unequal sessions: A rose 2.6 over 2 sessions and 0 over 4, B 0 and 0 over 2 each. A\'s per-session fit through zero is 0.26 a session, so the scatter round it, 5.408 on 1 df, and B\'s none on 1, is 2.704 on 2 df (App Overwatch, #3242 comment 8275103378), times (1/4 + 1/16) / 4 for A and (1/4 + 1/4) / 4 for B; A less B, 0.65, has low -1.5140 and nothing is named. Round A\'s average change it was 1.69 on 2 df, low -1.0608256317',
     episodes: episodes([
       { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 4 },
       { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 }, { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 },
     ]), standings: allClear(KA, KB), values: VALUES, arms: { order: 'per_session', pull: null, range: 'wider' },
-    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' }, lows: [[KA, KB, -1.0608256317]] },
+    want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', answers: { [KA]: 'either_way', [KB]: 'either_way' }, lows: [[KA, KB, -1.5140422702]] },
   },
   {
     id: 'little-change-first', why: 'smallest change 1.5: A rose 0.6 and its whole range is inside plus or minus 1.5, so its answer is 2, not 4; 3.2, "the first line that fits wins"',

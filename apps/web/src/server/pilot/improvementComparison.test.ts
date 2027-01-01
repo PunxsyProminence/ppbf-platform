@@ -138,15 +138,39 @@ describe('the order arms change the difference test only', () => {
     });
   });
 
-  it('(d) with the wider range: the scatter of the changes times sum(1/n²) over m², not the scatter of per-session values', () => {
-    // A: changes 2.6 over two sessions and 0 over four, per-session 1.3 and 0. The scatter of the changes is 3.38 on one
-    // degree, and B's two zeros add one: 1.69 on two, times (1/4 + 1/16) / 4. The per-session values' scatter would give
-    // 0.845 / 2 / 2 instead.
+  it('(d) with the wider range: the scatter of the changes round the fit, times sum(1/n²) over m², not the per-session values\'', () => {
+    // A: changes 2.6 over two sessions and 0 over four, per-session 1.3 and 0. The fit through zero is 5.2 / 20 = 0.26 a
+    // session, 0.52 and 1.04; the residuals 2.08 and -1.04 give 5.408 on one degree, and B's two zeros add one: 2.704 on
+    // two, times (1/4 + 1/16) / 4. Round A's average change, 1.3, it would be 3.38, so 1.69 on two; the per-session
+    // values' scatter would give 0.845 / 2 / 2.
     const c = compareOptions(episodes([
       { option: A, before: LOW, after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: LOW, after: LOW, sessions: 4 },
       { option: B, before: LOW, after: LOW, sessions: 2 }, { option: B, before: LOW, after: LOW, sessions: 2 },
     ]), STANDINGS, VALUES, { order: 'per_session', pull: null, range: 'wider' });
-    expect(option0(c, KA).order).toEqual({ value: expect.closeTo(0.65, 12), variance: expect.closeTo(1.69 * (1 / 4 + 1 / 16) / 4, 12), df: 2 });
+    expect(option0(c, KA).order).toEqual({ value: expect.closeTo(0.65, 12), variance: expect.closeTo(2.704 * (1 / 4 + 1 / 16) / 4, 12), df: 2 });
+  });
+
+  it('(d) with the wider range: sessions are not scatter; the scatter is round each option\'s per-session fit (#3242 comment 8275103378)', () => {
+    // Sessions 6, 12, 6, 12 for each. A up 1.0, 2.6, 1.0, 2.6: the fit through zero is 74.4 / 360 a session, 1.24 and
+    // 2.48, and the residuals -0.24 and 0.12, twice, give 0.144. B up 0.2, 1.6, 0.2, 1.6: 40.8 / 360, 0.68 and 1.36,
+    // and -0.48 and 0.24, twice, 0.576. So 0.72 over six degrees, 0.12, above the simple 0.225 x 0.4, times
+    // sum(1/n²) = 10/144 over 4². A less B per session, 23/120 - 10/120, has a low above zero. Round each option's
+    // average change the scatter was 4.52 over six, 0.753, which counts the sessions as scatter, and the low was -0.049.
+    const works: Work[] = [
+      ...[6, 12, 6, 12].map((sessions) => ({ option: A, before: LOW, after: sessions === 6 ? [3, 4, 3, 4, 3] : [5, 5, 5, 5, 5], sessions })),
+      ...[6, 12, 6, 12].map((sessions) => ({ option: B, before: LOW, after: sessions === 6 ? [3, 2, 3, 2, 3] : [4, 4, 4, 4, 4], sessions })),
+    ];
+    const [c, d] = (['difference', 'per_session'] as const).map((order) => compareOptions(episodes(works), STANDINGS, VALUES, { order, pull: null, range: 'wider' }));
+    expect(d.spread!.variance).toBeCloseTo(14.4 / 64, 12);
+    expect(option0(d, KA).order).toEqual({ value: expect.closeTo(23 / 120, 12), variance: expect.closeTo(0.12 * (10 / 144) / 16, 12), df: 6 });
+    expect(option0(d, KB).order).toEqual({ value: expect.closeTo(10 / 120, 12), variance: expect.closeTo(0.12 * (10 / 144) / 16, 12), df: 6 });
+    const ab = d.bands[0].differences.find((x) => x.option === KA && x.against === KB)!;
+    expect([ab.value, ab.low, ab.df]).toEqual([expect.closeTo(13 / 120, 12), expect.closeTo(13 / 120 - tMultiple(6, 0.9) * Math.sqrt(2 * 0.12 * (10 / 144) / 16), 12), 6]);
+    expect(ab.low).toBeGreaterThan(0);
+    // (c) compares the average changes, 1.8 and 0.9, round their averages: 0.753 over 4 each, and its low is below zero.
+    const cab = c.bands[0].differences.find((x) => x.option === KA && x.against === KB)!;
+    expect(cab.low).toBeCloseTo(0.9 - tMultiple(6, 0.9) * Math.sqrt(2 * (4.52 / 6) / 4), 12);
+    expect([d.named, c.named, c.abstain]).toEqual([KA, null, 'NO_CLEAR_DIFFERENCE']);
   });
 
   it('(d) with the wider range: long work does not narrow short work\'s range (LOW 3 of #3191 comment 8228029625)', () => {
