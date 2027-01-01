@@ -71,6 +71,7 @@ export async function POST(request: NextRequest) {
       active_flag: activeFlag,
       // True when another gym has them too: nothing of that gym's was changed.
       this_gym_only: result.thisGymOnly,
+      login_off: result.loginOff,
     });
   } catch (error) {
     return jsonError(error);
