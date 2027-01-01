@@ -40,9 +40,9 @@ import { PPBF_TRACES } from '@/src/testing/organizationProfileFixtures';
 // provider, rendered around them below.
 jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfile: async () => mockSecondGym,
-  // The real module loads pg, which jsdom cannot; the layout only needs the class to compare with.
-  OrganizationProfileUnavailableError: class OrganizationProfileUnavailableError extends Error {},
 }));
+// The layout's read, which loads pg through the session check. Its choice of gym is screenGym.pg.test.ts's.
+jest.mock('@/src/server/pilot/screenGym', () => ({ getScreenGym: async () => ({ signedIn: false, profile: mockSecondGym }) }));
 
 // The shop reads the database (homepageGear.ts); nothing is for sale in these tests.
 jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => [] }));

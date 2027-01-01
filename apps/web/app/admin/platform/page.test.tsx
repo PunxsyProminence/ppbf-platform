@@ -474,7 +474,7 @@ describe('F-084: no desk write without the gym named at the press', () => {
       button: 'Disable Account',
       route: '/api/pilot/platform/users/status',
       fill: () => fireEvent.change(accountStatusField(), { target: { value: 'acct-7' } }),
-      armed: /^Press again: disable acct-7 in Punxsy Prominence$/,
+      armed: /^Press again: disable acct-7 in Punxsy Prominence and any other gym they are in$/,
       sent: { organization_id: 'org-punxsy', account_id: 'acct-7', active_flag: false },
     },
     {
@@ -533,10 +533,10 @@ describe('F-084: no desk write without the gym named at the press', () => {
     await chooseGym('Second Street Boxing');
     fireEvent.click(screen.getByRole('button', { name: 'Disable Account' }));
 
-    expect(screen.getByRole('button', { name: 'Press again: disable acct-7 in Second Street Boxing' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Press again: disable acct-7 in Second Street Boxing and any other gym they are in' })).toBeInTheDocument();
     expect(postsTo(posts, '/api/pilot/platform/users/status')).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Press again: disable acct-7 in Second Street Boxing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Press again: disable acct-7 in Second Street Boxing and any other gym they are in' }));
     await waitFor(() => expect(postsTo(posts, '/api/pilot/platform/users/status')).toHaveLength(1));
     expect(postsTo(posts, '/api/pilot/platform/users/status')[0].body).toEqual(
       expect.objectContaining({ organization_id: 'org-second', account_id: 'acct-7' }),
@@ -552,7 +552,7 @@ describe('F-084: no desk write without the gym named at the press', () => {
 
     expect(screen.getByRole('button', { name: 'Disable Account' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Disable Account' }));
-    expect(screen.getByRole('button', { name: 'Press again: disable acct-8 in Punxsy Prominence' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Press again: disable acct-8 in Punxsy Prominence and any other gym they are in' })).toBeInTheDocument();
     expect(postsTo(posts, '/api/pilot/platform/users/status')).toHaveLength(0);
   });
 

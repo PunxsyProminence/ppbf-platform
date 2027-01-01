@@ -18,6 +18,9 @@ jest.mock('@/src/server/pilot/entities', () => ({
   insertAthleteIfAbsent: jest.fn().mockResolvedValue(true),
 }));
 
+// Proven on a real database in gymReferences.pg.test.ts.
+jest.mock('@/src/server/pilot/gymReferences', () => ({ assertCoachOfGym: jest.fn().mockResolvedValue(undefined) }));
+
 jest.mock('@/src/server/pilot/audit', () => ({
   writePilotAuditEvent: jest.fn().mockResolvedValue(undefined),
 }));

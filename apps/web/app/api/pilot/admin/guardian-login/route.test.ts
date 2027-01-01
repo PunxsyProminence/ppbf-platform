@@ -44,7 +44,7 @@ const BODY = { parent_id: 'par-1', from_account_id: 'old', to_email: 'new@exampl
 beforeEach(() => {
   jest.clearAllMocks();
   mockPrincipal.mockResolvedValue(principal('organization_admin'));
-  mockMove.mockResolvedValue({ parentId: 'par-1', fromAccountId: 'old', toAccountId: 'new', loginCreated: true, athleteIds: ['ath-1'], oldLoginSwitchedOff: true });
+  mockMove.mockResolvedValue({ parentId: 'par-1', fromAccountId: 'old', toAccountId: 'new', loginCreated: true, athleteIds: ['ath-1'], oldLoginLeftGym: true });
 });
 
 test('an organization admin moves the record in their own organization, not one the body names, to the email sent', async () => {
@@ -58,7 +58,7 @@ test('an organization admin moves the record in their own organization, not one 
     to_account_id: 'new',
     login_created: true,
     athlete_ids: ['ath-1'],
-    old_login_switched_off: true,
+    old_login_left_gym: true,
   });
   expect(mockMove).toHaveBeenCalledWith({
     organizationId: 'org-1',

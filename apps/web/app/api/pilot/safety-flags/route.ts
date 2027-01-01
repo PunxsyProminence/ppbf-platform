@@ -260,7 +260,9 @@ export async function POST(request: NextRequest) {
       details: { flag_class: created.flag_class, flag_code: created.flag_code, severity: created.severity },
     });
 
-    return NextResponse.json({ flag: created }, { status: 201 });
+    // Saved without a link that is not this gym's or this athlete's, and said so.
+    const dropped = body.source_activity_id && !created.source_activity_id ? { dropped: ['source_activity_id'] } : {};
+    return NextResponse.json({ flag: created, ...dropped }, { status: 201 });
   } catch (error) {
     return jsonError(error);
   }

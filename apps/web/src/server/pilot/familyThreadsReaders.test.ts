@@ -29,6 +29,12 @@ const TABLE_FILES: readonly string[] = [
   // post's gym, athlete, author role, id and time, and whether a staff member has a read row; never the text.
   'apps/web/src/server/pilot/emailAlertEvents.ts',
   'apps/web/src/server/pilot/familyThreads.ts',
+  // GYM-2 (step 1c-1): a gym deleting a guardian whose login another gym uses asks whether that login wrote or
+  // read here (select 1), and refuses if so. No text, time or id leaves the check.
+  'apps/web/src/server/pilot/loginLeavesGym.ts',
+  // GYM-2 (step 1b): the two-gym test setup, imported by the gym isolation suites only. It writes made-up
+  // rows to a throwaway database, a thread post among them, and serves no request.
+  'apps/web/src/testing/twoGyms.ts',
   'infra/azure/pilot_slice_postgres_email_alert_sweep_indexes_2_migration.sql',
   'infra/azure/pilot_slice_postgres_family_threads_migration.sql',
 ];

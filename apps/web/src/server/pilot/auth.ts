@@ -18,9 +18,11 @@ import {
 import { writePilotAuditEvent, type PilotAuditEvent } from './audit';
 import { PILOT_SESSION_COOKIE } from './env';
 import { MicrosoftIdentityMismatchError, type MicrosoftDirectoryIdentity } from './federatedAuth';
+import { GUARDIAN_IN_ANOTHER_GYM_SQL, endUseOfGym, gymUsingLoginNow, leaveHomeGym } from './gymUsingLogin';
 import { clearMicrosoftIdentityTx } from './microsoftIdentityUnbind';
 import { isPlatformLibraryOrganization } from './platformLibraryScope';
 import { seedDefaultSafetyGates } from './safetyGateSeeds';
+import { switchInThisGymOnly } from './switchInGym';
 import { seedDefaultClearanceTypes } from './clearanceTypeSeeds';
 import { createOpaqueToken, hashPin, hashToken, verifyPin } from './security';
 import { computeSessionExpiry, parseRetentionDays, SESSION_TOKEN_RETENTION_DAYS } from './sessionPolicy';
@@ -141,6 +143,29 @@ export function sessionCredentialFits(input: {
   const proven = requiredCredentialFor({ role: input.homeRole });
   const needed = requiredCredentialFor({ role: input.sessionRole });
   return proven === needed || (proven === 'microsoft' && needed === 'magic_link');
+}
+
+/**
+ * The same question in a gym that is not the login's home. No sign-in lands
+ * there: a switch brings the session (gymSwitch.ts), and its row says how it
+ * was signed in. So a Microsoft sign-in is taken for what it is, whatever the
+ * home role asks for: someone who coaches at home may run another gym, and the
+ * Microsoft sign-in is the same one for both roles. Nor is the home role taken
+ * for it: a role that needs Microsoft is not opened by a session signed in any
+ * other way, or by one that does not say. ('labelling_pin' is the labelling
+ * mode's, which only a session that passed here can start.) The roles an
+ * emailed link opens are judged by the home role, as at home.
+ */
+export function visitingSessionFits(input: {
+  homeRole: PilotRole;
+  sessionRole: PilotRole;
+  isPlatformOwner: boolean;
+  signInMethod: SignInMethod | null;
+}): boolean {
+  if (requiredCredentialFor({ role: input.sessionRole }) !== 'microsoft') return sessionCredentialFits(input);
+  return (input.signInMethod === 'microsoft' || input.signInMethod === 'labelling_pin')
+    && input.homeRole !== 'athlete'
+    && (input.sessionRole !== 'platform_owner' || sessionCredentialFits(input));
 }
 
 /**
@@ -772,12 +797,13 @@ async function readSession(
   }
 
   // The session was signed in under the home role's credential; the
-  // membership role may not need a stronger one (sessionCredentialFits).
-  if (!sessionCredentialFits({
-    homeRole: row.home_role,
-    sessionRole: row.role,
-    isPlatformOwner: row.is_platform_owner,
-  })) {
+  // membership role may not need a stronger one (sessionCredentialFits), or in
+  // another gym than the home one, than the session itself was signed in with.
+  const pairing = { homeRole: row.home_role, sessionRole: row.role, isPlatformOwner: row.is_platform_owner };
+  const fits = organizationId === row.home_organization_id
+    ? sessionCredentialFits(pairing)
+    : visitingSessionFits({ ...pairing, signInMethod: row.sign_in_method ?? null });
+  if (!fits) {
     console.warn('pilot-auth session refused: membership role does not fit its sign-in', {
       accountId: row.account_id,
       organizationId,
@@ -803,7 +829,8 @@ async function readSession(
     accountId: row.account_id,
     role: row.role,
     organizationId,
-    athleteId: row.athlete_id,
+    // The home gym's athlete. The same id in another gym is another child's.
+    athleteId: organizationId === row.home_organization_id ? row.athlete_id : null,
     sessionToken: token,
     authProvider: row.auth_provider,
     hasMasterShadowAccess: row.has_master_shadow_access,
@@ -963,20 +990,32 @@ export async function logoutWithToken(token: string): Promise<void> {
   );
 }
 
-// Used by organization-admin-triggered revocation. Authorizes the target
-// through an ACTIVE pilot.organization_memberships row for this specific
-// (account, organization) pair -- not the account's single denormalized
-// pilot.accounts.organization_id -- so a legitimate secondary membership
-// (the account's primary organization is elsewhere, but it also holds an
-// active membership here) is correctly revocable, while a foreign
-// organization, a missing membership, and an inactive membership are all
-// correctly denied. Rejects with the same generic error for every denial
-// reason (account doesn't exist, no membership in this organization, an
-// inactive membership, or a platform owner), so none of those conditions
-// can be distinguished from the response. Only revokes that account's
-// sessions scoped to this organization: sessions the same account holds in
-// any other organization are left untouched.
-export async function revokeAllSessionsForAccountInOrganization(accountId: string, organizationId: string): Promise<void> {
+/**
+ * Every live session of the login, in every gym. One that has moved to another
+ * gym (gymSwitch.ts) can move back, so ending only this gym's would leave a
+ * lost device able to walk in again. All it costs the person is signing in once
+ * more.
+ *
+ * The login's row first: a switch, like every sign-in, holds it while it writes
+ * the next session, and this must see that session or stop it.
+ */
+async function endEverySession(accountId: string): Promise<void> {
+  await withTransaction(async (client) => {
+    await client.query('select 1 from pilot.accounts where account_id = $1 for no key update', [accountId]);
+    await revokeAllSessionsForAccountTx(client, accountId);
+  });
+}
+
+// Organization-admin session revocation: authorized purely by an ACTIVE
+// pilot.organization_memberships row for this specific (account, organization)
+// pair, never by pilot.accounts.organization_id (a person's home gym may be
+// another one), and refused for the platform owner. Every denial (no such
+// account, no membership here, an inactive one, the owner) is the same generic
+// error, so none of those conditions can be told from the response.
+//
+// It ends the login's sessions in every gym, because the page says "signed out
+// on every device" and a session elsewhere could switch back here.
+export async function revokeEverySessionAsGymAdmin(accountId: string, organizationId: string): Promise<void> {
   const membership = await queryOne<{ account_id: string; is_platform_owner: boolean }>(
     `select a.account_id, a.is_platform_owner
      from pilot.organization_memberships om
@@ -989,20 +1028,17 @@ export async function revokeAllSessionsForAccountInOrganization(accountId: strin
     throw new Error('Account not found or cannot be revoked');
   }
 
-  await query(
-    'update pilot.session_tokens set revoked_at = now() where account_id = $1 and organization_id = $2 and revoked_at is null',
-    [accountId, organizationId],
-  );
+  await endEverySession(accountId);
 }
 
-// The caller ending its OWN sessions in this organization
+// The caller ending its OWN sessions, in every gym
 // (/api/pilot/auth/logout-all). The same membership requirement as the admin
 // path above, without its platform-owner refusal: that refusal stops an
 // organization admin acting on the owner, and here the actor is the target.
 // The owner is the account that most needs to end its sessions after a
 // suspected compromise (audit CL-A17). Never call this with an account id
 // taken from a request; the route passes the resolved principal's.
-export async function revokeOwnSessionsInOrganization(accountId: string, organizationId: string): Promise<void> {
+export async function revokeOwnSessionsEverywhere(accountId: string, organizationId: string): Promise<void> {
   const membership = await queryOne<{ account_id: string }>(
     `select om.account_id
      from pilot.organization_memberships om
@@ -1014,10 +1050,7 @@ export async function revokeOwnSessionsInOrganization(accountId: string, organiz
     throw new Error('Account not found or cannot be revoked');
   }
 
-  await query(
-    'update pilot.session_tokens set revoked_at = now() where account_id = $1 and organization_id = $2 and revoked_at is null',
-    [accountId, organizationId],
-  );
+  await endEverySession(accountId);
 }
 
 // Deletes session rows once EITHER terminal condition has been true for at
@@ -1651,6 +1684,27 @@ export async function getAccountRoleInOrganization(
 }
 
 /**
+ * The role of one of this gym's people, wherever the login's home is: the home
+ * role here, or the role of their membership here. Null for anyone else, for an
+ * athlete's login of another gym, and for the platform owner visiting.
+ */
+export async function getMemberRoleInOrganization(
+  accountId: string,
+  organizationId: string,
+): Promise<PilotRole | null> {
+  const home = await getAccountRoleInOrganization(accountId, organizationId);
+  if (home) return home;
+  const rows = await query<{ role: PilotRole }>(
+    `select m.role from pilot.organization_memberships m
+       join pilot.accounts a on a.account_id = m.account_id
+      where m.account_id = $1 and m.organization_id = $2
+        and not a.is_platform_owner and a.role <> 'platform_owner' and ${notAthleteLoginSql('a')}`,
+    [accountId, organizationId],
+  );
+  return rows[0]?.role ?? null;
+}
+
+/**
  * The refusal for switching an athlete who has never activated (no PIN yet),
  * in either direction (Overwatch GO on lane SW, 2026-11-20). Their
  * active_flag is already false, meaning "not activated yet": there is no
@@ -1668,21 +1722,53 @@ export const ATHLETE_NOT_ACTIVATED_REFUSAL =
  * Both rows are read, because a session takes its role from the membership and
  * the two can disagree; and under lock, so a role changed after the route's own
  * read is still seen.
+ *
+ * Any other caller is the gym's own admin, who switches their own gym only
+ * (switchInThisGymOnly): the login itself goes off or on here when no other gym
+ * uses it. The platform owner's switch is still the whole login.
  */
 export async function setAccountActiveStatus(
   accountId: string,
-  organizationId: string,
+  pressedIn: string,
   activeFlag: boolean,
   caller?: 'platform',
+  // Written with the switch, not after it: whether the platform owner switched
+  // a login off is read from this row (switchInGym.ts, platformSwitchedOff).
+  audit?: PilotAuditEvent,
 ): Promise<void> {
   await withTransaction(async (client) => {
+    let organizationId = pressedIn;
     if (caller === 'platform') {
       // The account row, then its membership: the order every writer here
       // takes. `for no key update` is the lock the updates below take.
-      const account = await client.query<{ role: PilotRole }>(
-        'select role from pilot.accounts where account_id = $1 and organization_id = $2 for no key update',
-        [accountId, organizationId],
+      //
+      // It is the whole login's switch. Off is the quick cut-off, so it works
+      // from the page of any gym they are on in, and acts at their home. On is
+      // pressed at their home only: it switches the seat there on as well, and
+      // from another page that would be a seat nobody pressed, in a gym that
+      // may have switched them off itself.
+      const account = await client.query<{ role: PilotRole; organization_id: string; on_here: boolean }>(
+        `select a.role, a.organization_id,
+                exists (select 1 from pilot.organization_memberships m
+                         where m.account_id = a.account_id and m.organization_id = $2 and m.active_flag) as on_here
+           from pilot.accounts a
+          where a.account_id = $1 and (a.organization_id = $2
+             or exists (select 1 from pilot.organization_memberships m where m.account_id = a.account_id and m.organization_id = $2))
+            for no key update of a`,
+        [accountId, pressedIn],
       );
+      organizationId = account.rows[0]?.organization_id ?? pressedIn;
+      if (organizationId !== pressedIn && (activeFlag || !account.rows[0].on_here)) {
+        const home = await client.query<{ organization_name: string }>(
+          'select organization_name from pilot.organizations where organization_id = $1', [organizationId],
+        );
+        throw new ConflictError(
+          `Conflict: this login's home gym is ${home.rows[0]?.organization_name ?? organizationId}. ${activeFlag
+            ? 'Restore it from that gym\'s page, or use Gym Membership to put them in this one.'
+            : 'Disable it from that gym\'s page.'} Nothing was changed.`,
+          'USE_HOME_GYM_PAGE',
+        );
+      }
       const membership = await client.query<{ role: PilotRole }>(
         'select role from pilot.organization_memberships where account_id = $1 and organization_id = $2 for no key update',
         [accountId, organizationId],
@@ -1691,6 +1777,8 @@ export async function setAccountActiveStatus(
       if (roles.includes('athlete') || (activeFlag && roles.includes('parent'))) {
         throw new Error('Forbidden: athlete and parent accounts are administered by their own gym');
       }
+    } else if (await switchInThisGymOnly(client, accountId, organizationId, activeFlag)) {
+      return;
     }
 
     // A deleted login is changed in neither direction (OD-2026-09-30-004 e2):
@@ -1701,8 +1789,7 @@ export async function setAccountActiveStatus(
     // between the caller's read and this write is still refused. Every other
     // role passes the condition unchanged.
     //
-    // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken
-    // (for a platform caller, the read above already took it), the same first
+    // LOCK ORDER: THE ACCOUNT ROW FIRST. The reads above took it, the same first
     // lock activation-code issuance, redemption, PIN reset and deletion take
     // before they touch the account's codes (activation.ts).
     const rows = await client.query<{ account_id: string; role: PilotRole }>(
@@ -1772,6 +1859,7 @@ export async function setAccountActiveStatus(
     if (!activeFlag || pinLogin) {
       await revokeAllSessionsForAccountTx(client, accountId);
     }
+    if (audit) await writePilotAuditEvent({ ...audit, organization_id: organizationId }, client);
   });
 }
 
@@ -1798,8 +1886,18 @@ async function refuseIfAthleteLogin(client: PoolClient, accountId: string, organ
   }
 }
 
-export async function upsertOrganizationMembership(accountId: string, organizationId: string, role: PilotRole, activeFlag: boolean): Promise<void> {
-  await withTransaction(async (client) => {
+/** The route asks the person instead (gymInvitations.ts); the message is for when it cannot. */
+export const MUST_ACCEPT_FIRST = 'MUST_ACCEPT_FIRST';
+
+export async function upsertOrganizationMembership(
+  accountId: string,
+  organizationId: string,
+  role: PilotRole,
+  activeFlag: boolean,
+  // With the change, as in setAccountActiveStatus.
+  audit?: PilotAuditEvent,
+): Promise<{ thisGymOnly: boolean; loginOff: boolean }> {
+  return withTransaction(async (client) => {
     // LOCK ORDER: THE ACCOUNT ROW, THEN ITS MEMBERSHIP -- the order
     // activation-code redemption, deactivation and every other membership
     // writer take them in. This used to write the membership first and the
@@ -1820,8 +1918,7 @@ export async function upsertOrganizationMembership(accountId: string, organizati
     // gym, the boundary platform/users/status holds: this route could move a
     // child's login between gyms or deactivate it. And the platform owner's
     // own account is not an organization seat: the update below used to clear
-    // is_platform_owner on it. A missing row falls through to the update,
-    // which reports it as before.
+    // is_platform_owner on it.
     const target = await client.query<{ athlete_login: boolean; platform_owner: boolean }>(
       `select (role = 'athlete' or athlete_id is not null) as athlete_login,
               (is_platform_owner or role = 'platform_owner') as platform_owner
@@ -1829,11 +1926,101 @@ export async function upsertOrganizationMembership(accountId: string, organizati
       [accountId],
     );
     const targetRow = target.rows[0];
-    if (targetRow?.athlete_login === true) {
+    if (!targetRow) throw new Error('Missing account_id');
+    if (targetRow.athlete_login === true) {
       throw new Error(ATHLETE_LOGIN_REFUSAL);
     }
-    if (targetRow?.platform_owner === true) {
+    if (targetRow.platform_owner === true) {
       throw new Error('Forbidden: the platform owner account is not managed through organization memberships');
+    }
+    // Joining this gym moves the login here, so a guardian in another gym could
+    // no longer open their children's pages there; joining as switched off would
+    // shut them out of both. Refused until one login can switch between gyms
+    // (GYM2_PLAN.md, 1c, says what that waits for). A login already moved here,
+    // or active in both, can still have its role lowered or be switched off.
+    const joining = await client.query<{ guardian_elsewhere: boolean }>(
+      `select not exists (select 1 from pilot.accounts where account_id = $1 and organization_id = $2)
+              and not exists (select 1 from pilot.organization_memberships
+                               where account_id = $1 and organization_id = $2 and active_flag)
+              and ${GUARDIAN_IN_ANOTHER_GYM_SQL} as guardian_elsewhere`,
+      [accountId, organizationId],
+    );
+    if (joining.rows[0]?.guardian_elsewhere) {
+      throw new ConflictError(
+        'Conflict: this person is a guardian in another gym, and one login cannot be used in two gyms yet. Nothing was changed.',
+        'GUARDIAN_IN_ANOTHER_GYM',
+      );
+    }
+
+    const seat = (await client.query<{ at_home: boolean; on: boolean; login_on: boolean }>(
+      `select a.organization_id = $2 as at_home, coalesce(m.active_flag, false) as on, a.active_flag as login_on
+         from pilot.accounts a
+         left join pilot.organization_memberships m on m.account_id = a.account_id and m.organization_id = $2
+        where a.account_id = $1`,
+      [accountId, organizationId],
+    )).rows[0];
+    // Off is for someone who is on here, whoever else has them: it wrote a
+    // switched-off seat for anyone, which this gym's own admin could then
+    // switch on, and that person had never been asked.
+    if (!activeFlag && !seat.on && !(seat.at_home && seat.login_on)) {
+      throw new ConflictError('Conflict: this person is not in this gym. Nothing was changed.', 'NOT_IN_THIS_GYM');
+    }
+
+    // Someone another gym has: this form then changes this gym's side and
+    // nothing of the other's (OD-2026-12-30-001, ruling 2; the whole login has
+    // its own switch, setAccountActiveStatus), and they join only by their own
+    // yes (OD-2026-12-31-002). A closed gym still has its people, so Off leaves
+    // it theirs; but nobody can sign in there to answer, so On does not ask.
+    const elsewhere = await gymUsingLoginNow(client, accountId, organizationId, { openOnly: activeFlag });
+    if (elsewhere) {
+      if (!seat.on && !seat.at_home) {
+        throw new ConflictError(
+          'Conflict: this person belongs to another gym, so they join this one only by accepting, and this login cannot be asked. Nothing was changed.',
+          MUST_ACCEPT_FIRST,
+        );
+      }
+      // Switched on in their home gym is the whole of it, as for anyone: below.
+      if (!activeFlag || !seat.at_home) {
+        if (activeFlag) {
+          await client.query(
+            'update pilot.organization_memberships set role = $3, updated_at = now() where account_id = $1 and organization_id = $2',
+            [accountId, organizationId, role],
+          );
+          // An open session here was signed in for the role it had.
+          await client.query(
+            'update pilot.session_tokens set revoked_at = now() where account_id = $1 and organization_id = $2 and revoked_at is null',
+            [accountId, organizationId],
+          );
+        } else {
+          await leaveHomeGym(client, accountId, organizationId, elsewhere);
+          await endUseOfGym(client, accountId, organizationId);
+        }
+        // Marked, so that it is never read as his word on the whole login (platformSwitchedOff).
+        if (audit) await writePilotAuditEvent({ ...audit, details: { ...audit.details, this_gym_only: true } }, client);
+        return { thisGymOnly: true, loginOff: !seat.login_on };
+      }
+    }
+
+    if (!activeFlag) {
+      // Nobody else has them, so the login goes off with the place. Nothing but
+      // on and off: not the role, which they would come back to, nor the home
+      // gym, which is where the login is restored from.
+      await client.query(
+        'update pilot.organization_memberships set active_flag = false, updated_at = now() where account_id = $1 and organization_id = $2',
+        [accountId, organizationId],
+      );
+      const off = await client.query(
+        `update pilot.accounts a set active_flag = false, updated_at = now()
+          where account_id = $1 and not ${accountDeletedSql('a')} returning account_id`,
+        [accountId],
+      );
+      if (off.rows.length === 0) {
+        await refuseIfLoginDeleted(client, accountId, null);
+        throw new Error('Missing account_id');
+      }
+      await revokeAllSessionsForAccountTx(client, accountId);
+      if (audit) await writePilotAuditEvent(audit, client);
+      return { thisGymOnly: false, loginOff: true };
     }
 
     await client.query(
@@ -1880,6 +2067,8 @@ export async function upsertOrganizationMembership(accountId: string, organizati
     // organization A must never be able to inherit a role or organization
     // assigned here.
     await revokeAllSessionsForAccountTx(client, accountId);
+    if (audit) await writePilotAuditEvent(audit, client);
+    return { thisGymOnly: false, loginOff: false };
   });
 }
 

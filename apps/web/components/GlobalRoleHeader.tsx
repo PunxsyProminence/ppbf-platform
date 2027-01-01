@@ -17,8 +17,10 @@ import { isRefusalSurface } from "./buildingMap";
 import BarSlides from "./BarSlides";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
+import { useOrganizationProfile } from "./OrganizationProfileProvider";
 import { canUseOperationsHub } from "./operationsAccess";
 import FeedbackBox from "./FeedbackBox";
+import GymSwitch from "./GymSwitch";
 import Corridor from "./Corridor";
 import JobBar from "./JobBar";
 import CardCatalog from "./CardCatalog";
@@ -86,6 +88,7 @@ export default function GlobalRoleHeader() {
   const router = useRouter();
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  const gym = useOrganizationProfile();
   const house = useRoomLook("house");
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
   /* Held against the signed-in stretch it was pressed in. The stretch ends
@@ -265,7 +268,8 @@ export default function GlobalRoleHeader() {
     return (
       <header data-session-bar="" className={SHELL}>
         <div className={BAR}>
-          <span className={EYEBROW}>PPBF</span>
+          {/* A refused screen is a signed-in one: the mark is that person's own gym. */}
+          <span className={EYEBROW}>{refusedHere ? gym?.shortName : "PPBF"}</span>
           {/* A refusal screen is still a signed-in screen: a marked gym tablet
               left on one must still sign itself out (lane U1, AS2-b). No plate
               here, so the refusal keeps its minimal chrome. */}
@@ -366,6 +370,8 @@ export default function GlobalRoleHeader() {
               a remount rather than a setState-in-effect, which would cascade a
               render on every navigation. */}
           <Corridor key={`corridor:${pathname}`} />
+          {/* Draws nothing for a login with one gym. An athlete's login has one, and is never asked. */}
+          {session.role === "athlete" ? null : <GymSwitch key={`gyms:${session.role}`} />}
         </div>
 
         <div className="flex flex-wrap items-center gap-[var(--s3)]">

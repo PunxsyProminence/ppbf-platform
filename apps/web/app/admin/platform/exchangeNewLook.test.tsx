@@ -96,10 +96,10 @@ const WRITES: [string, string, [string | RegExp, string][], string, string, stri
   ['Add Staff Or A Gym Admin', 'invite', [['Email', 'pat@example.org'], ['Role', 'board']], 'Add To Gym', 'Press again: add pat@example.org as board to Test Gym', 'staff {"organization_id":"one","login_email":"pat@example.org","role":"board"}'],
   ['Organization Admin', 'promote', [[/^Account ID/, 'acc-1']], 'Promote To Organization Admin', 'Press again: make acc-1 admin of Test Gym', 'organizations/assign-admin {"account_id":"acc-1","organization_id":"one"}'],
   ['Organization Admin', 'transfer', [[/^Current admin/, 'acc-1'], [/^Incoming admin/, 'acc-2'], [/^Move the outgoing/, 'staff']], 'Transfer Admin Seat', 'Press again: hand Test Gym’s admin seat from acc-1 to acc-2; acc-1 becomes Staff', 'organizations/transfer-admin {"organization_id":"one","from_account_id":"acc-1","to_account_id":"acc-2","demote_role":"staff"}'],
-  ['Account Status', 'disable', [['Account ID', 'acc-1']], 'Disable Account', 'Press again: disable acc-1 in Test Gym', 'users/status {"organization_id":"one","account_id":"acc-1","active_flag":false}'],
+  ['Account Status', 'disable', [['Account ID', 'acc-1']], 'Disable Account', 'Press again: disable acc-1 in Test Gym and any other gym they are in', 'users/status {"organization_id":"one","account_id":"acc-1","active_flag":false}'],
   ['Account Status', 'restore', [['Account ID', 'acc-1']], 'Restore Account', 'Press again: restore acc-1 in Test Gym', 'users/status {"organization_id":"one","account_id":"acc-1","active_flag":true}'],
-  ['Gym Membership', 'on', [['Account ID', 'acc-1']], 'Set Role, Membership On', 'Press again: set acc-1 as Coach in Test Gym, membership on, and sign them out on every device', 'organizations/memberships {"organization_id":"one","account_id":"acc-1","role":"coach","active_flag":true}'],
-  ['Gym Membership', 'off', [['Account ID', 'acc-1']], 'Set Role, Membership Off', 'Press again: set acc-1 as Coach in Test Gym, membership off, and sign them out on every device; they cannot sign in until it is switched back on', 'organizations/memberships {"organization_id":"one","account_id":"acc-1","role":"coach","active_flag":false}'],
+  ['Gym Membership', 'on', [['Account ID', 'acc-1']], 'Set Role, Membership On', 'Press again: set acc-1 as Coach in Test Gym, membership on, and sign them out', 'organizations/memberships {"organization_id":"one","account_id":"acc-1","role":"coach","active_flag":true}'],
+  ['Gym Membership', 'off', [['Account ID', 'acc-1']], 'Membership Off', 'Press again: switch acc-1 off in Test Gym, and sign them out; if no other gym has them, they cannot sign in until it is switched back on', 'organizations/memberships {"organization_id":"one","account_id":"acc-1","role":"coach","active_flag":false}'],
   ['Master SHADOW Access', 'grant', [['Account ID', 'acc-1']], 'Grant Access', 'Press again: grant acc-1 SHADOW access in every gym', 'users/master-shadow-access {"account_id":"acc-1","granted":true}'],
   ['Master SHADOW Access', 'revoke', [['Account ID', 'acc-1']], 'Revoke Access', 'Press again: revoke acc-1’s SHADOW access in every gym', 'users/master-shadow-access {"account_id":"acc-1","granted":false}'],
   ['Reset Microsoft Sign-In', 'unbind', [['Account ID', 'acc-1']], 'Reset Microsoft Sign-In', 'Press again: if acc-1 has a Microsoft account linked, unlink it and sign them out on every device', 'users/microsoft-unbind {"account_id":"acc-1"}'],
@@ -248,7 +248,7 @@ describe('which gym it is', () => {
     expect(screen.getByRole('button', { name: 'Open Test Gym (north)' })).toBeTruthy();
     type('Account Status', 'Account ID', 'acc-1');
     await press('Disable Account');
-    expect(screen.getByRole('button', { name: 'Press again: disable acc-1 in Test Gym (north)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Press again: disable acc-1 in Test Gym (north) and any other gym they are in' })).toBeTruthy();
     await press('Close This Gym');
     expect(within(screen.getByRole('alertdialog')).getByRole('heading').textContent).toBe('Close Test Gym (north)?');
     await press('YES, CLOSE THIS GYM');
@@ -319,7 +319,7 @@ describe('what came of a press', () => {
     await pick('one');
     type('Account Status', 'Account ID', 'acc-1');
     await press('Disable Account'); await press(/^Press again:/); await land('saved');
-    expect(screen.getByRole('status').textContent).toContain('acc-1 is disabled.');
+    expect(screen.getByRole('status').textContent).toContain('acc-1 is disabled in every gym they are in.');
     act(() => { jest.advanceTimersByTime(4000); });
     await press('Restore Account'); await press(/^Press again:/); await land('refused');
     act(() => { jest.advanceTimersByTime(60_000); });

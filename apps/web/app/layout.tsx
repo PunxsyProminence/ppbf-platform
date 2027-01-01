@@ -9,12 +9,8 @@ import { HOUSE_LOOK_SCRIPT } from "@/components/look/houseLookScript";
 import { LOOK_FOR_EVERYBODY } from "@/components/look/looks";
 import WallWear from "@/components/look/WallWear";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { OrganizationProfileProvider } from "@/components/OrganizationProfileProvider";
-import {
-  getOperatingOrganizationProfile,
-  getOperatingOrganizationProfileOrNull,
-  OrganizationProfileUnavailableError,
-} from "@/src/server/pilot/organizationProfileStore";
+import ScreenGymProvider from "@/components/ScreenGymProvider";
+import { getScreenGym } from "@/src/server/pilot/screenGym";
 import { gymWearToday } from "@/src/server/pilot/gymWear";
 
 /* Golden-era pass: every face is now served from files in this repo — no
@@ -50,26 +46,20 @@ const geistMono = localFont({
    #1469); the website is a required https origin there, so `new URL` holds. */
 /* RENDERED PER REQUEST. The metadata reads the stored profile, and the image
    build has no database to read it from, so nothing under this layout is
-   prerendered at build time. The read is cached in-process for 60 seconds
-   (organizationProfileStore.ts). */
+   prerendered at build time. The gym is the signed-in person's own, or the
+   operating gym with nobody signed in (screenGym.ts), so what renders here is
+   one person's and may never be cached or prerendered. */
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  let gym;
-  try {
-    gym = await getOperatingOrganizationProfile();
-  } catch (error) {
-    // Every page sits under this layout, sign-in included. If the profile
-    // cannot be read (production, no row, no database, nothing cached), the
-    // pages that state the gym's facts refuse on their own; the rest keep
-    // working under a plain title that carries none of them. (Line comments:
-    // fontTokenScope.test.ts strips block comments with a pattern that a
-    // block comment opening a brace-delimited block would carry too far.)
-    if (error instanceof OrganizationProfileUnavailableError) {
-      return { title: { default: "Platform", template: "%s" } };
-    }
-    throw error;
-  }
+  const { profile: gym } = await getScreenGym();
+  // Every page sits under this layout, sign-in included. If the profile
+  // cannot be read (production, no row, no database, nothing cached), the
+  // pages that state the gym's facts refuse on their own; the rest keep
+  // working under a plain title that carries none of them. (Line comments:
+  // fontTokenScope.test.ts strips block comments with a pattern that a
+  // block comment opening a brace-delimited block would carry too far.)
+  if (!gym) return { title: { default: "Platform", template: "%s" } };
   return {
     // Validated on save (organizationProfileWrite.ts); if a stored value still cannot be
     // parsed, the pages go on without a metadata base rather than fail.
@@ -89,7 +79,7 @@ export default async function RootLayout({
 }>) {
   // The gym's profile for every browser component under this layout (print
   // sheets, the interest form, the wall, the names board, photo captions).
-  const [gym, worn] = await Promise.all([getOperatingOrganizationProfileOrNull(), gymWearToday()]);
+  const [gym, worn] = await Promise.all([getScreenGym(), gymWearToday()]);
   return (
     /* THE FONT VARIABLES BELONG ON <html>, NOT ON <body>, AND THE DIFFERENCE
        WAS NOT COSMETIC. globals.css declares --font-stencil, --font-body,
@@ -127,7 +117,7 @@ export default async function RootLayout({
             {/* What a program's wear has left on the walls. First, so that it is
                 painted right over the wall and under everything else. */}
             <WallWear gym={worn} />
-            <OrganizationProfileProvider profile={gym}>
+            <ScreenGymProvider signedIn={gym.signedIn} profile={gym.profile}>
               <GlobalRoleHeader />
               {children}
               {/* The job bar on a phone (AS-4, U2-4b; scrub Q13 A): a plain
@@ -135,7 +125,7 @@ export default async function RootLayout({
                   after the page so its spacer keeps the page's last line in
                   view. From md up the header draws it as leather tags. */}
               <JobBar variant="phone" />
-            </OrganizationProfileProvider>
+            </ScreenGymProvider>
           </PlateVariantGround>
         </ThemeProvider>
       </body>
