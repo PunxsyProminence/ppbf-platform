@@ -134,6 +134,12 @@ describe('the words', () => {
     });
   });
 
+  test('a setting not known because a report the card does not count leaves it in doubt says so (OVERWATCH 8285340808)', () => {
+    const line = (setting: PieceOfWork['setting']) => pieceWords(piece({ setting })).lines.find((each) => each.startsWith('Setting:'));
+    expect(line({ standing: 'not_known', reasons: ['NOT_COUNTED_DIFFER'] })).toBe('Setting: not known. A coach’s report this card does not count shows, or may show, the wanted way in another setting.');
+    expect(line({ standing: 'not_known', reasons: ['NOT_SHOWN'] })).toBe('Setting: not known.');
+  });
+
   test('chosen through "Show options", a sighting in another setting, and an option with no name or level', () => {
     const { title, lines } = pieceWords(piece({
       chosen_through_options: true,
@@ -170,6 +176,7 @@ describe('the words', () => {
     ['a known cost of zero', read(piece({ costs: { ...piece().costs, sessions: { known: true, value: 0 } } }))],
     ['a known cost below zero', read(piece({ costs: { ...piece().costs, minutes: { known: true, value: -5, planned: null } } }))],
     ['a level it does not know', read(piece({ option: { ...piece().option!, demand_level: 'Z' } }))],
+    ['a setting not known with no reasons', read(piece({ setting: { standing: 'not_known' } as never }))],
     ['a reading with no day', read(piece({ after: [{ ...reading('2026-03-16'), day: undefined as never }] }))],
     ['a reading with no chances', read(piece({ after: [reading('2026-03-16', { chances: null, shown: null })] }))],
     ['a hold kind it does not know', read(piece({ holds: [{ kind: 'constructor', from_day: '2026-03-05', to_day: null }] }))],

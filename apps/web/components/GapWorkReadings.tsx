@@ -22,6 +22,8 @@ const WINDOW = 'Before: the last 5 readings before the work’s first session. A
 // Why the same session can read differently on the two cards, once and with no number beside it (8282555892).
 const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than on the “Readings before and after” card.';
 const NO_CHECK = ' This gym has not switched that check on yet, so no report counts.';
+/** OVERWATCH 8285340808: practice only is not said while a report this card does not count leaves it in doubt. */
+const NOT_COUNTED_DIFFER = 'A coach’s report this card does not count shows, or may show, the wanted way in another setting.';
 const LEFT_OUT = 'A reading marked “left out” is on or before the latest day this work was chosen, asked for, accepted or recorded, so it is not used.';
 // The route answers not_measured only where no target was chosen through "Show options": a draft's target is a behaviour
 // or energy (improvement_drafts), and a rule gap that energy raised is read as energy.
@@ -101,7 +103,8 @@ export function pieceWords(piece: PieceOfWork): { title: string; lines: string[]
       `Sessions counted: ${cost(costs.sessions)}. Minutes recorded: ${cost(costs.minutes)}${costs.minutes.planned === null ? '' : ` (planned ${costs.minutes.planned}, not used)`}.`,
       setting === null ? 'Setting: not known.'
         : setting.standing === 'practice_only' ? 'Setting: in practice only. Not shown the wanted way in another setting on the 2nd to the 6th day after the last session.'
-          : setting.standing === 'shown_elsewhere' ? `Setting: shown the wanted way ${sightings.join('; ')}.` : 'Setting: not known.',
+          : setting.standing === 'shown_elsewhere' ? `Setting: shown the wanted way ${sightings.join('; ')}.`
+            : setting.reasons.includes('NOT_COUNTED_DIFFER') ? `Setting: not known. ${NOT_COUNTED_DIFFER}` : 'Setting: not known.',
       ...(piece.holds.length > 0 ? [listed('Training holds', piece.holds.map((hold) => `${HOLD_KINDS[hold.kind!]}, ${until(hold.from_day, hold.to_day)}`))] : []),
       ...(piece.restrictions.length > 0 ? [listed('Restrictions in force', piece.restrictions.map((each) => until(each.from_day, each.to_day)))] : []),
     ],
@@ -137,7 +140,8 @@ function isPiece(piece: PieceOfWork): boolean {
       && session.reasons.every((reason) => Object.hasOwn(NO_READING, reason)))
     && isCost(costs.sessions) && isCost(costs.minutes) && (costs.minutes.planned === null || Number.isFinite(costs.minutes.planned))
     && isCost(costs.load) && (costs.load.fromDay === null || isDay(costs.load.fromDay)) && (costs.load.toDay === null || isDay(costs.load.toDay))
-    && (setting === null || setting.standing === 'practice_only' || setting.standing === 'not_known'
+    && (setting === null || setting.standing === 'practice_only'
+      || (setting.standing === 'not_known' && Array.isArray(setting.reasons) && setting.reasons.every((reason) => typeof reason === 'string'))
       || (setting.standing === 'shown_elsewhere' && setting.sightings.length > 0
         && setting.sightings.every((each) => isDay(each.day) && typeof each.setting === 'string')))
     && piece.holds.every((hold) => Object.hasOwn(HOLD_KINDS, hold.kind ?? '') && isSpan(hold)) && piece.restrictions.every(isSpan);
