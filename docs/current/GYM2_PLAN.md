@@ -40,7 +40,6 @@ Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes th
 - Read sweep: while tables are emptied one after another, whether an answer holds still is checked only against the start.
 - Read sweep: a refusal that changes counts as proof. Only an answer that worked (2xx) should.
 - Write sweep, with gym B's rows gone: an answer that carries a new code or row version is left out whole, so a figure in it that came from gym B would not show there.
-- Medical restriction: an incident id typed in capitals is dropped, though the gym has that incident.
 
 ### 1a: athlete tables no GET answer showed
 

@@ -72,11 +72,11 @@ export async function activityOfGym(
   return found[0]?.id ?? null;
 }
 
-/** As above, for the sparring incident a medical restriction names. */
+/** As above, for the sparring incident a medical restriction names. An id typed in capitals is the same id. */
 export async function incidentOfGym(organizationId: string, incidentId: string | null | undefined): Promise<string | null> {
   if (!incidentId) return null;
   const found = await query<{ id: string }>(
-    'select incident_id::text as id from pilot.sparring_incidents where organization_id = $1 and incident_id::text = $2',
+    'select incident_id::text as id from pilot.sparring_incidents where organization_id = $1 and incident_id::text = lower($2)',
     [organizationId, incidentId],
   );
   return found[0]?.id ?? null;

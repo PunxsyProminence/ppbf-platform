@@ -680,6 +680,18 @@ describe('recordMedicalRestriction with a request key', () => {
     expect([first.linked_incident_id, second.linked_incident_id]).toEqual([INCIDENT[0], INCIDENT[0]]);
   });
 
+  test('an incident id typed in capitals is the gym\'s incident: kept, and the same key again, in capitals or not, is one restriction', async () => {
+    const key = randomUUID();
+    const inCapitals = INCIDENT[0].toUpperCase();
+    expect(inCapitals).not.toBe(INCIDENT[0]);
+    const first = await record({ requestKey: key, linkedIncidentId: inCapitals });
+    expect(first.linked_incident_id).toBe(INCIDENT[0]);
+    for (const again of [inCapitals, INCIDENT[0]]) {
+      expect(await record({ requestKey: key, linkedIncidentId: again })).toMatchObject({ replayed: true, restriction_id: first.restriction_id, linked_incident_id: INCIDENT[0] });
+    }
+    expect(await rowsOfKey(ORG, key)).toEqual([first.restriction_id]);
+  });
+
   test('an incident that is not this gym\'s is not kept, and the same key twice is still one restriction', async () => {
     const key = randomUUID();
     const audits = await auditCountFor(ORG);
