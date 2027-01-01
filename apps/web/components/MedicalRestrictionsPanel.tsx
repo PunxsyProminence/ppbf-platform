@@ -155,6 +155,11 @@ function sameRecord(a: SentRecord, b: SentRecord): boolean {
     && (a.linked_incident_id || null) === (b.linked_incident_id || null) && (a.note || '') === (b.note || '');
 }
 
+/** The row is what was sent, less the incident id: the server leaves out one that is not this gym's. */
+function leftOut(sent: SentRecord, row: SentRecord): boolean {
+  return Boolean(sent.linked_incident_id) && !row.linked_incident_id && sameRecord({ ...sent, linked_incident_id: null }, row);
+}
+
 /** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
 const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
 
@@ -358,6 +363,7 @@ export default function MedicalRestrictionsPanel({
     const forAthlete = athleteId;
     const before = rows;
     let dropped = false;
+    let unread = false;
     let ok = false;
     let reused = false;
     try {
@@ -385,9 +391,11 @@ export default function MedicalRestrictionsPanel({
       }
       ok = true;
       if (body.linked_incident_id) {
-        const answer = (await response.json().catch(() => ({}))) as { dropped?: unknown };
-        const left = Array.isArray(answer.dropped) && answer.dropped.includes('linked_incident_id');
+        const answer = (await response.json().catch(() => null)) as { dropped?: unknown } | null;
+        const left = Array.isArray(answer?.dropped) && answer.dropped.includes('linked_incident_id');
         if (left && shownFor.current === forAthlete) setRefusal(SAVED_WITHOUT_INCIDENT);
+        // Saved, but the answer's words were lost: the list read below says whether the id was kept.
+        unread = !answer;
       }
     } catch {
       // Not known either way: the re-read below decides what is said.
@@ -415,15 +423,22 @@ export default function MedicalRestrictionsPanel({
         const kept = recordKey.current;
         const settled = body.action === 'record' && ((ok && !dropped) || reused);
         const known = kept?.before ?? (body.action === 'record' && before ? new Set(before.map((r) => r.restriction_id)) : null);
-        if (!settled && after && known && kept?.athleteId === forAthlete && shownFor.current === forAthlete) {
-          const saved = after.find((r) => !known.has(r.restriction_id) && kept.sent.some((s) => sameRecord(s, r)));
-          if (saved) {
+        if (after && known && kept?.athleteId === forAthlete && shownFor.current === forAthlete) {
+          const added = after.filter((r) => !known.has(r.restriction_id));
+          const form = sentOf(record);
+          // A row that holds all of what was sent comes first; one without the incident id is the entry only when there is none.
+          const exact = added.find((r) => kept.sent.some((s) => sameRecord(s, r)));
+          const saved = exact ?? added.find((r) => kept.sent.some((s) => leftOut(s, r)));
+          if (!settled && saved) {
             recordKey.current = null;
             setRecordOpen(false);
             setRecord(EMPTY_RECORD);
-            const line = sameRecord(saved, sentOf(record)) ? recheckLine('the restriction record', 'saved') : SAVED_NOT_CHANGE;
+            const line = sameRecord(saved, form) ? recheckLine('the restriction record', 'saved')
+              : exact ? SAVED_NOT_CHANGE
+                : leftOut(form, saved) ? SAVED_WITHOUT_INCIDENT : `${SAVED_NOT_CHANGE} ${SAVED_WITHOUT_INCIDENT}`;
             setRefusal((shown) => (shown && shown !== line && body.action !== 'record' ? `${shown} ${line}` : line));
           }
+          if (unread && !added.some((r) => sameRecord(form, r)) && added.some((r) => leftOut(form, r))) setRefusal(SAVED_WITHOUT_INCIDENT);
         }
       }
       setBusy(false);
@@ -469,7 +484,7 @@ export default function MedicalRestrictionsPanel({
     }, (after, before) => {
       const known = new Set(before.map((r) => r.restriction_id));
       const added = after.filter((r) => !known.has(r.restriction_id));
-      if (added.some((r) => sent.some((s) => sameRecord(s, r)))) return 'saved';
+      if (added.some((r) => sent.some((s) => sameRecord(s, r) || leftOut(s, r)))) return 'saved';
       // "Did not save" only when nothing new is on the list at all.
       return added.length === 0 ? 'not_saved' : 'unknown';
     }, changed ? SAVED_NOT_CHANGE : undefined);
@@ -726,7 +741,7 @@ export default function MedicalRestrictionsPanel({
 
           {refusal ? (
             <div className="mt-[var(--s3)]" role="alert">
-              {refusal.split(/ (?=The connection dropped)/).every((part) => SAVED_LINES.has(part)) ? null : (
+              {refusal.split(/ (?=The connection dropped|The restriction saved without)/).every((part) => SAVED_LINES.has(part)) ? null : (
                 <span className="stamp stamp--brass stamp--flat stamp--kiosk">
                   <i aria-hidden="true">▲</i> Not saved
                 </span>
