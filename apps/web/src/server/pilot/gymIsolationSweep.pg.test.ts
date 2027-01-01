@@ -58,6 +58,14 @@ const PUBLIC_BY_DESIGN: Record<string, string> = {
   '/api/public/store': 'addressed per gym, signed out; the same exception organizationScope.convention.test.ts records',
 };
 
+/**
+ * The one page that shows a person of gym A something of gym B's: the list of
+ * their own gyms, for the four people here who belong to both. In full, so that
+ * anyone else's answer, or another page, is a leak. gymSwitch.pg.test.ts pins
+ * what the list says: a gym's id and name, and the caller's own role there.
+ */
+const OWN_GYMS = ['coach', 'parent', 'volunteer', 'board'].map((role) => `/api/pilot/auth/gyms as ${role} ?`);
+
 /** What is not proven yet, by name. A new route is proven or added here. */
 const OPEN: Record<string, string[]> = openRoutes.read;
 
@@ -247,7 +255,7 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     if (process.env.PPBF_ISOLATION_REPORT) {
       fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, noisy, varied, surfaced: [...surfaced].sort(), athleteTables, unread }, null, 1));
     }
-    expect(leaks).toEqual([]);
+    expect([...leaks].sort()).toEqual([...OWN_GYMS].sort());
     expect(MUST_SURFACE.filter((table) => !surfaced.has(table))).toEqual([]);
     // Prove it, or add it to gymIsolationOpen.json. A listed route that no longer exists leaves the list.
     const listed = new Set(Object.values(OPEN).flat());

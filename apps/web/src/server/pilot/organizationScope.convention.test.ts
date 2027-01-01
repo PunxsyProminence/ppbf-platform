@@ -84,6 +84,13 @@ const ALLOWLIST = new Map<string, string>([
       + 'by the PPBF_PILOT_BOOTSTRAP_KEY environment secret instead, which is '
       + 'checked before anything is read from the body.',
   ],
+  [
+    'app/api/pilot/auth/gyms/route.ts',
+    'The gym switch: naming another gym is what it is for. switchGym '
+      + '(gymSwitch.ts) opens it only where the caller has an active membership '
+      + 'of their own in an active gym, read under lock, and answers every other '
+      + 'gym, real or not, with one refusal (gymSwitch.pg.test.ts).',
+  ],
 ]);
 
 function collectRouteFiles(root: string): string[] {

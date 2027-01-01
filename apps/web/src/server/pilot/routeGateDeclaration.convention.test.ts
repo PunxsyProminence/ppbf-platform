@@ -399,11 +399,24 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'caller in here and the current PIN is then guessable.',
   ],
   [
+    'app/api/pilot/auth/gyms/route.ts#GET',
+    'SELF-SCOPED. Lists the gyms principal.accountId has an active membership '
+      + 'in, with the caller\'s own role in each. Takes no parameter.',
+  ],
+  [
+    'app/api/pilot/auth/gyms/route.ts#POST',
+    'SELF-SCOPED, and the membership is the gate. The route takes a gym id and '
+      + 'no account id; switchGym (gymSwitch.ts) opens it only on the caller\'s '
+      + 'own active membership in an active gym, and only when both the home '
+      + 'role and the session\'s sign-in method satisfy the role held there. '
+      + 'gymSwitch.pg.test.ts covers each refusal.',
+  ],
+  [
     'app/api/pilot/auth/logout-all/route.ts#POST',
     'SELF-SCOPED, and structurally so: the route takes NO account_id '
       + 'parameter and its header records that there must never be one. The '
       + 'account acted on is the caller\'s, read from the resolved principal. '
-      + 'revokeOwnSessionsInOrganization additionally refuses an account '
+      + 'revokeOwnSessionsEverywhere additionally refuses an account '
       + 'with no active membership in the organization; a platform owner may '
       + 'end its own sessions (audit CL-A17). Revoking somebody else\'s '
       + 'sessions stays on the admin route. Its session gate is '

@@ -238,6 +238,7 @@
     "test:migrations:gym-references": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/gymReferences.pg.test.ts --testTimeout=300000",
     "test:migrations:visiting-staff": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/visitingStaff.pg.test.ts --testTimeout=600000",
     "test:migrations:guardian-leaves-one-gym": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/guardianLeavesOneGym.pg.test.ts --testTimeout=600000",
+    "test:migrations:gym-switch": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/gymSwitch.pg.test.ts --testTimeout=300000",
     "test:migrations:staff-switch-one-gym": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffSwitchOneGym.pg.test.ts --testTimeout=600000",
     "test:migrations:gym-write-isolation": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/gymWriteIsolation.pg.test.ts --testTimeout=1800000",
     "test:migrations:gym-isolation-sweep": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/gymIsolationSweep.pg.test.ts --testTimeout=900000",
