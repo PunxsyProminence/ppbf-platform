@@ -726,7 +726,7 @@ function describeRoute(entry: (typeof inventory)[number]): WriteRoute {
     choices,
     id: entry.id, path: entry.path, file, method: entry.method, inQuery: [...new Set(inQuery)], fields: [...new Set([...inQuery, ...inBody])].filter((name) => !/^(ok|error|message|length|value|data|status_code)$/.test(name)),
     words: [...new Set([...source.matchAll(/'([a-z][a-z0-9_]{1,30})'/g)].map((match) => match[1]))].slice(0, 60),
-    takesBody: entry.method !== 'DELETE' || /\.json\(\)/.test(own),
+    takesBody: entry.method !== 'DELETE' || /\.json\(\)|\bread\w*Body\w*\(/.test(own),
     roles: (entry.rolesAdmitted as string[]).filter((role) => PEOPLE.some((person) => person.role === role)),
   };
 }

@@ -15,7 +15,7 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | PR | What | State |
 |---|---|---|
 | 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 283 of 320 proven on 2027-01-01, 1 public by design, 36 open (below). None of the nine listed as young people's records is left |
-| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 210 of 386 proven on 2027-01-01, 176 open (below) |
+| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 212 of 386 proven on 2027-01-01, 174 open (below) |
 | 1c-1 | A gym removes a guardian only from itself (`loginLeavesGym.ts`) | PR #3162. OD-2026-12-28-002 |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
 | 1d | Each gym's own name on its own screens | Signed-in screens built; the paired TV, sign-in email and SHADOW are open, listed below |
@@ -26,12 +26,12 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 
 | List | Reads (GET) | Writes |
 |---|---|---|
-| Young people's records | 0 | 102 |
+| Young people's records | 0 | 100 |
 | Young people's records, queries read by hand | 7 | |
 | Gym settings, staff, library and tools | 15 | 45 |
 | Always the operating gym, signed in or not (1d) | 3 | |
 | Sign-in, platform owner, signed out, or no gym's records | 11 | 29 |
-| **Total** | **36** | **176** |
+| **Total** | **36** | **174** |
 
 **A screen's other views are proven by name too, since 2027-01-01.** Many GET routes answer a second question when one word is added: `?past=1`, `?scope=organization`, `?finished=true`. The first version of the read sweep never added one, so a route counted as proven on its first view alone. 50 such views are asked now: 37 are proven, and 13 are listed by name in `readViews` with why. Two of the 13 are young people's records, each read by hand: `training-holds?past=1` answers an adult athlete only, and the made-up one is a child; `session-scripts/runs?finish_answer=latest` needs a class that was finished with its answers. A view asked for in a way the sweep does not recognise (`modesIn`) is not listed.
 

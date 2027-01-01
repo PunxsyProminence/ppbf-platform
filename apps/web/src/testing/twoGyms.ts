@@ -133,6 +133,8 @@ const REAL_ROWS: Record<string, Record<number, (words: string, gym: Gym) => Reco
     8: (words) => ({ status: 'quarantined', scan_state: 'blocked', scan_detail: JSON.stringify({ human_review: { decision: 'block', reviewed_by_account_id: 'coach-both', reviewed_at: new Date().toISOString(), notes: words } }) }),
   },
   org_quotes: { 0: () => ({ active: true }) },
+  // Clips cut from footage that was recorded to teach SHADOW, and is ready to play.
+  calibration_clips: { 0: (_, gym) => ({ video_session_id: keyValue('video_session_id', 'text', gym, 7) }), 1: (_, gym) => ({ video_session_id: keyValue('video_session_id', 'text', gym, 11) }) },
   track_blocks: { 5: (_, gym) => ({ track_id: keyValue('track_id', 'text', gym, 4) }) },
   session_script_runs: { 2: () => ({ run_state: 'in_progress', show_on_wall: true, paused_at: null }) },
 };
@@ -176,8 +178,8 @@ export const gymDay = (ahead = 0) => new Intl.DateTimeFormat('en-CA', { timeZone
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 /** The key a gym's paired TV holds, in place of a person's session. */
 const tvKey = (gym: Gym) => `sweep-tv-${gym}`;
-/** Ids kept in text columns that their routes accept only as a uuid. */
-const UUID_IN_TEXT = new Set(['calibration_project_id']);
+/** Tables that keep uuids in text columns: their routes accept nothing else. */
+const UUID_IN_TEXT = /^calibration_/;
 const uuidOf = (text: string) => createHash('md5').update(text).digest('hex')
   .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 
@@ -199,11 +201,12 @@ export function keyValue(name: string, type: string, gym: Gym, extra = 0, shared
   const suffix = extra === 0 ? '' : `-${extra}`;
   if (/athlete_id$/.test(name)) return extra >= SHARED_ATHLETE_FROM ? ATHLETE : `${ATHLETE}${suffix}`;
   const text = `${shared ? 'shared' : gym}-${name}${suffix}`;
-  return type === 'uuid' || UUID_IN_TEXT.has(name) ? uuidOf(text) : text;
+  return type === 'uuid' ? uuidOf(text) : text;
 }
 
 function valueFor(table: string, column: Column, choices: Map<string, string[]>, gym: Gym, extra: number, flags: readonly string[]): unknown {
-  const { name, type } = column;
+  const { name } = column;
+  const type = column.type === 'text' && /_id$/.test(name) && UUID_IN_TEXT.test(references.get(`${table}.${name}`)?.table ?? table) ? 'uuid' : column.type;
   const words = gym === GYM_B ? `${MARK}:${table}.${name}` : `gym a ${table}.${name}`;
   const real = REAL_VALUES[`${table}.${name}`];
   if (real) return real(words, extra, gym);
