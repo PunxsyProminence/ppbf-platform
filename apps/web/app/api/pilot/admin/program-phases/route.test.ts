@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, PATCH, POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { gymDatesChanged } from '@/src/server/pilot/gymWear';
+import { ConflictError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { cancelPhase, endPhase, startPhase } from '@/src/server/pilot/programPhases';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -166,4 +167,25 @@ test('cancelling a queued phase writes its own audit row; an unknown one is a hi
     }),
   }), txClient);
   expect(mockEnd).not.toHaveBeenCalled();
+});
+
+test('the last day the page showed goes to the store; a page that sends none was shown none', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockEnd.mockResolvedValue({ ...PHASE, phase_id: 'p1' } as never);
+  for (const [was, passed] of [[undefined, null], [null, null], ['2026-04-30', '2026-04-30']] as const) {
+    await PATCH(bodyRequest('PATCH', { phase_id: 'p1', ended_on: '2026-05-31', was_ended_on: was }));
+    expect(mockEnd).toHaveBeenLastCalledWith(expect.objectContaining({ wasEndedOn: passed }));
+  }
+  mockEnd.mockClear();
+  expect((await PATCH(bodyRequest('PATCH', { phase_id: 'p1', ended_on: '2026-05-31', was_ended_on: 'then' }))).status).toBe(400);
+  expect(mockEnd).not.toHaveBeenCalled();
+});
+
+test('a last day changed since the page was loaded answers 409 with the sentence', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockEnd.mockRejectedValue(new ConflictError('The last day was changed.'));
+  const response = await PATCH(bodyRequest('PATCH', { phase_id: 'p1', ended_on: '2026-05-31' }));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: 'The last day was changed.' });
+  expect(mockChanged).not.toHaveBeenCalled();
 });
