@@ -19,6 +19,8 @@ import { staysClean } from './wear/marks';
  */
 /** The hours change when a session ends, so an app left open for days asks again, on the next page after this long. */
 const FRESH_MS = 10 * 60_000;
+/** A question nobody answers is given up after this long, or no page would ask again. */
+const PATIENCE_MS = 10_000;
 
 let answeredAt = Number.NEGATIVE_INFINITY;
 let asking: AbortController | null = null;
@@ -28,6 +30,7 @@ async function ask(): Promise<void> {
   if (asking || Date.now() - answeredAt < FRESH_MS) return;
   const mine = new AbortController();
   asking = mine;
+  const enough = setTimeout(() => mine.abort(), PATIENCE_MS);
   try {
     const response = await fetch(`${apiBase()}/api/pilot/athlete/time-trained`, { credentials: 'include', cache: 'no-store', signal: mine.signal });
     const { minutes } = (response.ok ? await response.json() : {}) as { minutes?: unknown };
@@ -37,6 +40,7 @@ async function ask(): Promise<void> {
   } catch {
     // Wear is never worth a word on a page.
   } finally {
+    clearTimeout(enough);
     if (asking === mine) asking = null;
   }
 }

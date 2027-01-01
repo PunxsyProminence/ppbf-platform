@@ -124,6 +124,7 @@ it.each(['coach', 'parent', 'admin'])("a %s sees the gym's wear, asks for nothin
   const page = await load(role);
   expect(page.drawn()).toBe(landed(GYM));
   expect(asked).not.toHaveBeenCalled();
+  expect(window.localStorage.getItem('ppbf.wear.own')).toBeNull();
   await page.signOut();
   expect(page.drawn()).toBe(landed(GYM));
 });
@@ -163,6 +164,30 @@ it.each([
   await page.goTo('/athlete/locker');
   expect(page.drawn()).toBe(HOURS_400);
   expect(asked).toHaveBeenCalledTimes(2);
+});
+
+it('gives up on a question nobody answers after ten seconds, and the next page asks again', async () => {
+  const patience: (() => void)[] = [];
+  const real = window.setTimeout;
+  const timers = jest.spyOn(window, 'setTimeout').mockImplementation(((work: () => void, wait?: number) => {
+    if (wait !== 10_000) return real(work, wait);
+    patience.push(work);
+    return 0;
+  }) as never);
+  try {
+    // As a browser does it: never an answer, and a refusal once it is given up.
+    answer = () => new Promise((_done, refuse) => { (asked.mock.calls.at(-1)![1] as RequestInit).signal!.addEventListener('abort', () => refuse(new Error('AbortError'))); });
+    const page = await load('athlete');
+    await page.goTo('/athlete/locker');
+    expect(asked).toHaveBeenCalledTimes(1); // still waiting for the first
+    expect(patience).toHaveLength(1);
+    patience[0]();
+    await page.settle();
+    answer = minutes(100);
+    await page.goTo('/athlete/dashboard');
+    expect(asked).toHaveBeenCalledTimes(2);
+    expect(page.drawn()).toBe(HOURS_100);
+  } finally { timers.mockRestore(); }
 });
 
 it('an app left open asks again on the next page after ten minutes, and not before', async () => {

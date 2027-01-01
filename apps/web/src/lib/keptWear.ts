@@ -1,7 +1,8 @@
 /*
  * HOW WORN THIS DEVICE IS, KEPT BETWEEN PAGE LOADS (components/look/ownWear.ts), so that an athlete's next page is drawn by
  * it at once and no mark jumps. One share, 0 to 1, for one athlete at a time: signing out, or the server refusing the
- * session, forgets it (roleSession.clearRoleSession), so a brother on the same phone does not start with somebody else's.
+ * session, forgets it (roleSession.clearRoleSession), and so does its answer that nobody is signed in
+ * (GlobalRoleHeader.tsx), so a brother on the same phone does not start with somebody else's.
  * Storage that is blocked or full keeps it for as long as the page is open.
  */
 const KEY = 'ppbf.wear.own';
