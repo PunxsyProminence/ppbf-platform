@@ -42,6 +42,10 @@ const HANGS: Record<PhaseRow['state'], string> = { current: s.up, upcoming: s.ro
 
 const EMPTY_FORM = { program_name: '', phase_name: '', focus: '', started_on: '', notes: '' };
 
+// A save nobody answered, or a server error, may be in: it is not said to have failed.
+const NEW_DAY_NOT_KNOWN = 'The phase is started, but it is not known whether its last day was saved. Load the page again and look at its last day before you set it.';
+const END_NOT_KNOWN = 'It is not known whether that last day was saved. Load the page again and look at it before you send it again.';
+
 export default function ProgramPhasesPage() {
   // The page's own drawing in the new look: canvas banners on a pole. One page, two drawings: the reads, the actions and
   // the words are the same lines below, and only what they are drawn on is chosen here.
@@ -129,7 +133,7 @@ export default function ProgramPhasesPage() {
   }, []);
 
   /** Gives the phase that was just started its last day. The phase is in either way, so what comes back is said, not thrown. */
-  const dateNewPhase = async (started: Response, ended_on: string): Promise<{ phaseId?: string; refused?: string }> => {
+  const dateNewPhase = async (started: Response, ended_on: string): Promise<{ phaseId?: string; saved?: boolean; refused?: string }> => {
     let phaseId: string | undefined;
     try {
       phaseId = ((await started.json()) as { item: { phase_id: string } }).item.phase_id;
@@ -137,9 +141,10 @@ export default function ProgramPhasesPage() {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phase_id: phaseId, ended_on }),
+        body: JSON.stringify({ phase_id: phaseId, ended_on, was_ended_on: null }),
       });
-      if (response.ok || response.status >= 500) return { phaseId };
+      if (response.ok) return { phaseId, saved: true };
+      if (response.status >= 500) return { phaseId };
       const err = (await response.json().catch(() => ({}))) as { error?: string };
       return { phaseId, refused: err.error || `the answer was ${response.status}` };
     } catch {
@@ -176,10 +181,12 @@ export default function ProgramPhasesPage() {
       let undated = dated?.refused ? `The phase is started, but its last day was not saved: ${dated.refused}` : null;
       try {
         const made = (await reload()).find((phase) => phase.phase_id === dated?.phaseId);
-        if (dated && !undated && made?.ended_on !== lastDay) undated = 'The phase is started, but its last day was not saved. Set it on the phase below.';
+        if (dated && !dated.saved && made?.ended_on !== lastDay) undated ??= NEW_DAY_NOT_KNOWN;
       } catch (error) {
         if (!dated) throw error;
-        undated ??= 'The phase is started, but the list could not be read again. Load the page again and look at its last day.';
+        undated ??= dated.saved
+          ? 'The phase is started, but the list could not be read again. Load the page again and look at its last day.'
+          : NEW_DAY_NOT_KNOWN;
       }
       if (undated) refuse(undated, '');
       else setErrorMessage(null);
@@ -210,10 +217,20 @@ export default function ProgramPhasesPage() {
           method: 'PATCH',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phase_id: phaseId, ended_on: endDate }),
-        });
+          body: JSON.stringify({ phase_id: phaseId, ended_on: endDate, was_ended_on: phase?.ended_on ?? null }),
+        }).catch(() => null);
+        if (!response || response.status >= 500) {
+          refuse(END_NOT_KNOWN, phaseId);
+          return;
+        }
         if (!response.ok) {
           const err = (await response.json().catch(() => ({}))) as { error?: string };
+          if (response.status === 409) {
+            // Somebody else's day: the ask is put away and the list read again, so the next one starts from it.
+            setEndingPhase(null);
+            setEndDate('');
+            await reload().catch(() => {});
+          }
           throw new Error(response.status === 404 ? 'This phase is over or was cancelled. Load the page again.' : err.error || `End failed (${response.status})`);
         }
       }
@@ -259,7 +276,7 @@ export default function ProgramPhasesPage() {
     <div ref={failedRef} className={newLook ? `alert alert--warning ${s.failed}` : 'alert alert--warning'} role="alert">
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
-        <p className="alert-title">Failed</p>
+        <p className="alert-title">{errorMessage === NEW_DAY_NOT_KNOWN || errorMessage === END_NOT_KNOWN ? 'Not known' : 'Failed'}</p>
         <p className="alert-msg">{errorMessage}</p>
       </div>
     </div>
