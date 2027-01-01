@@ -257,12 +257,24 @@ describe("the gym's own screens", () => {
     setGymTabletMark(true);
     render(<SoundToggle />);
     const button = screen.getByRole('button');
-    await act(async () => { fireEvent.pointerDown(button); await Promise.resolve(); });
+    await act(async () => { fireEvent.pointerDown(button); fireEvent.pointerCancel(button); await Promise.resolve(); });
     expect(button.textContent).toContain('Sound waiting');
     await press(); // somewhere else on the page
     expect(button.textContent).toContain('Sound on');
     await act(async () => { fireEvent.click(button); await Promise.resolve(); });
     expect(button.textContent).toContain('Sound off');
+  });
+
+  it('sound that starts while the waiting switch is held stays on when it is let go', async () => {
+    setGymTabletMark(true);
+    render(<SoundToggle />);
+    const button = screen.getByRole('button');
+    await act(async () => { fireEvent.pointerDown(button); await Promise.resolve(); });
+    await press(); // a second finger, elsewhere
+    expect(button.textContent).toContain('Sound on');
+    await act(async () => { fireEvent.click(button); await Promise.resolve(); });
+    expect(button.textContent).toContain('Sound on');
+    expect(kept()).toBe('1');
   });
 });
 

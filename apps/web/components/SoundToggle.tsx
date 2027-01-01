@@ -29,6 +29,7 @@
 
 import useGymSound, { type GymSoundStatus } from './useGymSound';
 import { CONTROL_QUIET } from './sessionBarControls';
+import { useSoundSwitchPress } from './soundSwitchPress';
 
 interface Face {
   readonly glyph: string;
@@ -77,9 +78,9 @@ export default function SoundToggle() {
   const { enabled, status, setEnabled, play } = useGymSound();
   const face = FACES[status];
 
-  async function toggle() {
-    // Inside the click, which is what makes it a user gesture. Pressed while it is waiting, it starts.
-    const live = await setEnabled(status === 'arming' || !enabled);
+  async function toggle(on: boolean) {
+    // Inside the click, which is what makes it a user gesture.
+    const live = await setEnabled(on);
     // The one sound that is its own confirmation: a latch engaging, so the
     // listener hears immediately that audio actually works. The label flipping
     // beside it carries the same message on its own.
@@ -88,11 +89,13 @@ export default function SoundToggle() {
     }
   }
 
+  // Pressed while it is waiting, it starts.
+  const press = useSoundSwitchPress(status === 'arming' || !enabled, (on) => { void toggle(on); });
+
   return (
     <button
       type="button"
-      data-sound-switch=""
-      onClick={() => { void toggle(); }}
+      {...press}
       aria-pressed={enabled}
       title={face.title}
       className={CONTROL}

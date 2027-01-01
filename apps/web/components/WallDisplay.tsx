@@ -9,6 +9,7 @@ import type { WallBoard, WallPublicBoard, WallSession } from '@/src/server/pilot
 
 import { BlockKindIcon, blockKindWord } from './blockKindIcons';
 import { pickSaying, sayingSource, sayingsFor, type GymSaying, type LibraryQuote } from './gymSayings';
+import { useSoundSwitchPress } from './soundSwitchPress';
 import useGymSound, { playGymSound, setGymRecording } from './useGymSound';
 import { advanceRoundTimer, isNewSet, releasedKeys, roundPanelText, roundSounds, type WallRoundReading } from './wallRoundTimer';
 import { useOrganizationProfile } from '@/components/OrganizationProfileProvider';
@@ -841,15 +842,14 @@ function WallSound() {
     setGymRecording('bell', WALL_BELL_RECORDING_URL);
     return () => setGymRecording('bell', null);
   }, []);
-  async function toggle() {
-    // Inside the press, which is what lets the browser start audio. Only a
-    // screen whose sound is on turns it off; "Press for sound" (a reloaded TV)
-    // and "No audio" are a press to start it.
-    // The hook's first-press listener leaves this switch's own press alone (data-sound-switch), so
-    // the status read here is the one the press was made on (Codex review).
-    const live = await setEnabled(status !== 'on');
+  async function toggle(on: boolean) {
+    // Inside the press, which is what lets the browser start audio.
+    const live = await setEnabled(on);
     if (live) play('bell');
   }
+  // Only a screen whose sound is on turns it off; "Press for sound" (a reloaded TV) and "No audio"
+  // are a press to start it.
+  const press = useSoundSwitchPress(status !== 'on', (on) => { void toggle(on); });
 
   return (
     <div
@@ -862,8 +862,7 @@ function WallSound() {
         className="btn btn--ghost px-[var(--s5)]"
         style={WALL_CONTROL_SIZE}
         aria-pressed={enabled}
-        data-sound-switch=""
-        onClick={() => { void toggle(); }}
+        {...press}
       >
         {WALL_SOUND_LABEL[status]}
       </button>

@@ -23,7 +23,11 @@ class FakeAudioContext {
   static oscillators = 0;
   /** Whether this browser lets audio start with no press; a press always does. */
   static allowed = false;
+  static last: FakeAudioContext;
   state = 'suspended';
+  constructor() {
+    FakeAudioContext.last = this;
+  }
   sampleRate = 8000;
   destination = node();
   get currentTime() {
@@ -162,6 +166,29 @@ test.each([
   await settle();
   expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
   expect(FakeAudioContext.oscillators).toBe(5);
+  expect(window.localStorage.getItem('ppbf.sound.enabled')).toBe('1');
+});
+
+test.each([
+  ['a pointer', (button: HTMLElement) => fireEvent.pointerDown(button)],
+  ['the space bar', (button: HTMLElement) => fireEvent.keyDown(button, { key: ' ' })],
+])('the start that needs no press finishes while the switch is held with %s: letting go keeps sound on', async (_how, begin) => {
+  render(<WallDisplay />);
+  await settle();
+  await act(async () => {
+    begin(screen.getByRole('button', { name: 'Press for sound' }));
+  });
+  FakeAudioContext.last.state = 'running';
+  await act(async () => {
+    jest.advanceTimersByTime(100);
+  });
+  await settle();
+  const button = screen.getByRole('button', { name: 'Sound on' });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  await settle();
+  expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
   expect(window.localStorage.getItem('ppbf.sound.enabled')).toBe('1');
 });
 
