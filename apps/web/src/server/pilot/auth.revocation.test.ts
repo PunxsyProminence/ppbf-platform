@@ -36,10 +36,10 @@ function revokeCalls() {
   return currentClient.query.mock.calls.filter(([sql]) => sql.includes('pilot.session_tokens') && sql.includes('revoked_at'));
 }
 
-/** Every query matches the account, and no other gym has the person. */
+/** Every query matches the account, which is not deleted, and no other gym has the person. */
 function oneGymLogin() {
   currentClient.query.mockImplementation(async (sql: string) => (
-    { rows: sql.includes('from pilot.organization_memberships m') ? [] : [{ account_id: 'acct-1', at_home: true, on: true, login_on: true }] }
+    { rows: sql.includes('from pilot.organization_memberships m') || /^select 1 from pilot\.accounts a\s+where a\.account_id = \$1\s+and \(\$2::text is null/.test(sql) ? [] : [{ account_id: 'acct-1', at_home: true, on: true, login_on: true }] }
   ));
 }
 

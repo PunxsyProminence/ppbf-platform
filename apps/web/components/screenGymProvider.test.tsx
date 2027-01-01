@@ -109,6 +109,18 @@ describe('one person signs in over another, and the role cache never empties bet
     expect(mockRefresh).not.toHaveBeenCalled();
   });
 
+  test('a read still unanswered when the sign-in ends is asked again, and the late answer is not shown', async () => {
+    const { container } = render(layout(true));
+    await signIn();
+    let late: (response: Response) => void = () => {};
+    mockFetch.mockReturnValueOnce(new Promise((resolve) => { late = resolve; })).mockResolvedValue(says(THIRD_GYM));
+    let going: Awaited<ReturnType<typeof change>>;
+    await act(async () => { going = await change(); });
+    await going!.finish();
+    await act(async () => late(says(SECOND_GYM_PROFILE)));
+    expect([container.textContent, mockFetch.mock.calls.length]).toEqual(['Third Gym', 2]);
+  });
+
   test('signing out where nobody was known takes the name down', async () => {
     const { container } = render(layout(true));
     await act(async () => { (await change()).finish(); });

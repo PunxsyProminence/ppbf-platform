@@ -561,8 +561,15 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
 
       test('a place he ended there is not theirs, whatever he did before', async () => {
         await accountStatus(false);
-        await accountStatus(true);
+        // His last word at home is then his forms', not Account Status.
+        expect((await byLogin('coach', { organization_id: GYM_A })).status).toBe(200);
         expect((await byLogin('coach', { organization_id: GYM_A, active_flag: false })).status).toBe(200);
+        expect((await add('coach')).status).toBe(200);
+      });
+
+      test('a login that is on again, with no place at home, is nobody\'s', async () => {
+        await accountStatus(false);
+        await given('update pilot.accounts set active_flag = true where account_id = $1', [COACH]);
         expect((await add('coach')).status).toBe(200);
       });
     });
