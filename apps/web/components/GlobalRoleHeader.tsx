@@ -29,6 +29,7 @@ import SoundToggle from "./SoundToggle";
 import { openInPlaceOnClick } from "./useTabParam";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
+import { keepWear } from "@/src/lib/keptWear";
 import { announceRedirectSignInEnd } from "@/src/lib/sessionChanged";
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
@@ -167,6 +168,8 @@ export default function GlobalRoleHeader() {
           // starts a fresh idle clock, and older tabs leave. An error proves
           // nothing and marks nothing.
           markSessionBoundary();
+          // And how worn the last athlete's own phone was (keptWear.ts).
+          keepWear(null);
         }
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
