@@ -42,14 +42,15 @@ const OWNER: PilotSessionState = {
 const EXISTING_GYMS = [{ organization_id: 'punxsy_prominence', organization_name: 'Punxsy Prominence' }];
 
 /** The gym-list GET answers with EXISTING_GYMS; every POST is recorded. */
-async function mountWizard() {
+async function mountWizard({ invited = false }: { invited?: boolean } = {}) {
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     if (init?.method !== 'POST') {
       return { ok: true, status: 200, json: async () => ({ ok: true, organizations: EXISTING_GYMS }) } as Response;
     }
     posts.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) });
-    return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+    const asked = invited && String(url).endsWith('/platform/staff');
+    return { ok: true, status: asked ? 202 : 200, json: async () => (asked ? { ok: true, invited: true } : { ok: true }) } as Response;
   }) as unknown as typeof fetch;
   // Let the gym-list GET settle inside act(), so its state update is not
   // reported as an un-acted-on one.
@@ -216,6 +217,38 @@ describe('F-094: no onboarding write without the gym named at the press', () => 
 
     expect(await screen.findByText(/Unsupported organization_id/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create Gym & Continue' })).toBeEnabled());
+  });
+});
+
+// OD-2026-12-31-002: someone another gym has is asked, and is nobody's admin until they say yes.
+describe('the gym admin belongs to another gym', () => {
+  async function addAdmin(invited: boolean) {
+    await mountWizard({ invited });
+    await finishStep1();
+    fireEvent.change(screen.getByPlaceholderText('owner@goldenboxing.org'), { target: { value: 'owner@golden.org' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Gym Admin & Finish' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Press again: make/ }));
+    await screen.findByText('Next Steps:');
+    return document.body.textContent ?? '';
+  }
+
+  test('asked: nothing on the page says they are the admin, or that setup is complete', async () => {
+    const page = await addAdmin(true);
+    expect(page).toContain('owner@golden.org belongs to another gym, so they have been asked');
+    expect(page).toContain('Golden Boxing Studio is made. It has no admin until owner@golden.org accepts.');
+    expect(page).toContain('Gym Made, Admin Asked');
+    expect(page).toContain('press Join');
+    expect(page).not.toMatch(/is now the gym admin|Setup Complete|configured and ready/);
+    // Step 1 is done; step 2 says Asked.
+    expect(page.match(/✓Done/g)).toHaveLength(1);
+    expect(page).toContain('✓Asked');
+  });
+
+  test('added: the page says so, and nothing about asking', async () => {
+    const page = await addAdmin(false);
+    expect(page).toContain('owner@golden.org is now the gym admin');
+    expect(page).toContain('Gym Setup Complete!');
+    expect(page).not.toMatch(/asked|Waiting For A Yes|press Join/i);
   });
 });
 
