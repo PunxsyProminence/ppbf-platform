@@ -125,6 +125,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/enjoyment.ts',
   // Exact decimals at a boundary; nutritionRecoveryRules.ts and athleteBodyMass.ts import it, so the rules-loader and body-mass pg suites reach it (PR #2977 round 2).
   'apps/web/src/shared/exactDecimal.ts',
+  // The option check the writer and the live console share; interventionExecutions.ts imports it, so the execution pg suites reach it (slice 10, Overwatch 8284023740).
+  'apps/web/src/shared/executionOption.ts',
   // The fatigue words; wellnessScales.ts imports it, so the check-in pg suites reach it (NUTRI-1 PR 11b).
   'apps/web/src/shared/fatigueAnchors.ts',
   // The words that are no guardian's name; guardianRecordedNames.ts imports it, so its pg suite reaches it (lane PEOPLE-GUARDIAN-NAME).
