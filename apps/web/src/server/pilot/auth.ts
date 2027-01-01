@@ -1963,6 +1963,7 @@ export async function upsertOrganizationMembership(
     // switched-off seat for anyone, which this gym's own admin could then
     // switch on, and that person had never been asked.
     if (!activeFlag && !seat.on && !(seat.at_home && seat.login_on)) {
+      await refuseIfLoginDeleted(client, accountId, null);
       throw new ConflictError('Conflict: this person is not in this gym. Nothing was changed.', 'NOT_IN_THIS_GYM');
     }
 

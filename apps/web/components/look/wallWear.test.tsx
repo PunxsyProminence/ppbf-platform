@@ -470,7 +470,7 @@ it('hangs once, in the layout, before everything else that is drawn', () => {
   const layout = read('app/layout.tsx');
   expect(layout.match(/<WallWear gym=\{worn\} \/>/g)).toHaveLength(1);
   // Beside the profile, which every first page waits for anyway, and not after it.
-  expect(layout).toContain('await Promise.all([getOperatingOrganizationProfileOrNull(), gymWearToday()])');
+  expect(layout).toContain('await Promise.all([getScreenGym(), gymWearToday()])');
   expect(layout.indexOf('<WallWear ')).toBeLessThan(layout.indexOf('<GlobalRoleHeader />'));
   expect(layout.indexOf('<WallWear ')).toBeGreaterThan(layout.indexOf('<PlateVariantGround>'));
 });

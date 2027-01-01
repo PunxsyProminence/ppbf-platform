@@ -3829,7 +3829,30 @@
         "<[...PASSWORD_ROLES]>"
       ]
     }
+  },  {
+    "id": "app/api/pilot/auth/screen-gym/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/auth/screen-gym",
+    "gate": "requirePrincipal (no role check, by design; the session's own gym only)",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The organization profile of the gym the session is in, or that gym's name alone (screenGym.ts getGymProfileOrName, by principal.organizationId). What the root layout already renders for a page loaded signed in; asked by a browser that signed in without loading one. Takes nothing.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
   },
+
   {
     "id": "app/api/pilot/auth/session/route.ts#POST",
     "method": "POST",

@@ -7,8 +7,10 @@
 
 import { createHash } from 'node:crypto';
 
+import { NextRequest } from 'next/server';
 import type { Client } from 'pg';
 
+import { GET as SCREEN_GYM } from '@/app/api/pilot/auth/screen-gym/route';
 import { GYM_A, GYM_B, MARK, sessionToken, startTwoGyms, stopTwoGyms, type DropRule, type Gym } from '@/src/testing/twoGyms';
 
 import { PILOT_SESSION_COOKIE } from './env';
@@ -63,6 +65,17 @@ test('a person in gym B is given gym B, and nothing of gym A or the operating gy
     });
     expect(all).not.toMatch(/gym a |Gym A|OPERATING-GYM/);
   }
+});
+
+test('the route gives a browser the same answer as the layout, and nobody without a session', async () => {
+  const ask = (token: string | null) => SCREEN_GYM(new NextRequest('http://localhost/api/pilot/auth/screen-gym', { headers: token ? { cookie: `${PILOT_SESSION_COOKIE}=${token}` } : {} }));
+  for (const gym of [GYM_B, GYM_A, GYM_B] as const) {
+    const answer = await ask(sessionToken('coach', gym));
+    expect([answer.status, answer.headers.get('cache-control')]).toEqual([200, 'private, no-store']);
+    expect(await answer.json()).toEqual({ profile: (await signedIn('coach', gym)).gym.profile });
+  }
+  const refused = await ask(null);
+  expect([refused.status, JSON.stringify(await refused.json()).includes(OPERATING)]).toEqual([401, false]);
 });
 
 test('the same coach is given each gym in turn, whatever was read just before', async () => {

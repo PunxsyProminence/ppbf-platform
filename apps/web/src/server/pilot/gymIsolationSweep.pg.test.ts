@@ -47,6 +47,7 @@ import {
 
 import inventory from './apiRouteInventory.json';
 import openRoutes from './gymIsolationOpen.json';
+import { clearOrganizationProfileCache } from './organizationProfileStore';
 
 jest.setTimeout(900_000);
 
@@ -116,6 +117,8 @@ type Answers = Map<string, string>;
 
 /** Every route, request and role, answered as people signed in to `gym`. */
 async function askAll(routes: readonly Route[], gym: Gym, people: ReadonlyArray<{ role: string }> = PEOPLE): Promise<Map<string, Answers>> {
+  // A gym's profile is held for a minute (organizationProfileStore.ts): kept, it would outlive the rows it came from.
+  clearOrganizationProfileCache();
   const byRoute = new Map<string, Answers>();
   for (const route of routes) {
     const handler = ((await import(path.join(WEB_ROOT, route.file))) as { GET: Handler }).GET;

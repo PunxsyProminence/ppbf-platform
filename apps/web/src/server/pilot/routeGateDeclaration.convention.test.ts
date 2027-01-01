@@ -405,6 +405,11 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'that account to join. Takes no parameter.',
   ],
   [
+    'app/api/pilot/auth/screen-gym/route.ts#GET',
+    'SELF-SCOPED. The name and profile of the gym principal.organizationId is '
+      + 'in, which every page already shows that person. Takes no parameter.',
+  ],
+  [
     'app/api/pilot/auth/gyms/invitations/route.ts#POST',
     'SELF-SCOPED. Answers a question a gym put to principal.accountId '
       + '(gymInvitations.ts answerInvitation): the row is found by that account, '
