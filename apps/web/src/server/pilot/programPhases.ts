@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { PoolClient } from 'pg';
 
+import { formatCalendarDay } from '@/lib/calendarDay';
 import { gymDayIso } from '@/src/lib/gymTime';
 
 import { query, queryOne, withTransaction } from './db';
@@ -147,8 +148,10 @@ export async function startPhase(input: {
   return started ? getPhase(input.organizationId, phaseId) : null;
 }
 
-/** Ends an open phase without starting another -- a program between
- * blocks is an honest state, not a gap to paper over. `record` writes the audit
+/** Gives a phase its last day without starting another -- a program between
+ * blocks is an honest state, not a gap to paper over. The day may be ahead, and
+ * may be moved until it has passed: the gym's wear follows it (src/shared/gymWear.ts).
+ * Never into the phase that comes after. `record` writes the audit
  * on the same transaction: cancelPhase reads the end date back from it. */
 export async function endPhase(input: {
   organizationId: string;
@@ -158,13 +161,25 @@ export async function endPhase(input: {
 }): Promise<DatedProgramPhase | null> {
   return withTransaction(async (client) => {
     await lockProgramOfPhase(client, input.organizationId, input.phaseId);
+    const { rows: after } = await client.query<{ started_on: string }>(
+      `select min(later.started_on)::text as started_on
+       from pilot.program_phases later
+       join pilot.program_phases one on one.organization_id = later.organization_id
+         and lower(btrim(one.program_name)) = lower(btrim(later.program_name)) and later.started_on > one.started_on
+       where one.organization_id = $1 and one.phase_id = $2 and (one.ended_on is null or one.ended_on >= $3::date)`,
+      [input.organizationId, input.phaseId, gymToday()],
+    );
+    const next = after[0]?.started_on;
+    if (next && input.endedOn >= next) {
+      throw new ValidationError(`The next phase of this program starts on ${formatCalendarDay(next)}. Pick an earlier last day.`);
+    }
     const { rows } = await client.query<ProgramPhaseRow>(
       `update pilot.program_phases
        set ended_on = $3::date, updated_at = now()
-       where organization_id = $1 and phase_id = $2 and ended_on is null
+       where organization_id = $1 and phase_id = $2 and (ended_on is null or ended_on >= $4::date)
          and $3::date >= started_on
        returning ${FIELDS}`,
-      [input.organizationId, input.phaseId, input.endedOn],
+      [input.organizationId, input.phaseId, input.endedOn, gymToday()],
     );
     if (!rows[0]) return null;
     await input.record(client, rows[0]);

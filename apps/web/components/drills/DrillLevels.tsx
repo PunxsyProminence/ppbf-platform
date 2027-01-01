@@ -133,7 +133,7 @@ export default function DrillLevels(props: DrillLevelsProps) {
 
   const offered = levels.filter((level) => level.available);
   return (
-    <div className="mat-leather--raised min-w-0 rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
+    <div data-kept="" className="mat-leather--raised min-w-0 rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
       <div className="min-w-0">
         {stepNumber !== null && <p className="t-label">Step {stepNumber}</p>}
         <Heading className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{name}</Heading>
@@ -210,7 +210,7 @@ export function WorkoutTopRules({ top }: { top: ClosedCards['top'] | null }) {
   const everyDrill = top.every_drill.map(said);
   const beforeContact = top.before_contact.map(said);
   return (
-    <section aria-label="Safety" className="mat-leather--raised rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)] space-y-[var(--s3)]">
+    <section data-kept="" aria-label="Safety" className="mat-leather--raised rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)] space-y-[var(--s3)]">
       {everyDrill.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={ruleViews(everyDrill, 'universal')} />}
       {beforeContact.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={ruleViews(beforeContact, 'universal')} />}
     </section>

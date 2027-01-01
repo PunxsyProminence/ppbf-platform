@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { gymDayIso } from '@/src/lib/gymTime';
 import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
   CLEAR_SLEEP_TARGET_LABEL,
@@ -240,7 +240,7 @@ function useWrite(athleteId: string, onDone: () => void) {
 /** As typed (one parse for every number box): a plain decimal, ".5" and "5." included, goes as a number, anything else as the text so the server's own words say so; blank is null. */
 const typed = (text: string): number | string | null => (text.trim() === '' ? null : typedNumberOrText(text));
 
-const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
+const WHEN = (time: string): string => formatCalendarDay(gymDayIso(new Date(time)));
 const ROW = 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]';
 
 function Provenance({ name, at, reason }: { name: string | null; at: string; reason: string | null }) {
@@ -483,7 +483,7 @@ export default function CoachNutritionTargets({ athleteId, athleteName }: { athl
   const [savedLine, setSavedLine] = useState('');
   const done = useCallback(() => { setSavedLine(COACH_SAVED_LINE); reload(); }, [reload]);
   return (
-    <section onClickCapture={() => { if (savedLine !== '') setSavedLine(''); }} onInputCapture={() => { if (savedLine !== '') setSavedLine(''); }} aria-labelledby="coach-targets-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-targets-section">
+    <section data-kept="" onClickCapture={() => { if (savedLine !== '') setSavedLine(''); }} onInputCapture={() => { if (savedLine !== '') setSavedLine(''); }} aria-labelledby="coach-targets-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-targets-section">
       <h3 id="coach-targets-heading" className="t-eyebrow">{coachTargetsTitle(athleteName)}</h3>
       {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-targets-saved">{savedLine}</p> : null}
       {read.status === 'loading' ? <p className="t-muted">Loading the targets...</p> : null}

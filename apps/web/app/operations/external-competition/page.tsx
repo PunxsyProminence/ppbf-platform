@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
 import BackHome from '@/components/BackHome';
 import { useRoomLook } from '@/components/look/roomLook';
 
@@ -472,7 +472,7 @@ export default function ExternalCompetitionPlatformPage() {
                         <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.what)}>{competition.competition_name}</span>
                         <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{competition.status}</span>
                         <span {...hang('t-data', s.when)} style={sized('var(--t-xs)')}>
-                          {formatGymDateNumeric(competition.competition_date)}
+                          {formatCalendarDay(competition.competition_date)}
                           {competition.location ? ` · ${competition.location}` : ''}
                           {competition.sanctioning_body ? ` · ${competition.sanctioning_body}` : ''}
                         </span>
