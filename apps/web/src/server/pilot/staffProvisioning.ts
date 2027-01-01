@@ -553,7 +553,15 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
   }
 
   const { guardianLink, volunteerLink } = await inTransaction(async (client) => {
-    if (existing && !existing.active_flag) {
+    // Read again with the row held: the read above is outside the transaction,
+    // and the platform owner may have switched the login off since. FOR UPDATE,
+    // because the write below is one that can move the login (auth.ts,
+    // upsertOrganizationMembership, says why no weaker).
+    const held = existing && (await client.query<{ active_flag: boolean }>(
+      'select active_flag from pilot.accounts where account_id = $1 for update', [accountId],
+    )).rows[0];
+    const wasOff = Boolean(existing && !(existing.active_flag && (held?.active_flag ?? true)));
+    if (wasOff) {
       await refuseIfPlatformSwitchedOff(client, accountId, organizationId);
     }
 
@@ -683,7 +691,7 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // read off each session, since the role may have changed since the read
       // above (leaveHomeGym says why the home role decides).
       const needed = requiredCredentialFor({ role });
-      const everywhere = !existing.active_flag
+      const everywhere = wasOff
         || existing.auth_provider !== 'microsoft'
         || requiredCredentialFor({ role: existing.role }) !== needed;
       await client.query(
