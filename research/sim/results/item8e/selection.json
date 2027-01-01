@@ -1,0 +1,9 @@
+{
+ "head": "e227e21c96ed11cbcd303fed500f14374bf4e758",
+ "pick": "moments",
+ "near": {
+  "moments": 0.6773055555555556,
+  "likelihood": 0.6760263888888889
+ },
+ "exploration_sha256": "f988e54af59af087333559f7ee64692e2fcec3855df9ec3c511779343f3d9d5d"
+}

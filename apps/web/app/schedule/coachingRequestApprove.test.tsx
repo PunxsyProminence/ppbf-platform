@@ -200,7 +200,7 @@ describe('a private session offers no Register and no Cover (Q3 = A)', () => {
   ];
   // The class row: the raised card each class is drawn in (page.tsx, the class list).
   const card = (title: string | RegExp) => {
-    const found = screen.getAllByText(title).map((node) => node.closest('div[class*="mat-leather--raised"]')).find(Boolean);
+    const found = screen.getAllByText(title).map((node) => node.closest('[data-class-row]')).find(Boolean);
     if (!found) throw new Error(`no class card for ${title}`);
     return found as HTMLElement;
   };

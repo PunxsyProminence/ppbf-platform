@@ -13,6 +13,9 @@ import {
 } from '@/src/lib/attendanceWords';
 import ClusterNav from '@/components/ClusterNav';
 import { formatGymDayShort } from '@/src/lib/gymTime';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './StatisticiansTable.module.css';
 
 // Read-only rollup over data the gym already records: session logs and RPE
 // (pilot.sessions), readiness scores gym staff entered (pilot.readiness), go-forward
@@ -168,14 +171,22 @@ function sortForTheFloor(items: readonly PerformanceItem[]): PerformanceItem[] {
   });
 }
 
-/** A labelled figure on a card. The label is what the number IS, every time. */
-function Figure({ label, children }: { label: string; children: ReactNode }) {
+/** A labelled figure on a card. The label is what the number IS, every time. `sheet` is the new look's ruled box, `said` one that holds a sentence. */
+function Figure({ label, sheet, said, children }: { label: string; sheet: boolean; said?: boolean; children: ReactNode }) {
   return (
-    <div>
-      <dt className="t-eyebrow">{label}</dt>
-      <dd className="t-data t-data--lg mt-[var(--s1)]">{children}</dd>
+    <div className={sheet ? (said ? s.said : s.figure) : undefined}>
+      <dt className={sheet ? undefined : 't-eyebrow'}>{label}</dt>
+      <dd className={sheet ? (said && children === '—' ? s.none : undefined) : 't-data t-data--lg mt-[var(--s1)]'}>{children}</dd>
     </div>
   );
+}
+
+/** What a figure rests on, beside it. */
+const basis = (sheet: boolean) => (sheet ? s.basis : 'ml-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]');
+
+/** The new look's own box round what the old page set straight on the wall. The old look gets no box. */
+function Laid({ on, className, children }: { on: boolean; className: string; children: ReactNode }) {
+  return on ? <div className={className}>{children}</div> : <>{children}</>;
 }
 
 /* ------------------------------------------------------- rest and away ---
@@ -268,11 +279,17 @@ async function readRestMarks(): Promise<RestMarksState> {
   }
 }
 
+/** A press on the first week is answered under the last one: on a phone that is off the screen. */
+const intoSight = (said: HTMLElement | null) => said?.scrollIntoView?.({ block: 'nearest' });
+
 function RestAwayWeeks({
+  sheet,
   athleteId,
   state,
   onChanged,
 }: {
+  /** The new look. */
+  sheet: boolean;
   athleteId: string;
   state: RestMarksState;
   /** Reads the marks again; resolves once the strip shows the new state. */
@@ -283,10 +300,10 @@ function RestAwayWeeks({
   const [fromDay, setFromDay] = useState('');
   const [toDay, setToDay] = useState('');
 
-  if (state.status === 'loading') return <p className="t-muted mt-[var(--s4)]">Loading rest and away marks...</p>;
+  if (state.status === 'loading') return <p className={sheet ? s.unread : 't-muted mt-[var(--s4)]'}>Loading rest and away marks...</p>;
   if (state.status === 'unavailable') {
     return (
-      <p className="t-muted mt-[var(--s4)]">
+      <p className={sheet ? s.unread : 't-muted mt-[var(--s4)]'}>
         Rest and away marks could not be loaded. This is not a statement that none are recorded.
       </p>
     );
@@ -326,47 +343,51 @@ function RestAwayWeeks({
   const mine = state.marks.filter((m) => m.athlete_id === athleteId);
   // Marked ahead of time (a planned holiday): starts after today, so no load week holds it yet.
   const ahead = mine.filter((m) => m.first_day > state.today);
+  const row = sheet ? s.week : 'flex flex-wrap items-center gap-[var(--s3)]';
+  const which = sheet ? s.which : 'min-w-[10rem] text-[color:var(--bone-200)]';
+  const marked = sheet ? s.marked : 'flex items-center gap-[var(--s2)]';
+  const press = sheet ? `btn btn--ghost btn--compact ${s.press}` : 'btn btn--ghost';
 
   return (
-    <section className="mt-[var(--s4)]" aria-label="Rest or away, by load week">
-      <p className="t-eyebrow">Rest or away (no reason recorded)</p>
-      <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
+    <section className={sheet ? s.weeks : 'mt-[var(--s4)]'} aria-label="Rest or away, by load week">
+      <p className={sheet ? s.heading : 't-eyebrow'}>Rest or away (no reason recorded)</p>
+      <ul className={sheet ? undefined : 'mt-[var(--s2)] space-y-[var(--s2)]'}>
         {state.weeks.map((week) => {
           const onWeek = mine.filter((m) => m.first_day <= week.last_day && m.last_day >= week.first_day);
           const cover = state.coverage.find((c) => c.athlete_id === athleteId && c.week_index === week.week_index);
           return (
-            <li key={week.week_index} className="flex flex-wrap items-center gap-[var(--s3)]">
-              <span className="min-w-[10rem] text-[color:var(--bone-200)]">
+            <li key={week.week_index} className={row}>
+              <span className={which}>
                 {weekLabel(week.week_index)}{' '}
-                <span className="text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                <span className={sheet ? s.days : 'text-[length:var(--t-xs)] text-[color:var(--bone-300)]'}>
                   ({dayRange(week.first_day, week.last_day)})
                 </span>
               </span>
               {cover ? (
-                <span className="text-[color:var(--bone-200)]" data-week-status={cover.status}>
+                <span className={sheet ? s.status : 'text-[color:var(--bone-200)]'} data-week-status={cover.status}>
                   <i aria-hidden="true">{STATUS_WORDS[cover.status].glyph}</i>{' '}
                   {STATUS_WORDS[cover.status].word} · {shareWords(cover)}
                 </span>
               ) : (
-                <span className="t-muted" data-week-status="unread">Status not read</span>
+                <span className={sheet ? s.status : 't-muted'} data-week-status="unread">Status not read</span>
               )}
               {onWeek.map((m) => (
-                <span key={m.mark_id} className="flex items-center gap-[var(--s2)]">
+                <span key={m.mark_id} className={marked}>
                   <span className="badge badge--monitor">
                     <i aria-hidden="true">{KIND_WORDS[m.kind].glyph}</i>
                     {KIND_WORDS[m.kind].word} marked, {dayRange(m.first_day, m.last_day)}
                   </span>
-                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void undo(m.mark_id)}>
+                  <button type="button" className={press} disabled={busy} onClick={() => void undo(m.mark_id)}>
                     Undo
                   </button>
                 </span>
               ))}
               {onWeek.length === 0 ? (
                 <>
-                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void mark('rest', week.first_day, week.last_day)}>
+                  <button type="button" className={press} disabled={busy} onClick={() => void mark('rest', week.first_day, week.last_day)}>
                     Rest
                   </button>
-                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void mark('away', week.first_day, week.last_day)}>
+                  <button type="button" className={press} disabled={busy} onClick={() => void mark('away', week.first_day, week.last_day)}>
                     Away
                   </button>
                 </>
@@ -375,15 +396,15 @@ function RestAwayWeeks({
           );
         })}
         {ahead.length > 0 ? (
-          <li className="flex flex-wrap items-center gap-[var(--s3)]">
-            <span className="min-w-[10rem] text-[color:var(--bone-200)]">Marked ahead</span>
+          <li className={row}>
+            <span className={which}>Marked ahead</span>
             {ahead.map((m) => (
-              <span key={m.mark_id} className="flex items-center gap-[var(--s2)]">
+              <span key={m.mark_id} className={marked}>
                 <span className="badge badge--monitor">
                   <i aria-hidden="true">{KIND_WORDS[m.kind].glyph}</i>
                   {KIND_WORDS[m.kind].word} marked, {dayRange(m.first_day, m.last_day)}
                 </span>
-                <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void undo(m.mark_id)}>
+                <button type="button" className={press} disabled={busy} onClick={() => void undo(m.mark_id)}>
                   Undo
                 </button>
               </span>
@@ -391,31 +412,32 @@ function RestAwayWeeks({
           </li>
         ) : null}
       </ul>
-      <details className="mt-[var(--s3)]">
-        <summary className="cursor-pointer text-[color:var(--bone-300)]">Mark days</summary>
-        <div className="mt-[var(--s2)] flex flex-wrap items-end gap-[var(--s3)]">
-          <label className="flex flex-col">
-            <span className="t-eyebrow">From</span>
+      <details className={sheet ? s.markDays : 'mt-[var(--s3)]'}>
+        <summary className={sheet ? undefined : 'cursor-pointer text-[color:var(--bone-300)]'}>Mark days</summary>
+        <div className={sheet ? undefined : 'mt-[var(--s2)] flex flex-wrap items-end gap-[var(--s3)]'}>
+          <label className={sheet ? undefined : 'flex flex-col'}>
+            <span className={sheet ? undefined : 't-eyebrow'}>From</span>
             <input type="date" className="input" value={fromDay} onChange={(event) => setFromDay(event.target.value)} />
           </label>
-          <label className="flex flex-col">
-            <span className="t-eyebrow">To</span>
+          <label className={sheet ? undefined : 'flex flex-col'}>
+            <span className={sheet ? undefined : 't-eyebrow'}>To</span>
             <input type="date" className="input" value={toDay} onChange={(event) => setToDay(event.target.value)} />
           </label>
-          <button type="button" className="btn btn--ghost" disabled={busy || !fromDay || !toDay} onClick={() => void mark('rest', fromDay, toDay)}>
+          <button type="button" className={press} disabled={busy || !fromDay || !toDay} onClick={() => void mark('rest', fromDay, toDay)}>
             Rest
           </button>
-          <button type="button" className="btn btn--ghost" disabled={busy || !fromDay || !toDay} onClick={() => void mark('away', fromDay, toDay)}>
+          <button type="button" className={press} disabled={busy || !fromDay || !toDay} onClick={() => void mark('away', fromDay, toDay)}>
             Away
           </button>
         </div>
       </details>
-      {failure ? <p className="mt-[var(--s2)] text-[color:var(--restricted-ink)]" role="alert">{failure}</p> : null}
+      {failure ? <p ref={sheet ? intoSight : undefined} className={sheet ? s.refused : 'mt-[var(--s2)] text-[color:var(--restricted-ink)]'} role="alert">{failure}</p> : null}
     </section>
   );
 }
 
 export default function PerformanceAnalyticsPage() {
+  const table = useRoomLook('figures') === 'new';
   const [windowDays, setWindowDays] = useState<number>(28);
   const [items, setItems] = useState<PerformanceItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -485,12 +507,12 @@ export default function PerformanceAnalyticsPage() {
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/performance-analytics" allowedRoles={['coach', 'admin']} room="floor" showShellHeader={false}>
-      <div className="mx-auto max-w-6xl">
-        <div className="mb-[var(--s5)]">
+      <div className={table ? s.room : 'mx-auto max-w-6xl'} data-surface={table ? 'kiosk' : undefined}>
+        <div className={table ? s.top : 'mb-[var(--s5)]'}>
           <p className="t-eyebrow">Your floor</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Who to See First</h1>
+          <h1 className={table ? undefined : 't-command mt-[var(--s3)]'} style={table ? undefined : { fontSize: 'var(--t-xl)' }}>Who to See First</h1>
           <ClusterNav cluster="who-needs-me" />
-          <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+          <p className={table ? undefined : 'mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]'}>
             Session logs, readiness scores gym staff entered, training days, and drill work over the window you pick, one card
             per athlete, the ones asking for you at the top. Drill completion averages the drills given in that
             window; the active count and open gaps are as of today. Read-only, and every number comes from
@@ -498,12 +520,13 @@ export default function PerformanceAnalyticsPage() {
           </p>
         </div>
 
-        <nav aria-label="Window" className="mb-[var(--s5)] flex gap-[var(--s3)]">
+        <Laid on={table} className={s.table}>
+        <nav aria-label="Window" className={table ? s.rule : 'mb-[var(--s5)] flex gap-[var(--s3)]'} data-own={table ? true : undefined}>
           {WINDOW_CHOICES.map((choice) => (
             <button
               key={choice}
               type="button"
-              className={choice === windowDays ? 'btn' : 'btn btn--ghost'}
+              className={table ? undefined : choice === windowDays ? 'btn' : 'btn btn--ghost'}
               aria-pressed={choice === windowDays}
               onClick={() => setWindowDays(choice)}
             >
@@ -523,7 +546,7 @@ export default function PerformanceAnalyticsPage() {
         )}
 
         {loading ? (
-          <div className="flex justify-center py-[var(--s7)]">
+          <div className={table ? s.slip : 'flex justify-center py-[var(--s7)]'} data-paper={table ? true : undefined}>
             <span className="working">Loading performance rollup...</span>
           </div>
         ) : errorMessage ? (
@@ -531,7 +554,7 @@ export default function PerformanceAnalyticsPage() {
              screen showed a failure AND a contradicting assertion at once --
              and this page exists to order athletes by who needs attention, so
              "no athletes" reads as "nobody is asking for you". */
-          <div className="mat-leather rounded-[var(--r-lg)] border-2 border-[var(--restricted)]">
+          <div className={table ? `${s.slip} ${s.failed}` : 'mat-leather rounded-[var(--r-lg)] border-2 border-[var(--restricted)]'} data-paper={table ? true : undefined}>
             <div className="empty">
               <div className="empty-title text-[var(--restricted-ink)]">The rollup could not be read</div>
               <p className="empty-msg mx-auto">
@@ -541,7 +564,7 @@ export default function PerformanceAnalyticsPage() {
             </div>
           </div>
         ) : items.length === 0 ? (
-          <div className="mat-leather rounded-[var(--r-lg)]">
+          <div className={table ? s.slip : 'mat-leather rounded-[var(--r-lg)]'} data-paper={table ? true : undefined}>
             <div className="empty">
               <div className="empty-glyph" aria-hidden="true">🥊</div>
               <div className="empty-title">No athletes in your gym yet</div>
@@ -549,14 +572,14 @@ export default function PerformanceAnalyticsPage() {
             </div>
           </div>
         ) : (
-          <ul className="space-y-[var(--s4)]">
+          <ul className={table ? s.sheets : 'space-y-[var(--s4)]'}>
             {sortForTheFloor(items).map((item) => {
               const signal = floorSignal(item);
               const badge = signal ? SEVERITY_BADGE[signal.rung] : null;
               return (
-                <li key={item.athlete_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]">
-                  <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                    <span className="font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]">{item.full_name}</span>
+                <li key={item.athlete_id} className={table ? s.sheet : 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]'} data-paper={table ? true : undefined}>
+                  <div className={table ? s.who : 'flex flex-wrap items-center gap-[var(--s3)]'}>
+                    <span className={table ? s.name : 'font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]'}>{item.full_name}</span>
                     {signal && badge ? (
                       <span className={`badge ${badge.className}`}>
                         <i aria-hidden="true">{badge.glyph}</i>
@@ -566,7 +589,7 @@ export default function PerformanceAnalyticsPage() {
                       /* Not a clearance and not a green light -- just the
                          truth that this rollup has nothing to point at for
                          this athlete in this window. */
-                      <span className="t-muted">Nothing in this window asking for you</span>
+                      <span className={table ? s.quiet : 't-muted'}>Nothing in this window asking for you</span>
                     )}
                     <ReadinessTrend early={item.readiness_early_avg} late={item.readiness_late_avg} />
                   </div>
@@ -574,65 +597,66 @@ export default function PerformanceAnalyticsPage() {
                   {/* Every column of the old table, still here, each one
                       labelled with what it is rather than sitting under a
                       header eight cells away. */}
-                  <dl className="mt-[var(--s4)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s3)]">
-                    <Figure label="Sessions">{item.sessions_completed}/{item.sessions_total}</Figure>
-                    <Figure label="Avg RPE">{formatNumber(item.avg_rpe)}</Figure>
+                  <dl className={table ? s.figures : 'mt-[var(--s4)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s3)]'}>
+                    <Figure sheet={table} label="Sessions">{item.sessions_completed}/{item.sessions_total}</Figure>
+                    <Figure sheet={table} label="Avg RPE">{formatNumber(item.avg_rpe)}</Figure>
                     {/* RPE x minutes, computed by the read and never stored.
                         Not validated for boxing, so the label says so; no
                         flag or threshold is drawn from it here. */}
-                    <Figure label="Avg session load (RPE × min, unvalidated)">
+                    <Figure sheet={table} label="Avg session load (RPE × min, unvalidated)">
                       {formatNumber(item.avg_session_load, 0)}
                       {item.session_load_count > 0 ? (
-                        <span className="ml-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                        <span className={basis(table)}>
                           ({item.session_load_count} {item.session_load_count === 1 ? 'session' : 'sessions'})
                         </span>
                       ) : null}
                     </Figure>
-                    <Figure label="Training days">
+                    <Figure sheet={table} label="Training days">
                       {item.training_days_recorded === 0 ? '—' : item.training_days}
                     </Figure>
                     {/* Present / (present + absent) days the register marked,
                         with the counts beside it; always the last 28 days. */}
-                    <Figure label="Attendance, last 28 days">
+                    <Figure sheet={table} said label="Attendance, last 28 days">
                       {isAttendanceWindow(item.attendance_28d) ? (
                         <>
                           {attendanceRateWords(item.attendance_28d)}
                           {/* Its own dates, said out loud: they are not the window Training days uses. */}
-                          <span className="ml-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                          <span className={basis(table)}>
                             ({attendanceWindowWords(item.attendance_28d)})
                           </span>
                         </>
                       ) : '—'}
                     </Figure>
-                    <Figure label="Last marked present">
+                    <Figure sheet={table} said label="Last marked present">
                       {isAttendanceWindow(item.attendance_28d) ? daysSinceWords(item.attendance_28d) : '—'}
                     </Figure>
-                    <Figure label="Readiness">
+                    <Figure sheet={table} label="Readiness">
                       {formatNumber(item.avg_readiness)}
                       {item.readiness_count > 0 ? (
-                        <span className="ml-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                        <span className={basis(table)}>
                           ({item.readiness_count} scores)
                         </span>
                       ) : null}
                     </Figure>
-                    <Figure label="Open gaps">{item.open_gaps}</Figure>
-                    <Figure label="Drill completion">
+                    <Figure sheet={table} label="Open gaps">{item.open_gaps}</Figure>
+                    <Figure sheet={table} label="Drill completion">
                       {item.avg_assignment_completion == null ? '—' : `${Math.round(item.avg_assignment_completion)}%`}
                       {item.active_assignments > 0 ? (
-                        <span className="ml-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
+                        <span className={basis(table)}>
                           ({item.active_assignments} active)
                         </span>
                       ) : null}
                     </Figure>
                   </dl>
-                  <RestAwayWeeks athleteId={item.athlete_id} state={restMarks} onChanged={refreshRestMarks} />
+                  <RestAwayWeeks sheet={table} athleteId={item.athlete_id} state={restMarks} onChanged={refreshRestMarks} />
                 </li>
               );
             })}
           </ul>
         )}
+        </Laid>
 
-        <div className="mt-[var(--s5)] flex flex-wrap gap-[var(--s3)]">
+        <div className={table ? s.doors : 'mt-[var(--s5)] flex flex-wrap gap-[var(--s3)]'}>
           <Link href="/coach/progression-intelligence" className="btn btn--ghost">
             Progression Intelligence
           </Link>

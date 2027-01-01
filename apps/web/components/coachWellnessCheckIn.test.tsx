@@ -24,6 +24,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { WELLNESS_SCALES, wellnessAnchor, type WellnessScaleKey } from '@/src/shared/wellnessScales';
 
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 // The floor view at the top of the dashboard repeats names and reports that
 // the panels below also show, which would make every query here ambiguous. It
@@ -288,7 +291,7 @@ async function renderWorkspace(
   await act(async () => {
     render(<CoachWorkspace />);
   });
-  await screen.findByText('Jordan P.');
+  await screen.findAllByText('Jordan P.');
   return fetchMock;
 }
 
@@ -296,7 +299,9 @@ async function renderWorkspace(
 function rosterRow(name: string): HTMLButtonElement {
   const row = screen.getAllByText(name)
     .map((element) => element.closest('button'))
-    .find((button): button is HTMLButtonElement => button !== null);
+    .filter((button): button is HTMLButtonElement => button !== null)
+    // The roster's row: a name's tag on the board, above it, only goes there.
+    .at(-1);
   if (!row) throw new Error(`No roster row for ${name}`);
   return row;
 }

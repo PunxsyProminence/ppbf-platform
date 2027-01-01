@@ -235,7 +235,7 @@ Share of unchanged lessons that abstain when a session has several readings (the
 - **Null adds no blocker only when the raw answers raise `OUTCOME_UNRESOLVED`. Otherwise null blocks by itself.** The raw answers are optional in the engine's type, so a null state with no answers would otherwise pass unreviewed. The next item needs a test for that input.
 - **A null state is not a missing review.** The result's `outcomeMatchState` is already null when there is no review at all, so a screen must read the blockers to tell the two apart.
 
-**Built since** (lane ALGO-LESSON-BAR-IN-FORCE): `matchStateFromReview` and `lessonOutcomeFromReview` in `pilot/lessonPolicyConverter.ts`; the null state in `pilot/patterns/lessons.ts` (`LessonOutcomeReview`, not `types.ts`), where null always raises `OUTCOME_UNRESOLVED`, so a null state with no answers blocks too. `readLessonLedgerInputs` returns the mapped outcome. Nothing calls it outside tests yet.
+**Built since** (lane ALGO-LESSON-BAR-IN-FORCE): `matchStateFromReview` and `lessonOutcomeFromReview` in `pilot/lessonPolicyConverter.ts`; the null state in `pilot/patterns/lessons.ts` (`LessonOutcomeReview`, not `types.ts`), where null always raises `OUTCOME_UNRESOLVED`, so a null state with no answers blocks too. `readLessonLedgerInputs` returns the mapped outcome. `pilot/lessonEvaluator.ts` calls it; nothing in the app calls that yet.
 
 All 30 combinations, with the blockers the engine returned when I ran each one (for "none" I passed `match`, which adds no blocker):
 
@@ -305,14 +305,14 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 5. **The mapping and the null state** (section 7).
 6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
 
-**Built since, points 1 to 3:** `pilot/lessonTestedRange.ts`, which nothing calls yet. What this section left open is answered below, by App Overwatch's comments 8149460254 and 8150185239 (issue 3005) except the first row. They are AI calls, to be listed for the owner's end-of-build review:
+**Built since, points 1 to 3:** `pilot/lessonTestedRange.ts`, which `pilot/lessonJudgement.ts` asks for `pilot/lessonEvaluator.ts`; nothing in the app calls that yet. What this section left open is answered below, by App Overwatch's comments 8149460254 and 8150185239 (issue 3005) except the first row. They are AI calls, to be listed for the owner's end-of-build review:
 
 | open here | answer |
 |---|---|
 | is the 84th day in | yes: a session exactly 84 gym days before the last one is in the baseline, as it was in the runs (`current` in `research/sim/ppbf_sim/lesson_series.py`) |
 | which look | the end of the first gym day by which 5 session points after the lesson count, on that day's own verdicts. A later change in who counts does not move it. More than 10 by then abstains |
 | "3 or more times a week" | 3 or more sessions with any coded reading, counting or not, in any 7 gym days in a row, from the baseline's start to the look |
-| "first reached" | the earlier of what today's record gives, asked at each gym day's end and, on a day with several sessions, at the end of each; and the day the first saved `established` snapshot was evidence for. The session that reached it is not counted: 8 after it pass, 9 abstain. A first reach that cannot be shown abstains |
+| "first reached" | the earlier of what today's record gives, asked at each gym day's end and, on a day with several sessions, at the end of each; and the day the first saved `established` snapshot was evidence for. The session that reached it is not counted: 8 after it pass, 9 abstain. Known only by the day, one session that ended that day is taken as the one, and any with a reading on a later day is after it. A first reach that cannot be shown abstains |
 | the shortest baseline | 9 session points, the fewest in the runs the values were chosen and confirmed on. Fewer came up only in the sensitivity run at one session a week |
 
 The cost of the weekly rule: one extra session in one week turns a lesson away.

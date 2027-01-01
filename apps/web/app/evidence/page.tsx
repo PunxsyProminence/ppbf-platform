@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
+
+import s from './EvidenceCage.module.css';
 
 type Shelf = 'gym' | 'platform';
 
@@ -61,6 +64,15 @@ const APPROVAL_BADGES: Record<ReviewState, { className: string; glyph: string; l
 };
 
 export default function EvidenceReviewPage() {
+  // The page's own drawing in the new look: the evidence cage. One page, two drawings: the reads, the actions and the
+  // words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('evidence') === 'new';
+  const hang = (old: string, cage: string, paper = false) =>
+    newLook ? { className: cage, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  /** The label stuck on a bag or an envelope: a sheet with lettering of its own. */
+  const label = newLook ? { className: s.label, 'data-paper': true, 'data-own': true } : {};
+  /** A bag stands open while it waits for somebody, and is folded shut once it was approved or rejected. It says no more. */
+  const packed = (as: string, state: ReviewState) => `${as} ${state === 'pending_review' ? s.open : s.shut}`;
   // RINT-05b (OD-2026-10-02-013 1B and 5A; OD-2026-10-02-015 D2). The platform
   // owner reviews the platform shelf here, and may switch to the gym shelf it
   // already reviewed. It opens on the platform shelf, its own. Every other
@@ -92,6 +104,14 @@ export default function EvidenceReviewPage() {
   const queue: ReviewQueue = !loading && 'queue' in result ? result.queue : EMPTY_QUEUE;
   const loadError = !loading && 'error' in result ? result.error : '';
   const [actionError, setActionError] = useState('');
+  // The record a decision was refused on: in the new look the page goes up to the message, away from its buttons. Set
+  // with the refusal and not with the press, since another record can be pressed before the answer comes. Empty when the
+  // decision was saved and only the list could not be read again: a name there would say that the decision failed.
+  const [actionAbout, setActionAbout] = useState('');
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (newLook && actionError) errorRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [newLook, actionError, actionAbout]);
   // A failed first read and a failed review action are different facts. When
   // the read failed the page does not know what the library holds, so the
   // empty sentences below must not speak; a failed action says nothing about
@@ -135,7 +155,7 @@ export default function EvidenceReviewPage() {
     setChosenShelf(next);
   };
 
-  const update = async (payload: Record<string, string>) => {
+  const update = async (payload: Record<string, string>, name: string) => {
     const key = `${payload.entityType}:${payload.entityId}:${payload.action}`;
     // Taken before the request: a shelf switch while it is in flight starts a
     // newer read, and this refresh must then not overwrite it.
@@ -143,6 +163,7 @@ export default function EvidenceReviewPage() {
     const actingShelf = shelf;
     setBusyKey(key);
     setActionError('');
+    let saved = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/shadow/evidence/review`, {
         method: 'PATCH',
@@ -154,17 +175,19 @@ export default function EvidenceReviewPage() {
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error ?? 'Evidence review failed.');
       }
+      saved = true;
       const refreshed = await fetchQueue();
       if (seq === readSeq.current) setResult({ shelf: actingShelf, queue: refreshed });
     } catch (updateError) {
       setActionError(updateError instanceof Error ? updateError.message : 'Evidence review failed.');
+      setActionAbout(saved ? '' : name);
     } finally {
       setBusyKey('');
     }
   };
 
-  const reviewButtons = (entityType: 'source' | 'document', entityId: string) => (
-    <div className="flex flex-wrap gap-[var(--s3)]">
+  const reviewButtons = (entityType: 'source' | 'document', entityId: string, name: string) => (
+    <div {...hang('flex flex-wrap gap-[var(--s3)]', s.decide)}>
       {(['approved', 'rejected'] as const).map((approvalState) => {
         const key = `${entityType}:${entityId}:review`;
         return (
@@ -177,7 +200,7 @@ export default function EvidenceReviewPage() {
               entityId,
               action: 'review',
               approvalState,
-            })}
+            }, name)}
             /* Law 2: the reject control is a control, not a status -- it stays
                off the status rungs and wears the ghost chassis. The outcome it
                produces is what gets the stamp. (Red itself is not reserved,
@@ -191,6 +214,10 @@ export default function EvidenceReviewPage() {
     </div>
   );
 
+  // Nobody has seen in while the read is owed or failed: the cage is then drawn shut, never as an empty shelf.
+  const cage = `${s.cage} ${loading || loadError ? s.closed : ''}`;
+  const plate = newLook ? { className: s.plate } : { className: 't-command', style: { fontSize: 'var(--t-md)' } };
+
   return (
     <RoleStandaloneView
       roleLabel="Evidence Review Queue"
@@ -198,19 +225,19 @@ export default function EvidenceReviewPage() {
       allowedRoles={['admin', 'platform_owner']}
       room="file"
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', s.room)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">SHADOW Evidence</p>
-          <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+          <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
             Evidence Review Queue
           </h1>
-          <p className="t-body mt-[var(--s3)] max-w-[64ch]">
+          <p {...hang('t-body mt-[var(--s3)] max-w-[64ch]', s.rule, true)}>
             Only approved, verified, fully indexed documents can support SHADOW citations.
           </p>
           {/* The read returns the whole library with anything pending sorted
               to the top -- it is not filtered to a queue. Saying so is what
               makes the empty states below mean what they say. */}
-          <p className="t-muted mt-[var(--s3)] max-w-[64ch]">
+          <p {...hang('t-muted mt-[var(--s3)] max-w-[64ch]', s.held)}>
             Every source and document held {where} is listed, with anything awaiting review sorted first.
           </p>
           {isPlatformOwner ? (
@@ -231,16 +258,17 @@ export default function EvidenceReviewPage() {
         </header>
 
         {error ? (
-          <div role="alert" className="mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]">
+          <div ref={errorRef} role="alert" {...hang('mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]', s.failed, true)}>
             <span className="badge badge--restricted">
               <i>▲</i>Review Error
             </span>
+            {newLook && !loadError && actionAbout ? <p className={s.about}>{actionAbout}</p> : null}
             <p className="t-body mt-[var(--s3)]">{error}</p>
           </div>
         ) : null}
 
         {loading ? (
-          <section aria-busy="true" className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
+          <section aria-busy="true" {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)}>
             {/* .working pins --brass-300, which is tuned for leather and
                 measures about 1.2:1 on paper. --brass-800 is the rung
                 .mat-paper already restates .t-eyebrow to for exactly this
@@ -250,8 +278,8 @@ export default function EvidenceReviewPage() {
           </section>
         ) : null}
 
-        <section className="space-y-[var(--s4)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+        <section {...hang('space-y-[var(--s4)]', cage)}>
+          <h2 {...plate}>
             <span className="text-[color:var(--hide-900)]">Sources</span>
           </h2>
           {/* The ink goes on a child span, exactly as the heading above does.
@@ -260,7 +288,7 @@ export default function EvidenceReviewPage() {
               and never lands -- this line was rendering bone-on-cork at
               2.34:1. A span carries no .t-body of its own, so it wins. */}
           {!loading && !loadError && queue.sources.length === 0 ? (
-            <p className="t-body">
+            <p {...hang('t-body', s.slip, true)}>
               <span className="text-[color:var(--hide-800)]">
                 No sources have been recorded {where} yet. This is an empty library, not a cleared
                 queue.
@@ -270,21 +298,21 @@ export default function EvidenceReviewPage() {
           {queue.sources.map((source) => {
             const badge = APPROVAL_BADGES[source.approval_state];
             return (
-              <article key={source.source_id} className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-                <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <h3 className="t-body font-bold text-[color:var(--bone-100)]">{source.title}</h3>
+              <article key={source.source_id} {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', packed(s.bag, source.approval_state))}>
+                <div {...hang('flex flex-wrap items-start justify-between gap-[var(--s4)]', s.packed)}>
+                  <div {...label}>
+                    <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.what)}>
+                      <h3 {...hang('t-body font-bold text-[color:var(--bone-100)]', s.name)}>{source.title}</h3>
                       <span className={badge.className}>
                         <i>{badge.glyph}</i>
                         {badge.label}
                       </span>
                     </div>
-                    <p className="t-muted mt-[var(--s2)]">
+                    <p {...hang('t-muted mt-[var(--s2)]', s.line)}>
                       {source.publisher || 'Publisher unavailable'} · {source.source_type} · {source.status}
                     </p>
                     {/* Law 4: the review record itself is auditable -- mono voice. */}
-                    <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">
+                    <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-300)]', s.line)}>
                       {source.approval_state} / {source.verification_state}
                     </p>
                     {/* Law 7: a rejection is a governance refusal, so it is a
@@ -294,19 +322,19 @@ export default function EvidenceReviewPage() {
                       <span className="stamp mt-[var(--s4)]">Rejected</span>
                     ) : null}
                   </div>
-                  {reviewButtons('source', source.source_id)}
+                  {reviewButtons('source', source.source_id, source.title)}
                 </div>
               </article>
             );
           })}
         </section>
 
-        <section className="space-y-[var(--s4)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+        <section {...hang('space-y-[var(--s4)]', cage)}>
+          <h2 {...plate}>
             <span className="text-[color:var(--hide-900)]">Documents</span>
           </h2>
           {!loading && !loadError && queue.documents.length === 0 ? (
-            <p className="t-body">
+            <p {...hang('t-body', s.slip, true)}>
               <span className="text-[color:var(--hide-800)]">
                 No documents have been recorded {where} yet. This is an empty library, not a cleared
                 queue.
@@ -316,11 +344,11 @@ export default function EvidenceReviewPage() {
           {queue.documents.map((document) => {
             const badge = APPROVAL_BADGES[document.approval_state];
             return (
-              <article key={document.document_id} className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-                <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <h3 className="t-body font-bold text-[color:var(--bone-100)]">{document.document_name}</h3>
+              <article key={document.document_id} {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', packed(s.envelope, document.approval_state))}>
+                <div {...hang('flex flex-wrap items-start justify-between gap-[var(--s4)]', s.packed)}>
+                  <div {...label}>
+                    <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.what)}>
+                      <h3 {...hang('t-body font-bold text-[color:var(--bone-100)]', s.name)}>{document.document_name}</h3>
                       <span className={badge.className}>
                         <i>{badge.glyph}</i>
                         {badge.label}
@@ -335,12 +363,12 @@ export default function EvidenceReviewPage() {
                         would refuse. Indexing is confirmed by
                         index_completed_at and by nothing else, so that is the
                         field that gets to say so. */}
-                    <p className="t-muted mt-[var(--s2)]">
+                    <p {...hang('t-muted mt-[var(--s2)]', s.line)}>
                       {document.ingest_state} · {document.chunk_count} chunk
                       {document.chunk_count === 1 ? '' : 's'} stored ·{' '}
                       {document.index_completed_at ? 'indexing confirmed' : 'indexing not confirmed'}
                     </p>
-                    <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">
+                    <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-300)]', s.line)}>
                       {document.approval_state} / {document.verification_state}
                     </p>
                     {document.approval_state === 'rejected' ? (
@@ -351,11 +379,11 @@ export default function EvidenceReviewPage() {
                     {document.extraction_error ? (
                       <div className="mt-[var(--s4)]">
                         <span className="stamp stamp--flat">Cannot Approve</span>
-                        <p className="t-muted mt-[var(--s2)]">Extraction failed; this document cannot be approved.</p>
+                        <p {...hang('t-muted mt-[var(--s2)]', s.line)}>Extraction failed; this document cannot be approved.</p>
                       </div>
                     ) : null}
                   </div>
-                  <div className="space-y-[var(--s3)]">
+                  <div {...hang('space-y-[var(--s3)]', s.steps)}>
                     {document.chunk_count > 0 && !document.index_completed_at ? (
                       <button
                         type="button"
@@ -364,13 +392,13 @@ export default function EvidenceReviewPage() {
                           entityType: 'document',
                           entityId: document.document_id,
                           action: 'complete_indexing',
-                        })}
+                        }, document.document_name)}
                         className="btn btn--ghost block disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         Confirm index complete
                       </button>
                     ) : null}
-                    {reviewButtons('document', document.document_id)}
+                    {reviewButtons('document', document.document_id, document.document_name)}
                   </div>
                 </div>
               </article>

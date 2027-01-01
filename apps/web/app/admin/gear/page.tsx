@@ -1,11 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { START_SHELF, isWholeStore } from '@/src/shared/publicGear';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './GearDesk.module.css';
+import Needed from './Needed';
 
 /**
  * The gym's equipment catalogue: what it paid, what it charges, what is on sale.
@@ -62,6 +67,9 @@ const AVAILABILITY = [
   { value: 'unavailable', label: 'Not available' },
 ];
 
+/** Offered under Category: the store is laid out by them. */
+const STORE_SHELVES = [START_SHELF, 'Gloves and wraps', 'Mouthguards and headgear', 'Shirts and hoodies', 'Bags and training'];
+
 function formatMoney(cents: number): string {
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);
@@ -92,7 +100,30 @@ function dollarsToCents(value: string): number {
   return Number.isFinite(parsed) ? Math.round(parsed * 100) : NaN;
 }
 
+/** What an item lacks before a shopper can buy it online. A link to another company's whole store needs no price. */
+function missingFrom(item: { retail_price_cents: number; checkout_url: string }) {
+  return { price: !(item.retail_price_cents > 0) && !isWholeStore(item), link: item.checkout_url === '' };
+}
+
+/** The stockroom's shelves, what needs somebody first. The three that begin "On sale" add up to the heading's own count. */
+const SHELVES = [
+  { key: 'missing', name: 'On sale, something missing' },
+  { key: 'ready', name: 'On sale, ready to buy' },
+  { key: 'out', name: 'On sale, not available' },
+  { key: 'club', name: 'Club use, not in the shop' },
+] as const;
+
+function shelfOf(item: GearProduct): (typeof SHELVES)[number]['key'] {
+  if (!item.listed_publicly) return 'club';
+  const missing = missingFrom(item);
+  if (missing.price || missing.link) return 'missing';
+  return item.availability === 'unavailable' ? 'out' : 'ready';
+}
+
 function GearCatalogueConsole() {
+  const newLook = useRoomLook('gearDesk') === 'new';
+  // Only the new look has it: Edit is far below the form, so the form is brought to the person.
+  const formTop = useRef<HTMLHeadingElement>(null);
   const [items, setItems] = useState<GearProduct[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -102,7 +133,7 @@ function GearCatalogueConsole() {
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('general');
+  const [category, setCategory] = useState('');
   const [vendorId, setVendorId] = useState('');
   const [cost, setCost] = useState('');
   const [price, setPrice] = useState('');
@@ -172,7 +203,7 @@ function GearCatalogueConsole() {
     setName('');
     setBrand('');
     setDescription('');
-    setCategory('general');
+    setCategory('');
     setVendorId('');
     setCost('');
     setPrice('');
@@ -200,6 +231,7 @@ function GearCatalogueConsole() {
     setConflictId(null);
     setSaved('');
     setSaveError('');
+    formTop.current?.focus();
   }
 
   // Reads the catalogue again and opens what is stored for this id.
@@ -299,6 +331,242 @@ function GearCatalogueConsole() {
   const canSave = productId.trim() !== '' && name.trim() !== '' && !isSaving;
   const listedCount = items.filter((item) => item.listed_publicly).length;
 
+  if (newLook) {
+    const lacks = missingFrom({ retail_price_cents: dollarsToCents(price || '0'), checkout_url: checkoutUrl.trim() });
+    const shelves = SHELVES.map((shelf) => ({ ...shelf, items: items.filter((item) => shelfOf(item) === shelf.key) }));
+    return (
+      <main className="min-h-screen px-4 py-8">
+        <div className={s.room}>
+          <header>
+            <h1>Equipment and margin</h1>
+            <p>
+              What the gym paid, what it charges, and what is on public sale. The cost is visible only
+              here &mdash; the public store never receives it.
+            </p>
+            <div className={s.ways}>
+              <BackHome />
+              <Link href="/admin/gear/vendors" className="btn btn--ghost">Suppliers</Link>
+              <Link href="/store" className="btn btn--ghost">See the public shop</Link>
+            </div>
+          </header>
+
+          {/* Only of a list that was read, and has something in it: a count is a claim. */}
+          {items.length > 0 ? (
+            <ul className={s.tally} aria-label="What is on each shelf">
+              {shelves.map((shelf) => (
+                <li key={shelf.key} className={shelf.key === 'missing' && shelf.items.length > 0 ? s.look : undefined} data-own>
+                  {shelf.items.length > 0
+                    ? <a href={`#shelf-${shelf.key}`}><b>{shelf.items.length}</b> <span>{shelf.name}</span></a>
+                    : <span><b>0</b> {shelf.name}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <div className={s.floor}>
+            <section className={s.box}>
+              <div className={s.form} data-paper>
+                <h2 ref={formTop} tabIndex={-1}>{editingVersion === null ? 'Add an item' : 'Edit item'}</h2>
+                {editingVersion !== null ? (
+                  <button type="button" className="btn btn--ghost" disabled={isSaving} onClick={() => { resetForm(); formTop.current?.focus(); }}>
+                    Start a new item
+                  </button>
+                ) : null}
+                {/* Closed while a save runs, so nothing typed after pressing Save is lost when the form clears. */}
+                <fieldset disabled={isSaving} className={s.fields}>
+                  <label>
+                    Product id
+                    <input
+                      type="text" className="input" aria-label="Product id" value={productId}
+                      autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                      readOnly={editingVersion !== null}
+                      onChange={(e) => setProductId(e.target.value)}
+                      placeholder="gloves-12oz"
+                    />
+                  </label>
+                  <label>
+                    Name
+                    <input type="text" className="input" aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+                  </label>
+                  <label>
+                    Brand (shown in the shop)
+                    <input
+                      type="text" className="input" aria-label="Brand" value={brand}
+                      onChange={(e) => setBrand(e.target.value)}
+                      placeholder="Everlast"
+                    />
+                  </label>
+                  <label>
+                    Bought from (never shown)
+                    <select className="select" aria-label="Bought from" value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
+                      <option value="">Not recorded</option>
+                      {vendorOptions.map((vendor) => (
+                        <option key={vendor.vendor_id} value={vendor.vendor_id}>
+                          {vendor.vendor_name}{vendor.active ? '' : ' (past supplier)'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={s.half}>
+                    What we pay
+                    <input
+                      type="number" step="0.01" min="0" inputMode="decimal" className="input" aria-label="What we pay" value={cost}
+                      onChange={(e) => setCost(e.target.value)}
+                    />
+                  </label>
+                  <label className={s.half}>
+                    What we charge
+                    <input
+                      type="number" step="0.01" min="0" inputMode="decimal" className="input" aria-label="What we charge" value={price}
+                      onChange={(e) => setPrice(e.target.value)} aria-describedby="price-hint"
+                    />
+                  </label>
+                  <p id="price-hint" className={s.hint}>For a link to another company&apos;s whole store, leave this at 0.</p>
+                  <label>
+                    Category
+                    <input
+                      type="text" className="input" aria-label="Category" value={category} list="gear-shelves"
+                      onChange={(e) => setCategory(e.target.value)}
+                    />
+                    {/* The store is laid out by these. "Start here" stands first: a newcomer's kit. */}
+                    <datalist id="gear-shelves">
+                      {STORE_SHELVES.map((shelf) => <option key={shelf} value={shelf} />)}
+                    </datalist>
+                  </label>
+                  <label>
+                    Availability
+                    <select className="select" aria-label="Availability" value={availability} onChange={(e) => setAvailability(e.target.value)}>
+                      {AVAILABILITY.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className={s.note}>
+                    <strong>Brand and supplier are different things.</strong> The brand is printed on the
+                    product and the shop shows it &mdash; a parent buying gloves wants to know they are
+                    Everlast. Who we buy from, on what account and at what discount is ours alone and never
+                    leaves this console.
+                  </p>
+                  <label className={s.wide}>
+                    Description
+                    <textarea
+                      // Tabbing in brings only its first line into view, which on a phone is under the foot bar.
+                      onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: 'nearest' })}
+                      className="textarea" aria-label="Description" value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </label>
+                  <label className={s.wide}>
+                    Checkout link (from the payment provider)
+                    <input
+                      type="url" className="input" aria-label="Checkout link" value={checkoutUrl}
+                      autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                      onChange={(e) => setCheckoutUrl(e.target.value)}
+                      placeholder="https://..."
+                    />
+                  </label>
+                  <label className={s.tick}>
+                    <input type="checkbox" aria-label="Sell this on the public shop" checked={listed} onChange={(e) => setListed(e.target.checked)} />
+                    <span>
+                      Sell this on the public shop
+                      <small>Leave unticked for equipment the gym buys for its own use.</small>
+                    </span>
+                  </label>
+                </fieldset>
+
+                <div className={s.needs}>
+                  <Needed what="To save it" list={[['Product id', productId.trim() !== ''], ['Name', name.trim() !== '']]} />
+                  <Needed
+                    what="To sell it online"
+                    list={[
+                      ['What we charge', !lacks.price], ['Availability', availability !== 'unavailable'],
+                      ['Checkout link', !lacks.link], ['Sell this on the public shop', listed],
+                    ]}
+                  />
+                </div>
+                <button type="button" className={`btn ${s.save}`} disabled={!canSave} onClick={() => { void save(); }}>
+                  {isSaving ? 'Saving…' : 'Save item'}
+                </button>
+
+                {saveError ? <div className="alert alert--warning" role="alert"><p className="alert-msg">{saveError}</p></div> : null}
+                {conflictId ? (
+                  <button type="button" className="btn btn--ghost" onClick={() => { void openStored(conflictId); }}>
+                    {editingVersion === null ? 'Open that item' : 'Open it again'}
+                  </button>
+                ) : null}
+                {saved ? <div className="alert alert--success" role="status"><p className="alert-msg">{saved}</p></div> : null}
+              </div>
+            </section>
+
+            <section className={s.stock}>
+              <h2>The catalogue{isLoaded && !loadError ? ` (${items.length}, ${listedCount} on sale)` : ''}</h2>
+              {loadError ? <div className="alert alert--warning" role="alert"><p className="alert-msg">{loadError}</p></div> : null}
+              {isLoaded && !loadError && items.length === 0 ? (
+                <div className={`${s.rack} ${s.bare}`}><p className={s.card} data-paper>Nothing in the catalogue yet.</p></div>
+              ) : null}
+
+              {items.length > 0 ? (
+                <div className={s.rack}>
+                  {shelves.filter((shelf) => shelf.items.length > 0).map((shelf) => (
+                    <section key={shelf.key} aria-labelledby={`shelf-${shelf.key}`}>
+                      <div className={s.beam} data-own><h3 id={`shelf-${shelf.key}`} data-paper>{shelf.name} ({shelf.items.length})</h3></div>
+                      <ul className={s.bay}>
+                        {shelf.items.map((item) => {
+                          const missing = missingFrom(item);
+                          const flag = item.listed_publicly ? 'badge badge--restricted' : `badge badge--filed ${s.quiet}`;
+                          const mark = item.listed_publicly ? <i aria-hidden="true">▲</i> : null;
+                          return (
+                            <li key={item.product_id} className={`${s.carton} ${s[shelf.key]}`} data-paper>
+                              <div className={s.tags}>
+                                <span className="badge badge--filed">{item.category}</span>
+                                <span className={`badge ${item.listed_publicly ? 'badge--cleared' : 'badge--filed'}`}>
+                                  {item.listed_publicly ? 'On sale' : 'Club use'}
+                                </span>
+                                {missing.link ? <span className={flag}>{mark}No checkout link</span> : null}
+                                {missing.price ? <span className={flag}>{mark}No price</span> : null}
+                              </div>
+                              <div className={s.label}>
+                                <p>
+                                  <strong className={s.name}>{item.name}</strong> &middot; {item.product_id}
+                                  {item.brand ? <> &middot; {item.brand}</> : null}
+                                </p>
+                                <p>
+                                  {item.vendor_id
+                                    ? `From ${vendors.find((v) => v.vendor_id === item.vendor_id)?.vendor_name ?? item.vendor_id}`
+                                    : 'Supplier not recorded'}
+                                </p>
+                                <p className={s.money}>
+                                  <span>Paid <b>{formatMoney(item.wholesale_cost_cents)}</b></span>&nbsp;&middot;{' '}
+                                  <span>charging <b>{formatMoney(item.retail_price_cents)}</b></span>&nbsp;&middot;{' '}
+                                  <strong className={item.margin_cents < 0 ? s.loss : undefined}>
+                                    {formatMoney(item.margin_cents)}
+                                    {item.margin_percent !== null ? ` (${item.margin_percent}%)` : ''}
+                                  </strong>
+                                </p>
+                                <p>
+                                  {AVAILABILITY.find((option) => option.value === item.availability)?.label ?? item.availability}
+                                  {item.checkout_url ? <> &middot; Checkout link: {item.checkout_url}</> : null}
+                                </p>
+                                {item.description ? <p>{item.description}</p> : null}
+                                <button type="button" className="btn btn--ghost" aria-label={`Edit ${item.name}`} disabled={isSaving} onClick={() => openItem(item)}>
+                                  Edit
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[var(--canvas-tan)] px-4 py-8 text-[var(--black)]">
       <div className="mx-auto max-w-4xl">
@@ -397,17 +665,22 @@ function GearCatalogueConsole() {
               What we charge
               <input
                 type="number" step="0.01" min="0" aria-label="What we charge" value={price}
-                onChange={(e) => setPrice(e.target.value)}
+                onChange={(e) => setPrice(e.target.value)} aria-describedby="price-hint"
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
               />
+              <span id="price-hint" className="mt-1 block text-sm normal-case tracking-normal">For a link to another company&apos;s whole store, leave this at 0.</span>
             </label>
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Category
               <input
-                type="text" aria-label="Category" value={category}
+                type="text" aria-label="Category" value={category} list="gear-shelves"
                 onChange={(e) => setCategory(e.target.value)}
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
               />
+              {/* The store is laid out by these. "Start here" stands first: a newcomer's kit. */}
+              <datalist id="gear-shelves">
+                {STORE_SHELVES.map((shelf) => <option key={shelf} value={shelf} />)}
+              </datalist>
             </label>
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Availability

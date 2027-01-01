@@ -1,0 +1,56 @@
+/* CLASS PLANS: clipboards hung on nails, and the open plan under them as the gym's week board: a slate a week, with
+   that week's days clipped to it. Drawn here; no photograph, no logo. Buttons, fields and notices are the house look's. */
+
+.room { max-width: 1480px; margin: 0 auto; }
+.room > * + * { margin-top: 30px; }
+.top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: end; justify-content: space-between; }
+.top > p { flex: 1 1 100%; max-width: 76ch; }
+.links { display: flex; flex-wrap: wrap; gap: 12px; }
+/* What is reached by keyboard stops clear of the app's bar, and of the one at a phone's foot. */
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room h2 { font-size: 34px; overflow-wrap: anywhere; }
+
+/* A failed read, said on the bare wall. */
+.room p[role='alert'], .room > section > div > p:first-child { font-size: var(--t-md); }
+
+/* A clipboard: the nail it hangs on, a brown board, a steel clip, a sheet of paper. */
+.nails { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 44px 26px; margin-top: 34px; }
+.clipboard { position: relative; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; min-width: 0; padding: 56px 34px 34px; background: linear-gradient(#f6f2e6, #f6f2e6) 50% 26px / calc(100% - 32px) calc(100% - 42px) no-repeat, linear-gradient(100deg, #8a6038, #6d4826 60%, #7d5631); border-radius: 10px; box-shadow: 0 12px 16px rgb(0 0 0 / .55); color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
+.clipboard::before { content: ''; position: absolute; top: -12px; left: calc(50% - 62px); width: 124px; height: 48px; border-radius: 12px 12px 4px 4px; background: radial-gradient(circle at 50% 13px, #17100b 0 6px, transparent 7px), linear-gradient(transparent 30px, rgb(23 16 11 / .55) 30px 32px, transparent 32px), linear-gradient(#e6e3da, #97938a); box-shadow: 0 3px 4px rgb(0 0 0 / .5); }
+.clipboard h3 { font-size: 25px; }
+.clipboard button { margin-top: auto; }
+/* The one that is open: a red bar under its clip. Its button says so in words. */
+.open { background: linear-gradient(#a3211a, #a3211a) 50% 40px / calc(100% - 32px) 9px no-repeat, linear-gradient(#fffbee, #fffbee) 50% 26px / calc(100% - 32px) calc(100% - 42px) no-repeat, linear-gradient(100deg, #8a6038, #6d4826 60%, #7d5631); }
+
+/* The two slips over the weeks: ruled paper under a strip of tape. */
+.slips { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 34px 26px; align-items: start; margin-top: 34px; }
+.slip { position: relative; min-width: 0; padding: 26px 22px 22px; background: linear-gradient(rgb(255 253 244 / .5), rgb(255 253 244 / .5)), url('/look/manila.webp') 0 0 / 512px, #dec48e; box-shadow: 0 2px 3px rgb(0 0 0 / .5), 0 12px 18px rgb(0 0 0 / .5); color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
+.slip::before { content: ''; position: absolute; top: -18px; left: calc(50% - 75px); width: 150px; height: 36px; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
+.slip > :is(div, section) { margin: 0; }
+.slip > section { padding: 0; border: 0; background: none; }
+.slip > section > * + * { margin-top: 16px; }
+.slip li > div { gap: 10px; }
+.slip input[type='checkbox'] { flex: none; width: 28px; height: 28px; }
+.slip h3 { font-size: 27px; }
+.slip p[role='alert'] { background: #fffdf4; font-size: var(--t-md); }
+.slip :is(select, button) { max-width: 100%; }
+
+/* A week: a framed slate with its name in chalk. */
+.weeks { display: grid; gap: 34px; margin-top: 34px; }
+.week { min-width: 0; padding: 18px 20px 26px; border: 12px solid #7b5a38; border-color: #8a6640 #6a4a2b #5c3f24 #7b5a38; background: radial-gradient(ellipse at 24% 30%, rgb(255 255 255 / .07), transparent 60%), #1f2321; box-shadow: 0 10px 16px rgb(0 0 0 / .55), inset 0 0 22px rgb(0 0 0 / .7); text-shadow: none; }
+.week h3 { font-size: 30px; overflow-wrap: anywhere; }
+.days { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 226px), 1fr)); gap: 30px 16px; margin: 30px 0 0; padding: 0; }
+.day { position: relative; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; padding: 30px 16px 16px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 10px rgb(0 0 0 / .5); color: #17120e; text-shadow: none; overflow-wrap: anywhere; }
+.day::before { content: ''; position: absolute; top: -14px; left: calc(50% - 30px); width: 60px; height: 32px; border-radius: 5px; background: linear-gradient(transparent 20px, rgb(23 16 11 / .6) 20px 22px, transparent 22px), linear-gradient(#e6e3da, #97938a); box-shadow: 0 2px 3px rgb(0 0 0 / .5); }
+.day p { margin: 0; line-height: 1.3; }
+.day > p:first-child { padding-bottom: 4px; border-bottom: 3px solid #a3211a; font: 400 25px/1.1 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+.day > a { margin-top: auto; }
+
+.about { margin-top: 34px; padding: 22px; overflow-wrap: anywhere; }
+
+@media (max-width: 620px) {
+  .week { padding: 14px 12px 20px; border-width: 8px; }
+  .clipboard { padding-inline: 28px; }
+}
+/* Colours the reader's own: every sheet keeps an edge. */
+@media (forced-colors: active) { .clipboard, .slip, .day { border: 2px solid; } .clipboard { background: Canvas; } .open { border-width: 6px; } }

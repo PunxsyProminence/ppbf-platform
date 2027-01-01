@@ -1,8 +1,8 @@
 /**
  * Whose readings count in a lesson: the tier engine's calibration rule, for the
  * lesson path (ALGO-BEHAVIOUR-DIRECTION, issue #3005 comment 8094867581;
- * SHADOW_INTEGRATION_AUDIT_2026-12-24.md, SIA-22). Pure. Nothing calls it yet:
- * the lesson evaluator item wires it.
+ * SHADOW_INTEGRATION_AUDIT_2026-12-24.md, SIA-22). Pure. Its caller is
+ * lessonJudgement.ts.
  *
  * THE RULE IS tiers.ts's ("NOT UNTIL CALIBRATED" there), reading by reading: a
  * person's reading counts only when it names a coach in a pair that has met the

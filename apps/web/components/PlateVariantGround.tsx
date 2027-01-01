@@ -3,6 +3,8 @@
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 
+import { roomOf } from './look/roomOf';
+import { useRoomLook } from './look/roomLook';
 import { plateVariantTokens } from './plateVariant';
 
 /**
@@ -37,9 +39,12 @@ import { plateVariantTokens } from './plateVariant';
  */
 export default function PlateVariantGround({ children }: { readonly children: ReactNode }) {
   const pathname = usePathname();
+  const room = roomOf(pathname);
+  // Keeps a look asked for on any page. What draws it is house-look.css, off <html data-look>.
+  useRoomLook('house');
 
   return (
-    <div className="contents" data-plate-variant={plateVariantTokens(pathname)}>
+    <div className="contents" data-plate-variant={plateVariantTokens(pathname)} data-room={room}>
       {children}
     </div>
   );

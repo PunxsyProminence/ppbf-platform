@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
+
+import s from './TillTape.module.css';
 
 interface AuditEvent {
   audit_id: string | number;
@@ -127,6 +130,16 @@ function AuditTrailForSignIn() {
 }
 
 function AuditTrace() {
+  // The page's own drawing in the new look: the paper tape out of the gym's old till. One page, two drawings: the reads,
+  // the actions and the words are the same lines below. The tape is drawn only when there are lines to show, so a trail
+  // that was not read never looks like one with nothing on it.
+  const newLook = useRoomLook('auditTrail') === 'new';
+  const hang = (old: string, till: string, paper = false) =>
+    newLook ? { className: till, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  /** A part of a line. On a narrow screen a line stands as a slip, and this keeps it a table's cell with its column's name. */
+  const cell = (part: string, old: string | undefined, till = '') =>
+    newLook ? { role: 'cell', 'data-part': part, className: `${s.cell} ${till}` } : { className: old };
+  const as = (role: string, till: string) => (newLook ? { role, className: till } : {});
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -239,13 +252,202 @@ function AuditTrace() {
     { label: 'Events Shown', value: loadState === 'loaded' ? String(events.length) : '--' },
   ];
 
+  const lines = (
+    <table {...(newLook ? as('table', s.tape) : { className: 'ledger' })}>
+      <caption {...hang('text-left', s.caption)}>Organization Audit Trail</caption>
+      <thead {...as('rowgroup', s.heads)}>
+        <tr {...as('row', '')}>
+          <th scope="col" {...as('columnheader', `${s.head} ${s.when}`)}>Timestamp</th>
+          <th scope="col" {...as('columnheader', s.head)}>Actor</th>
+          <th scope="col" {...as('columnheader', `${s.head} ${s.role}`)}>Role</th>
+          <th scope="col" {...as('columnheader', `${s.head} ${s.what}`)}>Event</th>
+          <th scope="col" {...as('columnheader', `${s.head} ${s.on}`)}>Entity</th>
+          <th scope="col" {...as('columnheader', `${s.head} ${s.details}`)}>Details</th>
+        </tr>
+      </thead>
+      <tbody {...as('rowgroup', '')}>
+        {events.map((event) => (
+          <tr key={String(event.audit_id)} {...as('row', s.line)}>
+            <td {...cell('Timestamp', 'whitespace-nowrap', s.when)}>{formatGymDateTimeShort(event.created_at) ?? event.created_at}</td>
+            <td {...cell('Actor', undefined, s.exact)}>{event.actor_account_id ?? 'Not recorded'}</td>
+            <td {...cell('Role', undefined)}>{event.actor_role ?? 'Not recorded'}</td>
+            <td {...cell('Event', undefined)}>
+              <span {...hang('ledger-val', s.event)}>{event.event_type}</span>
+            </td>
+            <td {...cell('Entity', undefined)}>
+              {event.entity_type}
+              <span {...hang('ledger-id block', `${s.under} ${s.exact}`)}>{event.entity_id}</span>
+            </td>
+            <td {...cell('Details', 'max-w-[34ch] break-words', `${s.exact} ${s.details}`)}>{formatDetails(event.details)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  const older = (
+    <>
+      {olderState === 'failed' && (
+        <p className={newLook ? undefined : 't-typed mt-[var(--s3)] text-[length:var(--t-sm)]'} role="alert">
+          Older events could not be read. The events above are unchanged. Try again.
+        </p>
+      )}
+      {next && (
+        <button
+          ref={olderButtonRef}
+          type="button"
+          onClick={() => void showOlder()}
+          aria-disabled={olderState === 'loading'}
+          className={newLook ? 'btn' : 'btn mt-[var(--s3)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60'}
+        >
+          {olderState === 'loading' ? 'Loading older events...' : 'Show older'}
+        </button>
+      )}
+    </>
+  );
+
+  const keys = (
+    <>
+      <button type="submit" className="btn">
+        Apply filter
+      </button>
+      {filtered && loadState !== 'dropped' && (
+        <button ref={clearButtonRef} type="button" onClick={clearFilter} className="btn">
+          Clear filter
+        </button>
+      )}
+    </>
+  );
+
+  const status = (
+    <section aria-label="Audit trace status" {...hang('flex flex-wrap gap-[var(--s3)]', s.glass)}>
+      {stats.map((item) => (
+        <span key={item.label} className="plaque">
+          {item.label.toUpperCase()}: {item.value.toUpperCase()}
+        </span>
+      ))}
+    </section>
+  );
+
+  const filterForm = (
+    <form
+      onSubmit={applyFilter}
+      aria-label="Filter the audit trail"
+      {...hang('mat-paper flex flex-wrap items-end gap-[var(--s3)] rounded-[var(--r-sm)] p-[var(--s4)]', s.front)}
+    >
+      <label {...hang('t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]', s.field)}>
+        Entity type (exact, for example session)
+        <input
+          ref={firstFieldRef}
+          type="text"
+          value={draft.entity_type}
+          onChange={(event) => setDraft((value) => ({ ...value, entity_type: event.target.value }))}
+          className={newLook ? 'input w-full' : 'input mt-[var(--s1)] w-full'}
+        />
+      </label>
+      <label {...hang('t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]', s.field)}>
+        Entity ID (exact)
+        <input
+          type="text"
+          value={draft.entity_id}
+          onChange={(event) => setDraft((value) => ({ ...value, entity_id: event.target.value }))}
+          className={newLook ? 'input w-full' : 'input mt-[var(--s1)] w-full'}
+        />
+      </label>
+      {newLook ? <div className={s.keys}>{keys}</div> : keys}
+    </form>
+  );
+
+  const out = (
+    <>
+      {/* .t-body pins a bone ink tuned for leather, and this line stands
+          directly on the room's cork wall with no panel under it. The ink
+          goes on a child span for the same cascade reason /evidence
+          documents: ppbf.css is unlayered, so a utility on the .t-body
+          element itself loses and never lands. */}
+      {loadState === 'loading' && (
+        <p {...hang('t-body', s.slip, true)} aria-busy="true">
+          <span {...hang('text-[color:var(--hide-900)]', s.waits)}>Loading the audit trail...</span>
+        </p>
+      )}
+
+      {/* A failed read and an empty trail must never look the same: one means
+          nothing has happened, the other means we do not know what has. */}
+      {loadState === 'failed' && (
+        <div {...hang('mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s5)]', s.failed, true)} role="alert">
+          <span className="badge badge--restricted">
+            <i>▲</i>Trail Not Read
+          </span>
+          <p className={newLook ? 't-body' : 't-body mt-[var(--s3)]'}>
+            The audit trail could not be loaded, so this is not a record of nothing happening -- it is a record of
+            nothing being read.
+          </p>
+          <button type="button" onClick={() => reload(filter)} className={newLook ? 'btn btn--ghost' : 'btn btn--ghost mt-[var(--s4)]'}>
+            Retry loading the audit trail
+          </button>
+        </div>
+      )}
+
+      {loadState === 'refused' && (
+        <div {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)} role="alert">
+          <p className={newLook ? undefined : 't-typed text-[length:var(--t-sm)]'}>
+            Your role cannot read this entity type here, so nothing was read for it.
+          </p>
+        </div>
+      )}
+
+      {loadState === 'dropped' && (
+        <div {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)} role="alert">
+          <p className={newLook ? undefined : 't-typed text-[length:var(--t-sm)]'}>
+            Older events were refused under the current sign-in, so the events shown before were cleared.
+          </p>
+          <button type="button" onClick={() => reload(NO_FILTER)} autoFocus={focusReload} className={newLook ? 'btn' : 'btn mt-[var(--s4)]'}>
+            Load the audit trail again
+          </button>
+        </div>
+      )}
+
+      {/* Law 4: every row is auditable, so the whole record speaks in the
+          mono voice -- a ruled paper ledger, append-only, no row actions. */}
+      {loadState === 'loaded' && events.length > 0 && (
+        newLook ? (
+          <section className={s.hangs}>
+            <div className={s.paper} data-paper>
+              {lines}
+              <div className={s.foot}>{older}</div>
+            </div>
+            {/* The paper goes on into its roll while there are older lines to be had, and is torn off where there are none. */}
+            <div className={next ? s.roll : s.torn} aria-hidden="true" />
+          </section>
+        ) : (
+          <section className="mat-paper aged rounded-[var(--r-md)] p-[var(--s5)]">
+            <div className="overflow-x-auto">
+              {lines}
+            </div>
+            {older}
+          </section>
+        )
+      )}
+
+      {/* Always mounted, so what a read came back with is announced when it
+          changes, an empty answer included. */}
+      <div ref={trailEndRef} tabIndex={-1} role="status" className={newLook ? s.said : undefined}>
+        {loadState === 'loaded' && (
+          <p {...hang('mat-paper note-torn t-typed rounded-[var(--r-sm)] p-[var(--s4)] text-[length:var(--t-sm)]', s.slip, true)}>
+            {trailStatus}
+          </p>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <main className="room room--file min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <header className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]">
+      <header {...hang('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.masthead)}>
+        <div {...hang('mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]', s.top)}>
           <div>
             <p className="t-eyebrow">Audit &amp; Change Trace</p>
-            <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
               Audit Trace
             </h1>
             {/* The ledger has no 'why' field. pilot.audit_events records the
@@ -266,162 +468,25 @@ function AuditTrace() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]', s.room)}>
         <DevelopmentPipelineBanner currentStage="audit" />
 
-        <section aria-label="Audit trace status" className="flex flex-wrap gap-[var(--s3)]">
-          {stats.map((item) => (
-            <span key={item.label} className="plaque">
-              {item.label.toUpperCase()}: {item.value.toUpperCase()}
-            </span>
-          ))}
-        </section>
-
-        <form
-          onSubmit={applyFilter}
-          aria-label="Filter the audit trail"
-          className="mat-paper flex flex-wrap items-end gap-[var(--s3)] rounded-[var(--r-sm)] p-[var(--s4)]"
-        >
-          <label className="t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]">
-            Entity type (exact, for example session)
-            <input
-              ref={firstFieldRef}
-              type="text"
-              value={draft.entity_type}
-              onChange={(event) => setDraft((value) => ({ ...value, entity_type: event.target.value }))}
-              className="input mt-[var(--s1)] w-full"
-            />
-          </label>
-          <label className="t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]">
-            Entity ID (exact)
-            <input
-              type="text"
-              value={draft.entity_id}
-              onChange={(event) => setDraft((value) => ({ ...value, entity_id: event.target.value }))}
-              className="input mt-[var(--s1)] w-full"
-            />
-          </label>
-          <button type="submit" className="btn">
-            Apply filter
-          </button>
-          {filtered && loadState !== 'dropped' && (
-            <button ref={clearButtonRef} type="button" onClick={clearFilter} className="btn">
-              Clear filter
-            </button>
-          )}
-        </form>
-
-        {/* .t-body pins a bone ink tuned for leather, and this line stands
-            directly on the room's cork wall with no panel under it. The ink
-            goes on a child span for the same cascade reason /evidence
-            documents: ppbf.css is unlayered, so a utility on the .t-body
-            element itself loses and never lands. */}
-        {loadState === 'loading' && (
-          <p className="t-body" aria-busy="true">
-            <span className="text-[color:var(--hide-900)]">Loading the audit trail...</span>
-          </p>
-        )}
-
-        {/* A failed read and an empty trail must never look the same: one means
-            nothing has happened, the other means we do not know what has. */}
-        {loadState === 'failed' && (
-          <div className="mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s5)]" role="alert">
-            <span className="badge badge--restricted">
-              <i>▲</i>Trail Not Read
-            </span>
-            <p className="t-body mt-[var(--s3)]">
-              The audit trail could not be loaded, so this is not a record of nothing happening -- it is a record of
-              nothing being read.
-            </p>
-            <button type="button" onClick={() => reload(filter)} className="btn btn--ghost mt-[var(--s4)]">
-              Retry loading the audit trail
-            </button>
+        {newLook ? (
+          <div className={s.till}>
+            <div className={s.crest}>{status}</div>
+            {filterForm}
+            <div className={s.lip} aria-hidden="true" />
+            <div className={`${s.out} ${loadState === 'loaded' && events.length > 0 ? s.hung : ''}`}>{out}</div>
           </div>
-        )}
+        ) : (
+          <>
+            {status}
 
-        {loadState === 'refused' && (
-          <div className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]" role="alert">
-            <p className="t-typed text-[length:var(--t-sm)]">
-              Your role cannot read this entity type here, so nothing was read for it.
-            </p>
-          </div>
-        )}
+            {filterForm}
 
-        {loadState === 'dropped' && (
-          <div className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]" role="alert">
-            <p className="t-typed text-[length:var(--t-sm)]">
-              Older events were refused under the current sign-in, so the events shown before were cleared.
-            </p>
-            <button type="button" onClick={() => reload(NO_FILTER)} autoFocus={focusReload} className="btn mt-[var(--s4)]">
-              Load the audit trail again
-            </button>
-          </div>
+            {out}
+          </>
         )}
-
-        {/* Law 4: every row is auditable, so the whole record speaks in the
-            mono voice -- a ruled paper ledger, append-only, no row actions. */}
-        {loadState === 'loaded' && events.length > 0 && (
-          <section className="mat-paper aged rounded-[var(--r-md)] p-[var(--s5)]">
-            <div className="overflow-x-auto">
-              <table className="ledger">
-                <caption className="text-left">Organization Audit Trail</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Timestamp</th>
-                    <th scope="col">Actor</th>
-                    <th scope="col">Role</th>
-                    <th scope="col">Event</th>
-                    <th scope="col">Entity</th>
-                    <th scope="col">Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {events.map((event) => (
-                    <tr key={String(event.audit_id)}>
-                      <td className="whitespace-nowrap">{formatGymDateTimeShort(event.created_at) ?? event.created_at}</td>
-                      <td>{event.actor_account_id ?? 'Not recorded'}</td>
-                      <td>{event.actor_role ?? 'Not recorded'}</td>
-                      <td>
-                        <span className="ledger-val">{event.event_type}</span>
-                      </td>
-                      <td>
-                        {event.entity_type}
-                        <span className="ledger-id block">{event.entity_id}</span>
-                      </td>
-                      <td className="max-w-[34ch] break-words">{formatDetails(event.details)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {olderState === 'failed' && (
-              <p className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)]" role="alert">
-                Older events could not be read. The events above are unchanged. Try again.
-              </p>
-            )}
-            {next && (
-              <button
-                ref={olderButtonRef}
-                type="button"
-                onClick={() => void showOlder()}
-                aria-disabled={olderState === 'loading'}
-                className="btn mt-[var(--s3)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-              >
-                {olderState === 'loading' ? 'Loading older events...' : 'Show older'}
-              </button>
-            )}
-          </section>
-        )}
-
-        {/* Always mounted, so what a read came back with is announced when it
-            changes, an empty answer included. */}
-        <div ref={trailEndRef} tabIndex={-1} role="status">
-          {loadState === 'loaded' && (
-            <p className="mat-paper note-torn t-typed rounded-[var(--r-sm)] p-[var(--s4)] text-[length:var(--t-sm)]">
-              {trailStatus}
-            </p>
-          )}
-        </div>
       </div>
     </main>
   );

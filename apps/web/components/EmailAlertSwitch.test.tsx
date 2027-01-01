@@ -21,6 +21,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import EmailAlertSwitch, { type EmailAlertSwitchStyles } from './EmailAlertSwitch';
 import ProfileSettings from './ProfileSettings';
+import { LOOK_KEY } from './look/looks';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
 
 jest.mock('next/navigation', () => ({
   usePathname: () => '/profile',
@@ -70,6 +72,7 @@ const offered = (userType: string, switchedOn: boolean) => () =>
 
 const originalFetch = global.fetch;
 afterEach(() => {
+  window.localStorage.removeItem(LOOK_KEY);
   global.fetch = originalFetch;
   jest.clearAllMocks();
 });
@@ -417,7 +420,9 @@ test('a save and the read after it both failing leaves the setting unknown: neit
   expect(screen.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'false');
 });
 
+// The class names are the old look's; the locker's own choice size is held in app/profile/profileNewLook.test.tsx.
 test('/profile carries the panel, before "Your sign-in"', async () => {
+  wearTheOldLook();
   global.fetch = jest.fn(async (url: string) => {
     if (String(url).includes(URL_PART)) return offered('parent', false)();
     if (String(url).includes('/api/pilot/profile/me')) {

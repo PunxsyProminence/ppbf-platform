@@ -14,6 +14,7 @@ import { StrictMode, type ReactNode } from 'react';
 
 import { ASSESSMENTS_PAGE, PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
 import CoachAssessmentsPage from './page';
 
 jest.mock('@/components/RoleStandaloneView', () => ({
@@ -105,6 +106,7 @@ let benHistory: unknown[] = [];
 let holdPost: Promise<void> | null = null;
 
 beforeEach(() => {
+  window.localStorage.clear();
   holdAna = null;
   benHistory = [];
   holdPost = null;
@@ -252,6 +254,8 @@ test('shows the one athlete\'s dated history with no total, average or rank', as
 });
 
 test('sends only the families the coach rated', async () => {
+  // The old page's list to pick a rating from; the new one's boxes are in assessmentsNewLook.test.tsx.
+  wearTheOldLook();
   await chooseAthlete();
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Jab System'), { target: { value: '2' } });
@@ -284,6 +288,8 @@ test('a refused save is shown as not saved', async () => {
 });
 
 test('a draft typed for one athlete is cleared when the coach switches athlete', async () => {
+  // The old page's list to pick a rating from; the new one's boxes are in assessmentsNewLook.test.tsx.
+  wearTheOldLook();
   await chooseAthlete();
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Best of 3 (cm)'), { target: { value: '62' } });
@@ -299,6 +305,8 @@ test('a draft typed for one athlete is cleared when the coach switches athlete',
 // REREAD-1 (20D-F3): a test saved here, by this page or by either sibling panel, makes the
 // between-two-tests panel read again (its revision moves); a refused save does not.
 test('a rating saved on the page, and a time or a reading saved in a sibling panel, each move the retest panel to a new revision', async () => {
+  // The old page's list to pick a rating from; the new one's boxes are in assessmentsNewLook.test.tsx.
+  wearTheOldLook();
   await chooseAthlete();
   const revision = () => screen.getByTestId('retest-panel').getAttribute('data-revision');
   expect(revision()).toBe('0');
