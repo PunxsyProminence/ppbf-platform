@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
+import { playGymSound } from './useGymSound';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
 /** The schedule read from today's gym day on (SCHEDWIN-1); no limit if the day cannot be told, never an empty one. */
@@ -280,6 +281,8 @@ export function useImHere({ athleteId, schedule, onReload, onMarked }: ImHerePro
       }
       if (result.recorded === false) {
         setAnswers((current) => ({ ...current, [classId]: { readAt: Number.POSITIVE_INFINITY, message: REGISTER_TAKEN } }));
+      } else {
+        playGymSound('accept');
       }
       onMarked?.();
       await onReload();

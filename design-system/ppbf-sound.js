@@ -15,8 +15,10 @@
 
    FIVE RULES, stricter than the visual system's:
 
-   1. OFF BY DEFAULT. Sound is opt-in, always. Browsers already require a user
-      gesture before audio can start, so a page that wants sound must ask.
+   1. OFF ON ANYONE'S OWN DEVICE until they ask. The gym's own screens, its TV
+      and its marked tablets, start with sound on (Jason 2026-12-26: sound on
+      for the gym TV and the coach tablet, phones quiet unless switched on).
+      Most browsers want a press before audio can start; some TVs do not.
 
    2. NEVER THE ONLY CHANNEL. Law 3 does not stop applying because the channel
       is audio. Every sound accompanies a visible change — a stamp, a badge, a
@@ -28,10 +30,8 @@
       Never hover, never focus, never keystrokes. UI chrome that clicks is how
       a tool starts feeling like a toy, and this one holds medical clearances.
 
-   4. THE FLOOR IS LOUD. A gym floor at session time drowns a tablet speaker,
-      so floor kiosks should generally leave this off and lean on the visual
-      channel that already carries the whole message. Sound earns its place on
-      quiet surfaces: the office, the clinic, an after-hours kiosk.
+   4. THE FLOOR IS LOUD. A gym floor at session time can drown a tablet
+      speaker, so the visual channel always carries the whole message there too.
 
    5. ONE AT A TIME, AND SHORT. Nothing here runs past ~1.2s, and an overlapping
       call is dropped rather than stacked. A queue of chimes is noise. A
@@ -55,7 +55,7 @@
      import '@/../../design-system/ppbf-sound.js';
      const snd = new window.PPBFSound();
 
-   Voices: 'bell' 'stamp' 'latch' 'accept' 'refuse' 'knock'
+   Voices: 'bell' 'stamp' 'latch' 'accept' 'refuse' 'knock' 'chalk' 'card'
    ========================================================================= */
 (function () {
 'use strict';
@@ -95,26 +95,34 @@ class PPBFSound {
   /** True once audio is actually live and play() can make noise. */
   get running() { return this.#enabled && this.#ctx?.state === 'running'; }
 
+  #open() {
+    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Ctor) throw new Error('Web Audio unavailable');
+    if (!this.#ctx) {
+      this.#ctx = new Ctor();
+      this.#master = this.#ctx.createGain();
+      this.#master.connect(this.#ctx.destination);
+    }
+  }
+
+  #start() {
+    this.#master.gain.value = this.volume;
+    for (const url of this.#recordingUrls.values()) this.#loadRecording(url);
+    this.#enabled = true;
+  }
+
   /**
    * Turn sound on. MUST be called from inside a user gesture.
-   * Resolves true if audio is live afterwards.
+   * Resolves true if audio is live afterwards. remember: false leaves the
+   * stored choice as it is: nobody asked, the screen is one of the gym's own.
    */
-  async enable() {
+  async enable({ remember = true } = {}) {
     try {
-      const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
-      if (!Ctor) throw new Error('Web Audio unavailable');
-
-      if (!this.#ctx) {
-        this.#ctx = new Ctor();
-        this.#master = this.#ctx.createGain();
-        this.#master.connect(this.#ctx.destination);
-      }
-      if (this.#ctx.state === 'suspended') await this.#ctx.resume();
-      this.#master.gain.value = this.volume;
-      for (const url of this.#recordingUrls.values()) this.#loadRecording(url);
-
-      this.#enabled = true;
-      writeStoredPreference(true);
+      this.#open();
+      // Not only 'suspended': an iPad that was locked comes back 'interrupted'.
+      if (this.#ctx.state !== 'running') await this.#ctx.resume();
+      this.#start();
+      if (remember) writeStoredPreference(true);
       return this.#ctx.state === 'running';
     } catch {
       // No Web Audio (old browser, locked-down kiosk). Stay silent — rule 2
@@ -124,11 +132,31 @@ class PPBFSound {
     }
   }
 
+  /**
+   * Sound with no press, where this browser allows it (a TV's may). Elsewhere
+   * false within a second, and the next press starts it. Stores nothing.
+   */
+  async enableUnpressed() {
+    try {
+      this.#open();
+      // A browser that wants a press leaves this promise waiting for one, so it is not waited for.
+      if (this.#ctx.state !== 'running') Promise.resolve(this.#ctx.resume()).catch(() => {});
+      for (let i = 0; i < 10 && this.#ctx.state !== 'running'; i++) {
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      if (this.#ctx.state !== 'running') return false;
+      this.#start();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** @param {boolean} on */
-  async setEnabled(on) {
-    if (on) return this.enable();
+  async setEnabled(on, { remember = true } = {}) {
+    if (on) return this.enable({ remember });
     this.#enabled = false;
-    writeStoredPreference(false);
+    if (remember) writeStoredPreference(false);
     if (this.#master) this.#master.gain.value = 0;
     return false;
   }
@@ -195,6 +223,8 @@ class PPBFSound {
       case 'accept': this.#busyUntil = now + this.#accept(); return true;
       case 'refuse': this.#busyUntil = now + this.#refuse(); return true;
       case 'knock':  this.#busyUntil = now + this.#knock();  return true;
+      case 'chalk':  this.#busyUntil = now + this.#chalk();  return true;
+      case 'card':   this.#busyUntil = now + this.#card();   return true;
       default: return false;
     }
   }
@@ -227,7 +257,7 @@ class PPBFSound {
 
   /* A burst of filtered noise — the transient of a physical impact. Without
      it a "thud" is just a low sine, which reads as a video game. */
-  #noise({ dur, cutoff = 1400, type = 'lowpass', peak = 0.5, q = 0.8, delay = 0 }) {
+  #noise({ dur, cutoff = 1400, to = null, type = 'lowpass', peak = 0.5, q = 0.8, delay = 0 }) {
     const t = this.#ctx.currentTime + delay;
     const rate = this.#ctx.sampleRate;
     const len = Math.max(1, Math.ceil(rate * dur));
@@ -240,6 +270,7 @@ class PPBFSound {
     const filt = this.#ctx.createBiquadFilter();
     filt.type = type;
     filt.frequency.setValueAtTime(cutoff, t);
+    if (to) filt.frequency.exponentialRampToValueAtTime(to, t + dur);   // a stroke, not a hit
     filt.Q.value = q;
     const g = this.#env(dur, peak, delay);
     src.connect(filt);
@@ -258,7 +289,7 @@ class PPBFSound {
     return audio.duration;
   }
 
-  /* --- the six voices. Each returns its duration in seconds. ------------ */
+  /* --- the eight voices. Each returns its duration in seconds. ------------ */
 
   /** The round bell. Struck bronze: inharmonic partials, long tail. */
   #bell() {
@@ -310,6 +341,21 @@ class PPBFSound {
       this.#noise({ dur: 0.05, cutoff: 1800, type: 'bandpass', peak: 0.80, q: 3.0, delay });
       this.#tone({ freq: 340, dur: 0.06, type: 'triangle', peak: 0.30, delay });
     }
+    return 0.26;
+  }
+
+  /** A mark in chalk: the short stroke, then the long one. */
+  #chalk() {
+    this.#noise({ dur: 0.07, cutoff: 3400, type: 'bandpass', peak: 1.00, q: 1.6 });
+    this.#noise({ dur: 0.13, cutoff: 4300, to: 5600, type: 'bandpass', peak: 1.20, q: 1.8, delay: 0.085 });
+    this.#tone({ freq: 2350, dur: 0.02, type: 'triangle', peak: 0.12 });
+    return 0.22;
+  }
+
+  /** A card turned over and laid down. */
+  #card() {
+    this.#noise({ dur: 0.16, cutoff: 1500, to: 5200, type: 'bandpass', peak: 0.80, q: 0.7 });
+    this.#noise({ dur: 0.05, cutoff: 700, type: 'lowpass', peak: 1.40, delay: 0.20 });
     return 0.26;
   }
 }
