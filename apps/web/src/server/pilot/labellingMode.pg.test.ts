@@ -558,6 +558,23 @@ describe('start', () => {
   });
 });
 
+test('an admin here who coaches in another gym, on a Microsoft sign-in, starts a mode that opens', async () => {
+  // The start ends the full session, so a labelling session that then opened nothing would sign them out.
+  const VISITOR = 'admin-lm-visiting';
+  await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-lm-elsewhere', 'Elsewhere', 'active') on conflict do nothing`);
+  await client.query(`insert into pilot.accounts (account_id, login_email, auth_provider, role, organization_id, active_flag) values ($1, 'visiting@example.org', 'microsoft', 'coach', 'org-lm-elsewhere', true)`, [VISITOR]);
+  await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, 'org-lm-elsewhere', 'coach', true), ($1, $2, 'organization_admin', true)`, [VISITOR, ORG]);
+  await setOwnLabellerCredential({ organizationId: ORG, accountId: VISITOR, displayName: 'Visiting admin', pin: '7391' });
+  try {
+    const started = await startModeRoute(request('POST', await fullSession(VISITOR, 'microsoft')));
+    expect(started.status).toBe(200);
+    const token = started.cookies.get(PILOT_SESSION_COOKIE)!.value;
+    expect(await (await modeStateRoute(request('GET', token))).json()).toMatchObject({ mode: 'labelling', display_name: 'Visiting admin' });
+  } finally {
+    await client.query('delete from pilot.organization_memberships where account_id = $1', [VISITOR]);
+  }
+});
+
 describe('state', () => {
   test('a labelling session sees its labeller, its end and the picker; a full session sees {mode: full}', async () => {
     const { token, fullToken } = await startMode(COACH_A);

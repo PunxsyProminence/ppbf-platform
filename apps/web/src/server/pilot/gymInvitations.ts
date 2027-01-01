@@ -271,7 +271,7 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
     }
 
     if (accept) {
-      const verdict = gymOpensTo(login, principal.signInMethod, asked.role);
+      const verdict = gymOpensTo(login, principal.signInMethod, asked.role, false);
       if (!verdict.opens) throw gymRefusal(verdict, 'accept');
       const guardian = await client.query<{ elsewhere: boolean }>(
         `select ${GUARDIAN_IN_ANOTHER_GYM_SQL} as elsewhere`,

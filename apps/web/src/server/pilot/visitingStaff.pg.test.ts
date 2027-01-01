@@ -138,6 +138,18 @@ describe('1. a safety alert of this gym', () => {
     expect(await alerts(COACH)).toEqual(refused(reason));
   });
 
+  test('reaches the admin here who coaches at home: a Microsoft sign-in opens this gym to them', async () => {
+    await roleInGymB('organization_admin');
+    expect(await alerts(COACH)).toMatchObject(SENT);
+    // At home the home role decides, and there no sign-in would open it.
+    await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, GYM_B]);
+    try {
+      expect(await alerts(COACH)).toEqual(refused('sign_in_off'));
+    } finally {
+      await db.query('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, GYM_A]);
+    }
+  });
+
   test('does not reach a coach who was never a member here', async () => {
     expect(await alerts(STRANGER)).toEqual(refused('sign_in_off'));
   });

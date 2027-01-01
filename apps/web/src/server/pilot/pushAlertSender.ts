@@ -51,7 +51,7 @@
 
 import { generateRequestDetails } from 'web-push';
 
-import { sessionCredentialFits } from './auth';
+import { sessionCredentialFits, visitingSessionFits } from './auth';
 import type { PilotRole } from './contracts';
 import { pinLoginPermitted } from './credentialPolicy';
 import { isLoopbackPostgresConnectionString, query, queryOne } from './db';
@@ -127,6 +127,7 @@ interface Person {
   active_flag: boolean;
   account_deleted: boolean;
   home_role: string;
+  at_home: boolean;
   auth_provider: string;
   is_platform_owner: boolean;
   holds_board_seat: boolean;
@@ -141,7 +142,7 @@ async function recheck(row: ClaimedPushAlertSend, dependencies: PushAlertSenderD
   const now = dependencies.now();
   const person = await queryOne<Person>(
     `select a.active_flag, ${accountDeletedSql('a')} as account_deleted,
-            a.role as home_role, a.auth_provider,
+            a.role as home_role, a.organization_id = $1 as at_home, a.auth_provider,
             a.is_platform_owner,
             exists (select 1 from pilot.board_seats bs
                      where bs.organization_id = $1 and bs.account_id = a.account_id) as holds_board_seat,
@@ -209,7 +210,9 @@ function signInIsOn(row: ClaimedPushAlertSend, person: Person): boolean {
     && (!pinLoginPermitted({ role: sessionRole }, pinContext) || !pinLoginPermitted({ role: homeRole }, pinContext))) {
     return false;
   }
-  return sessionCredentialFits({ homeRole, sessionRole, isPlatformOwner: person.is_platform_owner });
+  const pairing = { homeRole, sessionRole, isPlatformOwner: person.is_platform_owner };
+  // Away from home they can open this gym on a Microsoft sign-in, so it counts.
+  return person.at_home ? sessionCredentialFits(pairing) : visitingSessionFits({ ...pairing, signInMethod: 'microsoft' });
 }
 
 type Answer = { readonly took: true } | { readonly took: false; readonly gone: boolean; readonly again: boolean; readonly status: number | null; readonly code: string };

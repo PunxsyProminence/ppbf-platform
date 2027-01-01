@@ -146,6 +146,29 @@ export function sessionCredentialFits(input: {
 }
 
 /**
+ * The same question in a gym that is not the login's home. No sign-in lands
+ * there: a switch brings the session (gymSwitch.ts), and its row says how it
+ * was signed in. So a Microsoft sign-in is taken for what it is, whatever the
+ * home role asks for: someone who coaches at home may run another gym, and the
+ * Microsoft sign-in is the same one for both roles. Nor is the home role taken
+ * for it: a role that needs Microsoft is not opened by a session signed in any
+ * other way, or by one that does not say. ('labelling_pin' is the labelling
+ * mode's, which only a session that passed here can start.) The roles an
+ * emailed link opens are judged by the home role, as at home.
+ */
+export function visitingSessionFits(input: {
+  homeRole: PilotRole;
+  sessionRole: PilotRole;
+  isPlatformOwner: boolean;
+  signInMethod: SignInMethod | null;
+}): boolean {
+  if (requiredCredentialFor({ role: input.sessionRole }) !== 'microsoft') return sessionCredentialFits(input);
+  return (input.signInMethod === 'microsoft' || input.signInMethod === 'labelling_pin')
+    && input.homeRole !== 'athlete'
+    && (input.sessionRole !== 'platform_owner' || sessionCredentialFits(input));
+}
+
+/**
  * The role on the account's ACTIVE membership in its home organization, as a
  * scalar subselect over pilot.accounts `alias`. Every sign-in mints its session
  * in the home organization, and resolvePrincipal reads the session's role from
@@ -774,12 +797,13 @@ async function readSession(
   }
 
   // The session was signed in under the home role's credential; the
-  // membership role may not need a stronger one (sessionCredentialFits).
-  if (!sessionCredentialFits({
-    homeRole: row.home_role,
-    sessionRole: row.role,
-    isPlatformOwner: row.is_platform_owner,
-  })) {
+  // membership role may not need a stronger one (sessionCredentialFits), or in
+  // another gym than the home one, than the session itself was signed in with.
+  const pairing = { homeRole: row.home_role, sessionRole: row.role, isPlatformOwner: row.is_platform_owner };
+  const fits = organizationId === row.home_organization_id
+    ? sessionCredentialFits(pairing)
+    : visitingSessionFits({ ...pairing, signInMethod: row.sign_in_method ?? null });
+  if (!fits) {
     console.warn('pilot-auth session refused: membership role does not fit its sign-in', {
       accountId: row.account_id,
       organizationId,
