@@ -13,8 +13,11 @@
  * (nested object literals by their own keys, a spread by its name) and the
  * expression it takes its actor from; readMedicalStatusOnFile's returned keys,
  * which are spread into entries as `onFile`; and every literal that inserts
- * into the table. A call that passes its state in a variable is recorded as
- * that variable's name, which would have to be added here by hand.
+ * into, updates or deletes from the table. The helper is found by its name,
+ * called alone or as a property (`mod.writeShadowAuditEntry`); an import of it
+ * under another name fails the test. A call that passes its state in a
+ * variable is recorded as that variable's name, which would have to be added
+ * here by hand. SQL outside these directories (infra/) is not read.
  */
 
 import fs from 'node:fs';
@@ -57,10 +60,13 @@ function shape(node: ts.Expression): string {
 function scan(file: string, text: string) {
   const entries: string[] = [];
   const onFile: string[] = [];
-  const inserts: string[] = [];
+  const writes: string[] = [];
+  const aliases: string[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node) && node.expression.getText() === 'writeShadowAuditEntry') {
-      const input = node.arguments[1];
+    const callee = ts.isCallExpression(node) ? node.expression : null;
+    if (callee && (ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '') === 'writeShadowAuditEntry') {
+      const call = node as ts.CallExpression;
+      const input = call.arguments[1];
       if (!input || !ts.isObjectLiteralExpression(input)) {
         entries.push(`unread: ${input?.getText() ?? 'none'}`);
       } else {
@@ -80,14 +86,19 @@ function scan(file: string, text: string) {
       };
       visitReturn(node);
     }
-    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node))
-      && /insert\s+into\s+pilot\.shadow_audit_entries\b/i.test(node.text)) {
-      inserts.push(path.relative(WEB_ROOT, file));
+    if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === 'writeShadowAuditEntry' && node.propertyName) {
+      aliases.push(`${node.propertyName.text} as ${node.name.text}`);
+    }
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)
+      || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      for (const match of node.text.matchAll(/\b(insert\s+into|update|delete\s+from)\s+pilot\.shadow_audit_entries\b/gi)) {
+        writes.push(`${path.relative(WEB_ROOT, file)}: ${match[1].toLowerCase().replace(/\s+/g, ' ')}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(parseSource(file, text));
-  return { entries, onFile, inserts };
+  return { entries, onFile, writes, aliases };
 }
 
 const F2 = '{draftId, generatedBy, modelUsed, requestedByAccountId, sourceFormulaResultId, sourceComputedAt, inputObservationIds, '
@@ -134,7 +145,10 @@ describe("what SHADOW's decision log keeps, for the purge", () => {
     expect(scan('a.ts', "writeShadowAuditEntry(client, { entityType: 'x', actorAccountId: who, afterState: { a: 1, ...b, c: { d: 2 } } });").entries)
       .toEqual(["entityType 'x'; actorAccountId who; afterState {a, ...b, c: {d}}"]);
     expect(scan('b.ts', 'writeShadowAuditEntry(client, input);').entries).toEqual(['unread: input']);
-    expect(scan('c.mjs', "q('insert into pilot.shadow_audit_entries (a) values ($1)');").inserts).toEqual(['c.mjs']);
+    expect(scan('c.mjs', "q('insert into pilot.shadow_audit_entries (a) values ($1)');").writes).toEqual(['c.mjs: insert into']);
+    expect(scan('d.ts', 'q(`select ${a} from x; update pilot.shadow_audit_entries set b = 1`);').writes).toEqual(['d.ts: update']);
+    expect(scan('e.ts', "mod.writeShadowAuditEntry(client, { entityType: 'y', afterState: { a } });").entries).toEqual(["entityType 'y'; afterState {a}"]);
+    expect(scan('f.ts', "import { writeShadowAuditEntry as log } from './shadowAuditEntries';").aliases).toEqual(['writeShadowAuditEntry as log']);
   });
 
   test(`each writer keeps what the purge knows; if this fails, ${CHECK}`, () => {
@@ -147,7 +161,12 @@ describe("what SHADOW's decision log keeps, for the purge", () => {
     expect(spread).toEqual(['src/server/pilot/shadowRecommendations.ts: {medicalStatusOnFile, medicalStatusId, medicalStatusExpiresAt}']);
   });
 
-  test(`only the helper inserts into the log; if this fails, ${CHECK}`, () => {
-    expect(found.flatMap((row) => row.inserts)).toEqual(['src/server/pilot/shadowAuditEntries.ts']);
+  test(`only the helper writes an entry, only the purge changes one, and nothing calls the helper by another name; if this fails, ${CHECK}`, () => {
+    expect(found.flatMap((row) => row.writes).sort()).toEqual([
+      'scripts/pilot-cleanup-deleted-data.mjs: delete from',
+      'scripts/pilot-cleanup-deleted-data.mjs: update',
+      'src/server/pilot/shadowAuditEntries.ts: insert into',
+    ]);
+    expect(found.flatMap((row) => row.aliases)).toEqual([]);
   });
 });

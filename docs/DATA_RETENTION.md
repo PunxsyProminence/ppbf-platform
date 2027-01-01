@@ -411,11 +411,11 @@ library drill included; and a workout's name as copied when it is issued, into t
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
 option went past it), counts of earlier work, the options and the outcome. The maker and the day still match the
 decision's entry in SHADOW's decision log (`pilot.shadow_audit_entries`), so the cleanup (ALGO-IMPROVE slice 13)
-takes these ids out of the athlete's entries there, and keeps the rest of each entry: their own id (on their medical
-status entries), their medical status's id (on the recommendation and decision entries), and, in a saved SHADOW
-draft's entry, the ids of the draft, its formula result, its input observations and the coach-set limits, and the
-hash of the limit lines; `pilot.audit_events` names the athlete under those limit and observation ids. An entry is
-the athlete's by their id, their status's or their recommendation row's. The trigger
+takes out of the athlete's entries there their own id (on their medical status entries), their medical status's id
+(on the recommendation and decision entries), and, in a saved SHADOW draft's entry, the ids of the draft, its
+formula result, its input observations and the coach-set limits, and the hash of the limit lines, and keeps the
+rest of each entry; `pilot.audit_events` names the athlete under those limit and observation ids. An entry is the
+athlete's by their id, their status's or their recommendation row's. The trigger
 `pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**

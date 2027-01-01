@@ -1550,8 +1550,10 @@ async function deidentifyShadowAuditEntries(client, tables, athlete, athleteLogi
         where e.organization_id = $1 and e.entity_type = 'medical_status' and e.after_state->>'athleteId' = $2
      ), theirs as (
        select e.audit_entry_id, e.after_state as was,
-              e.after_state #- '{athleteId}' #- '{medicalStatusId}' #- '{f2,draftId}' #- '{f2,sourceFormulaResultId}'
-                #- '{f2,inputObservationIds}' #- '{f2,coachSetLimitIds}' #- '{f2,limitsFingerprint}' as kept
+              (case when jsonb_typeof(e.after_state->'f2') = 'object'
+                 then e.after_state #- '{f2,draftId}' #- '{f2,sourceFormulaResultId}' #- '{f2,inputObservationIds}'
+                   #- '{f2,coachSetLimitIds}' #- '{f2,limitsFingerprint}'
+                 else e.after_state end) #- '{athleteId}' #- '{medicalStatusId}' as kept
          from pilot.shadow_audit_entries e
         where e.organization_id = $1 and jsonb_typeof(e.after_state) = 'object'
           and (e.after_state->>'athleteId' = $2

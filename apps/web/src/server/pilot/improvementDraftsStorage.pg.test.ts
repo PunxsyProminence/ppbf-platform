@@ -1069,6 +1069,10 @@ describe('when the athlete goes', () => {
     await named('athlete_body_mass', observation, athlete, { supersedes_observation_id: randomUUID() });
     await entry(ORG, 'recommendation', recommendation, COACH, { status: 'provisional', expiresAt: null, ...onFile(null), f2: f2(limit, observation) });
     await entry(ORG, 'near_miss', randomUUID(), COACH, { severity: 'low', decisionId: null, athleteId: athlete });
+    // The athlete's entries with nothing in them to take out (an entry from before the status spread), or an f2 that
+    // is not an object: the first is not changed or counted, the second loses its status id and keeps its f2.
+    await entry(ORG, 'recommendation', recommendation, COACH, { status: 'expired', expiresAt: null });
+    await entry(ORG, 'recommendation', randomUUID(), COACH, { status: 'provisional', ...onFile(unentered), f2: ['not an object'] });
     // Not the purged athlete's: a neighbour's in the same gym, and the other gym's under the same athlete id and ids.
     const theirs = await statusOf(neighbour);
     const [theirLimit, theirObservation] = [randomUUID(), randomUUID()];
@@ -1128,10 +1132,10 @@ describe('when the athlete goes', () => {
 
     await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, athlete]);
     const dry = await runCleanup(false);
-    expect(dry).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_shadow_audit_entries: 7 }));
+    expect(dry).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_shadow_audit_entries: 8 }));
     expect(await entries()).toEqual(before);
     expect(await runCleanup(true)).toEqual(expect.objectContaining({
-      event: 'retention.cleanup.completed', improvement_drafts_deidentified: 2, shadow_audit_entries_deidentified: 7,
+      event: 'retention.cleanup.completed', improvement_drafts_deidentified: 2, shadow_audit_entries_deidentified: 8,
     }));
     expect((await readRow(draft))?.athlete_id).toMatch(/^anon_/);
     // The list's maker and day still reach the neighbour's entries, and nothing of the purged athlete's.
@@ -1158,11 +1162,11 @@ describe('when the athlete goes', () => {
         && (state.athleteId === athlete || [status, unentered, rowless].includes(state.medicalStatusId as string)
           || (row.entity_type === 'recommendation' && row.entity_id === recommendation));
       const kept = without(state, links);
-      if (state.f2) kept.f2 = without(state.f2 as Record<string, unknown>, draftLinks);
+      if (state.f2 && !Array.isArray(state.f2)) kept.f2 = without(state.f2 as Record<string, unknown>, draftLinks);
       expect(after.get(id)).toEqual(theAthletes ? { ...row, after_state: kept } : row);
-      if (theAthletes) changed += 1;
+      if (theAthletes && JSON.stringify(kept) !== JSON.stringify(state)) changed += 1;
     }
-    expect(changed).toBe(7);
+    expect(changed).toBe(8);
   });
 
   test('an entry the athlete wrote as an athlete goes from the decision log, in the purged gym only', async () => {
