@@ -45,6 +45,7 @@ import {
   checkImprovementLimits, type DrillContact, type ImprovementLimitsInput, type ImprovementLimitsResult, type ImprovementOption,
   type LimitName, type OptionLimits, SCALE_LEVELS, type ScaleLevel, type WorkoutItemContact,
 } from './improvementLimits';
+import { PARKED_DRILL_LINEAGES } from './parkedDrills';
 import type { ShadowAthleteLimits } from './shadowContextBuilder';
 
 /** A behaviour carries its key's skill code (pilot.behaviour_keys.skill_id, never null). */
@@ -243,6 +244,7 @@ export function limitsGate(limits: GatherInput['limits']): ImprovementLimitsResu
   return checkImprovementLimits({ reading: limits.reading, hardOpenDaysIn7: limits.hardOpenDaysIn7, options: [], confirmations: [] });
 }
 
+const isParked = (lineage: string) => Object.hasOwn(PARKED_DRILL_LINEAGES, lineage);
 const isCurrent = (row: { active: boolean; superseded_at: string | null }) => row.active === true && row.superseded_at === null;
 const at = (lineage: string, version: number) => JSON.stringify([lineage, version]);
 const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
@@ -296,6 +298,9 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
 
   const [drillAt, drillHeads] = versions(input.drills, 'duplicate_drill_version');
   const [templateAt, templateHeads] = versions(input.templates, 'duplicate_template_version');
+  // A parked drill (parkedDrills.ts) has no current version here, so no skill code or link brings it in; the next
+  // demand level is guarded below. Earlier work on one is still listed while the gym runs that exact version.
+  for (const lineage of [...drillHeads.keys()]) if (isParked(lineage)) drillHeads.delete(lineage);
   for (const drill of input.drills) {
     if (new Set(drill.scale_levels.map((row) => row.scale_level)).size !== drill.scale_levels.length) throw new Error('duplicate_demand_level');
   }
@@ -322,6 +327,8 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
   const linked = (lineage: string, reason: GatherReason, lineages: Set<string>) => {
     const head = drillHeads.get(lineage);
     if (!suppliedLineages.has(lineage)) throw new Error('linked_drill_not_supplied');
+    // Hidden, which is not the same as having no current version: no note.
+    if (isParked(lineage)) return;
     if (!head) notes.push({ note: 'linked_drill_has_no_current_version', lineage });
     else { addDrill(head, reason); lineages.add(lineage); }
   };
@@ -350,7 +357,7 @@ export function gatherImprovementOptions(input: GatherInput): GatherResult {
       if (!current.scale_levels.some((row) => row.scale_level === next)) {
         notes.push({ note: 'next_demand_level_not_on_drill', lineage: current.lineage_id, version: current.version, demandLevel: next });
       }
-      else { addDrill(current, { via: 'next_demand_level' }, [next]); atNextLevel.add(JSON.stringify([current.version, next])); }
+      else if (!isParked(current.lineage_id)) { addDrill(current, { via: 'next_demand_level' }, [next]); atNextLevel.add(JSON.stringify([current.version, next])); }
       if (head && head.version !== current.version && newer(head, next)) atNextLevel.add(JSON.stringify([head.version, next]));
     }
   } else {

@@ -6,6 +6,7 @@ import {
   type ReferenceLifecycle,
   type ReferenceLifecycleState,
 } from './drillLibraryV3';
+import { NOT_PARKED } from './parkedDrills';
 
 // THE CONSTRAINT LIBRARY (CAP-F-007, lane CONSTR-1): the constraints the gym's
 // drills already use, browsable in one place instead of locked inside one drill
@@ -145,7 +146,8 @@ export async function listConstraintLibrary(organizationId: string): Promise<Con
        on d.organization_id = s.organization_id and d.drill_id = s.drill_id
      where s.organization_id = $1
        and d.active = true
-       and d.superseded_at is null`,
+       and d.superseded_at is null
+       and${NOT_PARKED}`,
     [organizationId],
   );
   const used = levels.filter((row) => (row.constraint_applied ?? '').trim());
