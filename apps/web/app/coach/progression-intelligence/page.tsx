@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import { GapResults, useGapResults } from '@/components/GapResults';
+import { GapWorkReadings } from '@/components/GapWorkReadings';
 import { GapStartDayControl, useGapStartDays } from '@/components/GapStartDay';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -1826,6 +1827,7 @@ export default function CoachProgressionIntelligencePage() {
                         );
                       })() : null}
                       <GapResults gapId={gap.gap_id} gapName={gap.gap_description} results={gapResults} paper={behind ? s.figures : undefined} />
+                      <GapWorkReadings key={`${selectedAthlete}:${gap.gap_id}`} athleteId={dataCurrent ? selectedAthlete : ''} gapId={gap.gap_id} gapName={gap.gap_description} />
                       <GapStartDayControl gapId={gap.gap_id} gapName={gap.gap_description} startDays={startDays} />
                       <RabbitHole
                         anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }}
