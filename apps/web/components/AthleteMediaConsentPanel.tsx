@@ -163,7 +163,7 @@ export default function AthleteMediaConsentPanel() {
   };
 
   return (
-    <section className="space-y-[var(--s3)]" aria-labelledby={headingId}>
+    <section className="space-y-[var(--s3)]" aria-labelledby={headingId} data-kept="">
       <h3 className="t-label" id={headingId}>
         <button
           ref={toggleRef}

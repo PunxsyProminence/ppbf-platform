@@ -575,7 +575,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
   };
 
   return (
-    <section className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]"
+    <section data-kept="" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]"
       aria-label={`Bout records: ${athleteName}`} data-testid="bout-records">
       <h3 className="t-eyebrow">Bout Records: {athleteName}</h3>
 

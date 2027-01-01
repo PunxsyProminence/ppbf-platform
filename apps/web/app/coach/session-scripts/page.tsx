@@ -26,7 +26,7 @@ import { useLinkedDrillText } from '@/components/drills/useLinkedDrillText';
 import SessionScriptEditor, { type SessionScriptEditBecause, type SessionScriptEditOutcome } from './SessionScriptEditor';
 import type { LiveSessionScriptRun, SessionScriptRunRow } from '@/src/server/pilot/sessionScriptRuns';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { plannedContactWords } from '@/src/lib/sessionContactWords';
+import { plannedContactWords, plansContact } from '@/src/lib/sessionContactWords';
 import type {
   SessionScriptBlockRow,
   SessionScriptRow,
@@ -692,7 +692,7 @@ function CoachSessionScripts() {
                 {script.theme.trim() !== '' && (
                   <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{script.theme}</p>
                 )}
-                <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+                <p data-kept={plansContact(script.contact_structure, script.block_contact_levels) ? '' : undefined} className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                   {plannedContactWords(script.contact_structure, script.block_contact_levels)}
                 </p>
                 <button

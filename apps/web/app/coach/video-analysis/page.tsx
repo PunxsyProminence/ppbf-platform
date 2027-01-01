@@ -1263,7 +1263,7 @@ export default function CoachVideoAnalysisPage() {
         {rebuilt && !activeVideo ? <div className={`${s.screen} ${s.blank}`} aria-hidden="true"><i /></div> : null}
 
         <div className={wear('grid gap-[var(--s5)] lg:grid-cols-2', s.beside)}>
-          <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.ticket)} data-paper={paper}>
+          <section data-kept="" className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.ticket)} data-paper={paper}>
             <h2 className={small}>Upload Session Footage</h2>
             {/* Recording is a LINK, not a button that opens a recorder here.
                 Permissions-Policy is a per-response header and this document
@@ -1335,7 +1335,7 @@ export default function CoachVideoAnalysisPage() {
           </section>
         </div>
 
-        <section className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.table)}>
+        <section data-kept="" className={wear('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.table)}>
           <h2 ref={footageHeadingRef} tabIndex={-1} className={small}>Session footage</h2>
           {videoError ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{videoError}</p> : null}
           {!videoError && videos.length === 0 ? (
