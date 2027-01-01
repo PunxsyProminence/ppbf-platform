@@ -2,6 +2,8 @@
 
 import MentalSkillsSubjectPanel, { entriesFrom, getJson, type SubjectLoaders } from '@/components/MentalSkillsSubjectPanel';
 import type { MentalGoal, MentalSkillsData } from '@/components/MentalSkillsView';
+import m from '@/components/HeadGameMirror.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { VISIBILITY_LINES } from '@/src/lib/mentalSkills/content';
 import BackHome from '@/components/BackHome';
@@ -44,6 +46,11 @@ const LOADERS: SubjectLoaders = {
 };
 
 export default function CoachMentalSkillsPage() {
+  // The page's own drawing in the new look: the mirror fighters shadow-box in. One page, two drawings: the reads, the
+  // actions and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('headGame') === 'new';
+  const hang = (old: string, glass: string, paper = false) =>
+    newLook ? { className: glass, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -52,18 +59,19 @@ export default function CoachMentalSkillsPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', m.page)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', m.top)}>
           <p className="t-eyebrow">Athlete Development</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Mental Skills</h1>
-          <div className="mt-[var(--s3)]"><BackHome /></div>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{VISIBILITY_LINES.coach}</p>
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Mental Skills</h1>
+          <div {...hang('mt-[var(--s3)]', m.back)}><BackHome /></div>
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', m.seen, true)}>{VISIBILITY_LINES.coach}</p>
         </header>
         <MentalSkillsSubjectPanel
           loaders={LOADERS}
           pickerLabel="Which athlete"
           noneText="No athletes to show right now."
           rosterErrorText="Your athletes could not be loaded. Reload and try again."
+          mirror={newLook}
         />
       </div>
     </RoleStandaloneView>

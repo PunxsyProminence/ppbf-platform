@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
 import DevelopmentBlockPlanView, { type PlanBlock } from '@/components/DevelopmentBlockPlanView';
+import s from '@/components/PlanCalendar.module.css';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
 
@@ -38,6 +40,9 @@ const TARGET_KIND_LABEL: Record<BlockTarget['kind'], string> = {
 };
 
 export default function AthleteDevelopmentBlocksPage() {
+  const newLook = useRoomLook('myBlocks') === 'new';
+  const hang = (old: string, drawn: string, paper = false) =>
+    newLook ? { className: drawn, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [blocks, setBlocks] = useState<AthletePlanBlock[]>([]);
   /* Four states, not two. A failed read rendered as an empty list would tell
      an athlete their coach has not planned anything for them, which this read
@@ -75,17 +80,17 @@ export default function AthleteDevelopmentBlocksPage() {
       allowedRoles={['athlete']}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', s.room)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Athlete Development</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">My Development Plan</h1>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>My Development Plan</h1>
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', 't-body')}>
             What your coach is working on with you over the next several weeks, in their words.
             Your guardian can see this too. If something here does not match what you understood,
             that is worth saying to your coach — this is the plan, not a score, and nothing on this
             page grades you.
           </p>
-          <Link href="/athlete/dashboard" className="btn btn--ghost mt-[var(--s4)]">
+          <Link href="/athlete/dashboard" className={newLook ? 'btn btn--ghost' : 'btn btn--ghost mt-[var(--s4)]'}>
             Back to your workspace
           </Link>
         </header>
@@ -95,15 +100,15 @@ export default function AthleteDevelopmentBlocksPage() {
             derived: no countdown, no weeks-out figure. Shown only for a block
             that names one; a block with none says nothing here. */}
         {state === 'loaded' && blocks.some((block) => block.target) && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="preparing-for-heading">
-            <h2 id="preparing-for-heading" className="t-eyebrow">Preparing for</h2>
-            <ul className="space-y-[var(--s3)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]', s.events)} data-own={newLook || undefined} aria-labelledby="preparing-for-heading">
+            <h2 id="preparing-for-heading" {...hang('t-eyebrow', s.tape)}>Preparing for</h2>
+            <ul {...hang('space-y-[var(--s3)]', s.tickets)}>
               {blocks.filter((block) => block.target).map((block) => {
                 const target = block.target as BlockTarget;
                 return (
-                  <li key={block.block_id} className="space-y-[var(--s1)]">
-                    <p className="t-body m-0 font-semibold">{target.name}</p>
-                    <p className="t-muted m-0">
+                  <li key={block.block_id} {...hang('space-y-[var(--s1)]', s.ticket, true)}>
+                    <p {...hang('t-body m-0 font-semibold', s.event)}>{target.name}</p>
+                    <p className={newLook ? undefined : 't-muted m-0'}>
                       {TARGET_KIND_LABEL[target.kind]}
                       {' · '}
                       {formatGymDay(target.date) ?? target.date}
@@ -113,7 +118,7 @@ export default function AthleteDevelopmentBlocksPage() {
                       {block.title}
                     </p>
                     {target.status === 'cancelled' && (
-                      <p className="t-body m-0 font-semibold">This event was cancelled.</p>
+                      <p {...hang('t-body m-0 font-semibold', s.off)}>This event was cancelled.</p>
                     )}
                   </li>
                 );
@@ -124,18 +129,19 @@ export default function AthleteDevelopmentBlocksPage() {
 
         {/* 21B-F2: the plan is shown; only the event is missing. */}
         {state === 'loaded' && blocks.some((block) => block.target_unreadable) && (
-          <p className="t-body m-0" role="status">
+          <p {...hang('t-body m-0', `${s.slip} ${s.unread}`, true)} role="status">
             The event this plan is working toward could not be read right now. Reload to try again.
           </p>
         )}
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-eyebrow">Blocks</h2>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', s.plan)} data-own={newLook || undefined}>
+          <h2 {...hang('t-eyebrow', s.tape)}>Blocks</h2>
           <DevelopmentBlockPlanView
             blocks={blocks}
             state={state}
             subjectLabel="your plan"
             emptyMessage="Your coach has not written a development plan for you yet. That is normal — plans are written when a coach is planning a stretch of weeks, not for every session."
+            calendar={newLook ? {} : undefined}
           />
         </section>
       </div>

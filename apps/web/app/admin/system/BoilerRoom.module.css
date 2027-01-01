@@ -1,0 +1,99 @@
+/* SYSTEM: the boiler room. One pipe runs down past every sheet of the log, with a flange and a valve at each. There is no
+   gauge and no lamp: the page has no reading, and says so in words. Two people come here, the platform's owner and a gym's
+   admin, each to sheets of their own; both stand in this room. Drawn here; no photograph, no logo. Buttons, fields and
+   the rows of a table are the house look's. A DESK ROOM. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 46px; max-width: 1560px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, textarea), .write > p { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.room td, .room li { overflow-wrap: anywhere; }
+
+@media screen {
+  .room > header > p { max-width: 82ch; font-size: 20px; line-height: 1.45; }
+
+  /* A sheet of the log, and the length of pipe it hangs from. */
+  .sheet.sheet { --iron: linear-gradient(90deg, #120c08, #6d6a62 22%, #b7b3a6 36%, #57534b 62%, #15100c); position: relative; min-width: 0; margin-left: 74px; padding: 30px 28px 34px; border: 3px solid #17100b; background: #e6dcc0 url('/look/bone.webp') 0 0 / 512px; box-shadow: inset 0 0 34px rgb(120 84 40 / .26), 0 13px 20px rgb(0 0 0 / .6); }
+  .sheet::before { content: ''; position: absolute; z-index: -1; top: -46px; bottom: -3px; left: -62px; width: 26px; background: var(--iron); box-shadow: 0 0 0 2px #0c0806, 7px 8px 9px rgb(0 0 0 / .6); }
+  .sheet:last-child::before { bottom: 0; border-radius: 0 0 6px 6px; }
+  /* The flange, the arm to the sheet, and the wheel of the valve. Nothing on it says open or shut. */
+  .sheet::after {
+    content: ''; position: absolute; z-index: -1; top: 14px; left: -88px; width: 88px; height: 78px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 88 78'%3E%3Cpath d='M50 30h38v18H50z' fill='%2357534b' stroke='%230c0806' stroke-width='3'/%3E%3Cpath d='M52 34h36' stroke='%23b7b3a6' stroke-width='4'/%3E%3Cpath d='M19 2h40v11H19zM19 65h40v11H19z' fill='%236d6a62' stroke='%230c0806' stroke-width='3'/%3E%3Cg fill='%23d9d6cc'%3E%3Ccircle cx='25' cy='7.5' r='2'/%3E%3Ccircle cx='53' cy='7.5' r='2'/%3E%3Ccircle cx='25' cy='70.5' r='2'/%3E%3Ccircle cx='53' cy='70.5' r='2'/%3E%3C/g%3E%3Ccircle cx='39' cy='39' r='24' fill='none' stroke='%230c0806' stroke-width='12'/%3E%3Cg stroke='%230c0806' stroke-width='10'%3E%3Cpath d='M39 16v46M19 27.500l40 23M19 50.500l40-23'/%3E%3C/g%3E%3Ccircle cx='39' cy='39' r='24' fill='none' stroke='%238d1f16' stroke-width='7'/%3E%3Cg stroke='%238d1f16' stroke-width='5'%3E%3Cpath d='M39 16v46M19 27.500l40 23M19 50.500l40-23'/%3E%3C/g%3E%3Cpath d='M22 25a22 22 0 0 1 22-7' fill='none' stroke='%23d9705f' stroke-width='2.500'/%3E%3Ccircle cx='39' cy='39' r='7' fill='%23b7b3a6' stroke='%230c0806' stroke-width='3'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  /* The name stamped on a plate riveted to the head of the sheet. */
+  .plate.plate { --ink: #fff4d9; position: relative; isolation: isolate; width: fit-content; max-width: 100%; margin: 0; padding: 12px 38px 11px; border: 3px solid #17100b; outline: 2px solid #8f8b80; outline-offset: -8px; font-size: 27px; }
+  .plate::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 20px 50%, #d9d6cc 0 3px, #4a463e 4px 5px, transparent 6px), radial-gradient(circle at calc(100% - 20px) 50%, #d9d6cc 0 3px, #4a463e 4px 5px, transparent 6px), linear-gradient(#2a2520, #17120e); }
+  .sub { margin-top: 30px; font-size: 24px; }
+  .sheet > :is(p, ol, ul) { max-width: 92ch; margin-top: 16px; font-size: 19.5px; line-height: 1.45; }
+  .sheet code { font-size: 18px; overflow-wrap: anywhere; }
+  .sheet > form { margin-top: 20px; }
+  .sheet > form :is(input, select, textarea), .sheet > form label { font-size: 18.5px; }
+  .write { max-width: 900px; padding: 22px 22px 26px; border: 3px solid #17100b; background: #fbf6e8; }
+  .write > h3 { font-size: 25px; }
+  .write > div { margin-top: 16px; }
+  .write > p { font-size: 19px; line-height: 1.4; }
+  .write :is(input, select, textarea) { width: 100%; min-width: 0; }
+  .write > div > div { flex: 1 1 260px; min-width: 0; }
+
+  .sheet > table { width: 100%; margin-top: 20px; }
+  .sheet > table td { font: 500 17.5px/1.4 var(--font-body); letter-spacing: 0; text-align: left; }
+
+  /* Up to nine columns never fit side by side without breaking words, so each row is a card and every fact has its column's
+     name over it. The head of the table is kept for a screen reader (its roles are written out in Fitted.tsx). */
+  .sheet > table, .sheet > table tbody { display: block; }
+  .sheet > table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sheet > table tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 0 20px; padding: 14px 0; border-bottom: 3px solid #17100b; }
+  .sheet > table tr:nth-child(2n) { background: rgb(255 253 244 / .5); }
+  .sheet > table td { min-width: 0; padding: 7px 10px; border: 0; }
+  .sheet > table td:first-child { grid-column: 1 / -1; font-size: 19px; }
+  .sheet > table:not([aria-labelledby='system-findings']) td:first-child { font-weight: 800; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(8) { grid-column: 1 / -1; max-width: 110ch; }
+  .sheet > table td::before { display: block; font: 800 16px/1.3 var(--font-body); color: #3b3126; }
+  .sheet > table[aria-labelledby='system-jobs'] td:nth-child(1)::before { content: 'Workflow'; content: 'Workflow' / ''; }
+  .sheet > table[aria-labelledby='system-jobs'] td:nth-child(2)::before { content: 'What it does'; content: 'What it does' / ''; }
+  .sheet > table[aria-labelledby='system-jobs'] td:nth-child(3)::before { content: 'Trigger'; content: 'Trigger' / ''; }
+  .sheet > table[aria-labelledby='system-jobs'] td:nth-child(4)::before { content: 'Status'; content: 'Status' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(1)::before { content: 'Route'; content: 'Route' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(2)::before { content: 'What it does'; content: 'What it does' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(3)::before { content: 'Who calls it'; content: 'Who calls it' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(4)::before { content: 'Gate'; content: 'Gate' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(5)::before { content: 'Roles admitted'; content: 'Roles admitted' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(6)::before { content: 'Writes'; content: 'Writes' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(7)::before { content: 'Athlete data'; content: 'Athlete data' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(8)::before { content: 'Notes'; content: 'Notes' / ''; }
+  .sheet > table[aria-labelledby='system-routes'] td:nth-child(9)::before { content: 'Status'; content: 'Status' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(1)::before { content: 'Finding'; content: 'Finding' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(2)::before { content: 'Domain'; content: 'Domain' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(3)::before { content: 'Tier'; content: 'Tier' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(4)::before { content: 'Status'; content: 'Status' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(5)::before { content: 'Athletes observed'; content: 'Athletes observed' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(6)::before { content: 'Prediction'; content: 'Prediction' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(7)::before { content: 'Limits and other explanations'; content: 'Limits and other explanations' / ''; }
+  .sheet > table[aria-labelledby='system-findings'] td:nth-child(8)::before { content: 'Published research'; content: 'Published research' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(1)::before { content: 'Source'; content: 'Source' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(2)::before { content: 'Identifier'; content: 'Identifier' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(3)::before { content: 'Outcome'; content: 'Outcome' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(4)::before { content: 'Title found'; content: 'Title found' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(5)::before { content: 'Match method'; content: 'Match method' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(6)::before { content: 'Match score'; content: 'Match score' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(7)::before { content: 'Checked'; content: 'Checked' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(8)::before { content: 'Review signal'; content: 'Review signal' / ''; }
+  .sheet > table[aria-labelledby='system-citations'] td:nth-child(9)::before { content: 'Reviewer verification'; content: 'Reviewer verification' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(1)::before { content: 'Source'; content: 'Source' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(2)::before { content: 'Result'; content: 'Result' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(3)::before { content: 'Notice'; content: 'Notice' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(4)::before { content: 'Decision'; content: 'Decision' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(5)::before { content: 'Library passages from this source'; content: 'Library passages from this source' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(6)::before { content: 'Checked'; content: 'Checked' / ''; }
+  .sheet > table[aria-labelledby='system-retractions'] td:nth-child(7)::before { content: 'Action signal'; content: 'Action signal' / ''; }
+  @media (max-width: 767px) {
+    .sheet.sheet { margin-left: 36px; padding: 26px 14px 28px; }
+    .sheet::before { left: -32px; width: 16px; }
+    .sheet::after { left: -48px; top: 26px; width: 56px; height: 50px; }
+    .plate.plate { padding-inline: 32px; font-size: 23px; }
+    .write { padding: 18px 12px 22px; }
+  }
+}
+@media (forced-colors: active) { .sheet.sheet { border: 2px solid; } }
+/* On paper the log is ruled tables. */
+@media print { .room { display: block; padding: 0; } .room > * + * { margin-top: 22px; } .room table { width: 100%; border-collapse: collapse; } .room :is(th, td) { padding: 4px 6px; border: 1px solid #000; text-align: left; vertical-align: top; } .room tr { break-inside: avoid; } }

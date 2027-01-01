@@ -19,6 +19,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react';
 
 import TeachShadowHomePage from './page';
+import { LOOK_KEY } from '@/components/look/looks';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
+// The tests of what the page from before the new look stands on ask for it by name. The bench is benchNewLook.test.tsx.
+afterEach(() => window.localStorage.removeItem(LOOK_KEY));
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -750,6 +755,7 @@ test('the held section never claims anybody watched anything', async () => {
 });
 
 test('a failed read shows an alert and does not render zeros as if the gym had filmed nothing', async () => {
+  wearTheOldLook();
   // A READ THAT DID NOT COME BACK IS NOT AN EMPTY CORPUS. Falling back to zeros
   // would paint a specific and wrong picture of the gym's work -- and would
   // send a coach to film footage they may already have.

@@ -1,0 +1,177 @@
+/* THE COACH'S HOME (CoachHomeBoard.tsx), on the floor's own wood wall: a slate,
+   a clock in a steel box, a brass plate, brass tags on hooks, and four leather
+   doors. Drawn here and in public/class-board; no photograph, no logo. The brass,
+   the iron and the hide are the browser's own noise with a light on it, so each
+   piece shows another part of the sheet and no two match.
+   The words are the workspace's: a colour here is never the only sign. */
+
+.room {
+  --brass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='360'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.011 .016' numOctaves='4' seed='4' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' surfaceScale='3.3' lighting-color='%23f3bf64'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Cpath filter='url%28%23m)' d='M0 0h480v360H0z'/%3E%3C/svg%3E");
+  --iron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='360'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.013 .018' numOctaves='4' seed='9' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' surfaceScale='4.5' lighting-color='%234b4238'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Cpath filter='url%28%23m)' d='M0 0h480v360H0z'/%3E%3C/svg%3E");
+  --hide: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='360'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.16 .2' numOctaves='4' seed='7' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' surfaceScale='2.2' lighting-color='%237d4526'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Cpath filter='url%28%23m)' d='M0 0h520v360H0z'/%3E%3C/svg%3E");
+  --hook: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='46'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%230b0805' stroke-opacity='.55' stroke-width='7' d='M17 9v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%237d776b' stroke-width='6' d='M15 7v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%23efe9da' stroke-width='2.4' d='M14 7v11c0 5 8 6 8 13 0 8-13 8-13 0'/%3E%3C/g%3E%3Ccircle cx='15' cy='7' r='6.5' fill='%237d776b'/%3E%3Ccircle cx='13.4' cy='5.4' r='3' fill='%23efe9da'/%3E%3C/svg%3E");
+  --hook-iron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='46'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%230b0805' stroke-opacity='.55' stroke-width='7' d='M17 9v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%2335302a' stroke-width='6' d='M15 7v11c0 5 8 6 8 13 0 9-15 9-15 0'/%3E%3Cpath stroke='%237b756a' stroke-width='2.4' d='M14 7v11c0 5 8 6 8 13 0 8-13 8-13 0'/%3E%3C/g%3E%3Ccircle cx='15' cy='7' r='6.5' fill='%2335302a'/%3E%3Ccircle cx='13.4' cy='5.4' r='3' fill='%237b756a'/%3E%3C/svg%3E");
+  --stud: #ffe2a0 0 2px, #a87422 3px 6px, #1a0c04 7px, transparent 8px;
+  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto 1fr; gap: 22px 28px; align-items: start; font: 500 var(--t-md)/1.4 var(--font-body); color: #fff4d9;
+}
+.room :is(h2, h3, p, ul, ol, dl, dd, blockquote) { margin: 0; }
+/* Two columns: the slate, today's other classes and the doors; the clock, its plate and the tags. */
+.room > .first { grid-column: 1 / -1; }
+.room > .go { grid-column: 2; grid-row: 2; }
+.room > .slate { grid-column: 1; grid-row: 2 / span 2; align-self: stretch; align-content: start; }
+.room > .rack { grid-column: 2; grid-row: 3 / span 3; }
+.room > .more { grid-column: 1; grid-row: 4; }
+.room > .doors { grid-column: 1; grid-row: 5; }
+/* The app's bar stays at the top of the window, and on a phone there is one at its foot: a control reached by keyboard stops between them. */
+.room :is(a, button), .row button { scroll-margin-block: calc(var(--bar, 150px) + 14px) 90px; }
+
+/* The slate. */
+.slate { display: grid; gap: 12px; min-width: 0; padding: 16px 20px 20px; border: 14px solid #7b5a38; border-image: url('/class-board/board-frame.webp') 36 / 14px stretch; background: #1c1b1a url('/class-board/slate.webp') center / 760px auto padding-box; color: #f6f1e2; box-shadow: 0 8px 14px rgb(0 0 0 / .6), inset 0 0 26px rgb(0 0 0 / .7); overflow-wrap: anywhere; }
+.slate h2 { font: 700 clamp(40px, 4.4vw, 58px)/1 var(--font-hand); }
+.slate h3 { font: 700 clamp(34px, 3.6vw, 48px)/1.05 var(--font-hand); outline-offset: 6px; }
+.slate small { display: block; font: 500 var(--t-md)/1.3 var(--font-body); color: #ddd6c4; }
+.slate :is(.gold, .warn) { color: #ffdc8c; }
+.warn { font-weight: 700; }
+.now { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 3px solid rgb(246 241 226 / .5); font-size: 21px; }
+.workout, .day { display: grid; gap: 10px; }
+.day { padding: 24px 0; }
+.day blockquote { font: 700 clamp(30px, 3.4vw, 44px)/1.1 var(--font-hand); }
+
+.steps { list-style: none; padding: 0; }
+.steps > li { border-bottom: 2px dotted rgb(246 241 226 / .32); }
+.steps > li[aria-current] { background: rgb(255 220 140 / .16); box-shadow: inset 7px 0 0 #ffdc8c; }
+.steps button { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; min-height: 60px; padding: 8px 4px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.steps button > b { font: 400 34px/1 var(--head); text-align: center; color: #ffdc8c; }
+.steps button > span { font: 700 29px/1.08 var(--font-hand); }
+.steps button:hover > span { text-decoration: underline 2px; text-underline-offset: 5px; }
+.steps dl, .steps .note { display: grid; gap: 8px; padding: 2px 8px 14px 78px; }
+.steps dt { font-weight: 800; color: #ffdc8c; }
+
+.chalk { display: inline-grid; align-content: center; justify-self: start; min-height: 55px; padding: 8px 18px; border: 2px dashed #f6f1e2; background: rgb(0 0 0 / .3); font: 700 var(--t-md)/1.2 var(--font-body); text-decoration: none; cursor: pointer; }
+.chalk.chalk, .chalk.chalk:hover { color: #f6f1e2; }
+.chalk:hover { border-style: solid; }
+
+.readings { display: grid; gap: 10px; }
+.readings ul { list-style: none; padding: 0; }
+.readings li > button { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; width: 100%; min-height: 58px; padding: 6px 4px; border: 0; border-bottom: 2px dotted rgb(246 241 226 / .32); background: none; color: inherit; font: 700 21px/1.2 var(--font-body); text-align: left; cursor: pointer; }
+.readings li > button > span:first-child { flex: 1 1 200px; }
+
+/* A note on tape: what could not be read, and what this board does not know. */
+.strip { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 14px; background: #f0d48a; border-left: 10px solid #8a4a00; color: #1e1408; font-weight: 700; box-shadow: 0 4px 8px rgb(0 0 0 / .5); }
+.strip > span { flex: 1 1 220px; }
+.strip button { min-height: 55px; padding: 6px 18px; border: 3px solid #17100b; background: #fff8e6; color: #17120e; font: 400 20px/1.15 var(--head); text-transform: uppercase; cursor: pointer; }
+.strip a { padding-block: 18px; text-decoration: underline 2px; text-underline-offset: 3px; }
+.strip.strip a, .strip.strip a:hover { color: #6b1a12; }
+
+.go { display: grid; gap: 20px; min-width: 0; }
+
+/* The clock: a steel box, three lamps, and lit figures behind glass. */
+.clock, .waiting { container-type: inline-size; padding: 14px; border: 4px solid #14150f; border-radius: 6px; background: radial-gradient(circle at 14px 14px, #b6b4a4 0 4px, #14150f 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 14px) 14px, #b6b4a4 0 4px, #14150f 5px 6px, transparent 7px), linear-gradient(160deg, #5c5d50, #33342b 45%, #23241d); box-shadow: 0 10px 16px rgb(0 0 0 / .6), inset 0 2px 0 rgb(255 255 255 / .18); }
+.lamps { display: flex; justify-content: space-evenly; padding-bottom: 12px; }
+.lamps > i { width: 34px; height: 34px; border: 4px solid #8d8b7c; border-radius: 50%; background: #3a120c; box-shadow: 0 2px 3px #000, inset 0 -5px 8px rgb(0 0 0 / .6); }
+.lamps > i:nth-child(2) { background: #4a3608; }
+.lamps > i:nth-child(3) { background: #10301a; }
+.lamps > i[data-lit] { background: radial-gradient(circle at 45% 40%, #ffd9ce, #ef2c1a 55%, #8e1409); box-shadow: 0 0 18px #ef2c1a; }
+.lamps > i:nth-child(2)[data-lit] { background: radial-gradient(circle at 45% 40%, #fff3c4, #ffb300 55%, #a86400); box-shadow: 0 0 18px #ffb300; }
+.lamps > i:nth-child(3)[data-lit] { background: radial-gradient(circle at 45% 40%, #dcffd2, #35c94c 55%, #14702a); box-shadow: 0 0 18px #35c94c; }
+/* One height, whatever it says or before it says anything, so the plate under it stays where the thumb is going. */
+.glass { display: grid; align-content: center; justify-items: center; gap: 4px; min-height: 236px; padding: 16px 12px 18px; border: 6px solid #837d6f; background: #0d0906 repeating-linear-gradient(0deg, rgb(255 255 255 / .03) 0 1px, transparent 1px 4px); box-shadow: inset 0 0 18px #000; text-align: center; }
+.glass > b { font: 400 clamp(84px, 31cqw, 132px)/1 var(--head); font-variant-numeric: tabular-nums; color: #ffb52e; text-shadow: 0 0 5px #ff8a00, 0 0 22px rgb(255 120 0 / .6); }
+.glass > .words { font-size: clamp(34px, 11cqw, 48px); line-height: 1.12; }
+.glass > small { font: 700 21px/1.2 var(--font-body); letter-spacing: .03em; color: #ffd58a; }
+
+/* The plate that starts it. */
+.start { display: grid; place-content: center; width: 100%; min-height: 84px; padding: 12px 40px; border: 0; background: linear-gradient(rgb(244 188 88 / .6), rgb(214 146 52 / .55)), #c98f35 url('/class-board/brass-plate-button.webp') center / 100% 100% no-repeat; box-shadow: 0 7px 12px rgb(0 0 0 / .6); font: 400 28px/1.1 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; text-decoration: none; cursor: pointer; }
+.start.start { font-size: 28px; }
+.start.start, .start.start:hover { color: #1e1408; text-shadow: 0 1px 0 rgb(255 232 178 / .7); }
+.start:hover { filter: brightness(1.08); }
+.start:disabled { filter: grayscale(.8); cursor: default; }
+
+/* The rack: a tag on a hook for everybody. Brass is here, bare iron is not. */
+.rack { display: grid; gap: 14px; min-width: 0; }
+.rack h2 { font: 400 28px/1.1 var(--head); text-transform: uppercase; text-shadow: 0 2px 3px #000; }
+.tags { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(144px, 7em)), 1fr)); gap: 10px 14px; font-size: 20px; }
+.tag { cursor: pointer; position: relative; display: grid; margin-top: 26px; padding: 6px; border: 0; border-radius: 20px; font: inherit; text-align: center; rotate: -.9deg; transform-origin: 50% -20px; filter: drop-shadow(0 7px 5px rgb(0 0 0 / .65)); }
+.tag:nth-child(3n + 2) { rotate: .8deg; }
+.tag:nth-child(4n) { rotate: -.3deg; }
+.tag[role] { cursor: default; }
+.tag::before { content: ''; position: absolute; z-index: 1; left: calc(50% - 15px); top: -28px; width: 30px; height: 46px; background: var(--hook); }
+.out::before { background: var(--hook-iron); }
+.here, .out { --at: 0 0; box-shadow: inset 0 2px 1px rgb(255 240 190 / .75), inset 0 -3px 3px rgb(70 38 4 / .6), inset 0 0 0 1px #5e3c10; }
+.here { background: radial-gradient(circle at 50% 13px, #120a05 0 6px, #6b4413 7px 8px, transparent 9px), radial-gradient(ellipse at 50% 55%, transparent 58%, rgb(74 38 4 / .5) 100%), linear-gradient(150deg, rgb(255 236 180 / .3), transparent 38%, rgb(60 30 0 / .22)), var(--brass) var(--at), #cf963c; color: #140b02; }
+.out { background: radial-gradient(circle at 50% 13px, #050302 0 6px, #57503f 7px 8px, transparent 9px), linear-gradient(150deg, rgb(255 255 255 / .06), transparent 40%, rgb(0 0 0 / .45)), var(--iron) var(--at), #2f281f; box-shadow: inset 0 2px 1px rgb(255 255 255 / .16), inset 0 -3px 3px rgb(0 0 0 / .6), inset 0 0 0 1px #0c0906; color: #fff4d9; }
+.tag:nth-child(5n + 2) { --at: 131px 97px; }
+.tag:nth-child(5n + 3) { --at: 262px 194px; }
+.tag:nth-child(5n + 4) { --at: 393px 291px; }
+.tag:nth-child(5n) { --at: 44px 230px; }
+.face { display: grid; align-content: center; justify-items: center; gap: 3px; min-height: 104px; padding: 24px 0 8px; border: 2px solid rgb(40 22 4 / .55); border-radius: 15px; box-shadow: 0 1px 0 rgb(255 240 190 / .4); }
+.out > .face { border-color: rgb(0 0 0 / .6); box-shadow: 0 1px 0 rgb(255 255 255 / .12); }
+/* Small enough that a long surname stays whole on a phone's narrowest tag. */
+.face > b { font: 400 19.2px/1.14 var(--head); text-transform: uppercase; overflow-wrap: anywhere; }
+.face > small { font: 700 var(--t-md)/1.15 var(--font-body); }
+.here > .face { text-shadow: 0 1px 0 rgb(255 234 176 / .75); }
+.tag:hover { filter: brightness(1.1) drop-shadow(0 7px 5px rgb(0 0 0 / .65)); }
+
+/* The doors: leather, stitched along the edge, a brass stud in each corner. */
+.doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; min-width: 0; }
+.doors > :last-child { grid-column: 1 / -1; }
+.door { position: relative; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 112px; padding: 18px 26px; border: 0; border-radius: 7px; outline-offset: 2px; text-align: left; text-decoration: none; cursor: pointer;
+  background: radial-gradient(circle at 13px 13px, var(--stud)), radial-gradient(circle at calc(100% - 13px) 13px, var(--stud)), radial-gradient(circle at 13px calc(100% - 13px), var(--stud)), radial-gradient(circle at calc(100% - 13px) calc(100% - 13px), var(--stud)), radial-gradient(ellipse at 45% 35%, rgb(255 190 130 / .12), rgb(0 0 0 / .5) 95%), var(--hide), #5a2f1b;
+  box-shadow: 0 8px 12px rgb(0 0 0 / .6), inset 0 2px 1px rgb(255 200 150 / .3), inset 0 -3px 4px rgb(0 0 0 / .6), inset 0 0 0 2px #20100a; }
+.door::after { content: ''; position: absolute; inset: 7px 22px; pointer-events: none; background: repeating-linear-gradient(90deg, #d9ab6d 0 9px, #5b3218 9px 11px, transparent 11px 15px) 0 0 / 100% 2px no-repeat, repeating-linear-gradient(90deg, #d9ab6d 0 9px, #5b3218 9px 11px, transparent 11px 15px) 0 100% / 100% 2px no-repeat; }
+.door.door, .door.door:hover { color: #fff4d9; }
+.door:hover { filter: brightness(1.14); }
+.door > svg { width: 72px; height: 72px; }
+.door > span { min-width: 0; }
+.door b { display: block; font: 400 25px/1.1 var(--head); letter-spacing: .02em; text-transform: uppercase; text-shadow: 0 2px 2px #000; }
+.door small { display: block; text-wrap: balance; margin-top: 4px; font: 600 var(--t-md)/1.25 var(--font-body); color: #f7e6c4; text-shadow: 0 1px 2px #000; }
+.door > em { position: absolute; right: -8px; top: -14px; z-index: 1; min-width: 42px; padding: 7px 10px; border: 3px solid #fff4d9; border-radius: 22px; background: #a3211a; color: #fff8e6; font: 400 22px/1 var(--head); text-align: center; }
+/* Who needs the coach: the widest door, and its count is the size of the news. */
+.needs { grid-template-columns: 72px minmax(0, 1fr) auto; }
+.needs b { font-size: 30px; }
+.needs small { font-size: 21px; text-wrap: wrap; }
+.needs > em { position: static; min-width: 66px; padding: 13px 14px; border-radius: 34px; font-size: 36px; }
+
+.more { display: grid; gap: 18px; }
+.ways { display: flex; flex-wrap: wrap; gap: 14px; }
+
+/* Under the board (CoachHomeRoom.tsx): the lists that need the coach, the tab row, and walnut drawers. */
+.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; max-width: 1280px; margin: 0 auto; }
+.fold { min-width: 0; border: 4px solid #17100b; background: rgb(18 12 7 / .5); box-shadow: 0 8px 14px rgb(0 0 0 / .55); }
+.front { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; min-height: 76px; padding: 12px 20px; list-style: none; background: linear-gradient(rgb(18 12 7 / .1), rgb(18 12 7 / .45)), #4a2c18 url('/look/wall-walnut.webp') center / 700px; box-shadow: inset 0 2px 0 rgb(255 255 255 / .14), inset 0 -4px 0 rgb(0 0 0 / .35); text-shadow: 0 2px 3px #000; }
+.fold > summary { cursor: pointer; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:hover { filter: brightness(1.15); }
+.front > b { font: 400 26px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; color: #fff4d9; }
+.front > small { grid-column: 1; font: 600 var(--t-md)/1.3 var(--font-body); color: #f4dfb6; }
+.front > i { grid-column: 2; grid-row: 1 / span 2; font: 400 34px/1 var(--font-body); color: #e8bd72; rotate: -90deg; }
+.fold[open] > summary > i { rotate: 0deg; }
+.fold > div:not(.front) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px; }
+/* What is jumped to stops under the app's bar, whose height CoachHomeRoom.tsx reads. */
+.row, .fold > div :is(h2, section) { scroll-margin-top: calc(var(--bar, 150px) + 14px); }
+
+@media (max-width: 1100px) { .room { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px 22px; } }
+/* One column, in the order a coach needs it: who needs me, start, the plan, who is here. */
+@media (max-width: 760px) {
+  .room { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .room > :is(.first, .go, .slate, .rack, .more, .doors) { grid-column: 1; grid-row: auto; }
+  .glass { min-height: 196px; }
+  .home { gap: 20px; }
+  .fold > div:not(.front) { padding: 12px 8px; }
+  .slate { padding: 10px 10px 16px; }
+  .steps button { grid-template-columns: 46px minmax(0, 1fr); gap: 8px; }
+  .steps dl, .steps .note { padding-left: 54px; }
+}
+@media (max-width: 560px) {
+  .tags { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(140px, 7em)), 1fr)); }
+  .door { grid-template-columns: 58px minmax(0, 1fr); gap: 12px; padding: 18px 20px; }
+  /* Room for what it will say, so the plate under it stays put while the lists are read. */
+  .needs { grid-template-columns: 58px minmax(0, 1fr) auto; min-height: 164px; }
+  .door > svg { width: 58px; height: 58px; }
+}
+
+/* Colours the reader's own: what is a hook, a lamp or a grain is gone, and every edge is a line. */
+@media (forced-colors: active) {
+  .tag, .start, .door, .strip { border: 3px solid; }
+  .glass > b { forced-color-adjust: none; color: CanvasText; text-shadow: none; }
+}

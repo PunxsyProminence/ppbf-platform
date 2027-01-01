@@ -703,14 +703,24 @@ jobs:
         run: npm run build
 
   # Not sharded: the jest suite-attendance check reads one whole run, and
-  # sharding it needs a change to the web app's jest setup.
-  # timeout-minutes 60 (was 45, 2026-12-17): PR #2836 took 41 of 45 min
-  # with 14 workout pages, 107 steps and 12 drills (run 50047706630).
-  # The next content PR adds 28 drills and 161 steps. Main's unit jobs took
-  # 22.8, 24.8 and 29.8 min that day. 60 min leaves room for content PRs
-  # without hiding a real hang.
-  # Raised from 30 to 45 on 2026-12-11: run 48719862710 (#2578) was
-  # cancelled at 30 min despite all 1528 suites passing, so validate went red.
+  # sharding it needs a change to the web app's jest setup. Workers do not
+  # split the run: every worker's results come back to the one jest process,
+  # and the check reads them there.
+  #
+  # THREE WORKERS (2026-12-30). `npm test` passes --runInBand: one process, so
+  # one of the runner's four cores, and the job's time followed the speed of
+  # the runner it landed on: 1730 s in run 52704632256 (1938 suites), 3390 s in
+  # run 52736446702 (1948 suites) the same morning, and #3188's run
+  # 52774841255 was cancelled at 60 min with 1763 suites passed and none
+  # failed, so validate went red. The step below turns --runInBand off and
+  # asks for 3 workers, jest's own default on four cores. A local `npm test`
+  # still runs in one process.
+  # No suite may rely on running alone: write under a fresh mkdtemp folder,
+  # listen on port 0, and never write inside the checkout.
+  #
+  # timeout-minutes stays at 60, as a stop for a hang and not as a budget. It
+  # was 30, then 45 (2026-12-11, #2578, run 48719862710), then 60 (2026-12-17,
+  # #2836, run 50047706630), each time because passing suites outgrew it.
   unit:
     needs: classify
     if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true'
@@ -745,7 +755,7 @@ jobs:
       # .github/workflows/pre-release-migrations.yml before a release operator
       # dispatches apply-migrations.
       - name: Run all fast regression tests
-        run: npm test
+        run: npm test -- --no-runInBand --maxWorkers=3
 
       # The one suite that runs the REAL pdf-parse (RINT-02). pdfjs-dist starts
       # its worker with a dynamic import, which jest refuses without

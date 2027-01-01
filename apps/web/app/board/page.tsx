@@ -1,3 +1,4 @@
+import BoardRoomFrame from './BoardRoomFrame';
 import BoardSeatDirectory from './BoardSeatDirectory';
 import { BOARD_AGGREGATE_BOUNDARY_STATEMENT } from './boardWorkspaceConfig';
 import BoardSummaryPanel from './BoardSummaryPanel';
@@ -14,7 +15,7 @@ export default function BoardHubPage() {
        card, aggregate state and refusal stamp on this page is untouched, and
        the room's own wall is left to its committed plate. */
     <main className="ge-board room room--board min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
+      <BoardRoomFrame>
         {/* The header sits on the board room's plaster upper wall, so it is
             written in dark ink rather than the bone type the leather panels
             below carry. The .t-* voices pin their own light colours, which is
@@ -56,7 +57,7 @@ export default function BoardHubPage() {
         <BoardOnTheFloorLine className="mt-[var(--s5)]" />
 
         <BoardSeatDirectory />
-      </div>
+      </BoardRoomFrame>
     </main>
   );
 }

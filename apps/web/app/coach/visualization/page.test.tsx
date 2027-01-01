@@ -596,10 +596,13 @@ describe('the page stays in its lane', () => {
 
   test('it imports only its own content, the session order and the access gate', () => {
     const imports = [...source.matchAll(/from '([^']+)'/g)].map((match) => match[1]);
-    // The shared back link (lane U2) replaced the page's own next/link one.
+    // The shared back link (lane U2) replaced the page's own next/link one. Its own sheet and
+    // the look it wears are how the page is drawn.
     expect(imports.sort()).toEqual([
+      './RingCards.module.css',
       '@/components/BackHome',
       '@/components/RoleSessionGate',
+      '@/components/look/roomLook',
       '@/src/lib/visualization/guidedSession',
       '@/src/lib/visualization/pf001Scenario',
       'react',
