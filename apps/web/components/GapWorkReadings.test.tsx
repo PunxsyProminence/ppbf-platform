@@ -219,20 +219,20 @@ describe('the card', () => {
   });
 
   const noCheck = (over: Partial<PieceOfWork>) => ({ state: 'read', targets: [{ ...read(piece(over)).targets[0], check_in_force: false }] });
-  test('why a session can read differently on the two cards, said once with no number beside it, and that the gym has not switched its check on', async () => {
+  test('why a session can read differently on the two cards, said once with no number beside it, and that the gym has no check of the coaches in force', async () => {
     const lines = await opened(noCheck({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_CHECK_IN_FORCE'] }] }));
-    expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
+    expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has no check of the coaches in force, so no report counts.`]);
     expect(COUNTS).not.toMatch(/\d/);
   });
 
   test('the target\'s own field says the check is not on, though every session listed is on two days (OVERWATCH 8284867659 point 4)', async () => {
     const lines = await opened(noCheck({ sessions_without_reading: [{ days: ['2026-03-09', '2026-03-10'], phase: 'before', reasons: ['ON_TWO_DAYS'] }] }));
-    expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
+    expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has no check of the coaches in force, so no report counts.`]);
   });
 
   test('an unreadable target whose gym has no check in force says so too', async () => {
     const lines = await opened({ state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', check_in_force: false, reasons: ['UNREADABLE_DAY'] }] });
-    expect(lines).toContain(`${COUNTS} This gym has not switched that check on yet, so no report counts.`);
+    expect(lines).toContain(`${COUNTS} This gym has no check of the coaches in force, so no report counts.`);
     expect(lines).toContain('Its readings could not be read cleanly, so nothing is listed.');
   });
 
@@ -247,7 +247,13 @@ describe('the card', () => {
 
   test('a session on two days is listed with both days, though it is past the readings shown (OVERWATCH 8284867659 point 3)', () => {
     const { lines } = pieceWords(piece({ usable: false, reasons: ['SESSION_ON_TWO_DAYS'], sessions_without_reading: [{ days: ['2026-04-20', '2026-04-21'], phase: 'after', reasons: ['ON_TWO_DAYS'] }] }));
-    expect(lines).toContain('Sessions with reports but no reading: April 20, 2026, April 21, 2026, after the work: no reading, because its reports are on two days.');
+    expect(lines).toContain('Sessions with reports but no reading: April 20, 2026, April 21, 2026, after the work: no reading, because its reports are on more than one day.');
+    expect(lines).toContain('Not usable. A session near it has reports on more than one day.');
+  });
+
+  test('a session on three days is listed with all three, and the words stay true for it (Codex 5118053210)', () => {
+    const { lines } = pieceWords(piece({ sessions_without_reading: [{ days: ['2026-04-20', '2026-04-21', '2026-04-22'], phase: 'after', reasons: ['ON_TWO_DAYS'] }] }));
+    expect(lines).toContain('Sessions with reports but no reading: April 20, 2026, April 21, 2026, April 22, 2026, after the work: no reading, because its reports are on more than one day.');
   });
 
   test('a session with only failed captures says so (OVERWATCH 8284867659 point 2)', () => {
@@ -289,6 +295,19 @@ describe('the card', () => {
     expect(lines).toEqual(['Readings around each piece of work', WINDOW, line]);
   });
 
+  test('a refusal stays on the card when it is closed: hiding the readings does not dismiss it (Codex 5118053194)', async () => {
+    for (const status of [401, 403, 404]) {
+      replies = [{ status, body: { error: 'words' } }];
+      const { unmount } = render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
+      await toggle();
+      const refusal = screen.getByRole('status').textContent;
+      expect(refusal).toMatch(status === 401 ? /sign-in has ended/ : /could not be found for this athlete/);
+      await toggle('Hide');
+      expect(screen.getByRole('status').textContent).toBe(refusal);
+      unmount();
+    }
+  });
+
   test('a refusal stands: opening again does not read again', async () => {
     replies = [{ status: 404, body: { error: 'words' } }];
     render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
@@ -304,6 +323,8 @@ describe('the card', () => {
     await toggle();
     expect(shown()).toContain(FAILED);
     await toggle('Hide');
+    // Only a refusal stays when the card is closed; a failed read is asked again on the next open.
+    expect(screen.getByRole('status').textContent).toBe('');
     await toggle();
     expect(asked).toHaveLength(2);
     expect(shown()).toContain('Slip and return, version 2, level B');

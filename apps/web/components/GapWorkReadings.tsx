@@ -21,7 +21,8 @@ const TITLE = 'Readings around each piece of work';
 const WINDOW = 'Before: the last 5 readings before the work’s first session. After: the first 5 after its last session. The “Readings before and after” card, where a gap has one, counts from the start day instead.';
 // Why the same session can read differently on the two cards, once and with no number beside it (8282555892).
 const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than on the “Readings before and after” card.';
-const NO_CHECK = ' This gym has not switched that check on yet, so no report counts.';
+// The field says no check is in force, not why: a bar that cannot be read gives it too (Codex 5118053203).
+const NO_CHECK = ' This gym has no check of the coaches in force, so no report counts.';
 /** OVERWATCH 8285340808: practice only is not said while a report this card does not count leaves it in doubt. */
 const NOT_COUNTED_DIFFER = 'A coach’s report this card does not count shows, or may show, the wanted way in another setting.';
 const LEFT_OUT = 'A reading marked “left out” is on or before the latest day this work was chosen, asked for, accepted or recorded, so it is not used.';
@@ -50,7 +51,7 @@ const UNUSABLE: Readonly<Record<EpisodeReason, string>> = {
   TOO_FEW_AFTER: 'Fewer than 5 readings after it so far.',
   TRIGGER_IN_AFTER: 'A reading after it is on a day that raised the gap.',
   DAY_SPLIT: 'One day’s readings would be cut in two at the far edge of the readings before or after.',
-  SESSION_ON_TWO_DAYS: 'A session near it has reports on two days.',
+  SESSION_ON_TWO_DAYS: 'A session near it has reports on more than one day.',
   OTHER_WORK_NOT_PLACED: 'Other work on this target cannot be placed in time against it.',
   OTHER_WORK_IN_SPAN: 'Other work on this target falls within its readings.',
   CONFOUNDED: 'A coach’s review called it confounded.',
@@ -62,13 +63,13 @@ const UNUSABLE: Readonly<Record<EpisodeReason, string>> = {
 };
 /** Why a session with reports gives no reading. */
 const NO_READING: Readonly<Record<NotCountedReason, string>> = {
-  NO_CHECK_IN_FORCE: 'the gym’s check of the coaches is not switched on',
+  NO_CHECK_IN_FORCE: 'the gym has no check of the coaches in force',
   NO_SESSION_BEFORE_WORK: 'there is no coached session before the work, so its coaches cannot be checked',
   BEFORE_CHECK_WINDOW: 'it is from before the 84 days the check of the coaches reaches back',
   COACHES_NOT_CHECKED: 'its coaches have not passed the check of two coaches marking the same chances, or a report does not name its coach',
   ATTEMPT_HELD: 'a coach whose reports do not count also marked a chance in it',
   ALL_DISPUTED: 'the coaches disagree on every chance',
-  ON_TWO_DAYS: 'its reports are on two days',
+  ON_TWO_DAYS: 'its reports are on more than one day',
   CAPTURE_FAILED: 'its reports were all saved as failed captures',
 };
 /** A hold by what it stops, never by a reason. `conditioning_only` pauses conditioning (trainingHolds.ts). */
@@ -213,9 +214,10 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
         aria-label={`${action}: ${gapName}`} onClick={toggle}>
         {action}
       </button>
-      {/* On the card from the start, so a screen reader is already listening when a line is written into it. */}
+      {/* On the card from the start, so a screen reader is already listening when a line is written into it. A refusal
+          stays whether the card is open or not: closing it does not dismiss it (AGENT_KERNEL.md, the floor). */}
       <p role="status" className="t-body text-[color:var(--bone-200)]">
-        {open ? (read.phase === 'reading' ? 'Reading...' : read.phase === 'refused' || read.phase === 'failed' ? read.line : '') : ''}
+        {read.phase === 'refused' ? read.line : open ? (read.phase === 'reading' ? 'Reading...' : read.phase === 'failed' ? read.line : '') : ''}
       </p>
       {open ? (
         <div id={detailId} className="mt-[var(--s3)] space-y-[var(--s2)]">
