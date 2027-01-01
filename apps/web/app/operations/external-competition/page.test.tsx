@@ -108,6 +108,7 @@ test('competitions render from the API read', async () => {
   });
 
   expect(await screen.findByText('Regional Open 2026')).toBeTruthy();
+  expect(document.body.textContent).toContain('Dec 5, 2026'); // the day that was stored, not the day before
 });
 
 test('a failed competitions read never says there are none on record', async () => {

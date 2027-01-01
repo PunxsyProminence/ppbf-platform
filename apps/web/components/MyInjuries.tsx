@@ -137,7 +137,7 @@ export default function MyInjuries({ athleteId }: { readonly athleteId?: string 
   useRereadOnReturn(read);
 
   return (
-    <section aria-label="Injury record" className="mt-[var(--s4)]">
+    <section aria-label="Injury record" className="mt-[var(--s4)]" data-kept="">
       <p className="t-label">Injury record</p>
       {failed ? (
         <p className="t-body mt-[var(--s2)]">The injury record could not be read right now. Ask your coach.</p>

@@ -103,7 +103,7 @@ export function medicalRestrictionSentence(restriction: FamilyMedicalRestriction
 export function MedicalRestrictionStatement({ restriction, belowSparring = true }: { readonly restriction: unknown; readonly belowSparring?: boolean }) {
   if (!isFamilyMedicalRestriction(restriction)) return null;
   return (
-    <section data-testid="medical-restriction-notice" className="space-y-[var(--s2)]">
+    <section data-testid="medical-restriction-notice" data-kept="" className="space-y-[var(--s2)]">
       <div className="flex flex-wrap items-center gap-[var(--s2)]">
         <RestrictedMark />
         <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>USA Boxing medical restriction on file</h2>
@@ -115,7 +115,7 @@ export function MedicalRestrictionStatement({ restriction, belowSparring = true 
 
 /** The neutral line for a read that failed: plain body text, no colour, no glyph, no block. */
 export function MedicalRestrictionUnread() {
-  return <p className="t-body" role="status" data-testid="medical-restriction-unread">{MEDICAL_RESTRICTION_UNREAD_LINE}</p>;
+  return <p className="t-body" role="status" data-testid="medical-restriction-unread" data-kept="">{MEDICAL_RESTRICTION_UNREAD_LINE}</p>;
 }
 
 /** One read's view: the statement, the neutral line, or nothing for none in force. */

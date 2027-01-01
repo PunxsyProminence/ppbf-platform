@@ -154,7 +154,7 @@ export default function PastTrainingHolds({
 
   const headingId = `past-holds-${athleteId}`;
   return (
-    <section className="mt-[var(--s3)]" aria-labelledby={headingId}>
+    <section className="mt-[var(--s3)]" aria-labelledby={headingId} data-kept="">
       <div className="flex flex-wrap items-center gap-[var(--s3)]">
         <h3 id={headingId} className="t-label">Past holds</h3>
         <button

@@ -129,7 +129,7 @@ export default function TrainingHoldBanner({ onRead }: { readonly onRead?: (outc
 
   if (readState === 'unavailable') {
     return (
-      <section data-hold-read="unavailable">
+      <section data-hold-read="unavailable" data-kept="">
         <p className="t-body">{HOLD_UNREAD_LINE}</p>
       </section>
     );
@@ -138,7 +138,7 @@ export default function TrainingHoldBanner({ onRead }: { readonly onRead?: (outc
   if (!hold) return null;
 
   return (
-    <section className="space-y-[var(--s3)]">
+    <section className="space-y-[var(--s3)]" data-kept="">
       <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
         {SCOPE_HEADLINE[hold.scope] ?? SCOPE_HEADLINE.all_training}
       </h2>

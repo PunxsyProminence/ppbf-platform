@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { GET, PATCH, POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { gymDatesChanged } from '@/src/server/pilot/gymWear';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { cancelPhase, endPhase, startPhase } from '@/src/server/pilot/programPhases';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -11,6 +12,7 @@ jest.mock('@/src/server/pilot/http', () => {
   return { ...actual, requirePrincipal: jest.fn() };
 });
 
+jest.mock('@/src/server/pilot/gymWear', () => ({ gymDatesChanged: jest.fn() }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
 
 jest.mock('@/src/server/pilot/programPhases', () => ({
@@ -23,6 +25,8 @@ jest.mock('@/src/server/pilot/programPhases', () => ({
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockStart = startPhase as jest.Mock;
 const mockEnd = endPhase as jest.Mock;
+const mockCancel = cancelPhase as jest.Mock;
+const mockChanged = gymDatesChanged as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 afterEach(() => {
@@ -49,6 +53,29 @@ const bodyRequest = (method: 'POST' | 'PATCH', body: Record<string, unknown>) =>
   });
 
 const PHASE = { program_name: 'Youth Boxing', phase_name: 'Competition prep', started_on: '2026-03-01' };
+
+test("says whether the walls wear with this gym's phases: the operating gym's, and no other's", async () => {
+  for (const [organizationId, wears] of [['punxsy_prominence', true], ['another-gym', false]] as const) {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach', organizationId }));
+    const said = await (await GET(new NextRequest('http://localhost/api/pilot/admin/program-phases'))).json();
+    expect(said.gym_wears).toBe(wears);
+  }
+});
+
+test("a saved date is on the walls of the next page, for the operating gym alone", async () => {
+  mockStart.mockResolvedValue({ ...PHASE, phase_id: 'p1' } as never);
+  mockEnd.mockResolvedValue({ ...PHASE, phase_id: 'p1' } as never);
+  mockCancel.mockResolvedValue({ cancelled: { ...PHASE, phase_id: 'p1' }, reopenedPhaseId: null, reopenedEndedOn: null } as never);
+  const saves = [() => POST(bodyRequest('POST', PHASE)), () => PATCH(bodyRequest('PATCH', { phase_id: 'p1', ended_on: '2026-05-31' })), () => PATCH(bodyRequest('PATCH', { phase_id: 'p1', cancel: true }))];
+  for (const [organizationId, times] of [['punxsy_prominence', 1], ['another-gym', 0]] as const) {
+    for (const save of saves) {
+      mockChanged.mockClear();
+      mockRequirePrincipal.mockResolvedValue(principal({ organizationId }));
+      expect((await save()).status).toBe(200);
+      expect(mockChanged).toHaveBeenCalledTimes(times);
+    }
+  }
+});
 
 test('coaches read phases but only admins declare them; athletes and parents have no path', async () => {
   mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
