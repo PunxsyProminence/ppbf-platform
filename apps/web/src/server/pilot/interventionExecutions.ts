@@ -5,7 +5,6 @@ import type { PoolClient } from 'pg';
 import { gymDayIso } from '../../lib/gymTime';
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
-import { executionOptionError } from '../../shared/executionOption';
 import { isCalendarDay } from './gapStartDay';
 import { getProtocol, getProtocolAthlete } from './interventionProtocols';
 import { recordChanged } from './interventionRecordChanged';
@@ -77,7 +76,7 @@ export function trainedSettingError(value: unknown): string | null {
 const MOST_SESSION_DAYS = 366;
 
 // The option's own checks live in src/shared/executionOption.ts, so a screen runs the same ones; re-exported as before.
-export { executionOptionError };
+export { executionOptionError } from '../../shared/executionOption';
 
 /** Returns the reason a list of delivered session days is refused, or null: each a real calendar day,
  * "YYYY-MM-DD", repeats allowed. A day after the gym's today is the writer's to refuse, on the database's clock. */

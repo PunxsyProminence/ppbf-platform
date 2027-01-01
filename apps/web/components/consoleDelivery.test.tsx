@@ -172,6 +172,30 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     expect(items.filter((item) => within(item).queryByRole('button', { name: 'Drill and day' }))).toHaveLength(1);
   });
 
+  it("the closed line of finished work shows only what it shows today; the record's facts only inside an opened form (8284766810)", async () => {
+    // Finished work with nothing recorded: only its status keeps the button off its line.
+    mockFetch({ runLogs: () => json({ items: [{ ...RECORD, option: JAB_B }, CLOSED] }) });
+    await act(async () => {
+      render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await tap('Log an intervention...');
+    await flush();
+    // The line exactly as the log panel draws it without this console part.
+    expect(itemOf('Sam Q.').innerHTML).toBe(
+      '<span class="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>'
+      + '<span class="t-body text-[color:var(--bone-200)]">Hands home</span><span class="t-data">Sam Q.</span>',
+    );
+    // Work in progress adds one button to its line, and nothing said until it is tapped.
+    expect(Array.from(itemOf('Jordan P.').children).map((child) => child.textContent)).toEqual(['✓logged', 'Round-3 endurance block', 'Jordan P.', 'Drill and day']);
+    expect(screen.queryByText(/is recorded\./)).toBeNull();
+    await tap('Drill and day', itemOf('Jordan P.'));
+    await flush();
+    expect(within(itemOf('Jordan P.')).getByText('A drill or workout is recorded. Change it with Correct record on The Work.')).toBeInTheDocument();
+    await tap('Cancel');
+    expect(screen.queryByText(/is recorded\./)).toBeNull();
+  });
+
   it("offers tonight's plan in its own order, the current step first, and sends only what is tapped: four taps", async () => {
     const fetchMock = await openForm();
     const offered = within(screen.getByRole('group', { name: "In tonight's plan" })).getAllByRole('button').map((button) => button.textContent);
