@@ -331,6 +331,7 @@ function emptyShadowCounts() {
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
+    shadowGymDrillNamesScrubbed: 0, shadowGymTemplateNamesScrubbed: 0, shadowGymTypedStepsScrubbed: 0,
   };
 }
 
@@ -1166,6 +1167,7 @@ async function scrubGymNotes(client, tables, organizationId, names) {
     shadowGymBehaviourNotesScrubbed: 0, shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
+    shadowGymDrillNamesScrubbed: 0, shadowGymTemplateNamesScrubbed: 0, shadowGymTypedStepsScrubbed: 0,
   };
   const pattern = namePattern(names, true);
   if (!organizationId || pattern === null) return counts;
@@ -1197,6 +1199,47 @@ async function scrubGymNotes(client, tables, organizationId, names) {
         where organization_id = $1 and label ~* $2`,
       [organizationId, pattern],
     ))).rowCount ?? 0;
+  }
+  if (tables.libraryNames) {
+    // A drill or workout name, or a step named in words, that a person typed in the app and that names this
+    // person (ALGO-IMPROVE slice 12, Overwatch 8257046563). A value an imported version of the lineage holds is
+    // left as it is: its words are often surnames ("Cross From the Transfer"), and nothing checks an import for a
+    // member's name (Overwatch 8260070274). A version `v` is imported unless an in_app_edit audit row names it
+    // (drillLibraryEdit.ts, workoutTemplateEdit.ts); with no audit table nothing can say, so every match is
+    // scrubbed. Every version, across the gym. A current name that would come out the same as another takes its
+    // own row's id (Overwatch: A).
+    const inApp = (entity, id) => (tables.auditEvents
+      ? `exists (select 1 from pilot.audit_events a where a.organization_id = v.organization_id
+                   and a.entity_type = '${entity}' and a.entity_id = v.${id} and a.details->>'action' = 'in_app_edit')`
+      : 'true');
+    const scrub = (value) => `regexp_replace(${value}, $2, '[name]', 'gi')`;
+    const unique = (table, id, current, same) => `case when ${current('t')} and exists (select 1 from pilot.${table} o
+        where o.organization_id = t.organization_id ${same} and o.${id} <> t.${id} and ${current('o')}
+          and ${scrub('o.name')} = ${scrub('t.name')}) then ${scrub('t.name')} || ' (' || t.${id} || ')' else ${scrub('t.name')} end`;
+    const run = async (sql) => (await client.query(sql, [organizationId, pattern])).rowCount ?? 0;
+    counts.shadowGymDrillNamesScrubbed = await run(
+      `update pilot.drill_library t
+          set name = ${unique('drill_library', 'drill_id', (r) => `${r}.active and ${r}.superseded_at is null`, 'and o.discipline = t.discipline')}
+        where t.organization_id = $1 and t.name ~* $2
+          and not exists (select 1 from pilot.drill_library v where v.organization_id = t.organization_id
+                           and v.lineage_id = t.lineage_id and v.name = t.name and not ${inApp('drill_library', 'drill_id')})`,
+    );
+    counts.shadowGymTemplateNamesScrubbed = await run(
+      `update pilot.workout_templates t set name = ${unique('workout_templates', 'template_id', (r) => `${r}.active`, '')}
+        where t.organization_id = $1 and t.name ~* $2
+          and not exists (select 1 from pilot.workout_templates v where v.organization_id = t.organization_id
+                           and v.lineage_id = t.lineage_id and v.name = t.name and not ${inApp('workout_template', 'template_id')})`,
+    );
+    counts.shadowGymTypedStepsScrubbed = await run(
+      `update pilot.workout_template_items t set free_text_drill = ${scrub('t.free_text_drill')}
+         from pilot.workout_templates h
+        where t.organization_id = $1 and t.free_text_drill ~* $2
+          and h.organization_id = t.organization_id and h.template_id = t.template_id
+          and not exists (select 1 from pilot.workout_templates v
+                            join pilot.workout_template_items s on s.organization_id = v.organization_id and s.template_id = v.template_id
+                           where v.organization_id = h.organization_id and v.lineage_id = h.lineage_id
+                             and s.free_text_drill = t.free_text_drill and not ${inApp('workout_template', 'template_id')})`,
+    );
   }
   if (tables.painReportNotes) {
     // An athlete's own note on a pain report that names this person (a
@@ -2385,6 +2428,9 @@ function shadowCountsFor(shadow, prefix, suffix) {
       ['sparring_void_reasons', shadow.shadowGymVoidReasonsScrubbed],
       ['sparring_segment_notes', shadow.shadowGymSegmentNotesScrubbed],
       ['sparring_incident_notes', shadow.shadowGymIncidentNotesScrubbed],
+      ['drill_library', shadow.shadowGymDrillNamesScrubbed],
+      ['workout_template', shadow.shadowGymTemplateNamesScrubbed],
+      ['workout_template_step', shadow.shadowGymTypedStepsScrubbed],
     ].map(([name, n]) => [`${prefix.replace('delete_', 'scrub_')}${name}_names${suffix.replace('_deleted', '_scrubbed')}`, n])),
     [`${prefix}shadow_events${suffix}`]: shadow.shadowEventsDeleted,
     [`${prefix}shadow_telemetry_events${suffix}`]: shadow.shadowTelemetryDeleted,
@@ -2495,6 +2541,9 @@ async function main() {
               to_regclass('pilot.behaviour_observations_windows') is not null as "behaviourObservationsWindows",
               to_regclass('pilot.behaviour_observations_drafts') is not null as "behaviourObservationsDrafts",
               to_regclass('pilot.improvement_drafts') is not null as "improvementDrafts",
+              to_regclass('pilot.workout_template_items') is not null and to_regclass('pilot.drill_library') is not null
+                as "libraryNames",
+              to_regclass('pilot.audit_events') is not null as "auditEvents",
               exists (select 1 from information_schema.columns
                        where table_schema = 'pilot' and table_name = 'shadow_near_misses'
                          and column_name = 'athlete_note') as "painReportNotes",

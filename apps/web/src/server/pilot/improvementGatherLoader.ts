@@ -45,7 +45,7 @@ import {
   type OptionIdentity, gatherImprovementOptions, limitsGate,
 } from './improvementGather';
 import type { ScaleLevel } from './improvementLimits';
-import { loadImprovementLimits } from './improvementLimitsLoader';
+import { type ImprovementLimitsReading, loadImprovementLimits } from './improvementLimitsLoader';
 import { type InterventionExecutionRow, listExecutions } from './interventionExecutions';
 import { getWorkoutTemplateWithItems, listWorkoutTemplates, resolveTemplateStepsAsIssued } from './workoutTemplates';
 
@@ -65,16 +65,26 @@ export async function loadImprovementGather(
   request: ImprovementGatherRequest,
   today: string = gymToday(),
 ): Promise<GatherResult> {
+  return (await loadImprovementGatherWithLimits(actor, athleteId, request, today)).result;
+}
+
+/** The same list, with the limits reading it was made from: the draft writer stores its rows (improvementDrafts.ts). */
+export async function loadImprovementGatherWithLimits(
+  actor: ActorIdentity,
+  athleteId: string,
+  request: ImprovementGatherRequest,
+  today: string = gymToday(),
+): Promise<{ result: GatherResult; limits: ImprovementLimitsReading }> {
   const read = await loadImprovementLimits(actor, athleteId, today);
   if (read.reading !== null && read.reading.athleteId !== athleteId) throw new Error('limits_not_this_athlete');
   const limits = { reading: read.reading, hardOpenDaysIn7: read.hardOpenDaysIn7 };
   const gate = limitsGate(limits);
-  if (gate.kind === 'stopped') return gate;
+  if (gate.kind === 'stopped') return { result: gate, limits: read };
   const input = await withTransaction(async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
     return readOnClient(client, () => readLibrary(actor.organizationId, athleteId, request, limits));
   });
-  return gatherImprovementOptions(input);
+  return { result: gatherImprovementOptions(input), limits: read };
 }
 
 /** Every library row the list needs, and the athlete's earlier work, in the caller's one snapshot. */

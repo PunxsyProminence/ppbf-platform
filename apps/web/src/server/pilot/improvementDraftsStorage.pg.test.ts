@@ -586,7 +586,8 @@ describe('a first row', () => {
   test('refuses every list of the gather results as gathered, and takes each once the words keys are out', async () => {
     const golden = JSON.parse(fs.readFileSync(GATHER_PATH, 'utf8')) as { cases: { expected: Row }[] };
     const lists = golden.cases.map((entry) => entry.expected).filter((expected) => expected.kind === 'listed');
-    expect(lists).toHaveLength(72);
+    // 74 since slice 12's PR b added two typed-step cases (8251402384).
+    expect(lists).toHaveLength(74);
     const without = (value: unknown): unknown => (Array.isArray(value) ? value.map(without)
       : value !== null && typeof value === 'object'
         ? Object.fromEntries(Object.entries(value).filter(([key]) => !WORDS_KEYS.includes(key)).map(([key, inner]) => [key, without(inner)]))
