@@ -6,6 +6,9 @@ import { usePathname, useRouter } from 'next/navigation';
 import { apiBase } from '@/lib/apiBase';
 import { changingSession } from '@/src/lib/sessionChanged';
 import { requiresDocumentLoad } from '@/components/cameraDocuments';
+import KeyWindow from '@/components/KeyWindow';
+import s from '@/components/KeyWindow.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import { clearRoleSession } from '@/components/roleSession';
 import { CONTROL_EXIT } from '@/components/sessionBarControls';
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
@@ -44,6 +47,8 @@ const PIN_PATTERN = /^\d{6}$/;
 export default function ChangePinPage() {
   const router = useRouter();
   const pathname = usePathname();
+  // The new look only puts the same parts in the key window's booth: every word, field and request below is both looks'.
+  const rebuilt = useRoomLook('firstTimeIn') === 'new';
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -119,40 +124,59 @@ export default function ChangePinPage() {
   }
 
   if (done) {
+    const updated = (
+      <>
+        {/* Law 3: the confirmation carries its glyph and uppercase label. */}
+        <span className="badge badge--cleared">
+          <i>✓</i>PIN updated
+        </span>
+        <h1 className="t-command mt-[var(--s4)]" style={{ fontSize: 'var(--t-xl)' }}>
+          PIN updated
+        </h1>
+        <p className="t-body mt-[var(--s4)]">
+          Sign in again with your new PIN. Taking you to the sign-in page...
+        </p>
+      </>
+    );
+    if (rebuilt) {
+      return (
+        <main className={s.page}>
+          <div className={s.booth}>
+            <KeyWindow cuts="all" tagged />
+            <div className={s.tag} data-paper>{updated}</div>
+          </div>
+        </main>
+      );
+    }
     return (
       /* Ink ground (Law 6): change-pin is part of the sign-in chassis, same
          ground as /login's map row. Paper carries the message inside it. */
       <main className="grid min-h-screen place-items-center bg-[var(--hide-950)] px-[var(--s5)] text-[color:var(--bone-200)]">
         <div className="mat-leather w-full max-w-md rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s6)] text-center">
-          {/* Law 3: the confirmation carries its glyph and uppercase label. */}
-          <span className="badge badge--cleared">
-            <i>✓</i>PIN updated
-          </span>
-          <h1 className="t-command mt-[var(--s4)]" style={{ fontSize: 'var(--t-xl)' }}>
-            PIN updated
-          </h1>
-          <p className="t-body mt-[var(--s4)]">
-            Sign in again with your new PIN. Taking you to the sign-in page...
-          </p>
+          {updated}
         </div>
       </main>
     );
   }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="w-full max-w-md">
-        <div className="frame">
-          <span className="rivet rivet--tl" />
-          <span className="rivet rivet--tr" />
-          <span className="rivet rivet--bl" />
-          <span className="rivet rivet--br" />
+    <main className={rebuilt ? s.page : 'grid min-h-screen place-items-center bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)]'}>
+      <div className={rebuilt ? undefined : 'w-full max-w-md'}>
+        <div className={rebuilt ? undefined : 'frame'}>
+          {!rebuilt && (
+            <>
+              <span className="rivet rivet--tl" />
+              <span className="rivet rivet--tr" />
+              <span className="rivet rivet--bl" />
+              <span className="rivet rivet--br" />
+            </>
+          )}
           {/* Leather rather than paper inside the frame: the ink-tuned .t-label
               and .input read correctly against it, while .mat-paper
               only gets its type restated under .on-canvas — a ground this
               staff-side page must not take (Law 6). */}
-          <div className="frame-in mat-leather" style={{ padding: 'var(--s6)' }}>
-            <header>
+          <div className={rebuilt ? s.booth : 'frame-in mat-leather'} style={rebuilt ? undefined : { padding: 'var(--s6)' }}>
+            <header className={rebuilt ? s.sign : undefined}>
               <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>
                 Choose your PIN
               </h1>
@@ -161,7 +185,13 @@ export default function ChangePinPage() {
               </p>
             </header>
 
-            <form onSubmit={submit} className="mt-[var(--s5)] space-y-[var(--s5)]">
+            {rebuilt && <KeyWindow cuts={newPin.length} old />}
+
+            <form
+              onSubmit={submit}
+              className={rebuilt ? s.slip : 'mt-[var(--s5)] space-y-[var(--s5)]'}
+              data-paper={rebuilt || undefined}
+            >
               {error && (
                 /* Law 3: glyph + uppercase label carry the refusal, so it
                    survives greyscale. Not a medical stop, so the restricted
@@ -250,7 +280,7 @@ export default function ChangePinPage() {
                 after it so Save My PIN stays the first control in tab order:
                 the person who should be here is the one choosing a PIN; the
                 one who should not is the next athlete at the tablet. */}
-            <div className="mt-[var(--s5)] flex flex-col items-end gap-[var(--s3)]">
+            <div className={rebuilt ? s.out : 'mt-[var(--s5)] flex flex-col items-end gap-[var(--s3)]'}>
               <button
                 type="button"
                 onClick={() => void signOut()}

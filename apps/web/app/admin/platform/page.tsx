@@ -1,14 +1,17 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent } from 'react';
+import { type ReactNode, useEffect, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 
 import { apiBase } from '@/lib/apiBase';
+import { useRoomLook } from '@/components/look/roomLook';
 import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import { requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
+
+import s from './Exchange.module.css';
 
 type FeedbackKind = 'success' | 'error' | 'info';
 
@@ -67,6 +70,13 @@ const MEMBERSHIP_ROLES = INVITABLE_ROLES;
 type ArmedAction =
   | 'invite' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke'
   | 'memberOn' | 'memberOff' | 'unbind';
+
+/** The sheet each write is on: in the new look what came of a press is said on the sheet it was pressed on. */
+type Sheet = 'invite' | 'admin' | 'standing' | 'account' | 'member' | 'shadow' | 'unbind';
+const SHEET_OF: Record<ArmedAction, Sheet> = {
+  invite: 'invite', promote: 'admin', transfer: 'admin', disable: 'account', restore: 'account',
+  memberOn: 'member', memberOff: 'member', grant: 'shadow', revoke: 'shadow', unbind: 'unbind',
+};
 
 const ORG_STATUSES = ['active', 'inactive', 'suspended', 'pending'] as const;
 type OrgStatus = (typeof ORG_STATUSES)[number];
@@ -208,12 +218,43 @@ function flooredLabel(value: unknown): string {
   return 'Could not be checked';
 }
 
+/** What is said under a press is brought into sight, once, as it is said. */
+const intoSight = (said: HTMLElement | null) => said?.scrollIntoView?.({ block: 'nearest' });
+
+/** Two gyms can carry one name, and on this desk the name says which gym a press is for: then each is said with its ID. */
+function gymNamed(organizations: OrganizationSummary[], id: string): string {
+  const nameOf = (org: OrganizationSummary) => org.organization_name || org.organization_id;
+  const read = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+  const gym = organizations.find((org) => org.organization_id === id);
+  if (!gym) return id;
+  const twin = organizations.some((org) => org !== gym && read(nameOf(org)) === read(nameOf(gym)));
+  return twin ? `${nameOf(gym)} (${id})` : nameOf(gym);
+}
+
+/** The sheets, beside the switchboard. */
+function Lines({ desk, children }: { desk: boolean; children: ReactNode }) {
+  return desk ? <div className={s.lines}>{children}</div> : <>{children}</>;
+}
+
 export default function PlatformConsole() {
+  const desk = useRoomLook('platformDesk') === 'new';
+  const room = useRef<HTMLDivElement | null>(null);
   const session = usePilotSession();
   const isMicrosoftSession = session.authProvider === 'microsoft';
   const sessionRole = session.role;
   const authChecked = !session.loading;
   const hasPlatformAccess = isMicrosoftSession && sessionRole === 'platform_owner';
+  // The app's bar stays at the top of the window, one row high or three, and each sheet's plate stops under it.
+  useEffect(() => {
+    const bar = document.querySelector('[data-session-bar]');
+    if (!desk || !hasPlatformAccess || !bar) return undefined;
+    const measure = () => room.current?.style.setProperty('--bar', `${bar.getBoundingClientRect().height}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [desk, hasPlatformAccess]);
 
   const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState('');
@@ -221,6 +262,7 @@ export default function PlatformConsole() {
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: FeedbackKind; text: string } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [pressedOn, setPressedOn] = useState<{ sheet: Sheet; gym: string } | null>(null);
 
   // The standing this desk has been ASKED for and has not been given yet.
   // Nothing is posted while this is set -- it is the whole reason the
@@ -235,6 +277,12 @@ export default function PlatformConsole() {
     onClose: () => setPendingStanding(null),
     closeOnEscape: false,
   });
+
+  // A question asked while another is still open takes its place without opening anything, so the trap above does not
+  // move. The new look goes to it, as it does to the first one: it may be out of sight below the press.
+  useEffect(() => {
+    if (desk && pendingStanding) standingConfirmRef.current?.querySelector('button')?.focus();
+  }, [desk, pendingStanding, standingConfirmRef]);
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState(INVITABLE_ROLES[0].value);
@@ -340,13 +388,16 @@ export default function PlatformConsole() {
   // The gym's NAME wherever there is one. Every sentence about closing a gym
   // is read by somebody deciding whether to close that gym, and "Punxsy
   // Prominence" is what they know it as; the id is what the code knows it as.
-  const selectedGymName = selectedOrg?.organization_name || selectedOrgId;
+  const selectedGymName = desk ? gymNamed(organizations, selectedOrgId) : selectedOrg?.organization_name || selectedOrgId;
   const selectedStanding = selectedOrg ? GYM_STANDING[selectedOrg.status] ?? UNKNOWN_STANDING : null;
 
+  // A success leaves by itself. In the new look it takes only itself away, never the message that came after it.
+  const leaves = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function showFeedback(kind: FeedbackKind, text: string) {
+    if (desk) clearTimeout(leaves.current);
     setFeedback({ kind, text });
     if (kind === 'success') {
-      setTimeout(() => setFeedback(null), 5000);
+      leaves.current = setTimeout(() => setFeedback(null), 5000);
     }
   }
 
@@ -427,6 +478,7 @@ export default function PlatformConsole() {
   async function changeOrganizationStatus(status: OrgStatus) {
     // A half-pressed account write does not survive another action.
     setArmed(null);
+    setPressedOn({ sheet: 'standing', gym: selectedOrgId });
     if (!selectedOrgId) {
       showFeedback('error', 'Choose a gym first');
       return;
@@ -457,6 +509,8 @@ export default function PlatformConsole() {
 
   function askForStanding(status: Exclude<OrgStatus, 'active'>) {
     setArmed(null);
+    // What came of the last question is not left standing under this one.
+    if (desk) setFeedback(null);
     setPendingStanding(status);
   }
 
@@ -672,6 +726,7 @@ export default function PlatformConsole() {
   // double-click is part of the first press, not the second one.
   function pressToWrite(event: MouseEvent<HTMLButtonElement>, action: ArmedAction, write: () => Promise<void>) {
     const problem = problemWith(action);
+    setPressedOn({ sheet: SHEET_OF[action], gym: selectedOrgId });
     if (problem) {
       setArmed(null);
       showFeedback('error', problem);
@@ -689,6 +744,45 @@ export default function PlatformConsole() {
     setArmed(null);
     void write();
   }
+
+  // What came of a press on one gym's sheet is never left under another gym's name: pick another gym and it goes to
+  // the head of the page, under the name of the gym it was pressed for. The two sheets for every gym carry no name, so
+  // what came of a press there stays there.
+  const movedOn = pressedOn !== null && pressedOn.sheet !== 'shadow' && pressedOn.sheet !== 'unbind' && pressedOn.gym !== selectedOrgId;
+  const said = feedback && (
+    <div
+      ref={desk ? intoSight : undefined}
+      role={feedback.kind === 'error' ? 'alert' : 'status'}
+      className={`alert ${
+        feedback.kind === 'error'
+          ? 'alert--warning'
+          : feedback.kind === 'success'
+            ? 'alert--success'
+            : 'alert--info'
+      }${desk ? ` ${s.said}` : ''}`}
+    >
+      <span className="alert-icon">
+        {feedback.kind === 'error' ? '▲' : feedback.kind === 'success' ? '✓' : '◉'}
+      </span>
+      <span className="alert-msg font-semibold">
+        {desk && movedOn && <strong className={s.about}>{gymNamed(organizations, pressedOn.gym)}</strong>}
+        {feedback.text}
+      </span>
+    </div>
+  );
+  const saidOn = (where: Sheet) => (desk && !movedOn && pressedOn?.sheet === where ? said : null);
+
+  // Each sheet is under the plate of the line it acts on: the picked gym's name, or no name where it is every gym.
+  const onTheLine = { className: s.line, 'data-paper': true, 'data-gym': selectedGymName || undefined };
+  const everyLine = { className: `${s.line} ${s.trunk}`, 'data-paper': true };
+  const sheet = (fresh: { className: string }) => (
+    desk ? fresh : { className: 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]' }
+  );
+  // A figure in its window: a number, or the word that stands where there is no number to read.
+  const figure = desk ? s.drop : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]';
+  const figureSays = (says: string) => (
+    desk ? (/^\d/.test(says) ? s.number : s.word) : 'mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]'
+  );
 
   if (!authChecked) {
     return (
@@ -747,10 +841,10 @@ export default function PlatformConsole() {
         }
       }}
     >
-      <div className="mx-auto w-full max-w-3xl space-y-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-        <header className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div ref={room} className={desk ? s.room : 'mx-auto w-full max-w-3xl space-y-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
+        <header className={desk ? s.top : 'mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Platform Desk</p>
-          <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>Omega</h1>
+          <h1 className="t-command" style={desk ? undefined : { fontSize: 'var(--t-xl)' }}>Omega</h1>
           <p className="t-body">
             View any gym individually here, or see every gym at once in the overview. Reaches across
             organizations for operational data only -- never medical/PHI records, which stay each gym&apos;s own.
@@ -768,25 +862,9 @@ export default function PlatformConsole() {
           </div>
         </header>
 
-        {feedback && (
-          <div
-            role={feedback.kind === 'error' ? 'alert' : 'status'}
-            className={`alert ${
-              feedback.kind === 'error'
-                ? 'alert--warning'
-                : feedback.kind === 'success'
-                  ? 'alert--success'
-                  : 'alert--info'
-            }`}
-          >
-            <span className="alert-icon">
-              {feedback.kind === 'error' ? '▲' : feedback.kind === 'success' ? '✓' : '◉'}
-            </span>
-            <span className="alert-msg font-semibold">{feedback.text}</span>
-          </div>
-        )}
+        {(!desk || movedOn) && said}
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet({ className: s.board })}>
           <label className="field">
             <span className="t-label">Choose A Gym</span>
             <select
@@ -805,41 +883,42 @@ export default function PlatformConsole() {
               <option value="">Select a gym...</option>
               {organizations.map((org) => (
                 <option key={org.organization_id} value={org.organization_id}>
-                  {org.organization_name} ({org.status})
+                  {desk && org.organization_name ? gymNamed(organizations, org.organization_id) : org.organization_name} ({org.status})
                 </option>
               ))}
             </select>
           </label>
 
-          {loadingSummary && <p className="t-muted mt-[var(--s4)]">Loading summary...</p>}
+          {loadingSummary && <p className={desk ? s.reading : 't-muted mt-[var(--s4)]'}>Loading summary...</p>}
 
           {summary && summary.organization_id === selectedOrgId && (
-            <div className="mt-[var(--s5)] grid grid-cols-2 gap-[var(--s4)] sm:grid-cols-4">
-              <div className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
+            <div className={desk ? s.drops : 'mt-[var(--s5)] grid grid-cols-2 gap-[var(--s4)] sm:grid-cols-4'} data-gym={desk ? selectedGymName : undefined}>
+              <div className={figure}>
                 <p className="t-eyebrow">Active Athletes</p>
-                <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{metricLabel(summary.board.activeAthletes)}</p>
+                <p className={figureSays(metricLabel(summary.board.activeAthletes))}>{metricLabel(summary.board.activeAthletes)}</p>
               </div>
-              <div className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
+              <div className={figure}>
                 <p className="t-eyebrow">Sessions (30d)</p>
-                <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{metricLabel(summary.board.trainingSessions30Days)}</p>
+                <p className={figureSays(metricLabel(summary.board.trainingSessions30Days))}>{metricLabel(summary.board.trainingSessions30Days)}</p>
               </div>
-              <div className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
+              <div className={figure}>
                 <p className="t-eyebrow">Coach Reviews (30d)</p>
-                <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{metricLabel(summary.board.coachReviews30Days)}</p>
+                <p className={figureSays(metricLabel(summary.board.coachReviews30Days))}>{metricLabel(summary.board.coachReviews30Days)}</p>
               </div>
-              <div className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
+              <div className={figure}>
                 <p className="t-eyebrow">SHADOW Uses (30d)</p>
-                <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{flooredLabel(summary.shadow_uses)}</p>
+                <p className={figureSays(flooredLabel(summary.shadow_uses))}>{flooredLabel(summary.shadow_uses)}</p>
               </div>
-              <div className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
+              <div className={figure}>
                 <p className="t-eyebrow">On the floor now</p>
-                <p className="mt-[var(--s2)] text-[length:var(--t-lg)] font-black text-[color:var(--bone-100)]">{flooredLabel(summary.on_the_floor)}</p>
+                <p className={figureSays(flooredLabel(summary.on_the_floor))}>{flooredLabel(summary.on_the_floor)}</p>
               </div>
             </div>
           )}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <Lines desk={desk}>
+        <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Add Staff Or A Gym Admin</h2>
           <p className="t-body mt-[var(--s3)]">
             Gives an email address a role in the selected gym. Nothing is emailed.
@@ -870,15 +949,17 @@ export default function PlatformConsole() {
             <button
               type="button"
               disabled={isBusy || !selectedOrgId}
+              data-armed={desk && isArmed('invite') ? true : undefined}
               onClick={(event) => pressToWrite(event, 'invite', inviteStaff)}
               className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
             >
               {buttonLabel('invite', 'Add To Gym')}
             </button>
           </div>
+          {saidOn('invite')}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Organization Admin</h2>
           <p className="t-body mt-[var(--s3)]">
             Promote an existing member of the selected gym to organization admin, or hand the seat from
@@ -900,6 +981,7 @@ export default function PlatformConsole() {
             <button
               type="button"
               disabled={isBusy || !selectedOrgId}
+              data-armed={desk && isArmed('promote') ? true : undefined}
               onClick={(event) => pressToWrite(event, 'promote', promoteToOrganizationAdmin)}
               className="btn btn--ghost w-full disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -944,12 +1026,14 @@ export default function PlatformConsole() {
             <button
               type="button"
               disabled={isBusy || !selectedOrgId}
+              data-armed={desk && isArmed('transfer') ? true : undefined}
               onClick={(event) => pressToWrite(event, 'transfer', transferOrganizationAdminSeat)}
               className="btn btn--ghost w-full disabled:cursor-not-allowed disabled:opacity-50"
             >
               {buttonLabel('transfer', 'Transfer Admin Seat')}
             </button>
           </div>
+          {saidOn('admin')}
         </section>
 
         {/* Closing a gym used to be one option in a four-button status
@@ -963,7 +1047,7 @@ export default function PlatformConsole() {
             the job, the consequences are stated before the click rather than
             after it, and the fact that it is NOT a deletion is on the form
             itself, where the question gets asked. */}
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Close A Gym</h2>
 
           <p className="t-eyebrow mt-[var(--s4)]">Standing right now</p>
@@ -973,7 +1057,7 @@ export default function PlatformConsole() {
                 <i aria-hidden="true">{selectedStanding.glyph}</i>
                 {selectedStanding.label}
               </span>
-              <span className="t-body">
+              <span className={desk ? `t-body ${s.stand}` : 't-body'}>
                 <strong>{selectedGymName}</strong> — {selectedStanding.meaning}
               </span>
             </div>
@@ -1026,6 +1110,8 @@ export default function PlatformConsole() {
               {STANDING_CHANGE[CLOSED_STATUS].trigger}
             </button>
           </div>
+
+          {!pendingStanding && saidOn('standing')}
 
           <div className="mt-[var(--s5)] space-y-[var(--s3)] border-t border-[color:var(--hide-700)] pt-[var(--s4)]">
             <p className="t-eyebrow">The other standings</p>
@@ -1092,7 +1178,7 @@ export default function PlatformConsole() {
           {pendingStanding && (
             <article
               ref={standingConfirmRef}
-              className="pickconfirm mt-[var(--s5)]"
+              className={desk ? `pickconfirm mt-[var(--s5)] ${s.slip}` : 'pickconfirm mt-[var(--s5)]'}
               role="alertdialog"
               aria-modal="true"
               aria-label="Confirm a change to this gym"
@@ -1125,9 +1211,10 @@ export default function PlatformConsole() {
               </div>
             </article>
           )}
+          {pendingStanding && saidOn('standing')}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Account Status</h2>
           <p className="t-body mt-[var(--s3)]">
             Disable or restore any coach, staff, volunteer, board, or admin account in the selected gym.
@@ -1150,6 +1237,7 @@ export default function PlatformConsole() {
               <button
                 type="button"
                 disabled={isBusy || !selectedOrgId}
+                data-armed={desk && isArmed('disable') ? true : undefined}
                 onClick={(event) => pressToWrite(event, 'disable', () => changeAccountStatus(false))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1158,6 +1246,7 @@ export default function PlatformConsole() {
               <button
                 type="button"
                 disabled={isBusy || !selectedOrgId}
+                data-armed={desk && isArmed('restore') ? true : undefined}
                 onClick={(event) => pressToWrite(event, 'restore', () => changeAccountStatus(true))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1165,9 +1254,10 @@ export default function PlatformConsole() {
               </button>
             </div>
           </div>
+          {saidOn('account')}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Membership</h2>
           <p className="t-body mt-[var(--s3)]">
             Sets one account&apos;s role in the selected gym and switches its membership on or off. The account&apos;s
@@ -1210,6 +1300,7 @@ export default function PlatformConsole() {
               <button
                 type="button"
                 disabled={isBusy || !selectedOrgId}
+                data-armed={desk && isArmed('memberOn') ? true : undefined}
                 onClick={(event) => pressToWrite(event, 'memberOn', () => changeMembership(true))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1218,6 +1309,7 @@ export default function PlatformConsole() {
               <button
                 type="button"
                 disabled={isBusy || !selectedOrgId}
+                data-armed={desk && isArmed('memberOff') ? true : undefined}
                 onClick={(event) => pressToWrite(event, 'memberOff', () => changeMembership(false))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1225,9 +1317,10 @@ export default function PlatformConsole() {
               </button>
             </div>
           </div>
+          {saidOn('member')}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet(everyLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Master SHADOW Access</h2>
           <p className="t-body mt-[var(--s3)]">
             Grants or revokes a standing, platform-wide privilege flag — not scoped to the gym selected
@@ -1249,6 +1342,7 @@ export default function PlatformConsole() {
               <button
                 type="button"
                 disabled={isBusy}
+                data-armed={desk && isArmed('grant') ? true : undefined}
                 onClick={(event) => pressToWrite(event, 'grant', () => changeMasterShadowAccess(true))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1257,6 +1351,7 @@ export default function PlatformConsole() {
               <button
                 type="button"
                 disabled={isBusy}
+                data-armed={desk && isArmed('revoke') ? true : undefined}
                 onClick={(event) => pressToWrite(event, 'revoke', () => changeMasterShadowAccess(false))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1264,9 +1359,10 @@ export default function PlatformConsole() {
               </button>
             </div>
           </div>
+          {saidOn('shadow')}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+        <section {...sheet(everyLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Reset Microsoft Sign-In</h2>
           <p className="t-body mt-[var(--s3)]">
             Any other account, in any gym, not only the gym selected above. If a Microsoft account is linked to the
@@ -1290,13 +1386,16 @@ export default function PlatformConsole() {
             <button
               type="button"
               disabled={isBusy}
+              data-armed={desk && isArmed('unbind') ? true : undefined}
               onClick={(event) => pressToWrite(event, 'unbind', resetMicrosoftSignIn)}
               className="btn btn--ghost w-full disabled:cursor-not-allowed disabled:opacity-50"
             >
               {buttonLabel('unbind', 'Reset Microsoft Sign-In')}
             </button>
           </div>
+          {saidOn('unbind')}
         </section>
+        </Lines>
       </div>
     </main>
   );

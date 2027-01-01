@@ -1,0 +1,120 @@
+/* PROGRESSION INTELLIGENCE: behind the bag row. An athlete's own page is a row of heavy bags seen from the front; a coach
+   stands behind them, at the lacing. Each drill a coach set is the laced back of a bag on the same iron beam, its log
+   pinned to it. A gap is a leather patch whipped on by hand, because somebody put it there. What the app only suggests is
+   never leather and never sewn: it is a typed strip off the machine, torn along the bottom and held up with tape until a
+   coach confirms it, and the numbers behind a gap are typed on the same paper. One waiting on data is a grey strip.
+   Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { overflow-wrap: anywhere; }
+.room :is(a, button, input, select, textarea, [tabindex]) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+
+@media screen {
+  .room {
+    --t-xs: 19.2px; --t-sm: 19.5px; --t-md: 20px; --s1: 6px; --s2: 12px; --s3: 16px; --between: 26px;
+    --strip: url('/look/tape.webp') center / 107% 126% no-repeat;
+    --iron: linear-gradient(#6a655a 0 3px, #3d3a33 4px 9px, #1d1a16 10px 21px, #46423a 22px 27px, #14110d 28px);
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 46px; max-width: 1480px; margin: 0 auto;
+  }
+  .room :is(p, li, label, span, dt, dd, summary) { font-size: 20px; line-height: 1.45; }
+  .room article h3 { font-size: 20px; line-height: 1.3; }
+  .room > *, .part > * { min-width: 0; }
+
+  /* The beam the bags hang from, the page's name painted on its web. */
+  .beam { --rivets: radial-gradient(circle at 50% 40%, #a39d8d 0 3px, #14110d 4px 5px, transparent 6px); padding: 36px clamp(16px, 3vw, 36px) 38px; background: var(--rivets) 6px 0 / 46px 18px repeat-x, var(--rivets) 6px 100% / 46px 18px repeat-x, linear-gradient(#5e5a50, #2b2822) 0 0 / 100% 18px no-repeat, linear-gradient(#4b473e, #1b1814) 0 100% / 100% 18px no-repeat, linear-gradient(94deg, #33302a, #28251f 40%, #3a2c22 70%, #26231e); box-shadow: 0 0 0 2px #0d0b08, 0 16px 22px rgb(0 0 0 / .7); }
+  .beam > p:not(.wrong) { max-width: 70ch; }
+
+  /* Whose bags they are: the collar buckled round the top. */
+  .collar { max-width: 620px; padding: 26px 30px 30px; background: radial-gradient(circle at 15px 50%, #d9d6cc 0 4px, #0c0704 5px 8px, transparent 9px), radial-gradient(circle at calc(100% - 15px) 50%, #d9d6cc 0 4px, #0c0704 5px 8px, transparent 9px), repeating-linear-gradient(90deg, #dbc797 0 9px, transparent 9px 16px) 0 9px / 100% 3px no-repeat, repeating-linear-gradient(90deg, #dbc797 0 9px, transparent 9px 16px) 0 calc(100% - 9px) / 100% 3px no-repeat, linear-gradient(100deg, rgb(255 226 184 / .16), transparent 34%, rgb(0 0 0 / .4)), #40261a; box-shadow: 0 0 0 2px #140a06, 0 13px 16px rgb(0 0 0 / .6); }
+  .collar :is(select, input) { width: 100%; min-width: 0; font-size: 20px; }
+
+  .part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 26px; }
+  .name.name { --ink: #17120e; position: relative; isolation: isolate; justify-self: start; max-width: 100%; margin: 0; padding: 12px 30px 11px 22px; font-size: clamp(25px, 3.4vw, 34px); text-shadow: none; rotate: -.6deg; }
+  .name::before { content: ''; position: absolute; z-index: -1; inset: 0; background: var(--strip); }
+  .acts { display: flex; flex-wrap: wrap; gap: 14px 16px; }
+
+  /* A word from the page itself, on card. */
+  .says, .note { justify-self: start; max-width: 1000px; padding: 16px 20px; background: linear-gradient(rgb(255 255 255 / .14), transparent 50%), #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .55); color: #17120e; }
+  .note { display: block; font-weight: 700; }
+  .unread, .wrong { border-left: 14px solid #6b2a04; }
+  .wrong { max-width: 1000px; margin-top: 16px; padding: 12px 18px; background: #fbf6e8; font-weight: 700; text-shadow: none; }
+  .hold { max-width: 1000px; padding: 18px 22px; border: 3px solid #17100b; border-left: 18px solid #6b2a04; background: #fbf6e8; box-shadow: 0 10px 14px rgb(0 0 0 / .55); }
+  .hold.unlooked { border-style: dashed; border-left-style: solid; }
+  .heard > p:not(:empty) { padding: 14px 20px; background: #17100b; }
+  .heard:is(:empty, :has(> p:empty)) { margin-top: -24px; }
+
+  /* What the app worked out: typed, torn, taped up. */
+  .strips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 40px var(--between); align-items: start; padding-top: 14px; }
+  .printed, .figures { position: relative; isolation: isolate; min-width: 0; font-family: var(--typed); filter: drop-shadow(0 10px 9px rgb(0 0 0 / .55)); text-shadow: none; }
+  .printed { --stock: #fbf8ee; padding: 40px 26px 40px; }
+  .figures { --stock: #fbf8ee; margin-top: 18px; padding: 18px 22px 30px; }
+  .held { --stock: #d9d4c6; }
+  :is(.printed, .figures)::before { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, rgb(116 86 48 / .3), transparent 16px calc(100% - 16px), rgb(116 86 48 / .3)), var(--stock); mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / 16px 8px repeat-x, linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 7.5px) no-repeat; }
+  .printed::after { content: ''; position: absolute; top: -14px; left: calc(50% - 70px); width: 140px; height: 36px; background: var(--strip); rotate: -1.6deg; }
+  .printed:nth-of-type(even)::after { rotate: 2deg; }
+  .printed :is(p, span), .figures :is(p, li) { font-family: var(--typed); font-weight: 400; }
+  .figures > h3 { margin: 0 0 6px; font-size: 23px; }
+  .typed + .typed { margin-top: 6px; }
+  .printed > div > span + span { font-family: var(--font-body); font-size: 23px; font-weight: 800; }
+  .printed > div > span + span + span { font-size: 20px; }
+  .reads { margin-top: 14px; }
+  .reads.first { padding-top: 12px; border-top: 2px dashed #574937; font-weight: 700; }
+  .printed > .acts { margin-top: 20px; }
+  .waitingOn { grid-column: 1 / -1; justify-self: start; padding: 9px 20px; border: 2px solid #eadbb8; background: #17100b; font: 800 20px/1.35 var(--font-body); }
+
+  /* A gap: a patch of hide, whipped on all the way round. */
+  .patches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 30px var(--between); align-items: start; }
+  .patch { --sew: #dbc797 0 4px, transparent 4px 15px; position: relative; min-width: 0; max-width: 960px; padding: 36px 34px 36px; background: repeating-linear-gradient(96deg, var(--sew)) 0 0 / 100% 17px no-repeat, repeating-linear-gradient(84deg, var(--sew)) 0 100% / 100% 17px no-repeat, repeating-linear-gradient(6deg, var(--sew)) 0 0 / 17px 100% no-repeat, repeating-linear-gradient(-6deg, var(--sew)) 100% 0 / 17px 100% no-repeat, linear-gradient(112deg, rgb(255 226 184 / .13), transparent 40%, rgb(0 0 0 / .36)), #45281a; box-shadow: inset 0 0 0 9px rgb(0 0 0 / .3), 0 11px 15px rgb(0 0 0 / .6); text-shadow: 0 1px 2px #000; }
+  .patch:nth-child(3n + 2) { background-color: #3a1c17; }
+  .patch:nth-child(3n) { background-color: #302822; }
+  .sewn { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .sewn > div { flex: 1 1 240px; min-width: 0; }
+  .sewn > div > .title, .bag .title { font: 800 24px/1.3 var(--font-body); }
+  .tags { display: flex; flex-wrap: wrap; gap: 10px 12px; margin-top: 14px; }
+  .tags > span { padding: 3px 12px; border: 2px solid #eadbb8; background: rgb(0 0 0 / .38); }
+  .why { margin-top: 18px; padding-left: 16px; border-left: 4px solid #eadbb8; }
+
+  /* The back of a bag. ::before is what it hangs from, meeting its neighbour's; ::after is the lacing. */
+  .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 44px var(--between); align-items: start; }
+  .row > .note { grid-column: 1 / -1; }
+  .bag { --hide: #40261a; position: relative; min-width: 0; margin-top: 104px; padding: 128px clamp(18px, 4vw, 34px) 44px; border-radius: 50% / 15px; background: repeating-linear-gradient(90deg, #dbc797 0 9px, transparent 9px 16px) 0 24px / 100% 3px no-repeat, linear-gradient(rgb(0 0 0 / .4), rgb(0 0 0 / .26)) 0 0 / 100% 32px no-repeat, linear-gradient(90deg, rgb(0 0 0 / .62), rgb(0 0 0 / .12) 9%, rgb(255 226 184 / .1) 26%, transparent 48%, rgb(0 0 0 / .16) 82%, rgb(0 0 0 / .6)), var(--hide); box-shadow: inset 0 3px 2px rgb(255 226 184 / .22), inset 0 -10px 16px rgb(0 0 0 / .5), 0 24px 26px -4px rgb(0 0 0 / .75); text-shadow: 0 1px 2px #000; }
+  .bag:nth-child(3n + 2) { --hide: #331714; }
+  .bag:nth-child(3n) { --hide: #2b2420; }
+  .bag::before { content: ''; position: absolute; inset: auto calc(var(--between) / -2) 100%; height: 104px; margin-bottom: -7px; background: var(--iron) 0 0 / 100% 30px no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 82'%3E%3Cg fill='none'%3E%3Cpath d='M130 10 22 82M130 10 94 82M130 10 166 82M130 10 238 82' stroke='%230f0b08' stroke-width='11'/%3E%3Cpath d='M130 10 22 82M130 10 94 82M130 10 166 82M130 10 238 82' stroke='%23b5b1a3' stroke-width='7' stroke-dasharray='12 4'/%3E%3Ccircle cx='130' cy='10' r='9' stroke='%230f0b08' stroke-width='9'/%3E%3Ccircle cx='130' cy='10' r='9' stroke='%23c9c5b7' stroke-width='5'/%3E%3C/g%3E%3C/svg%3E") center 24px / 260px 82px no-repeat; pointer-events: none; }
+  .step::before { --iron: linear-gradient(#d06a52 0 3px, #8f2a1c 4px 9px, #5d150d 10px 21px, #a3392a 22px 27px, #2a0905 28px); }
+  .bag::after { content: ''; position: absolute; top: 27px; left: calc(50% - 38px); width: 76px; height: 92px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 76 92'%3E%3Cpath d='M28 0h20v92H28z' fill='%230c0705'/%3E%3Cg fill='none' stroke='%230c0705' stroke-width='8'%3E%3Cpath id='l' d='M16 10 60 32M60 10 16 32M16 34 60 56M60 34 16 56M16 58 60 80M60 58 16 80'/%3E%3C/g%3E%3Cg fill='none' stroke='%23e0d3b2' stroke-width='5'%3E%3Cpath d='M16 10 60 32M60 10 16 32M16 34 60 56M60 34 16 56M16 58 60 80M60 58 16 80'/%3E%3C/g%3E%3Cg fill='%230c0705' stroke='%23b5b1a3' stroke-width='3'%3E%3Ccircle cx='15' cy='9' r='5'/%3E%3Ccircle cx='61' cy='9' r='5'/%3E%3Ccircle cx='15' cy='33' r='5'/%3E%3Ccircle cx='61' cy='33' r='5'/%3E%3Ccircle cx='15' cy='57' r='5'/%3E%3Ccircle cx='61' cy='57' r='5'/%3E%3Ccircle cx='15' cy='81' r='5'/%3E%3Ccircle cx='61' cy='81' r='5'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; pointer-events: none; }
+  .workout, .block.block { grid-column: 1 / -1; justify-self: start; max-width: 100%; margin: 0; padding: 14px 26px 15px; border: 2px solid #eadbb8; background: #17100b; box-shadow: 0 0 0 3px #17100b, 0 9px 12px rgb(0 0 0 / .55); }
+  .workout > h3 { font-size: 27px; }
+  .block.block { margin-bottom: -20px; padding: 8px 20px; font: 800 21px/1.3 var(--font-body); }
+
+  /* How far along, as the page always drew it: tape wound along a dark band. */
+  .gauge { height: 24px; margin-top: 18px; border: 3px solid #17100b; background: rgb(0 0 0 / .55); outline: 1px solid rgb(234 219 184 / .6); }
+  .wound { height: 100%; background: repeating-linear-gradient(100deg, transparent 0 20px, rgb(60 40 20 / .5) 20px 22px), #e6dabe; }
+
+  /* The log pinned to a bag. One a coach has verified has the double rule, and the word. */
+  .log { margin-top: 26px; padding: 18px 18px 20px; background: linear-gradient(rgb(255 255 255 / .14), transparent 50%), #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .55); text-shadow: none; }
+  .entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; padding: 14px 16px; border: 3px dashed #574937; background: rgb(255 253 244 / .55); }
+  .entry.verified { border: 6px double #1c5230; }
+  .entry > div:first-child { flex: 1 1 200px; min-width: 0; }
+  .entry > div:first-child > span + span { display: block; margin: 0; font-weight: 800; }
+  .ask { padding: 18px 20px 22px; border: 3px solid #17100b; border-left: 14px solid #a3211a; background: #fbf6e8; text-shadow: none; }
+  .ask > * + * { margin-top: 12px; }
+
+  /* The start day's field asks for a dark calendar mark; here it stands on pale card. */
+  .patch input { color-scheme: light !important; }
+
+  .form { padding: 24px 26px 28px; }
+  .form > * + * { margin-top: 18px; }
+  .form a[href='/coach/drills'] { display: inline-block; padding-block: 8px; }
+  .room :is(.form, .bag, .patch) :is(input, select, textarea) { width: 100%; min-width: 0; font-size: 20px; }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding-top: 28px; border-top: 6px solid #17100b; }
+
+  @media (max-width: 620px) {
+    .patch { padding: 32px 26px; }
+    .collar { padding-inline: 30px; }
+    .form, .log { padding-inline: 14px; }
+    .printed { padding-inline: 20px; }
+  }
+}
+@media (forced-colors: active) { .patch, .bag, .printed, .figures, .note, .says, .log, .collar, .hold { border: 2px solid; } }
+@media print { .tags { display: flex; gap: 14px; } .room > * + *, .part > * + *, .patch, .bag, .printed { margin-top: 14px; } .patch, .bag, .printed { break-inside: avoid; } }

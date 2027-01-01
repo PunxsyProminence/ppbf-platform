@@ -8,6 +8,9 @@ import ShadowChatButton from '@/components/ShadowChatButton';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { OPERATIONS_ROLES, canUseOperationsHub } from '@/components/operationsAccess';
 import { visibleDoors } from '@/components/buildingMap';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './LobbyBoard.module.css';
 
 /* No role selector and no cross-role workspace tiles (lane U2, audit UX-A
    A-5): every one of them opened a page that refuses an admin, so RoleSessionGate
@@ -155,6 +158,18 @@ function capabilityChip(state: CapabilityState): { cls: string; glyph: string } 
   };
 }
 
+/** How far along a line is, on the lobby board: plate, brass or a bare dashed line, and never a colour of the safety ladder. */
+const PLATE: Record<CapabilityState, string> = { EXISTS: s.inUse, PARTIAL: s.inPart, PLACEHOLDER: s.notBuilt, MISSING: s.notBuilt };
+
+/** A phone, as LobbyBoard.module.css has it. */
+const PHONE = '(max-width: 620px)';
+const phone = () => (typeof window.matchMedia === 'function' ? window.matchMedia(PHONE) : null);
+const watchPhone = (tell: () => void) => {
+  const size = phone();
+  size?.addEventListener('change', tell);
+  return () => size?.removeEventListener('change', tell);
+};
+
 /* THE GATE IS THE POLICY, IMPORTED, NOT DERIVED HERE.
 
    This was `[...roleRoutes.map((route) => route.role), 'platform_owner']` --
@@ -191,6 +206,93 @@ export default function OperationsHubPage() {
   const openable = new Set(visibleDoors(viewerRole).map((door) => door.href));
   const opens = (href: string) => openable.has(href.split('?')[0]);
 
+  /* The page's own drawing in the new look: the board in the lobby, and the signs in the hall. One page, two drawings:
+     the desks, the lines of the register and who is shown them are the same below, and only what they are drawn on, and
+     that the signs hang before the board and not after it, is chosen here. On a phone, where everything is one column,
+     only the desks do, as on the old page: the rest would push the board most of a screen down. Each hangs once. */
+  const newLook = useRoomLook('operations') === 'new';
+  const onPhone = useSyncExternalStore(watchPhone, () => phone()?.matches ?? false, () => false);
+  const hang = (old: string, hall: string, own = false) =>
+    newLook ? { className: hall, ...(own ? { 'data-own': true } : {}) } : { className: old };
+  const title = newLook ? { className: s.name } : { className: 't-command', style: { fontSize: 'var(--t-lg)' } };
+  // A row laid out as anything but a row is still one to a screen reader.
+  const part = (role: string) => (newLook ? role : undefined);
+  const cell = (label: string, old?: string, felt?: string) =>
+    newLook ? { role: 'cell', className: felt, 'data-label': label } : { className: old };
+
+  const desks = showsLabDesks ? (
+    <section {...hang('space-y-[var(--s4)] mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.way, true)}>
+      <h2 {...title}>OTHER DESKS</h2>
+      <p className="t-body">
+        The research, evidence, and audit desks, and the rooms that keep their records.
+      </p>
+      <div {...hang('grid gap-3 sm:grid-cols-2 lg:grid-cols-3', s.signs)}>
+        {developmentLab.filter((item) => opens(item.href)).map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            {...hang('btn btn--ghost justify-start text-left', s.sign)}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </div>
+    </section>
+  ) : null;
+
+  /* THE NIGHT RECORD IS NOT KEPT AT THIS DESK.
+
+      This panel used to mount <ShadowCommandFeed /> under a heading
+      reading "SHADOW COMMAND NODE": a newest-first event feed,
+      POSTing to the shadow events and telemetry routes, rendered
+      inside .room--office. ROOM-PURPOSE-DNA names night telemetry
+      as forbidden chrome in the front office in as many words, and
+      the feed is the After Hours room's own core furniture -- the
+      page was wearing another room's face.
+
+      So the panel is a door, not a console. The doctrine the feed
+      carried travels with it: whoever reads that log reads it in the
+      room that owns it, where an empty feed still does not mean the
+      floor is clear. The component itself is untouched and still
+      tested (components/shadowCommandFeed.test.tsx) -- it is for the
+      night room to mount, not this one.
+
+      This is the ONLY link to /admin/shadow on the page. The
+      "Platform Shortcuts" list carried a second one labelled "The
+      Office", which pointed at the After Hours room -- a door with
+      the wrong room painted on it. It is gone. */
+  const afterHours = (
+    <section {...hang('space-y-[var(--s4)] mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.way, true)}>
+      <h2 {...title}>After Hours</h2>
+      <p className="t-body">
+        The night record — every SHADOW event and reading, newest first — is kept in the
+        after-hours room, not at this desk. Open it when you need the log itself.
+      </p>
+      {opens('/admin/shadow') ? (
+        <Link href="/admin/shadow" {...hang('btn btn--ghost', `${s.sign} ${s.night}`)}>
+          SHADOW Admin Console
+        </Link>
+      ) : null}
+    </section>
+  );
+
+  const around = (
+    <section {...hang('space-y-[var(--s3)] mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.way, true)}>
+      <h2 {...title}>Around The Building</h2>
+      <div {...hang('grid gap-2', s.signs)}>
+        {utilityLinks.filter((item) => opens(item.href)).map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            {...hang('btn btn--ghost justify-start text-left', s.sign)}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+
   return (
     <RoleSessionGate allowedRoles={[...OPERATIONS_ROLES]}>
       {/* Front office. The hub is a launcher and a notice board -- the role
@@ -198,14 +300,14 @@ export default function OperationsHubPage() {
           office chrome by name in ROOM-PURPOSE-DNA -- rather than floor work
           or a night console. It was on bare ink, which is no room at all. */}
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="relative space-y-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s6)]">
+        <div {...hang('mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header {...hang('relative space-y-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s6)]', s.top)}>
             {/* The office's own fixture, hung over the desk. .lamp draws the
                 shade and the pool of light under it; the room supplies the
                 wall behind, and nothing else on the page paints light. */}
-            <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
+            {newLook ? null : <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />}
             <p className="t-eyebrow tracking-[0.35em]">Classes &amp; floor</p>
-            <h1 className="t-command" style={{ fontSize: 'var(--t-2xl)' }}>Operations</h1>
+            <h1 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-2xl)' }}>Operations</h1>
             <p className="t-body max-w-[80ch]">
               Every corner has its own view. Athlete. Coach. Parent. Board. Admin. Public.
             </p>
@@ -215,10 +317,10 @@ export default function OperationsHubPage() {
           <AnnouncementBanner
             placement="everywhere"
             heading="Gym-wide notice"
-            className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]"
+            className={newLook ? `mat-paper ${s.notice}` : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]'}
           />
 
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.ask)} data-paper={newLook ? true : undefined}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="t-body max-w-[80ch]">
                 Questions about a screen? Open SHADOW Chat with this button.
@@ -264,30 +366,14 @@ export default function OperationsHubPage() {
 
               page.test.tsx pins the absence. */}
 
-          <section className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
-            <div className="space-y-6">
-              {showsLabDesks && (
-                <section className="space-y-[var(--s4)] mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>OTHER DESKS</h2>
-                  <p className="t-body">
-                    The research, evidence, and audit desks, and the rooms that keep their records.
-                  </p>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {developmentLab.filter((item) => opens(item.href)).map((item) => (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        className="btn btn--ghost justify-start text-left"
-                      >
-                        {item.label}
-                      </Link>
-                    ))}
-                  </div>
-                </section>
-              )}
+          <section {...hang('grid gap-6 xl:grid-cols-[1.2fr_0.8fr]', s.hall)}>
+            {newLook && !onPhone ? <aside className={s.ways}>{around}{afterHours}{desks}</aside> : null}
+            {newLook && onPhone ? <div className={s.ways}>{desks}</div> : null}
+            <div {...hang('space-y-6', s.wall)}>
+              {newLook ? null : desks}
 
-              <section className="space-y-[var(--s4)]" aria-labelledby="capability-register">
-                <h2 id="capability-register" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+              <section {...hang('space-y-[var(--s4)]', s.case, true)} aria-labelledby="capability-register">
+                <h2 id="capability-register" {...title}>
                   What This Gym Can Do Today
                 </h2>
                 <p className="t-body max-w-[80ch]">
@@ -299,20 +385,24 @@ export default function OperationsHubPage() {
                     .mat-paper, in the brass frame the office hangs its records
                     in. The mono voice is Law 4's — every row here is auditable
                     against the work queue. */}
-                <div className="frame">
-                  <span className="rivet rivet--tl" />
-                  <span className="rivet rivet--tr" />
-                  <span className="rivet rivet--bl" />
-                  <span className="rivet rivet--br" />
-                  <div className="frame-in mat-paper p-[var(--s5)]">
+                <div {...hang('frame', s.felt)}>
+                  {newLook ? null : (
+                    <>
+                      <span className="rivet rivet--tl" />
+                      <span className="rivet rivet--tr" />
+                      <span className="rivet rivet--bl" />
+                      <span className="rivet rivet--br" />
+                    </>
+                  )}
+                  <div {...hang('frame-in mat-paper p-[var(--s5)]', s.letters)}>
                     {/* The scroller is a child: .frame > .frame-in sets
                         overflow:hidden unlayered, which beats a layered
                         overflow-x utility on the same element. */}
-                    <div className="overflow-x-auto">
-                    <table className="ledger">
-                      <caption className="text-left">The capability register</caption>
-                      <thead>
-                        <tr>
+                    <div {...hang('overflow-x-auto', s.letters)}>
+                    <table {...hang('ledger', `ledger ${s.register}`)} role={part('table')}>
+                      <caption {...hang('text-left', s.caption)}>The capability register</caption>
+                      <thead role={part('rowgroup')}>
+                        <tr role={part('row')}>
                           <th scope="col">Capability</th>
                           <th scope="col">State</th>
                           <th scope="col">What is on file</th>
@@ -320,29 +410,29 @@ export default function OperationsHubPage() {
                           <th scope="col">Desk</th>
                         </tr>
                       </thead>
-                      <tbody>
+                      <tbody role={part('rowgroup')}>
                         {capabilityRadar.filter((item) => showsLabDesks || item.lab !== true).map((item) => (
-                          <tr key={item.name}>
-                            <td>
+                          <tr key={item.name} role={part('row')} className={newLook ? s.line : undefined}>
+                            <td {...cell('Capability')}>
                               {/* Still a heading -- a row label in a register is
                                   the record's name -- but it takes the ledger's
                                   own voice rather than the display stencil,
                                   which is what makes a ruled sheet read as one. */}
-                              <h3 className="font-bold">{item.name}</h3>
+                              <h3 {...hang('font-bold', s.what)}>{item.name}</h3>
                             </td>
-                            <td>
+                            <td {...cell('State')}>
                               <span
-                                className={`inline-flex shrink-0 items-center gap-[var(--s2)] uppercase tracking-[0.1em] ${capabilityChip(item.state).cls}`}
+                                {...hang(`inline-flex shrink-0 items-center gap-[var(--s2)] uppercase tracking-[0.1em] ${capabilityChip(item.state).cls}`, `${s.plate} ${PLATE[item.state]}`)}
                               >
                                 <i className="not-italic">{capabilityChip(item.state).glyph}</i>
                                 {CAPABILITY_STATE_LABEL[item.state]}
                               </span>
                             </td>
-                            <td className="max-w-[58ch]">{item.notes}</td>
-                            <td className="ledger-id">{item.record ?? '—'}</td>
-                            <td>
+                            <td {...cell('What is on file', 'max-w-[58ch]', s.notes)}>{item.notes}</td>
+                            <td {...cell('Filed under', 'ledger-id', s.filed)}>{item.record ?? '—'}</td>
+                            <td {...cell('Desk', undefined, s.desk)}>
                               {item.href && opens(item.href) ? (
-                                <Link href={item.href} className="btn--lever hover:no-underline" aria-label={`Open ${item.name}`}>
+                                <Link href={item.href} {...hang('btn--lever hover:no-underline', s.open)} aria-label={`Open ${item.name}`}>
                                   Open
                                 </Link>
                               ) : item.href ? (
@@ -361,57 +451,13 @@ export default function OperationsHubPage() {
               </section>
             </div>
 
-            <aside className="space-y-6">
-
-              {/* THE NIGHT RECORD IS NOT KEPT AT THIS DESK.
-
-                  This panel used to mount <ShadowCommandFeed /> under a heading
-                  reading "SHADOW COMMAND NODE": a newest-first event feed,
-                  POSTing to the shadow events and telemetry routes, rendered
-                  inside .room--office. ROOM-PURPOSE-DNA names night telemetry
-                  as forbidden chrome in the front office in as many words, and
-                  the feed is the After Hours room's own core furniture -- the
-                  page was wearing another room's face.
-
-                  So the panel is a door, not a console. The doctrine the feed
-                  carried travels with it: whoever reads that log reads it in the
-                  room that owns it, where an empty feed still does not mean the
-                  floor is clear. The component itself is untouched and still
-                  tested (components/shadowCommandFeed.test.tsx) -- it is for the
-                  night room to mount, not this one.
-
-                  This is the ONLY link to /admin/shadow on the page. The
-                  "Platform Shortcuts" list carried a second one labelled "The
-                  Office", which pointed at the After Hours room -- a door with
-                  the wrong room painted on it. It is gone. */}
-              <section className="space-y-[var(--s4)] mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-                <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>After Hours</h2>
-                <p className="t-body">
-                  The night record — every SHADOW event and reading, newest first — is kept in the
-                  after-hours room, not at this desk. Open it when you need the log itself.
-                </p>
-                {opens('/admin/shadow') ? (
-                  <Link href="/admin/shadow" className="btn btn--ghost">
-                    SHADOW Admin Console
-                  </Link>
-                ) : null}
-              </section>
-
-              <section className="space-y-[var(--s3)] mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-                <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Around The Building</h2>
-                <div className="grid gap-2">
-                  {utilityLinks.filter((item) => opens(item.href)).map((item) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className="btn btn--ghost justify-start text-left"
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            </aside>
+            {newLook && onPhone ? <aside className={s.ways}>{around}{afterHours}</aside> : null}
+            {newLook ? null : (
+              <aside className="space-y-6">
+                {afterHours}
+                {around}
+              </aside>
+            )}
           </section>
         </div>
       </main>

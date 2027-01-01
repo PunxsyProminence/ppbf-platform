@@ -261,3 +261,13 @@ describe('ADMINFORMS-1c: the fields are closed while a save runs', () => {
   });
 });
 
+
+test('a new item starts with no category, so the store\'s shelves are offered, and says how to list a whole store', async () => {
+  mockServer({});
+  await openPage();
+  // A browser offers only the suggestions that match what is typed already.
+  expect(field('Category').value).toBe('');
+  const offered = document.getElementById(field('Category').getAttribute('list') ?? '');
+  expect([...(offered?.querySelectorAll('option') ?? [])].map((one) => one.value)[0]).toBe('Start here');
+  expect(document.getElementById(field('What we charge').getAttribute('aria-describedby') ?? '')?.textContent).toContain('leave this at 0');
+});

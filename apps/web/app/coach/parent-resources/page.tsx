@@ -2,6 +2,7 @@
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import ParentResourcesStaff from '@/components/ParentResourcesStaff';
+import { useRoomLook } from '@/components/look/roomLook';
 
 // The gym's resources for families, staff side (PH-11b): coaches and
 // organization admins add, edit, publish and archive them (PH-10 Q1 A, Q-E A).
@@ -9,9 +10,11 @@ import ParentResourcesStaff from '@/components/ParentResourcesStaff';
 // in components/roleSession.ts folds the pair). Desk work, so the office.
 
 export default function CoachParentResourcesPage() {
+  // The new look has no room of its own here: its words and controls are the size the gym floor's are.
+  const large = useRoomLook('house') === 'new';
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
-      <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
+      <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]" data-surface={large ? 'kiosk' : undefined}>
         <div className="mx-auto w-full max-w-4xl space-y-[var(--s5)]">
           <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
             <p className="t-eyebrow">Coach</p>

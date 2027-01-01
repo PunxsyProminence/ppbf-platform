@@ -421,6 +421,33 @@ test('an unfiltered review read is scoped to the athletes the caller may reach',
   expect(mockListEvidence).toHaveBeenCalledWith('org-1', 'ex-mine');
 });
 
+// Slice 9 (S9-03): which option the work was and its session days reach this read through the shared
+// execution fields. A row the caller may not reach shows neither.
+test('a row the caller may not reach shows neither its option nor its session days', async () => {
+  const delivered = (lineage: string, day: string) => ({
+    option: { kind: 'drill', lineage_id: lineage, version: 2, demand_level: 'B' },
+    option_recorded_on: day,
+    delivered_session_days: [day, day],
+  });
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockListExecutions.mockResolvedValueOnce([
+    { execution_id: 'ex-mine', athlete_id: 'ath-mine', status: 'completed', ...delivered('lin-mine', '2026-12-01') },
+    { execution_id: 'ex-theirs', athlete_id: 'ath-theirs', status: 'completed', ...delivered('lin-theirs', '2026-12-09') },
+  ]);
+  mockAccessible.mockResolvedValueOnce(new Set(['ath-mine']));
+
+  const response = await GET(new NextRequest('http://localhost/api/pilot/coach/intervention-review'));
+
+  expect(response.status).toBe(200);
+  const text = await response.text();
+  expect(text).not.toContain('lin-theirs');
+  expect(text).not.toContain('2026-12-09');
+  const payload = JSON.parse(text) as { items: Array<{ execution: Record<string, unknown> }> };
+  expect(payload.items.map((item) => item.execution)).toEqual([
+    { execution_id: 'ex-mine', athlete_id: 'ath-mine', status: 'completed', ...delivered('lin-mine', '2026-12-01') },
+  ]);
+});
+
 // Issue #1481: each item carries its earlier verdicts, read for that execution
 // in the session's organization.
 test("GET carries each execution's earlier verdicts as review_history", async () => {

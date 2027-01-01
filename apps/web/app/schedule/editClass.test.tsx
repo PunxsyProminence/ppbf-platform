@@ -114,7 +114,7 @@ function rowFor(title: string): HTMLElement {
   // A private session's title carries the athlete and time for staff ("Private Session: ..., 8:00 PM").
   const rows = screen
     .getAllByText((content) => content === title || content.startsWith(`${title}:`))
-    .map((element) => element.closest('div.mat-leather--raised'))
+    .map((element) => element.closest('[data-class-row]'))
     .filter((row): row is HTMLElement => row instanceof HTMLElement);
   if (rows.length !== 1) throw new Error(`${rows.length} rows for ${title}`);
   return rows[0];

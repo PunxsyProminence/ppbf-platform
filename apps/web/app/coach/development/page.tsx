@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRoomLook } from '@/components/look/roomLook';
+import { useTabInSight } from '@/components/look/useTabInSight';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
 import {
@@ -15,6 +17,8 @@ import {
   type CoachDevelopmentGoalRow,
   type CoachDevelopmentGoalStatus,
 } from '@/src/shared/coachDevelopment';
+
+import s from './Notebook.module.css';
 
 /*
  * A coach's own development: what they are trying to get better at, and the
@@ -105,6 +109,25 @@ function formatDuration(minutes: number | null): string | null {
 }
 
 export default function CoachDevelopmentPage() {
+  const newLook = useRoomLook('coachGrowth') === 'new';
+  /** A part of this page in the look this device wears: the class it always had, or the notebook's own (Notebook.module.css). */
+  const hang = (old: string, own: string, paper = false) =>
+    newLook ? { className: own, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  /** Round words a coach wrote: their title is in their own hand there, not in the house's lettering. */
+  const byHand = newLook ? { 'data-own': true } : {};
+  const room = useRef<HTMLDivElement | null>(null);
+  useTabInSight(room, newLook);
+  // The app's bar stays at the head of the window, one row high or three; what the server said stops under it.
+  useEffect(() => {
+    const bar = document.querySelector('[data-session-bar]');
+    if (!newLook || !bar) return undefined;
+    const measure = () => room.current?.style.setProperty('--bar', `${bar.getBoundingClientRect().height}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [newLook]);
   const [goals, setGoals] = useState<DevelopmentGoal[]>([]);
   const [activities, setActivities] = useState<DevelopmentActivity[]>([]);
   const [state, setState] = useState<LoadState>('loading');
@@ -336,6 +359,21 @@ export default function CoachDevelopmentPage() {
 
   const goalTitleById = new Map(goals.map((item) => [item.goal_id, item.title]));
 
+  // What the server said to the last press. In the new look it keeps in sight under the app's bar, because the button that
+  // was pressed can be a long way down the page.
+  const answer = (
+    <>
+      {message && <p {...hang('t-body text-[color:var(--cleared-ink)]', `${s.word} ${s.kept}`, true)}>{message}</p>}
+      {errorMessage && (
+        <div {...hang('rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]', `${s.word} ${s.refused}`, true)}>
+          <p className="m-0 text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+            {errorMessage}
+          </p>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <RoleStandaloneView
       roleLabel="Coach Workspace"
@@ -374,10 +412,10 @@ export default function CoachDevelopmentPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', s.room)} ref={room}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.cover, true)}>
           <p className="t-eyebrow">Coaching Growth</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Your Coaching Growth</h1>
+          <h1 className={newLook ? 't-command' : 't-command mt-[var(--s3)] text-[length:var(--t-xl)]'}>Your Coaching Growth</h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
             What you are trying to get better at, in your own words, and the development work you
             actually did. The platform stores it and reads it back. It does not score it, rank it,
@@ -395,7 +433,7 @@ export default function CoachDevelopmentPage() {
         </header>
 
         {state === 'unavailable' && (
-          <div className="rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
+          <div {...hang('rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', s.unread, true)}>
             <p className="m-0 text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
               Your development record could not be read. This does not mean you have nothing recorded —
               nobody could look. Reload and try again before writing anything down twice.
@@ -403,19 +441,12 @@ export default function CoachDevelopmentPage() {
           </div>
         )}
 
-        {message && <p className="t-body text-[color:var(--cleared-ink)]">{message}</p>}
-        {errorMessage && (
-          <div className="rounded-[var(--r-md)] border-2 border-[var(--restricted)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
-            <p className="m-0 text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
-              {errorMessage}
-            </p>
-          </div>
-        )}
+        {newLook ? <div className={s.said} role="status">{answer}</div> : answer}
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-eyebrow">A new goal</h2>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `${s.page} ${s.toFill}`, true)}>
+          <h2 {...hang('t-eyebrow', s.head)}>A new goal</h2>
 
-          <form onSubmit={submitGoal} className="space-y-[var(--s4)]">
+          <form onSubmit={submitGoal} {...hang('space-y-[var(--s4)]', s.form)}>
             <div className="field">
               <label htmlFor="goalTitle" className="t-label">Title</label>
               <input
@@ -439,7 +470,7 @@ export default function CoachDevelopmentPage() {
               />
             </div>
 
-            <div className="grid gap-[var(--s4)] sm:grid-cols-2">
+            <div {...hang('grid gap-[var(--s4)] sm:grid-cols-2', s.pair)}>
               <div className="field">
                 <label htmlFor="goalTarget" className="t-label">Target date (optional)</label>
                 <input
@@ -476,8 +507,8 @@ export default function CoachDevelopmentPage() {
           </form>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-eyebrow">Your goals</h2>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `${s.page} ${s.goals}`, true)}>
+          <h2 {...hang('t-eyebrow', s.head)}>Your goals</h2>
 
           {state === 'loading' && <p className="t-muted">Loading your development record...</p>}
 
@@ -510,14 +541,14 @@ export default function CoachDevelopmentPage() {
             return (
               <article
                 key={item.goal_id}
-                className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)] space-y-[var(--s3)]"
+                {...hang('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)] space-y-[var(--s3)]', s.leaf, true)}
               >
-                <div className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
-                  <h3 className="t-body font-semibold">{item.title}</h3>
+                <div {...hang('flex flex-wrap items-center justify-between gap-[var(--s2)]', s.first)} {...byHand}>
+                  <h3 {...hang('t-body font-semibold', s.hand)}>{item.title}</h3>
                   <span className={`badge ${badge.className}`}>{badge.label}</span>
                 </div>
 
-                <p className="t-body text-[color:var(--bone-300)]">{item.development_focus}</p>
+                <p {...hang('t-body text-[color:var(--bone-300)]', s.own)}>{item.development_focus}</p>
 
                 {/* Shown only when there is one. A goal with no deadline shows
                     no date line at all, rather than an empty field or a
@@ -526,7 +557,7 @@ export default function CoachDevelopmentPage() {
                   <p className="t-muted">Target date {formatGymDay(item.target_on) ?? item.target_on}</p>
                 ) : null}
 
-                <div className="flex flex-wrap gap-[var(--s2)]">
+                <div {...hang('flex flex-wrap gap-[var(--s2)]', s.press)}>
                   {STATUSES.filter((status) => status !== item.status).map((status) => (
                     <button
                       key={status}
@@ -552,7 +583,7 @@ export default function CoachDevelopmentPage() {
                 </div>
 
                 {editingGoalId === item.goal_id && (
-                  <div className="space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]">
+                  <div {...hang('space-y-[var(--s3)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)]', s.correct)}>
                     <div className="field">
                       <label htmlFor={`edit-title-${item.goal_id}`} className="t-label">Corrected title</label>
                       <input
@@ -613,8 +644,8 @@ export default function CoachDevelopmentPage() {
           })}
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-eyebrow">Record what you did</h2>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `${s.page} ${s.toFill}`, true)}>
+          <h2 {...hang('t-eyebrow', s.head)}>Record what you did</h2>
 
           <p className="t-body text-[color:var(--bone-400)]">
             A course, a clinic, a workshop, a topic you worked through, an afternoon watching somebody
@@ -622,7 +653,7 @@ export default function CoachDevelopmentPage() {
             it.
           </p>
 
-          <form onSubmit={submitActivity} className="space-y-[var(--s4)]">
+          <form onSubmit={submitActivity} {...hang('space-y-[var(--s4)]', s.form)}>
             <div className="field">
               <label htmlFor="activityTitle" className="t-label">What it was</label>
               <input
@@ -632,7 +663,7 @@ export default function CoachDevelopmentPage() {
                 className="input"
                 placeholder="Youth coaching clinic"
               />
-              <div className="flex flex-wrap gap-[var(--s2)] mt-[var(--s2)]">
+              <div {...hang('flex flex-wrap gap-[var(--s2)] mt-[var(--s2)]', s.prompts)}>
                 {TOPIC_PROMPTS.map((topic) => (
                   <button
                     key={topic}
@@ -649,7 +680,7 @@ export default function CoachDevelopmentPage() {
               </p>
             </div>
 
-            <div className="grid gap-[var(--s4)] sm:grid-cols-2">
+            <div {...hang('grid gap-[var(--s4)] sm:grid-cols-2', s.pair)}>
               <div className="field">
                 <label htmlFor="activityDate" className="t-label">When it happened</label>
                 <input
@@ -676,7 +707,7 @@ export default function CoachDevelopmentPage() {
               </div>
             </div>
 
-            <div className="grid gap-[var(--s4)] sm:grid-cols-2">
+            <div {...hang('grid gap-[var(--s4)] sm:grid-cols-2', s.pair)}>
               <div className="field">
                 <label htmlFor="activityMinutes" className="t-label">How long, in minutes (optional)</label>
                 <input
@@ -731,8 +762,8 @@ export default function CoachDevelopmentPage() {
           </form>
         </section>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-          <h2 className="t-eyebrow">What you have done</h2>
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]', `${s.page} ${s.done}`, true)}>
+          <h2 {...hang('t-eyebrow', s.head)}>What you have done</h2>
 
           {state === 'loading' && <p className="t-muted">Loading your development record...</p>}
 
@@ -757,12 +788,13 @@ export default function CoachDevelopmentPage() {
             return (
               <article
                 key={item.activity_id}
-                className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)] space-y-[var(--s2)]"
+                {...hang('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)] space-y-[var(--s2)]', s.entry)}
+                {...byHand}
               >
-                <h3 className="t-body font-semibold">{item.title}</h3>
+                <h3 {...hang('t-body font-semibold', s.hand)}>{item.title}</h3>
                 <p className="t-muted">{detail}</p>
                 {item.notes ? (
-                  <p className="t-body text-[color:var(--bone-300)]">{item.notes}</p>
+                  <p {...hang('t-body text-[color:var(--bone-300)]', s.own)}>{item.notes}</p>
                 ) : null}
               </article>
             );

@@ -3,8 +3,11 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BackHome from '@/components/BackHome';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateShort } from '@/src/lib/gymTime';
+
+import s from '../disciplines/ChalkTalk.module.css';
 
 // Coach doctrine (core capability CAP-O-002; lane DOC-1, PR DOC-1b). The gym's
 // own written coaching principles, by its coaches and admins, for its coaches.
@@ -41,6 +44,11 @@ async function readError(response: Response, fallback: string): Promise<string> 
 }
 
 export default function CoachDoctrinePage() {
+  // The page's own drawing in the new look: a long framed board for each part of the doctrine, on the trainer's wall beside
+  // the boards of /coach/disciplines. One page, two drawings: only what the same words are drawn on is chosen here.
+  const newLook = useRoomLook('chalkTalk') === 'new';
+  const hang = (old: string, wall: string, paper = false) =>
+    newLook ? { className: wall, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -51,6 +59,7 @@ export default function CoachDoctrinePage() {
   const [writeError, setWriteError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  const news = useRef<HTMLDivElement>(null);
   // Only the newest load may set the list: the first load and a write's reload
   // can overlap, and the older must not land last (reviewer finding on #2488).
   const loadSeq = useRef(0);
@@ -83,6 +92,11 @@ export default function CoachDoctrinePage() {
     })();
     return () => controller.abort();
   }, [load, showRetired]);
+
+  // What a press came to is said at the head of the page: whoever pressed further down is taken to it.
+  useEffect(() => {
+    if (newLook && (notice || writeError)) news.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, notice, writeError]);
 
   // Grouped by area, in the list's order; an area no longer on the list (the
   // server shows it as stored) gets its own group under its stored name; entries
@@ -152,14 +166,112 @@ export default function CoachDoctrinePage() {
     void send('PATCH', { action: 'retire', entry_id: entry.entry_id }, 'Entry retired.', false);
   }
 
+  const writing = (
+    <form onSubmit={submit} {...hang('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.canvas, true)}>
+      <h2 {...hang('t-label mb-[var(--s3)]', `t-command ${s.head}`)}>{editingId ? 'Change this entry' : 'Add an entry'}</h2>
+      <div className="field">
+        <label className="t-label" htmlFor="doctrine-title">Title</label>
+        <input id="doctrine-title" ref={titleInput} className="input" maxLength={200} required value={form.title}
+          onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      </div>
+      <div className={newLook ? 'field' : 'field mt-[var(--s3)]'}>
+        <label className="t-label" htmlFor="doctrine-body">Text</label>
+        <textarea id="doctrine-body" className="textarea" rows={5} maxLength={8000} required value={form.body}
+          // A browser going back to a long box shows its last line, not the box: the top bar would lie over it.
+          onFocus={newLook ? (e) => e.currentTarget.scrollIntoView?.({ block: 'nearest' }) : undefined}
+          onChange={(e) => setForm({ ...form, body: e.target.value })} />
+      </div>
+      <div className={newLook ? 'field' : 'field mt-[var(--s3)]'}>
+        <label className="t-label" htmlFor="doctrine-area">Area</label>
+        <select id="doctrine-area" className="select" value={form.area}
+          onChange={(e) => setForm({ ...form, area: e.target.value })}>
+          <option value="">No area</option>
+          {AREAS.map((area) => <option key={area} value={area}>{AREA_LABELS[area]}</option>)}
+          {/* An entry being changed keeps its stored area in view even when it
+              is no longer on the list, so the select never silently shows
+              "No area" for it; the server asks for a listed area on save. */}
+          {form.area && !(AREAS as readonly string[]).includes(form.area) && (
+            <option value={form.area}>{form.area} (no longer on the list)</option>
+          )}
+        </select>
+      </div>
+      <div {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.acts)}>
+        <button type="submit" className="btn btn--tap" disabled={busy}>
+          {editingId ? 'Save changes' : 'Add entry'}
+        </button>
+        {editingId && (
+          <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
+            onClick={() => { setEditingId(null); setForm(EMPTY_FORM); }}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
+  const showing = (
+    <label {...hang('t-body mb-[var(--s4)] flex min-h-[var(--tap)] items-center gap-[var(--s2)]', s.tick)}>
+      <input type="checkbox" checked={showRetired} disabled={busy}
+        onChange={(e) => { setShowRetired(e.target.checked); setLoading(true); }} />
+      Show retired entries
+    </label>
+  );
+  const boards = loading ? (
+      <div {...hang('flex justify-center py-[var(--s7)]', s.slip, true)}><span className="working">Loading the doctrine...</span></div>
+    ) : !loadError && entries.length === 0 ? (
+      <div {...hang('mat-leather rounded-[var(--r-lg)]', `${s.board} ${s.bare}`, true)}>
+        {/* Without retired entries an empty list does not mean none was
+            ever written (reviewer finding on #2488). */}
+        <div className="empty">
+          <div className="empty-title">{showRetired ? 'No entries yet' : 'No entries in use'}</div>
+          <p className="empty-msg mx-auto">
+            {showRetired
+              ? 'Nobody has written this gym\u2019s doctrine down yet. Add the first entry above.'
+              : 'None has been written yet, or every entry has been retired. Show retired entries to see those.'}
+          </p>
+        </div>
+      </div>
+    ) : (
+      <div {...hang('space-y-[var(--s4)]', `${s.wall} ${s.wide}`)}>
+        {groups.map((group) => (
+          <section key={group.key || 'none'} {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.board, true)}>
+            <h2 className={newLook ? `t-command ${s.pennant}` : 't-command'} style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>{group.key ? AREA_LABELS[group.key] ?? group.key : 'No area'}</h2>
+            <ul {...hang('mt-[var(--s3)] space-y-[var(--s4)]', s.lines)}>
+              {group.items.map((entry) => (
+                <li key={entry.entry_id} className={newLook ? `${s.line} ${entry.active ? '' : s.retired}` : undefined}>
+                  <p {...hang('t-body font-semibold text-[color:var(--bone-100)]', `t-body ${s.rule}`)}>
+                    {entry.title}{entry.active ? '' : ' (retired)'}
+                  </p>
+                  <p {...hang('t-body whitespace-pre-wrap', `t-body ${s.written}`)}>{entry.body}</p>
+                  <p {...hang('t-muted mt-[var(--s1)]', `t-muted ${s.by}`)}>
+                    Written by {entry.created_by_name}, {formatGymDateShort(entry.created_at)}
+                    {entry.updated_at && entry.updated_by_name
+                      ? `. Last changed by ${entry.updated_by_name}, ${formatGymDateShort(entry.updated_at)}`
+                      : ''}
+                  </p>
+                  {entry.active && (
+                    <div {...hang('mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]', s.acts)}>
+                      <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
+                        aria-label={`Edit "${entry.title}"`} onClick={() => startEdit(entry)}>Edit</button>
+                      <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
+                        aria-label={`Retire "${entry.title}"`} onClick={() => retire(entry)}>Retire</button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    );
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...hang('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Coach Doctrine</h1>
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Coach Doctrine</h1>
+            <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', 't-body')}>
               The principles and rules this gym coaches by, written by its coaches and admins.
               The coach on the floor still decides.
             </p>
@@ -168,7 +280,8 @@ export default function CoachDoctrinePage() {
           {[loadError && `${loadError} Entries may exist that are not shown here.`, writeError]
             .filter((message): message is string => !!message)
             .map((message) => (
-              <div key={message} className="alert alert--warning mb-[var(--s4)]" role="alert">
+              <div key={message} className={newLook ? `alert alert--warning ${s.news}` : 'alert alert--warning mb-[var(--s4)]'} role="alert"
+                ref={message === writeError ? news : undefined}>
                 <span className="alert-icon" aria-hidden="true">▲</span>
                 <div className="alert-body">
                   <p className="alert-title">Failed</p>
@@ -177,106 +290,22 @@ export default function CoachDoctrinePage() {
               </div>
             ))}
           {notice && (
-            <div className="alert alert--success mb-[var(--s4)]" role="status">
+            <div className={newLook ? `alert alert--success ${s.news}` : 'alert alert--success mb-[var(--s4)]'} role="status" ref={news}>
               <div className="alert-body"><p className="alert-msg">{notice}</p></div>
             </div>
           )}
 
-          <form onSubmit={submit} className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-label mb-[var(--s3)]">{editingId ? 'Change this entry' : 'Add an entry'}</h2>
-            <div className="field">
-              <label className="t-label" htmlFor="doctrine-title">Title</label>
-              <input id="doctrine-title" ref={titleInput} className="input" maxLength={200} required value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })} />
-            </div>
-            <div className="field mt-[var(--s3)]">
-              <label className="t-label" htmlFor="doctrine-body">Text</label>
-              <textarea id="doctrine-body" className="textarea" rows={5} maxLength={8000} required value={form.body}
-                onChange={(e) => setForm({ ...form, body: e.target.value })} />
-            </div>
-            <div className="field mt-[var(--s3)]">
-              <label className="t-label" htmlFor="doctrine-area">Area</label>
-              <select id="doctrine-area" className="select" value={form.area}
-                onChange={(e) => setForm({ ...form, area: e.target.value })}>
-                <option value="">No area</option>
-                {AREAS.map((area) => <option key={area} value={area}>{AREA_LABELS[area]}</option>)}
-                {/* An entry being changed keeps its stored area in view even when it
-                    is no longer on the list, so the select never silently shows
-                    "No area" for it; the server asks for a listed area on save. */}
-                {form.area && !(AREAS as readonly string[]).includes(form.area) && (
-                  <option value={form.area}>{form.area} (no longer on the list)</option>
-                )}
-              </select>
-            </div>
-            <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
-              <button type="submit" className="btn btn--tap" disabled={busy}>
-                {editingId ? 'Save changes' : 'Add entry'}
-              </button>
-              {editingId && (
-                <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
-                  onClick={() => { setEditingId(null); setForm(EMPTY_FORM); }}>
-                  Cancel
-                </button>
-              )}
-            </div>
-          </form>
-
-          <label className="t-body mb-[var(--s4)] flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
-            <input type="checkbox" checked={showRetired} disabled={busy}
-              onChange={(e) => { setShowRetired(e.target.checked); setLoading(true); }} />
-            Show retired entries
-          </label>
-
-          {loading ? (
-            <div className="flex justify-center py-[var(--s7)]"><span className="working">Loading the doctrine...</span></div>
-          ) : !loadError && entries.length === 0 ? (
-            <div className="mat-leather rounded-[var(--r-lg)]">
-              {/* Without retired entries an empty list does not mean none was
-                  ever written (reviewer finding on #2488). */}
-              <div className="empty">
-                <div className="empty-title">{showRetired ? 'No entries yet' : 'No entries in use'}</div>
-                <p className="empty-msg mx-auto">
-                  {showRetired
-                    ? 'Nobody has written this gym\u2019s doctrine down yet. Add the first entry above.'
-                    : 'None has been written yet, or every entry has been retired. Show retired entries to see those.'}
-                </p>
-              </div>
+          {newLook ? (
+            // An empty doctrine sends its reader to the form "above", so the form stands beside the boards only when there are some.
+            <div className={!loading && !loadError && entries.length === 0 ? s.sides : `${s.sides} ${s.two}`}>
+              <div className={s.left}>{writing}{showing}</div>
+              {boards}
             </div>
           ) : (
-            <div className="space-y-[var(--s4)]">
-              {groups.map((group) => (
-                <section key={group.key || 'none'} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{group.key ? AREA_LABELS[group.key] ?? group.key : 'No area'}</h2>
-                  <ul className="mt-[var(--s3)] space-y-[var(--s4)]">
-                    {group.items.map((entry) => (
-                      <li key={entry.entry_id}>
-                        <p className="t-body font-semibold text-[color:var(--bone-100)]">
-                          {entry.title}{entry.active ? '' : ' (retired)'}
-                        </p>
-                        <p className="t-body whitespace-pre-wrap">{entry.body}</p>
-                        <p className="t-muted mt-[var(--s1)]">
-                          Written by {entry.created_by_name}, {formatGymDateShort(entry.created_at)}
-                          {entry.updated_at && entry.updated_by_name
-                            ? `. Last changed by ${entry.updated_by_name}, ${formatGymDateShort(entry.updated_at)}`
-                            : ''}
-                        </p>
-                        {entry.active && (
-                          <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
-                            <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
-                              aria-label={`Edit "${entry.title}"`} onClick={() => startEdit(entry)}>Edit</button>
-                            <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
-                              aria-label={`Retire "${entry.title}"`} onClick={() => retire(entry)}>Retire</button>
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
+            <>{writing}{showing}{boards}</>
           )}
 
-          <div className="mt-[var(--s5)]"><BackHome /></div>
+          <div className={newLook ? undefined : 'mt-[var(--s5)]'}><BackHome /></div>
         </div>
       </main>
     </RoleSessionGate>

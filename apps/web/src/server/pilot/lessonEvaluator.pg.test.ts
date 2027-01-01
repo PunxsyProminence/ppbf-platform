@@ -1,0 +1,395 @@
+// Real PostgreSQL test for the lesson evaluator's reads (lessonEvaluator.ts, issue 3005's lesson-evaluator item, PR 5b).
+//
+// What needs a real database to prove: which executions, reports, visits and snapshots the reads hand to the judging and which
+// they leave out; that all of them are of one snapshot, read-only; that a stored record is judged end to end; and that no report
+// is read when the bars or the behaviour's direction already stop it. What the judging makes of a record is lessonJudgement.test.ts.
+//
+// Rows are seeded with triggers and foreign keys off (session_replication_role), because a pattern snapshot's own guard takes
+// its time from the clock and these lessons began months ago. The app's own connections have them on. Each test has an athlete
+// and a behaviour of its own. Disposable local embedded Postgres only. Every name, id and number is invented.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+import { parseInstantAsGymTime } from '../../lib/gymTime';
+import { readBehaviourReadingsForEvaluation, windowEpisodeId } from './behaviourObservations';
+import { closePool, withTransaction } from './db';
+import * as policies from './learningPolicies';
+import { APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
+import { evaluateLessons, readLessonRecord, type LessonSubject } from './lessonEvaluator';
+import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
+
+jest.setTimeout(300_000);
+jest.mock('./learningPolicies', () => {
+  const actual = jest.requireActual('./learningPolicies');
+  return { ...actual, listActiveLearningPolicies: jest.fn(actual.listActiveLearningPolicies) };
+});
+const listPolicies = jest.mocked(policies.listActiveLearningPolicies);
+const readPolicies = jest.requireActual<typeof policies>('./learningPolicies').listActiveLearningPolicies;
+
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-lesson-evaluator-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const DATABASE = 'ppbf_test_lesson_evaluator';
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<Record<string, unknown>>;
+
+const ORG = 'org-le-1';
+/** A gym with a pattern and a calibration bar and no lesson bar. */
+const NO_BAR_ORG = 'org-le-2';
+const TEAMMATE = 'ath-le-teammate';
+const BARS = { pattern: '', calibration: '' };
+
+let port: number;
+let server: ChildProcessByStdio<null, Readable, Readable>;
+let db: Client;
+
+/** Day 0 is 1 May 2026. */
+const dayOf = (day: number): string => new Date(Date.UTC(2026, 4, 1) + day * 86_400_000).toISOString().slice(0, 10);
+const at = (day: number, clock = '18:00:00'): string => parseInstantAsGymTime(`${dayOf(day)}T${clock}`)!.toISOString();
+const plus = (time: string, minutes: number): string => new Date(Date.parse(time) + minutes * 60_000).toISOString();
+const endOf = (day: number): string => new Date(Date.parse(at(day + 1, '00:00:00')) - 1).toISOString();
+
+const insert = async (table: string, row: Record<string, unknown>): Promise<void> => {
+  const names = Object.keys(row);
+  await db.query(`insert into pilot.${table} (${names.join(', ')}) values (${names.map((_, index) => `$${index + 1}`).join(', ')})`, Object.values(row));
+};
+
+interface Report { org?: string; athlete: string; key: string; day: number; episode?: string; coach?: string; shown?: boolean; setting?: string; over?: Record<string, unknown> }
+async function report({ org = ORG, athlete, key, day, episode = `ep:${randomUUID()}`, coach = 'coach-a', shown = true, setting = 'context:session', over = {} }: Report): Promise<string> {
+  const id = randomUUID();
+  await insert('behaviour_observations', {
+    observation_id: id, organization_id: org, athlete_id: athlete, behaviour_key: key, episode_id: episode, session_key: `day:${dayOf(day)}`,
+    task_context_key: setting, task_constraint: 'live', polarity: shown ? 'occurrence' : 'counterexample', attribution_target: 'athlete',
+    attribution_certainty: 'probable', source_type: 'coach_tag', source_quality: 'moderate', interpretation: 'human_observed',
+    observer_account_id: coach, author_role: 'coach', observed_at: at(day), ...over,
+  });
+  return id;
+}
+const SETTINGS = ['context:session', 'context:open_floor', 'context:assessment', 'context:session', 'context:open_floor', 'context:assessment'];
+/** Six chances a minute apart, coded alike by two coaches; `faults` of them show it. */
+async function session(athlete: string, key: string, day: number, faults: number): Promise<void> {
+  for (const [chance, setting] of SETTINGS.entries()) {
+    const episode = `ep:${randomUUID()}`;
+    for (const coach of ['coach-a', 'coach-b']) await report({ athlete, key, day, episode, coach, setting, shown: chance < faults, over: { observed_at: plus(at(day), chance) } });
+  }
+}
+
+let made = 0;
+/** An athlete and a behaviour nobody else has, better when it shows less often. */
+async function subject(over: { org?: string; direction?: string | null; reviewPoint?: string } = {}): Promise<LessonSubject> {
+  made += 1;
+  const { org = ORG, direction = 'decrease', reviewPoint = endOf(50) } = over;
+  await insert('behaviour_keys', {
+    organization_id: org, behaviour_key: `behaviour_${made}`, label: `Behaviour ${made}`, skill_id: 'SK-JAB-01', created_by_account_id: 'coach-a', improvement_direction: direction,
+  });
+  return { organizationId: org, athleteId: `ath-le-${made}`, behaviourKey: `behaviour_${made}`, reviewPoint };
+}
+async function protocol(of: LessonSubject, key: string | null = of.behaviourKey): Promise<string> {
+  const id = `protocol-${randomUUID()}`;
+  await insert('intervention_protocols', {
+    organization_id: of.organizationId, protocol_id: id, lineage_id: id, title: 'A drill', target_problem: 'p', hypothesis: 'h',
+    intervention_description: 'd', expected_outcome: 'o', created_by_account_id: 'coach-a', behaviour_key: key,
+  });
+  return id;
+}
+async function execution(of: LessonSubject, id: string, over: Record<string, unknown> = {}): Promise<string> {
+  await insert('intervention_executions', {
+    organization_id: of.organizationId, execution_id: id, lineage_id: `lineage-${id}`, athlete_id: of.athleteId, decision_id: randomUUID(),
+    protocol_id: over.protocol_id ?? await protocol(of), protocol_version: 1, recorded_by_account_id: 'coach-a', actual_start: at(32),
+    actual_end: at(32, '18:30:00'), status: 'completed', adherence: 'delivered_as_planned', trained_task_context_key: SETTINGS[0], ...over,
+  });
+  return id;
+}
+async function snapshot(of: LessonSubject, savedAt: string, over: Record<string, unknown> = {}): Promise<string> {
+  const id = randomUUID();
+  await insert('knowledge_ladder_snapshots', {
+    snapshot_id: id, organization_id: of.organizationId, athlete_id: of.athleteId, behaviour_key: of.behaviourKey, policy_kind: 'pattern_formation',
+    policy_id: BARS.pattern, policy_version: 1, calibration_policy_id: BARS.calibration, calibration_policy_version: 1, evidence_cutoff: savedAt,
+    algorithm_version: 'made-up', admitted_observation_ids: [randomUUID()], tier: 'established', evaluation: '{}', created_at: savedAt, ...over,
+  });
+  return id;
+}
+const recordOf = (of: LessonSubject) => withTransaction(async (client) => {
+  await client.query('set transaction isolation level repeatable read, read only');
+  return readLessonRecord(client, of);
+});
+
+beforeAll(async () => {
+  port = await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.unref();
+    probe.on('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      probe.close(() => (address && typeof address === 'object' ? resolve(address.port) : reject(new Error('Could not determine a free port'))));
+    });
+  });
+  server = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  server.stderr.on('data', (chunk) => { stderr += String(chunk); });
+  await new Promise<void>((resolve, reject) => {
+    const lines = readline.createInterface({ input: server.stdout });
+    const timeout = setTimeout(() => reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderr}`)), 280_000);
+    lines.on('line', (line) => {
+      if (!line.includes('EMBEDDED_PG_READY')) return;
+      clearTimeout(timeout);
+      lines.close();
+      // Keep draining the server's stdout, where its log goes: unread, the pipe fills and Postgres blocks (#2967 round 6).
+      server.stdout.resume();
+      resolve();
+    });
+    server.once('exit', (code) => reject(new Error(`Embedded Postgres exited early (code ${code}). stderr:\n${stderr}`)));
+  });
+  const url = (database: string) => `postgres://postgres:postgres@localhost:${port}/${database}`;
+  const admin = new Client({ connectionString: url('postgres') });
+  await admin.connect();
+  await admin.query(`create database ${DATABASE}`);
+  await admin.end();
+  db = new Client({ connectionString: url(DATABASE) });
+  await db.connect();
+  const helper = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  await (helper.applyFullSchema as (client: Client, opts: { infraDir: string }) => Promise<unknown>)(db, { infraDir: INFRA_DIR });
+  process.env.AZURE_POSTGRES_CONNECTION_STRING = url(DATABASE);
+  process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+
+  await db.query('set session_replication_role = replica');
+  for (const org of [ORG, NO_BAR_ORG]) {
+    await insert('organizations', { organization_id: org, organization_name: org, status: 'active' });
+    for (const [kind, parameters] of [
+      ['pattern_formation', APPROVED_PATTERN_FORMATION_V1], ['observer_calibration', APPROVED_OBSERVER_CALIBRATION_V1], ['athlete_lesson', APPROVED_LESSON_POLICY_V2],
+    ] as const) {
+      if (org === NO_BAR_ORG && kind === 'athlete_lesson') continue;
+      const id = randomUUID();
+      await insert('learning_policies', {
+        policy_id: id, organization_id: org, policy_kind: kind, version: 1, status: 'active', parameters: JSON.stringify(parameters), citations: '["made-up"]',
+        ratified_by_account_id: 'office', ratified_by_role: 'organization_admin', ratified_at: at(-200),
+      });
+      if (org === ORG && kind !== 'athlete_lesson') BARS[kind === 'pattern_formation' ? 'pattern' : 'calibration'] = id;
+    }
+  }
+}, 600_000);
+
+afterAll(async () => {
+  await closePool().catch(() => {});
+  await db?.end().catch(() => {});
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 15_000);
+    timer.unref();
+    server.once('exit', () => { clearTimeout(timer); resolve(); });
+    server.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+afterEach(() => { listPolicies.mockImplementation(readPolicies); });
+
+/** The whole record of a lesson that meets everything: the same one as lessonJudgement.test.ts's control. */
+async function lessonThatWorked(over: Parameters<typeof subject>[0] = {}): Promise<LessonSubject> {
+  const of = await subject(over);
+  for (const day of [-3, 1, 8, 15, 22, 29, 36, 43, 50]) await session(TEAMMATE, of.behaviourKey, day, 3);
+  for (const day of [0, 3, 7, 10, 14, 17, 21, 24, 28, 31]) await session(of.athleteId, of.behaviourKey, day, 6);
+  for (const day of [35, 38, 42, 45, 49]) await session(of.athleteId, of.behaviourKey, day, 0);
+  await snapshot(of, endOf(28));
+  await execution(of, `lesson-${of.athleteId}`);
+  await insert('intervention_outcome_reviews', {
+    organization_id: of.organizationId, review_id: `review-${of.athleteId}`, execution_id: `lesson-${of.athleteId}`, performance_result: 'improved',
+    performance_notes: 'n', hypothesis_result: 'supported', learning_signal: 'prior_belief_strengthened', reviewed_by_account_id: 'coach-a', reviewed_at: at(49, '20:00:00'), status: 'active',
+  });
+  return of;
+}
+
+test('a stored record is judged end to end: the lesson that meets everything stands as "improved after"', async () => {
+  const of = await lessonThatWorked();
+  const answer = await evaluateLessons(of);
+  if (answer.state !== 'judged' || answer.lessons[0]?.state !== 'looked') throw new Error(JSON.stringify(answer));
+  const { executionId, look, watch } = answer.lessons[0];
+  expect(executionId).toBe(`lesson-${of.athleteId}`);
+  expect(look.evaluation.blockers).toEqual([]);
+  expect(look.baselineFrom).toBe(at(-53, '00:00:00'));
+  expect(watch).toMatchObject({ state: 'watched', standing: 'standing', decision: { label: 'improved_after' } });
+});
+
+describe('which executions', () => {
+  test('every current one on the behaviour begun by the review point or at no known time, and every one whose protocol names none', async () => {
+    const of = await subject();
+    const [mine, unnamed, another] = [await protocol(of), await protocol(of, null), await protocol(of, 'another_behaviour')];
+    await execution(of, 'e-delivered', { protocol_id: mine, actual_start: at(10) });
+    await execution(of, 'e-undelivered', { protocol_id: mine, actual_start: at(20), adherence: 'not_delivered' });
+    await execution(of, 'e-running', { protocol_id: mine, actual_start: endOf(50), actual_end: null, status: 'in_progress' });
+    await execution(of, 'e-no-start', { protocol_id: mine, actual_start: null, actual_end: null, status: 'in_progress' });
+    await execution(of, 'e-unreadable', { protocol_id: mine, actual_start: 'infinity', actual_end: null });
+    await execution(of, 'e-unnamed', { protocol_id: unnamed, actual_start: at(5) });
+    // Not these: replaced by a correction, after the review point, on another behaviour, another athlete's, another gym's.
+    await execution(of, 'e-replaced', { protocol_id: mine, status: 'superseded' });
+    await execution(of, 'e-tomorrow', { protocol_id: mine, actual_start: at(51, '00:00:00'), actual_end: null });
+    await execution(of, 'e-elsewhere', { protocol_id: another });
+    await execution({ ...of, athleteId: 'someone-else' }, 'e-someone', { protocol_id: mine });
+    await execution({ ...of, organizationId: NO_BAR_ORG }, 'e-other-gym');
+    const { executions } = await recordOf(of);
+    expect(executions.map(({ executionId, protocolId, behaviourKey, startedAt, endedAt, adherence, inputs }) => (
+      [executionId, protocolId === mine, behaviourKey, startedAt, endedAt, adherence, inputs.gaps]))).toEqual([
+      ['e-unnamed', false, null, at(5), at(32, '18:30:00'), 'delivered_as_planned', ['NO_BEHAVIOUR_KEY']],
+      ['e-delivered', true, of.behaviourKey, at(10), at(32, '18:30:00'), 'delivered_as_planned', []],
+      ['e-undelivered', true, of.behaviourKey, at(20), at(32, '18:30:00'), 'not_delivered', []],
+      ['e-running', true, of.behaviourKey, endOf(50), null, 'delivered_as_planned', []],
+      ['e-unreadable', true, of.behaviourKey, 'Infinity', null, 'delivered_as_planned', ['NO_ACTUAL_START']],
+      ['e-no-start', true, of.behaviourKey, null, null, 'delivered_as_planned', ['NO_ACTUAL_START']],
+    ]);
+  });
+
+  test('each with the pattern snapshot current when it began, replaced since or not, and whether that was established', async () => {
+    const of = await subject();
+    const mine = await protocol(of);
+    // Saved first, and established, but a teammate's, of another behaviour, or another gym's.
+    for (const other of [{ athlete_id: TEAMMATE }, { behaviour_key: 'another_behaviour' }, { organization_id: NO_BAR_ORG }]) {
+      await snapshot(of, at(1), { evidence_cutoff: endOf(0), ...other });
+    }
+    const emerging = await snapshot(of, at(5), { tier: 'emerging' });
+    const first = await snapshot(of, at(15), { evidence_cutoff: endOf(14) });
+    const lapsed = await snapshot(of, at(25), { tier: null });
+    await snapshot(of, at(30), { evidence_cutoff: endOf(29) });
+    await insert('knowledge_ladder_supersessions', { organization_id: ORG, superseded_snapshot_id: first, superseding_snapshot_id: lapsed });
+    for (const [id, day] of [['p-before', 2], ['p-emerging', 10], ['p-established', 20], ['p-lapsed', 27]] as const) await execution(of, id, { protocol_id: mine, actual_start: at(day) });
+    const record = await recordOf(of);
+    expect(record.executions.map((each) => [each.executionId, each.patternSnapshotId, each.patternEstablishedWhenBegun])).toEqual([
+      ['p-before', null, false], ['p-emerging', emerging, false], ['p-established', first, true], ['p-lapsed', lapsed, false],
+    ]);
+    // The first established one ever saved, though it was replaced and another came after it.
+    expect(record.firstEstablishedCutoff).toBe(endOf(14));
+  });
+
+  test('none on the behaviour itself: nothing is answered and no report is read', async () => {
+    const of = await subject();
+    await report({ athlete: of.athleteId, key: of.behaviourKey, day: 3 });
+    await execution(of, 'only-unnamed', { protocol_id: await protocol(of, null) });
+    expect(await recordOf(of)).toMatchObject({ executions: [], gymReadings: [] });
+    expect(await evaluateLessons(of)).toEqual({ state: 'judged', lessons: [] });
+  });
+});
+
+test('which reports: the gym\'s of this behaviour, with the replaced ones and what names them; not the hidden, the de-identified or another gym\'s', async () => {
+  const of = await subject();
+  await execution(of, `reports-${of.athleteId}`);
+  const mine = { athlete: of.athleteId, key: of.behaviourKey };
+  const original = await report({ ...mine, day: 3 });
+  const revision = await report({ ...mine, day: 3, shown: false, over: { supersedes_observation_id: original } });
+  const failed = await report({ ...mine, day: 3, over: { supersedes_observation_id: revision, source_quality: 'failed' } });
+  const teammate = await report({ ...mine, athlete: TEAMMATE, day: 4, over: { fatigue_context: 'fatigued' } });
+  await report({ ...mine, athlete: `anon_${randomUUID()}`, day: 5, over: { deidentified_at: at(6) } });
+  await report({ ...mine, key: 'another_behaviour', day: 5 });
+  await report({ ...mine, org: NO_BAR_ORG, day: 5 });
+  // A tap of a window still open, and one of a window that was closed.
+  const taps: string[] = [];
+  for (const closed_at of [null, at(8)]) {
+    const window_id = randomUUID();
+    await insert('behaviour_observations_windows', {
+      organization_id: ORG, window_id, athlete_id: TEAMMATE, behaviour_key: of.behaviourKey, run_id: 'run', context_kind: 'context', context_id: 'session',
+      task_constraint: 'live', chances: 10, opened_by_role: 'coach', opened_at: at(7), closed_at,
+    });
+    taps.push(await report({ ...mine, athlete: TEAMMATE, day: 7, episode: windowEpisodeId(ORG, window_id, 10) }));
+  }
+  // A tap of a pose draft still open.
+  const draft_id = randomUUID();
+  await insert('behaviour_observations_drafts', {
+    organization_id: ORG, draft_id, athlete_id: TEAMMATE, behaviour_key: of.behaviourKey, video_session_id: 'video', clip_sha256: 'a'.repeat(64), rule: 'made-up-1',
+    model_name: 'made-up', model_sha256: 'b'.repeat(64), model_precision: 'fp32', model_runtime: 'made-up', crop_from: 'truth', altered: [], ontology_version: 'boxing-ontology-1.0',
+    run_file_sha256: 'c'.repeat(64), chances_from: 'generator', synthetic: true, filmed_on: dayOf(7), task_context_key: 'context:session', task_constraint: 'live',
+  });
+  await report({ ...mine, athlete: TEAMMATE, day: 7, over: { draft_id, draft_chance: 1 } });
+  const { gymReadings } = await recordOf(of);
+  expect(gymReadings.map((row) => row.observation_id).sort()).toEqual([original, revision, failed, teammate, taps[1]].sort());
+  expect(gymReadings.find((row) => row.observation_id === failed)).toMatchObject({ supersedes_observation_id: revision, source_quality: 'failed', athlete_id: of.athleteId });
+  // Every report the pattern evaluation reads too comes as that read gives it, field by field.
+  const evaluated = await withTransaction((client) => readBehaviourReadingsForEvaluation(client, ORG, of.behaviourKey));
+  expect(evaluated.map((row) => row.observation_id)).toContain(teammate);
+  expect(evaluated).toEqual(gymReadings.filter((row) => evaluated.some((each) => each.observation_id === row.observation_id)));
+});
+
+test('which visits: the days marked present, not the excused, from the first lesson\'s day to the review point', async () => {
+  const of = await subject();
+  const mine = await protocol(of);
+  await execution(of, `visits-${of.athleteId}`, { protocol_id: mine, actual_start: at(32) });
+  await execution(of, `visits-first-${of.athleteId}`, { protocol_id: mine, actual_start: at(20, '23:30:00') });
+  for (const [day, status] of [[18, 'present'], [19, 'present'], [20, 'present'], [25, 'absent'], [26, 'excused'], [50, 'present'], [51, 'present']] as const) {
+    await insert('attendance', { organization_id: ORG, attendance_id: randomUUID(), athlete_id: of.athleteId, attendance_date: dayOf(day), status });
+  }
+  // Neither is this athlete's visit to this gym: a teammate's, and one at another gym under the same athlete id.
+  for (const [organization_id, athlete_id, day] of [[ORG, TEAMMATE, 30], [NO_BAR_ORG, of.athleteId, 31]] as const) {
+    await insert('attendance', { organization_id, attendance_id: randomUUID(), athlete_id, attendance_date: dayOf(day), status: 'present' });
+  }
+  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(20), dayOf(50)]);
+  // One whose protocol names no behaviour sets the first day too.
+  await execution(of, `visits-unnamed-${of.athleteId}`, { protocol_id: await protocol(of, null), actual_start: at(19) });
+  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(19), dayOf(20), dayOf(50)]);
+  // A start in the first century, which only a direct write could store, reads as that year and takes no visit away.
+  await execution(of, `visits-old-${of.athleteId}`, { protocol_id: mine, actual_start: '0012-12-30T22:00:00Z' });
+  expect([...(await recordOf(of)).visitDays!].sort()).toEqual([dayOf(18), dayOf(19), dayOf(20), dayOf(50)]);
+});
+
+describe('the one transaction', () => {
+  /** Every statement the app's own connections send while `run` is going. */
+  async function statements(run: () => Promise<unknown>): Promise<string[]> {
+    const sent = jest.spyOn(Client.prototype, 'query');
+    try {
+      await run();
+      return sent.mock.calls.map(([text], index) => (sent.mock.contexts[index] === db ? '' : typeof text === 'string' ? text : '')).filter(Boolean);
+    } finally {
+      sent.mockRestore();
+    }
+  }
+
+  test('no lesson bar in force, or a behaviour that is not better less often: said by name, and no execution or report is read', async () => {
+    // The same behaviour name in another gym, better less often there and stored first, says nothing here.
+    for (const next of [made + 2, made + 3]) {
+      await insert('behaviour_keys', {
+        organization_id: NO_BAR_ORG, behaviour_key: `behaviour_${next}`, label: `behaviour_${next}`, skill_id: 'SK-JAB-01', created_by_account_id: 'coach-a', improvement_direction: 'decrease',
+      });
+    }
+    const [noBar, more, unknown] = [await subject({ org: NO_BAR_ORG }), await subject({ direction: 'increase' }), await subject({ direction: null })];
+    for (const [of, reason] of [[noBar, 'NO_LESSON_BAR_IN_FORCE'], [more, 'BETTER_IS_NOT_LESS_OFTEN'], [unknown, 'BETTER_IS_NOT_LESS_OFTEN']] as const) {
+      await execution(of, `stopped-${of.athleteId}`);
+      const sent = await statements(async () => expect(await evaluateLessons(of)).toMatchObject({ state: 'not_judged', reason }));
+      expect(sent.filter((text) => /intervention_executions|behaviour_observations/.test(text))).toEqual([]);
+    }
+  });
+
+  test('it is one read-only snapshot: a report saved while it reads is not in it, and nothing can be written on it', async () => {
+    const of = await subject();
+    await execution(of, `snapshot-${of.athleteId}`);
+    const before = await report({ athlete: of.athleteId, key: of.behaviourKey, day: 3 });
+    let refusal: unknown;
+    listPolicies.mockImplementation(async (organizationId) => {
+      const rows = await readPolicies(organizationId);
+      // Another connection commits a report and a lesson after the first read.
+      await report({ athlete: of.athleteId, key: of.behaviourKey, day: 4 });
+      await execution(of, `snapshot-late-${of.athleteId}`);
+      return rows;
+    });
+    const sent = await statements(async () => {
+      const record = await recordOf(of);
+      expect(record.gymReadings.map((row) => row.observation_id)).toEqual([before]);
+      expect(record.executions).toHaveLength(1);
+    });
+    expect(sent.slice(0, 2)).toEqual(['BEGIN', 'set transaction isolation level repeatable read, read only']);
+    listPolicies.mockImplementation(readPolicies);
+    const real = await statements(() => evaluateLessons(of));
+    expect(real.slice(0, 2)).toEqual(['BEGIN', 'set transaction isolation level repeatable read, read only']);
+    expect(real.filter((text) => text === 'BEGIN')).toHaveLength(1);
+    expect(real.at(-1)).toBe('COMMIT');
+    await withTransaction(async (client) => {
+      await client.query('set transaction isolation level repeatable read, read only');
+      refusal = await client.query('delete from pilot.behaviour_observations').catch((error: { code?: string }) => error.code);
+      throw new Error('rolled back');
+    }).catch(() => undefined);
+    expect(refusal).toBe('25006');
+  });
+});

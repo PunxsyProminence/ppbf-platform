@@ -6,6 +6,8 @@ import BackHome from '@/components/BackHome';
 import { EARNED_PAGE_NAME, EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
 import { EarnedReadingView, useEarnedReading } from '@/components/earnedRead';
 import FamilyChildPicker, { familyChildLabel, openingChild, type FamilyChild } from '@/components/FamilyChildPicker';
+import b from '@/components/KitBench.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 
@@ -30,6 +32,11 @@ import { apiBase } from '@/lib/apiBase';
 type ChildrenState = 'loading' | 'loaded' | 'unavailable';
 
 export default function ParentEarnedPage() {
+  // The page's own drawing in the new look: a bench with a kit bag on it. One page, two drawings: the reads, the picker
+  // and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('lockers') === 'new';
+  const hang = (old: string, bench: string, paper = false) =>
+    newLook ? { className: bench, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [children, setChildren] = useState<FamilyChild[]>([]);
   const [childrenState, setChildrenState] = useState<ChildrenState>('loading');
   const [activeChildId, setActiveChildId] = useState('');
@@ -86,11 +93,11 @@ export default function ParentEarnedPage() {
       allowedRoles={['parent']}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', `${b.page} ${b.family}`)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.top)}>
           <p className="t-eyebrow">Parent Hub</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Locker</h1>
-          <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Locker</h1>
+          <p {...hang('mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.about)}>
             {/* PROPOSED wording. */}
             What your child has earned here, and what earned it.
           </p>
@@ -102,32 +109,32 @@ export default function ParentEarnedPage() {
           linked={children}
           activeId={activeChildId || null}
           onChoose={selectChild}
-          className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+          className={newLook ? `mat-paper ${b.pick}` : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'}
         />
 
         {/* Loading, failed, or nobody linked: the plan page's own lines. */}
         {childrenState === 'loaded' && children.length > 0 ? null : (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+          <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.lines)}>
             {childrenState === 'loading' && (
-              <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Loading…</p>
+              <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.slip, true)}>Loading…</p>
             )}
             {childrenState === 'unavailable' && (
-              <p role="alert" className="text-[length:var(--t-md)] font-semibold">
+              <p role="alert" {...hang('text-[length:var(--t-md)] font-semibold', `${b.slip} ${b.failed}`, true)}>
                 Your linked children could not be loaded. This is not a statement that you have none. Reload and try again.
               </p>
             )}
             {childrenState === 'loaded' && children.length === 0 && (
-              <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+              <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.slip, true)}>
                 No child is linked to this account yet. The gym&apos;s administrator sets that link up.
               </p>
             )}
           </section>
         )}
 
-        <EarnedReadingView reading={reading} audience="family" subject={subject} onRetry={() => read(activeChildId)} />
+        <EarnedReadingView reading={reading} audience="family" subject={subject} onRetry={() => read(activeChildId)} stall={newLook} />
 
         {/* The one back link (FAM-18), at the foot on the family ground. */}
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div {...hang('flex flex-wrap gap-[var(--s3)]', b.back)}>
           <BackHome />
         </div>
       </div>

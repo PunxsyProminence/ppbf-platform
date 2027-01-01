@@ -16,6 +16,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react';
 
 import LabelAgreementPage from './page';
+import { LOOK_KEY } from '@/components/look/looks';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
+// The tests of what the page from before the new look stands on ask for it by name. The bench is benchNewLook.test.tsx.
+afterEach(() => window.localStorage.removeItem(LOOK_KEY));
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -133,6 +138,7 @@ test('says body points have their own section, and that nobody is being scored',
 });
 
 test('while the punch report is still being read, the scope note and the body points are already there', async () => {
+  wearTheOldLook();
   global.fetch = jest.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
@@ -507,6 +513,7 @@ function textOnTheWall(container: HTMLElement): string[] {
 }
 
 test('the title and eyebrow are on the wood header, not the wall', async () => {
+  wearTheOldLook();
   mockFetch([], {});
   render(<LabelAgreementPage />);
 
@@ -517,6 +524,7 @@ test('the title and eyebrow are on the wood header, not the wall', async () => {
 });
 
 test('no text sits on the wall while the studies are loading', () => {
+  wearTheOldLook();
   global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
   const { container } = render(<LabelAgreementPage />);
 
@@ -525,6 +533,7 @@ test('no text sits on the wall while the studies are loading', () => {
 });
 
 test('no text sits on the wall when there is no study yet', async () => {
+  wearTheOldLook();
   mockFetch([], {});
   const { container } = render(<LabelAgreementPage />);
 
@@ -534,6 +543,7 @@ test('no text sits on the wall when there is no study yet', async () => {
 });
 
 test('no text sits on the wall at the study picker, or while a chosen study is read', async () => {
+  wearTheOldLook();
   global.fetch = jest.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith(PROJECTS_URL)) return { ok: true, status: 200, json: async () => ({ projects: [STUDY, OTHER_STUDY] }) };
@@ -550,6 +560,7 @@ test('no text sits on the wall at the study picker, or while a chosen study is r
 });
 
 test('no text sits on the wall in the report, the thin report, or the open detail', async () => {
+  wearTheOldLook();
   mockFetch([STUDY], { 'proj-1': { body: report() } });
   const view = render(<LabelAgreementPage />);
 
@@ -573,6 +584,7 @@ test('no text sits on the wall in the report, the thin report, or the open detai
 });
 
 test('no text sits on the wall when a study is refused', async () => {
+  wearTheOldLook();
   mockFetch([STUDY], { 'proj-1': { status: 403, body: { error: 'Forbidden: role not allowed' } } });
   const { container } = render(<LabelAgreementPage />);
 
@@ -582,6 +594,7 @@ test('no text sits on the wall when a study is refused', async () => {
 });
 
 test('no text sits on the wall when the studies themselves cannot be read', async () => {
+  wearTheOldLook();
   global.fetch = jest.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: 'The studies could not be read.' }) })) as unknown as typeof fetch;
   const { container } = render(<LabelAgreementPage />);
 
