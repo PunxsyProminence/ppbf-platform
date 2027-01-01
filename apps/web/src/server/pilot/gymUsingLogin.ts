@@ -1,9 +1,11 @@
 import type { PoolClient } from 'pg';
 
 import type { PilotRole } from './contracts';
+import { requiredCredentialFor } from './credentialPolicy';
 
-// Which other gym uses a login. On its own, so that inviting someone does not
-// load what a deletion must know (loginLeavesGym.ts).
+// Which other gym uses a login, and the steps for a login that leaves one gym and
+// stays in another. On their own, so that signing in, inviting or switching
+// someone does not load what a deletion must know (loginLeavesGym.ts).
 
 export interface GymUsingLogin {
   organization_id: string;
@@ -15,8 +17,8 @@ export interface GymUsingLogin {
 /**
  * Another gym that still uses the login, or null: an active membership, one of
  * its staff it switched off and can switch on again, or a guardian record that
- * names it. The longest-standing membership first; it is
- * the one the login's home moves to (leaveHomeGym).
+ * names it. The longest-standing membership first; it is the one the login's home
+ * moves to (leaveHomeGym).
  */
 export async function otherGymUsingLogin(
   client: PoolClient,
@@ -38,4 +40,61 @@ export async function otherGymUsingLogin(
     [accountId, organizationId],
   );
   return found.rows[0] ?? null;
+}
+
+/**
+ * Moves the login's home to the gym that still uses it, when this gym is its
+ * home. A sign-in opens the home gym, and the home role is that gym's; so is
+ * whether the login is switched off.
+ *
+ * A session is refused while its role needs another credential than the home
+ * role's (auth.ts sessionCredentialFits). Changing the home role would let one
+ * signed in by email link through, so when the new role needs Microsoft or a
+ * PIN, sessions signed in any other way end.
+ */
+export async function leaveHomeGym(
+  client: PoolClient,
+  accountId: string,
+  organizationId: string,
+  next: GymUsingLogin,
+): Promise<void> {
+  const moved = await client.query(
+    `update pilot.accounts set organization_id = $3, role = $4, active_flag = active_flag and $5, updated_at = now()
+      where account_id = $1 and organization_id = $2`,
+    [accountId, organizationId, next.organization_id, next.role, next.active],
+  );
+  const needed = requiredCredentialFor({ role: next.role });
+  if (moved.rowCount && needed !== 'magic_link') {
+    await client.query(
+      `update pilot.session_tokens set revoked_at = now()
+        where account_id = $1 and revoked_at is null and sign_in_method is distinct from $2`,
+      [accountId, needed],
+    );
+  }
+}
+
+/**
+ * Makes this gym the login's home, for a login no other gym uses but whose home
+ * is still another's. The deletion trigger withdraws children in the home gym.
+ */
+export async function makeHomeGym(client: PoolClient, accountId: string, organizationId: string): Promise<void> {
+  await client.query(
+    `update pilot.accounts set organization_id = $2, role = 'parent', updated_at = now()
+      where account_id = $1 and organization_id <> $2`,
+    [accountId, organizationId],
+  );
+}
+
+/** Ends the login's use of this gym: its membership here, and every session in this gym. */
+export async function endUseOfGym(client: PoolClient, accountId: string, organizationId: string): Promise<void> {
+  await client.query(
+    `update pilot.organization_memberships set active_flag = false, updated_at = now()
+      where account_id = $1 and organization_id = $2`,
+    [accountId, organizationId],
+  );
+  await client.query(
+    `update pilot.session_tokens set revoked_at = now()
+      where account_id = $1 and organization_id = $2 and revoked_at is null`,
+    [accountId, organizationId],
+  );
 }

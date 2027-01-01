@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { DEACTIVATABLE_ROLES, POST } from './route';
-import { getAccountRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
+import { getMemberRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { ConflictError } from '@/src/server/pilot/errors';
@@ -13,7 +13,7 @@ jest.mock('@/src/server/pilot/http', () => {
 });
 
 jest.mock('@/src/server/pilot/auth', () => ({
-  getAccountRoleInOrganization: jest.fn(),
+  getMemberRoleInOrganization: jest.fn(),
   setAccountActiveStatus: jest.fn(),
 }));
 
@@ -22,7 +22,7 @@ jest.mock('@/src/server/pilot/audit', () => ({
 }));
 
 const mockGate = jest.mocked(requireMicrosoftAuthenticatedPrincipal);
-const mockGetRole = jest.mocked(getAccountRoleInOrganization);
+const mockGetRole = jest.mocked(getMemberRoleInOrganization);
 const mockSetStatus = jest.mocked(setAccountActiveStatus);
 const mockAudit = jest.mocked(writePilotAuditEvent);
 

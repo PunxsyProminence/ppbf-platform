@@ -552,7 +552,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Owner rulings OD-2026-10-07-009 and OD-2026-11-19-025: an organization admin deactivates/reactivates a coach, staff member, volunteer or athlete in their own gym. The target role is read in the caller's organization (getAccountRoleInOrganization) and must be in DEACTIVATABLE_ROLES; organization_admin, admin, platform_owner, parent, board and the caller's own account are refused (403), an unknown account 404, an athlete with no PIN yet 409. setAccountActiveStatus revokes the target's sessions and, switching off, supersedes unredeemed activation codes (athlete login state); audited.",
+    "notes": "Owner rulings OD-2026-10-07-009 and OD-2026-11-19-025: an organization admin deactivates/reactivates a coach, staff member, volunteer or athlete in their own gym. The target role is read in the caller's organization (getMemberRoleInOrganization: a member of this gym, wherever the login's home is) and must be in DEACTIVATABLE_ROLES; organization_admin, admin, platform_owner, parent, board and the caller's own account are refused (403), an unknown account 404, an athlete with no PIN yet 409. setAccountActiveStatus revokes the target's sessions (this gym's only, when another gym uses the login) and, switching off, supersedes unredeemed activation codes (athlete login state); audited.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
