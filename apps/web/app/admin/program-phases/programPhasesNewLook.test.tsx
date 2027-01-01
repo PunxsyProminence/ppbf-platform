@@ -26,7 +26,7 @@ const PHASES = [
 ];
 const PROGRAMS = [{ program_id: 'p1', program_name: 'Youth Boxing', status: 'active' }, { program_id: 'p2', program_name: 'Fight Camp', status: 'archived' }];
 type Read = object[] | 'fails' | 'waiting';
-interface Server { phases?: Read; programs?: Read; gymWears?: boolean; dated?: 'refused' | 'lost' | 'saved, answer lost'; write?: 'saved' | 'refused' | 'over' | 'lost' | 'waiting' | 'saved, then the list fails' }
+interface Server { phases?: Read; programs?: Read; gymWears?: boolean; dated?: 'refused' | 'lost' | 'saved, answer lost' | 'server error'; write?: 'saved' | 'stale' | 'server error' | 'refused' | 'over' | 'lost' | 'waiting' | 'saved, then the list fails' }
 let asked: string[] = [];
 let made: { ended_on: string | null }[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
@@ -45,6 +45,8 @@ async function open(look: 'old' | 'new', server: Server) {
     if (init?.method) {
       if (server.write === 'waiting') return new Promise(() => {});
       if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+      if (server.write === 'server error' || (init.method === 'PATCH' && server.dated === 'server error')) return answer({ error: 'Internal server error' }, 500);
+      if (server.write === 'stale') return answer({ error: 'The last day of this phase was changed to Jul 1, 2099 since this page was loaded. Look at it before you change it.' }, 409);
       if (server.write === 'over') return answer({ error: 'Not found' }, 404);
       if (server.write === 'refused' || (init.method === 'PATCH' && server.dated === 'refused')) return answer({ error: 'That cannot be done.' }, 409);
       const body = JSON.parse(String(init.body)) as { program_name: string; phase_name: string; started_on: string; ended_on?: string; phase_id?: string };
@@ -131,7 +133,7 @@ describe('says, offers and asks for what the old look does', () => {
 
   it.each(['saved', 'refused', 'lost', 'waiting', 'saved, then the list fails'] as const)('with an end that is %s', async (write) => {
     const seen = await bothWays({ write }, async () => { await press('Set the last day', 1); fill('Last day', '2026-08-01'); await press('Save the last day'); });
-    expect(seen.asked.filter((one) => one.startsWith('PATCH'))).toEqual(['PATCH /api/pilot/admin/program-phases {"phase_id":"now","ended_on":"2026-08-01"}']);
+    expect(seen.asked.filter((one) => one.startsWith('PATCH'))).toEqual(['PATCH /api/pilot/admin/program-phases {"phase_id":"now","ended_on":"2026-08-01","was_ended_on":null}']);
     expect(seen.notices).toHaveLength(write === 'saved' || write === 'waiting' ? 0 : 1);
   });
 
@@ -152,7 +154,7 @@ describe('says, offers and asks for what the old look does', () => {
 
 describe('a last day', () => {
   const dated = async () => { letter(); fill('Last day (optional)', '2099-09-20'); await press('Start phase'); };
-  const patch = 'PATCH /api/pilot/admin/program-phases {"phase_id":"made","ended_on":"2099-09-20"}';
+  const patch = 'PATCH /api/pilot/admin/program-phases {"phase_id":"made","ended_on":"2099-09-20","was_ended_on":null}';
 
   it('picked with a new phase is saved on it, right after it', async () => {
     const seen = await bothWays({ write: 'saved' }, dated);
@@ -161,12 +163,14 @@ describe('a last day', () => {
     expect(seen.offers).toContain('INPUT|phase-end||' + '|date||false');
   });
 
+  const unknown = 'Not knownThe phase is started, but it is not known whether its last day was saved. Load the page again and look at its last day before you set it.';
   it.each([
-    ['refused', 'The phase is started, but its last day was not saved: That cannot be done.'],
-    ['lost', 'The phase is started, but its last day was not saved. Set it on the phase below.'],
+    ['refused', 'FailedThe phase is started, but its last day was not saved: That cannot be done.'],
+    ['lost', unknown],
+    ['server error', unknown],
   ] as const)('that is %s is said, once, over the list with the phase that did start', async (how, words) => {
     const seen = await bothWays({ write: 'saved', dated: how }, dated);
-    expect(seen.notices).toEqual([`▲Failed${words}`]);
+    expect(seen.notices).toEqual([`▲${words}`]);
     expect(seen.asked.filter((one) => one.startsWith('POST'))).toHaveLength(1);
     expect(seen.asked.at(-1)).toBe('GET /api/pilot/admin/program-phases ');
     expect(seen.words.join()).toContain('SPAN Taper');
@@ -179,11 +183,30 @@ describe('a last day', () => {
   });
 
   it.each([
-    ['lost', 'The phase is started, but the list could not be read again. Load the page again and look at its last day.'],
-    ['refused', 'The phase is started, but its last day was not saved: That cannot be done.'],
+    ['lost', unknown],
+    ['refused', 'FailedThe phase is started, but its last day was not saved: That cannot be done.'],
   ] as const)('that is %s is still said when the list fails too', async (how, words) => {
     const seen = await bothWays({ write: 'saved, then the list fails', dated: how }, dated);
-    expect(seen.notices).toEqual([`▲Failed${words}`]);
+    expect(seen.notices).toEqual([`▲${words}`]);
+  });
+
+  it('that was saved, when the list then fails or shows another day, is never said to be unsaved', async () => {
+    const seen = await bothWays({ write: 'saved, then the list fails' }, dated);
+    expect(seen.notices).toEqual(['▲FailedThe phase is started, but the list could not be read again. Load the page again and look at its last day.']);
+    // Another admin's day, set between the save and the read: the list shows it, and nothing is claimed.
+    const after = await bothWays({ write: 'saved' }, async () => {
+      letter();
+      fill('Last day (optional)', '2099-09-20');
+      const answering = global.fetch;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const reply = await answering(input, init);
+        if (init?.method === 'PATCH') made = [{ ...made[0], ended_on: '2099-10-01' }];
+        return reply;
+      }) as unknown as typeof fetch;
+      await press('Start phase');
+    });
+    expect(after.notices).toEqual([]);
+    expect(after.words.join()).toContain('Oct 1, 2099');
   });
 
   it('on or before the first is refused before anything is sent', async () => {
@@ -199,7 +222,7 @@ describe('a last day', () => {
       fill('Last day', '2099-06-30');
       await press('Save the last day');
     });
-    expect(seen.asked.filter((one) => one.startsWith('PATCH'))).toEqual(['PATCH /api/pilot/admin/program-phases {"phase_id":"last-day","ended_on":"2099-06-30"}']);
+    expect(seen.asked.filter((one) => one.startsWith('PATCH'))).toEqual(['PATCH /api/pilot/admin/program-phases {"phase_id":"last-day","ended_on":"2099-06-30","was_ended_on":"2099-05-31"}']);
   });
 });
 
@@ -215,6 +238,20 @@ describe('a last day that cannot be, or is already', () => {
     const seen = await bothWays({ write: 'saved' }, async () => { await press('Change the last day'); fill('Last day', '1999-01-01'); await press('Save the last day'); });
     expect(seen.notices).toEqual(['▲FailedThe last day cannot be before the first.']);
     expect(seen.asked).toHaveLength(2);
+  });
+
+  const change = async () => { await press('Change the last day'); fill('Last day', '2099-06-30'); await press('Save the last day'); };
+
+  it('that somebody else changed: their sentence, the list read again, the ask put away', async () => {
+    const seen = await bothWays({ write: 'stale' }, change);
+    expect(seen.notices).toEqual(['▲FailedThe last day of this phase was changed to Jul 1, 2099 since this page was loaded. Look at it before you change it.']);
+    expect(seen.asked.at(-1)).toBe('GET /api/pilot/admin/program-phases ');
+    expect(seen.offers.join()).not.toContain('Save the last day');
+  });
+
+  it.each(['lost', 'server error'] as const)('whose save is %s is not called failed: it is not known', async (write) => {
+    const seen = await bothWays({ write }, change);
+    expect(seen.notices).toEqual(['▲Not knownIt is not known whether that last day was saved. Load the page again and look at it before you send it again.']);
   });
 
   it('says so when the phase was over, or cancelled, before the press', async () => {

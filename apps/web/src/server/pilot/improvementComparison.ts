@@ -13,17 +13,40 @@
 //
 // THE ARMS (every one the simulation compares; App Overwatch, #3005 comment 8188849183, answer A):
 //   range 'simple'   -- the variance above.
-//   range 'wider'    -- the scatter of episode values round their own option's average, pooled over every (option, band)
-//                       with two or more episodes, divided by m, is set against the simple figure; the larger is used,
-//                       with its degrees of freedom. With no option repeated it is the simple range (section 4.3).
+//   range 'wider'    -- the scatter of episode changes round their own option's average (under (d), round its per-
+//                       session fit; below), pooled over every (option, band) with two or more episodes, divided by
+//                       m, is set against the simple figure; the larger is
+//                       used, with its degrees of freedom. With no option repeated it is the simple range (section 4.3).
 //   order 'difference' (c) -- options are compared by the difference of their average changes (section 4.3).
 //   order 'per_session' (d) -- the same test on each episode's change divided by its delivered sessions; the reading-
-//                       error variance of the average becomes spread² x allowance x (1/5 + 1/5) x sum(1/n_i²) / m², and
-//                       the wider range's scatter is of the per-session values. The sessions band stays.
+//                       error variance of the average becomes spread² x allowance x (1/5 + 1/5) x sum(1/n_i²) / m². The
+//                       wider range's figure is the scatter of the changes round each option's per-session fit through
+//                       zero in the band, n_i x sum(n_i x change_i) / sum(n_i²), pooled as (c)'s is, with m - 1 degrees
+//                       of freedom for each, times the same sum(1/n_i²) / m² (App Overwatch, #3242 comment 8275103378).
+//                       Where an option's pieces in a band have the same sessions the fit is its average change, as
+//                       under (c); with mixed sessions, centring on the average would count the sessions' own
+//                       differences as scatter. It assumes, as (c) does, that an episode's own variation adds the same
+//                       variance to its change whatever its sessions; a change divided by n then has that variance
+//                       divided by n², as the readings' is, so the scatter is put on the simple range's own model. If
+//                       the per-session rate varies between episodes instead, one scatter pooled over every band is too
+//                       wide for short work and too narrow for long work, under (c) as well; slice 3b's generators are
+//                       to measure it. It is set against the simple figure as under (c), both scaled alike, so every
+//                       option takes the scatter, or every option the simple figure, but for rounding at TIE's edge.
+//                       Where in every band each option's pieces share their sessions, (d) takes the scatter where (c)
+//                       does, again but for rounding at TIE's edge; with one session to every piece its figures are
+//                       (c)'s to the bit. The scatter of the per-session values themselves, pooled over
+//                       every band, was narrowed by long work, whose values are small, and gave false differences in
+//                       short bands (LOW 3 of #3191 comment 8228029625; App Overwatch, #3005 comment 8260149734).
+//                       Section 4.3 defines the wider range by the scatter of episode changes; this is that scatter,
+//                       round (d)'s own fit, as 4.3 says for this order. 4.3 divides both figures by m, (c)'s scaling;
+//                       (d) scales both by sum(1/n_i²) / m² instead, which goes back to two reviewers with 4.3 if (d)
+//                       wins (section 8). The sessions band stays.
 //   order 'pulled' (e) -- each option's average change in the band is pulled toward zero as if K0 episodes of zero change
 //                       were added, m x average / (m + K0), and its error is scaled by the same m / (m + K0). One K0, an
 //                       input with no default, taken from a list fixed in slice 3b's pre-registration. The form is section
-//                       4.6's K (call 18) with zero in place of the gym total.
+//                       4.6's K (call 18) with zero in place of the gym total. Under the wider range its figure is
+//                       (c)'s shown one, the scatter of the changes over m or the simple figure where that is larger,
+//                       scaled by the same (m / (m + K0))²; the per-session scatter was never in it.
 // Each order arm changes the difference test only. Bands, answer 4 for a named option, the whole range of every
 // difference above zero, the limits, the practice-only guard and the least number of episodes are (c)'s under every arm,
 // and the answer shown for an option (3.2) is the same under every order arm.
@@ -246,14 +269,32 @@ function mean(values: readonly number[]): number {
   return total / values.length;
 }
 
-/** Sum of squares round each group's own mean, and its degrees of freedom (groups of one add nothing). */
-function pooled(groups: readonly (readonly number[])[]): { variance: number; df: number } | null {
+/**
+ * The pooled variance round each group's own mean, and its degrees of freedom (groups of one add nothing). Given each
+ * value's sessions, round the group's per-session fit through zero instead, n x sum(n x value) / sum(n²), the least
+ * squares line through zero; where a group's sessions are all the same that fit is its mean, and the mean's own
+ * arithmetic is kept.
+ */
+function pooled(groups: readonly (readonly number[])[], sessions?: readonly (readonly number[])[]): { variance: number; df: number } | null {
   let squares = 0;
   let df = 0;
-  for (const group of groups) {
+  for (const [g, group] of groups.entries()) {
     if (group.length < 2) continue;
-    // Readings all the same add nothing: the average of five 1/9s is not exactly 1/9.
-    if (!group.every((value) => value === group[0])) {
+    const n = sessions?.[g];
+    if (n !== undefined && !n.every((count) => count === n[0])) {
+      let cross = 0;
+      let square = 0;
+      for (const [i, value] of group.entries()) {
+        cross += n[i] * value;
+        square += n[i] * n[i];
+      }
+      const rate = cross / square;
+      for (const [i, value] of group.entries()) {
+        const d = value - n[i] * rate;
+        squares += d * d;
+      }
+    } else if (!group.every((value) => value === group[0])) {
+      // Readings all the same add nothing: the average of five 1/9s is not exactly 1/9.
       const centre = mean(group);
       for (const value of group) {
         const d = value - centre;
@@ -361,8 +402,10 @@ export function compareOptions(
     const id = `${bandKey(r)}#${r.key}`;
     groups.set(id, [...(groups.get(id) ?? []), r]);
   }
-  const betweenChange = pooled([...groups.values()].map((g) => g.map((r) => r.episode.change)));
-  const betweenPerSession = pooled([...groups.values()].map((g) => g.map((r) => r.perSession)));
+  const grouped = [...groups.values()];
+  const betweenChange = pooled(grouped.map((g) => g.map((r) => r.episode.change)));
+  // (d)'s: round each group's per-session fit through zero (App Overwatch, #3242 comment 8275103378).
+  const betweenFit = pooled(grouped.map((g) => g.map((r) => r.episode.change)), grouped.map((g) => g.map((r) => r.episode.sessions)));
 
   /** The estimate of an average under the range arm: the reading-error figure, or the between-episode one if larger or tied. */
   const estimate = (value: number, readingTerm: number, between: { variance: number; df: number } | null, m: number): Estimate | null => {
@@ -415,7 +458,9 @@ export function compareOptions(
       if (arms.order === 'per_session') {
         let inverseSquares = 0;
         for (const r of group) inverseSquares += 1 / (r.episode.sessions * r.episode.sessions);
-        order = estimate(mean(group.map((r) => r.perSession)), inverseSquares / (m * m), betweenPerSession, m);
+        // The scatter round the fit times sum(1/n²) / m² once estimate divides by m; with one session each, (c)'s exactly.
+        const scaled = betweenFit === null ? null : { variance: betweenFit.variance * (inverseSquares / m), df: betweenFit.df };
+        order = estimate(mean(group.map((r) => r.perSession)), inverseSquares / (m * m), scaled, m);
       } else if (arms.order === 'pulled' && shown !== null) {
         const f = m / (m + (arms.pull as number));
         order = { value: f * change, variance: f * f * shown.variance, df: shown.df };
@@ -435,6 +480,7 @@ export function compareOptions(
     const differences: Difference[] = ordered.flatMap((x) => ordered.flatMap((y) => {
       if (y === x || x.order === null || y.order === null) return [];
       const value = x.order.value - y.order.value;
+      // Options take different figures only by rounding at TIE's edge (golden wider-edge-pooling-order); 4.3's smaller df.
       const df = Math.min(x.order.df, y.order.df);
       const half = tMultiple(df, values.confidence) * Math.sqrt(x.order.variance + y.order.variance);
       return [{ option: x.option, against: y.option, value, low: value - half, high: value + half, df }];

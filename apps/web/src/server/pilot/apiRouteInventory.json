@@ -3281,6 +3281,34 @@
     }
   },
   {
+    "id": "app/api/pilot/athlete/time-trained/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/time-trained",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete(principal.athleteId)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "How many minutes the signed-in athlete has trained, one number, which their own phone's wear follows (components/look/ownWear.ts). Self only: the athlete id comes from the sign-in, and no parameter is read. Same rule as \"Minutes trained\" on the session record; summed at each read (timeTrained.ts), never stored.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/athlete/tracks/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/athlete/tracks",
@@ -16859,7 +16887,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "reviews/route.ts:34-35 gate; listHumanReviews (shadowConversations.ts) returns shadow_human_review_queue rows (conversation_id, account_id, category, severity, summary) for the org. Per-account chat safety/filter escalations. Coach not admitted. ?list=review (default) | overflow (OD-2026-12-20-002): the normal list, or the rows that came in after the hourly review allowance was used up; same gate, same org scoping. ?after=<review_id>: the next page of 200, refused (400) unless that id is one of the org's own rows. ?reviewId=<uuid> (W5, OD-2026-10-07-009 card 2 item 4): loadHumanReviewExchange returns the one flagged user message + assistant reply behind that ticket, bounded by the ticket's org and conversation, and WRITES an audit_events row 'shadow_review_exchange_read' (who read whose) on the same transaction -- a member's (often a minor's) words, no neighbours, no transcript.",
+    "notes": "reviews/route.ts:34-35 gate; listHumanReviews (shadowConversations.ts) returns shadow_human_review_queue rows (conversation_id, category, severity, summary) for the org, naming the person (recorded name, role, age band) and whoever last touched the ticket (recorded name, role); no account id is sent. Per-account chat safety/filter escalations. Coach not admitted. ?list=review (default) | overflow (OD-2026-12-20-002): the normal list, or the rows that came in after the hourly review allowance was used up; same gate, same org scoping. ?after=<review_id>: the next page of 200, refused (400) unless that id is one of the org's own rows. ?reviewId=<uuid> (W5, OD-2026-10-07-009 card 2 item 4): loadHumanReviewExchange returns the one flagged user message + assistant reply behind that ticket, bounded by the ticket's org and conversation, and WRITES an audit_events row 'shadow_review_exchange_read' (who read whose) on the same transaction -- a member's (often a minor's) words, no neighbours, no transcript.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
