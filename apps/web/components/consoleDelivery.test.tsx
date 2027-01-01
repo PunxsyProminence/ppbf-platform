@@ -5,7 +5,7 @@
 import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SessionScriptLiveDelivery from './SessionScriptLiveDelivery';
+import SessionScriptLiveDelivery, { RUN_NOT_LIVE } from './SessionScriptLiveDelivery';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { LOOK_KEY } from '@/components/look/looks';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -77,6 +77,8 @@ interface Handlers {
   library?: (url: string) => Answer;
   session?: () => Answer;
   logPost?: () => Answer;
+  /** The live run's read, as a return to the page asks it. */
+  runs?: () => Answer;
 }
 function mockFetch(handlers: Handlers) {
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -105,6 +107,7 @@ function mockFetch(handlers: Handlers) {
     if (url.endsWith('/timer')) return json({ timer: null });
     if (url.endsWith('/athletes')) return json({ present: [], gym: [] });
     if (url.includes('/api/pilot/gym-tvs')) return json({ tvs: [] });
+    if (url.endsWith('/api/pilot/session-scripts/runs') && (init?.method ?? 'GET') === 'GET') return handlers.runs ? handlers.runs() : json({ run: liveRun() });
     if (url.includes('script_id=')) return handlers.plan ? handlers.plan() : plan();
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -126,10 +129,10 @@ const runLogReads = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter((call)
 const drillReads = (fetchMock: jest.Mock) => fetchMock.mock.calls
   .map((call) => String(call[0])).filter((url) => url.includes('drill_id=')).map((url) => decodeURIComponent(url.split('drill_id=')[1]));
 
-async function openForm(handlers: Handlers = {}, run = liveRun()) {
+async function openForm(handlers: Handlers = {}, run = liveRun(), onRunGone = jest.fn()) {
   const fetchMock = mockFetch(handlers);
   await act(async () => {
-    render(<SessionScriptLiveDelivery initialRun={run} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+    render(<SessionScriptLiveDelivery initialRun={run} onSettled={jest.fn()} onRunGone={onRunGone} />);
     await jest.advanceTimersByTimeAsync(0);
   });
   await tap('Log an intervention...');
@@ -207,6 +210,94 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     expect(within(itemOf('Ria T.')).getByText('This class is recorded.')).toBeInTheDocument();
     await tap('Cancel');
     expect(screen.queryByText(/is recorded\./)).toBeNull();
+  });
+
+  it('a log made on this tablet gets "Drill and day" as soon as the list has it, with no return to the page (8285764570, 1)', async () => {
+    let logged = false;
+    mockFetch({
+      logPost: () => { logged = true; return json({ item: { execution_id: 'exec-9', created_at: '2026-08-14T22:20:00.000Z' } }); },
+      runLogs: () => json({ items: logged ? [{ ...RECORD, execution_id: 'exec-9', lineage_id: 'exec-9', row_version: '12' }, RECORD, CLOSED] : [RECORD, CLOSED] }),
+    });
+    await act(async () => {
+      render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await tap('Log an intervention...');
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+    await tap('Log intervention');
+    await flush();
+    const items = screen.getAllByText('Round-3 endurance block', { selector: 'span' }).map((span) => span.closest('li') as HTMLElement);
+    expect(items).toHaveLength(2);
+    expect(items.filter((item) => within(item).queryByRole('button', { name: 'Drill and day' }))).toHaveLength(2);
+  });
+
+  it('a session with no script says nothing about a plan: only another drill or workout, and this class (8285764570, 2)', async () => {
+    const fetchMock = await openForm({}, liveRun({ script_id: null, current_block_id: null }));
+    expect(screen.queryByText(/tonight's plan/i)).toBeNull();
+    expect(screen.getByRole('button', { name: THIS_CLASS })).toBeInTheDocument();
+    await tap('Another drill or workout');
+    await flush();
+    expect(screen.queryByRole('button', { name: "Back to tonight's plan" })).toBeNull();
+    expect(drillReads(fetchMock)).toEqual([]);
+  });
+
+  it.each([
+    ['a note not yet checked, and no session live now', 'note', null],
+    ['a note not yet checked, and another session live now', 'note', 'ssrun_2'],
+    ['a save on its way, and no session live now', 'pending', null],
+  ] as const)('%s: the session ended on another device, and a return keeps the console, as typed words do (8285764570, 3)', async (_label, held, otherRun) => {
+    let ended = false;
+    let release: (answer: Response) => void = () => {};
+    const onRunGone = jest.fn();
+    await openForm({
+      patch: () => (held === 'note' ? Promise.reject(new TypeError('Failed to fetch')) : new Promise<Response>((resolve) => { release = resolve; })),
+      runs: () => json({ run: !ended ? liveRun() : otherRun ? liveRun({ run_id: otherRun }) : null }),
+    }, liveRun(), onRunGone);
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    if (held === 'note') expect(screen.getByText(/Not known whether this was saved/)).toBeInTheDocument();
+    ended = true;
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 5_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(onRunGone).not.toHaveBeenCalled();
+    expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
+    if (held === 'pending') {
+      await act(async () => {
+        release(json({ item: { ...RECORD, row_version: '80', option: JAB_B }, unchanged: false }) as Response);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(within(itemOf('Jordan P.')).getByRole('status')).toHaveTextContent('Recorded.');
+    } else {
+      expect(screen.getByText(/Not known whether this was saved/)).toBeInTheDocument();
+    }
+  });
+
+  it('while a save is on its way the form is locked, and no other form can open; the day is the class\'s own, not the UTC start\'s', async () => {
+    let release: (answer: Response) => void = () => {};
+    const other = { ...RECORD, execution_id: 'exec-3', lineage_id: 'exec-3', athlete_id: 'ath-3', athlete_name: 'Ria T.' };
+    // The class began on the evening of its day, after midnight in UTC.
+    const fetchMock = await openForm({
+      patch: () => new Promise<Response>((resolve) => { release = resolve; }),
+      runLogs: () => json({ items: [RECORD, other, CLOSED] }),
+    }, liveRun({ started_at: '2026-08-15T01:30:00.000Z' }));
+    await tap('Jab ladder, version 3, level B');
+    await tap(THIS_CLASS);
+    await tap('Record');
+    expect(patches(fetchMock)[0]).toEqual(expect.objectContaining({ delivered_session_days: [CLASS_DAY] }));
+    const form = within(itemOf('Jordan P.'));
+    for (const name of ['Recording…', 'Cancel', 'Jab ladder, version 3, level B', THIS_CLASS, 'Another drill or workout']) {
+      expect(form.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(within(itemOf('Ria T.')).getByRole('button', { name: 'Drill and day' })).toBeDisabled();
+    await act(async () => {
+      release(json({ item: { ...RECORD, row_version: '80', option: JAB_B, delivered_session_days: [CLASS_DAY] }, unchanged: false }) as Response);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(within(itemOf('Ria T.')).getByRole('button', { name: 'Drill and day' })).toBeEnabled();
   });
 
   it("offers tonight's plan in its own order, the current step first, and sends only what is tapped: four taps", async () => {

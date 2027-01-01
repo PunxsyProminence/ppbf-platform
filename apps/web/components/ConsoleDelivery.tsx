@@ -30,8 +30,9 @@ type DrillRead = 'reading' | 'failed' | { item: LibraryItem; levels: Level[] };
 type Pick = { option: DeliveryOption; named: LibraryItem[] | 'library' } | typeof UNFINISHED | undefined;
 
 export function useConsoleDelivery({ account, plan, currentId, classDay, reread }: {
-  /** Who the log panel is read as; null while not known. `plan` is null until tonight's plan is read. */
-  account: number | null; plan: readonly PlanStep[] | null; currentId: string | null; classDay: string; reread: () => void;
+  /** Who the log panel is read as; null while not known. `plan` is null until tonight's plan is read, and 'none' for a session
+   *  with no script, which has no plan to say anything about. */
+  account: number | null; plan: readonly PlanStep[] | null | 'none'; currentId: string | null; classDay: string; reread: () => void;
 }) {
   const [forAccount, setForAccount] = useState(account);
   // The record as the form opened on it, always (The Work's rule): a later read does not change what Record adds to.
@@ -59,12 +60,17 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   // Before any answer can land after the emptied panel is drawn.
   useLayoutEffect(() => { accountNow.current = account; }, [account]);
   const sending = useRef(false);
+  // A save on its way, or a note not yet checked, keeps the console as typed words do (the save model, 8258238934).
+  const notesNow = useRef(notes);
+  useLayoutEffect(() => { notesNow.current = notes; }, [notes]);
+  const holds = useCallback(() => sending.current || notesNow.current.length > 0, []);
   const noteKey = useRef(0);
   const library = useDeliveryLibrary([]);
 
   // THE PLAN'S OWN ORDER, the current step first. It is not a ranking: never sort these by result, or by anything a record
   // holds (Overwatch 8281217451, 3).
-  const steps = [...(plan ?? []).filter((step) => step.block_id === currentId), ...(plan ?? []).filter((step) => step.block_id !== currentId)]
+  const planned = Array.isArray(plan) ? plan : [];
+  const steps = [...planned.filter((step) => step.block_id === currentId), ...planned.filter((step) => step.block_id !== currentId)]
     .flatMap((step) => (step.drill_id ? [{ drill_id: step.drill_id, level: step.scale_level }] : []));
   const ids = [...new Set(steps.map((step) => step.drill_id))];
   const found = Object.values(drills).flatMap((one) => (typeof one === 'object' ? [one.item] : []));
@@ -171,7 +177,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
             <>
               <OptionPicker idPrefix={`console-${at.execution_id}`} library={library} busy={busy}
                 onPick={(option) => setPick(option === UNFINISHED ? UNFINISHED : option && { option, named: 'library' })} />
-              <button type="button" className="btn btn--ghost" onClick={() => { setBrowsing(false); setPick(undefined); }}>Back to tonight&apos;s plan</button>
+              {plan !== 'none' && <button type="button" className="btn btn--ghost" onClick={() => { setBrowsing(false); setPick(undefined); }}>Back to tonight&apos;s plan</button>}
             </>
           ) : (
             <>
@@ -192,7 +198,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
                   busy={busy} retry={() => readPlanDrills(unread)} />
               )}
               {cannot.size > 0 && <p className="t-body">{cannot.size === 1 ? 'A drill' : `${cannot.size} drills`} in tonight&apos;s plan cannot be recorded from here.</p>}
-              {plan === null ? <p className="t-body">Tonight&apos;s plan is not read.</p> : ids.length === 0 && <p className="t-body">Tonight&apos;s plan names no drill.</p>}
+              {plan === null ? <p className="t-body">Tonight&apos;s plan is not read.</p> : plan !== 'none' && ids.length === 0 && <p className="t-body">Tonight&apos;s plan names no drill.</p>}
               <button type="button" className="btn btn--ghost" onClick={() => { setBrowsing(true); setPick(undefined); library.refresh(); }}>Another drill or workout</button>
             </>
           )}
@@ -211,6 +217,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   };
 
   return {
+    holds,
     /** Under one logged item: "Drill and day" or its form, and what its last Record left. A log the list has not returned: nothing. */
     controlsFor(listed: ConsoleRecord | undefined, about: string): ReactNode {
       if (!listed) return null;

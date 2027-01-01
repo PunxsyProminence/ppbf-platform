@@ -953,8 +953,10 @@ export default function SessionScriptLiveDelivery({
   const rereadRunLogs = useRereadOnReturn(readRunLogs);
   // "Drill and day" under each piece of work logged here (slice 10): tonight's plan, once read, and this class's day.
   const delivery = useConsoleDelivery({
-    account: logAccount, plan: detailState === 'loaded' ? blocks : null, currentId: run.current_block_id, classDay: run.delivered_on, reread: rereadRunLogs,
+    account: logAccount, plan: isPlain ? 'none' : detailState === 'loaded' ? blocks : null, currentId: run.current_block_id, classDay: run.delivered_on,
+    reread: rereadRunLogs,
   });
+  const deliveryHolds = delivery.holds;
   // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.
   // One record once: matched by its id, and by its lineage (a corrected log keeps the first id there).
   const serverLogs = runLogs.runId === run.run_id ? runLogs.items : [];
@@ -1068,6 +1070,8 @@ export default function SessionScriptLiveDelivery({
           { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
           ...items,
         ]));
+        // The list's own read of it, so "Drill and day" comes under it while the screen stays on (slice 10).
+        rereadRunLogs();
       };
       return {
         // No athlete name: the line can outlive the log panel on a shared floor screen.
@@ -1199,7 +1203,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [readRunExecutions, run.run_id],
+    [readRunExecutions, rereadRunLogs, run.run_id],
   );
 
   const logIntervention = useCallback(async () => {
@@ -1288,7 +1292,9 @@ export default function SessionScriptLiveDelivery({
       // While "no longer live" shows over typed words, only "Close this screen" closes the console: a
       // kept tap answered meanwhile (resyncAfterNotLive) does not take the words away (OVERWATCH on #2783).
       // Another run live counts the same: taking it over here would move the words off the form.
-      if ((!live || live.run_id !== runIdNow.current) && !closePressed && notLiveNow.current === runIdNow.current && holdsTypingNow.current) return;
+      // A Drill and day save on its way, or its note not yet checked, keeps the console the same way (slice 10, 8285764570).
+      const keeps = holdsTypingNow.current || deliveryHolds();
+      if ((!live || live.run_id !== runIdNow.current) && !closePressed && notLiveNow.current === runIdNow.current && keeps) return;
       if (live) {
         applyServerRun(live);
         setActionError(RUN_OUT_OF_DATE);
@@ -1296,16 +1302,16 @@ export default function SessionScriptLiveDelivery({
       }
       // No run live and words typed here: they were never saved, so the console keeps them, with the
       // form open, until "Close this screen" (OVERWATCH comment 7701544713 on #2783).
-      if (!closePressed && holdsTypingNow.current) {
+      if (!closePressed && keeps) {
         // A finish still kept here answers for itself (landed or refused); no line over it.
         if (finishKeptNow.current) return;
-        setSettleOpen(true);
+        if (holdsTypingNow.current) setSettleOpen(true);
         setNotLiveFor(runIdNow.current);
         return;
       }
       onRunGone(RUN_GONE);
     },
-    [applyServerRun, onRunGone, setNotLiveFor],
+    [applyServerRun, deliveryHolds, onRunGone, setNotLiveFor],
   );
 
   const resyncAfterNotLive = useCallback(async () => {
@@ -1946,7 +1952,7 @@ export default function SessionScriptLiveDelivery({
       applyServerRun(live);
       return;
     }
-    if (wakeState.current.formHoldsTyping || !queueIdle()) {
+    if (wakeState.current.formHoldsTyping || !queueIdle() || deliveryHolds()) {
       // Words kept behind a closed End session form are shown: the line says to copy them, and
       // "End session..." sits in the locked group (OVERWATCH comment 7701250290 on #2783).
       if (wakeState.current.formHoldsTyping) setSettleOpen(true);
@@ -1954,7 +1960,7 @@ export default function SessionScriptLiveDelivery({
       return;
     }
     wakeState.current.showOtherLiveRun(live);
-  }, [applyServerRun, clockNow, readLiveRun, setNotLiveFor]);
+  }, [applyServerRun, clockNow, deliveryHolds, readLiveRun, setNotLiveFor]);
   useRereadOnReturn(readRunOnReturn);
 
   // While not live: every control below the header that would send something for this run does
