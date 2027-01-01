@@ -1523,16 +1523,20 @@ async function deidentifyImprovementDrafts(client, tables, athlete, token) {
 /* SHADOW's decision log (pilot.shadow_audit_entries) keeps its rows, and the ids that lead from them to the athlete
    go (ALGO-IMPROVE slice 13, 8275279160): their athlete id, which their medical status entries hold; their status's
    id, which the recommendation and decision entries hold (readMedicalStatusOnFile's spread) and a purged list's maker
-   and day can still reach; and, in a saved SHADOW draft's entry (shadowCoachRecommendation.ts), the ids of the draft,
+   and day can still reach; in a saved SHADOW draft's entry (shadowCoachRecommendation.ts), the ids of the draft,
    its formula result, its input observations and the coach-set limits, and the hash of the limit lines, which name
-   the athlete. pilot.audit_events keys rows naming the athlete by those limit and observation ids
-   (athleteMinorLimits.ts, athleteBodyMass.ts). An entry is the athlete's by their id, their status's or their
-   recommendation row's. Before the athlete row goes, while their rows stand.
+   the athlete, and its citations, whose document can be one filed for the athlete and named for them; and their
+   decisions' ids (Overwatch, 8283870291), which an intervention record's pilot.audit_events row pairs with the
+   athlete (intervention-executions/route.ts): a decision entry takes a fresh random id in place of its own, and an
+   outcome or near miss entry loses the one it holds. pilot.audit_events keys rows naming the athlete by those limit
+   and observation ids too (athleteMinorLimits.ts, athleteBodyMass.ts). An entry is the athlete's by their id, their
+   status's, their recommendation row's or their decision's. Before the athlete row goes, while their rows stand.
    AN ENTRY THE ATHLETE WROTE AS AN ATHLETE GOES (Overwatch, A on 8281645540): whatever an athlete's own login writes
    there as `actor_role` 'athlete', in the purged gym. Its actor is their login, which outlives the purge, so the
-   account key's cascade never fires, and which pilot.audit_events (the record that stays) ties to the athlete; today
-   it is a pain report's near miss (painReportAlert.ts), which goes with the athlete. Entries the same login wrote as
-   staff, or in another gym, stay. First, so no entry is both deleted and changed. */
+   account key's cascade never fires, and which pilot.audit_events (the record that stays) ties to the athlete: a
+   near miss written under the athlete's own login (painReportAlert.ts, contactClearanceGate.ts, trainingHolds.ts),
+   which goes with the athlete. Entries the same login wrote as staff, or in another gym, stay. First, so no entry is
+   both deleted and changed. */
 async function deidentifyShadowAuditEntries(client, tables, athlete, athleteLogins) {
   const counts = { deidentified: 0, deleted: 0 };
   if (!tables.shadowAuditEntries) return counts;
@@ -1548,22 +1552,30 @@ async function deidentifyShadowAuditEntries(client, tables, athlete, athleteLogi
        union
        select e.entity_id from pilot.shadow_audit_entries e
         where e.organization_id = $1 and e.entity_type = 'medical_status' and e.after_state->>'athleteId' = $2
+     ), decisions as (
+       select d.decision_id::text as id from pilot.shadow_decisions d where d.organization_id = $1 and d.athlete_id = $2
      ), theirs as (
        select e.audit_entry_id, e.after_state as was,
-              (case when jsonb_typeof(e.after_state->'f2') = 'object'
-                 then e.after_state #- '{f2,draftId}' #- '{f2,sourceFormulaResultId}' #- '{f2,inputObservationIds}'
-                   #- '{f2,coachSetLimitIds}' #- '{f2,limitsFingerprint}'
-                 else e.after_state end) #- '{athleteId}' #- '{medicalStatusId}' as kept
+              e.entity_type = 'decision' and e.entity_id in (select id from decisions) as renamed,
+              case when jsonb_typeof(e.after_state) = 'object' then
+                (case when jsonb_typeof(e.after_state->'f2') = 'object'
+                   then e.after_state #- '{f2,draftId}' #- '{f2,sourceFormulaResultId}' #- '{f2,inputObservationIds}'
+                     #- '{f2,citations}' #- '{f2,coachSetLimitIds}' #- '{f2,limitsFingerprint}'
+                   else e.after_state end) #- '{athleteId}' #- '{medicalStatusId}' #- '{decisionId}'
+              else e.after_state end as kept
          from pilot.shadow_audit_entries e
-        where e.organization_id = $1 and jsonb_typeof(e.after_state) = 'object'
-          and (e.after_state->>'athleteId' = $2
-            or (e.entity_type in ('recommendation', 'decision') and e.after_state->>'medicalStatusId' in (select id from status))
-            or (e.entity_type = 'recommendation' and e.entity_id in (
-                  select r.recommendation_id::text from pilot.shadow_recommendations r
-                   where r.organization_id = $1 and r.athlete_id = $2)))
+        where e.organization_id = $1
+          and ((e.entity_type = 'decision' and e.entity_id in (select id from decisions))
+            or (jsonb_typeof(e.after_state) = 'object' and (e.after_state->>'athleteId' = $2
+              or (e.entity_type in ('recommendation', 'decision') and e.after_state->>'medicalStatusId' in (select id from status))
+              or (e.entity_type = 'recommendation' and e.entity_id in (
+                    select r.recommendation_id::text from pilot.shadow_recommendations r
+                     where r.organization_id = $1 and r.athlete_id = $2))
+              or (e.entity_type in ('outcome', 'near_miss') and e.after_state->>'decisionId' in (select id from decisions)))))
      )
-     update pilot.shadow_audit_entries e set after_state = t.kept
-       from theirs t where e.audit_entry_id = t.audit_entry_id and t.kept is distinct from t.was`,
+     update pilot.shadow_audit_entries e
+        set after_state = t.kept, entity_id = case when t.renamed then gen_random_uuid()::text else e.entity_id end
+       from theirs t where e.audit_entry_id = t.audit_entry_id and (t.renamed or t.kept is distinct from t.was)`,
     [athlete.organization_id, athlete.athlete_id],
   );
   counts.deidentified = result.rowCount ?? 0;

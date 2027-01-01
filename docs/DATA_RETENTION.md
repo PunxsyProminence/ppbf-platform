@@ -412,10 +412,13 @@ its days, whether the athlete was a minor, what the limits check recorded (a lim
 option went past it), counts of earlier work, the options and the outcome. The maker and the day still match the
 decision's entry in SHADOW's decision log (`pilot.shadow_audit_entries`), so the cleanup (ALGO-IMPROVE slice 13)
 takes out of the athlete's entries there their own id (on their medical status entries), their medical status's id
-(on the recommendation and decision entries), and, in a saved SHADOW draft's entry, the ids of the draft, its
-formula result, its input observations and the coach-set limits, and the hash of the limit lines, and keeps the
-rest of each entry; `pilot.audit_events` names the athlete under those limit and observation ids. An entry is the
-athlete's by their id, their status's or their recommendation row's. The trigger
+(on the recommendation and decision entries), their decisions' ids (a decision entry takes a fresh random id, and an
+outcome or near miss entry loses the one it holds), and, in a saved SHADOW draft's entry, the ids of the draft, its
+formula result, its input observations and the coach-set limits, the hash of the limit lines and the citations (a
+document filed for the athlete can be named for them), and keeps the rest of each entry; `pilot.audit_events` names
+the athlete under those limit and observation ids, and an intervention record's row there pairs a decision id with
+the athlete. An entry is the athlete's by their id, their status's, their recommendation row's or their
+decision's. The trigger
 `pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
@@ -694,10 +697,10 @@ entry still under the safeguarding hold stays, and keeps naming the person after
 writes `subject_deleted_at` yet). `pilot.audit_events`, the legal record, is not touched. Pinned by
 `shadowEventsPurge.pg.test.ts`, which also reads the feed as a coach.
 **SHADOW's decision log.** An entry that an athlete's own login wrote as an athlete in
-`pilot.shadow_audit_entries` (today a pain report's near miss), in the purged gym, is deleted
+`pilot.shadow_audit_entries` (a near miss written under the athlete's own login), in the purged gym, is deleted
 (`shadow_audit_entries_deleted`; Overwatch, A on 8281645540), because the login outlives the purge and
 `pilot.audit_events`, the record that stays, ties the login to the athlete; the same login's entries as staff or
-in another gym stay, and the log's other entries keep their rows without the ids that lead to the athlete (the
+in another gym stay, and the log's other entries keep their rows without what leads to the athlete (listed in the
 improvement lists' paragraph above).
 **SHADOW's metric log (F-106).** The person's rows in `pilot.shadow_telemetry_events` go the same
 way, under the same ruling and for the same reason (its one reader, `listShadowTelemetry`, shows a

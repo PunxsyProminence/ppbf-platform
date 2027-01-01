@@ -3,15 +3,16 @@
  * writer, so the purge keeps pace with it. After a purge the log keeps its
  * rows, and scripts/pilot-cleanup-deleted-data.mjs#deidentifyShadowAuditEntries
  * takes out the ids in them that lead to the athlete (ALGO-IMPROVE slice 13,
- * 8275279160), and deletes the entries an athlete's own login wrote as an
+ * 8275279160, 8283870291), and deletes the entries an athlete's own login wrote as an
  * athlete (8281747181). It knows the keys below, so a writer that keeps something new,
  * or a new writer, fails here until someone has checked the purge for it and
  * docs/DATA_RETENTION.md says so.
  *
  * It parses non-test source under src/, app/ and scripts/: each call of
  * writeShadowAuditEntry, with the keys of its afterState and beforeState
- * (nested object literals by their own keys, a spread by its name) and the
- * expression it takes its actor from; readMedicalStatusOnFile's returned keys,
+ * (nested object literals by their own keys, a `.map()` by the keys of the
+ * object it returns, a spread by its name) and the expressions it takes its
+ * entity id, actor and actor's role from; readMedicalStatusOnFile's returned keys,
  * which are spread into entries as `onFile`; and every literal that inserts
  * into, updates or deletes from the table. The helper is found by its name,
  * called alone or as a property (`mod.writeShadowAuditEntry`); an import of it
@@ -45,14 +46,26 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** An object literal as its keys, `{a, ...b, c: {d}}`; anything else as its own text. */
+/** What `xs.map((x) => ...)` returns for each item, when its function has an expression body. */
+function mapped(node: ts.Expression): ts.Expression | null {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'map') return null;
+  const fn = node.arguments[0];
+  if (!fn || !ts.isArrowFunction(fn) || ts.isBlock(fn.body)) return null;
+  let body: ts.Expression = fn.body;
+  while (ts.isParenthesizedExpression(body)) body = body.expression;
+  return body;
+}
+
+/** An object literal as its keys, `{a, ...b, c: {d}, e: [{f}]}` (e a `.map()`); anything else as its own text. */
 function shape(node: ts.Expression): string {
   if (!ts.isObjectLiteralExpression(node)) return node.getText().replace(/\s+/g, ' ');
   const parts = node.properties.map((property) => {
     if (ts.isSpreadAssignment(property)) return `...${property.expression.getText()}`;
     const name = property.name?.getText() ?? '?';
-    return ts.isPropertyAssignment(property) && ts.isObjectLiteralExpression(property.initializer)
-      ? `${name}: ${shape(property.initializer)}` : name;
+    if (!ts.isPropertyAssignment(property)) return name;
+    if (ts.isObjectLiteralExpression(property.initializer)) return `${name}: ${shape(property.initializer)}`;
+    const item = mapped(property.initializer);
+    return item ? `${name}: [${shape(item)}]` : name;
   });
   return `{${parts.join(', ')}}`;
 }
@@ -76,7 +89,8 @@ function scan(file: string, text: string) {
           const found = field(name);
           return found ? `${name} ${shape(found.initializer)}` : null;
         };
-        entries.push([part('entityType'), part('actorAccountId'), part('beforeState'), part('afterState')].filter(Boolean).join('; '));
+        entries.push(['entityType', 'entityId', 'actorAccountId', 'actorRole', 'beforeState', 'afterState']
+          .map(part).filter(Boolean).join('; '));
       }
     }
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'readMedicalStatusOnFile') {
@@ -102,34 +116,43 @@ function scan(file: string, text: string) {
 }
 
 const F2 = '{draftId, generatedBy, modelUsed, requestedByAccountId, sourceFormulaResultId, sourceComputedAt, inputObservationIds, '
-  + 'citations, coachSetLimitIds, limitsFingerprint, semanticSupportVerified}';
+  + 'citations: [{chunkId, sourceTitle, documentName, contentHash}], coachSetLimitIds, limitsFingerprint, semanticSupportVerified}';
 
-// Writer by writer, in source order. The purge takes out athleteId, medicalStatusId (from `onFile`), and f2's
-// draftId, sourceFormulaResultId, inputObservationIds, coachSetLimitIds and limitsFingerprint. The actors are staff,
-// except a near miss, which an athlete's own pain report can flag (painReportAlert.ts); the purge deletes an entry
-// written as an athlete, whoever the writer.
+// Writer by writer, in source order. The purge takes out athleteId, medicalStatusId (from `onFile`), decisionId, and
+// f2's draftId, sourceFormulaResultId, inputObservationIds, citations, coachSetLimitIds and limitsFingerprint; and it
+// gives a decision entry, whose entity id is the decision's, a fresh one. The actors are staff, except a near miss,
+// which can be written under an athlete's own login and role (painReportAlert.ts, contactClearanceGate.ts,
+// trainingHolds.ts); the purge deletes an entry written as an athlete, whoever the writer, by its actorRole.
 const EXPECTED: Record<string, string[]> = {
   'src/server/pilot/painReportNotes.ts': [
-    "entityType 'near_miss'; actorAccountId input.actorAccountId; afterState {reviewed}",
+    "entityType 'near_miss'; entityId updated.rows[0].near_miss_id; actorAccountId input.actorAccountId; actorRole input.actorRole; "
+      + 'afterState {reviewed}',
   ],
   'src/server/pilot/shadowCoachRecommendation.ts': [
-    `entityType 'recommendation'; actorAccountId input.actor.accountId; afterState {status, expiresAt, ...onFile, f2: ${F2}}`,
+    "entityType 'recommendation'; entityId recommendation.recommendation_id; actorAccountId input.actor.accountId; actorRole input.actor.role; "
+      + `afterState {status, expiresAt, ...onFile, f2: ${F2}}`,
   ],
   'src/server/pilot/shadowDecisionOutcomes.ts': [
-    "entityType 'outcome'; actorAccountId input.evaluatedByAccountId; afterState {decisionId, matchState}",
+    "entityType 'outcome'; entityId row.outcome_id; actorAccountId input.evaluatedByAccountId; actorRole input.evaluatedByRole; "
+      + 'afterState {decisionId, matchState}',
   ],
   'src/server/pilot/shadowDecisions.ts': [
-    "entityType 'decision'; actorAccountId input.decidedByAccountId; afterState {recommendationId, status, ...onFile}",
+    "entityType 'decision'; entityId row.decision_id; actorAccountId input.decidedByAccountId; actorRole input.decidedByRole; "
+      + 'afterState {recommendationId, status, ...onFile}',
   ],
   'src/server/pilot/shadowMedicalStatus.ts': [
-    "entityType 'medical_status'; actorAccountId input.setByAccountId; afterState {status, athleteId, expiresAt}",
+    "entityType 'medical_status'; entityId row.status_id; actorAccountId input.setByAccountId; actorRole input.setByRole; "
+      + 'afterState {status, athleteId, expiresAt}',
   ],
   'src/server/pilot/shadowNearMisses.ts': [
-    "entityType 'near_miss'; actorAccountId input.detectedByAccountId; afterState {severity, decisionId}",
+    "entityType 'near_miss'; entityId row.near_miss_id; actorAccountId input.detectedByAccountId; actorRole input.detectedByRole; "
+      + 'afterState {severity, decisionId}',
   ],
   'src/server/pilot/shadowRecommendations.ts': [
-    "entityType 'recommendation'; actorAccountId input.createdByAccountId; afterState {status, expiresAt, ...onFile}",
-    "entityType 'recommendation'; actorAccountId input.decidedByAccountId; beforeState {status}; afterState {status, ...onFile}",
+    "entityType 'recommendation'; entityId row.recommendation_id; actorAccountId input.createdByAccountId; actorRole input.createdByRole; "
+      + 'afterState {status, expiresAt, ...onFile}',
+    "entityType 'recommendation'; entityId row.recommendation_id; actorAccountId input.decidedByAccountId; actorRole input.decidedByRole; "
+      + 'beforeState {status}; afterState {status, ...onFile}',
   ],
 };
 
@@ -148,6 +171,8 @@ describe("what SHADOW's decision log keeps, for the purge", () => {
     expect(scan('c.mjs', "q('insert into pilot.shadow_audit_entries (a) values ($1)');").writes).toEqual(['c.mjs: insert into']);
     expect(scan('d.ts', 'q(`select ${a} from x; update pilot.shadow_audit_entries set b = 1`);').writes).toEqual(['d.ts: update']);
     expect(scan('e.ts', "mod.writeShadowAuditEntry(client, { entityType: 'y', afterState: { a } });").entries).toEqual(["entityType 'y'; afterState {a}"]);
+    expect(scan('g.ts', "writeShadowAuditEntry(c, { entityId: row.id, actorRole: who.role, afterState: { e: xs.map(({ f }) => ({ f, g: 1 })), h: xs.map((x) => x.i) } });").entries)
+      .toEqual(['entityId row.id; actorRole who.role; afterState {e: [{f, g}], h: [x.i]}']);
     expect(scan('f.ts', "import { writeShadowAuditEntry as log } from './shadowAuditEntries';").aliases).toEqual(['writeShadowAuditEntry as log']);
   });
 
