@@ -44,25 +44,26 @@ export async function otherGymUsingLogin(
 }
 
 /**
- * Another gym that is open and has the login as one of its people now, or null.
- * Narrower than otherGymUsingLogin: that one asks who would lose something by a
- * deletion, this one whose person it is. Nobody there joins a second gym but by
- * their own yes (OD-2026-12-31-002), switched off as a whole or not.
+ * Another gym that has the login as one of its people now, or null; an open one
+ * first, and with `openOnly` no other. Narrower than otherGymUsingLogin: that
+ * one asks who would lose something by a deletion, this one whose person it is,
+ * whether or not the login is switched off as a whole.
  */
-export async function openGymUsingLogin(
+export async function gymUsingLoginNow(
   client: PoolClient,
   accountId: string,
   organizationId: string,
+  { openOnly }: { openOnly: boolean },
 ): Promise<GymUsingLogin | null> {
   const found = await client.query<GymUsingLogin>(
     `select m.organization_id, m.role, true as active
        from pilot.organization_memberships m
-       join pilot.organizations o on o.organization_id = m.organization_id and o.status = 'active'
+       join pilot.organizations o on o.organization_id = m.organization_id and (o.status = 'active' or not $3::boolean)
        join pilot.accounts a on a.account_id = m.account_id and not ${accountDeletedSql('a')}
       where m.account_id = $1 and m.organization_id <> $2 and m.active_flag
-      order by m.created_at, m.organization_id
+      order by (o.status = 'active') desc, m.created_at, m.organization_id
       limit 1`,
-    [accountId, organizationId],
+    [accountId, organizationId, openOnly],
   );
   return found.rows[0] ?? null;
 }

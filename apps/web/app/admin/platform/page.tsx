@@ -537,7 +537,7 @@ export default function PlatformConsole() {
       });
       showFeedback(
         'success',
-        activeFlag ? `${accountId} is active again.` : `${accountId} is disabled. Their sessions were revoked.`,
+        activeFlag ? `${accountId} is active again.` : `${accountId} is disabled in every gym they are in. Their sessions were revoked.`,
       );
     } catch (error) {
       showFeedback('error', error instanceof Error ? error.message : 'Failed to change that account’s status');
@@ -592,11 +592,12 @@ export default function PlatformConsole() {
         return;
       }
       if (result.this_gym_only === true) {
+        const loginOff = result.login_off === true ? ' Their login is switched off, so they cannot sign in to either until you restore it.' : '';
         showFeedback(
           'success',
           activeFlag
-            ? `${accountId} is ${roleLabel} in ${gym}, membership on. They were signed out of it. Their other gym is unchanged.`
-            : `${accountId} is off in ${gym} and was signed out of it. They stay on in their other gym.`,
+            ? `${accountId} is ${roleLabel} in ${gym}, membership on. They were signed out of it. Their other gym is unchanged.${loginOff}`
+            : `${accountId} is off in ${gym} and was signed out of it. Their other gym is unchanged.${loginOff}`,
         );
         return;
       }
@@ -683,7 +684,7 @@ export default function PlatformConsole() {
           + ` ${transferToAccountId.trim()}; ${transferFromAccountId.trim()} becomes`
           + ` ${DEMOTE_ROLES.find((role) => role.value === transferDemoteRole)?.label ?? transferDemoteRole}`;
       case 'disable':
-        return `Press again: disable ${statusAccountId.trim()} in ${gym}`;
+        return `Press again: disable ${statusAccountId.trim()} in ${gym} and any other gym they are in`;
       case 'restore':
         return `Press again: restore ${statusAccountId.trim()} in ${gym}`;
       case 'grant':
@@ -1235,7 +1236,8 @@ export default function PlatformConsole() {
         <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Account Status</h2>
           <p className="t-body mt-[var(--s3)]">
-            Disable or restore any coach, staff, volunteer, board, or admin account in the selected gym.
+            Disable or restore the whole login of any coach, staff, volunteer, board, or admin account in the selected gym.
+            Someone in two gyms is shut out of both; to end one gym only, use Gym Membership.
             A parent account can be disabled here but not restored: the gym&apos;s own admin invites that parent
             again. Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
             admin.

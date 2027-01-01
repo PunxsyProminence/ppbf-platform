@@ -201,15 +201,32 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect(await login()).toEqual({ organization_id: gym, role: 'coach', active_flag: true });
   });
 
-  test('the platform owner\'s whole-login switch works from either gym\'s page, and leaves the other seat as it was', async () => {
+  test('the platform owner cuts a login off from either gym\'s page, and restores it from its home gym\'s only', async () => {
     const { organization_id: home } = await login();
     await platformOff(gym);
     expect([await login(), await live(GYM_A), await live(GYM_B)]).toEqual([{ organization_id: home, role: 'coach', active_flag: false }, 0, 0]);
     expect((await db.query(`select organization_id from pilot.audit_events where entity_id = $1 and details->>'action' = 'disable_user'`, [COACH])).rows).toEqual([{ organization_id: home }]);
     const { setAccountActiveStatus } = await import('./auth');
-    await setAccountActiveStatus(COACH, gym, true, 'platform', recordOf(gym, 'account', { action: 'reactivate_user', active_flag: true }));
+    const visited = other(home as Gym);
+    await expect(setAccountActiveStatus(COACH, visited, true, 'platform')).rejects.toMatchObject({ code: 'RESTORE_AT_HOME_GYM' });
+    expect((await login()).active_flag).toBe(false);
+    await setAccountActiveStatus(COACH, home, true, 'platform');
     expect([(await login()).active_flag, await member(GYM_A), await member(GYM_B)]).toEqual([true, true, true]);
     await expect(setAccountActiveStatus('admin-b', GYM_A, false, 'platform')).rejects.toThrow('Missing account_id or organization_id');
+  });
+
+  test('restoring on the page of one gym does not put them back in the other, which had switched them off', async () => {
+    await flip(other(gym), COACH, false);
+    await flip(gym, COACH, false);
+    const was = [await login(), await member(GYM_A), await member(GYM_B)];
+    expect(was.slice(1)).toEqual([false, false]);
+    const away = other((await login()).organization_id as Gym);
+    const { setAccountActiveStatus } = await import('./auth');
+    await expect(setAccountActiveStatus(COACH, away, true, 'platform')).rejects.toThrow(/Restore it from that gym's page\. Nothing was changed/);
+    // Nor is a login cut off from the page of a gym that has let them go.
+    await flip(gym, COACH, true);
+    await expect(setAccountActiveStatus(COACH, other(gym), false, 'platform')).rejects.toThrow('Missing account_id or organization_id');
+    expect([(await login()).active_flag, await member(gym), await member(other(gym))]).toEqual([true, true, false]);
   });
 
   test('a login switched off as a whole while a gym still has them on is not switched on by that gym', async () => {

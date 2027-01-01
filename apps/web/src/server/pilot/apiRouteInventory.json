@@ -13078,7 +13078,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Activates/deactivates a non-athlete account in a body organization_id (the whole login, at its home gym, when it is a member of that one and lives in another) and revokes its sessions (route.ts:12-42); athlete targets refused at route.ts:35-40 via getAccountRoleInOrganization. Audited.",
+    "notes": "Activates/deactivates a non-athlete account in a body organization_id (the whole login; off also from a gym it only visits, on from its home gym alone, 409 RESTORE_AT_HOME_GYM) and revokes its sessions (route.ts:12-42); athlete targets refused at route.ts:35-40 via getAccountRoleInOrganization. Audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

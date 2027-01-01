@@ -39,7 +39,7 @@ function revokeCalls() {
 /** Every query matches the account, and no other gym has the person. */
 function oneGymLogin() {
   currentClient.query.mockImplementation(async (sql: string) => (
-    { rows: sql.includes('from pilot.organization_memberships m') ? [] : [{ account_id: 'acct-1' }] }
+    { rows: sql.includes('from pilot.organization_memberships m') ? [] : [{ account_id: 'acct-1', at_home: true, on: true, login_on: true }] }
   ));
 }
 

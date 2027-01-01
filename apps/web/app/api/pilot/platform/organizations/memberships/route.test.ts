@@ -45,7 +45,7 @@ beforeEach(() => {
     signInMethod: 'microsoft',
   });
   mockPlainSession.mockRejectedValue(new Error('Forbidden: the plain session read is not the gate of this route'));
-  mockUpsertMembership.mockResolvedValue({ thisGymOnly: false });
+  mockUpsertMembership.mockResolvedValue({ thisGymOnly: false, loginOff: false });
 });
 
 test('allows the platform-authorized membership path to assign Board', async () => {

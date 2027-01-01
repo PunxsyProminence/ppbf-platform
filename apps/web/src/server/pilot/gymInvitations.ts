@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+
 import { writePilotAuditEvent } from './audit';
 import { MUST_ACCEPT_FIRST, upsertOrganizationMembership, type PilotPrincipal } from './auth';
 import type { AuthProvider } from './authProviders';
@@ -151,8 +153,21 @@ export async function withdrawInvitation(admin: PilotPrincipal, loginEmail: stri
   if (!(await takeBack(admin, admin.organizationId, { loginEmail }))) throw new NotFoundError(INVITATION_GONE);
 }
 
+/**
+ * A volunteer's login and their line on the volunteer roster go together, as in
+ * an ordinary invite (staffProvisioning.ts), by the address until the gym
+ * writes their name. Once: an existing line is left as it is.
+ */
+async function putOnVolunteerRoster(client: PoolClient, organizationId: string, accountId: string, fullName: string): Promise<void> {
+  const onRoster = await client.query('select 1 from pilot.volunteers where organization_id = $1 and account_id = $2', [organizationId, accountId]);
+  if (onRoster.rows.length > 0) return;
+  await createVolunteer({
+    organizationId, accountId, fullName, roleFocus: null, availability: null, certificationStatus: null, backgroundCheckStatus: null,
+  }, client);
+}
+
 export type OwnerMembershipResult =
-  | { done: 'set'; thisGymOnly: boolean }
+  | { done: 'set'; thisGymOnly: boolean; loginOff: boolean }
   /** `loginOff`: they cannot answer until the login is switched on. */
   | { done: 'asked'; role: InvitedRole; loginOff: boolean }
   | { done: 'taken_back' };
@@ -172,7 +187,7 @@ export async function setMembershipOrAsk(
 ): Promise<OwnerMembershipResult> {
   if (!activeFlag && await takeBack(owner, organizationId, { accountId })) return { done: 'taken_back' };
   try {
-    const { thisGymOnly } = await upsertOrganizationMembership(accountId, organizationId, role, activeFlag, {
+    const set = await upsertOrganizationMembership(accountId, organizationId, role, activeFlag, {
       event_type: 'update',
       actor_account_id: owner.accountId,
       actor_role: owner.role,
@@ -181,7 +196,13 @@ export async function setMembershipOrAsk(
       entity_id: `${organizationId}:${accountId}`,
       details: { action: 'manage_organization_membership', role, active_flag: activeFlag },
     });
-    return { done: 'set', thisGymOnly };
+    if (activeFlag && role === 'volunteer') {
+      await withTransaction(async (client) => {
+        const login = await client.query<{ login_email: string | null }>('select lower(login_email) as login_email from pilot.accounts where account_id = $1', [accountId]);
+        await putOnVolunteerRoster(client, organizationId, accountId, login.rows[0]?.login_email ?? accountId);
+      });
+    }
+    return { done: 'set', ...set };
   } catch (error) {
     // 'admin' is the old word for the same seat.
     const wanted = role === 'admin' ? 'organization_admin' : role;
@@ -273,21 +294,7 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
         [principal.accountId, organizationId, asked.role],
       );
       if (joined.rowCount !== 1) throw new NotFoundError(INVITATION_GONE);
-      // A volunteer's login and their line on the volunteer roster go together,
-      // as in an ordinary invite (staffProvisioning.ts), by the address until
-      // the gym writes their name.
-      if (asked.role === 'volunteer') {
-        const onRoster = await client.query(
-          'select 1 from pilot.volunteers where organization_id = $1 and account_id = $2',
-          [organizationId, principal.accountId],
-        );
-        if (onRoster.rows.length === 0) {
-          await createVolunteer({
-            organizationId, accountId: principal.accountId, fullName: login.login_email,
-            roleFocus: null, availability: null, certificationStatus: null, backgroundCheckStatus: null,
-          }, client);
-        }
-      }
+      if (asked.role === 'volunteer') await putOnVolunteerRoster(client, organizationId, principal.accountId, login.login_email);
     }
     if (!accept) {
       // Someone who said no is still not this gym's: no login id, theirs as the one who answered included.
