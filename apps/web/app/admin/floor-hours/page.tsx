@@ -2,10 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, formatGymStamp } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { formatGymStamp } from '@/src/lib/gymTime';
 import { staffListLabels, type StaffListSource } from '@/src/shared/staffListNames';
+
+import s from './TimeCards.module.css';
 
 /**
  * The correction desk for the floor-hours ledger.
@@ -81,7 +85,11 @@ const UNKNOWN_FILING = 'It is not known whether the correction was recorded. Loo
 /** Matches pilot_activity_adj_reason, and floorHours.ts's own MIN_REASON_LENGTH. */
 const MIN_REASON_LENGTH = 10;
 
+/** In the new look a card taken from the rack lies under it, maybe a long way down: it is brought into sight. */
+const intoSight = (card: HTMLElement | null) => card?.scrollIntoView?.({ block: 'start' });
+
 export default function AdminFloorHoursPage() {
+  const cards = useRoomLook('floorHours') === 'new';
   const [rows, setRows] = useState<FloorHoursAdminRow[]>([]);
   /* Three states, never two. A ledger that could not be READ and a gym with
      no recorded hours are opposite facts, and rendering the first as the
@@ -439,7 +447,7 @@ export default function AdminFloorHoursPage() {
       setUnknownFiling('');
       setNotice(
         `Correction recorded: ${payload.adjustment.delta_minutes > 0 ? '+' : ''}`
-        + `${payload.adjustment.delta_minutes} minutes on ${formatGymDateNumeric(row.occurred_on) ?? row.occurred_on}. `
+        + `${payload.adjustment.delta_minutes} minutes on ${formatCalendarDay(row.occurred_on)}. `
         + 'The original entry is unchanged and both now show against this session.',
       );
       /* Re-read rather than adjusting the numbers here. The effective minutes
@@ -463,6 +471,13 @@ export default function AdminFloorHoursPage() {
     ? rows.filter((row) => row.person_account_id === selectedPerson)
     : [];
 
+  /** How a part is drawn: as before, or in the new look, where a sheet of the room's own says it is paper. */
+  const hang = (old: string, own: string, paper = false) =>
+    cards ? { className: own, 'data-paper': paper || undefined } : { className: old };
+  /** A total's cell. The new look draws the row as a card, so its column's name is printed on it. */
+  const cell = (label: string, own?: string) => (cards ? { role: 'cell', className: own, 'data-label': label } : {});
+  const part = (role: string) => (cards ? role : undefined);
+
   return (
     <RoleStandaloneView
       roleLabel="Admin Workspace"
@@ -476,8 +491,8 @@ export default function AdminFloorHoursPage() {
       showShellHeader={false}
       room="office"
     >
-      <div className="space-y-[var(--s5)]">
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={cards ? s.room : 'space-y-[var(--s5)]'}>
+        <section className={cards ? s.clock : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Floor hours</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
             Floor Hours Ledger
@@ -489,52 +504,57 @@ export default function AdminFloorHoursPage() {
           </p>
         </section>
 
-        {state === 'loading' && <p className="t-muted">Loading the ledger...</p>}
+        {state === 'loading' && <p {...hang('t-muted', s.note, true)}>Loading the ledger...</p>}
 
         {state === 'unavailable' && (
-          <p className="t-body text-[color:var(--restricted-ink)]">
+          <p {...hang('t-body text-[color:var(--restricted-ink)]', `${s.note} ${s.warned}`, true)}>
             The ledger could not be read. This is not the same as there being no recorded hours —
             reload before concluding the clock is empty.
           </p>
         )}
 
         {state === 'loaded' && rows.length === 0 && (
-          <p className="t-muted">No hours are recorded for this gym yet.</p>
+          <p {...hang('t-muted', s.note, true)}>No hours are recorded for this gym yet.</p>
         )}
 
         {state === 'loaded' && rows.length > 0 && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-            <h2 className="t-eyebrow">By person and quarter</h2>
-            <div className="mt-[var(--s3)] overflow-x-auto">
-              <table className="w-full text-[length:var(--t-xs)]">
-                <thead>
-                  <tr className="text-left">
-                    <th>Person</th>
-                    <th>Domain</th>
-                    <th>Period</th>
-                    <th>Recorded</th>
-                    <th>Adjusted</th>
-                    <th>Hours</th>
-                    <th>Sessions</th>
-                    <th />
+          <section className={cards ? s.rack : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+            <h2 {...hang('t-eyebrow', s.plate, true)}>By person and quarter</h2>
+            <div className={cards ? undefined : 'mt-[var(--s3)] overflow-x-auto'}>
+              <table role={part('table')} className={cards ? s.slots : 'w-full text-[length:var(--t-xs)]'}>
+                <thead role={part('rowgroup')}>
+                  <tr role={part('row')} className={cards ? undefined : 'text-left'}>
+                    <th role={part('columnheader')}>Person</th>
+                    <th role={part('columnheader')}>Domain</th>
+                    <th role={part('columnheader')}>Period</th>
+                    <th role={part('columnheader')}>Recorded</th>
+                    <th role={part('columnheader')}>Adjusted</th>
+                    <th role={part('columnheader')}>Hours</th>
+                    <th role={part('columnheader')}>Sessions</th>
+                    <th role={part('columnheader')} />
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role={part('rowgroup')}>
                   {rows.map((row) => (
-                    <tr key={`${row.person_account_id}-${row.activity_domain}-${row.period_year}-${row.period_quarter}`}>
-                      <td>{personName(row.person_account_id)}</td>
-                      <td>{row.activity_domain}</td>
-                      <td>{row.period_year} Q{row.period_quarter}</td>
+                    <tr
+                      key={`${row.person_account_id}-${row.activity_domain}-${row.period_year}-${row.period_quarter}`}
+                      role={part('row')}
+                      className={cards ? [s.slot, row.person_account_id === selectedPerson ? s.out : ''].filter(Boolean).join(' ') : undefined}
+                      data-paper={cards ? true : undefined}
+                    >
+                      <td {...cell('Person', s.who)}>{personName(row.person_account_id)}</td>
+                      <td {...cell('Domain', s.half)}>{row.activity_domain}</td>
+                      <td {...cell('Period', s.half)}>{row.period_year} Q{row.period_quarter}</td>
                       {/* Recorded and adjusted are shown SEPARATELY, never
                           netted into one figure. "340 hours" and "360 hours
                           less 20 corrected away" are different facts about a
                           gym's record, and only one of them survives being
                           collapsed. */}
-                      <td>{row.recorded_minutes} min</td>
-                      <td>{row.adjustment_minutes} min</td>
-                      <td>{row.hours}</td>
-                      <td>{row.sessions_recorded}</td>
-                      <td>
+                      <td {...cell('Recorded', s.figure)}>{row.recorded_minutes} min</td>
+                      <td {...cell('Adjusted', s.figure)}>{row.adjustment_minutes} min</td>
+                      <td {...cell('Hours', s.figure)}>{row.hours}</td>
+                      <td {...cell('Sessions', s.figure)}>{row.sessions_recorded}</td>
+                      <td {...cell('', s.lip)}>
                         <button
                           type="button"
                           aria-label={`Open the sessions behind ${personName(row.person_account_id)}'s total`}
@@ -556,18 +576,22 @@ export default function AdminFloorHoursPage() {
         )}
 
         {selectedPerson && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-            <h2 className="t-eyebrow">Sessions for {personName(selectedPerson)}</h2>
+          <section
+            key={cards ? selectedPerson : undefined}
+            ref={cards ? intoSight : undefined}
+            {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.card, true)}
+          >
+            <h2 className={cards ? undefined : 't-eyebrow'}>Sessions for {personName(selectedPerson)}</h2>
             {personRows.length > 0 && (
               <p className="t-muted mt-[var(--s2)]">
-                First recorded {formatGymDateNumeric(personRows[0].first_recorded) ?? personRows[0].first_recorded}.
+                First recorded {formatCalendarDay(personRows[0].first_recorded)}.
               </p>
             )}
 
             {activitiesState === 'loading' && <p className="t-muted mt-[var(--s3)]">Loading sessions...</p>}
 
             {activitiesState === 'unavailable' && (
-              <p className="t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]">
+              <p className={cards ? s.warned : 't-body mt-[var(--s3)] text-[color:var(--restricted-ink)]'}>
                 Those sessions could not be read. Reload before concluding there are none.
               </p>
             )}
@@ -584,24 +608,24 @@ export default function AdminFloorHoursPage() {
                   </p>
                 )}
 
-                {notice && <p role="status" className="t-body mt-[var(--s3)]">{notice}</p>}
+                {notice && <p role="status" className={cards ? s.said : 't-body mt-[var(--s3)]'}>{notice}</p>}
 
                 {activities.rows.length === 0 ? (
                   <p className="t-muted mt-[var(--s3)]">No sessions recorded for this person.</p>
                 ) : (
-                  <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
+                  <ul className={cards ? s.lines : 'mt-[var(--s3)] space-y-[var(--s3)]'}>
                     {activities.rows.map((row) => {
                       const open = openActivityId === row.activity_id;
                       return (
                         <li
                           key={row.activity_id}
-                          className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]"
+                          className={cards ? s.line : 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.18)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]'}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
-                            <span className="t-body font-semibold">
-                              {formatGymDateNumeric(row.occurred_on) ?? row.occurred_on} · {row.activity_domain} · {row.activity_type}
+                          <div className={cards ? s.punched : 'flex flex-wrap items-center justify-between gap-[var(--s2)]'}>
+                            <span className={cards ? undefined : 't-body font-semibold'}>
+                              {formatCalendarDay(row.occurred_on)} · {row.activity_domain} · {row.activity_type}
                             </span>
-                            <span className="t-muted">
+                            <span className={cards ? undefined : 't-muted'}>
                               {row.recorded_minutes} min recorded
                               {row.adjustment_minutes !== 0 && (
                                 <>
@@ -613,15 +637,15 @@ export default function AdminFloorHoursPage() {
                           </div>
 
                           {open ? (
-                            <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+                            <div {...hang('mt-[var(--s3)] space-y-[var(--s2)]', s.slip, true)}>
                               {unknownFiling && (
-                                <p role="status" className="text-[color:var(--restricted-ink)]">{unknownFiling}</p>
+                                <p role="status" className={cards ? s.warned : 'text-[color:var(--restricted-ink)]'}>{unknownFiling}</p>
                               )}
                               {trailState === 'loading' && (
                                 <p className="t-muted">Reading the corrections already filed...</p>
                               )}
                               {trailState === 'unavailable' && (
-                                <div>
+                                <div className={cards ? s.warned : undefined}>
                                   {recordedUnread && (
                                     <p className="text-[color:var(--restricted-ink)]">
                                       The correction is recorded, and this session&rsquo;s minutes could not be read again.
@@ -658,7 +682,7 @@ export default function AdminFloorHoursPage() {
                                 <p className="t-muted">No corrections filed against this session yet.</p>
                               )}
 
-                              <label className="block">
+                              <label className={cards ? s.field : 'block'}>
                                 <span className="t-label">Minutes to add or subtract</span>
                                 <input
                                   type="number"
@@ -669,7 +693,7 @@ export default function AdminFloorHoursPage() {
                                   aria-label="Minutes to add or subtract"
                                 />
                               </label>
-                              <label className="block">
+                              <label className={cards ? s.field : 'block'}>
                                 <span className="t-label">Why (at least {MIN_REASON_LENGTH} characters)</span>
                                 <input
                                   type="text"
@@ -680,12 +704,12 @@ export default function AdminFloorHoursPage() {
                                 />
                               </label>
 
-                              <div className="flex flex-wrap gap-[var(--s2)]">
+                              <div className={cards ? s.press : 'flex flex-wrap gap-[var(--s2)]'}>
                                 <button
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void fileCorrection(row)}
-                                  className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                                  className={cards ? 'btn' : 'btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60'}
                                 >
                                   {busy ? 'Recording…' : 'File the correction'}
                                 </button>
@@ -700,13 +724,13 @@ export default function AdminFloorHoursPage() {
                               </div>
 
                               {formError && (
-                                <p className="text-[color:var(--restricted-ink)]">{formError}</p>
+                                <p className={cards ? s.warned : 'text-[color:var(--restricted-ink)]'}>{formError}</p>
                               )}
                             </div>
                           ) : (
                             <button
                               type="button"
-                              aria-label={`Correct the session on ${formatGymDateNumeric(row.occurred_on) ?? row.occurred_on}`}
+                              aria-label={`Correct the session on ${formatCalendarDay(row.occurred_on)}`}
                               onClick={() => openActivity(row)}
                               // Held while a correction is out, so its answer and
                               // re-read land on the session it was for (WRONGREC-1).
@@ -723,7 +747,7 @@ export default function AdminFloorHoursPage() {
                 )}
 
                 {olderState === 'failed' && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]">
+                  <p className={cards ? s.warned : 't-body mt-[var(--s3)] text-[color:var(--restricted-ink)]'}>
                     Older sessions could not be read. The sessions above are unchanged. Try again.
                   </p>
                 )}

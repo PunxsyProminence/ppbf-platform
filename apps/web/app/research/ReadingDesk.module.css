@@ -1,0 +1,200 @@
+/* THE READING DESK: an oak desk with a green lamp on it, for /research (the inbox), /research/chat (The Library) and
+   /research/review.
+   WHOSE WORDS THEY ARE IS DRAWN THREE WAYS AND NEVER MIXED: what a person typed is on a yellow slip at the right; what comes
+   back from sources a reviewer approved is a white card in a black rule, with its sources in a box of their own and its
+   grade at its head; what the page itself says is a dark plate screwed to the desk. A question goes down by the dumbwaiter,
+   whose doors are shut only while a search is out. An answer that names no source is on a grey slip with a broken edge, never
+   on that card. On the review desk each question has a tray, and what was submitted lies
+   in it as sheets; the roll top is down while nothing has been read, so that nobody takes it for an empty desk. Drawn here:
+   no photograph, no logo. Buttons, fields, tags and plaques are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1480px; margin: 0 auto; padding: 24px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button, input, select, textarea, summary, .closed, .said, .said > div, .query) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
+.asked, .answer, .plate, .sheet, .question, .slip, .failed, .closed, .signal, .words, .title, .event, .facts, .sentin, .line, .wrote, .press { overflow-wrap: anywhere; }
+
+@media screen {
+  .room > section > span, .counts > span { font-size: 19.2px; line-height: 1.2; }
+  .masthead { padding: 28px clamp(12px, 3vw, 40px) 0; }
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 22px 34px; max-width: 1400px; margin: 0 auto; }
+  .top > div { min-width: 0; }
+  .top > div > p:first-child, .head > p:first-child { font-size: 19.5px; }
+  .lead { max-width: 860px; margin: 12px 0 0; font: 600 20px/1.5 var(--font-body); color: #fff4d9; }
+  .from { display: grid; justify-items: start; gap: 8px; }
+  .from > p { font-size: 19.5px; }
+  .counts { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 20px; }
+  .head { min-width: 0; }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); gap: 44px 34px; align-items: start; min-width: 0; }
+
+  /* The desk: an oak top, a green leather writing ground let into it, and the lamp standing at its back. */
+  .desk { --oak: repeating-linear-gradient(90.5deg, rgb(30 14 2 / .26) 0 2px, transparent 2px 15px, rgb(255 220 160 / .06) 15px 18px, transparent 18px 34px), linear-gradient(96deg, #6b4322, #84572e 45%, #5c3819); position: relative; min-width: 0; margin-top: 126px; padding: 34px clamp(12px, 2.6vw, 32px) 30px; border-bottom: 26px solid #321a0b; background: radial-gradient(56% 330px at 50% 0, rgb(255 226 150 / .5), transparent), var(--oak); box-shadow: inset 0 3px 0 rgb(255 226 170 / .3), inset 0 -4px 0 rgb(255 226 170 / .16), 0 3px 0 #17100b, 0 24px 26px rgb(0 0 0 / .6); text-shadow: none; }
+  .desk::before { content: ''; position: absolute; top: -146px; left: 50%; width: 232px; height: 170px; margin-left: -116px; background: url('./lamp.svg') center / contain no-repeat; filter: drop-shadow(0 6px 5px rgb(0 0 0 / .45)); pointer-events: none; }
+  .ground { min-width: 0; padding: 24px clamp(10px, 2vw, 24px); border: 3px solid #0c2015; outline: 2px solid #b98a40; outline-offset: -9px; background: radial-gradient(70% 420px at 50% 0, rgb(226 240 170 / .3), transparent), repeating-linear-gradient(35deg, rgb(0 0 0 / .1) 0 1px, transparent 1px 4px), linear-gradient(#24563a, #163c27); box-shadow: inset 0 6px 16px rgb(0 0 0 / .55); }
+
+  /* The Library's talk. */
+  .said { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-content: start; min-height: 220px; max-height: min(74vh, 760px); overflow-y: auto; padding: 8px 10px 16px 4px; scrollbar-color: #d9ab5a #0c2015; }
+  .left, .right { display: flex; min-width: 0; }
+  .right { justify-content: flex-end; }
+  .asked, .answer, .plate { min-width: 0; max-width: 700px; }
+  .words.words { margin: 0; font: 600 20px/1.5 var(--font-body); color: inherit; white-space: pre-wrap; }
+  .foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px; margin-top: 12px; }
+  .foot > p { margin: 0; font: 700 19.5px/1.35 var(--font-body); color: inherit; }
+  /* What somebody typed. */
+  .asked.asked { max-width: 560px; padding: 15px 20px 13px; border-left: 6px solid #a3211a; background: repeating-linear-gradient(transparent 0 29px, rgb(40 80 130 / .22) 29px 30px), linear-gradient(#f3dd85, #e9cc66); box-shadow: 0 8px 10px rgb(0 0 0 / .5); color: #17120e; }
+  /* What a reviewer approved: the words, then where they come from. */
+  .answer.answer { padding: 20px 22px 16px; border: 4px solid #17100b; outline: 2px solid #17100b; outline-offset: -11px; background: #fbf6e8 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 10px 13px rgb(0 0 0 / .55); color: #17120e; }
+  .answer > .words { font: 400 21px/1.5 var(--typed); }
+  /* An answer that names no source is not framed like one that does. */
+  .answer.bare { border: 3px dashed #17100b; outline: 0; background: #e2d7be; }
+  .sources { margin-top: 16px; padding: 14px 16px; border: 3px solid #17100b; background: rgb(255 253 244 / .8); }
+  .kind.kind { margin: 0; font: 800 20px/1.3 var(--font-body); color: #17120e; }
+  .sources > ul { display: grid; gap: 16px; margin: 10px 0 0; padding: 0; list-style: none; }
+  .source { padding-top: 12px; border-top: 2px solid rgb(23 16 11 / .45); font: 500 19.5px/1.45 var(--font-body); }
+  .source > span { display: block; }
+  .source > span:first-child { font-weight: 800; }
+  .source > span + span { margin-top: 6px; }
+  /* How sure it is stands at the head of the card, so it is the first thing seen when a long answer comes in. */
+  .answer > .foot { margin: 0 0 14px; padding-bottom: 10px; border-bottom: 3px double #17100b; }
+  /* What the page itself says. */
+  .plate { padding: 16px 38px 14px; border: 2px solid #0a0705; background: radial-gradient(circle at 19px 50%, #b9bdb4 0 4px, #0a0705 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 19px) 50%, #b9bdb4 0 4px, #0a0705 5px 6px, transparent 7px), linear-gradient(#333a36, #1d2220); box-shadow: inset 0 0 0 2px rgb(255 255 255 / .13), 0 7px 9px rgb(0 0 0 / .5); color: #fff4d9; }
+
+  /* The dumbwaiter: a hatch in the front of the desk, its rope, and the tray a question goes down on. */
+  .hatch { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 14px 18px; min-width: 0; margin: 28px 0 0; padding: 18px; border: 3px solid #17100b; background: linear-gradient(rgb(255 226 170 / .16) 0 3px, transparent 4px), linear-gradient(#4b2a13, #38200f); box-shadow: inset 0 0 0 3px #b98a40; }
+  .lift { height: 104px; border: 6px solid; border-color: #8a5f35 #5f3d1e #43290f #744d29; background: repeating-linear-gradient(118deg, #cbb98f 0 4px, #7d6a43 4px 7px) 50% 0 / 5px 46px no-repeat, linear-gradient(#0a0705, #0a0705) 50% 46px / 74% 4px no-repeat, linear-gradient(90deg, #8a5f35, #c29158 50%, #6d4423) 50% 50px / 82% 30px no-repeat, linear-gradient(#050302, #1d120a); box-shadow: inset 0 9px 12px #000; }
+  .lift.shut { background: radial-gradient(circle, #f0cf86 0 3px, #7a5320 5px, transparent 6px) 50% 50% / 26px 26px no-repeat, linear-gradient(90deg, transparent calc(50% - 1.5px), #0a0705 0 calc(50% + 1.5px), transparent 0), linear-gradient(90deg, #744d29, #9a6b3c 24%, #5f3d1e 49%, #744d29 51%, #9a6b3c 76%, #5f3d1e); box-shadow: inset 0 0 0 2px #43290f; }
+  .lift { grid-row: span 2; }
+  .hatch > input { min-width: 0; width: 100%; }
+  .hatch > button { justify-self: start; min-width: 150px; }
+
+  /* What lies beside the desk. */
+  .beside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; min-width: 0; }
+  /* A child's magic writing pad in its red card frame: lift the film and it is gone, which is what the page says of a note. */
+  .magic.magic { min-width: 0; padding: 20px 20px 22px; border: 0; border-radius: 10px; background: linear-gradient(rgb(255 255 255 / .2) 0 3px, transparent 4px), linear-gradient(#a3211a, #86170f); box-shadow: 0 0 0 3px #17100b, 0 14px 18px rgb(0 0 0 / .6); color: #fff8e6; text-shadow: none; }
+  .magic > h2, .stream > h2, .drawers > h2 { margin: 0; font: 400 29px/1.15 var(--head); letter-spacing: .015em; text-transform: uppercase; color: inherit; }
+  .magic > p { margin: 8px 0 0; font: 600 20px/1.45 var(--font-body); color: #fff8e6; }
+  .film { display: grid; gap: 18px; margin-top: 16px; }
+  .film > textarea { min-height: 150px; }
+  /* Drawer fronts. */
+  .drawers { min-width: 0; padding: 20px 20px 24px; border: 8px solid; border-color: #84572e #54301a #3a1f0f #6b4322; background: repeating-linear-gradient(90.5deg, rgb(30 14 2 / .26) 0 2px, transparent 2px 15px), linear-gradient(#6b4322, #543217); box-shadow: 0 0 0 3px #17100b, 0 14px 18px rgb(0 0 0 / .6); color: #fff4d9; }
+  .ways { display: grid; gap: 16px; margin-top: 16px; }
+  /* What the machine wrote down by itself: cards with a cut corner, off a machine and in its voice. */
+  .stream { min-width: 0; padding: 20px; border: 6px solid #59625d; background: linear-gradient(#2b312e, #171b19); box-shadow: 0 0 0 3px #101412, 0 14px 18px rgb(0 0 0 / .6); color: #fff4d9; }
+  .stream > p { margin: 12px 0 0; font: 600 20px/1.45 var(--font-body); color: #fff4d9; }
+  /* On its way: the slot the cards come out of, and nothing in it. */
+  .stream[aria-busy='true']::after { content: ''; display: block; height: 16px; margin-top: 22px; border: 3px solid #0d100f; border-bottom-color: #8b958e; background: #050706; box-shadow: inset 0 5px 7px #000; }
+  .signals { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  .signals:empty { display: none; }
+  .signal.signal { min-width: 0; padding: 14px 16px 14px 28px; clip-path: polygon(22px 0, 100% 0, 100% 100%, 0 100%, 0 22px); background: linear-gradient(90deg, #a5631c 0 7px, transparent 7px), #dec48e url('/look/manila.webp') 0 0 / 512px; color: #17120e; }
+  .signal > p { margin: 0; font: 500 19.2px/1.45 var(--font-mono); color: #17120e; }
+  .signal > p:first-child { font: 700 20px/1.35 var(--font-body); }
+  .signal > p + p { margin-top: 8px; }
+
+  /* The review desk. */
+  .slip.slip, .failed.failed, .closed.closed { justify-self: start; min-width: 0; max-width: 860px; margin: 0; padding: 15px 20px 16px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 11px rgb(0 0 0 / .55); color: #17120e; font: 400 20px/1.45 var(--typed); }
+  .slip > p { margin: 0; }
+  .slip > p + p { margin-top: 8px; }
+  .failed.failed { border: 3px solid #17100b; border-left: 16px solid #6b2a04; }
+  .failed.failed > p { margin: 12px 0 0; font: 600 20px/1.45 var(--font-body); color: #17120e; }
+  .closed.closed { border-left: 12px solid #17100b; }
+  .closed.closed > p { margin: 0; font: 700 20px/1.45 var(--font-body); color: #17120e; }
+  .closed > p + p { margin-top: 8px; }
+  .trays { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; min-width: 0; min-height: 150px; }
+  /* Down: slats of oak from edge to edge, and one brass pull. */
+  .rolltop { height: 230px; border: 3px solid #17100b; background: linear-gradient(90deg, #7a5320, #f0cf86 45%, #7a5320) 50% calc(100% - 20px) / 190px 13px no-repeat, linear-gradient(rgb(0 0 0 / .5), transparent 40%, rgb(255 226 170 / .1) 66%, rgb(0 0 0 / .4)), repeating-linear-gradient(#a06f3e 0 3px, #7f532b 8px, #56341a 19px, #241104 20px 22px); box-shadow: inset 0 0 0 3px #b98a40; }
+  /* A tray for each question: the question on the card in its brass holder, and what was sent in for it underneath. */
+  .tray { min-width: 0; padding: 0 clamp(8px, 1.6vw, 18px) 22px; border: 10px solid; border-color: #9a6b3c #5f3d1e #43290f #744d29; background: linear-gradient(#2a170b, #3a2210); box-shadow: 0 0 0 3px #17100b, 0 14px 16px rgb(0 0 0 / .5); }
+  .question.question { position: relative; margin: 0 clamp(-18px, -1.6vw, -8px); padding: 18px clamp(18px, 3vw, 36px) 20px; border: 6px solid; border-color: #f0cf86 #7a5320 #4a2f10 #b98a40; background: #efe6cd url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 9px rgb(0 0 0 / .5); color: #17120e; }
+  .question > p { margin: 0; font: 700 20px/1.4 var(--font-body); color: #17120e; }
+  .question > h2 { margin: 8px 0 10px; font-size: 32px; line-height: 1.18; }
+  .sheets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; margin-top: 26px; }
+  .sheet.sheet { min-width: 0; padding: 20px clamp(14px, 2.4vw, 28px) 24px; background: #fbf6e8 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 3px 0 #cdbd97, 0 12px 14px rgb(0 0 0 / .6); color: #17120e; }
+  .about { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px 26px; }
+  .about > div { flex: 1 1 340px; min-width: 0; }
+  .title.title { margin: 0; font: 400 25px/1.3 var(--typed); color: #17120e; }
+  .line.line { margin: 10px 0 0; font: 600 20px/1.45 var(--font-body); color: #17120e; }
+  .line > a { display: inline-block; padding-block: 9px; }
+  .wrote.wrote { margin: 14px 0 0; padding: 10px 14px; border-left: 8px solid #17100b; background: rgb(255 253 244 / .75); font: 700 20px/1.45 var(--font-body); color: #17120e; }
+  .act { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 18px; margin-top: 18px; padding-top: 18px; border-top: 3px double #17100b; }
+  .note { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; max-width: 760px; }
+  .note > textarea { min-height: 88px; }
+  .verdicts { display: flex; flex-wrap: wrap; gap: 14px; }
+  .act > p { margin: 0; font: 700 20px/1.45 var(--font-body); color: #17120e; }
+
+  /* The inbox: its tabs on a brass rail at the top of the desk, and one panel at a time under them. */
+  .inbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 14px; padding-bottom: 20px; border-bottom: 5px solid #b98a40; }
+  .panel:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; min-width: 0; }
+  .part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; min-width: 0; }
+  .part > h2, .pad > h2 { font-size: 34px; }
+  .part > button { justify-self: start; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 18px; }
+  .count.count { min-width: 0; padding: 14px 18px 12px; border: 5px solid; border-color: #f0cf86 #7a5320 #4a2f10 #b98a40; background: #efe6cd url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 9px rgb(0 0 0 / .5); color: #17120e; }
+  .count > p { margin: 0; font: 800 20px/1.3 var(--font-body); }
+  .count > p + p { margin-top: 4px; font: 400 40px/1.1 var(--head); }
+  /* What SHADOW wrote down by itself. */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; align-items: start; }
+  .punched.punched { min-width: 0; padding: 20px 20px 22px 30px; clip-path: polygon(34px 0, 100% 0, 100% 100%, 0 100%, 0 34px); background: linear-gradient(90deg, #a5631c 0 9px, transparent 9px), #dec48e url('/look/manila.webp') 0 0 / 512px; color: #17120e; }
+  .about > p { flex: 1 1 260px; min-width: 0; }
+  .event.event { margin: 0; padding-left: 8px; font: 700 20px/1.35 var(--font-mono); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 16px 22px; margin: 18px 0 0; }
+  .facts dt { font: 800 19.5px/1.3 var(--font-body); }
+  .facts dd { margin: 4px 0 0; font: 500 19.5px/1.45 var(--font-body); }
+  .next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 22px; margin-top: 20px; padding-top: 18px; border-top: 2px solid rgb(23 16 11 / .5); }
+  .next > p { margin: 0; font: 800 19.5px/1.3 var(--font-body); }
+  /* What somebody asked, on a card in a brass frame, and what is written on it. */
+  .queries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; min-width: 0; }
+  .query.query { min-width: 0; padding: 20px clamp(14px, 2.4vw, 28px) 24px; border: 6px solid; border-color: #f0cf86 #7a5320 #4a2f10 #b98a40; background: #efe6cd url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 9px 12px rgb(0 0 0 / .55); color: #17120e; }
+  .query > .title { margin-top: 12px; }
+  .query .event { padding-left: 0; }
+  .below { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 14px; margin-top: 20px; }
+  .below > p { margin: 0; font: 600 20px/1.45 var(--font-body); }
+  .sentin { display: grid; gap: 12px; width: 100%; margin: 0; padding: 0; list-style: none; }
+  .sentin > li { padding: 12px 16px; border-left: 8px solid #17100b; background: rgb(255 253 244 / .75); font: 600 20px/1.45 var(--font-body); }
+  /* Somebody writes here: a sheet with ruled boxes. */
+  .pad.pad { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; min-width: 0; padding: 24px clamp(14px, 2.6vw, 30px) 28px; background: #fbf6e8 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 3px 0 #cdbd97, 0 12px 14px rgb(0 0 0 / .55); color: #17120e; }
+  .inner.inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; margin-top: 20px; padding: 18px clamp(12px, 2vw, 22px) 22px; border: 3px solid #17100b; background: rgb(255 253 244 / .8); }
+  :is(.fields, .inner) > label, :is(.fields, .inner, .textin) label > span:first-child, .fields summary, .inner legend, .inner p, .textin :is(p, li), .textin div > span:first-child { font-size: 19.5px; line-height: 1.45; }
+  .inner fieldset { min-width: 0; }
+  .inner fieldset > label { display: flex; align-items: center; gap: 12px; min-height: 55px; font-size: 20px; }
+  .inner fieldset input { flex: none; width: 22px; height: 22px; }
+  .textin { min-width: 0; }
+  .query .textin { margin-top: 20px; }
+  .twos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px; }
+  .press { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+  .corrected.corrected { margin: 0; font: 700 20px/1.45 var(--font-body); color: #17120e; }
+  /* Nothing in it yet: it stays on the page, and takes back the gap it would leave. */
+  .corrected.corrected:empty { margin-top: -20px; }
+  .press > p { margin: 0; font: 700 20px/1.45 var(--font-body); color: #17120e; }
+
+  @media (max-width: 1080px) {
+    .split { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 767px) {
+    .twos { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 620px) {
+    .desk { margin-inline: -8px; padding: 26px 8px 22px; }
+    .ground { padding: 18px 12px; }
+    .said { max-height: none; padding-inline: 0; overflow: visible; }
+    .plate { padding-inline: 32px; }
+    .hatch { grid-template-columns: 84px minmax(0, 1fr); padding: 14px; }
+    .hatch > input { grid-column: 1 / -1; grid-row: 1; }
+    .hatch > button { justify-self: stretch; min-width: 0; }
+    .lift { grid-row: auto; height: 74px; background-size: 5px 26px, 74% 4px, 82% 24px, auto; background-position: 50% 0, 50% 26px, 50% 30px, 0 0; }
+    .lift.shut { background-size: 26px 26px, auto, auto; background-position: 50% 50%, 0 0, 0 0; }
+    .question.question, .sheet.sheet { padding-inline: 14px; }
+    .tray { border-width: 7px; padding-inline: 6px; }
+    .question.question { margin-inline: -6px; }
+    .question > h2 { font-size: 27px; }
+  }
+}
+@media (forced-colors: active) { .answer.answer, .asked.asked, .plate, .sheet.sheet, .slip.slip, .failed.failed, .closed.closed, .signal.signal { border: 2px solid; clip-path: none; } }
+/* On paper: ruled blocks, whose words they are by the rule beside them, and none cut in two. */
+@media print {
+  .room, .split, .said, .trays { display: block; max-height: none; overflow: visible; }
+  .lift, .rolltop { display: none; }
+  .left, .right, .sheet { margin-top: 10px; break-inside: avoid; }
+  .answer, .sheet, .tray { padding: 8px 12px; border: 2px solid #000; }
+  .asked { padding: 8px 12px; border-left: 6px solid #000; }
+  .plate { padding: 8px 12px; border: 1px dashed #000; }
+}

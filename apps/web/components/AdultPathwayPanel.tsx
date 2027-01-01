@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import {
@@ -167,6 +168,8 @@ export const NO_STAGES_LINE = "This gym's stage list is not loaded yet, so no st
 export const REASON_LABEL = 'Reason (needed for under 18, or no date of birth on file, on this stage)';
 
 const ENDPOINT = '/api/pilot/coach/adult-pathway';
+/** The words on the button, and its place where a refusal is put; every other place is a goal's key. */
+const SET_STAGE = 'Set stage';
 
 export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   const [reading, setReading] = useState<Reading>({ state: 'closed' });
@@ -175,6 +178,15 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // What the last press was on: a goal's key, or SET_STAGE. The old look says a refusal at the foot of the panel, which can
+  // be a screen below; the new one says it under what was pressed, and brings it into sight once the panel has been read
+  // again. When that read failed the goals are gone from the page: it is then at the foot, and names what was pressed.
+  const [pressedOn, setPressedOn] = useState('');
+  const newLook = useRoomLook('adultPath') === 'new';
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (newLook && error && !busy) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, error, busy]);
 
   // `quiet` re-reads after a save without dropping back to "Reading…", so the
   // panel (and the control the coach just pressed) stays on screen.
@@ -214,6 +226,7 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
     async (body: Record<string, unknown>) => {
       setBusy(true);
       setError('');
+      setPressedOn(typeof body.goal_key === 'string' ? body.goal_key : SET_STAGE);
       try {
         const res = await fetch(`${apiBase()}${ENDPOINT}`, {
           method: 'POST',
@@ -244,6 +257,17 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
       }
     },
     [athleteId, read],
+  );
+
+  const goalPressed = ADULT_PATHWAY_STAGES.flatMap((s) => s.goals).find((g) => g.key === pressedOn)?.text;
+  const underThePress = newLook && reading.state === 'loaded' && (goalPressed !== undefined || reading.data.stages.length > 0);
+  const refusal = !error ? null : newLook ? (
+    <p ref={errorRef} className="alert alert--warning" role="alert">
+      {underThePress ? null : <strong>{goalPressed ?? pressedOn}</strong>}
+      <span>{error}</span>
+    </p>
+  ) : (
+    <p ref={errorRef} className="t-body mt-[var(--s3)] text-[var(--restricted-ink)]" role="alert">{error}</p>
   );
 
   const open = reading.state !== 'closed';
@@ -296,13 +320,13 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
               reason={reason}
               setReason={setReason}
               busy={busy}
+              newLook={newLook}
+              refusalAt={(place) => (underThePress && place === pressedOn ? refusal : null)}
               send={send}
             />
           ) : null}
 
-          {error ? (
-            <p className="t-body mt-[var(--s3)] text-[var(--restricted-ink)]" role="alert">{error}</p>
-          ) : null}
+          {underThePress ? null : refusal}
         </div>
       ) : null}
     </div>
@@ -319,6 +343,9 @@ function PathwayBody(props: {
   reason: string;
   setReason: (value: string) => void;
   busy: boolean;
+  newLook: boolean;
+  /** What a refused press came to, for the place that was pressed; nothing in the old look, which says it at the foot. */
+  refusalAt: (place: string) => ReactNode;
   send: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const { data, panelId, busy, send } = props;
@@ -403,6 +430,7 @@ function PathwayBody(props: {
             <>
               <label className="t-label mt-[var(--s2)]" htmlFor={`${panelId}-reason`}>{REASON_LABEL}</label>
               <textarea id={`${panelId}-reason`} className="textarea" value={props.reason}
+                onFocus={props.newLook ? (event) => event.currentTarget.scrollIntoView?.({ block: 'nearest' }) : undefined}
                 onChange={(event) => props.setReason(event.target.value)} />
             </>
           ) : null}
@@ -416,6 +444,7 @@ function PathwayBody(props: {
             })}>
             Set stage
           </button>
+          {props.refusalAt(SET_STAGE)}
         </div>
       )}
 
@@ -445,6 +474,7 @@ function PathwayBody(props: {
                       Tick
                     </button>
                   )}
+                  {props.refusalAt(g.key)}
                 </li>
               );
             })}

@@ -7,7 +7,9 @@ import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { useFocusOnStepChange } from '@/src/lib/useFocusOnStepChange';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
 
+import s from './CircuitMap.module.css';
 
 type FeedbackKind = 'success' | 'error' | 'info';
 
@@ -19,13 +21,19 @@ async function postJson(path: string, body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string };
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; organization_id?: string; invited?: boolean };
   if (!response.ok) {
     throw new Error(payload.error || `Request failed: ${path}`);
   }
+  // 202 is asked, not added, even when the rest of the answer was lost.
+  return response.status === 202 ? { ...payload, invited: true } : payload;
 }
 
+/** What came of a press stands over both steps: it is brought into sight once, as it is said. */
+const intoSight = (said: HTMLElement | null) => said?.scrollIntoView?.({ block: 'nearest' });
+
 export default function SetupWizard() {
+  const bench = useRoomLook('allGyms') === 'new';
   const [step, setStep] = useState(1);
   // Each step transition unmounts the clicked button's whole content block
   // with no focus moved to the next step -- this is the fix.
@@ -38,6 +46,8 @@ export default function SetupWizard() {
   // Step 1: Create Gym
   const [gymId, setGymId] = useState('');
   const [gymName, setGymName] = useState('');
+  // The gym the server made. Its admin goes to this one, whatever the two fields say by then.
+  const [made, setMade] = useState({ id: '', name: '' });
 
   // Step 2: Provision the gym's first organization admin
   const [adminEmail, setAdminEmail] = useState('');
@@ -51,6 +61,9 @@ export default function SetupWizard() {
   const [feedback, setFeedback] = useState<{ kind: FeedbackKind; text: string } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
+  // They belong to another gym, so they were asked, not added: this gym has no
+  // admin until they say yes (OD-2026-12-31-002).
+  const [askedEmail, setAskedEmail] = useState('');
 
   // The step whose button was pressed once (F-094). The first press only arms
   // it, and the button then names the gym the second press acts on -- the
@@ -92,10 +105,11 @@ export default function SetupWizard() {
     if (!gymId.trim() || !gymName.trim()) {
       throw new Error('Please enter both a gym ID and gym name');
     }
-    await postJson('/api/pilot/platform/organizations', {
+    const answer = await postJson('/api/pilot/platform/organizations', {
       organization_id: gymId.trim(),
       organization_name: gymName.trim(),
     });
+    setMade({ id: answer.organization_id || gymId.trim(), name: gymName.trim() });
     return `Gym "${gymName}" created successfully!`;
   }
 
@@ -108,11 +122,15 @@ export default function SetupWizard() {
     // Maps the email onto the organization_admin role. This is what makes
     // their Microsoft sign-in resolve to a PPBF session -- without it there is
     // no way for anyone but the platform owner to sign in to this gym.
-    await postJson('/api/pilot/platform/staff', {
-      organization_id: gymId.trim(),
+    const answer = await postJson('/api/pilot/platform/staff', {
+      organization_id: made.id,
       login_email: email,
       role: 'organization_admin',
     });
+    if (answer.invited === true) {
+      setAskedEmail(email);
+      return `${email} belongs to another gym, so they have been asked to be this gym’s admin. They are not in it until they accept.`;
+    }
 
     return `${email} is now the gym admin. If they are outside your Microsoft tenant, invite them as an Entra guest before they try to sign in.`;
   }
@@ -122,7 +140,7 @@ export default function SetupWizard() {
     if (forStep === 1) {
       return JSON.stringify([gymId.trim(), gymName.trim()]);
     }
-    return JSON.stringify([gymId.trim(), adminEmail.trim()]);
+    return JSON.stringify([made.id, adminEmail.trim()]);
   }
 
   function isArmed(forStep: number): boolean {
@@ -132,11 +150,10 @@ export default function SetupWizard() {
   // Read from the same state the step reads, at render, so what the armed
   // button names is what the second press sends.
   function armedLabel(forStep: number): string {
-    const gym = gymName.trim() || gymId.trim();
     if (forStep === 1) {
-      return `Press again: save ${gym} (${gymId.trim()})`;
+      return `Press again: save ${gymName.trim() || gymId.trim()} (${gymId.trim()})`;
     }
-    return `Press again: make ${adminEmail.trim()} admin of ${gym}`;
+    return `Press again: make ${adminEmail.trim()} admin of ${made.name || made.id}`;
   }
 
   // First press arms; the second press of the same button runs the step. The
@@ -195,7 +212,7 @@ export default function SetupWizard() {
   if (!hasPlatformAccess) {
     return (
       <main className="room room--office room--lit-center grid min-h-screen place-items-center bg-[var(--hide-950)] px-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto max-w-2xl space-y-[var(--s5)] text-center">
+        <div data-paper={bench ? true : undefined} className={bench ? `${s.away} text-center` : 'mx-auto max-w-2xl space-y-[var(--s5)] text-center'}>
           <p className="t-eyebrow">Access Denied</p>
           <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>Platform Owner Access Required</h1>
           <p className="t-body">
@@ -225,6 +242,14 @@ export default function SetupWizard() {
   const step1Complete = completedSteps.includes(1);
   const step2Complete = completedSteps.includes(2);
 
+  // The gym as the server took it: the board it is painted on stands over the button that gives it an admin.
+  const sign = bench && (
+    <p className={s.sign} data-sign>
+      {made.name} <span>{made.id}</span>
+    </p>
+  );
+  const orderClass = (forStep: number) => (step === forStep ? s.order : `${s.order} ${s.waits}`);
+
   return (
     // A held Enter key repeats the button's click: the first arms a step and
     // the repeat would run it before the armed label could be read.
@@ -236,8 +261,17 @@ export default function SetupWizard() {
         }
       }}
     >
-      <div className="mx-auto w-full max-w-3xl space-y-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
+      <div className={bench ? `${s.map} ${s.bench}` : 'mx-auto w-full max-w-3xl space-y-[var(--s6)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
         {/* Header */}
+        {bench ? (
+          <header className={s.title} data-paper>
+            <p className="t-eyebrow">Setup Wizard</p>
+            <h1>Get Your Gym Online</h1>
+            <p className="t-body">
+              Follow these 2 simple steps to set up your gym in PPBF and start managing athletes.
+            </p>
+          </header>
+        ) : (
         <header className="frame">
           <span className="rivet rivet--tl" />
           <span className="rivet rivet--tr" />
@@ -251,23 +285,24 @@ export default function SetupWizard() {
             </p>
           </div>
         </header>
+        )}
 
         {/* Progress Indicator */}
-        <div className="flex items-center justify-between gap-[var(--s2)]">
-          {[1, 2].map((s) => (
-            <div key={s} className="flex flex-1 items-center gap-[var(--s2)]">
+        <div className={bench ? s.tins : 'flex items-center justify-between gap-[var(--s2)]'}>
+          {[1, 2].map((n) => (
+            <div key={n} className={bench ? s.tin : 'flex flex-1 items-center gap-[var(--s2)]'}>
               <div
-                className={`flex h-[34px] w-[34px] items-center justify-center rounded-full border-2 font-bold transition ${
-                  s < step
+                className={bench ? [s.lid, n < step ? s.shut : n === step ? s.now : ''].filter(Boolean).join(' ') : `flex h-[34px] w-[34px] items-center justify-center rounded-full border-2 font-bold transition ${
+                  n < step
                     ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
-                    : s === step
+                    : n === step
                       ? 'border-[color:var(--brass-400)] bg-[var(--hide-900)] text-[color:var(--brass-300)]'
                       : 'border-[color:var(--hide-600)] bg-[var(--hide-900)] text-[color:var(--bone-400)]'
                 }`}
               >
-                {s < step ? '✓' : s}
+                {n < step ? '✓' : n}
               </div>
-              {s < 2 && <div className={`h-[3px] flex-1 rounded-[var(--r-sm)] ${s < step ? 'bg-[var(--brass-700)]' : 'bg-[var(--hide-700)]'}`} />}
+              {n < 2 && <div className={bench ? s.stroke : `h-[3px] flex-1 rounded-[var(--r-sm)] ${n < step ? 'bg-[var(--brass-700)]' : 'bg-[var(--hide-700)]'}`} />}
             </div>
           ))}
         </div>
@@ -275,7 +310,10 @@ export default function SetupWizard() {
         {/* Feedback Message */}
         {feedback && (
           <div
-            className={`rounded-[var(--r-md)] border px-[var(--s4)] py-[var(--s3)] ${
+            ref={bench ? intoSight : undefined}
+            role={bench ? (feedback.kind === 'error' ? 'alert' : 'status') : undefined}
+            data-paper={bench ? true : undefined}
+            className={bench ? [s.says, feedback.kind === 'error' ? s.refused : feedback.kind === 'success' ? s.done : ''].filter(Boolean).join(' ') : `rounded-[var(--r-md)] border px-[var(--s4)] py-[var(--s3)] ${
               feedback.kind === 'error'
                 ? 'border-[color:var(--brass-700)] bg-[var(--rust-900)]'
                 : feedback.kind === 'success'
@@ -299,7 +337,8 @@ export default function SetupWizard() {
 
         {/* Step 1: Create Gym */}
         <section
-          className={`mat-leather rounded-[var(--r-lg)] border p-[var(--s5)] transition ${
+          data-paper={bench ? true : undefined}
+          className={bench ? orderClass(1) : `mat-leather rounded-[var(--r-lg)] border p-[var(--s5)] transition ${
             step === 1
               ? 'border-[color:var(--brass-400)]'
               : 'border-[color:var(--hide-700)] opacity-60'
@@ -317,12 +356,14 @@ export default function SetupWizard() {
 
           {step === 1 && (
             <div className="mt-[var(--s5)] space-y-[var(--s4)]">
+              {bench && <div className={s.bare} aria-hidden="true" />}
               <div className="field">
                 <label className="t-label">Gym ID (Short Code)</label>
                 <p className="t-muted mb-[var(--s2)]">Use lowercase letters and numbers, no spaces. Example: &quot;golden_boxing&quot;</p>
                 <input
                   type="text"
                   value={gymId}
+                  readOnly={isBusy}
                   onChange={(e) => setGymId(e.target.value.toLowerCase())}
                   placeholder="golden_boxing"
                   className="input font-mono"
@@ -335,6 +376,7 @@ export default function SetupWizard() {
                 <input
                   type="text"
                   value={gymName}
+                  readOnly={isBusy}
                   onChange={(e) => setGymName(e.target.value)}
                   placeholder="Golden Boxing Studio"
                   className="input"
@@ -344,6 +386,7 @@ export default function SetupWizard() {
               <button
                 type="button"
                 disabled={!canStep1 || isBusy}
+                data-armed={bench && isArmed(1) ? true : undefined}
                 onClick={(event) => pressToRun(event, 1, () => {
                   void runAction(createGym).then((success) => {
                     if (success) {
@@ -352,7 +395,7 @@ export default function SetupWizard() {
                     }
                   });
                 })}
-                className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
+                className={`btn w-full disabled:cursor-not-allowed disabled:opacity-50${bench ? ` ${s.press}` : ''}`}
               >
                 {isBusy ? 'Creating...' : isArmed(1) ? armedLabel(1) : 'Create Gym & Continue'}
               </button>
@@ -362,7 +405,8 @@ export default function SetupWizard() {
 
         {/* Step 2: Microsoft-Authenticated Admin Path */}
         <section
-          className={`mat-leather rounded-[var(--r-lg)] border p-[var(--s5)] transition ${
+          data-paper={bench ? true : undefined}
+          className={bench ? orderClass(2) : `mat-leather rounded-[var(--r-lg)] border p-[var(--s5)] transition ${
             step === 2
               ? 'border-[color:var(--brass-400)]'
               : 'border-[color:var(--hide-700)] opacity-60'
@@ -375,12 +419,12 @@ export default function SetupWizard() {
                 Every gym needs one person who can manage it. They sign in with Microsoft — PINs are athlete-only.
               </p>
             </div>
-            {step2Complete && <span className="badge badge--cleared"><i>✓</i>Done</span>}
+            {step2Complete && <span className="badge badge--cleared"><i>✓</i>{askedEmail ? 'Asked' : 'Done'}</span>}
           </div>
 
           {step === 2 && (
             <div className="mt-[var(--s5)] space-y-[var(--s4)]">
-              <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+              <div className={bench ? s.aside : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]'}>
                 <p className="t-eyebrow">This is two steps, not one</p>
                 <p className="t-body mt-[var(--s2)]">
                   Saving here gives this person the gym admin role in PPBF. If their email is outside your Microsoft
@@ -399,9 +443,11 @@ export default function SetupWizard() {
                 />
               </div>
 
+              {sign}
               <button
                 type="button"
                 disabled={!canStep2 || isBusy}
+                data-armed={bench && isArmed(2) ? true : undefined}
                 onClick={(event) => pressToRun(event, 2, () => {
                   void runAction(createOrganizationAdmin).then((success) => {
                     if (success) {
@@ -410,7 +456,7 @@ export default function SetupWizard() {
                     }
                   });
                 })}
-                className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
+                className={`btn w-full disabled:cursor-not-allowed disabled:opacity-50${bench ? ` ${s.press}` : ''}`}
               >
                 {isBusy ? 'Saving…' : isArmed(2) ? armedLabel(2) : 'Add Gym Admin & Finish'}
               </button>
@@ -420,20 +466,30 @@ export default function SetupWizard() {
 
         {/* Complete State */}
         {step === 3 && (
-          <section className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:var(--cleared)] p-[var(--s5)]">
+          <section
+            data-paper={bench ? true : undefined}
+            className={bench ? `${s.order} space-y-[var(--s5)]` : 'mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:var(--cleared)] p-[var(--s5)]'}
+          >
+            {sign}
             <div className="space-y-[var(--s4)] text-center">
-              <span className="stamp stamp--green stamp--lg">Setup Complete</span>
-              <h2 id="step-3-heading" tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Setup Complete!</h2>
+              <span className={askedEmail ? 'stamp stamp--lg' : 'stamp stamp--green stamp--lg'}>{askedEmail ? 'Waiting For A Yes' : 'Setup Complete'}</span>
+              <h2 id="step-3-heading" tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>{askedEmail ? 'Gym Made, Admin Asked' : 'Gym Setup Complete!'}</h2>
               <p className="t-body">
-                Your gym is now configured and ready for coaches and athletes to join.
+                {askedEmail
+                  ? `${made.name || made.id} is made. It has no admin until ${askedEmail} accepts.`
+                  : 'Your gym is now configured and ready for coaches and athletes to join.'}
               </p>
             </div>
 
-            <div className="mat-leather--raised space-y-[var(--s3)] rounded-[var(--r-md)] p-[var(--s4)]">
+            <div className={bench ? `${s.aside} space-y-[var(--s3)]` : 'mat-leather--raised space-y-[var(--s3)] rounded-[var(--r-md)] p-[var(--s4)]'}>
               <p className="t-label">Next Steps:</p>
               <ol className="t-body space-y-[var(--s2)]">
                 <li><strong>1. Invite the gym admin as an Entra guest</strong> if their email is outside your Microsoft tenant — they cannot sign in until you do</li>
-                <li><strong>2. Have them sign in with Microsoft</strong> and open People to add their coaches</li>
+                {askedEmail ? (
+                  <li><strong>2. Tell them they were asked.</strong> Nothing was sent. They sign in with Microsoft, press their own gym’s name at the top of the page, press Join, switch to this gym, and open People to add their coaches</li>
+                ) : (
+                  <li><strong>2. Have them sign in with Microsoft</strong> and open People to add their coaches</li>
+                )}
                 {/* Step 3 told the admin to hand out "the starting PIN". There
                     is no starting PIN: provisionAthleteActivation inserts pin_hash
                     null, so a new athlete holds no credential at all until an

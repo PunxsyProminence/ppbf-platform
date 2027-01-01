@@ -1,0 +1,10 @@
+{
+ "item": "8d",
+ "pins": {"head":"360993875d6edbcd37c617b63a3fd2b099c2d8b2","twin_single_case_last_commit":"7f2af5318bf448d6a3aff7704df2ebda0ad82f21","twin_single_case_blob":"cbcad7edc95e21cd930bfa270b4bc8993cad651c","parity_suite":"1434 passed in 102.42s (0:01:42)","machine":{"logical_cpus":12,"python":"3.14.6","platform":"Windows-11-10.0.26300-SP0","processor":"Intel64 Family 6 Model 165 Stepping 2, GenuineIntel"},"started_utc":"2026-12-28T13:07:08+00:00","code":["1cbeda3ef73c4828813ae6d0c9e84cd4e3edc969","ebc5fdb8ae1bec89a686aa37b039b943ade6eb59","dc4cbf78a63b8443c799e49f137467d6c301cc24","3212596c03bf6575436f09bf5a35bf52ce6c13b5","0e334d1fde4c8bd393b0b44c7266b8ff63ab4e21"]},
+ "master_seed": 2026122710,
+ "results": [
+  {"processes":1,"projected_minutes":239.2},
+  {"processes":6,"projected_minutes":63.8},
+  {"processes":12,"projected_minutes":63.3}
+ ]
+}

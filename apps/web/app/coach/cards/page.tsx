@@ -17,6 +17,9 @@ import { readIssuedWorkouts, type IssuedWorkoutView } from '@/src/lib/issuedWork
 import ClusterNav from '@/components/ClusterNav';
 import { COACH_CARDS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './CardBox.module.css';
 
 // Coach Cards -- issue work straight onto the assignment spine, to one
 // athlete or to a whole program. No gap, no detection, no new engine: a
@@ -158,6 +161,9 @@ const EMPTY_FORM = {
 };
 
 export default function CoachCardsPage() {
+  // The new look (CardBox.module.css) is the same page in other clothes: a clipboard and a wooden box of cards.
+  const newLook = useRoomLook('coachCards') === 'new';
+  const sheet = (own: string, old: string) => (newLook ? { className: own, 'data-paper': true } : { className: old });
   const [mode, setMode] = useState<'athlete' | 'program'>('athlete');
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
@@ -501,8 +507,8 @@ export default function CoachCardsPage() {
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/cards" allowedRoles={['coach']} room="floor" showShellHeader={false}>
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div className={newLook ? s.desk : 'space-y-[var(--s5)]'} data-surface={newLook ? 'kiosk' : undefined}>
+        <header className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Coach Cards</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Coach Cards</h1>
           <ClusterNav cluster="planning" />
@@ -523,7 +529,7 @@ export default function CoachCardsPage() {
         )}
 
         {/* Issue form */}
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...sheet(s.blank, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')}>
           <h2 className="t-command text-[length:var(--t-lg)]">Issue a Card</h2>
 
           {/* Since W-D3 a card requires a drill from this gym's library, so the
@@ -754,7 +760,7 @@ export default function CoachCardsPage() {
 
         {/* Group issuance report, verbatim */}
         {report && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]" aria-label="Issuance report">
+          <section data-kept="" {...sheet(s.report, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')} aria-label="Issuance report">
             <h2 className="t-command text-[length:var(--t-lg)]">Issued to {report.program_name}</h2>
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
               {report.issued.length} issued,{' '}
@@ -797,7 +803,7 @@ export default function CoachCardsPage() {
         )}
 
         {/* Issued cards, grouped by issuance */}
-        <section>
+        <section className={newLook ? s.box : undefined}>
           <h2 className="t-command mb-[var(--s4)] text-[length:var(--t-lg)]">My Cards</h2>
           {loading ? (
             <p className="t-body text-[color:var(--bone-300)]">Loading cards…</p>
@@ -806,7 +812,7 @@ export default function CoachCardsPage() {
                string "a claim about the gym rather than about the request".
                It was guarded against aborts and not against failures, so a
                coach who believed it re-issued cards a child already has. */
-            <div className="mat-leather rounded-[var(--r-lg)] border-2 border-[var(--restricted)]">
+            <div {...sheet(`${s.card} ${s.unread}`, 'mat-leather rounded-[var(--r-lg)] border-2 border-[var(--restricted)]')}>
               <div className="empty" style={{ padding: 'var(--s6) var(--s5)' }}>
                 <p className="empty-msg mx-auto text-[var(--restricted-ink)]">
                   Your cards could not be read — not a statement that none were issued.
@@ -814,13 +820,13 @@ export default function CoachCardsPage() {
               </div>
             </div>
           ) : groups.length === 0 ? (
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div {...sheet(s.card, 'mat-leather rounded-[var(--r-lg)]')}>
               <div className="empty" style={{ padding: 'var(--s6) var(--s5)' }}>
                 <p className="empty-msg mx-auto">No cards issued yet</p>
               </div>
             </div>
           ) : (
-            <div className="space-y-[var(--s4)]">
+            <div className={newLook ? s.cards : 'space-y-[var(--s4)]'}>
               {groups.map((group) => {
                 const first = group.cards[0];
                 const workout = group.workout;
@@ -831,7 +837,7 @@ export default function CoachCardsPage() {
                 return (
                   <div
                     key={groupKey}
-                    className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]"
+                    {...sheet(s.card, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}
                     data-testid={workout ? 'issued-workout' : undefined}
                   >
                     <div className="flex flex-wrap items-center gap-[var(--s3)]">
@@ -891,7 +897,7 @@ export default function CoachCardsPage() {
                         const stepOpen = instruction.openKey === `group:${card.assignment_id}`;
                         const stepName = step ? `Step ${step.ordinal}, ${card.drill_display_name || card.drill_name}` : '';
                         return (
-                          <li key={card.assignment_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
+                          <li key={card.assignment_id} className={newLook ? s.line : 'mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]'}>
                             {/* The block's name, on the first step of each run of a block, so
                                 the list holds one item per step and no others. */}
                             {step && step.block !== before?.block && (

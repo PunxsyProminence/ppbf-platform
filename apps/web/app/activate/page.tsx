@@ -4,6 +4,9 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
+import KeyWindow from '@/components/KeyWindow';
+import s from '@/components/KeyWindow.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { changingSession } from '@/src/lib/sessionChanged';
 import { useFocusOnStepChange } from '@/src/lib/useFocusOnStepChange';
@@ -72,6 +75,12 @@ function countCodeCharacters(formatted: string): number {
 
 function ActivatePageContent() {
   const router = useRouter();
+  // The new look only puts the same parts in the key window's booth: every word, field and request below is both looks'.
+  const rebuilt = useRoomLook('firstTimeIn') === 'new';
+  const card = rebuilt ? s.slip : CARD;
+  const paper = rebuilt || undefined;
+  const stepOn = rebuilt ? s.on : STEP_ON;
+  const stepOff = rebuilt ? undefined : STEP_OFF;
 
   const [stage, setStage] = useState<Stage>('code');
   // Each stage swaps in a whole new <form> with no focus moved to it -- the
@@ -176,9 +185,9 @@ function ActivatePageContent() {
   }
 
   return (
-    <main className="on-canvas min-h-screen px-[var(--s5)] py-[var(--s7)]">
-      <div className="mx-auto flex w-full max-w-[540px] flex-col gap-[var(--s6)]">
-        <header className="flex flex-col gap-[var(--s4)] text-center">
+    <main className={rebuilt ? s.page : 'on-canvas min-h-screen px-[var(--s5)] py-[var(--s7)]'}>
+      <div className={rebuilt ? s.booth : 'mx-auto flex w-full max-w-[540px] flex-col gap-[var(--s6)]'}>
+        <header className={rebuilt ? s.sign : 'flex flex-col gap-[var(--s4)] text-center'}>
           {/* The name both links to this page carry (lane AS-8, Q-EYEBROW A on #2051;
               OD-2026-10-17-001 ruling 1: a label matches the page it opens). */}
           <p className={EYEBROW}>Set up your sign-in</p>
@@ -190,13 +199,15 @@ function ActivatePageContent() {
           )}
         </header>
 
+        {rebuilt && <KeyWindow cuts={stage === 'done' ? 'all' : stage === 'pin' ? pin.length : 0} tagged={stage === 'done'} />}
+
         {stage !== 'done' && (
           /* The step marker is real sequence -- you cannot choose a PIN before
              the code is accepted -- so numbering it says something true. */
-          <ol className="flex items-center justify-center gap-[var(--s4)] font-mono text-[length:var(--t-md)] uppercase tracking-[0.12em]">
-            <li className={stage === 'code' ? STEP_ON : STEP_OFF}>1. Your code</li>
-            <li aria-hidden="true" className={STEP_OFF}>→</li>
-            <li className={stage === 'pin' ? STEP_ON : STEP_OFF}>2. Your PIN</li>
+          <ol className={rebuilt ? s.steps : 'flex items-center justify-center gap-[var(--s4)] font-mono text-[length:var(--t-md)] uppercase tracking-[0.12em]'} data-own={paper}>
+            <li className={stage === 'code' ? stepOn : stepOff}>1. Your code</li>
+            <li aria-hidden="true" className={stepOff}>→</li>
+            <li className={stage === 'pin' ? stepOn : stepOff}>2. Your PIN</li>
           </ol>
         )}
 
@@ -205,7 +216,7 @@ function ActivatePageContent() {
              survives greyscale and colour blindness. A refused code is not a
              medical stop, so it is restricted, not the --locked mark (OW25-48 A).
              ▲ is also this page's "not yet" hint, so the refusal names itself. */
-          <p role="alert" className={ALERT}>
+          <p role="alert" className={ALERT} data-paper={paper}>
             <span aria-hidden="true" className="font-bold text-[color:var(--restricted)]">▲</span>
             <span>
               <strong className="block">Not activated</strong>
@@ -215,7 +226,7 @@ function ActivatePageContent() {
         )}
 
         {stage === 'code' && (
-          <form onSubmit={goToPinStage} className={CARD}>
+          <form onSubmit={goToPinStage} className={card} data-paper={paper}>
             <div>
               <label htmlFor="activation-code" className={FIELD_LABEL}>
                 Activation code
@@ -247,7 +258,7 @@ function ActivatePageContent() {
         )}
 
         {stage === 'pin' && (
-          <form onSubmit={submitActivation} className={CARD}>
+          <form onSubmit={submitActivation} className={card} data-paper={paper}>
             <div className="rounded-[var(--r-sm)] border border-[color:rgba(0,0,0,.12)] bg-[var(--paper-2)] px-[var(--s4)] py-[var(--s3)]">
               <p className="text-[length:var(--t-md)] text-[color:var(--hide-800)]">
                 Code <span className="font-mono font-semibold text-[color:var(--hide-950)]">{code}</span>
@@ -327,7 +338,10 @@ function ActivatePageContent() {
              athlete, so it gets the cleared rung rather than the hardcoded
              green hex it used to wear -- the same green the safety gate uses
              when it says you are good to go. */
-          <section className="mat-paper flex flex-col gap-[var(--s5)] rounded-[var(--r-lg)] border-2 border-[color:var(--cleared)] p-[var(--s6)] text-center">
+          <section
+            className={rebuilt ? s.tag : 'mat-paper flex flex-col gap-[var(--s5)] rounded-[var(--r-lg)] border-2 border-[color:var(--cleared)] p-[var(--s6)] text-center'}
+            data-paper={paper}
+          >
             <p className="text-[length:var(--t-3xl)] leading-none text-[color:var(--cleared)]" aria-hidden="true">✓</p>
             <h2 id="activation-done-heading" tabIndex={-1} className="t-command text-[length:var(--t-lg)]">You&rsquo;re all set</h2>
 

@@ -168,6 +168,7 @@
       "POST /api/pilot/workout-templates/issue"
     ],
     "gym settings, library and tools": [
+      "DELETE /api/pilot/admin/staff/invitations",
       "POST /api/pilot/admin/accounts/microsoft-unbind",
       "POST /api/pilot/admin/accounts/repair-auth-provider",
       "POST /api/pilot/admin/accounts/revoke",
@@ -219,6 +220,8 @@
       "POST /api/pilot/auth/activate",
       "POST /api/pilot/auth/change-pin",
       "POST /api/pilot/auth/dev-sign-in",
+      "POST /api/pilot/auth/gyms/invitations",
+      "POST /api/pilot/auth/gyms",
       "POST /api/pilot/auth/login",
       "POST /api/pilot/auth/logout-all",
       "POST /api/pilot/auth/logout",
@@ -244,6 +247,7 @@
     ]
   },
   "writeActions": [
+    "DELETE /api/pilot/admin/data-deletion entityType=guardian",
     "PATCH /api/pilot/admin/retraction-checks action=suppress",
     "PATCH /api/pilot/admin/retraction-checks action=unsuppress",
     "PATCH /api/pilot/coach/behaviour-drafts/[draftId] action=close",
@@ -255,6 +259,7 @@
     "PATCH /api/pilot/coach/doctrine action=edit",
     "PATCH /api/pilot/coach/doctrine action=retire",
     "PATCH /api/pilot/coach/family-goals action=done",
+    "PATCH /api/pilot/coach/intervention-executions action=record_delivery",
     "PATCH /api/pilot/coach/parent-resources action=archive",
     "PATCH /api/pilot/coach/parent-resources action=edit",
     "PATCH /api/pilot/coach/parent-resources action=publish",

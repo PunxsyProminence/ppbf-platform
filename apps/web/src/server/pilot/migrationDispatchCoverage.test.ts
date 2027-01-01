@@ -586,5 +586,24 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // after the two migrations that add the columns a keyed create compares or reads.
     expect(at('goal-request-key')).toBeGreaterThan(at('goal-category-progress'));
     expect(at('goal-request-key')).toBeGreaterThan(at('achievements'));
+    // training-attempt-drill adds a column to the attempts and keys it onto the
+    // drill library; its SQL refuses to run without either table.
+    expect(at('training-attempt-drill')).toBeGreaterThan(at('training-attempts'));
+    expect(at('training-attempt-drill')).toBeGreaterThan(at('drill-library-v3'));
+    // intervention-execution-option-sessions adds columns and checks to the executions table,
+    // and its not-delivered check reads the adherence column that table already has.
+    expect(at('intervention-execution-option-sessions')).toBeGreaterThan(at('intervention-executions'));
+    expect(at('intervention-execution-option-sessions')).toBeGreaterThan(at('intervention-execution-request-key'));
+    // improvement-drafts keys onto the behaviour keys, the gaps' scoped index and the decisions' scoped index,
+    // and its guard reads the drill library's levels and the templates' versions; its SQL refuses to run without them.
+    for (const prerequisite of [
+      'learning-loop', 'drill-library-v3', 'workout-templates-v2', 'progression-gap-start-day', 'intervention-executions', 'shadow-decision-loop',
+    ]) {
+      expect(at(prerequisite)).toBeGreaterThan(-1);
+      expect(at('improvement-drafts')).toBeGreaterThan(at(prerequisite));
+    }
+    // gym-invitations keys its rows onto the gyms and the logins; its SQL refuses
+    // to run without either table.
+    expect(at('gym-invitations')).toBeGreaterThan(at('multiorg'));
   });
 });

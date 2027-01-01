@@ -458,7 +458,7 @@ describe('the safety escalation badge rides the session bar', () => {
 
     expect(screen.queryByText(/Safety/)).toBeNull();
     expect(fetchedUrls(fetchMock).filter((url) => url.includes('/api/pilot/escalations'))).toEqual([]);
-    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1'))).toBe(true);
+    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1') || url.endsWith('/api/pilot/auth/gyms'))).toBe(true);
   });
 
   test('a signed-out visitor gets nothing, and nothing is fetched', async () => {
@@ -534,7 +534,15 @@ describe('the phone bar keeps the whole room name', () => {
     renderAs('parent');
 
     const caption = screen.getByText('Session active');
-    expect(classesOf(caption)).toEqual(expect.arrayContaining(['hidden', 'sm:inline']));
+    // In the new look it steps off tablets and laptops too: only a wide desk has the room for it.
+    expect(classesOf(caption)).toEqual(expect.arrayContaining(['hidden', 'min-[1600px]:inline']));
+    cleanup();
+    window.localStorage.setItem('ppbf.look', 'old');
+    renderAs('parent');
+    expect(classesOf(screen.getByText('Session active'))).toEqual(expect.arrayContaining(['hidden', 'sm:inline']));
+    cleanup();
+    window.localStorage.removeItem('ppbf.look');
+    renderAs('parent');
 
     // AS-4 (U2-4c): the plate names Search's room for the page, from the Room Map.
     const trigger = screen.getByRole('button', { name: /where you are: the family room/i });

@@ -573,7 +573,7 @@ describe('the registry cannot be edited before it is read', () => {
     found.push(screen.getAllByRole('button', { name: /^(SET DRAFT|SET ACTIVE|SET BLOCKED|DELETE)$/ }));
     found.push(screen.getAllByRole('button', { name: /^(✓|—) / }));
     fireEvent.click(screen.getByRole('button', { name: 'Assignment Board' }));
-    found.push(within(screen.getByRole('table')).getAllByRole('button'));
+    found.push(within(screen.getByRole('table', { name: 'Assignment board' })).getAllByRole('button'));
     fireEvent.click(screen.getByRole('button', { name: 'Capability Builder' }));
     found.push([screen.getByRole('button', { name: 'SAVE CAPABILITY' })]);
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
@@ -847,6 +847,12 @@ it('keeps the Get Your Gym Online link for a platform owner', async () => {
  * AUTHORITY CONSOLE", and "console" is the word the night room uses for itself.
  */
 describe('the office writes its own record in its own hand', () => {
+  /** The new look opens with it unfolded; the old one is asked. */
+  function unfoldTheLog() {
+    const folded = screen.queryByRole('button', { name: /Show what changed this session/i });
+    if (folded) fireEvent.click(folded);
+  }
+
   async function openTheLog() {
     const fetchMock = jest.fn(async (url: string) => {
       if (String(url).includes('/api/pilot/admin/capabilities')) {
@@ -857,7 +863,7 @@ describe('the office writes its own record in its own hand', () => {
     await renderPage(fetchMock);
     // Any tracked action writes a row; a filter change is the cheapest.
     fireEvent.click(await screen.findByRole('button', { name: 'Assignment Board' }));
-    fireEvent.click(screen.getByRole('button', { name: /Show what changed this session/i }));
+    unfoldTheLog();
   }
 
   it('prints the session log as a ruled ledger, not a bracketed mono line', async () => {
@@ -882,7 +888,8 @@ describe('the office writes its own record in its own hand', () => {
     });
     await renderPage(fetchMock);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Show what changed this session/i }));
+    await screen.findByRole('button', { name: /what changed this session/i });
+    unfoldTheLog();
     expect(screen.getByText('Nothing logged yet')).toBeTruthy();
   });
 

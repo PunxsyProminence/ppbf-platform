@@ -113,16 +113,19 @@ const NOMINATION_FROM = `pilot.one_percent_nominations n
 
 /**
  * Every account that counts toward a majority right now: active coaches and
- * admins in this organization. Computed live rather than cached, so a coach
+ * admins in this organization, by their membership here (their login's home
+ * gym may be another one). Computed live rather than cached, so a coach
  * who leaves stops counting immediately and a new hire counts the moment
  * their account is active -- there is no roster to keep in sync separately.
  */
 export async function countEligibleVoters(organizationId: string): Promise<number> {
   const row = await queryOne<{ eligible: string }>(
     `select count(*)::text as eligible
-     from pilot.accounts
-     where organization_id = $1 and active_flag = true
-       and role = any($2::text[])`,
+     from pilot.accounts a
+     join pilot.organization_memberships om
+       on om.account_id = a.account_id and om.organization_id = $1 and om.active_flag = true
+     where a.active_flag = true
+       and om.role = any($2::text[])`,
     [organizationId, [...ELIGIBLE_VOTER_ROLES]],
   );
   return Number(row?.eligible ?? 0);
@@ -163,7 +166,10 @@ export async function resolveActorDisplayName(input: {
 
   const account = await queryOne<{ staff_display_name: string | null }>(
     `select ${storedStaffNameSql('$1', 'a.account_id')} as staff_display_name from pilot.accounts a
-     where a.organization_id = $1 and a.account_id = $2 and ${accountNotDeletedSql('a')}`,
+     where a.account_id = $2 and ${accountNotDeletedSql('a')}
+       and (a.organization_id = $1
+            or exists (select 1 from pilot.organization_memberships om
+                        where om.account_id = a.account_id and om.organization_id = $1 and om.active_flag))`,
     [input.organizationId, input.accountId],
   );
   // The name the gym typed (Q1 part B), without a title typed into it, or the
@@ -406,10 +412,11 @@ export async function getTally(organizationId: string, nominationId: string): Pr
     // row stays stored (listVotes still shows it); it just stops counting.
     query<{ vote: 'yes' | 'no'; count: string }>(
       `select v.vote, count(*)::text as count from pilot.one_percent_votes v
-       join pilot.accounts a
-         on a.organization_id = v.organization_id and a.account_id = v.voter_account_id
+       join pilot.accounts a on a.account_id = v.voter_account_id
+       join pilot.organization_memberships om
+         on om.account_id = a.account_id and om.organization_id = v.organization_id and om.active_flag = true
        where v.organization_id = $1 and v.nomination_id = $2
-         and a.active_flag = true and a.role = any($3::text[])
+         and a.active_flag = true and om.role = any($3::text[])
        group by v.vote`,
       [organizationId, nominationId, [...ELIGIBLE_VOTER_ROLES]],
     ),

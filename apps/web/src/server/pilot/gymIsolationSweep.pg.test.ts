@@ -18,7 +18,8 @@
 // THE POSITIVE CONTROL IS THE POINT. A route that answers 400 leaks nothing and
 // proves nothing. So each request is also made from inside gym B. A route is
 // proven only when B's answer changed with those records and A's did not, and
-// the proven count has a floor. The rest are not proven either way.
+// only by a request B is answered the same way twice: one that varies by itself
+// changes anyway. The rest are not proven either way.
 //
 // WATCHED TO FAIL, 2026-12-28, the organization filter taken out of one query at
 // a time: listFamilyInjuries, listInjuriesForAthlete, listPainReportsForAthletes,
@@ -56,6 +57,14 @@ const TIME_OF_ASKING: Record<string, RegExp> = { '/api/pilot/shadow/medical-stat
 const PUBLIC_BY_DESIGN: Record<string, string> = {
   '/api/public/store': 'addressed per gym, signed out; the same exception organizationScope.convention.test.ts records',
 };
+
+/**
+ * The one page that shows a person of gym A something of gym B's: the list of
+ * their own gyms, for the four people here who belong to both. In full, so that
+ * anyone else's answer, or another page, is a leak. gymSwitch.pg.test.ts pins
+ * what the list says: a gym's id and name, and the caller's own role there.
+ */
+const OWN_GYMS = ['coach', 'parent', 'volunteer', 'board'].map((role) => `/api/pilot/auth/gyms as ${role} ?`);
 
 /** What is not proven yet, by name. A new route is proven or added here. */
 const OPEN: Record<string, string[]> = openRoutes.read;
@@ -138,6 +147,18 @@ async function askUnlinkedGuardian(routes: readonly Route[]): Promise<Map<string
 }
 
 const differences = (one: Answers, two: Answers) => [...one.keys()].filter((key) => one.get(key) !== two.get(key));
+/**
+ * What gym B's answers show about rows that were taken away: the requests whose
+ * answer changed. One that gym B, asked twice, answered two ways would have
+ * changed anyway, so it shows nothing.
+ */
+const movedInB = (twice: readonly [Answers, Answers], without: Answers) => {
+  const varies = new Set(differences(...twice));
+  return differences(twice[1], without).filter((key) => !varies.has(key));
+};
+/** The tables whose marked text is in an answer gym B got twice, the same both times. */
+const markedTables = ([one, two]: readonly [Answers, Answers]) => [...two].filter(([key, answer]) => one.get(key) === answer)
+  .flatMap(([, answer]) => [...answer.matchAll(new RegExp(`${MARK}:(\\w+)`, 'g'))].map((match) => match[1]));
 
 /** Removes everything gym B recorded. Its organization, logins and sessions stay, so B can still ask. */
 async function emptyGymB(tables: readonly string[] = [...seededTables, 'athletes']): Promise<void> {
@@ -158,6 +179,14 @@ async function gymBPrints(): Promise<Record<string, string>> {
   return prints;
 }
 
+test('an answer gym B does not get twice proves nothing', () => {
+  const answers = (varying: string, still: string): Answers => new Map([['varies', varying], ['holds', still]]);
+  const twice = [answers(`1 ${MARK}:waivers.a`, `x ${MARK}:athletes.a`), answers(`2 ${MARK}:waivers.a`, `x ${MARK}:athletes.a`)] as const;
+  expect(movedInB(twice, answers('3', 'gone'))).toEqual(['holds']);
+  expect(movedInB(twice, answers('3', `x ${MARK}:athletes.a`))).toEqual([]);
+  expect(markedTables(twice)).toEqual(['athletes']);
+});
+
 describe('gym isolation: every GET route, two gyms sharing ids', () => {
   test('gym A\'s answers carry nothing of gym B\'s and do not change when gym B\'s records are gone', async () => {
     const routes: Route[] = inventory
@@ -175,24 +204,23 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     await askAll(routes, GYM_B);
     const before = await askAll(routes, GYM_A);
     const again = await askAll(routes, GYM_A);
+    const bAgain = await askAll(routes, GYM_B);
     const bFull = await askAll(routes, GYM_B);
     const unlinked = await askUnlinkedGuardian(routes);
     const unlinkedAgain = await askUnlinkedGuardian(routes);
     // Which athlete tables any answer to gym B is made of: by its marked text, or,
     // for a table of numbers and dates, by an answer that moves when it is emptied.
-    const surfaced = new Set<string>();
-    for (const answers of bFull.values()) {
-      for (const answer of answers.values()) {
-        for (const [, table] of answer.matchAll(new RegExp(`${MARK}:(\\w+)`, 'g'))) surfaced.add(table);
-      }
-    }
+    // Either way, only by a request gym B was answered twice the same.
+    const twice = (route: string) => [bAgain.get(route)!, bFull.get(route)!] as const;
+    const surfaced = new Set(routes.flatMap(({ path: route }) => markedTables(twice(route))));
+    const varies = new Map(routes.map(({ path: route }) => [route, new Set(differences(...twice(route)))]));
     const unread: string[] = [];
     let last = bFull;
     for (const table of athleteTables.filter((name) => !surfaced.has(name))) {
       if (!process.env.PPBF_ISOLATION_EVERY_TABLE && !NUMBERS_ONLY.includes(table)) continue;
       await emptyGymB([table]);
       const now = await askAll(routes, GYM_B);
-      if (routes.some(({ path: route }) => differences(last.get(route)!, now.get(route)!).length > 0)) surfaced.add(table);
+      if (routes.some(({ path: route }) => differences(last.get(route)!, now.get(route)!).some((key) => !varies.get(route)!.has(key)))) surfaced.add(table);
       else unread.push(table);
       last = now;
     }
@@ -205,6 +233,8 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     const proven: string[] = [];
     const unproven: string[] = [];
     const noisy: string[] = [];
+    /** Not proven only because gym B, asked twice, was answered two ways. */
+    const varied: string[] = [];
     for (const { path: route } of routes) {
       const unstable = new Set(differences(before.get(route)!, again.get(route)!));
       const marked = [...before.get(route)!].filter(([, answer]) => answer.includes(MARK)).map(([key]) => key);
@@ -215,15 +245,17 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
       for (const key of differences(unlinkedAgain.get(route)!, unlinkedAfter.get(route)!)) if (!wavering.has(key)) leaks.push(`${route} as a guardian in gym B only: ${key}`);
       if (unstable.size > 0) noisy.push(route);
       // Proof needs a request whose answer is made of gym B's rows when B asks,
-      // and whose answer to A held still while those rows went away.
-      const sensitive = differences(bFull.get(route)!, bEmpty.get(route)!).filter((key) => !unstable.has(key));
-      if (marked.length + moved.length === 0) (sensitive.length > 0 ? proven : unproven).push(route);
+      // the same both times B asks, and whose answer to A held still while those rows went away.
+      const sensitive = movedInB(twice(route), bEmpty.get(route)!).filter((key) => !unstable.has(key));
+      if (marked.length + moved.length > 0) continue;
+      (sensitive.length > 0 ? proven : unproven).push(route);
+      if (sensitive.length === 0 && varies.get(route)!.size > 0) varied.push(route);
     }
 
     if (process.env.PPBF_ISOLATION_REPORT) {
-      fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, noisy, surfaced: [...surfaced].sort(), athleteTables, unread }, null, 1));
+      fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, noisy, varied, surfaced: [...surfaced].sort(), athleteTables, unread }, null, 1));
     }
-    expect(leaks).toEqual([]);
+    expect([...leaks].sort()).toEqual([...OWN_GYMS].sort());
     expect(MUST_SURFACE.filter((table) => !surfaced.has(table))).toEqual([]);
     // Prove it, or add it to gymIsolationOpen.json. A listed route that no longer exists leaves the list.
     const listed = new Set(Object.values(OPEN).flat());

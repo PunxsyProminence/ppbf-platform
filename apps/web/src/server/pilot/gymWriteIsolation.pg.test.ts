@@ -15,8 +15,8 @@
 //   - what worked in gym A must stay in gym A, though gym B holds the same ids;
 //   - what worked in gym A is sent again with each link naming gym B's row.
 // A route is proven only when both a gym B and a gym A request really worked,
-// which means a row of that gym's changed. A route that only reads by POST is
-// named in READS_BY_POST.
+// which means a row of that gym's changed, and each was answered the same way
+// when sent again. A route that only reads by POST is named in READS_BY_POST.
 //
 // Then, over everything that worked in gym A:
 //   - a parent's requests again, with the parent linked to the child in gym B only;
@@ -41,6 +41,7 @@
 //
 // Test data only. It NEVER connects to production or staging.
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -193,18 +194,24 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
 const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status)$/;
 
 /**
- * The two actions that let go of a login another gym still uses, in full:
- * anything more is a new finding. As ruled (OD-2026-12-28-002), the login goes on
- * in the other gym, so its home moves there, and what this gym closes is its own
- * side of it. Nothing of the other gym's changes
- * (guardianLeavesOneGym.pg.test.ts). The suite fails if one stops happening.
+ * An action that lets go of a login another gym still uses, in full: anything
+ * more is a new finding. As ruled (OD-2026-12-28-002), the login goes on in the
+ * other gym, so its home moves there, and what this gym closes is its own side of
+ * it. Nothing of the other gym's changes (guardianLeavesOneGym.pg.test.ts). The
+ * suite fails if one stops happening. Deleting a guardian does the same, but not
+ * here: this parent has family messages, so it is refused (loginLeavesGym.ts
+ * NOT_CLEARABLE), and is listed as not seen to work.
  */
 const LOGIN_HOME_MOVES = "UPDATE accounts, gym A's accounts.organization_id now names a gym B row";
+/** Entering their own other gym: a session there, and that gym's record of it. Only for the four people here who belong to both (gymSwitch.pg.test.ts). */
+const ENTERS_OWN_GYM = 'INSERT session_tokens, INSERT audit_events, INSERT shadow_events, INSERT shadow_telemetry_events';
 const KNOWN_ACROSS = [
-  `DELETE /api/pilot/admin/data-deletion as organization_admin: ${LOGIN_HOME_MOVES}`,
-  'DELETE /api/pilot/admin/data-deletion as organization_admin: differs without gym B\'s rows: DELETE organization_memberships, INSERT accounts, '
-    + 'INSERT audit_events, INSERT organization_memberships, UPDATE account_profiles, UPDATE accounts, UPDATE athletes, UPDATE organization_memberships, UPDATE parents, '
-    + 'UPDATE session_tokens, UPDATE shadow_chat_sessions',
+  ...['coach', 'parent', 'volunteer', 'board'].map((role) => `POST /api/pilot/auth/gyms as ${role}: ${ENTERS_OWN_GYM}`),
+  // Signing out of every device ends the sessions in every gym, or one elsewhere could switch back (gymSwitch.pg.test.ts). Nothing else.
+  'POST /api/pilot/admin/accounts/revoke as organization_admin: UPDATE session_tokens',
+  ...['coach', 'parent', 'volunteer', 'board'].map((role) => `POST /api/pilot/auth/logout-all as ${role}: UPDATE session_tokens`),
+  // OD-2026-12-30-001, ruling 2: a login another gym uses goes on there, one it does not goes off (staffSwitchOneGym.pg.test.ts).
+  'POST /api/pilot/admin/accounts/deactivate as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships',
   `POST /api/pilot/admin/guardian-login as organization_admin: ${LOGIN_HOME_MOVES}`,
   'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows: UPDATE accounts, UPDATE organization_memberships, '
     + 'UPDATE parents, UPDATE session_tokens',
@@ -216,8 +223,6 @@ const known = (leak: string) => KNOWN_ACROSS.includes(leak);
  * 2026-12-28). No reader follows any of them into another gym.
  */
 const UNCHECKED_LINKS = new Set([
-  // Words a coach types beside a medical stop. A wrong one must not keep the stop from being saved.
-  'medical_restrictions.linked_incident_id',
   // Names no table: `detected_from` beside it is free text, and no screen sends it.
   'progression_gaps.detected_from_id',
   // The published research registry's numbers, the same for every gym.
@@ -488,13 +493,16 @@ async function send(handler: Handler, route: WriteRoute, role: string, gym: Gym,
 const reached = (route: WriteRoute, outcome: Outcome, gym: Gym) => outcome.touched.some(({ table, gyms }) => gyms.includes(gym) && !HOUSEKEEPING.has(table))
   || (READS_BY_POST.has(`${route.method} ${route.path}`) && (gym === GYM_B ? outcome.answer.includes(MARK) : /gym a /i.test(outcome.answer)));
 
-type Found = { body: Body; uuidPath: boolean; role: string; works: boolean; answer: string; changed: string[]; fields: string[]; read: string[] };
+/** The tables where a row of the gym's changed. */
+const changedIn = (outcome: Outcome, gym: Gym) => [...new Set(outcome.touched.filter(({ gyms }) => gyms.includes(gym)).map(({ table }) => table))];
+
+type Found = { body: Body; uuidPath: boolean; role: string; works: boolean; steady: boolean; varies: string; answer: string; changed: string[]; fields: string[]; read: string[] };
 
 /** Asks from inside `gym` until the route changes something of that gym's, or the tries run out. */
 async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: number, starter?: Body, keep: readonly string[] = []): Promise<Found> {
   const roles = PEOPLE.map(({ role }) => role as string).filter((role) => route.roles.length === 0 || route.roles.includes(role));
   const paths = route.path.includes('[') ? [true, false] : [false];
-  const best: Found = { body: {}, uuidPath: paths[0], role: roles[0] ?? 'organization_admin', works: false, answer: '', changed: [], fields: [], read: [] };
+  const best: Found = { body: {}, uuidPath: paths[0], role: roles[0] ?? 'organization_admin', works: false, steady: false, varies: '', answer: '', changed: [], fields: [], read: [] };
   let tries = 0;
   /** Complaints already met: only a new one is a step forward. */
   const met = new Set<string>();
@@ -514,7 +522,7 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
       tries += 1;
       outcome = await send(handler, route, from.role, gym, body, from.uuidPath);
       if (/^2/.test(outcome.answer) && reached(route, outcome, gym)) {
-        Object.assign(best, { body, uuidPath: from.uuidPath, role: from.role, works: true, answer: outcome.answer, read: [...outcome.read], fields: [...new Set([...from.fields, ...outcome.read])], changed: [...new Set(outcome.touched.filter(({ gyms }) => gyms.includes(gym)).map(({ table }) => table))] });
+        Object.assign(best, { body, uuidPath: from.uuidPath, role: from.role, works: true, answer: outcome.answer, read: [...outcome.read], fields: [...new Set([...from.fields, ...outcome.read])], changed: changedIn(outcome, gym) });
         return 'worked';
       }
       complaint = complaintOf(outcome.answer);
@@ -598,14 +606,48 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
   return best;
 }
 
+/** An answer without the time of day and the new ids in it, which differ each time by themselves. */
+/**
+ * What a request makes new each time it is sent is not an answer that wavers: an
+ * id minted from the clock or at random, a one-time code, the number of the row
+ * it wrote. Only for asking twice. Two gyms' answers are compared with all of it.
+ */
+const withoutNew = (text: string) => steadyText(text)
+  .replace(/\b[a-z]+_\d{13}_[0-9a-f]{8}\b/g, '*').replace(/\b(?:bk_|ppbf-mobility-c-)[0-9a-f]{16}\b/g, '*')
+  .replace(/"(activation_code|join_code|code|auditEventId|row_version|researchRequirementId|research_requirement_id)":"?[\w-]+"?/g, '"$1":*');
+const steadyText = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
+
+/** How a second answer to the same request differs from the first, or '' when it does not: the same words, and the same tables changed. */
+function variesFrom(first: Pick<Found, 'answer' | 'changed'>, second: Pick<Found, 'answer' | 'changed'>): string {
+  const [one, two] = [withoutNew(first.answer), withoutNew(second.answer)];
+  if (one !== two) {
+    const at = [...one].findIndex((letter, index) => letter !== two[index]);
+    return `answered ${one.slice(Math.max(0, at - 40), at + 40)} and then ${two.slice(Math.max(0, at - 40), at + 40)}`;
+  }
+  const [then, now] = [first, second].map(({ changed }) => [...changed].sort().join(', '));
+  return then === now ? '' : `changed ${then} and then ${now}`;
+}
+
+/** Seen to work in the gym: one of these did, the same way twice. */
+const worked = (requests: Found[]) => requests.some(({ works, steady }) => works && steady);
+
+/** Learns a request that works, then sends it once more: it is evidence only when the gym is answered the same way twice. */
+async function learnTwice(handler: Handler, route: WriteRoute, gym: Gym, ...how: [number, Body?, (readonly string[])?]): Promise<Found> {
+  const found = await learn(handler, route, gym, ...how);
+  if (!found.works) return found;
+  const again = await send(handler, route, found.role, gym, found.body, found.uuidPath);
+  const varies = variesFrom(found, { answer: again.answer, changed: changedIn(again, gym) });
+  return { ...found, varies, steady: varies === '' };
+}
+
 /**
  * Every request found that works in `gym`: the first, then one for each other
  * thing the same route does (record, edit, clear; approve, reject).
  */
 async function learnAll(handler: Handler, route: WriteRoute, gym: Gym): Promise<{ found: Found[]; missed: Record<string, string> }> {
   const starter = starters(gym)[`${route.method} ${route.path}`];
-  let first = starter ? await learn(handler, route, gym, TRIES, starter) : undefined;
-  if (!first?.works) first = await learn(handler, route, gym, TRIES);
+  let first = starter ? await learnTwice(handler, route, gym, TRIES, starter) : undefined;
+  if (!first?.works) first = await learnTwice(handler, route, gym, TRIES);
   const found = [first];
   // A field is spelled as the route reads it, not as its code compares it: entityType in the source, entity_type in the body.
   const spelled = (field: string) => [...Object.keys(first.body), ...first.read].find((name) => snake(name) === snake(field)) ?? field;
@@ -615,24 +657,24 @@ async function learnAll(handler: Handler, route: WriteRoute, gym: Gym): Promise<
     const refusal = await send(handler, route, first.role, gym, { ...first.body, action: 'sweep_unknown' }, first.uuidPath);
     choices.action = [...new Set([...(choices.action ?? []), ...valuesIn(complaintOf(refusal.answer))])].filter((value) => value !== 'sweep_unknown');
   }
-  /** The route took it, and looked at the field that says so. */
-  const did = (field: string, value: string) => found.some(({ works, body, read }) => works && body[field] === value && (!route.takesBody || read.includes(field)));
+  /** The route took it, the same way twice, and looked at the field that says so. */
+  const did = (field: string, value: string) => found.some(({ steady, body, read }) => steady && body[field] === value && (!route.takesBody || read.includes(field)));
   for (const body of furtherStarters(gym)[`${route.method} ${route.path}`] ?? []) {
     const chosen = Object.keys(body).filter((name) => CHOOSES.test(name));
     if (chosen.every((name) => did(name, String(body[name])))) continue;
-    found.push(await learn(handler, route, gym, Math.ceil(TRIES / 5), body, chosen));
+    found.push(await learnTwice(handler, route, gym, Math.ceil(TRIES / 5), body, chosen));
     for (const name of chosen) choices[name] = [...new Set([...(choices[name] ?? []), String(body[name])])];
   }
   for (const [field, values] of Object.entries(choices)) {
     for (const value of values) {
       if (did(field, value)) continue;
-      const other = await learn(handler, route, gym, Math.ceil(TRIES / 3), { ...(first.works ? first.body : starter), [field]: value }, [field]);
+      const other = await learnTwice(handler, route, gym, Math.ceil(TRIES / 3), { ...(first.works ? first.body : starter), [field]: value }, [field]);
       found.push(other);
     }
   }
   const missed = Object.fromEntries(Object.entries(choices).flatMap(([field, values]) => values.filter((value) => !did(field, value)).map((value) => {
     const asked = found.find(({ body }) => body[field] === value);
-    return [`${field}=${value}`, asked ? `${asked.role}: ${asked.answer.slice(0, 200)} <- ${JSON.stringify(asked.body).slice(0, 300)}` : ''];
+    return [`${field}=${value}`, asked ? `${asked.varies}${asked.role}: ${asked.answer.slice(0, 200)} <- ${JSON.stringify(asked.body).slice(0, 300)}` : ''];
   })));
   return { found: [first, ...found.slice(1).filter(({ works }) => works)], missed };
 }
@@ -656,11 +698,10 @@ function idsAcross(field: string): string[] {
 
 /** What gym A wrote and was told, cell by cell, without what is new each time by itself. */
 function shapeOf({ answer, touched }: Outcome): Map<string, string> {
-  const steady = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
-  const cells = new Map([['answer', steady(answer)]]);
+  const cells = new Map([['answer', steadyText(answer)]]);
   // Sorted, because rows read without an order are written in any order.
   touched.filter(({ gyms }) => !gyms.includes(GYM_B)).map(({ table, op, row }) => ({
-    name: `${op} ${table}`, values: Object.entries(row ?? { row: 'gone' }).map(([column, value]) => [column, steady(JSON.stringify(value))]),
+    name: `${op} ${table}`, values: Object.entries(row ?? { row: 'gone' }).map(([column, value]) => [column, steadyText(JSON.stringify(value))]),
   })).sort((one, two) => (JSON.stringify(one) < JSON.stringify(two) ? -1 : 1)).forEach(({ name, values }, index) => {
     for (const [column, value] of values) cells.set(`${index} ${name}.${column}`, value);
   });
@@ -690,6 +731,22 @@ function describeRoute(entry: (typeof inventory)[number]): WriteRoute {
   };
 }
 
+test('a request that is not answered the same way twice is no evidence', async () => {
+  // A route that reads by POST and answers with gym B's words each time: what it says around them holds still, or does not.
+  const route = describeRoute(inventory.find(({ method, path: known }) => method === 'POST' && known === '/api/pilot/goals/get')!);
+  let asked = 0;
+  const answering = (more: () => string): Handler => async () => new Response(JSON.stringify({ title: `${MARK}:goals.title`, more: more() }));
+  const varying = await learnAll(answering(() => `${asked += 1} asked`), route, GYM_B);
+  expect(varying.found[0]).toMatchObject({ works: true, steady: false, varies: expect.stringContaining('and then') });
+  expect(worked(varying.found)).toBe(false);
+  // A new id and the time of day are new each time by themselves.
+  const still = await learnAll(answering(() => `${randomUUID()} ${new Date(Date.now() + (asked += 1)).toISOString()}`), route, GYM_B);
+  expect(worked(still.found)).toBe(true);
+  // The same words, but another table changed.
+  expect(variesFrom({ answer: '200 ok', changed: ['goals'] }, { answer: '200 ok', changed: ['goals', 'waivers'] })).toBe('changed goals and then goals, waivers');
+  expect(variesFrom({ answer: '200 ok', changed: ['goals', 'waivers'] }, { answer: '200 ok', changed: ['waivers', 'goals'] })).toBe('');
+});
+
 describe('gym isolation: every route that writes, two gyms sharing ids', () => {
   test('nobody signed in to gym A changes, or is shown, anything of gym B\'s', async () => {
     const only = process.env.PPBF_ISOLATION_ONLY;
@@ -700,6 +757,8 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
     /** Worked from inside gym B only: naming gym B's ids from gym A was refused, but spilling over was not tried. */
     const refusedOnly: Record<string, string> = {};
     const unproven: Record<string, string> = {};
+    /** Requests that worked, but not the same way twice, so they are no evidence. */
+    const varied: Record<string, string> = {};
     /** Things a route does that were not seen to work in both gyms. */
     const missedActions: Record<string, string> = {};
     const actions: Record<string, number> = {};
@@ -734,7 +793,8 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
       const described = ([found]: Found[]) => `${found.role}: ${found.answer.slice(0, 160)} <- ${JSON.stringify(found.body).slice(0, 200)}`;
       actions[name] = inA.filter(({ works }) => works).length;
       if ([...leaks].slice(before).some((leak) => !known(leak))) continue;
-      const worked = (requests: Found[]) => requests.some(({ works }) => works);
+      const varying = [...inB, ...inA].filter(({ varies }) => varies);
+      if (varying.length > 0) varied[name] = varying.map(({ role, varies }) => `${role}: ${varies}`).join(' | ');
       if (worked(inB) && worked(inA)) proven[name] = [...new Set([...inB, ...inA].flatMap(({ changed }) => changed))];
       else if (worked(inB)) refusedOnly[name] = described(inA);
       else unproven[name] = described(inB);
@@ -784,7 +844,7 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
             and exists (select 1 from pg_attribute o where o.attrelid = t.oid and o.attname = 'organization_id' and not o.attisdropped) order by 1`,
       )).rows.map((row) => row.link);
       fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({
-        leaks: [...leaks], proven, refusedOnly, unproven, missedActions, moved, actions, resent: working.length, unlinkedTried, linksTried, linksByIdAlone,
+        leaks: [...leaks], proven, refusedOnly, unproven, varied, missedActions, moved, actions, resent: working.length, unlinkedTried, linksTried, linksByIdAlone,
       }, null, 1));
     }
     // The undo is exact: the last route met the same two gyms as the first.

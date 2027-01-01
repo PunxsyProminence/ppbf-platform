@@ -425,6 +425,10 @@ describe('the committed FT1 rows', () => {
       'wtp_f4f4d54c39a219',
       'wtp_ff74bd014f77b2',
     ];
+    // Lane CONTENT-FIX-1 (2026-12-27) rewrote the setup, purpose and levels of existing drills in plain words, labelled as AI drafts.
+    // contentFix1.test.ts pins which drills and checks what changed.
+    const CF1 = 'AI draft, lane CONTENT-FIX-1, 2026-12-27';
+    const CF1_FIELDS = ['corrections', 'cues', 'execution', 'purpose', 'scale_levels', 'standard_setup', 'what_bad_looks_like', 'what_good_looks_like'];
     const laneHw = (row: Record<string, string>) => (row.name ?? '').startsWith('PPBF Home Day ') || (row.content_class ?? '').startsWith('AI DRAFT - lane HW');
     const laneW48 = (row: Record<string, string>) => (row.content_class ?? '').startsWith('AI DRAFT - lane W4-8');
     for (const [name, key] of [[DRILLS, 'drill_id'], [TEMPLATES, 'template_id']] as const) {
@@ -447,7 +451,9 @@ describe('the committed FT1 rows', () => {
         const laneN72 = LANE_N72_PAGES.includes(row.template_id ?? '')
           && leftFields === 'coach_notes,intent'
           && left.every(([, label]) => label?.draft === N72_D);
-        const labels = left.length === 0 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) || laneN72 ? '' : row.field_labels;
+        const laneCf1 = left.some(([, label]) => String(label?.draft ?? '').startsWith(CF1))
+          && left.every(([field, label]) => CF1_FIELDS.includes(field) && (String(label?.draft ?? '').startsWith(CF1) || (field === 'cues' && (laneCue || laneDc5))));
+        const labels = left.length === 0 || laneCf1 || (laneCue && leftFields === 'cues') || (laneDc5 && leftFields === dc5Fields) || laneN72 ? '' : row.field_labels;
         expect([key, labels, row.evidence, row.stage_keys]).toEqual([key, '', '', '']);
       }
     }

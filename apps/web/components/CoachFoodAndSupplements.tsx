@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { gymDayIso } from '@/src/lib/gymTime';
 import { COACH_CORRECT_LABEL, COACH_CORRECT_SAVED_LINE } from '@/src/shared/coachCorrectLines';
 import { readWriterName } from '@/src/shared/coachWriterName';
 import {
@@ -237,7 +237,7 @@ function parseDoses(payload: unknown): Map<string, DoseRow> | null {
 
 // ---- Display ----
 
-const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
+const WHEN = (time: string): string => formatCalendarDay(gymDayIso(new Date(time)));
 const ROW = 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s1)]';
 
 function PartState({ read, onRetry, label }: { read: Read<unknown>; onRetry: () => void; label: string }) {
@@ -399,7 +399,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
   const entries = useCoachRead('/api/pilot/coach/athlete-supplements', athleteId, attempt, parseEntries);
   const doses = useCoachRead('/api/pilot/coach/athlete-supplement-doses', athleteId, attempt, parseDoses);
   return (
-    <section aria-labelledby="coach-food-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-food-section">
+    <section data-kept="" aria-labelledby="coach-food-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-food-section">
       <h3 id="coach-food-heading" className="t-eyebrow">{coachFoodTitle(athleteName)}</h3>
       {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-food-saved">{savedLine}</p> : null}
 

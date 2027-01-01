@@ -323,11 +323,11 @@ describe('the row in force changed since the form was filled (App Overwatch 2026
     });
     const save = () => form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
     await act(async () => { fireEvent.click(save()); });
-    expect((await screen.findByTestId('coach-changed')).textContent).toMatch(/^Changed by Coach Lee on \d.*: Cleared$/);
+    expect((await screen.findByTestId('coach-changed')).textContent).toMatch(/^Changed by Coach Lee on Nov 2, 2026: Cleared$/);
     await act(async () => { fireEvent.click(meal.getByRole('button', { name: 'Save meal plan' })); });
-    await waitFor(() => expect(within(screen.getByTestId('coach-meal-plan')).getByTestId('coach-changed').textContent).toMatch(/^Changed by Coach Kim on \d.*: Withdrawn$/));
+    await waitFor(() => expect(within(screen.getByTestId('coach-meal-plan')).getByTestId('coach-changed').textContent).toMatch(/^Changed by Coach Kim on Nov 2, 2026: Withdrawn$/));
     await act(async () => { fireEvent.click(sleep.getByRole('button', { name: 'Save sleep target' })); });
-    await waitFor(() => expect(within(screen.getByTestId('coach-sleep')).getByTestId('coach-changed').textContent).toMatch(/^Changed by Coach Ray on \d.*: Cleared$/));
+    await waitFor(() => expect(within(screen.getByTestId('coach-sleep')).getByTestId('coach-changed').textContent).toMatch(/^Changed by Coach Ray on Nov 2, 2026: Cleared$/));
     expect(posts).toHaveLength(0);
   });
 

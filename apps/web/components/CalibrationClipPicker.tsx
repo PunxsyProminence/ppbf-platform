@@ -3,8 +3,11 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatMediaOffset } from '@/src/lib/clipTime';
+
+import s from './TaleOfTheTape.module.css';
 
 /**
  * Pick a calibration clip (lane SH, BOA-01).
@@ -60,6 +63,7 @@ export function clipOptionLabel(clip: ClipRow): string {
 }
 
 export default function CalibrationClipPicker({ basePath }: CalibrationClipPickerProps) {
+  const newLook = useRoomLook('calibrationDesk') === 'new';
   const [studiesState, setStudiesState] = useState<ReadState>('reading');
   const [studies, setStudies] = useState<StudyRow[]>([]);
   const [studyId, setStudyId] = useState('');
@@ -129,8 +133,11 @@ export default function CalibrationClipPicker({ basePath }: CalibrationClipPicke
   };
 
   return (
-    <section aria-labelledby="calibration-clip-picker-heading" className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
-      <h2 id="calibration-clip-picker-heading" className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+    <section
+      aria-labelledby="calibration-clip-picker-heading"
+      {...(newLook ? { className: s.ticket, 'data-paper': true } : { className: 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]' })}
+    >
+      <h2 id="calibration-clip-picker-heading" className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>
         Pick a clip
       </h2>
 
@@ -145,7 +152,7 @@ export default function CalibrationClipPicker({ basePath }: CalibrationClipPicke
       )}
 
       {studiesState === 'ready' && studies.length > 0 && (
-        <div className="grid gap-[var(--s4)] md:grid-cols-2">
+        <div className={newLook ? s.asks : 'grid gap-[var(--s4)] md:grid-cols-2'}>
           <div className="field">
             <label htmlFor="calibration-picker-study" className="t-label">Study</label>
             <select

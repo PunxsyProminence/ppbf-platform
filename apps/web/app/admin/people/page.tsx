@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -30,6 +30,11 @@ import GymOfficeSafetyStrip from '@/components/GymOfficeSafetyStrip';
 import OnTheFloorStaffLine from '@/components/OnTheFloorStaffLine';
 import { BUILDING } from '@/components/buildingMap';
 import { JOB_BARS } from '@/components/jobBars';
+import { useRoomLook } from '@/components/look/roomLook';
+import FrontDeskRoom from './FrontDeskRoom';
+import s from './FrontDesk.module.css';
+
+import WaitingInvitations from './WaitingInvitations';
 
 /**
  * AS10-2b (lane AS-10; app scrub OFF-05; plan #2018 Q4 A, Q19 A). The office pages that the
@@ -532,6 +537,7 @@ function PeopleConsoleContent({
   // Read once from the address. Nothing behind RoleSessionGate renders on the
   // server, so this first render is already the browser's.
   const [tab, setTab] = useState<Tab>(tabFromAddress);
+  const desk = useRoomLook('frontDesk') === 'new';
   const [members, setMembers] = useState<Member[]>([]);
   // False until the staff read answers: an unread list is not an empty gym.
   const [membersAvailable, setMembersAvailable] = useState(false);
@@ -551,6 +557,8 @@ function PeopleConsoleContent({
 
   // Invite staff form
   const [inviteEmail, setInviteEmail] = useState('');
+  /** Goes up when someone was asked to join, so the list of open questions is read again. */
+  const [askedCount, setAskedCount] = useState(0);
   const [inviteRole, setInviteRole] = useState(inviteRoleFromAddress);
 
   // Guardian half of a parent invite. The server refuses the parent role
@@ -650,6 +658,9 @@ function PeopleConsoleContent({
 
   // The plaintext activation code exists only in this response and is shown
   // once; only its hash is persisted server-side.
+  // The slip is at the top of the page and the button that makes it can be far
+  // down the list, so a new one is brought into sight and gets the focus.
+  const slipHeading = useRef<HTMLHeadingElement>(null);
   const [createdAthlete, setCreatedAthlete] = useState<{
     accountId: string;
     activationCode: string;
@@ -657,6 +668,9 @@ function PeopleConsoleContent({
     /** The roster record the code's login is for, so the next steps can name it; null when this page cannot tell. */
     athleteId: string | null;
   } | null>(null);
+  useEffect(() => {
+    if (createdAthlete) slipHeading.current?.focus();
+  }, [createdAthlete]);
 
   // Resolves to the guardian links this read returned, or null when it gave
   // none, for a caller that must check the fresh links (the guardian remove).
@@ -1149,6 +1163,7 @@ function PeopleConsoleContent({
         error?: string;
         code?: string;
         current_role?: string;
+        invited?: boolean;
       };
       // The server found a role change this page did not know about: name it, send nothing more.
       if (response.status === 409 && payload.code === 'ROLE_CHANGE_UNCONFIRMED' && payload.current_role) {
@@ -1157,6 +1172,14 @@ function PeopleConsoleContent({
       }
       if (!response.ok || !payload.ok) {
         throw new Error(payload.error || 'Could not add that person');
+      }
+
+      // They have a login at another gym: asked, not added (OD-2026-12-31-001).
+      if (payload.invited) {
+        setNotice(`${email} already has a login, so they have been asked to join your gym as a ${roleLabel(inviteRole)}. They are not in your gym until they accept. Tell them to sign in and press the gym's name at the top of the page.`);
+        setInviteEmail('');
+        setAskedCount((count) => count + 1);
+        return;
       }
 
       // Naming the child back is the check on the one mistake this form can
@@ -1737,87 +1760,68 @@ function PeopleConsoleContent({
     }
   }
 
-  return (
-    /* ge-frontoffice: Golden Era Visual 007 scope. This class is the ONLY
-       change on this route -- the plank wall, the nameplate tab plaques, the
-       screwed register frame and the ruled paper all live in scoped CSS under
-       .ge-frontoffice in design-system/current/ppbf-golden-era.css, so every
-       control, gate and role check on this console is untouched. It sits on
-       the authorised console only: WrongRoleNotice and the loading state stay
-       outside the scope on purpose. */
-    <main className="ge-frontoffice room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
-        <header className="relative mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          {/* The desk lamp over the roster. .lamp draws the shade and the pool
-              of light under it, and had no app usage at all. */}
-          <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
-          <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
-            <div>
-              <p className="t-eyebrow">People</p>
-              <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Gym Office</h1>
-              <p className="t-body mt-[var(--s3)]">
-                Add coaches and staff, and create athlete sign-ins. A volunteer&rsquo;s sign-in is given here;
-                their volunteer record is kept on <Link href="/admin/volunteer-management" className="underline">Volunteers</Link>.
-                {organizationName && (
-                  <>
-                    {' '}Gym: <span className="t-data text-[color:var(--bone-100)]">{organizationName}</span>
-                  </>
-                )}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-[var(--s3)]">
-              {/* Board members are appointed to a seat, not added to the gym
-                  roster, so the two surfaces are separate. Only an
-                  organization admin reaches this markup -- a platform owner is
-                  shown WrongRoleNotice before the console renders. */}
-              <Link href="/admin/board-seats" className="btn btn--ghost">
-                Board Seats
-              </Link>
-              <Link href="/admin" className="btn btn--ghost">
-                Capabilities
-              </Link>
-              {/* What is left before the gym's first class (lane AS-10, OFF-09). */}
-              <Link href="/admin/setup" className="btn btn--ghost">
-                Gym Setup
-              </Link>
-            </div>
-          </div>
-          <nav aria-label="Office pages" className="mt-[var(--s5)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s4)]">
-            {OFFICE_PAGES.map((section, index) => (
-              <div key={section.label} role="group" aria-labelledby={`office-pages-${index}`}>
-                <h2 id={`office-pages-${index}`} className="t-eyebrow">{section.label}</h2>
-                <ul className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
-                  {section.links.map((link) => (
-                    <li key={link.href}>
-                      <Link href={link.href} className="btn btn--ghost">
-                        {link.label}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+  /* The parts of the page, drawn once and laid out by whichever look is on. */
+  const intro = (
+    <>
+      Add coaches and staff, and create athlete sign-ins. A volunteer&rsquo;s sign-in is given here;
+      their volunteer record is kept on <Link href="/admin/volunteer-management" className="underline">Volunteers</Link>.
+      {organizationName && (
+        <>
+          {' '}Gym: <span className="t-data text-[color:var(--bone-100)]">{organizationName}</span>
+        </>
+      )}
+    </>
+  );
+  const deskLinks = (
+    <>
+      {/* Board members are appointed to a seat, not added to the gym
+          roster, so the two surfaces are separate. Only an
+          organization admin reaches this markup -- a platform owner is
+          shown WrongRoleNotice before the console renders. */}
+      <Link href="/admin/board-seats" className="btn btn--ghost">
+        Board Seats
+      </Link>
+      <Link href="/admin" className="btn btn--ghost">
+        Capabilities
+      </Link>
+      {/* What is left before the gym's first class (lane AS-10, OFF-09). */}
+      <Link href="/admin/setup" className="btn btn--ghost">
+        Gym Setup
+      </Link>
+    </>
+  );
+  const officePages = (
+    <nav aria-label="Office pages" className="mt-[var(--s5)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s4)]">
+      {OFFICE_PAGES.map((section, index) => (
+        <div key={section.label} role="group" aria-labelledby={`office-pages-${index}`}>
+          <h2 id={`office-pages-${index}`} className="t-eyebrow">{section.label}</h2>
+          <ul className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
+            {section.links.map((link) => (
+              <li key={link.href}>
+                <Link href={link.href} className="btn btn--ghost">
+                  {link.label}
+                </Link>
+              </li>
             ))}
-            <ul className="flex basis-full flex-wrap gap-[var(--s3)]">
-              {OFFICE_PAGES_UNSECTIONED.map((link) => (
-                <li key={link.href}>
-                  <Link href={link.href} className="btn btn--ghost">
-                    {link.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        </header>
-
-        {/* The admin's morning safety check, from home (lane U2, audit UX-A A-2). */}
-        <GymOfficeSafetyStrip />
-
-        {/* Who is on the floor now (lane W4-3, FN-3; Jason Q3.3 A): names only, read once on open. */}
-        <OnTheFloorStaffLine />
-
+          </ul>
+        </div>
+      ))}
+      <ul className="flex basis-full flex-wrap gap-[var(--s3)]">
+        {OFFICE_PAGES_UNSECTIONED.map((link) => (
+          <li key={link.href}>
+            <Link href={link.href} className="btn btn--ghost">
+              {link.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+  const work = (
+      <>
         {/* The plaintext code is intentionally shown once. */}
         {createdAthlete && (
-          <section className="frame">
+          <section className={desk ? s.slip : 'frame'}>
             <span className="rivet rivet--tl" />
             <span className="rivet rivet--tr" />
             <span className="rivet rivet--bl" />
@@ -1825,7 +1829,7 @@ function PeopleConsoleContent({
             <div className="frame-in mat-leather p-[var(--s5)]">
               <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                 <div>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
+                  <h2 ref={slipHeading} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)', scrollMarginTop: 'min(280px, 40vh)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
                     // A login just made is not on the member list this page holds yet.
                     ?? (rosterById.get(createdAthlete.athleteId ?? '')?.full_name?.trim() || 'this athlete')}</h2>
                   <p className="t-body mt-[var(--s2)]">
@@ -1838,7 +1842,7 @@ function PeopleConsoleContent({
                 </button>
               </div>
 
-              <dl className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2">
+              <dl data-own={desk ? true : undefined} className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2">
                 <div className="mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)]">
                   <dt className="t-label">Sign-in ID</dt>
                   <dd className="t-data t-data--lg mt-[var(--s2)]">{createdAthlete.accountId}</dd>
@@ -1893,7 +1897,10 @@ function PeopleConsoleContent({
           </div>
         )}
 
-        <nav className="mat-leather flex flex-wrap gap-[var(--s2)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s2)]">
+        <nav
+          data-own={desk ? true : undefined}
+          className={desk ? s.tabs : 'mat-leather flex flex-wrap gap-[var(--s2)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s2)]'}
+        >
           {([
             ['people', `Everyone${members.length ? ` (${members.length})` : ''}`],
             ['invite-staff', 'Add Coach, Staff Or Guardian'],
@@ -1903,7 +1910,8 @@ function PeopleConsoleContent({
               key={key}
               type="button"
               onClick={() => setTab(key)}
-              className={`min-h-[44px] flex-1 rounded-[var(--r-md)] border px-[var(--s4)] text-[length:var(--t-sm)] font-bold uppercase tracking-[0.1em] transition ${
+              aria-current={desk && tab === key ? 'true' : undefined}
+              className={desk ? s.tab : `min-h-[44px] flex-1 rounded-[var(--r-md)] border px-[var(--s4)] text-[length:var(--t-sm)] font-bold uppercase tracking-[0.1em] transition ${
                 tab === key
                   ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
                   : 'border-transparent bg-transparent text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
@@ -1981,7 +1989,7 @@ function PeopleConsoleContent({
               </div>
             )}
 
-            <div className="frame">
+            <div className={desk ? s.roster : 'frame'}>
               <span className="rivet rivet--tl" />
               <span className="rivet rivet--tr" />
               <span className="rivet rivet--bl" />
@@ -1992,7 +2000,7 @@ function PeopleConsoleContent({
                   what an office keeps a register on. .pap rides along because
                   .mat-paper restates the t-* inks for a light ground and .pap
                   restates the .empty ones, and the empty roster lives here. */}
-              <div className="frame-in mat-paper pap">
+              <div className={desk ? undefined : 'frame-in mat-paper pap'}>
               {loading ? (
                 <p className="t-body p-[var(--s5)]">Loading your gym roster...</p>
               ) : members.length === 0 && !membersAvailable ? (
@@ -2059,8 +2067,10 @@ function PeopleConsoleContent({
                 {/* The scroller is a child of .frame-in, which sets
                    overflow:hidden unlayered -- a layered overflow-x utility on
                    the same element would never win. */}
-                <div className="overflow-x-auto">
-                <table className="ledger">
+                {/* In the new look the same table is a rack of time cards (FrontDesk.module.css). Its roles are
+                    written out because a browser drops them from a table that is not laid out as one. */}
+                <div className={desk ? undefined : 'overflow-x-auto'}>
+                <table role="table" className={desk ? s.rack : 'ledger'}>
                   {/* The caption is as wide as the table, and the table scrolls
                      inside this box at phone widths, so the title was cut off
                      at the screen edge (#1482 item 5). The text stays put while
@@ -2076,19 +2086,19 @@ function PeopleConsoleContent({
                             : ''}`}
                     </span>
                   </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Person</th>
-                      <th scope="col">Role</th>
-                      <th scope="col">Sign-in</th>
-                      <th scope="col">Sees</th>
-                      <th scope="col">Actions</th>
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th role="columnheader" scope="col">Person</th>
+                      <th role="columnheader" scope="col">Role</th>
+                      <th role="columnheader" scope="col">Sign-in</th>
+                      <th role="columnheader" scope="col">Sees</th>
+                      <th role="columnheader" scope="col">Actions</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody role="rowgroup">
                   {matchingIds.size === 0 && (
-                    <tr>
-                      <td colSpan={5}>
+                    <tr role="row" data-paper={desk ? true : undefined}>
+                      <td role="cell" colSpan={5}>
                         {rosterRole === 'all'
                           ? 'No one on the roster matches. Clear the box to see everyone.'
                           : 'No one on the roster matches. Clear the box or choose All roles.'}
@@ -2107,8 +2117,8 @@ function PeopleConsoleContent({
                     const unidentified = member.role === 'athlete' && !rosterAvailable;
 
                     return (
-                      <tr key={member.account_id}>
-                        <td>
+                      <tr key={member.account_id} role="row" data-paper={desk ? true : undefined}>
+                        <td role="cell" data-what="Person">
                           <span className="font-bold">{personLabel(member.account_id)}</span>
                           {canCarryStaffDisplayName(member.role) && (
                             <div className="mt-[var(--s1)] text-[length:var(--t-xs)]">
@@ -2190,8 +2200,8 @@ function PeopleConsoleContent({
                             </div>
                           )}
                         </td>
-                        <td>{roleLabel(member.role)}</td>
-                        <td>
+                        <td role="cell" data-what="Role">{roleLabel(member.role)}</td>
+                        <td role="cell" data-what="Sign-in">
                           <span
                             className={`badge ${
                               status.tone === 'ok' ? 'badge--cleared' : 'badge--restricted'
@@ -2201,7 +2211,7 @@ function PeopleConsoleContent({
                             {status.label}
                           </span>
                         </td>
-                        <td>
+                        <td role="cell" data-what="Sees">
                           {/* Exactly which children this adult can open. A
                               guardian row without it says nothing about the
                               only thing the account does. */}
@@ -2361,7 +2371,7 @@ function PeopleConsoleContent({
                           )}
                         </td>
 
-                        <td>
+                        <td role="cell" data-what="Actions">
                           <div className="flex flex-col items-start gap-[var(--s2)]">
                             {/* Not while a switched-off athlete's row shows
                                 Reactivate (OD-2026-11-19-025, Overwatch Q2 A):
@@ -2857,11 +2867,12 @@ function PeopleConsoleContent({
                 {busy ? 'Adding...' : 'Add To My Gym'}
               </button>
             )}
+            <WaitingInvitations asked={askedCount} onTooLate={() => void load()} />
           </form>
         )}
 
         {tab === 'add-athlete' && (
-          <form onSubmit={addAthlete} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <form data-kept="" onSubmit={addAthlete} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
             <div>
               <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Add an athlete</h2>
               <p className="t-body mt-[var(--s3)]">
@@ -3248,6 +3259,58 @@ function PeopleConsoleContent({
             </button>
           </form>
         )}
+      </>
+  );
+
+  if (desk) {
+    return (
+      <FrontDeskRoom
+        intro={intro}
+        links={deskLinks}
+        today={<><GymOfficeSafetyStrip /><OnTheFloorStaffLine /></>}
+        officePages={officePages}
+      >
+        {work}
+      </FrontDeskRoom>
+    );
+  }
+
+  return (
+    /* ge-frontoffice: Golden Era Visual 007 scope. This class is the ONLY
+       change on this route -- the plank wall, the nameplate tab plaques, the
+       screwed register frame and the ruled paper all live in scoped CSS under
+       .ge-frontoffice in design-system/current/ppbf-golden-era.css, so every
+       control, gate and role check on this console is untouched. It sits on
+       the authorised console only: WrongRoleNotice and the loading state stay
+       outside the scope on purpose. */
+    <main className="ge-frontoffice room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
+      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
+        <header className="relative mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          {/* The desk lamp over the roster. .lamp draws the shade and the pool
+              of light under it, and had no app usage at all. */}
+          <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
+          <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
+            <div>
+              <p className="t-eyebrow">People</p>
+              <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Gym Office</h1>
+              <p className="t-body mt-[var(--s3)]">
+                {intro}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-[var(--s3)]">
+              {deskLinks}
+            </div>
+          </div>
+          {officePages}
+        </header>
+
+        {/* The admin's morning safety check, from home (lane U2, audit UX-A A-2). */}
+        <GymOfficeSafetyStrip />
+
+        {/* Who is on the floor now (lane W4-3, FN-3; Jason Q3.3 A): names only, read once on open. */}
+        <OnTheFloorStaffLine />
+
+        {work}
       </div>
     </main>
   );

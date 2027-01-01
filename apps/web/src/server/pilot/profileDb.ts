@@ -203,10 +203,15 @@ export async function getSubjectIdentity(
     staff_display_name: string | null;
     created_at: string;
   }>(
-    `select a.account_id, a.athlete_id, a.login_email,
-            ${storedStaffNameSql('a.organization_id', 'a.account_id')} as staff_display_name, a.created_at
+    // The login's athlete_id belongs to its home gym: in another gym the same
+    // id is another child, so it is read only where this gym is the home.
+    `select a.account_id, case when a.organization_id = $1 then a.athlete_id end as athlete_id, a.login_email,
+            ${storedStaffNameSql('$1', 'a.account_id')} as staff_display_name, a.created_at
      from pilot.accounts a
-     where a.organization_id = $1 and a.account_id = $2
+     where a.account_id = $2
+       and (a.organization_id = $1
+            or exists (select 1 from pilot.organization_memberships om
+                        where om.account_id = a.account_id and om.organization_id = $1 and om.active_flag))
        -- Scope B: a deleted person is nobody here. The same predicate the
        -- portrait review queue reads (listPendingReviewPortraits): the login
        -- is not marked deleted, and neither is the athlete record it holds,

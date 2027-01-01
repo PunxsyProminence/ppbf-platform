@@ -327,7 +327,7 @@ function emptyShadowCounts() {
     shadowFlaggedConversations: 0, shadowFlaggedMessagesDeleted: 0,
     shadowGymMessagesScrubbed: 0, shadowGymTitlesScrubbed: 0, shadowGymFeedbackScrubbed: 0,
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
-    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, shadowGymBehaviourNotesScrubbed: 0,
+    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, improvementDrafts: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
@@ -379,12 +379,60 @@ function namePattern(names, gymWide = false) {
   return `\\m(${[...parts].sort((a, b) => b.length - a.length).join('|')})\\M`;
 }
 
-async function deleteShadowOperationalRows(client, tables, accountIds) {
+/**
+ * The login one gym's closed side came from (loginLeavesGym.ts closedSideOfSql),
+ * or null for an ordinary login, or once that login is gone. Refused when the
+ * person is in that gym again: what they wrote before and since cannot be told apart.
+ */
+async function loginThatLivesOn(client, accountId, organizationId) {
+  const found = (await client.query(
+    `select o.account_id,
+            exists (select 1 from pilot.organization_memberships m where m.account_id = o.account_id and m.organization_id = $2)
+              or exists (select 1 from pilot.parents p where p.account_id = o.account_id and p.organization_id = $2) as here_again
+       from pilot.accounts o where $1 like 'closed-' || md5(o.account_id) || '-%'`,
+    [accountId, organizationId],
+  )).rows[0];
+  if (found?.here_again) throw Object.assign(new Error('the person is in this gym again'), { constraint: 'person_here_again' });
+  return found?.account_id ?? null;
+}
+
+/**
+ * What deleting an account row does to the rows that name it, done to one gym's
+ * rows for a login that lives on: each foreign key's own rule, read from the
+ * catalog, so a new table is covered on the day it is added. A rule that would
+ * have refused the ordinary deletion refuses here too, and the caller's savepoint
+ * puts everything back.
+ */
+async function purgeOneGymsSide(client, accountId, organizationId) {
+  const rules = (await client.query(
+    `select c.conname, format('%I.%I', n.nspname, r.relname) as "table", format('%I', a.attname) as "column", c.confdeltype as rule
+       from pg_constraint c
+       join pg_class r on r.oid = c.conrelid
+       join pg_namespace n on n.oid = r.relnamespace
+       join lateral unnest(c.conkey, c.confkey) as k(here, there) on true
+       join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.here
+       join pg_attribute f on f.attrelid = c.confrelid and f.attnum = k.there and f.attname = 'account_id'
+      where c.contype = 'f' and c.confrelid = 'pilot.accounts'::regclass
+        and exists (select 1 from pg_attribute o where o.attrelid = c.conrelid and o.attname = 'organization_id' and not o.attisdropped)
+      order by c.confdeltype = 'n', r.relname, a.attname`,
+  )).rows;
+  for (const { conname, table, column, rule } of rules) {
+    const theirs = `where organization_id = $1 and ${column} = $2`;
+    const params = [organizationId, accountId];
+    if (rule === 'c') await client.query(`delete from ${table} ${theirs}`, params);
+    else if (rule === 'n') await client.query(`update ${table} set ${column} = null ${theirs}`, params);
+    else if ((await client.query(`select 1 from ${table} ${theirs} limit 1`, params)).rowCount) {
+      throw Object.assign(new Error('a row of that gym still names the login'), { constraint: conname });
+    }
+  }
+}
+
+async function deleteShadowOperationalRows(client, tables, accountIds, organizationId = null) {
   const counts = { shadowProfiles: 0, shadowJobs: 0, shadowBuckets: 0, shadowSnapshots: 0 };
   if (accountIds.length === 0) return counts;
   for (const [table, key] of SHADOW_OPERATIONAL_TABLES) {
     if (!tables[key]) continue;
-    const deleted = await client.query(`delete from pilot.${table} where account_id = any($1::text[])`, [accountIds]);
+    const deleted = await client.query(`delete from pilot.${table} where account_id = any($1::text[]) and ($2::text is null or organization_id = $2)`, [accountIds, organizationId]);
     counts[key] += deleted.rowCount ?? 0;
   }
   return counts;
@@ -1310,7 +1358,7 @@ async function deidentifyShadowChatAudit(client, tables, people) {
   const subjects = new Map();
   for (const person of people) {
     for (const accountId of person.accountIds) {
-      const entry = logins.get(accountId) ?? { accountId, token: person.token, names: [] };
+      const entry = logins.get(accountId) ?? { accountId, token: person.token, names: [], onlyGym: person.onlyGym ?? null };
       entry.names.push(...person.names);
       logins.set(accountId, entry);
     }
@@ -1335,10 +1383,12 @@ async function deidentifyShadowChatAudit(client, tables, people) {
     subjectRows.map((row) => row.athleteId),
     subjectRows.map((row) => row.token),
     subjectRows.map((row) => row.pattern),
+    loginRows.map((row) => row.onlyGym),
   ];
   const matched = `
     from pilot.shadow_chat_audit a2
-    left join unnest($1::text[], $2::text[], $3::text[]) as l(account_id, token, pattern) on l.account_id = a2.user_id
+    left join unnest($1::text[], $2::text[], $3::text[], $8::text[]) as l(account_id, token, pattern, only_gym)
+      on l.account_id = a2.user_id and (l.only_gym is null or l.only_gym = a2.organization_id)
     left join unnest($4::text[], $5::text[], $6::text[], $7::text[]) as s(organization_id, athlete_id, token, pattern)
       on s.organization_id = a2.organization_id and s.athlete_id = a2.athlete_id
     where l.account_id is not null
@@ -1455,6 +1505,22 @@ async function deidentifyBehaviourObservationsDrafts(client, tables, athlete, to
   const result = await client.query(
     `update pilot.behaviour_observations_drafts
         set athlete_id = $3, video_session_id = null, clip_sha256 = null, run_file_sha256 = null, deidentified_at = now()
+      where organization_id = $1 and athlete_id = $2`,
+    [athlete.organization_id, athlete.athlete_id, token],
+  );
+  return result.rowCount ?? 0;
+}
+
+/* The lists of options a coach asked for (pilot.improvement_drafts, ALGO-IMPROVE slice 12) take the same
+   token; the limit rows (which the audit log ties to the athlete), the request key, the gap and the decision
+   go, and the time is cut to the day, as for chat rows: an outcome's is its decision's audit row's. Their own
+   rules keep words out. Before the athlete row goes, whose trigger deletes a list still naming them. */
+async function deidentifyImprovementDrafts(client, tables, athlete, token) {
+  if (!tables.improvementDrafts) return 0;
+  const result = await client.query(
+    `update pilot.improvement_drafts
+        set athlete_id = $3, limit_rows = null, request_key = null, gap_id = null, decision_id = null,
+            created_at = date_trunc('day', created_at), deidentified_at = now()
       where organization_id = $1 and athlete_id = $2`,
     [athlete.organization_id, athlete.athlete_id, token],
   );
@@ -1733,6 +1799,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const behaviourHere = await deidentifyBehaviourObservations(client, tables, athlete, token, knownNames);
       const windowsHere = await deidentifyBehaviourObservationsWindows(client, tables, athlete, token);
       const draftsHere = await deidentifyBehaviourObservationsDrafts(client, tables, athlete, token);
+      const improvementDraftsHere = await deidentifyImprovementDrafts(client, tables, athlete, token);
       const removed = await client.query(
         'delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id',
         key,
@@ -1757,6 +1824,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       shadowHere.behaviourObservations = behaviourHere;
       shadowHere.behaviourObservationsWindows = windowsHere;
       shadowHere.behaviourObservationsDrafts = draftsHere;
+      shadowHere.improvementDrafts = improvementDraftsHere;
       if (removed.rows.length > 0) {
         for (const login of linked.rows) {
           /* A retired athlete login keeps only what refusing its sign-in needs:
@@ -2169,6 +2237,11 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
         : [];
       const guardianGym = (await client.query('select organization_id from pilot.accounts where account_id = $1', [accountId]))
         .rows[0]?.organization_id ?? null;
+      // One gym's closed side: what the person wrote or read in that gym names the
+      // login that lives on, so both ids are purged, in that gym only.
+      const livesOn = await loginThatLivesOn(client, accountId, guardianGym);
+      const logins = livesOn ? [accountId, livesOn] : [accountId];
+      const onlyGym = livesOn ? guardianGym : null;
       // Their guardian record ids, while the record exists (deleteShadowEvents).
       // `par-<account>` is how a guardian record id is minted, but a record
       // moved to a new login keeps its id (guardianLoginMove.ts): then it is
@@ -2271,15 +2344,19 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       // The guardian's SHADOW memory corrections: deleted here rather than left
       // to the account foreign key's cascade, so the audit row can count them.
       const corrections = tables.corrections
-        ? await client.query('delete from pilot.shadow_chat_memory_corrections where account_id = $1', [accountId])
+        ? await client.query(
+          'delete from pilot.shadow_chat_memory_corrections where account_id = any($1::text[]) and ($2::text is null or organization_id = $2)',
+          [logins, onlyGym],
+        )
         : { rowCount: 0 };
       // The guardian's SHADOW rows (SHADOW_OPERATIONAL_TABLES): their own turns
       // only; a turn about their child is tokened by the child's purge.
-      const shadowHere = await deleteShadowOperationalRows(client, tables, [accountId]);
+      const shadowHere = await deleteShadowOperationalRows(client, tables, logins, onlyGym);
       Object.assign(shadowHere, await deidentifyShadowChatAudit(client, tables, [{
         organizationId: guardianGym,
         token: anonymousToken(),
-        accountIds: [accountId],
+        accountIds: logins,
+        onlyGym,
         subjects: guardianChildren.map((child) => ({ ...child, token: null })),
         names: guardianNames,
       }]));
@@ -2289,11 +2366,11 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const feedbackToken = anonymousToken();
       const receiptToken = anonymousToken();
       Object.assign(shadowHere, await deidentifyFlaggedConversations(
-        client, tables, [accountId], null, receiptToken, guardianNames,
+        client, tables, logins, onlyGym, receiptToken, guardianNames,
       ));
-      Object.assign(shadowHere, await deidentifyFeedbackNotes(client, tables, [accountId], feedbackToken, null));
+      Object.assign(shadowHere, await deidentifyFeedbackNotes(client, tables, logins, feedbackToken, onlyGym));
       Object.assign(shadowHere, await deidentifyLoginShadowRows(
-        client, tables, [accountId], feedbackToken, receiptToken, null,
+        client, tables, logins, feedbackToken, receiptToken, onlyGym,
       ));
       // The guardian's own unanswered SHADOW questions (F-054), by the account
       // that filed them: a parent's words about their child are the parent's
@@ -2303,16 +2380,17 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
           `delete from pilot.shadow_research_requirements
             where source_event_name = 'shadow_unanswered_question'
               and source_entity_type = 'shadow_asker_question'
-              and created_by_account_id = $1`,
-          [accountId],
+              and created_by_account_id = any($1::text[]) and ($2::text is null or organization_id = $2)`,
+          [logins, onlyGym],
         )
         : { rowCount: 0 };
       Object.assign(shadowHere, await scrubGymNotes(client, tables, guardianGym, guardianNames));
       const guardianRefs = {
-        organizationId: null, accountIds: [accountId], athleteId: null, parentIds: guardianParentIds, recordIds: [],
+        organizationId: onlyGym, accountIds: logins, athleteId: null, parentIds: guardianParentIds, recordIds: [],
       };
       shadowHere.shadowEventsDeleted = await deleteShadowEvents(client, tables, guardianRefs);
       shadowHere.shadowTelemetryDeleted = await deleteShadowTelemetry(client, tables, guardianRefs);
+      if (livesOn) await purgeOneGymsSide(client, livesOn, onlyGym);
       await client.query('delete from pilot.accounts where account_id = $1', [accountId]);
       await client.query('release savepoint purge_account');
       accountsDeleted += 1;
@@ -2387,6 +2465,7 @@ function shadowCountsFor(shadow, prefix, suffix) {
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservations,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_windows${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsWindows,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsDrafts,
+    [`${prefix.replace('delete_', 'deidentify_')}improvement_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.improvementDrafts,
   };
 }
 
@@ -2496,6 +2575,7 @@ async function main() {
               to_regclass('pilot.behaviour_observations') is not null as "behaviourObservations",
               to_regclass('pilot.behaviour_observations_windows') is not null as "behaviourObservationsWindows",
               to_regclass('pilot.behaviour_observations_drafts') is not null as "behaviourObservationsDrafts",
+              to_regclass('pilot.improvement_drafts') is not null as "improvementDrafts",
               exists (select 1 from information_schema.columns
                        where table_schema = 'pilot' and table_name = 'shadow_near_misses'
                          and column_name = 'athlete_note') as "painReportNotes",

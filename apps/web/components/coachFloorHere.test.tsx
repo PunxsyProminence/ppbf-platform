@@ -17,6 +17,9 @@ import React from 'react';
 
 import CoachFloorFocus, { type CoachFloorFocusProps, type RegisterMark, type ShownClass } from './CoachFloorFocus';
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -286,6 +289,7 @@ const hereNames = () => Array.from(rack().querySelectorAll('.cb-tag--here')).map
 
 describe('the workspace holds one floor read for the board and the line', () => {
   it('the board\'s Here names and the line\'s names are the same set, including someone missing from the roster', async () => {
+    wearTheOldLook();
     jest.useFakeTimers({ now: NOON });
     const fetchMock = workspaceFetch({
       floor: () => json({ ok: true, day: '2026-12-14', athletes: [{ athlete_id: 'reg', full_name: 'Rae Registered' }, { athlete_id: 'new', full_name: 'Zed Newcomer' }] }),
@@ -356,6 +360,7 @@ describe('the workspace holds one floor read for the board and the line', () => 
   });
 
   it('an answer that cannot be taken apart is a failed read, and Try again is not left stuck', async () => {
+    wearTheOldLook();
     jest.useFakeTimers({ now: NOON });
     const broken = { ok: true, get athletes(): never { throw new Error('unreadable'); } };
     workspaceFetch({ floor: () => json(broken) });
@@ -367,6 +372,7 @@ describe('the workspace holds one floor read for the board and the line', () => 
   });
 
   it('an older answer landing late is dropped', async () => {
+    wearTheOldLook();
     jest.useFakeTimers({ now: NOON });
     let release: (r: Response) => void = () => {};
     let call = 0;
@@ -390,6 +396,7 @@ describe('the workspace holds one floor read for the board and the line', () => 
   });
 
   it('the strip\'s Try again reads the floor and the classes line again, together', async () => {
+    wearTheOldLook();
     jest.useFakeTimers({ now: NOON });
     let fail = true;
     const fetchMock = workspaceFetch({ floor: () => (fail ? json({ ok: false }, 500) : json({ ok: true, day: '2026-12-14', athletes: [] })) });

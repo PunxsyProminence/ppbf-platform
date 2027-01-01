@@ -233,6 +233,9 @@ describe('coach session plans page', () => {
     render(<CoachSessionScriptsPage />);
 
     expect(await screen.findByText('Light technical contact in 1 of 7 blocks')).toBeInTheDocument();
+    // A plan that holds contact stays clean while the gym wears, by its blocks or by its stored words alone.
+    expect(screen.getByText('Light technical contact in 1 of 7 blocks')).toHaveAttribute('data-kept');
+    expect(screen.getByText('contact')).toHaveAttribute('data-kept');
     expect(screen.getByText('contact')).toBeInTheDocument();
   });
 

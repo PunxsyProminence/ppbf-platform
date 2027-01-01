@@ -376,7 +376,7 @@ export default function DrillEditForm({
   );
 
   return (
-    <section aria-labelledby={id('heading')} className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
+    <section data-kept="" aria-labelledby={id('heading')} className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
       <h2 id={id('heading')} ref={headingRef} tabIndex={-1} className="t-command text-[length:var(--t-lg)]">Edit {drill.name}</h2>
 
       {/* Nothing can be typed while a save runs: it would not be in the save. */}
