@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-31-002 | 2026-12-31 | Someone the platform owner adds to a second gym must accept too | PRIMARY |  | yes |
 | OD-2026-12-31-001 | 2026-12-31 | A person must accept before a gym's admin adds them to that gym | PRIMARY |  | yes |
 | OD-2026-12-30-001 | 2026-12-30 | Each gym's admin may add someone who already has a login; a coach one gym switches off stays on in the other | PRIMARY |  | yes |
 | OD-2026-12-28-002 | 2026-12-28 | A gym removes a guardian only from itself; the login goes away once no gym uses it | PRIMARY |  | yes |
@@ -836,6 +837,24 @@ and should not try to.
 
 ---
 
+## OD-2026-12-31-002 -- Someone the platform owner adds to a second gym must accept too
+
+**Provenance: PRIMARY.** Jason's typed message on 2026-12-31 in the claude.ai chat session that built PR #3233, read directly in that session at about 02:30 UTC on 2027-01-01.
+
+Asked: "when you add someone yourself, should they have to accept too? Right now, your own add puts them in straight away. I'd make it the same for everyone, so nobody lands in a gym without knowing."
+
+Jason, whole message: *"Go with your recommendations, then list the steps we need to do to get it operational"*
+
+**Ruling:** the platform owner's own add waits for the person's yes, as a gym admin's does (OD-2026-12-31-001).
+
+**Applied as:** the owner's two forms, invite by email and set a membership, ask anyone who is active in another open gym, their login switched off or not. Someone no open gym has is set straight away as before. So is a role change inside a gym they are already in. Switching off someone who is only asked takes the question back; someone in both gyms is switched off in that gym alone, as in OD-2026-12-30-001 (the whole login has its own switch). Those lines are the lane's, not the ruling's. `GYM2_PLAN.md`, 1c.
+
+**Not ruled here:** how long an unanswered invitation lasts; whether a gym is told that someone said no; whether a gym that had switched someone off, asked them back and was told no may still switch them on.
+
+**Status:** recorded 2026-12-31 by PR.
+
+---
+
 ## OD-2026-12-31-001 -- A person must accept before a gym's admin adds them to that gym
 
 **Provenance: PRIMARY.** Jason's typed message on 2026-12-31 in the claude.ai chat session that built PR #3222, read directly in that session at about 06:09 UTC.
@@ -846,9 +865,9 @@ Jason, whole message: *"Yes"*
 
 **Ruling:** when a gym's admin adds someone who already has a login (OD-2026-12-30-001), the person is not in that gym until they accept.
 
-**Applied as:** `gymInvitations.ts`, for coaches and staff a gym's own admin asks. `GYM2_PLAN.md`, 1c, says what is left.
+**Applied as:** `gymInvitations.ts`, for coaches, staff and volunteers a gym's own admin asks. `GYM2_PLAN.md`, 1c, says what is left.
 
-**Not ruled here:** whether the platform owner's own add also waits for the person; how long an unanswered invitation lasts; whether a gym is told that someone said no.
+**Not ruled here:** whether the platform owner's own add also waits for the person (ruled since: OD-2026-12-31-002); how long an unanswered invitation lasts; whether a gym is told that someone said no.
 
 **Status:** recorded 2026-12-31 by PR.
 

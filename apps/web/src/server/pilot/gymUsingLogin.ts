@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 
 import type { PilotRole } from './contracts';
 import { requiredCredentialFor } from './credentialPolicy';
+import { accountDeletedSql } from './deletedAccountSignIn';
 
 // Which other gym uses a login, and the steps for a login that leaves one gym and
 // stays in another. On their own, so that signing in, inviting or switching
@@ -38,6 +39,31 @@ export async function otherGymUsingLogin(
      order by after, active_flag desc, created_at, organization_id
      limit 1`,
     [accountId, organizationId],
+  );
+  return found.rows[0] ?? null;
+}
+
+/**
+ * Another gym that has the login as one of its people now, or null; an open one
+ * first, and with `openOnly` no other. Narrower than otherGymUsingLogin: that
+ * one asks who would lose something by a deletion, this one whose person it is,
+ * whether or not the login is switched off as a whole.
+ */
+export async function gymUsingLoginNow(
+  client: PoolClient,
+  accountId: string,
+  organizationId: string,
+  { openOnly }: { openOnly: boolean },
+): Promise<GymUsingLogin | null> {
+  const found = await client.query<GymUsingLogin>(
+    `select m.organization_id, m.role, true as active
+       from pilot.organization_memberships m
+       join pilot.organizations o on o.organization_id = m.organization_id and (o.status = 'active' or not $3::boolean)
+       join pilot.accounts a on a.account_id = m.account_id and not ${accountDeletedSql('a')}
+      where m.account_id = $1 and m.organization_id <> $2 and m.active_flag
+      order by (o.status = 'active') desc, m.created_at, m.organization_id
+      limit 1`,
+    [accountId, organizationId, openOnly],
   );
   return found.rows[0] ?? null;
 }

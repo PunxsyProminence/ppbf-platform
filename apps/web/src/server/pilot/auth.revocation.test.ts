@@ -36,6 +36,13 @@ function revokeCalls() {
   return currentClient.query.mock.calls.filter(([sql]) => sql.includes('pilot.session_tokens') && sql.includes('revoked_at'));
 }
 
+/** Every query matches the account, and no other gym has the person. */
+function oneGymLogin() {
+  currentClient.query.mockImplementation(async (sql: string) => (
+    { rows: sql.includes('from pilot.organization_memberships m') ? [] : [{ account_id: 'acct-1', at_home: true, on: true, login_on: true }] }
+  ));
+}
+
 function membershipCalls() {
   return currentClient.query.mock.calls.filter(([sql]) => sql.includes('pilot.organization_memberships') && sql.includes('insert'));
 }
@@ -96,20 +103,20 @@ describe('session revocation after provider/role/organization changes', () => {
     ['a role change on an existing membership', 'organization_admin', true],
     ['reactivating a membership', 'coach', true],
   ])('upsertOrganizationMembership always revokes sessions: %s', async (_label, role, activeFlag) => {
-    currentClient.query.mockResolvedValue({ rows: [{ account_id: 'acct-1' }] });
+    oneGymLogin();
     await upsertOrganizationMembership('acct-1', 'org-1', role as never, activeFlag);
     expect(revokeCalls()).toHaveLength(1);
     expect(revokeCalls()[0][1]).toEqual(['acct-1']);
   });
 
   test('upsertOrganizationMembership revokes sessions on deactivation', async () => {
-    currentClient.query.mockResolvedValue({ rows: [{ account_id: 'acct-1' }] });
+    oneGymLogin();
     await upsertOrganizationMembership('acct-1', 'org-1', 'coach', false);
     expect(revokeCalls()).toHaveLength(1);
   });
 
   test('an old session bound to organization A is revoked when a role is assigned to the same account in organization B (prevents cross-organization privilege inheritance)', async () => {
-    currentClient.query.mockResolvedValue({ rows: [{ account_id: 'acct-1' }] });
+    oneGymLogin();
     await upsertOrganizationMembership('acct-1', 'org-B', 'organization_admin', true);
     // revokeAllSessionsForAccountTx revokes by account_id alone (every
     // session for this account, in every organization) -- specifically

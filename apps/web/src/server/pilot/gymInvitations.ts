@@ -1,5 +1,7 @@
+import type { PoolClient } from 'pg';
+
 import { writePilotAuditEvent } from './audit';
-import type { PilotPrincipal } from './auth';
+import { MUST_ACCEPT_FIRST, upsertOrganizationMembership, type PilotPrincipal } from './auth';
 import type { AuthProvider } from './authProviders';
 import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
@@ -7,20 +9,25 @@ import { accountDeletedSql } from './deletedAccountSignIn';
 import { ConflictError, NotFoundError } from './errors';
 import { gymOpensTo, gymRefusal } from './gymSwitch';
 import { GUARDIAN_IN_ANOTHER_GYM_SQL } from './gymUsingLogin';
+import { createVolunteer } from './volunteers';
 
 /**
  * Adding someone who already has a login (GYM2_PLAN.md 1c). Each gym's admin may
- * (OD-2026-12-30-001), and the person is in that gym only once they accept
- * (OD-2026-12-31-001). A row of pilot.gym_invitations is a question that is
+ * (OD-2026-12-30-001), and so may the platform owner, in any gym. Either way the
+ * person is in that gym only once they accept (OD-2026-12-31-001 and -002). A row of pilot.gym_invitations is a question that is
  * still open and gives no access; the membership is written by the person's own
  * answer and by nothing here before it. Any other write of their membership in
  * that gym closes the question (the table's migration, a trigger).
  */
 
-/** What may be asked for today. Not a parent: a guardian's login is used in one gym until a deletion can clear one gym's side of it. */
-const ASKABLE_ROLES = ['coach', 'staff'] as const;
-export type AskableRole = (typeof ASKABLE_ROLES)[number];
-export const isAskableRole = (role: string): role is AskableRole => (ASKABLE_ROLES as readonly string[]).includes(role);
+/** What a gym's own admin may ask for. Not a parent: a guardian's login is used in one gym until a deletion can clear one gym's side of it. */
+const ASKABLE_ROLES = ['coach', 'staff', 'volunteer'] as const;
+export const isAskableRole = (role: string): role is (typeof ASKABLE_ROLES)[number] => (ASKABLE_ROLES as readonly string[]).includes(role);
+
+/** What the platform owner may ask for (OD-2026-12-31-002), and so all that an answer can accept. */
+const OWNER_ASKABLE_ROLES = ['organization_admin', 'board', 'coach', 'staff', 'volunteer'] as const;
+export type InvitedRole = (typeof OWNER_ASKABLE_ROLES)[number];
+export const isOwnerAskableRole = (role: string): role is InvitedRole => (OWNER_ASKABLE_ROLES as readonly string[]).includes(role);
 
 /** One answer whether it was answered, taken back, or was never there. */
 export const INVITATION_GONE = 'That invitation is no longer open.';
@@ -53,49 +60,57 @@ async function noneBeforeTheTable<T>(rows: Promise<T[]>): Promise<T[]> {
 }
 
 /**
- * Asks the person at that address to join the admin's gym. False when no login
- * there can be asked: the caller then gives its one neutral refusal, which
+ * Asks the person, found by their address or (by the platform owner) by their
+ * login, to join that gym. Which gym and which role the asker may ask for is
+ * the route's to check. False when no login there can be asked: the caller then gives its one neutral refusal, which
  * does not say why. Asking again replaces the open question.
  *
  * A login that is switched off is asked like any other, though it cannot answer
  * until it is on. Refusing it would tell this gym, asked twice, when another
- * one switched the person off.
+ * one switched the person off. Only the platform owner is told (`loginOff`).
  */
-export async function askToJoin(admin: PilotPrincipal, loginEmail: string, role: AskableRole): Promise<boolean> {
-  const email = normal(loginEmail);
+export async function askToJoin(
+  asker: PilotPrincipal,
+  organizationId: string,
+  who: { loginEmail: string } | { accountId: string },
+  role: InvitedRole,
+): Promise<{ loginOff: boolean } | false> {
+  const [column, value] = 'accountId' in who ? ['a.account_id', who.accountId] : ['lower(a.login_email)', normal(who.loginEmail)];
   return withTransaction(async (client) => {
     // Held first, so an answer to the last question is either in by now, and
     // seen below, or waits and finds this one.
-    const login = (await client.query<{ account_id: string; at_home: boolean; askable: boolean }>(
-      `select a.account_id, a.organization_id = $1 as at_home, (${askableLoginSql}) as askable
-         from pilot.accounts a where lower(a.login_email) = $2 for no key update`,
-      [admin.organizationId, email],
+    const login = (await client.query<{ account_id: string; email: string | null; at_home: boolean; askable: boolean; off: boolean }>(
+      `select a.account_id, lower(a.login_email) as email, a.organization_id = $1 as at_home, (${askableLoginSql}) as askable, not a.active_flag as off
+         from pilot.accounts a where ${column} = $2 for no key update`,
+      [organizationId, value],
     )).rows[0];
     if (!login) return false;
     const here = await client.query(
       'select 1 from pilot.organization_memberships where account_id = $1 and organization_id = $2 and active_flag',
-      [login.account_id, admin.organizationId],
+      [login.account_id, organizationId],
     );
     if (here.rows.length > 0) {
-      throw new ConflictError('This person is already in your gym.', 'ALREADY_IN_THIS_GYM');
+      throw new ConflictError('This person is already in this gym.', 'ALREADY_IN_THIS_GYM');
     }
-    if (login.at_home || !login.askable) return false;
+    // The question goes to an address, so a login without one cannot be asked.
+    const { email } = login;
+    if (login.at_home || !login.askable || !email) return false;
     const asked = await client.query(
       `insert into pilot.gym_invitations (organization_id, account_id, invited_email, role, invited_by_account_id)
        select o.organization_id, $2, $3, $4, $5 from pilot.organizations o where o.organization_id = $1 and o.status = 'active'
        on conflict (organization_id, account_id) do update
          set invited_email = excluded.invited_email, role = excluded.role,
              invited_by_account_id = excluded.invited_by_account_id, invited_at = now()`,
-      [admin.organizationId, login.account_id, email, role, admin.accountId],
+      [organizationId, login.account_id, email, role, asker.accountId],
     );
     if (asked.rowCount !== 1) return false;
     await writePilotAuditEvent({
       event_type: 'create',
-      actor_account_id: admin.accountId,
-      actor_role: admin.role,
-      ...questionRecord(admin.organizationId, email, 'gym_invitation_sent', role),
+      actor_account_id: asker.accountId,
+      actor_role: asker.role,
+      ...questionRecord(organizationId, email, 'gym_invitation_sent', role),
     }, client);
-    return true;
+    return { loginOff: login.off };
   });
 }
 
@@ -105,7 +120,7 @@ export interface SentInvitation {
   invited_at: Date;
 }
 
-/** The gym's open questions, by the address its admin typed: nothing else about the person is this gym's yet. */
+/** The gym's open questions, its own and the platform owner's to join it, by address alone: nothing else about the person is this gym's yet. */
 export async function listSentInvitations(organizationId: string): Promise<SentInvitation[]> {
   return noneBeforeTheTable(query<SentInvitation>(
     `select invited_email as login_email, role, invited_at
@@ -114,23 +129,95 @@ export async function listSentInvitations(organizationId: string): Promise<SentI
   ));
 }
 
-export async function withdrawInvitation(admin: PilotPrincipal, loginEmail: string): Promise<void> {
-  const email = normal(loginEmail);
-  await withTransaction(async (client) => {
-    const gone = await client.query<{ role: PilotRole }>(
-      'delete from pilot.gym_invitations where organization_id = $1 and invited_email = $2 returning role',
-      [admin.organizationId, email],
+/** Takes a question back. False when none was open. */
+async function takeBack(by: PilotPrincipal, organizationId: string, who: { loginEmail: string } | { accountId: string }): Promise<boolean> {
+  const [column, value] = 'accountId' in who ? ['account_id', who.accountId] : ['invited_email', normal(who.loginEmail)];
+  return withTransaction(async (client) => {
+    const gone = await client.query<{ role: PilotRole; invited_email: string }>(
+      `delete from pilot.gym_invitations where organization_id = $1 and ${column} = $2 returning role, invited_email`,
+      [organizationId, value],
     );
-    if (gone.rows.length === 0) throw new NotFoundError(INVITATION_GONE);
-    for (const { role } of gone.rows) {
+    for (const { role, invited_email: email } of gone.rows) {
       await writePilotAuditEvent({
         event_type: 'update',
-        actor_account_id: admin.accountId,
-        actor_role: admin.role,
-        ...questionRecord(admin.organizationId, email, 'gym_invitation_withdrawn', role),
+        actor_account_id: by.accountId,
+        actor_role: by.role,
+        ...questionRecord(organizationId, email, 'gym_invitation_withdrawn', role),
       }, client);
     }
+    return gone.rows.length > 0;
   });
+}
+
+export async function withdrawInvitation(admin: PilotPrincipal, loginEmail: string): Promise<void> {
+  if (!(await takeBack(admin, admin.organizationId, { loginEmail }))) throw new NotFoundError(INVITATION_GONE);
+}
+
+/**
+ * A volunteer's login and their line on the volunteer roster go together, as in
+ * an ordinary invite (staffProvisioning.ts), by the address until the gym
+ * writes their name. Once: an existing line is left as it is.
+ */
+async function putOnVolunteerRoster(client: PoolClient, organizationId: string, accountId: string, fullName: string): Promise<void> {
+  const onRoster = await client.query('select 1 from pilot.volunteers where organization_id = $1 and account_id = $2', [organizationId, accountId]);
+  if (onRoster.rows.length > 0) return;
+  await createVolunteer({
+    organizationId, accountId, fullName, roleFocus: null, availability: null, certificationStatus: null, backgroundCheckStatus: null,
+  }, client);
+}
+
+export type OwnerMembershipResult =
+  | { done: 'set'; thisGymOnly: boolean; loginOff: boolean }
+  /** `loginOff`: they cannot answer until the login is switched on. */
+  | { done: 'asked'; role: InvitedRole; loginOff: boolean }
+  | { done: 'taken_back' };
+
+/**
+ * The platform owner sets someone's membership of a gym: one rule for both his
+ * forms, by address and by login. Someone another open gym has is asked
+ * (OD-2026-12-31-002). Off, for someone only asked, takes the question back; he
+ * has no other way to, and the gym may have no admin yet.
+ */
+export async function setMembershipOrAsk(
+  owner: PilotPrincipal,
+  organizationId: string,
+  accountId: string,
+  role: PilotRole,
+  activeFlag: boolean,
+): Promise<OwnerMembershipResult> {
+  if (!activeFlag && await takeBack(owner, organizationId, { accountId })) return { done: 'taken_back' };
+  try {
+    const set = await upsertOrganizationMembership(accountId, organizationId, role, activeFlag, {
+      event_type: 'update',
+      actor_account_id: owner.accountId,
+      actor_role: owner.role,
+      organization_id: organizationId,
+      entity_type: 'organization_membership',
+      entity_id: `${organizationId}:${accountId}`,
+      details: { action: 'manage_organization_membership', role, active_flag: activeFlag },
+    });
+    if (activeFlag && role === 'volunteer') {
+      await withTransaction(async (client) => {
+        const login = await client.query<{ login_email: string | null }>('select lower(login_email) as login_email from pilot.accounts where account_id = $1 for no key update', [accountId]);
+        await putOnVolunteerRoster(client, organizationId, accountId, login.rows[0]?.login_email ?? accountId);
+      });
+    }
+    return { done: 'set', ...set };
+  } catch (error) {
+    // 'admin' is the old word for the same seat.
+    const wanted = role === 'admin' ? 'organization_admin' : role;
+    if (error instanceof ConflictError && error.code === MUST_ACCEPT_FIRST && isOwnerAskableRole(wanted)) {
+      const asked = await askToJoin(owner, organizationId, { accountId }, wanted);
+      if (asked) return { done: 'asked', role: wanted, loginOff: asked.loginOff };
+    }
+    throw error;
+  }
+}
+
+/** The login with that address, in whichever gym. For the platform owner alone. */
+export async function accountIdByLoginEmail(loginEmail: string): Promise<string | null> {
+  const found = await query<{ account_id: string }>('select account_id from pilot.accounts where lower(login_email) = $1', [normal(loginEmail)]);
+  return found[0]?.account_id ?? null;
 }
 
 export interface OpenInvitation {
@@ -179,7 +266,7 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
         [organizationId, principal.accountId, login.login_email, role],
       )).rows[0]
       : undefined;
-    if (!login || !asked || !isAskableRole(asked.role)) {
+    if (!login || !asked || !isOwnerAskableRole(asked.role)) {
       throw new NotFoundError(INVITATION_GONE);
     }
 
@@ -207,6 +294,7 @@ export async function answerInvitation(principal: PilotPrincipal, organizationId
         [principal.accountId, organizationId, asked.role],
       );
       if (joined.rowCount !== 1) throw new NotFoundError(INVITATION_GONE);
+      if (asked.role === 'volunteer') await putOnVolunteerRoster(client, organizationId, principal.accountId, login.login_email);
     }
     if (!accept) {
       // Someone who said no is still not this gym's: no login id, theirs as the one who answered included.
