@@ -8,13 +8,15 @@ One app, one schema, one set of safety rules. The wrestling gym is an ordinary o
 
 No real member's record goes into the second gym until step 1 is done, 1a's open routes included.
 
+**Who it starts with (OD-2027-01-01-001): Jason, one coach and the athletes.** Nobody there signs in as a parent, so a parent's login in two gyms is not needed to open it. An athlete under 18 still has a guardian on the gym's record, by name and relationship, without a login.
+
 | PR | What | State |
 |---|---|---|
 | 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
 | 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 208 of 383 proven, 175 open (below) |
 | 1c-1 | A gym removes a guardian only from itself (`loginLeavesGym.ts`) | PR #3162. OD-2026-12-28-002 |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
-| 1d | Each gym's own name on its own screens | Next |
+| 1d | Each gym's own name on its own screens | Signed-in screens built; the paired TV, sign-in email and SHADOW are open, listed below |
 
 ### What is still open, by name
 
@@ -74,7 +76,7 @@ What is there: `pilot.organization_memberships` holds one role per person per gy
 
 What is missing:
 
-- **Before a guardian can join a second gym: finish the purge of one gym's side.** A gym that deletes a guardian whose login another gym still uses puts its guardian record, membership and profile on a closed login of its own, which is marked deleted and purged a year later. That purge also clears what the person wrote or read in that gym, by the same rules as an ordinary deletion, and nothing of the other gym's (`purgeOneGymsSide`; `guardianLeavesOneGym.pg.test.ts` compares the two row by row). **One case is refused instead of half done:** 35 columns in 24 tables (`NOT_CLEARABLE` in `loginLeavesGym.ts`: family thread posts, family goals, the three read marks and staff records) have guards that let go of a writer only when the whole login is deleted. A guardian with a row there is not deleted while another gym uses the login (409, `GUARDIAN_RECORDS_NOT_CLEARABLE`). A migration that lets those guards admit one login in one gym empties the list.
+- **Not needed to open (OD-2027-01-01-001). Before a guardian can join a second gym: finish the purge of one gym's side.** A gym that deletes a guardian whose login another gym still uses puts its guardian record, membership and profile on a closed login of its own, which is marked deleted and purged a year later. That purge also clears what the person wrote or read in that gym, by the same rules as an ordinary deletion, and nothing of the other gym's (`purgeOneGymsSide`; `guardianLeavesOneGym.pg.test.ts` compares the two row by row). **One case is refused instead of half done:** 35 columns in 24 tables (`NOT_CLEARABLE` in `loginLeavesGym.ts`: family thread posts, family goals, the three read marks and staff records) have guards that let go of a writer only when the whole login is deleted. A guardian with a row there is not deleted while another gym uses the login (409, `GUARDIAN_RECORDS_NOT_CLEARABLE`). A migration that lets those guards admit one login in one gym empties the list.
 - **Also before that: what a gym can still tell or lose after such a deletion** (reviews of #3162). Inviting the same email again, or moving a guardian to it, answers "cannot be used here" instead of "was deleted". The closed login's id shows as `closed-...` on `admin/staff`, `admin/data-quality/duplicate-guardians` and, after an unlink, the admin audit log. Adding the guardian back is refused, because the closed side holds their record's id. A session made while the deletion ran is not ended; it opens nothing unless they are added back. After a move to a new email the old login shows as active on the people list, with its membership ended. The feedback queue (`feedback.ts`) shows a submitter's email only from their home gym, so it loses it, and a closed report of theirs stays listed. A login's change of home gym and role is in no audit row. The other gym's own screens that read the home gym change when the login's home moves to it. Implementation decision, not an owner ruling: a coach another gym switched off keeps their login when this gym deletes them as a guardian, because only that gym should decide about its own staff; nothing in the app deletes a staff login, so it stays until that gym acts.
 - A switch. Every sign-in mints the session in the account's home gym, and no route changes it.
 - A safe way to add a second membership. `/api/pilot/platform/organizations/memberships` moved the login's home gym instead, and since #3162 refuses a guardian of another gym (`GUARDIAN_IN_ANOTHER_GYM`), as a parent invite refuses anyone another gym uses, its switched-off staff included (`otherGymUsingLogin`). Both refusals are implementation decisions, not owner rulings. Lift both when the two points above are done. Since OD-2026-12-31-002 the two platform routes ask someone another gym has, and change one gym's side of someone in both. An athlete's login is refused a second gym.
@@ -97,7 +99,17 @@ What is missing:
 
 ### 1d: each gym's name
 
-`pilot.organization_profiles` holds one profile per gym, but `app/layout.tsx` always loads the operating gym's (`OPERATING_ORGANIZATION_ID`, `organizationProfileStore.ts`), signed in or not.
+`pilot.organization_profiles` holds one profile per gym. `screenGym.ts` chooses for the root layout: with nobody signed in, the operating gym (`OPERATING_ORGANIZATION_ID`), as before; signed in, the session's gym. A gym with no profile shows its organization name and no other fact. The homepage and `/wall` name the operating gym whoever reads them, because their content is the operating gym's.
+
+Still the operating gym's name for everybody:
+
+- the paired gym TV (`app/wall/page.tsx`): its key is sent only to `/api/pilot/tv`, so the page cannot tell which gym it is in, and that answer carries no name;
+- the sign-in email (`magicLinkStore.ts`, `gymProfile`);
+- SHADOW's first line, live and queued (`shadow/chat/route.ts`; `shadowJobProcessor.ts`, three places; a queued job's trust check does not hand over the gym);
+- the installed app's name (`app/manifest.ts`), which a browser asks for without a session;
+- the title, not the text, of the donate, privacy and refund pages, the other way round: a signed-in person of another gym sees their own gym's name after the page's;
+- a labelling session, which the layout reads as signed out;
+- fixed words: `UsabMembershipPanel.tsx` says PPBF is a registered USA Boxing club, which is a fact about one gym and not a name to swap.
 
 ## Step 2: wrestling setup
 

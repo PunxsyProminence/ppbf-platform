@@ -17,6 +17,7 @@ import { isRefusalSurface } from "./buildingMap";
 import BarSlides from "./BarSlides";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
+import { useOrganizationProfile } from "./OrganizationProfileProvider";
 import { canUseOperationsHub } from "./operationsAccess";
 import FeedbackBox from "./FeedbackBox";
 import GymSwitch from "./GymSwitch";
@@ -87,6 +88,7 @@ export default function GlobalRoleHeader() {
   const router = useRouter();
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  const gym = useOrganizationProfile();
   const house = useRoomLook("house");
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
   /* Held against the signed-in stretch it was pressed in. The stretch ends
@@ -266,7 +268,8 @@ export default function GlobalRoleHeader() {
     return (
       <header data-session-bar="" className={SHELL}>
         <div className={BAR}>
-          <span className={EYEBROW}>PPBF</span>
+          {/* A refused screen is a signed-in one: the mark is that person's own gym. */}
+          <span className={EYEBROW}>{refusedHere ? gym?.shortName : "PPBF"}</span>
           {/* A refusal screen is still a signed-in screen: a marked gym tablet
               left on one must still sign itself out (lane U1, AS2-b). No plate
               here, so the refusal keeps its minimal chrome. */}

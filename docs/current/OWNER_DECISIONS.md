@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2027-01-01-001 | 2027-01-01 | The wrestling gym starts with Jason, one coach and athletes; parents need no sign-in there | PRIMARY |  | yes |
 | OD-2026-12-31-002 | 2026-12-31 | Someone the platform owner adds to a second gym must accept too | PRIMARY |  | yes |
 | OD-2026-12-31-001 | 2026-12-31 | A person must accept before a gym's admin adds them to that gym | PRIMARY |  | yes |
 | OD-2026-12-30-001 | 2026-12-30 | Each gym's admin may add someone who already has a login; a coach one gym switches off stays on in the other | PRIMARY |  | yes |
@@ -837,6 +838,23 @@ and should not try to.
 
 ---
 
+## OD-2027-01-01-001 -- The wrestling gym starts with Jason, one coach and athletes; parents need no sign-in there
+
+**Provenance: PRIMARY.** Jason's typed messages on 2027-01-01 in the claude.ai chat session that built PR #3245, read directly in that session at about 06:40 UTC and a few minutes later.
+
+Asked, in a list of steps and three questions: who will run the wrestling gym, what it is called, and whether one athlete login should work in both gyms. Letting a parent belong to both gyms was listed as work to finish before real children and parents go in.
+
+Jason, whole messages: *"just me and a coach and athletes"* and, a few minutes later, *"if thet cant thats ok parents are not as involved in training"*
+
+**Ruling:** the wrestling gym starts with Jason, one coach and the athletes. It does not wait for parents to be able to use it.
+
+**Applied as:** a parent's login in two gyms (`GYM2_PLAN.md`, 1c) is no longer a condition for opening the gym. The lane's plan, put to him after these messages: he runs it from his gym-admin login, not from the platform owner's, which is kept out of athletes' records; and a child's parent or guardian is still named on the gym's record, without a login (OD-2026-10-07-009, ruling 3).
+
+**Not ruled here:** the gym's name; whether an athlete may be in both gyms on one login. The plan's rule that no real member's record goes in until step 1 is done is not changed by this.
+
+**Status:** recorded 2027-01-01 by PR.
+
+---
 ## OD-2026-12-31-002 -- Someone the platform owner adds to a second gym must accept too
 
 **Provenance: PRIMARY.** Jason's typed message on 2026-12-31 in the claude.ai chat session that built PR #3233, read directly in that session at about 02:30 UTC on 2027-01-01.

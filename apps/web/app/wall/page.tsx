@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
 import WallDisplay from '@/components/WallDisplay';
 import { getOperatingOrganizationProfileOrNull } from '@/src/server/pilot/organizationProfileStore';
 
@@ -33,6 +34,11 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default function WallPage() {
-  return <WallDisplay />;
+export default async function WallPage() {
+  // The public board is the operating gym's whoever is signed in here, so its name is too.
+  return (
+    <OrganizationProfileProvider profile={await getOperatingOrganizationProfileOrNull()}>
+      <WallDisplay />
+    </OrganizationProfileProvider>
+  );
 }

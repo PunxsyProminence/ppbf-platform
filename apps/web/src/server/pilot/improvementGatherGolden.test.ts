@@ -107,6 +107,8 @@ const T_NONE_ANY = template('t-w', [step(1, JAB_NONE, null)]);
 // A workout with one step typed in words (no drill), and a current workout with a step on jab.
 const T_TYPED = template('t-typed', [step(1, null)]);
 const T_JAB = template('t-jab', [step(1, JAB, 'A')]);
+// A workout withdrawn since, with a step on jab at A and two steps typed in words.
+const T_GONE_TYPED = template('t-gone-typed', [step(1, JAB, 'A'), step(2, null), step(3, null)], { active: false });
 const TG1 = template('t-g', [step(1, JAB, 'A')], { superseded_at: OLD });
 const TG2 = template('t-g', [step(1, JAB, 'A')], { version: 2 });
 const JAB2 = drill('jab', { skill_id: CODE, version: 2, name: 'Jab on the line' });
@@ -342,7 +344,8 @@ const CASES: readonly GoldenCase[] = [
     input: base({ drills: [JAB], templates: [T_TYPED, T_JAB], earlierWork: read(didWorkout(T_TYPED)) }) },
   { id: 'earlier-work-step-in-words-unknown', covers: 'unknown work on a workout with a step typed in words: the same',
     input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED, 'unknown')) }) },
-  { id: 'earlier-work-step-in-words-not-delivered', covers: 'a workout with a step typed in words, not delivered: no note, and not tried yet',
+  { id: 'earlier-work-step-in-words-not-delivered', covers: 'a workout with a step typed in words, not delivered: no step-in-words note '
+      + '(the planned-or-not-delivered one stays), and not tried yet',
     input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED, 'not_delivered')) }) },
   { id: 'earlier-work-step-in-words-is-last', covers: 'a step typed in words beside own work only not delivered and a level not named: '
       + 'each of those answers first, and the rest are not known for the typed step',
@@ -352,6 +355,13 @@ const CASES: readonly GoldenCase[] = [
     input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), didWorkout(template('t-gone', []))) }) },
   { id: 'earlier-work-step-in-words-after-no-option', covers: 'a step typed in words beside a row naming no option: the row answers',
     input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), did(null, null)) }) },
+  // 8251402384: the typed steps answer last on a workout withdrawn since and beside a level gone, and work is counted, not steps.
+  { id: 'earlier-work-step-in-words-withdrawn-workout', covers: 'a workout withdrawn since, with a step on the drill at A and two steps '
+      + 'typed in words, delivered twice: A was done in a workout, the other levels are not known for the typed steps, and the note counts 2',
+    input: base({ drills: [JAB], templates: [T_GONE_TYPED], earlierWork: read(didWorkout(T_GONE_TYPED), didWorkout(T_GONE_TYPED)) }) },
+  { id: 'earlier-work-step-in-words-after-gone-level', covers: 'a step typed in words beside work at a level gone: the gone level answers, '
+      + 'with its counts',
+    input: base({ drills: [JAB_NONE], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), did(JAB_NONE, 'B')) }) },
   { id: 'earlier-work-workout-gone-after-level-not-named', covers: "a delivered workout gone beside work naming no level of one drill: "
       + "that drill's levels are not known for the level, another drill's for the workout gone",
     input: base({ drills: [JAB, SEC], earlierWork: read(didWorkout(template('t-gone', [])), did(SEC, null)) }) },
@@ -509,7 +519,7 @@ describe('gather options golden vectors', () => {
     }
   });
 
-  it('"not tried yet" is said only when nothing the athlete did could be the option (ruling 8248973620)', () => {
+  it('"not tried yet" is said only when nothing the athlete did on this target could be the option (ruling 8248973620)', () => {
     for (const { id, input, expected } of listed) {
       const work = input.earlierWork;
       const done = work.state === 'read' ? work.executions.filter((e) => e.delivery === 'delivered' || e.delivery === 'unknown') : [];
