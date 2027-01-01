@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { getAccountRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
+import { getMemberRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
@@ -44,16 +44,18 @@ export const DEACTIVATABLE_ROLES: readonly PilotRole[] = ['coach', 'staff', 'vol
  * WHAT DEACTIVATION DOES (auth.ts setAccountActiveStatus): clears active_flag
  * on pilot.accounts and the organization membership in one transaction and
  * revokes every session the account holds, so a departed coach is signed out
- * now and cannot sign back in. The credential is not destroyed; reactivation
+ * now and cannot sign back in. When another gym uses the login, only this gym's
+ * membership and sessions end (switchInGym.ts switchInThisGymOnly), and the
+ * answer is the same: a gym is not told of another. The credential is not destroyed; reactivation
  * restores sign-in with nothing else changed (an athlete's own PIN works
  * again; no new activation code). A deleted login is changed in neither
  * direction (OD-2026-09-30-004 e2), nor an athlete with no PIN, and each
  * surfaces as the helper's own refusal.
  *
  * TENANCY. The organization is the session's, never the body's. The target's
- * role is read in THAT organization (getAccountRoleInOrganization), so an
- * account in another gym resolves to no role and is refused as not found
- * before anything is written -- the same shape accounts/revoke takes.
+ * role is read in THAT organization (getMemberRoleInOrganization), so an
+ * account that is not one of this gym's people, wherever its home is, resolves
+ * to no role and is refused as not found before anything is written -- the same shape accounts/revoke takes.
  *
  * MICROSOFT SESSION REQUIRED, as for every account-management route here: a
  * PIN or emailed-link session cannot switch another person's account off.
@@ -81,7 +83,7 @@ export async function POST(request: NextRequest) {
       throw new Error('Forbidden: you cannot deactivate or reactivate your own account');
     }
 
-    const targetRole = await getAccountRoleInOrganization(accountId, principal.organizationId);
+    const targetRole = await getMemberRoleInOrganization(accountId, principal.organizationId);
     if (!targetRole) {
       throw new Error('Not found: no account with that id in your organization');
     }

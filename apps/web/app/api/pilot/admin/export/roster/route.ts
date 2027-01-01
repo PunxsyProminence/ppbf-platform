@@ -68,7 +68,9 @@ const ROSTER_QUERY = `
   from pilot.athletes ath
   left join pilot.accounts coach
     on coach.account_id = ath.coach_id
-   and coach.organization_id = ath.organization_id
+   and (coach.organization_id = ath.organization_id
+        or exists (select 1 from pilot.organization_memberships om
+                    where om.account_id = coach.account_id and om.organization_id = ath.organization_id and om.active_flag))
   left join pilot.accounts login
     on login.organization_id = ath.organization_id
    and login.athlete_id = ath.athlete_id

@@ -2,7 +2,6 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
 import { getAccountRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
-import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -48,9 +47,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await setAccountActiveStatus(accountId, organizationId, body.active_flag, 'platform');
-
-    await writePilotAuditEvent({
+    await setAccountActiveStatus(accountId, organizationId, body.active_flag, 'platform', {
       event_type: 'update',
       actor_account_id: principal.accountId,
       actor_role: principal.role,

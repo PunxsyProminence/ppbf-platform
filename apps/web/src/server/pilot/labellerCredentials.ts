@@ -1,4 +1,4 @@
-import { sessionCredentialFits } from './auth';
+import { sessionCredentialFits, visitingSessionFits } from './auth';
 import type { PilotRole } from './contracts';
 import { MAGIC_LINK_ROLES, MICROSOFT_ROLES } from './credentialPolicy';
 import { query, queryOne } from './db';
@@ -85,15 +85,19 @@ function roleList(roles: readonly string[]): string {
 const HOME_ROLES: readonly PilotRole[] = [...MICROSOFT_ROLES, ...MAGIC_LINK_ROLES, 'athlete'];
 
 /**
- * Membership `om` names one of `roles`, and the home role on account `a` holds
- * a credential that fits it: the same rule resolvePrincipal applies, expanded
- * to SQL from sessionCredentialFits so the two cannot drift.
+ * Membership `om` names one of `roles`, and account `a` has a sign-in that fits
+ * it: the same rule resolvePrincipal applies, expanded to SQL from
+ * sessionCredentialFits, and away from the login's home gym from
+ * visitingSessionFits, so they cannot drift. Away, a login that signs in with
+ * Microsoft is taken to have: the session that set the PIN was asked.
  */
 function membershipRoleFitsSql(roles: readonly PilotRole[]): string {
   return `(${roles.map((role) => {
-    const homes = HOME_ROLES.filter((homeRole) =>
-      sessionCredentialFits({ homeRole, sessionRole: role, isPlatformOwner: false }));
-    return `(om.role = '${role}' and a.role in (${roleList(homes)}))`;
+    const pairing = (homeRole: PilotRole) => ({ homeRole, sessionRole: role, isPlatformOwner: false });
+    const atHome = HOME_ROLES.filter((homeRole) => sessionCredentialFits(pairing(homeRole)));
+    const away = HOME_ROLES.filter((homeRole) => visitingSessionFits({ ...pairing(homeRole), signInMethod: 'microsoft' }));
+    return `(om.role = '${role}' and (a.role in (${roleList(atHome)})
+      or (a.organization_id <> om.organization_id and a.auth_provider = 'microsoft' and a.role in (${roleList(away)}))))`;
   }).join(' or ')})`;
 }
 

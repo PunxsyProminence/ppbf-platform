@@ -185,7 +185,16 @@ async function postJson(path: string, body: Record<string, unknown>): Promise<Re
   if (!response.ok) {
     throw new Error(payload.error || `Request failed: ${path}`);
   }
-  return payload;
+  // 202 is asked, not added, even when the rest of the answer was lost.
+  return response.status === 202 ? { ...payload, invited: true } : payload;
+}
+
+/** They belong to another gym: asked, not added (OD-2026-12-31-002). */
+function askedWords(who: string, role: string, gym: string, answer: Record<string, unknown>): string {
+  const label = INVITABLE_ROLES.find((option) => option.value === role)?.label ?? role;
+  return `${who} belongs to another gym, so they have been asked to join ${gym} as ${label}. They are not in it until they accept, and nothing was sent: tell them to sign in and press their own gym's name at the top of the page.`
+    + (answer.login_off === true ? ' Their login is switched off, so they cannot answer until you switch it on.' : '')
+    + ` To take the question back, use Gym Membership, Membership Off${typeof answer.account_id === 'string' ? `, with the account ID ${answer.account_id}` : ''}.`;
 }
 
 function metricLabel(metric: CountMetric): string {
@@ -387,10 +396,11 @@ export default function PlatformConsole() {
 
   // A success leaves by itself. In the new look it takes only itself away, never the message that came after it.
   const leaves = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  function showFeedback(kind: FeedbackKind, text: string) {
-    if (desk) clearTimeout(leaves.current);
+  // `stays`: something he still has to do is in it, so it is not taken away after a few seconds.
+  function showFeedback(kind: FeedbackKind, text: string, stays = false) {
+    if (desk || stays) clearTimeout(leaves.current);
     setFeedback({ kind, text });
-    if (kind === 'success') {
+    if (kind === 'success' && !stays) {
       leaves.current = setTimeout(() => setFeedback(null), 5000);
     }
   }
@@ -399,11 +409,16 @@ export default function PlatformConsole() {
     const email = inviteEmail.trim();
     setIsBusy(true);
     try {
-      await postJson('/api/pilot/platform/staff', {
+      const result = await postJson('/api/pilot/platform/staff', {
         organization_id: selectedOrgId,
         login_email: email,
         role: inviteRole,
       });
+      if (result.invited === true) {
+        showFeedback('success', askedWords(email, inviteRole, selectedGymName, result), true);
+        setInviteEmail('');
+        return;
+      }
       // How they sign in comes from the credential policy, as on the People
       // page: coach, staff and volunteer use an emailed link; an admin or a
       // board member needs a PPBF Microsoft identity.
@@ -522,7 +537,7 @@ export default function PlatformConsole() {
       });
       showFeedback(
         'success',
-        activeFlag ? `${accountId} is active again.` : `${accountId} is disabled. Their sessions were revoked.`,
+        activeFlag ? `${accountId} is active again.` : `${accountId} is disabled in every gym they are in. Their sessions were revoked.`,
       );
     } catch (error) {
       showFeedback('error', error instanceof Error ? error.message : 'Failed to change that account’s status');
@@ -554,24 +569,43 @@ export default function PlatformConsole() {
 
   // upsertOrganizationMembership sets the account's own role, gym and on/off
   // to the same and revokes every session (src/server/pilot/auth.ts); every
-  // sign-in refuses an account that is off.
+  // sign-in refuses an account that is off. Unless another gym has the person:
+  // then it changes this gym's side alone, and the answer says so.
   async function changeMembership(activeFlag: boolean) {
     const accountId = membershipAccountId.trim();
     const roleLabel = MEMBERSHIP_ROLES.find((role) => role.value === membershipRole)?.label ?? membershipRole;
     const gym = selectedGymName;
     setIsBusy(true);
     try {
-      await postJson('/api/pilot/platform/organizations/memberships', {
+      const result = await postJson('/api/pilot/platform/organizations/memberships', {
         organization_id: selectedOrgId,
         account_id: accountId,
         role: membershipRole,
         active_flag: activeFlag,
       });
+      if (result.invited === true) {
+        showFeedback('success', askedWords(accountId, membershipRole, gym, result), true);
+        return;
+      }
+      if (result.question_taken_back === true) {
+        showFeedback('success', `The question to ${accountId} is taken back. They are not in ${gym}.`);
+        return;
+      }
+      if (result.this_gym_only === true) {
+        const loginOff = result.login_off === true ? ' Their login is switched off, so they cannot sign in to either until you restore it.' : '';
+        showFeedback(
+          'success',
+          activeFlag
+            ? `${accountId} is ${roleLabel} in ${gym}, membership on. They were signed out of it. Their other gym is unchanged.${loginOff}`
+            : `${accountId} is off in ${gym} and was signed out of it. Their other gym is unchanged.${loginOff}`,
+        );
+        return;
+      }
       showFeedback(
         'success',
         activeFlag
           ? `${accountId} is ${roleLabel} in ${gym}, membership on. They were signed out on every device.`
-          : `${accountId} is ${roleLabel} in ${gym}, membership off. They were signed out on every device and`
+          : `${accountId} is off in ${gym}. They were signed out on every device and`
             + ' cannot sign in until it is switched back on.',
       );
     } catch (error) {
@@ -650,7 +684,7 @@ export default function PlatformConsole() {
           + ` ${transferToAccountId.trim()}; ${transferFromAccountId.trim()} becomes`
           + ` ${DEMOTE_ROLES.find((role) => role.value === transferDemoteRole)?.label ?? transferDemoteRole}`;
       case 'disable':
-        return `Press again: disable ${statusAccountId.trim()} in ${gym}`;
+        return `Press again: disable ${statusAccountId.trim()} in ${gym} and any other gym they are in`;
       case 'restore':
         return `Press again: restore ${statusAccountId.trim()} in ${gym}`;
       case 'grant':
@@ -662,9 +696,9 @@ export default function PlatformConsole() {
         const roleLabel = MEMBERSHIP_ROLES.find((role) => role.value === membershipRole)?.label ?? membershipRole;
         const set = `Press again: set ${membershipAccountId.trim()} as ${roleLabel} in ${gym}`;
         return action === 'memberOn'
-          ? `${set}, membership on, and sign them out on every device`
-          : `${set}, membership off, and sign them out on every device; they cannot sign in until it is`
-            + ' switched back on';
+          ? `${set}, membership on, and sign them out`
+          : `Press again: switch ${membershipAccountId.trim()} off in ${gym}, and sign them out; if no other gym has`
+            + ' them, they cannot sign in until it is switched back on';
       }
       case 'unbind':
         return `Press again: if ${unbindAccountId.trim()} has a Microsoft account linked, unlink it and sign`
@@ -1202,7 +1236,8 @@ export default function PlatformConsole() {
         <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Account Status</h2>
           <p className="t-body mt-[var(--s3)]">
-            Disable or restore any coach, staff, volunteer, board, or admin account in the selected gym.
+            Disable or restore the whole login of any coach, staff, volunteer, board, or admin account in the selected gym.
+            Someone in two gyms is shut out of both; to end one gym only, use Gym Membership.
             A parent account can be disabled here but not restored: the gym&apos;s own admin invites that parent
             again. Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
             admin.
@@ -1245,9 +1280,10 @@ export default function PlatformConsole() {
         <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Membership</h2>
           <p className="t-body mt-[var(--s3)]">
-            Sets one account&apos;s role in the selected gym and switches its membership on or off. The account&apos;s
-            own role and gym become these, it is switched on or off with them, and they are signed out on every
-            device. A membership it holds in another gym is left as it is.
+            On sets one account&apos;s role in the selected gym and switches its membership on; Off changes no role.
+            When no other gym has them, this is their own gym and role, their login goes on or off with it, and they
+            are signed out on every device. When another gym has them, only this gym&apos;s side changes, and someone
+            not in this gym yet is asked: nothing changes until they accept. Membership Off takes that question back.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             <label className="field">
@@ -1297,7 +1333,7 @@ export default function PlatformConsole() {
                 onClick={(event) => pressToWrite(event, 'memberOff', () => changeMembership(false))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {buttonLabel('memberOff', 'Set Role, Membership Off')}
+                {buttonLabel('memberOff', 'Membership Off')}
               </button>
             </div>
           </div>

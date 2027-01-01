@@ -7,6 +7,7 @@ import { gymDayIso } from '@/src/lib/gymTime';
 
 import { useMilestoneCeremony } from './milestoneCeremony';
 import { anniversaryMark } from './gymNotices';
+import { useOrganizationProfile } from './OrganizationProfileProvider';
 import useGymSound from './useGymSound';
 import WordsOnTheWall, { AnniversaryNote, BoxingNumberNote } from './WordsOnTheWall';
 
@@ -390,6 +391,8 @@ const SEAL_INK = 'var(--card-ink)';
 
 function Seal({ count, earned }: { count: number; earned: boolean }) {
   const id = `tcard-seal-${count}`;
+  // The ring holds about twenty letters; a longer name is left off rather than cut.
+  const name = useOrganizationProfile()?.shortName ?? '';
   return (
     <svg
       width="52"
@@ -405,7 +408,7 @@ function Seal({ count, earned }: { count: number; earned: boolean }) {
       <circle cx="50" cy="50" r="30" fill="none" stroke={SEAL_INK} strokeWidth="1.5" opacity=".55" />
       <text fontSize="15" fontWeight="700" fill={SEAL_INK} letterSpacing="1">
         <textPath href={`#${id}`} startOffset="50%" textAnchor="middle">
-          PPBF · LOGGED
+          {name && name.length <= 10 ? `${name} · LOGGED` : 'LOGGED'}
         </textPath>
       </text>
       <text

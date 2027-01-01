@@ -471,8 +471,8 @@ export async function planRosterImport(
     ...existingMemberRows.map((row) => row.member_id),
   ]);
 
-  // The same predicate as access.ts assertActiveCoachAccount, batched: this
-  // gym, role coach, active.
+  // The same predicate as access.ts assertActiveCoachAccount, batched: an
+  // active login with an active coach membership in this gym.
   const coachIds = Array.from(new Set(
     rows
       .filter((row) => resolveMemberType(row.member_type) === 'athlete' && row.coach_account_id !== '')
@@ -480,9 +480,11 @@ export async function planRosterImport(
   ));
   const activeCoachRows = coachIds.length
     ? await query<{ account_id: string }>(
-      `select account_id from pilot.accounts
-       where organization_id = $1 and account_id = any($2::text[])
-         and role = 'coach' and active_flag = true`,
+      `select a.account_id from pilot.accounts a
+       join pilot.organization_memberships om
+         on om.account_id = a.account_id and om.organization_id = $1
+        and om.role = 'coach' and om.active_flag = true
+       where a.account_id = any($2::text[]) and a.active_flag = true`,
       [organizationId, coachIds],
     )
     : [];

@@ -21,11 +21,12 @@ async function postJson(path: string, body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string; organization_id?: string };
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; organization_id?: string; invited?: boolean; login_off?: boolean };
   if (!response.ok) {
     throw new Error(payload.error || `Request failed: ${path}`);
   }
-  return payload;
+  // 202 is asked, not added, even when the rest of the answer was lost.
+  return response.status === 202 ? { ...payload, invited: true } : payload;
 }
 
 /** What came of a press stands over both steps: it is brought into sight once, as it is said. */
@@ -60,6 +61,9 @@ export default function SetupWizard() {
   const [feedback, setFeedback] = useState<{ kind: FeedbackKind; text: string } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
+  // They belong to another gym, so they were asked, not added: this gym has no
+  // admin until they say yes (OD-2026-12-31-002).
+  const [askedEmail, setAskedEmail] = useState('');
 
   // The step whose button was pressed once (F-094). The first press only arms
   // it, and the button then names the gym the second press acts on -- the
@@ -118,11 +122,16 @@ export default function SetupWizard() {
     // Maps the email onto the organization_admin role. This is what makes
     // their Microsoft sign-in resolve to a PPBF session -- without it there is
     // no way for anyone but the platform owner to sign in to this gym.
-    await postJson('/api/pilot/platform/staff', {
+    const answer = await postJson('/api/pilot/platform/staff', {
       organization_id: made.id,
       login_email: email,
       role: 'organization_admin',
     });
+    if (answer.invited === true) {
+      setAskedEmail(email);
+      return `${email} belongs to another gym, so they have been asked to be this gym’s admin. They are not in it until they accept.`
+        + (answer.login_off === true ? ' Their login is switched off, so they cannot answer until you restore it on the platform page.' : '');
+    }
 
     return `${email} is now the gym admin. If they are outside your Microsoft tenant, invite them as an Entra guest before they try to sign in.`;
   }
@@ -411,7 +420,7 @@ export default function SetupWizard() {
                 Every gym needs one person who can manage it. They sign in with Microsoft — PINs are athlete-only.
               </p>
             </div>
-            {step2Complete && <span className="badge badge--cleared"><i>✓</i>Done</span>}
+            {step2Complete && <span className="badge badge--cleared"><i>✓</i>{askedEmail ? 'Asked' : 'Done'}</span>}
           </div>
 
           {step === 2 && (
@@ -464,10 +473,12 @@ export default function SetupWizard() {
           >
             {sign}
             <div className="space-y-[var(--s4)] text-center">
-              <span className="stamp stamp--green stamp--lg">Setup Complete</span>
-              <h2 id="step-3-heading" tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Setup Complete!</h2>
+              <span className={askedEmail ? 'stamp stamp--lg' : 'stamp stamp--green stamp--lg'}>{askedEmail ? 'Waiting For A Yes' : 'Setup Complete'}</span>
+              <h2 id="step-3-heading" tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)' }}>{askedEmail ? 'Gym Made, Admin Asked' : 'Gym Setup Complete!'}</h2>
               <p className="t-body">
-                Your gym is now configured and ready for coaches and athletes to join.
+                {askedEmail
+                  ? `${made.name || made.id} is made. It has no admin until ${askedEmail} accepts.`
+                  : 'Your gym is now configured and ready for coaches and athletes to join.'}
               </p>
             </div>
 
@@ -475,7 +486,11 @@ export default function SetupWizard() {
               <p className="t-label">Next Steps:</p>
               <ol className="t-body space-y-[var(--s2)]">
                 <li><strong>1. Invite the gym admin as an Entra guest</strong> if their email is outside your Microsoft tenant — they cannot sign in until you do</li>
-                <li><strong>2. Have them sign in with Microsoft</strong> and open People to add their coaches</li>
+                {askedEmail ? (
+                  <li><strong>2. Tell them they were asked.</strong> Nothing was sent. They sign in with Microsoft, press their own gym’s name at the top of the page, press Join, switch to this gym, and open People to add their coaches</li>
+                ) : (
+                  <li><strong>2. Have them sign in with Microsoft</strong> and open People to add their coaches</li>
+                )}
                 {/* Step 3 told the admin to hand out "the starting PIN". There
                     is no starting PIN: provisionAthleteActivation inserts pin_hash
                     null, so a new athlete holds no credential at all until an

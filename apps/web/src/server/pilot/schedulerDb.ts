@@ -1160,8 +1160,11 @@ export async function listCoachDisplayNames(
        from pilot.accounts a
       where a.account_id = any($2::text[])
         -- The organization review_coaching_request checks the coach against
-        -- (assertActiveCoachAccount): a login from another gym names nobody here.
-        and a.organization_id = $1`,
+        -- (assertActiveCoachAccount): a login with no home and no active
+        -- membership in this gym names nobody here.
+        and (a.organization_id = $1
+             or exists (select 1 from pilot.organization_memberships om
+                         where om.account_id = a.account_id and om.organization_id = $1 and om.active_flag))`,
     [organizationId, wanted],
   );
   const found = new Map(rows.map((row) => [row.account_id, row]));
