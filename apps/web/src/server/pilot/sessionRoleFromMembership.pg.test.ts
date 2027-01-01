@@ -570,10 +570,16 @@ describe('a credential must fit the membership role as well as the home role', (
     await addMembership('srm-session-owner', OTHER_ORG, 'platform_owner');
 
     const token = await seedSession('srm-session-owner', OTHER_ORG);
+    const signedIn = (method: string) => client.query(`update pilot.session_tokens set sign_in_method = $1 where account_id = 'srm-session-owner'`, [method]);
+    await signedIn('microsoft');
     expect(await resolvePrincipal(requestWithSession(token))).toBeNull();
 
-    // Control: the same membership on the platform owner's own account row resolves.
+    // Control: the same membership on the platform owner's own account row resolves,
+    // in a gym that is not the home one only on a session signed in with Microsoft.
     await client.query(`update pilot.accounts set is_platform_owner = true where account_id = 'srm-session-owner'`);
+    await signedIn('magic_link');
+    expect(await resolvePrincipal(requestWithSession(token))).toBeNull();
+    await signedIn('microsoft');
     expect((await resolvePrincipal(requestWithSession(token)))?.role).toBe('platform_owner');
   });
 });
