@@ -222,7 +222,7 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect(was.slice(1)).toEqual([false, false]);
     const away = other((await login()).organization_id as Gym);
     const { setAccountActiveStatus } = await import('./auth');
-    await expect(setAccountActiveStatus(COACH, away, true, 'platform')).rejects.toThrow(/Restore it from that gym's page, or use Gym Membership to put them in this one\. Nothing was changed/);
+    await expect(setAccountActiveStatus(COACH, away, true, 'platform')).rejects.toThrow(/Restore it from that gym's page\. Nothing was changed/);
     // Nor is a login cut off from the page of a gym that has let them go; he is told where.
     await flip(gym, COACH, true);
     await expect(setAccountActiveStatus(COACH, other(gym), false, 'platform')).rejects.toThrow(/home gym is .*Disable it from that gym's page\. Nothing was changed/);

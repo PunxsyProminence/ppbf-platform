@@ -425,7 +425,8 @@ export default function PlatformConsole() {
       const signIn = requiredCredentialFor({ role: inviteRole as PilotRole }) === 'magic_link'
         ? `They sign in with an email link: on the login page they enter ${email}. No Microsoft account is needed.`
         : 'They sign in with Microsoft once they are in the PPBF Microsoft tenant; if they are outside it, add them as an Entra guest.';
-      showFeedback('success', `${email} is now ${inviteRole.replace('_', ' ')} in this gym. Nothing was emailed; tell them. ${signIn}`);
+      showFeedback('success', `${email} is now ${inviteRole.replace('_', ' ')} in this gym. Nothing was emailed; tell them. ${
+        result.login_off === true ? 'Their login is switched off, so they cannot sign in until you restore it from their own gym\'s page.' : signIn}`);
       setInviteEmail('');
     } catch (error) {
       showFeedback('error', error instanceof Error ? error.message : 'Failed to invite');

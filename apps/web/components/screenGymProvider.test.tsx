@@ -4,6 +4,7 @@ import { act, cleanup, render } from '@testing-library/react';
 
 import { PPBF_PROFILE, SECOND_GYM_PROFILE } from '@/src/testing/organizationProfileFixtures';
 import { useOrganizationProfile } from './OrganizationProfileProvider';
+import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 import { clearRoleSession, createPersistentRoleSession } from './roleSession';
 import ScreenGymProvider from './ScreenGymProvider';
 
@@ -24,7 +25,7 @@ const says = (profile: unknown, ok = true) => ({ ok, json: async () => ({ profil
 const THIRD_GYM = { ...SECOND_GYM_PROFILE, brand: 'Third Gym' };
 
 beforeEach(() => { mockPath = '/login'; mockRefresh.mockClear(); mockFetch.mockReset().mockResolvedValue(says(SECOND_GYM_PROFILE)); global.fetch = mockFetch as unknown as typeof fetch; });
-afterEach(() => { cleanup(); clearRoleSession(); });
+afterEach(() => { cleanup(); clearRoleSession(); resetSessionChangedForTests(); });
 
 test('a page loaded while signed in shows that gym and asks for nothing more', async () => {
   const { container } = render(layout(true));
@@ -42,7 +43,8 @@ test('signing in takes the signed-out name down and reads the right one, without
   expect(container.textContent).toBe('no name');
   await act(async () => answer(says(SECOND_GYM_PROFILE)));
   expect(container.textContent).toBe(SECOND_GYM_PROFILE.brand);
-  expect(mockFetch.mock.calls.map(([path]) => path)).toEqual([expect.stringMatching(/\/api\/pilot\/auth\/screen-gym$/)]);
+  // With the session's cookie, from another origin too, and never an answer kept from before.
+  expect(mockFetch.mock.calls).toEqual([[expect.stringMatching(/\/api\/pilot\/auth\/screen-gym$/), expect.objectContaining({ credentials: 'include', cache: 'no-store' })]]);
   // A refresh throws the page they are reading back to its top.
   expect(mockRefresh).not.toHaveBeenCalled();
 });
@@ -79,6 +81,48 @@ test('the next person to sign in on the same tab never sees the last one\'s gym,
   mockFetch.mockResolvedValueOnce(says(SECOND_GYM_PROFILE));
   await signIn();
   expect(container.textContent).toBe(SECOND_GYM_PROFILE.brand);
+});
+
+describe('one person signs in over another, and the role cache never empties between them', () => {
+  /** A request that changes who is signed in, as the sign-in and sign-out screens send it. */
+  const change = async () => {
+    let done: () => void = () => {};
+    const request = changingSession(new Promise<void>((resolve) => { done = resolve; }));
+    return { finish: () => act(async () => { done(); await request; }) };
+  };
+
+  test.each([
+    ['the page never said who was here (an emailed link, or a PIN at ?logout=true)', false],
+    ['the page knew who was here', true],
+  ])('%s: the last one\'s gym comes down as the sign-in goes out, and the next one\'s is read', async (_how, known) => {
+    const { container } = render(layout(true));
+    if (known) await signIn();
+    expect(container.textContent).toBe(SECOND_GYM_PROFILE.brand);
+    // Asked before the new session is there, the server may still answer for the last one.
+    mockFetch.mockResolvedValueOnce(known ? says(SECOND_GYM_PROFILE) : says(THIRD_GYM)).mockResolvedValue(says(THIRD_GYM));
+    let going: Awaited<ReturnType<typeof change>>;
+    await act(async () => { going = await change(); });
+    if (!known) expect([container.textContent, mockFetch.mock.calls.length]).toEqual(['no name', 0]);
+    await going!.finish();
+    await signIn();
+    expect(container.textContent).toBe('Third Gym');
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  test('signing out where nobody was known takes the name down', async () => {
+    const { container } = render(layout(true));
+    await act(async () => { (await change()).finish(); });
+    await signOut();
+    expect(container.textContent).toBe('no name');
+  });
+
+  test('a change heard from another tab: read again', async () => {
+    const { container } = render(layout(true));
+    await signIn();
+    mockFetch.mockResolvedValueOnce(says(THIRD_GYM));
+    await act(async () => { announceSessionChange(); });
+    expect(container.textContent).toBe('Third Gym');
+  });
 });
 
 test('an answer that comes after they have signed out is not shown', async () => {
