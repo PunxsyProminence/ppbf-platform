@@ -313,12 +313,26 @@ test('a labelling session cannot switch', async () => {
 describe('a role that needs another sign-in', () => {
   const answer = (code: string, words: RegExp) => ({ status: 403, body: { code, error: expect.stringMatching(words) } });
 
-  test.each(['magic_link', 'password', 'microsoft'] as const)('a parent at home signed in by %s does not become an admin', async (method) => {
+  test.each(['magic_link', 'password'] as const)('someone with an email role at home, signed in by %s, does not become an admin', async (method) => {
     await holds('parent-both', GYM_B, 'organization_admin');
-    const token = await signIn('parent-both', method);
-    await refused(token, GYM_B, answer('GYM_NEEDS_MICROSOFT', /needs a Microsoft sign-in, and this login cannot use one there yet/));
-    // Why not: such a session opens nothing, however it was signed in.
+    await refused(await signIn('parent-both', method), GYM_B, answer('GYM_NEEDS_MICROSOFT', /Sign in again with Microsoft, then switch/));
+    // Nor does such a session open that gym if it is there already.
     expect(await who(await signIn('parent-both', method, { gym: GYM_B }))).toBeNull();
+  });
+  test.each(['organization_admin', 'board'] as const)('someone who coaches at home is %s in the other gym on a Microsoft sign-in, and a coach again at home', async (role) => {
+    await holds('coach-both', GYM_B, role);
+    const moved = (await ask(await signIn('coach-both', 'microsoft'))).token!;
+    expect(await who(moved)).toMatchObject({ organizationId: GYM_B, role, signInMethod: 'microsoft' });
+    const back = (await ask(moved, GYM_A)).token!;
+    expect(await who(back)).toMatchObject({ organizationId: GYM_A, role: 'coach' });
+  });
+  test('in the home gym the home role still decides: a stronger membership there opens on no sign-in', async () => {
+    await holds('coach-both', GYM_A, 'organization_admin');
+    expect(await who(await signIn('coach-both', 'microsoft'))).toBeNull();
+  });
+  test('a platform owner\'s place opens to nobody else, Microsoft sign-in or not', async () => {
+    await holds('coach-both', GYM_B, 'platform_owner');
+    expect(await who(await signIn('coach-both', 'microsoft', { gym: GYM_B }))).toBeNull();
   });
   test('an admin at home whose session is not a Microsoft one is told to sign in with it', async () => {
     await holds('admin-a', GYM_B, 'organization_admin');

@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { writePilotAuditEvent } from './audit';
-import { sessionCredentialFits, type PilotPrincipal, type SignInMethod } from './auth';
+import { visitingSessionFits, type PilotPrincipal, type SignInMethod } from './auth';
 import type { AuthProvider } from './authProviders';
 import type { PilotRole } from './contracts';
 import { passwordLoginPermitted, requiredCredentialFor } from './credentialPolicy';
@@ -15,11 +15,10 @@ import { createOpaqueToken, hashToken } from './security';
  * the signed-in person can open, and the move from one to another.
  *
  * A switch is a sign-in to the other gym on the credential already given. So it
- * asks two questions and both must say yes: does the account's home role fit
- * the role held there (auth.ts sessionCredentialFits, which readSession asks
- * again on every request), and is the way THIS session was signed in enough for
- * that role. The second is stricter than readSession, which never reads it: a
- * parent's password is not a coach's credential.
+ * asks two questions and both must say yes: may this session act in the role held
+ * there (auth.ts visitingSessionFits, which readSession asks again on every
+ * request), and is the way it was signed in enough for that role. The second is
+ * stricter: a parent's password is not a coach's credential.
  */
 
 /** The one answer for a gym that is not the caller's to open. It must not say which reason, or whether the gym exists. */
@@ -40,9 +39,9 @@ interface LoginFacts {
   auth_provider: AuthProvider;
 }
 
-type Verdict = { opens: true } | { opens: false; needs: 'microsoft' | 'magic_link' | null; signingInAgainHelps: boolean };
+type Verdict = { opens: true } | { opens: false; needs: 'microsoft' | 'magic_link' | null };
 
-const NOT_OPEN: Verdict = { opens: false, needs: null, signingInAgainHelps: false };
+const NOT_OPEN: Verdict = { opens: false, needs: null };
 
 /** Whether this session may act as `role` in another gym, and when not, whether that is only a matter of how it signed in. */
 export function gymOpensTo(login: LoginFacts, method: SignInMethod | null | undefined, role: PilotRole): Verdict {
@@ -53,10 +52,12 @@ export function gymOpensTo(login: LoginFacts, method: SignInMethod | null | unde
 
   const needed = requiredCredentialFor({ role });
   if (needed === 'pin') return NOT_OPEN;
-  const homeFits = sessionCredentialFits({ homeRole: login.home_role, sessionRole: role, isPlatformOwner: login.is_platform_owner });
+  const fits = visitingSessionFits({
+    homeRole: login.home_role, sessionRole: role, isPlatformOwner: login.is_platform_owner, signInMethod: method ?? null,
+  });
   const signedInWell = method === 'microsoft'
     || (needed === 'magic_link' && (method === 'magic_link' || (method === 'password' && passwordLoginPermitted({ role }))));
-  return homeFits && signedInWell ? { opens: true } : { opens: false, needs: needed, signingInAgainHelps: homeFits };
+  return fits && signedInWell ? { opens: true } : { opens: false, needs: needed };
 }
 
 /** Said only about a gym the caller is an active member of, or has been asked to join. */
@@ -65,13 +66,7 @@ export function gymRefusal(verdict: Verdict, then: 'switch' | 'accept' = 'switch
   if (verdict.needs === 'magic_link') {
     return new ForbiddenError(`Your role at that gym needs the emailed sign-in link. Sign in again with it, then ${then}.`, 'GYM_NEEDS_EMAIL_LINK');
   }
-  return new ForbiddenError(
-    verdict.signingInAgainHelps
-      ? `Your role at that gym needs a Microsoft sign-in. Sign in again with Microsoft, then ${then}.`
-      // Signing in again would not help: every sign-in is judged by the home role, and this one's is an email role.
-      : 'Your role at that gym needs a Microsoft sign-in, and this login cannot use one there yet. Ask that gym\'s administrator.',
-    'GYM_NEEDS_MICROSOFT',
-  );
+  return new ForbiddenError(`Your role at that gym needs a Microsoft sign-in. Sign in again with Microsoft, then ${then}.`, 'GYM_NEEDS_MICROSOFT');
 }
 
 /** The caller's own gyms, the one this session is in included. A gym that would only answer GYM_NOT_OPEN is left out. */

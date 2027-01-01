@@ -469,17 +469,14 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
 
   describe.each([['by email', byEmail], ['by login', byLogin]])('%s', (_how, add) => {
     test.each(['organization_admin', 'board', 'coach', 'staff', 'volunteer'])('as %s: asked, nothing changed, and in by their own yes', async (role) => {
-      const home = ['organization_admin', 'board'].includes(role) ? 'organization_admin' : 'coach';
-      await given('update pilot.accounts set role = $2 where account_id = $1', [COACH, home]);
-      await given('update pilot.organization_memberships set role = $2 where account_id = $1', [COACH, home]);
       const token = await signIn(COACH, 'microsoft');
       expect(await add(role)).toMatchObject({ status: 202, body: { ok: true, invited: true, organization_id: GYM_B, role } });
       expect(await questions()).toEqual([{ organization_id: GYM_B, account_id: COACH, invited_email: EMAIL, role, invited_by_account_id: OWNER }]);
-      expect([await seat(), await seat(COACH, GYM_A), await login()]).toEqual([undefined, { role: home, active_flag: true }, { ...AT_HOME, role: home }]);
+      expect([await seat(), await seat(COACH, GYM_A), await login()]).toEqual([undefined, { role: 'coach', active_flag: true }, AT_HOME]);
       expect(await record()).toEqual([{ organization_id: GYM_B, actor_account_id: OWNER, actor_role: 'platform_owner', entity_type: 'gym_invitation', entity_id: EMAIL, details: { action: 'gym_invitation_sent', role } }]);
       // Their session was not ended by being asked.
       expect((await answer(token, { role })).status).toBe(200);
-      expect([await seat(), await login()]).toEqual([{ role, active_flag: true }, { ...AT_HOME, role: home }]);
+      expect([await seat(), await login()]).toEqual([{ role, active_flag: true }, AT_HOME]);
     });
 
     test('someone that gym had switched off is asked too', async () => {
