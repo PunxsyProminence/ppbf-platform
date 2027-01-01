@@ -403,7 +403,7 @@ for a member's name. A value counts as typed when an in-app edit's audit row nam
 version of its lineage holds the same value; so any change to an imported name, a letter's case or a word added,
 makes it typed, a value changed back to one an imported version holds is left, and with no audit table every match
 is scrubbed. A scrubbed current name that would equal another current name takes its own row's id. No drill or
-workout is edited while a full manual purge runs, because a new version written meanwhile can keep the name. This
+workout may be edited while a full manual purge runs, because a new version written meanwhile can keep the name. This
 step leaves: a part of the name under 3 letters, or a particle (de, van, of ...), standing alone (the whole name still
 goes as a phrase); a template step's coach note; a gym drill's own name (`pilot.drills`), an adopted copy of a
 library drill included; and a workout's name as copied when it is issued, into the issued workout
@@ -411,8 +411,11 @@ library drill included; and a workout's name as copied when it is issued, into t
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
 option went past it), counts of earlier work, the options and the outcome. The maker and the day still match the
 decision's entry in SHADOW's decision log (`pilot.shadow_audit_entries`), so the cleanup (ALGO-IMPROVE slice 13)
-takes the athlete's id out of their medical status entries there, and that status's id out of the recommendation
-and decision entries, and keeps the rest of each entry; the log's other entries hold neither id. The trigger
+takes these ids out of the athlete's entries there, and keeps the rest of each entry: their own id (on their medical
+status entries), their medical status's id (on the recommendation and decision entries), and, in a saved SHADOW
+draft's entry, the ids of the draft, its formula result, its input observations and the coach-set limits, and the
+hash of the limit lines; `pilot.audit_events` names the athlete under those limit and observation ids. An entry is
+the athlete's by their id, their status's or their recommendation row's. The trigger
 `pilot_improvement_drafts_follow_athlete` deletes any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
@@ -690,6 +693,12 @@ here and from the case's own status when it has none. A row tied by id to a conv
 entry still under the safeguarding hold stays, and keeps naming the person after the hold (nothing
 writes `subject_deleted_at` yet). `pilot.audit_events`, the legal record, is not touched. Pinned by
 `shadowEventsPurge.pg.test.ts`, which also reads the feed as a coach.
+**SHADOW's decision log.** An entry that an athlete's own login wrote as an athlete in
+`pilot.shadow_audit_entries` (today a pain report's near miss), in the purged gym, is deleted
+(`shadow_audit_entries_deleted`; Overwatch, A on 8281645540), because the login outlives the purge and
+`pilot.audit_events`, the record that stays, ties the login to the athlete; the same login's entries as staff or
+in another gym stay, and the log's other entries keep their rows without the ids that lead to the athlete (the
+improvement lists' paragraph above).
 **SHADOW's metric log (F-106).** The person's rows in `pilot.shadow_telemetry_events` go the same
 way, under the same ruling and for the same reason (its one reader, `listShadowTelemetry`, shows a
 row tied to no athlete to every role that sees unscoped rows): in the purged gym (a guardian's
