@@ -1116,6 +1116,22 @@ describe('what repeated lessons can earn under the rules in force (docs/current/
       }
     });
 
+    test('when the label is no lower for it, the answer stays as it was: the reason and whether it is of moved dates', () => {
+      // The last chance of the session, for both coaches, is dated the day before: a quarter of an hour after the lesson's end. As dated the next session is
+      // the check, and holds only because of that one time. With the session on one day it is the check, and does not hold.
+      const edit = (rows: StoredBehaviourReading[]) => rows.map((row) => (
+        row.episode_id === `athlete-1/${days[starts[1]]}/9` ? { ...row, observed_at: plus(String(row.observed_at), -24 * 60) } : row
+      ));
+      const [, second] = night(1, [7], { 'coach-a': right, 'coach-b': right }, { edit });
+      expect(decisionOf(second)).toEqual(['standing', 'improved_after', ['DELAYED_PROBE_NOT_HELD', few], []]);
+      expect(second.datesMoved).toBe(true);
+      expect(second.alsoWithheld).toBeUndefined();
+      // With the first chance timed early as well, no one time decides it as dated. With the session on one day that first one does, and the label is lower.
+      const [, lower] = night(1, [7], { 'coach-a': early, 'coach-b': early }, { edit });
+      expect(decisionOf(lower)).toEqual(['standing', 'improved_after', [rests, few], []]);
+      expect(lower.datesMoved).toBe(true);
+    });
+
     test('a lesson outside a tested limit is not judged again for it', () => {
       const [, second] = night(1, [7], { 'coach-a': early, 'coach-b': early }, { tierFrom: days[0] });
       expect(said(second)).toEqual([['STARTED_LONGER_AFTER_TIER_THAN_TESTED'], 'no_label', null]);

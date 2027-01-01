@@ -92,8 +92,8 @@ export type JudgedLesson = LessonAnswer & {
   readonly takeBacks: readonly LessonTakeBack[];
   /**
    * Only in a record judged more than once (design section 8d, steps 5 and 8): the other answers that let no label stand, each whole,
-   * in the order of the judgings, and once when two say the same. Absent when there is none. The judging for a delayed check that rests
-   * on one time has one here only when its answer is lower than that of the first judging of the same dates.
+   * in the order of the judgings, and once when two say the same. Absent when there is none. That of the judging for a delayed check that
+   * rests on one time counts only when it is lower than the answer of all the others.
    */
   readonly alsoWithheld?: readonly LessonAnswer[];
 };
@@ -204,10 +204,16 @@ function onOneDay(record: LessonRecord): readonly LessonRecord[] {
   }));
 }
 
-/** One judging's answer about a lesson, and the take-backs it hands over: of the day on which this lesson's own watch is the strictest, or none. */
+/** One judging's answer about a lesson, and the take-backs of the day on which this lesson's own watch is the strictest. */
 interface Answered {
   readonly answer: LessonAnswer;
   readonly found: readonly (readonly LessonTakeBack[])[];
+}
+
+/** A lesson's answers from one state of the record. `marked` is that of the judging for a delayed check that rests on one time. */
+interface FromOneState {
+  readonly judged: readonly [Answered, ...Answered[]];
+  readonly marked: LessonAnswer | null;
 }
 
 export function judgeLessons(record: LessonRecord): LessonJudgement {
@@ -216,20 +222,23 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   if (asDated.state === 'not_judged') return asDated;
   // No date can be known to be wrong, so none is corrected: a label has to stand on the record both ways (8243876119).
   const judgings = [asDated, ...onOneDay(record).map((moved) => judgedAsDated(moved, true))].flatMap((each) => (each.state === 'judged' ? [each.answers] : []));
-  const lessons = asDated.answers.map(([{ answer: { executionId } }], index): JudgedLesson => {
-    const all = judgings.flatMap((each) => each[index]);
+  const lessons = asDated.answers.map(({ judged: [{ answer: { executionId } }] }, index): JudgedLesson => {
+    const all = judgings.flatMap((each) => each[index].judged);
     const stored = record.savedTakeBacks.has(executionId) ? record.savedTakeBacks.get(executionId)! : [];
     const found = (datesMoved: boolean) => all.flatMap((each) => (each.answer.datesMoved === datesMoved ? each.found : []));
-    return Object.freeze({ ...strictest(all.map(({ answer }) => answer)), takeBacks: takeBacksTogether(stored, found(false), found(true)) });
+    const answers = all.map(({ answer }) => answer);
+    // Last, and only when it is lower than the answer of all these: that one wins every tie, with its reasons and its `datesMoved`.
+    const lower = judgings.flatMap((each) => each[index].marked ?? []).filter((each) => gradeOf(each) < gradeOf(strictest(answers)));
+    return Object.freeze({ ...strictest([...answers, ...lower]), takeBacks: takeBacksTogether(stored, found(false), found(true)) });
   });
   return Object.freeze({ state: 'judged' as const, lessons: Object.freeze(lessons) });
 }
 
 /**
  * Every lesson's answers from one state of the record, taking its dates as they are: one, a second when a lesson has a reason that may only
- * withhold, and one more when a delayed check that rests on one time gives a lower answer than the first.
+ * withhold, and one apart when a delayed check rests on one time.
  */
-function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<LessonJudgement, { state: 'not_judged' }> | { readonly state: 'judged'; readonly answers: readonly (readonly [Answered, ...Answered[]])[] } {
+function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<LessonJudgement, { state: 'not_judged' }> | { readonly state: 'judged'; readonly answers: readonly FromOneState[] } {
   const { organizationId, athleteId, behaviourKey, reviewPoint, activePolicies, improvementDirection } = record;
   const scope = { organizationId, athleteId, behaviourKey };
   const notJudged = (reason: Extract<LessonJudgement, { state: 'not_judged' }>['reason'], details: readonly string[] = []): Extract<LessonJudgement, { state: 'not_judged' }> => (
@@ -490,15 +499,13 @@ function judgedAsDated(record: LessonRecord, datesMoved: boolean): Extract<Lesso
   const judgedTwice = [...looks.values()].some((each) => each.some((look) => look.state !== 'no_look' && look.stopped !== null));
   const stoppedLook = (look: Look): Look => (look.state === 'no_look' || look.stopped === null ? look : { ...look, look: look.stopped });
   const stoppedLooks: Looks = new Map([...looks].map(([execution, [first, ...others]]) => [execution, [stoppedLook(first), ...others.map(stoppedLook)]]));
-  // A delayed check that rests on one time is asked in a judging of its own, with those reasons named too, and its answer is taken only when it
-  // is lower than the first one. Its take-backs are not: it can choose another of the days the last session may have been on, and with it other ones.
+  // A delayed check that rests on one time is asked in a judging of its own, with those reasons named too. It hands over no take-backs: it
+  // can choose another of the days the last session may have been on, and with it other ones.
   const markedOnce = [...looks.values()].some((each) => each.some((look) => look.state !== 'no_look' && look.marked !== null));
   const markedLook = (look: Look): Look => (look.state === 'no_look' || look.marked === null ? stoppedLook(look) : { ...look, look: look.marked });
   const markedLooks: Looks = new Map([...looks].map(([execution, [first, ...others]]) => [execution, [markedLook(first), ...others.map(markedLook)]]));
-  const answers = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution) => {
-    const without = answer(looks, execution);
-    const lowered = (markedOnce ? [answer(markedLooks, execution).answer] : []).filter((each) => gradeOf(each) < gradeOf(without.answer));
-    return [without, ...(judgedTwice ? [answer(stoppedLooks, execution)] : []), ...lowered.map((each) => ({ answer: each, found: [] }))] as const;
-  });
+  const answers = record.executions.filter((execution) => execution.behaviourKey !== null).map((execution): FromOneState => ({
+    judged: [answer(looks, execution), ...(judgedTwice ? [answer(stoppedLooks, execution)] : [])], marked: markedOnce ? answer(markedLooks, execution).answer : null,
+  }));
   return { state: 'judged', answers };
 }
