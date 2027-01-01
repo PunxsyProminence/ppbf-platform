@@ -26,6 +26,7 @@ import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from 
 import SessionNoShows from '@/components/SessionNoShows';
 import InterventionStartFields, { gymDateTimeBox, startAfter, type InterventionStart } from '@/components/InterventionStartFields';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
+import { useConsoleDelivery, type ConsoleRecord } from '@/components/ConsoleDelivery';
 import SessionContactLevels, {
   NO_CHOICES,
   PRESENT_NOT_SHOWN,
@@ -165,6 +166,8 @@ interface LoggedIntervention {
   athlete_name: string;
   protocol_title: string;
   created_at: string;
+  /** What "Drill and day" needs (slice 10), from the run's list only: never shown. */
+  record?: ConsoleRecord;
 }
 
 // "On the floor" was here, and it was not presence.
@@ -910,7 +913,7 @@ export default function SessionScriptLiveDelivery({
       );
       const payload = response.ok ? ((await response.json()) as { items?: unknown }) : null;
       if (payload && Array.isArray(payload.items)) {
-        items = (payload.items as (RunExecution & {
+        items = (payload.items as (RunExecution & ConsoleRecord & {
           session_run_id: string | null;
           lineage_id: string;
           athlete_name: string | null;
@@ -924,6 +927,10 @@ export default function SessionScriptLiveDelivery({
             athlete_name: item.athlete_name ?? 'Name not available',
             protocol_title: item.protocol_title ?? 'Intervention',
             created_at: item.created_at,
+            record: {
+              execution_id: item.execution_id, athlete_id: item.athlete_id, row_version: item.row_version, status: item.status,
+              adherence: item.adherence, option: item.option ?? null, delivered_session_days: item.delivered_session_days ?? null,
+            },
           }));
       }
     } catch {
@@ -939,7 +946,11 @@ export default function SessionScriptLiveDelivery({
       ? { runId, failed: false, items: read }
       : { runId, failed: true, items: current.runId === runId ? current.items : [] });
   }, [run.run_id, logAccount]);
-  useRereadOnReturn(readRunLogs);
+  const rereadRunLogs = useRereadOnReturn(readRunLogs);
+  // "Drill and day" under each piece of work logged here (slice 10): tonight's plan, once read, and this class's day.
+  const delivery = useConsoleDelivery({
+    account: logAccount, plan: detailState === 'loaded' ? blocks : null, currentId: run.current_block_id, classDay: run.delivered_on, reread: rereadRunLogs,
+  });
   // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.
   // One record once: matched by its id, and by its lineage (a corrected log keeps the first id there).
   const serverLogs = runLogs.runId === run.run_id ? runLogs.items : [];
@@ -2415,6 +2426,7 @@ export default function SessionScriptLiveDelivery({
                 : `${logsWaitingCount === 1 ? 'One intervention is' : `${logsWaitingCount} interventions are`} not saved yet. This page keeps sending ${logsWaitingCount === 1 ? 'it' : 'them'} while it stays open.`}
             </p>
 
+            {delivery.notesNotListed(loggedHere.map((item) => item.execution_id))}
             {loggedHere.length > 0 && (
               <ul className="space-y-[var(--s2)]">
                 {loggedHere.map((item) => (
@@ -2422,6 +2434,7 @@ export default function SessionScriptLiveDelivery({
                     <span className="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>
                     <span className="t-body text-[color:var(--bone-200)]">{item.protocol_title}</span>
                     <span className="t-data">{item.athlete_name}</span>
+                    {delivery.controlsFor(item.record, `${item.protocol_title} · ${item.athlete_name}`)}
                   </li>
                 ))}
               </ul>

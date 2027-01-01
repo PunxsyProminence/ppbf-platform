@@ -1,0 +1,413 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import '@testing-library/jest-dom';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+
+import SessionScriptLiveDelivery from './SessionScriptLiveDelivery';
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
+import { LOOK_KEY } from '@/components/look/looks';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { RESEND_MS, resetSaveQueueForTests } from '@/src/lib/saveQueue';
+import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
+
+// THE LIVE CONSOLE'S "DRILL AND DAY" (slice 10, GO 8281109116, 8281217451; Overwatch 8283854445): the real console, in both
+// looks, with every read and save answered here.
+
+jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
+
+type Answer = Response | Promise<Response>;
+const json = (body: unknown, status = 200) => {
+  const response = { ok: status < 400, status, json: async () => body, clone: () => response };
+  return response as unknown as Response;
+};
+
+const CLASS_DAY = '2026-08-14';
+const THIS_CLASS = `This class, ${formatCalendarDay(CLASS_DAY)}`;
+function liveRun(overrides: Partial<LiveSessionScriptRun> = {}): LiveSessionScriptRun {
+  return {
+    organization_id: 'org-1', run_id: 'ssrun_1', script_id: 'scr-friday', script_version: 3, activity_id: null,
+    delivered_by_account_id: 'acct_coach_1', delivered_on: CLASS_DAY, athletes_present: null, blocks_completed: null,
+    reset_protocol_used: false, deviation_note: '', what_worked: '', what_did_not: '', created_at: '2026-08-14T22:00:00.000Z',
+    run_state: 'in_progress', started_at: '2026-08-14T22:00:00.000Z', ended_at: null, current_block_id: 'blk-2', paused_at: null,
+    paused_seconds: 0, show_on_wall: false, class_id: null, elapsed_seconds: 125, is_paused: false, ...overrides,
+  };
+}
+// Every line written, so the console reads no drill of its own for a block's empty lines.
+const step = (id: string, order: number, label: string, drill: string | null, level: 'A' | 'B' | 'C' | null) => ({
+  block_id: id, block_order: order, start_offset_min: (order - 1) * 10, end_offset_min: order * 10, block_label: label,
+  what_to_say: 'Say it.', what_to_explain: 'Explain it.', what_to_watch: 'Watch it.', what_to_fix: 'Fix it.', block_kind: 'drill_round',
+  drill_id: drill, scale_level: level, contact_level: 'none', minutes_set: true,
+});
+// blk-2 is the current step. A hidden drill (#3144's "Roll Under" lineage) is on the plan at blk-4.
+const PLAN = [
+  step('blk-1', 1, 'Jab work', 'drl-jab-3', 'B'),
+  step('blk-2', 2, 'Slips', 'drl-slip-2', null),
+  step('blk-3', 3, 'Jab again', 'drl-jab-3', 'B'),
+  step('blk-4', 4, 'Under the line', 'drl-roll-1', 'A'),
+  step('blk-5', 5, 'Cool down', null, null),
+];
+const plan = (blocks: unknown[] = PLAN) => json({ script: {
+  script_id: 'scr-friday', name: 'Friday sparring', version: 3, discipline: 'boxing', theme: '', reset_protocol: '', coach_priorities: '', blocks, renderings: [],
+} });
+const drillRow = (id: string, lineage: string, version: number, name: string, levels: string[]) => ({
+  drill: { drill_id: id, lineage_id: lineage, version, name, scale_levels: levels.map((scale_level) => ({ scale_level, is_starting_point: scale_level === 'A' })) },
+});
+const DRILLS: Record<string, unknown> = {
+  'drl-jab-3': drillRow('drl-jab-3', 'lin-jab', 3, 'Jab ladder', ['A', 'B']),
+  'drl-slip-2': drillRow('drl-slip-2', 'lin-slip', 2, 'Slip line', ['A', 'C']),
+  'drl-roll-1': drillRow('drl-roll-1', 'drl_2268ec918e08c5', 1, 'Roll Under', ['A']),
+};
+const RECORD = {
+  execution_id: 'exec-1', lineage_id: 'exec-1', session_run_id: 'ssrun_1', protocol_id: 'proto-1', athlete_id: 'ath-1', athlete_name: 'Jordan P.',
+  protocol_title: 'Round-3 endurance block', created_at: '2026-08-14T22:10:00.000Z', version: 1, status: 'in_progress', adherence: null,
+  row_version: '77', option: null, delivered_session_days: null,
+};
+const CLOSED = { ...RECORD, execution_id: 'exec-2', lineage_id: 'exec-2', athlete_id: 'ath-2', athlete_name: 'Sam Q.', protocol_title: 'Hands home', status: 'completed', row_version: '78' };
+const JAB_B = { kind: 'drill', lineage_id: 'lin-jab', version: 3, demand_level: 'B' };
+const SENT_JAB_B = `Drill: Jab ladder, version 3, level B; Sessions: ${formatCalendarDay(CLASS_DAY)} (1)`;
+
+interface Handlers {
+  plan?: () => Answer;
+  drill?: (id: string) => Answer;
+  runLogs?: () => Answer;
+  patch?: (body: Record<string, unknown>) => Answer;
+  library?: (url: string) => Answer;
+  session?: () => Answer;
+  logPost?: () => Answer;
+}
+function mockFetch(handlers: Handlers) {
+  const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/pilot/auth/session')) return handlers.session ? handlers.session() : json({ authenticated: true, account_id: 'acct-a' });
+    if (url.includes('/api/pilot/coach/intervention-executions?session_run_id=')) return handlers.runLogs ? handlers.runLogs() : json({ items: [RECORD, CLOSED] });
+    if (url.includes('/api/pilot/coach/intervention-executions')) {
+      if (init?.method === 'PATCH') return handlers.patch ? handlers.patch(JSON.parse(String(init.body))) : json({ item: RECORD, unchanged: false });
+      if (init?.method === 'POST') return handlers.logPost ? handlers.logPost() : json({ item: { execution_id: 'exec-9', created_at: '2026-08-14T22:20:00.000Z' } });
+      return json({ items: [] });
+    }
+    if (url.includes('/api/pilot/drill-library?drill_id=')) {
+      const id = decodeURIComponent(url.split('drill_id=')[1]);
+      if (handlers.drill) return handlers.drill(id);
+      return DRILLS[id] ? json(DRILLS[id]) : json({ error: 'DRILL_NOT_FOUND' }, 404);
+    }
+    if (url.includes('/api/pilot/drill-library') || url.includes('/api/pilot/workout-templates')) {
+      return handlers.library ? handlers.library(url) : json({ drills: [], templates: [] });
+    }
+    if (url.includes('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] });
+    if (url.includes('/api/pilot/coach/intervention-protocols')) {
+      return json({ items: [{ protocol_id: 'proto-1', title: 'Round-3 endurance block', version: 1, athlete_id: null, status: 'active' }] });
+    }
+    if (url.includes('/api/pilot/shadow/decisions')) return json({ ok: true, decisions: [] });
+    if (url.includes('/api/pilot/profile/roster') || url.includes('/api/pilot/coach/readiness-board')) return json({ items: [] });
+    if (url.endsWith('/timer')) return json({ timer: null });
+    if (url.endsWith('/athletes')) return json({ present: [], gym: [] });
+    if (url.includes('/api/pilot/gym-tvs')) return json({ tvs: [] });
+    if (url.includes('script_id=')) return handlers.plan ? handlers.plan() : plan();
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+const flush = (ms = 0) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+async function tap(name: string | RegExp, inside?: HTMLElement) {
+  await act(async () => {
+    fireEvent.click((inside ? within(inside) : screen).getByRole('button', { name }));
+    await jest.advanceTimersByTimeAsync(0);
+  });
+}
+const itemOf = (athlete: string) => screen.getByText(athlete, { selector: 'span.t-data' }).closest('li') as HTMLElement;
+const patches = (fetchMock: jest.Mock) => fetchMock.mock.calls
+  .filter((call) => String(call[0]).endsWith('/api/pilot/coach/intervention-executions') && (call[1] as RequestInit | undefined)?.method === 'PATCH')
+  .map((call) => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
+const runLogReads = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter((call) => String(call[0]).includes('?session_run_id=')).length;
+const drillReads = (fetchMock: jest.Mock) => fetchMock.mock.calls
+  .map((call) => String(call[0])).filter((url) => url.includes('drill_id=')).map((url) => decodeURIComponent(url.split('drill_id=')[1]));
+
+async function openForm(handlers: Handlers = {}, run = liveRun()) {
+  const fetchMock = mockFetch(handlers);
+  await act(async () => {
+    render(<SessionScriptLiveDelivery initialRun={run} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  await tap('Log an intervention...');
+  await tap('Drill and day', itemOf('Jordan P.'));
+  return fetchMock;
+}
+
+describe.each(['new', 'old'] as const)('the live console in the %s look: Drill and day', (look) => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.localStorage.setItem(LOOK_KEY, look);
+    createPersistentRoleSession('coach');
+    resetSaveQueueForTests();
+  });
+  afterEach(() => {
+    cleanup();
+    act(() => { resetSaveQueueForTests(); });
+    jest.useRealTimers();
+  });
+
+  it('is under work in progress only: not closed work, and not a log this tablet made that the list has not returned', async () => {
+    mockFetch({});
+    await act(async () => {
+      render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await tap('Log an intervention...');
+    // The two looks are two screens: the new one lays the log panel on the floor's sheet.
+    expect(itemOf('Jordan P.').closest('.mat-paper') !== null).toBe(look === 'new');
+    expect(within(itemOf('Jordan P.')).getByRole('button', { name: 'Drill and day' })).toBeInTheDocument();
+    expect(within(itemOf('Sam Q.')).queryByRole('button', { name: 'Drill and day' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+    await tap('Log intervention');
+    await flush();
+    const items = screen.getAllByText('Round-3 endurance block', { selector: 'span' }).map((span) => span.closest('li') as HTMLElement);
+    expect(items).toHaveLength(2);
+    expect(items.filter((item) => within(item).queryByRole('button', { name: 'Drill and day' }))).toHaveLength(1);
+  });
+
+  it("offers tonight's plan in its own order, the current step first, and sends only what is tapped: four taps", async () => {
+    const fetchMock = await openForm();
+    const offered = within(screen.getByRole('group', { name: "In tonight's plan" })).getAllByRole('button').map((button) => button.textContent);
+    // Slips is the current step and names no level: each of its drill's levels. Jab again repeats Jab work.
+    expect(offered).toEqual(['Slip line, version 2, level A', 'Slip line, version 2, level C', 'Jab ladder, version 3, level B', 'Roll Under, version 1, level A']);
+    expect(screen.getByRole('button', { name: THIS_CLASS })).toHaveAttribute('aria-pressed', 'false');
+    await tap('Record');
+    expect(screen.getByText('Pick a drill or workout, or add a day, first.')).toBeInTheDocument();
+    expect(patches(fetchMock)).toEqual([]);
+    await tap('Jab ladder, version 3, level B');
+    await tap(THIS_CLASS);
+    // The athlete is named where Record is tapped, as the log panel names them, and nothing more.
+    expect(within(itemOf('Jordan P.')).getByRole('button', { name: 'Record' })).toBeInTheDocument();
+    await tap('Record');
+    expect(patches(fetchMock)).toEqual([{
+      action: 'record_delivery', execution_id: 'exec-1', athlete_id: 'ath-1', expected_row_version: '77', option: JAB_B, delivered_session_days: [CLASS_DAY],
+    }]);
+    expect(within(itemOf('Jordan P.')).getByRole('status')).toHaveTextContent('Recorded.');
+  });
+
+  it("offers a drill hidden since #3144 because tonight's plan names it, and reads by id no drill the plan does not name", async () => {
+    const fetchMock = await openForm();
+    await tap('Roll Under, version 1, level A');
+    await tap('Record');
+    expect(patches(fetchMock)[0].option).toEqual({ kind: 'drill', lineage_id: 'drl_2268ec918e08c5', version: 1, demand_level: 'A' });
+    expect(new Set(drillReads(fetchMock))).toEqual(new Set(['drl-jab-3', 'drl-slip-2', 'drl-roll-1']));
+    expect(drillReads(fetchMock)).toHaveLength(3);
+  });
+
+  it("offers nothing the server's own check refuses: a blank lineage is not offered, and that is said", async () => {
+    const fetchMock = await openForm({ drill: (id) => json(id === 'drl-slip-2' ? drillRow(id, '  ', 2, 'Slip line', ['A', 'C']) : DRILLS[id]) });
+    expect(screen.queryByRole('button', { name: /Slip line/ })).toBeNull();
+    expect(screen.getByText("A drill in tonight's plan cannot be recorded from here.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Jab ladder, version 3, level B' })).toBeInTheDocument();
+    expect(patches(fetchMock)).toEqual([]);
+  });
+
+  it("tonight's plan not read: it says so, offers nothing from it, and the library is still there", async () => {
+    const fetchMock = await openForm({ plan: () => json({ error: 'Server error.' }, 500) });
+    expect(screen.getByText("Tonight's plan is not read.")).toBeInTheDocument();
+    expect(screen.queryByText("Tonight's plan names no drill.")).toBeNull();
+    expect(screen.queryByRole('group', { name: "In tonight's plan" })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Another drill or workout' })).toBeInTheDocument();
+    expect(drillReads(fetchMock)).toEqual([]);
+  });
+
+  it('says a drill it could not read, and reads it again when asked', async () => {
+    let fail = true;
+    await openForm({ drill: (id) => (id === 'drl-jab-3' && fail ? json({}, 500) : json(DRILLS[id])) });
+    expect(screen.getByText("A drill in tonight's plan could not be read.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Jab ladder/ })).toBeNull();
+    fail = false;
+    await tap('Read it again');
+    await flush();
+    expect(screen.getByRole('button', { name: 'Jab ladder, version 3, level B' })).toBeInTheDocument();
+    expect(screen.queryByText("A drill in tonight's plan could not be read.")).toBeNull();
+  });
+
+  it("picks from the gym's library with The Work's picker when the plan does not have it", async () => {
+    const fetchMock = await openForm({
+      library: (url) => json(url.includes('workout-templates')
+        ? { templates: [{ template_id: 'tpl-9', lineage_id: 'lin-circuit', version: 5, name: 'Bag circuit' }] } : { drills: [] }),
+    });
+    await tap('Another drill or workout');
+    await flush();
+    fireEvent.change(screen.getByLabelText('Find a drill or workout (part of its name)'), { target: { value: 'circuit' } });
+    await tap('Bag circuit (workout)');
+    await tap('Record');
+    expect(patches(fetchMock)).toEqual([expect.objectContaining({ option: { kind: 'workout', lineage_id: 'lin-circuit', version: 5 } })]);
+    expect(patches(fetchMock)[0]).not.toHaveProperty('delivered_session_days');
+  });
+
+  it('with a drill or workout recorded, offers only this class, and says where the drill is changed', async () => {
+    const fetchMock = await openForm({ runLogs: () => json({ items: [{ ...RECORD, option: JAB_B, delivered_session_days: ['2026-08-10'] }] }) });
+    expect(screen.getByText('A drill or workout is recorded. Change it with Correct record on The Work.')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: "In tonight's plan" })).toBeNull();
+    await tap('Record');
+    expect(screen.getByText('Add a day first.')).toBeInTheDocument();
+    await tap(THIS_CLASS);
+    await tap('Record');
+    expect(patches(fetchMock)).toEqual([expect.objectContaining({ delivered_session_days: ['2026-08-10', CLASS_DAY] })]);
+    expect(patches(fetchMock)[0]).not.toHaveProperty('option');
+  });
+
+  it('this class already recorded, or work not delivered: no day to add; both recorded: no button at all', async () => {
+    await openForm({ runLogs: () => json({ items: [{ ...RECORD, delivered_session_days: [CLASS_DAY] }, { ...CLOSED, status: 'in_progress', adherence: 'not_delivered' }] }) });
+    expect(screen.getByText('This class is recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: THIS_CLASS })).toBeNull();
+    await tap('Drill and day', itemOf('Sam Q.'));
+    expect(within(itemOf('Sam Q.')).queryByRole('button', { name: THIS_CLASS })).toBeNull();
+    expect(within(itemOf('Sam Q.')).queryByText('This class is recorded.')).toBeNull();
+    await tap('Record');
+    expect(screen.getByText('Pick a drill or workout first.')).toBeInTheDocument();
+    cleanup();
+    mockFetch({ runLogs: () => json({ items: [{ ...RECORD, option: JAB_B, delivered_session_days: [CLASS_DAY] }] }) });
+    await act(async () => {
+      render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await tap('Log an intervention...');
+    expect(within(itemOf('Jordan P.')).queryByRole('button', { name: 'Drill and day' })).toBeNull();
+  });
+
+  it.each([
+    ['no answer', () => { throw new TypeError('Failed to fetch'); }],
+    ['a 5xx', () => json({ error: 'Server error.' }, 503)],
+  ])('%s: the form closes, a fixed note stands with the work until it is checked, and the list is read once', async (_, answer) => {
+    const fetchMock = await openForm({ patch: answer });
+    await tap('Jab ladder, version 3, level B');
+    await tap(THIS_CLASS);
+    const reads = runLogReads(fetchMock);
+    await tap('Record');
+    const note = within(itemOf('Jordan P.')).getByRole('alert');
+    expect(note).toHaveTextContent('Round-3 endurance block · Jordan P.');
+    expect(note).toHaveTextContent(`Not known whether this was saved. You sent: ${SENT_JAB_B}. Check what the record holds before you add anything.`);
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    expect(runLogReads(fetchMock)).toBe(reads + 1);
+    await tap("I've checked it");
+    expect(within(itemOf('Jordan P.')).queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['INTERVENTION_RECORD_CHANGED', 'This record changed.', 'this record changed after you opened it'],
+    ['INTERVENTION_EXECUTION_CLOSED', 'This work is closed. Record its option or session days with a correction.', 'This work is closed. Record its option or session days with a correction'],
+    ['INTERVENTION_EXECUTION_OPTION_RECORDED', 'This work is recorded as Slip line. Change it with a correction.', 'This work is recorded as Slip line. Change it with a correction'],
+  ])('a 409 %s closes the form with its words, and the list is read once', async (code, error, refusal) => {
+    const fetchMock = await openForm({ patch: () => json({ error, code }, 409) });
+    await tap('Jab ladder, version 3, level B');
+    await tap(THIS_CLASS);
+    const reads = runLogReads(fetchMock);
+    await tap('Record');
+    expect(within(itemOf('Jordan P.')).getByRole('alert')).toHaveTextContent(`Not saved: ${refusal}. You sent: ${SENT_JAB_B}. Check what it holds now before you add anything.`);
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    expect(runLogReads(fetchMock)).toBe(reads + 1);
+  });
+
+  it('any other refusal stays in the open form with its words; two quick taps send once', async () => {
+    let answer: (response: Response) => void = () => {};
+    const fetchMock = await openForm({ patch: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+    await tap('Jab ladder, version 3, level B');
+    await act(async () => {
+      const record = screen.getByRole('button', { name: 'Record' });
+      fireEvent.click(record);
+      fireEvent.click(record);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(patches(fetchMock)).toHaveLength(1);
+    await act(async () => {
+      answer(json({ error: "That option is not in this gym's library.", code: 'INTERVENTION_OPTION_NOT_IN_LIBRARY' }, 400));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(within(itemOf('Jordan P.')).getByRole('alert')).toHaveTextContent("That option is not in this gym's library.");
+    expect(screen.getByRole('button', { name: 'Record' })).toBeEnabled();
+  });
+
+  it('sends the record as the form opened on it, whatever a later read of the list says', async () => {
+    let version = '77';
+    const fetchMock = await openForm({ runLogs: () => json({ items: [{ ...RECORD, row_version: version }] }) });
+    version = '91';
+    const reads = runLogReads(fetchMock);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(RESEND_MS);
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(runLogReads(fetchMock)).toBeGreaterThan(reads);
+    await tap(THIS_CLASS);
+    await tap('Record');
+    expect(patches(fetchMock)[0].expected_row_version).toBe('77');
+  });
+
+  it('a note whose work the list no longer holds stands over the list', async () => {
+    let listed = true;
+    await openForm({ patch: () => { listed = false; throw new TypeError('Failed to fetch'); }, runLogs: () => json({ items: listed ? [RECORD, CLOSED] : [CLOSED] }) });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await flush();
+    expect(screen.queryByText('Jordan P.', { selector: 'span.t-data' })).toBeNull();
+    const note = screen.getByText(/Not known whether this was saved/).closest('[role="alert"]') as HTMLElement;
+    expect(note).toHaveTextContent('Round-3 endurance block · Jordan P.');
+    expect(note.compareDocumentPosition(itemOf('Sam Q.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('an answer that comes after another person signed in is not shown to them', async () => {
+    let account = 'acct-a';
+    let fail: () => void = () => {};
+    await openForm({
+      patch: () => new Promise<Response>((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); }),
+      session: () => json({ authenticated: true, account_id: account }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    account = 'acct-b';
+    await act(async () => {
+      clearRoleSession();
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await flush(RESEND_MS);
+    await act(async () => { fail(); await jest.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByText(/Not known whether this was saved/)).toBeNull();
+  });
+
+  it('a drill read answered after another person signed in is not kept: it is read again as them', async () => {
+    let account = 'acct-a';
+    const held: Array<() => void> = [];
+    const fetchMock = await openForm({
+      drill: (id) => new Promise<Response>((resolve) => { held.push(() => resolve(json(DRILLS[id]))); }),
+      session: () => json({ authenticated: true, account_id: account }),
+    });
+    account = 'acct-b';
+    await act(async () => {
+      clearRoleSession();
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await flush(RESEND_MS);
+    await act(async () => { held.splice(0).forEach((answer) => answer()); await jest.advanceTimersByTimeAsync(0); });
+    const before = drillReads(fetchMock).length;
+    await tap('Drill and day', itemOf('Jordan P.'));
+    expect(drillReads(fetchMock)).toHaveLength(before + 3);
+  });
+
+  it('another person signed in: no note, form or pick of the last one is left on the shared tablet', async () => {
+    let account = 'acct-a';
+    await openForm({ patch: () => { throw new TypeError('Failed to fetch'); }, session: () => json({ authenticated: true, account_id: account }) });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    expect(screen.getByText(/Not known whether this was saved/)).toBeInTheDocument();
+    account = 'acct-b';
+    await act(async () => {
+      clearRoleSession();
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await flush(RESEND_MS);
+    expect(screen.queryByText(/Not known whether this was saved/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+  });
+});
