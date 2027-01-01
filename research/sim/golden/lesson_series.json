@@ -1946,9 +1946,9 @@
     },
     "dualCriterion": {
      "verdict": "no_effect",
-     "pointsBeyondBothLines": 6,
+     "pointsBeyondBothLines": 0,
      "afterPoints": 6,
-     "pValue": 0.015625,
+     "pValue": 1,
      "immediacy": false,
      "baselineTrendNap": 0.5
     }

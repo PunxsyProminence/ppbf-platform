@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { calendarDayKey, formatCalendarDay } from './calendarDay';
 
 /**
@@ -68,5 +70,27 @@ describe('calendarDayKey', () => {
   it('stringifies anything else', () => {
     expect(calendarDayKey(true)).toBe('true');
     expect(calendarDayKey(null)).toBe('null');
+  });
+});
+
+/**
+ * The same bug a second time: formatGymDateNumeric reads a bare day as midnight UTC and moves it to the gym's time, so
+ * a grant due March 1 said 2/28. A stored day goes through formatCalendarDay (or carries a time, T12:00:00Z, first).
+ */
+describe('no page prints a stored day through the clock that moves it', () => {
+  const root = path.join(__dirname, '..');
+  const files = ['app', 'components'].flatMap((folder) => readdirSync(path.join(root, folder), { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\./.test(file)).map((file) => path.join(folder, file)));
+  // The stored days (DATE columns) people see, and gymDayIso(), which gives a bare day back.
+  const moved = /formatGymDate(?:Numeric|Short|Time|TimeShort)?\((?:[\w.?[\]]*\b(?:\w+_(?:on|date)|first_recorded|last_recorded)\)|gymDayIso\()/;
+
+  it('knows the old spellings when it sees them', () => {
+    for (const old of ['formatGymDateNumeric(row.due_date)', 'formatGymDateNumeric(personRows[0].first_recorded)', 'formatGymDateShort(day.logged_on)', "formatGymDateNumeric(gymDayIso(new Date(time)) ?? '')"]) expect(old).toMatch(moved);
+    for (const fine of ['formatGymDateNumeric(row.created_at)', 'formatGymDateShort(value)', 'formatCalendarDay(row.due_date)', 'formatGymDateNumeric(`${day}T12:00:00Z`)']) expect(fine).not.toMatch(moved);
+  });
+
+  it('finds none in the app', () => {
+    expect(files.length).toBeGreaterThan(300);
+    expect(files.filter((file) => moved.test(readFileSync(path.join(root, file), 'utf8')))).toEqual([]);
   });
 });

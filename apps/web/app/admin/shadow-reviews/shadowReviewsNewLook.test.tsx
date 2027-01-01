@@ -23,20 +23,21 @@ jest.mock('@/components/RoleStandaloneView', () => ({
 }));
 
 const ticket = (review_id: string, more: object = {}) => ({
-  review_id, conversation_id: 'conv-1', account_id: `acct-${review_id}`, category: 'urgent_personal_symptom', severity: 'critical', summary: `Summary of ${review_id}.`, status: 'open',
-  metadata: { classification: 'urgent_personal_symptom', safetyReasons: ['chest_pain'] }, reviewed_by: null, reviewed_at: null, created_at: '2026-08-01T12:00:00.000Z', ...more,
+  review_id, conversation_id: 'conv-1', category: 'urgent_personal_symptom', severity: 'critical', summary: `Summary of ${review_id}.`, status: 'open',
+  metadata: { classification: 'urgent_personal_symptom', safetyReasons: ['chest_pain'] }, reviewed: false, reviewed_at: null, created_at: '2026-08-01T12:00:00.000Z',
+  account_name: 'Sample Athlete', account_role: 'athlete', account_age_band: 'under_18', reviewer_name: null, reviewer_role: null, ...more,
 });
 /** Every severity and status the server can send, one of each it cannot, and a ticket with nothing recorded. */
 const TICKETS = [
   ticket('one'),
-  ticket('two', { severity: 'high', status: 'in_review', reviewed_by: 'acct-admin', reviewed_at: '2026-08-02T09:00:00.000Z' }),
-  ticket('three', { severity: 'moderate', metadata: null, category: 'library_no_evidence' }),
+  ticket('two', { severity: 'high', status: 'in_review', reviewed: true, reviewed_at: '2026-08-02T09:00:00.000Z', reviewer_name: 'Sample Office Admin', reviewer_role: 'organization_admin' }),
+  ticket('three', { severity: 'moderate', metadata: null, category: 'library_no_evidence', account_name: null, account_role: 'parent', account_age_band: null }),
   ticket('four', { severity: 'unheard_of', status: 'resolved', metadata: {} }),
-  ticket('five', { status: 'dismissed', reviewed_by: 'acct-admin' }),
+  ticket('five', { status: 'dismissed', reviewed: true, reviewer_role: 'organization_admin' }),
   ticket('six', { status: 'unheard_of', created_at: 'not a date' }),
 ];
 const EXCHANGE = {
-  recorded: true, subject: { accountId: 'acct-one', role: 'athlete', ageBand: 'under_18' },
+  recorded: true, subject: { role: 'athlete', ageBand: 'under_18' },
   userMessage: { messageId: 'u1', content: 'A made-up question.\nOn two lines.', createdAt: '2026-08-01T12:00:00.000Z' },
   assistantMessage: { messageId: 'a1', content: 'A made-up answer.', createdAt: '2026-08-01T12:00:00.001Z', responseState: 'filtered' },
 };
@@ -128,6 +129,7 @@ describe('says, offers and asks for what the old look does', () => {
     ['the list on its way', { list: 'waiting' }, 'P Loading…'],
     ['a list that failed', { list: 'fails' }, 'SPAN Could not load the review queue.'],
     ['a list that was refused', { list: { error: 'Not for this account.' } }, 'SPAN Not for this account.'],
+    ['a list that was refused without a word', { list: { error: '' } }, 'SPAN Could not load the review queue.'],
     ['a list that never came', { list: 'lost' }, 'SPAN Could not reach the review queue.'],
   ] as [string, Server, string][])('with %s', async (_what, server, says) => {
     const { words } = await bothWays(server);
@@ -146,7 +148,7 @@ describe('says, offers and asks for what the old look does', () => {
 
   it.each([
     ['read', {}, 'DT What SHADOW sent instead (the answer was withheld)'],
-    ['read, its question not stored and its asker not known', { exchange: { exchange: { ...EXCHANGE, subject: { accountId: 'x', role: null, ageBand: 'age_not_on_record' }, userMessage: null, assistantMessage: { ...EXCHANGE.assistantMessage, responseState: 'ok' } } } }, 'DD The question is not stored.'],
+    ['read, its question not stored and its asker not known', { exchange: { exchange: { ...EXCHANGE, subject: { role: null, ageBand: 'age_not_on_record' }, userMessage: null, assistantMessage: { ...EXCHANGE.assistantMessage, responseState: 'ok' } } } }, 'DD The question is not stored.'],
     ['not recorded', { exchange: { exchange: { recorded: false, reason: 'x' } } }, 'P Exchange not recorded — this ticket does not name a stored message.'],
     ['on its way', { exchange: 'waiting' }, 'P Reading the flagged exchange…'],
     ['refused', { exchange: { error: 'Not found' } }, 'SPAN Not found'],
@@ -205,6 +207,33 @@ describe('the clipboards', () => {
     expect(within(row('three')).getByText('MODERATE').className).toBe('badge badge--monitor');
   });
 
+  it('names people by recorded name, role and age band, says when no name is recorded, and prints no login', async () => {
+    // The server sends neither of these two fields; they are here so that a page which read one would be caught.
+    const stray = { account_id: 'sample.login@example.invalid', reviewed_by: 'office.login@example.invalid' };
+    let say: (answer: Answer) => void = () => {};
+    const box = await open('new', {
+      list: list([
+        ticket('one', { ...stray, reviewed: true, reviewer_name: 'Sample Office Admin', reviewer_role: 'organization_admin' }),
+        ticket('two', { ...stray, account_name: null }),
+      ]),
+      overflow: list([]),
+      write: () => new Promise<Answer>((resolve) => { say = resolve; }),
+    });
+    const said = (id: string, term: string) => within(row(id)).getByText(term).nextElementSibling?.textContent;
+    expect(said('one', 'Person')).toBe('Sample Athlete · Athlete · under 18');
+    expect(said('one', 'Last touched by')).toMatch(/^Sample Office Admin · Gym Admin · /);
+    expect(said('two', 'Person')).toBe('Athlete · name not recorded · under 18');
+    // Markup and all, so an accessible name or a title is read too.
+    expect(box.innerHTML).not.toMatch(/login|@|undefined/);
+    // The one notice that names a ticket away from its form.
+    await press(/^Dismiss/, row('two'));
+    await press('Overflow');
+    say({ error: 'review not found' });
+    await settle();
+    expect(screen.getByRole('alert').textContent).toContain(' · Athlete · name not recorded · under 18: review not found');
+    expect(box.innerHTML).not.toMatch(/login|@|undefined/);
+  });
+
   it('two changes out at once: each ticket waits for its own answer, and each keeps its own refusal', async () => {
     const say: Record<string, (answer: Answer) => void> = {};
     await open('new', { write: (id) => new Promise<Answer>((resolve) => { say[id] = resolve; }) });
@@ -239,13 +268,13 @@ describe('the clipboards', () => {
     await press('Overflow');
     say({ error: 'review not found' });
     await settle();
-    expect(screen.getByRole('alert').textContent).toMatch(/^▲urgent personal symptom · .+ · acct-one: review not found$/);
+    expect(screen.getByRole('alert').textContent).toMatch(/^▲urgent personal symptom · .+ · Sample Athlete · Athlete · under 18: review not found$/);
     // The list itself was read, and is empty: it still says so.
     expect(screen.getByText('Nothing in Overflow.')).toBeTruthy();
   });
 
-  it('while another status is read, no ticket of the last one hangs under its name, or is counted', async () => {
-    const box = await open('new', {});
+  it.each(['old', 'new'] as const)('while another status is read, no ticket of the last one hangs under its name, or is counted, in the %s look', async (look) => {
+    const box = await open(look, {});
     expect(screen.getAllByRole('listitem')).toHaveLength(TICKETS.length);
     (global.fetch as jest.Mock).mockImplementation(() => new Promise(() => {}));
     await press('Resolved');
@@ -329,7 +358,7 @@ describe('the clipboards', () => {
     say.two({ error: 'The second no.' });
     await settle();
     expect(screen.queryByText(/^Nothing waiting/)).toBeNull();
-    expect(told()).toEqual(look === 'new' ? ['▲Could not reach the review queue.', '▲The second no.'] : ['▲The second no.']);
+    expect(told()).toEqual(['▲Could not reach the review queue.', '▲The second no.']);
     // Once a list is read, nothing is said over it.
     readable = true;
     await press('Resolved');

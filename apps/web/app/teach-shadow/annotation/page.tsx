@@ -46,6 +46,7 @@ import {
 import ClusterNav from '@/components/ClusterNav';
 import { Laid, Pulled, useBench } from '../bench';
 import s from '../TapeBench.module.css';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
 import { bringIntoSight } from '../capture/useWordInSight';
 import t from './MarkBench.module.css';
 import RemarkStart from './RemarkStart';
@@ -572,6 +573,8 @@ export default function CoachCalibrationPage() {
   const [streamUrl, setStreamUrl] = useState('');
   const [streamNotice, setStreamNotice] = useState('');
   const { newLook, lay } = useBench('teachShadow');
+  const [bench, setBench] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(newLook ? bench : null);
   const { refusal, setRefusal, sayNotKnown, notice, setNotice, from, stayed } = useSaid();
   /* A write is out. Until it is answered no other clip can be picked and no other form begun: its answer puts a pass on
      screen and shuts the form it was sent from, and over another clip that is one clip's marks saved in another's set. */
@@ -1819,7 +1822,7 @@ export default function CoachCalibrationPage() {
         />
       ) : null;
     const eventForm = draft && clip && canEdit ? (
-        <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.sheet} ${t.form}`, true)}>
+        <section data-kept="" {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.sheet} ${t.form}`, true)}>
           <h2 {...lay('t-eyebrow', s.name)}>
             {draft.replacingEventId ? (editsInPlace ? 'Edit event' : 'Replace event') : `New ${label(draft.eventClass)}`}
           </h2>
@@ -2298,7 +2301,7 @@ export default function CoachCalibrationPage() {
         </section>
       ) : null;
     return (
-      <div {...lay('mx-auto w-full max-w-5xl space-y-[var(--s5)] p-[var(--s5)]', `${s.room} ${t.marking}`)}>
+      <div ref={setBench} {...lay('mx-auto w-full max-w-5xl space-y-[var(--s5)] p-[var(--s5)]', `${s.room} ${t.marking}`)}>
           <header {...lay(undefined, s.bench)}>
             <Laid on={newLook}>
             <p {...lay('t-eyebrow', s.eyebrow)}>Teach Shadow</p>

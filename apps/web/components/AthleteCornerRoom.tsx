@@ -123,7 +123,7 @@ export default function AthleteCornerRoom(props: AthleteCornerRoomProps) {
         <div className={`${s.handed} mat-leather--raised p-[var(--s5)]`} data-section="end-training">{endTraining}</div>
       ) : null}
       {sessionKnown && !checkedInAt && afterEnd ? (
-        <div className={`${s.handed} mat-leather--raised p-[var(--s5)] empty:hidden`} data-section="after-sparring">{afterEnd}</div>
+        <div data-kept="" className={`${s.handed} mat-leather--raised p-[var(--s5)] empty:hidden`} data-section="after-sparring">{afterEnd}</div>
       ) : null}
 
       {tabletArrival ? null : (

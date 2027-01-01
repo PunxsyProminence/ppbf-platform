@@ -87,6 +87,12 @@ const leaveOut = <T extends object>(record: T, key: string): T => Object.fromEnt
 const withRows = (read: ShadowAthleteLimits, rows: unknown): ShadowAthleteLimits =>
   ({ ...read, minorLimits: { ...(read.minorLimits as MinorLimits), limits: rows as MinorLimits['limits'] } });
 const ONE = [drill('fake-drill-a', 'light_technical'), NUTRITION];
+/** Every character JavaScript's trim removes (ECMAScript WhiteSpace and LineTerminator). */
+const JS_WHITESPACE = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+const keyed = (key: unknown, base: ImprovementOption): ImprovementOption => ({ ...base, key } as unknown as ImprovementOption);
+/** An adult's list whose options are not a list (limits() would call map on them to build the confirmations). */
+const notAList = (id: string, covers: string, options: unknown): GoldenCase =>
+  ({ id, fn: 'checkImprovementLimits', covers, input: { reading: adult(), hardOpenDaysIn7: 0, options, confirmations: [] } });
 
 const CASES: readonly GoldenCase[] = [
   // ── the list stops (limitsStopReason, then the check beside it) ──
@@ -113,6 +119,15 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-supervision-null', 'a supervision row with no words', minor(undefined, { supervision: { ...SUPERVISION, value_text: null as unknown as string } })),
   limits('minor-supervision-bom', 'words that are only U+FEFF are blank: JavaScript trim removes it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\ufeff' } })),
   limits('minor-supervision-x1c', 'words that are only U+001C are not blank: JavaScript trim keeps it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\x1c' } }), ONE),
+  limits('minor-supervision-nel', 'words that are only U+0085 are not blank: JavaScript trim keeps it, Python strip does not', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\u0085' } }), ONE),
+  limits('minor-heat-nan', 'a minor whose heat number is NaN: not a number to read', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: NaN } })),
+  limits('minor-heat-infinity', 'a minor whose heat number is Infinity: not finite, though above 0', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: Infinity } })),
+  limits('minor-cut-minus-infinity', 'a minor whose weight-cut number is -Infinity', minor(undefined, { weight_cut_max_percent_body_weight: { ...CUT, value_number: -Infinity } })),
+  limits('minor-heat-minus-zero', 'a heat number of minus zero is 0, a limit', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, value_number: -0 } }), ONE),
+  limits('minor-7-day-nan', 'a minor whose 7-day number is NaN', minor(cap('open_sparring', NaN))),
+  limits('minor-row-id-empty', 'a minor whose heat row id is empty text', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, limit_id: '' } })),
+  limits('minor-row-id-bom', 'an id that is only U+FEFF is an id: ids are not trimmed, and a confirmation matches it', minor(undefined, {
+    heat_exposure_minutes_per_session: { ...HEAT, limit_id: '\ufeff' } }), ONE, { confirmations: fits(['fake-drill-a'], ['\ufeff', SUPERVISION.limit_id]) }),
   limits('age-null', 'an age that is neither true nor false: nobody\'s age is known', reading(null as unknown as boolean, ALL_LIMITS, cap('open_sparring', 2))),
   limits('age-text', 'an age given as text, with nothing set', reading('yes' as unknown as boolean, {}, null)),
   limits('minor-row-left-out', 'a minor whose supervision row is left out of the reading (key absent): unreadable, not "not set"',
@@ -123,6 +138,7 @@ const CASES: readonly GoldenCase[] = [
   limits('minor-row-id-null', 'a minor whose heat row id is null', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, limit_id: null as unknown as string } })),
   limits('minor-row-record-null', 'a minor whose limit rows are null', withRows(minor(), null)),
   limits('adult-no-row-record', 'an adult whose limit rows are left out entirely (key absent): read as limits that failed', withRows(adult(), undefined)),
+  limits('adult-row-record-list', 'an adult whose limit rows are a list: a list is an object, so the list stands and each row is unreadable', withRows(adult(), []), ONE),
 
   // ── adults ──
   limits('adult-nothing-set', 'an adult with nothing set: nothing stops an option', adult()),
@@ -131,6 +147,8 @@ const CASES: readonly GoldenCase[] = [
   limits('adult-cap-unread-unknown', 'the same, with levels that are not known', adult('unavailable'), UNKNOWN),
   limits('adult-stage-off-ladder', 'an adult whose stage is not a rung', adult(cap('full_contact', null))),
   limits('adult-7-day-not-whole', 'an adult whose 7-day number is not whole', adult(cap('open_sparring', 2.5))),
+  limits('adult-7-day-infinity', 'an adult whose 7-day number is Infinity: not a whole number', adult(cap('open_sparring', Infinity)), SPARRING),
+  limits('adult-heat-infinity', 'an adult whose heat number is Infinity', adult(null, { heat_exposure_minutes_per_session: { ...HEAT, value_number: Infinity } }), ONE),
   limits('adult-heat-not-number', 'an adult whose heat limit holds no number', adult(null, { heat_exposure_minutes_per_session: { ...HEAT, value_number: null } })),
   limits('adult-cut-not-number', 'an adult whose weight-cut number cannot be read: no option is a weight cut', adult(null, { weight_cut_max_percent_body_weight: { ...CUT, value_number: null } })),
   limits('adult-supervision-blank', 'an adult whose supervision words are blank', adult(null, { supervision: { ...SUPERVISION, value_text: '' } })),
@@ -167,6 +185,10 @@ const CASES: readonly GoldenCase[] = [
   limits('seven-day-count-failed', 'the days could not be counted', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: 'unavailable' }),
   limits('seven-day-count-not-read', 'the days were not read', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: null }),
   limits('seven-day-count-negative', 'a count below 0 is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: -1 }),
+  limits('seven-day-count-nan', 'a count of NaN is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: NaN }),
+  limits('seven-day-count-infinity', 'a count of Infinity is not a count', adult(cap('open_sparring', 2)), SPARRING, { hardOpenDaysIn7: Infinity }),
+  limits('seven-day-count-minus-zero', 'a count of minus zero is 0 days', adult(cap('open_sparring', 0)), SPARRING, { hardOpenDaysIn7: -0 }),
+  limits('seven-day-most-minus-zero', 'a most of minus zero is 0, and comes out as it went in', adult(cap('open_sparring', -0)), SPARRING, { hardOpenDaysIn7: 0 }),
   limits('seven-day-count-unknown-level', 'levels not known beside a 7-day number', adult(cap(null, 2)), UNKNOWN, { hardOpenDaysIn7: 0 }),
   limits('seven-day-only', 'a cap with a 7-day number and no stage', adult(cap(null, 1)), SPARRING, { hardOpenDaysIn7: 1 }),
   limits('minor-seven-day-past', 'a minor at the 7-day number', minor(cap('open_sparring', 1)), SPARRING, { hardOpenDaysIn7: 1 }),
@@ -216,8 +238,79 @@ const CASES: readonly GoldenCase[] = [
     adult(), [workout('fake-workout-null-step', [item(), null as unknown as WorkoutItemContact])]),
   limits('adult-steps-not-a-list', 'an adult with no limits set, a workout whose steps are not a list: not ordered',
     adult(), [{ key: 'fake-workout-no-list', kind: 'workout', items: null } as unknown as ImprovementOption]),
+  limits('adult-step-a-list', 'an adult with no limits set, a workout with a step that is a list: an object with no free-text mark, so held back as free text',
+    adult(), [workout('fake-workout-list-step', [item(), [] as unknown as WorkoutItemContact])]),
+  limits('kind-unknown', 'an option of a kind that is none of the three is read as a workout, but only a workout is held back for its steps',
+    adult(), [{ ...drill('fake-other', 'none'), kind: 'other', items: [item({ freeText: true })] } as unknown as ImprovementOption]),
   limits('duplicate-key', 'two options under one key: thrown, never listed', adult(), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
   limits('duplicate-key-stopped', 'two options under one key on a list that stops: the stop comes first', minor(null), [drill('fake-drill-a', 'none'), drill('fake-drill-a', 'conditioned')]),
+  limits('keys-not-text', 'keys 1 and true are two keys, and an answer for true is not one for 1 (Python reads True == 1)', heatSet,
+    [{ ...drill('fake-drill-a', 'none'), key: 1 } as unknown as ImprovementOption, { ...drill('fake-drill-b', 'none'), key: true } as unknown as ImprovementOption],
+    { confirmations: fits([true as unknown as string]) }),
+  limits('empty-objects-are-true', 'a cap that is an empty object is not null: a cap whose stage and 7-day number cannot be read (Python\'s if cap: would read none)', adult({} as unknown as Cap), SPARRING),
+
+  // ── more places a copy could be wrong and still pass (fresh-context review of b0e87126) ──
+  limits('empty-cap-level-unknown', 'an empty cap is not null, so with levels not known a contact limit applies (Python\'s bool({}) is false)',
+    adult({} as unknown as Cap), UNKNOWN),
+  limits('reading-left-out', 'a reading left out (key absent) is a refused read', undefined as unknown as null),
+  limits('reading-false', 'a reading of false is a refused read', false as unknown as null),
+  limits('reading-nan', 'a reading of NaN is a refused read: NaN is falsy', NaN as unknown as null),
+  limits('no-row-record-cap-unread', 'no row record (key absent) and a cap not read: the early stop names all five', withRows(adult('unavailable'), undefined)),
+  limits('minor-stage-blank', 'a minor whose stage is empty text: set, so not missing, but not a rung', minor(cap('', 2))),
+  limits('minor-stage-left-out', 'a minor whose cap has no stage (key absent): unreadable, not missing', minor(leaveOut(cap(null, 2), 'highest_allowed_stage'))),
+  limits('adult-stage-blank-unknown', 'an adult whose stage is empty text, with levels not known: a contact limit applies', adult(cap('', null)), UNKNOWN),
+  limits('minor-row-id-number', 'a minor whose heat row id is a number: not text, so unreadable', minor(undefined, { heat_exposure_minutes_per_session: { ...HEAT, limit_id: 1 as unknown as string } })),
+  limits('minor-supervision-all-whitespace', 'words made of every character JavaScript trim removes are blank', minor(undefined, { supervision: { ...SUPERVISION, value_text: JS_WHITESPACE } }), ONE),
+  limits('minor-supervision-u180e', 'words that are only U+180E are not blank: trim keeps it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\u180e' } }), ONE),
+  limits('minor-supervision-u200b', 'words that are only U+200B are not blank: trim keeps it', minor(undefined, { supervision: { ...SUPERVISION, value_text: '\u200b' } }), ONE),
+  limits('not-read-order', 'limits not read are named in the order found: the minor limits, then the cap', adult('unavailable', { supervision: { ...SUPERVISION, value_text: '' } }), ONE),
+  limits('adult-steps-an-object', 'an adult with no limits set, a workout whose steps are an object, not a list: not ordered',
+    adult(), [{ key: 'fake-workout-object', kind: 'workout', items: {} } as unknown as ImprovementOption]),
+  limits('key-and-kind-left-out', 'an option with no key and one with no kind (keys absent): each is left out of its answer too',
+    adult(), [leaveOut(drill('fake-drill-x', 'none'), 'key'), leaveOut(drill('fake-drill-y', 'none'), 'kind')]),
+  limits('cap-id-left-out', 'a cap with no id (key absent), passed: the limit id is left out of the answer', adult(leaveOut(cap('conditioned', null), 'cap_id')), SPARRING),
+  limits('floor-from-step-drill', 'a workout with a free-text step is past the stage its other step\'s drill passes', adult(cap('conditioned', null)),
+    [workout('fake-workout-floor-d', [item({ freeText: true }), item({ drillLevel: 'open_sparring', demandLevels: { A: 'open_sparring' } })])]),
+  limits('floor-drill-from-demand', 'a drill with no demand level chosen, one unreadable, is past the stage its readable one passes', adult(cap('conditioned', null)),
+    [drill('fake-drill-l', 'none', null, { A: 'open_sparring', B: null })]),
+  limits('minor-ask-past-stage', 'a minor with no 7-day number is asked for it, also when the sparring options are past the stage', minor(cap('conditioned', null)), SPARRING),
+  limits('confirm-answer-other', 'an answer that is neither fits nor does_not_fit is no answer', heatSet, ONE,
+    { confirmations: fits(['fake-drill-a']).map((c) => ({ ...c, answer: 'maybe' as 'fits' })) }),
+  limits('confirm-answer-left-out', 'an answer left out (key absent) is no answer', heatSet, ONE, { confirmations: fits(['fake-drill-a']).map((c) => leaveOut(c, 'answer')) }),
+  limits('keys-objects', 'two keys that are empty objects are two keys: an object equals only itself', adult(), [keyed({}, drill('fake-drill-x', 'none')), keyed({}, drill('fake-drill-y', 'none'))]),
+  limits('keys-lists', 'two keys that are empty lists are two keys', adult(), [keyed([], drill('fake-drill-x', 'none')), keyed([], drill('fake-drill-y', 'none'))]),
+  limits('keys-numbers-twice', 'two options under the number key 1000 share one key: thrown', adult(), [keyed(1000, drill('fake-drill-x', 'none')), keyed(1000, drill('fake-drill-y', 'none'))]),
+  limits('keys-nan-twice', 'two options keyed NaN share one key to a Set (SameValueZero), though NaN !== NaN: thrown', adult(), [keyed(NaN, drill('fake-drill-x', 'none')), keyed(NaN, drill('fake-drill-y', 'none'))]),
+  limits('key-number-confirmed', 'a number key 2.5 is matched by answers for 2.5', heatSet, [keyed(2.5, drill('fake-drill-x', 'none'))], { confirmations: fits([2.5 as unknown as string]) }),
+  limits('seven-day-beyond-2-53', 'numbers are doubles: 2**53 days plus one is 2**53, not past a most of 2**53 (a Python int is exact)',
+    adult(cap('open_sparring', 2 ** 53)), SPARRING, { hardOpenDaysIn7: 2 ** 53 }),
+
+  // ── after the outside reviews of #3230 (8251155821) ──
+  notAList('options-an-object', 'options that are an object, not a list: the TypeScript throws a TypeError, written {"jsError": "TypeError"}', { 'fake-option': {} }),
+  notAList('options-an-object-two-keys', 'options that are an object with two keys: not iterable, so a TypeError, not two options with no key', { 'fake-option-a': {}, 'fake-option-b': {} }),
+  notAList('options-one-letter', 'options that are text are read one letter at a time, then refused where map is called: a TypeError', 'x'),
+  notAList('options-two-letters', 'options that are two letters: neither letter has a key, so the two share one, which is thrown first', 'xy'),
+  limits('confirmations-an-object', 'confirmations that are an object, not a list, where a limit is set: a TypeError', heatSet, ONE, { confirmations: {} as unknown as FitConfirmation[] }),
+  limits('confirmations-text', 'confirmations that are text, where a limit is set: a TypeError', heatSet, ONE, { confirmations: 'x' as unknown as FitConfirmation[] }),
+  limits('confirmations-an-object-no-limit', 'confirmations that are an object where no limit is set are never read', adult(), ONE, { confirmations: {} as unknown as FitConfirmation[] }),
+  limits('confirmation-keyed-nan', 'an answer for the key NaN clears nothing: NaN !== NaN', heatSet, [keyed(NaN, drill('fake-drill-x', 'none'))], { confirmations: fits([NaN as unknown as string]) }),
+  limits('keys-minus-zero-and-zero', 'keys -0 and 0 are one key to a Set (SameValueZero): thrown', adult(), [keyed(-0, drill('fake-drill-x', 'none')), keyed(0, drill('fake-drill-y', 'none'))]),
+  limits('key-minus-zero-confirmed-by-zero', 'an answer for 0 is one for the key -0 (-0 === 0), and the key comes out as -0', heatSet, [keyed(-0, drill('fake-drill-x', 'none'))], { confirmations: fits([0 as unknown as string]) }),
+  limits('adult-cap-false', 'a cap of false is not null: its stage and 7-day number cannot be read, and with levels not known a contact limit applies', adult(false as unknown as Cap), [...SPARRING, ...UNKNOWN]),
+  limits('kind-unknown-to-confirm', 'an option of a kind that is none of the three still needs the limits set confirmed', heatSet,
+    [{ ...drill('fake-other', 'none'), kind: 'other', items: [item()] } as unknown as ImprovementOption], { confirmations: [] }),
+
+  // ── after the delta review of #3238 ──
+  notAList('options-one-astral-letter', 'options that are one letter outside the BMP: for ... of reads it as one, not as two UTF-16 units that would share a key, so map is refused: a TypeError', '\ud83d\ude00'),
+  notAList('options-empty-text', 'options that are empty text: for ... of reads nothing, then map is refused: a TypeError', ''),
+  notAList('options-null', 'options that are null: for ... of throws a TypeError', null),
+  notAList('options-same-letter-twice', 'options that are one letter twice: for ... of reads both, neither has a key, so the two share one: thrown', 'xx'),
+  limits('confirmations-null', 'confirmations that are null, where a limit is set: a TypeError, not no answers', heatSet, ONE, { confirmations: null as unknown as FitConfirmation[] }),
+  limits('confirmation-null', 'one confirmation that is null, where a limit is set: reading its optionKey throws a TypeError', heatSet, ONE, { confirmations: [null as unknown as FitConfirmation] }),
+  limits('minor-limits-null', 'minorLimits that is null, not unavailable: reading its limits throws a TypeError', { ...adult(), minorLimits: null as unknown as MinorLimits }),
+  level('option-null', 'an option that is null: reading its kind throws a TypeError', null as unknown as ImprovementOption),
+  limits('cap-id-minus-zero', 'a cap id that is a number is passed through as it is: -0 comes out as -0 in the limit it is past',
+    adult({ ...cap('none', null), cap_id: -0 as unknown as string }), [drill('fake-drill-a', 'light_technical')]),
 
   // ── the level an option is compared at ──
   level('drill-own', 'a drill at its own level', drill('fake-drill-a', 'conditioned', 'A', { A: 'light_technical' })),
@@ -226,6 +319,8 @@ const CASES: readonly GoldenCase[] = [
   level('drill-no-scale-none', 'no demand level chosen and none on the drill', drill('fake-drill-a', 'conditioned', null, {})),
   level('drill-scale-no-row', 'a demand level with no row', drill('fake-drill-a', 'light_technical', 'C', { A: 'none', B: 'none' })),
   level('drill-scale-off-list', 'a demand level that is not A to C', drill('fake-drill-a', 'light_technical', 'D', { D: 'none' })),
+  level('drill-scale-left-out', 'a demand level left out (key absent) is not "none chosen": it cannot be read',
+    leaveOut(drill('fake-drill-a', 'none', 'A', { A: 'none', B: 'conditioned' }), 'scaleLevel')),
   level('drill-level-null', 'a drill level that could not be read', drill('fake-drill-a', null, 'A', { A: 'none' })),
   level('drill-level-off-ladder', 'a drill level off the ladder', drill('fake-drill-a', 'heavy', 'A', { A: 'none' })),
   level('drill-demand-null', 'the chosen demand level could not be read', drill('fake-drill-a', 'none', 'B', { A: 'none', B: null })),
@@ -248,8 +343,14 @@ const CASES: readonly GoldenCase[] = [
   level('workout-step-record-null', 'a step whose demand record is null', workout('fake-workout-a', [item({ demandLevels: null })])),
   level('workout-step-null', 'a step that is null cannot be read', workout('fake-workout-a', [item(), null as unknown as WorkoutItemContact])),
   level('workout-steps-not-a-list', 'steps that are not a list cannot be read', { key: 'fake-workout-a', kind: 'workout', items: null } as unknown as ImprovementOption),
+  level('drill-scale-object', 'a demand level that is an object is not A to C', drill('fake-drill-a', 'none', {} as unknown as string, { A: 'none' })),
+  level('drill-demand-left-out', 'a demand record left out (key absent) cannot be read', leaveOut(drill('fake-drill-a', 'none'), 'demandLevels')),
   level('nutrition', 'nutrition has no contact level', NUTRITION),
 ];
+
+/** The cases whose answer is a TypeError the TypeScript throws on input it cannot read; anywhere else one is a fault. */
+const TYPE_ERROR_CASES = new Set(['options-an-object', 'options-an-object-two-keys', 'options-one-letter', 'confirmations-an-object', 'confirmations-text',
+  'options-one-astral-letter', 'options-empty-text', 'options-null', 'confirmations-null', 'confirmation-null', 'minor-limits-null', 'option-null']);
 
 function run(c: GoldenCase): unknown {
   try {
@@ -259,11 +360,16 @@ function run(c: GoldenCase): unknown {
   } catch (error) {
     // The one throw the module makes on purpose is an answer; any other is a fault and fails the suite.
     if (error instanceof Error && error.message === 'duplicate_option_key') return { throws: error.message };
+    if (error instanceof TypeError && TYPE_ERROR_CASES.has(c.id)) return { jsError: error.name };
     throw error;
   }
 }
 
-const OUTCOMES = CASES.map((c) => ({ ...c, expected: JSON.parse(JSON.stringify(run(c) ?? null)) as unknown }));
+/** JSON has no NaN, Infinity or minus zero; a value that is one is written as a marker the Python test decodes. */
+const marker = (_key: string, value: unknown) => (typeof value !== 'number' ? value
+  : !Number.isFinite(value) ? { $nonFinite: String(value) } : Object.is(value, -0) ? { $minusZero: true } : value);
+
+const OUTCOMES = CASES.map((c) => ({ ...c, expected: JSON.parse(JSON.stringify(run(c) ?? null, marker)) as unknown }));
 
 function buildGolden(): string {
   const head = JSON.stringify({
@@ -281,8 +387,9 @@ function buildGolden(): string {
     scaleLevels: SCALE_LEVELS,
     limitNames: LIMIT_NAMES,
   }).slice(0, -1);
-  // U+FEFF is written escaped, so the file holds no invisible character; it parses to the same text.
-  const lines = OUTCOMES.map((c) => JSON.stringify(c).replace(/\ufeff/g, '\\ufeff'));
+  // Every character outside ASCII is written escaped, so the file holds no invisible character; it parses to the same text.
+  const lines = OUTCOMES.map((c) => JSON.stringify(c, marker)
+    .replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`));
   return `${head},\n"cases": [\n${lines.join(',\n')}\n]}\n`;
 }
 
@@ -301,6 +408,21 @@ describe('improvement limits golden vectors', () => {
     expect(committed).toBe(text);
   });
 
+  it('each case read back from the committed file gets the answer the file holds, as the Python copy reads it', () => {
+    const revive = (_key: string, value: unknown) => {
+      const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
+      if (keys.length === 1 && keys[0] === '$nonFinite') return Number((value as Out).$nonFinite);
+      if (keys.length === 1 && keys[0] === '$minusZero') return -0;
+      return value;
+    };
+    // The file, not the objects in memory: these can hold what JSON cannot (a shared reference, undefined in a list).
+    const file = JSON.parse(fs.readFileSync(GOLDEN_FILE, 'utf8'), revive) as { cases: (GoldenCase & { readonly expected: unknown })[] };
+    expect(file.cases.map((c) => c.id)).toEqual(OUTCOMES.map((c) => c.id));
+    for (const c of file.cases) {
+      expect([c.id, JSON.stringify(run(c) ?? null, marker)]).toEqual([c.id, JSON.stringify(c.expected, marker)]);
+    }
+  });
+
   it('case ids are unique', () => {
     expect(new Set(CASES.map((c) => c.id)).size).toBe(CASES.length);
   });
@@ -315,7 +437,9 @@ describe('improvement limits golden vectors', () => {
     expect([...new Set(listed.flatMap((o) => (o.notOrdered as Out[]).filter((r) => r.reason === 'limit_not_read').map((r) => r.limit)))].sort())
       .toEqual(['heat_exposure_minutes_per_session', 'highest_allowed_stage', 'max_hard_open_sessions_per_7_days', 'supervision']);
     expect(checked.some((r) => r.kind === 'listed' && (r.askFor as string[]).length > 0)).toBe(true);
-    expect(checked.filter((r) => r.throws !== undefined)).toEqual([{ throws: 'duplicate_option_key' }]);
+    expect(checked.filter((r) => r.throws !== undefined)).toEqual(Array(6).fill({ throws: 'duplicate_option_key' }));
+    expect(OUTCOMES.filter((c) => (c.expected as Out | null)?.jsError !== undefined).map((c) => [c.id, c.expected]))
+      .toEqual([...TYPE_ERROR_CASES].map((id) => [id, { jsError: 'TypeError' }]));
   });
 
   it('for a minor whose cap could be read, the list stops as "not set" exactly when a limit is named missing; nobody else\'s are named', () => {

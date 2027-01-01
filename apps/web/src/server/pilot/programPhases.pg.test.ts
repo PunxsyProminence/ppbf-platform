@@ -32,6 +32,8 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+import { formatCalendarDay } from '@/lib/calendarDay';
+
 let activeClient: Client | null = null;
 
 jest.mock('./db', () => ({
@@ -425,10 +427,11 @@ describe('the real program-phase lifecycle against real rows', () => {
         organizationId: ORG_ID,
         phaseId: open!.phase_id,
         endedOn: '2025-12-31',
+        wasEndedOn: null,
         record: async () => {},
       })).resolves.toBeNull();
 
-      const ended = await endPhase({ organizationId: ORG_ID, phaseId: open!.phase_id, endedOn: '2026-04-30', record: async () => {} });
+      const ended = await endPhase({ organizationId: ORG_ID, phaseId: open!.phase_id, endedOn: '2026-04-30', wasEndedOn: null, record: async () => {} });
       expect(ended).toMatchObject({ ended_on: '2026-04-30' });
 
       // Already closed: a second end attempt is a quiet null, not a rewrite.
@@ -436,6 +439,7 @@ describe('the real program-phase lifecycle against real rows', () => {
         organizationId: ORG_ID,
         phaseId: open!.phase_id,
         endedOn: '2026-05-31',
+        wasEndedOn: '2026-04-30',
         record: async () => {},
       })).resolves.toBeNull();
       await expect(getPhase(ORG_ID, open!.phase_id)).resolves.toMatchObject({ ended_on: '2026-04-30' });
@@ -556,10 +560,12 @@ describe('a phase that starts later, today, or in the past', () => {
   const record = async () => {};
   const cancel = (phaseId: string) => cancelPhase({ organizationId: ORG_ID, phaseId, record });
   // "End phase" as the route does it: the row, then the audit event Cancel reads back.
-  const endByHand = (phaseId: string, endedOn: string) => endPhase({
+  const endByHand = async (phaseId: string, endedOn: string) => endPhase({
     organizationId: ORG_ID,
     phaseId,
     endedOn,
+    // From a page that is up to date.
+    wasEndedOn: (await getPhase(ORG_ID, phaseId))?.ended_on ?? null,
     record: async (client) => {
       await client.query(
         `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
@@ -710,10 +716,60 @@ describe('a phase that starts later, today, or in the past', () => {
     });
   });
 
+  test('a last day that is ahead can be moved, until it has passed', async () => {
+    await withRunningPhase('phases_move_end', async () => {
+      await endByHand('ph-running', fromToday(30));
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(30)]]);
+      await endByHand('ph-running', fromToday(80));
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(80)]]);
+      await endByHand('ph-running', today);
+      await expect(states()).resolves.toEqual([['Running', 'current', today]]);
+      await activeClient!.query(`update pilot.program_phases set ended_on = $1::date where phase_id = 'ph-running'`, [fromToday(-1)]);
+      await expect(endPhase({ organizationId: ORG_ID, phaseId: 'ph-running', endedOn: fromToday(5), wasEndedOn: fromToday(-1), record })).resolves.toBeNull();
+      await expect(states()).resolves.toEqual([['Running', 'closed', fromToday(-1)]]);
+    });
+  });
+
+  test('a day asked for from a page that is out of date writes and records nothing', async () => {
+    await withRunningPhase('phases_stale_end', async () => {
+      const record = jest.fn(async () => {});
+      const ask = (endedOn: string, wasEndedOn: string | null) =>
+        endPhase({ organizationId: ORG_ID, phaseId: 'ph-running', endedOn, wasEndedOn, record });
+      await ask(fromToday(30), null);
+      // A tab from before, which was shown no last day, and one that was shown another.
+      for (const was of [null, fromToday(20)]) {
+        await expect(ask(fromToday(-3), was)).rejects.toMatchObject({
+          status: 409,
+          message: `The last day of this phase was changed to ${formatCalendarDay(fromToday(30))} since this page was loaded. Look at it before you change it.`,
+        });
+      }
+      // The same day again, as after a lost reply: answered, not written twice.
+      await expect(ask(fromToday(30), null)).resolves.toMatchObject({ ended_on: fromToday(30) });
+      expect(record).toHaveBeenCalledTimes(1);
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(30)]]);
+
+      await ask(fromToday(40), fromToday(30));
+      expect(record).toHaveBeenCalledTimes(2);
+      await activeClient!.query(`update pilot.program_phases set ended_on = null where phase_id = 'ph-running'`);
+      await expect(ask(fromToday(50), fromToday(40))).rejects.toThrow('The last day of this phase was taken away since this page was loaded.');
+      await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+    });
+  });
+
+  test('but never into the phase that comes after it, and that one keeps its place', async () => {
+    await withRunningPhase('phases_move_end_next', async () => {
+      await start('Next', fromToday(10));
+      await expect(endByHand('ph-running', fromToday(10))).rejects.toThrow(`The next phase of this program starts on ${formatCalendarDay(fromToday(10))}.`);
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(9)], ['Next', 'upcoming', null]]);
+      await endByHand('ph-running', fromToday(7));
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(7)], ['Next', 'upcoming', null]]);
+    });
+  });
+
   test('an end whose audit write fails is not recorded either', async () => {
     await withRunningPhase('phases_end_rollback', async () => {
       await expect(endPhase({
-        organizationId: ORG_ID, phaseId: 'ph-running', endedOn: today,
+        organizationId: ORG_ID, phaseId: 'ph-running', endedOn: today, wasEndedOn: null,
         record: async () => { throw new Error('audit down'); },
       })).rejects.toThrow('audit down');
       await expect(states()).resolves.toEqual([['Running', 'current', null]]);

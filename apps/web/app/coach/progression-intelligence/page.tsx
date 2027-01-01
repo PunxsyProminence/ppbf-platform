@@ -186,7 +186,7 @@ function HoldStatusNotice({ hold, behind }: { hold: ActiveHoldSummary | 'unreada
          rather than the safeguarding red: this is "do not read this
          screen as a clearance", not "this person may not
          participate". */
-      <section
+      <section data-kept=""
         role="status"
         {...as(`${s.hold} ${s.unlooked}`, 'mat-paper rounded-[var(--r-md)] border-2 border-[var(--restricted)] p-[var(--s4)]', true)}
       >
@@ -202,7 +202,7 @@ function HoldStatusNotice({ hold, behind }: { hold: ActiveHoldSummary | 'unreada
     );
   }
   return (
-    <section
+    <section data-kept=""
       role="status"
       {...as(s.hold, 'mat-paper rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]', true)}
     >
@@ -1358,7 +1358,7 @@ export default function CoachProgressionIntelligencePage() {
         </div>
 
         {suggestions.filter((item) => !dismissedSuggestions.has(suggestionKey(item))).length > 0 && (
-          <section {...as(s.part, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
+          <section data-kept="" {...as(s.part, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
             <h2 {...as(s.name, 't-command text-[length:var(--t-lg)]')}>Suggested Gaps</h2>
             <p {...as(s.says, 't-body mt-[var(--s2)] text-[color:var(--bone-300)]', true)} style={behind ? undefined : { fontSize: 'var(--t-sm)' }}>
               Deterministic rules over records the gym already keeps — readiness scores gym staff entered, training days,

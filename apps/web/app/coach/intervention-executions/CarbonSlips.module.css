@@ -71,6 +71,9 @@
 /* A slip being filled in or put right. */
 .writing { display: grid; gap: 20px; margin-top: 18px; padding-top: 22px; border-top: 5px solid #17100b; }
 .writing > * { min-width: 0; margin: 0; }
+/* The fields of a form, held while its save is on its way: laid out as if they stood in .writing itself. */
+.held { display: grid; gap: 20px; padding: 0; border: 0; }
+.held > * { min-width: 0; margin: 0; }
 .answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 17px 16px; align-items: end; }
 .answers p { margin-top: 7px; font-size: 17.5px !important; line-height: 1.35; }
 .answers > :has(> p) { grid-column: 1 / -1; }

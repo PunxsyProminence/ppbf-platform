@@ -150,7 +150,7 @@ export default function SessionContactLevels({
 }) {
   return (
     // data-surface="kiosk" (Law 5): every control and line inside is held to the 55px tap and 19.1px text.
-    <div data-surface="kiosk" className="space-y-[var(--s3)]" data-testid="session-contact-levels">
+    <div data-surface="kiosk" className="space-y-[var(--s3)]" data-testid="session-contact-levels" data-kept="">
       <label className="field">
         <span className="t-label">Contact level reached</span>
         <LevelSelect
@@ -278,7 +278,7 @@ export function SessionContactLevelsOutcome({ settled }: { readonly settled: Set
   if (settled.answer === null || levels === null || !Array.isArray(notes)) {
     const sparring = settled.answer === null ? settled.sentSparring : true;
     return (
-      <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome">
+      <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome" data-kept="">
         <div className={CARD} data-testid="contact-levels-unchecked"><p className={TEXT}>{UNCHECKED_WORDS}</p></div>
         {sparring && <AppNotesList answer="not_checked" />}
       </div>
@@ -318,7 +318,7 @@ export function SessionContactLevelsOutcome({ settled }: { readonly settled: Set
     lines.findIndex((other) => other.athlete_id === line.athlete_id && other.text === line.text) === index);
   if (!p22.length && !notSavedPlain.length && !notMarked.length && !nothingSaved && !unreadable && !hasNotes && !notesUnsaid) return null;
   return (
-    <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome">
+    <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome" data-kept="">
       {nothingSaved && (
         <div className={CARD} data-testid="contact-levels-not-saved">
           <p className={TEXT}>The contact levels were not saved with this session.</p>

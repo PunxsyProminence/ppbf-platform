@@ -2472,7 +2472,7 @@ export default function SchedulerPage() {
               </section>
 
               <section className={newLook ? s.slips : 'grid gap-4 lg:grid-cols-2'}>
-                <article {...card()}>
+                <article data-kept="" {...card()}>
                   {/* ONE REGISTER WORD FOR COACHES (CF-09; Overwatch Q1 = A on #2043):
                       "Who is here", the class screen's word for the same register.
                       A family's heading and "I'm here" are unchanged here. */}

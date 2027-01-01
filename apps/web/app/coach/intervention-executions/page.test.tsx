@@ -1555,6 +1555,29 @@ describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
     expect(screen.getByRole('status').textContent).toContain('Your earlier try was already recorded');
   });
 
+  test('answers changed after a try that landed: its read, replaced by "Show every athlete" that fails first, then getting no answer itself, clears nothing (Overwatch 8275857099, 1)', async () => {
+    const reused = { ok: false, status: 409, body: { error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' } };
+    handOffArrivalAthlete('ath-2', THE_WORK_PAGE);
+    await open(EXECUTION, [reused]);
+    await pickPair();
+    const answered = global.fetch;
+    let reads = 0;
+    let noAnswer = () => {};
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method || !String(input).includes('/intervention-executions')) return answered(input, init);
+      reads += 1;
+      if (reads === 1) return new Promise<Response>((_, reject) => { noAnswer = () => reject(new TypeError('Failed to fetch')); });
+      return { ok: false, status: 500, json: async () => ({}) } as Response;
+    }) as unknown as typeof fetch;
+    await press('Start execution');
+    await press('Show every athlete');
+    expect(screen.getByRole('alert').textContent).toContain('Unable to load executions.');
+    await act(async () => { noAnswer(); });
+    expect(reads).toBe(2);
+    expect(screen.getByRole('alert').textContent).toContain('Unable to load executions.');
+    expect(document.body.textContent).not.toContain('It is in the list below');
+  });
+
   test('decisions that cannot be read are said to be so, never shown as none, and the start still works', async () => {
     const { starts } = await open(EXECUTION, [], true);
     await pickPair();

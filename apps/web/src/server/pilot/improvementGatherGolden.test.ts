@@ -98,6 +98,19 @@ const base = (over: Partial<GatherInput> = {}): GatherInput => ({
 });
 const jabUpToC = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: levels({ B: 'light_technical', C: 'controlled_sparring' }) });
 const JAB1 = drill('jab', { skill_id: CODE, superseded_at: OLD, name: 'Jab on the line' });
+const JAB_AB = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: levels().slice(0, 2) });
+const JAB_NONE = drill('jab', { skill_id: CODE, name: 'Jab on the line', scale_levels: [] });
+const JAB_NONE1 = drill('jab', { skill_id: CODE, superseded_at: OLD, name: 'Jab on the line', scale_levels: [] });
+const JAB_NONE2 = drill('jab', { skill_id: CODE, version: 2, name: 'Jab on the line', scale_levels: [] });
+const T_NONE = template('t-w', [step(1, JAB_NONE, 'A')]);
+const T_NONE_ANY = template('t-w', [step(1, JAB_NONE, null)]);
+// A workout with one step typed in words (no drill), and a current workout with a step on jab.
+const T_TYPED = template('t-typed', [step(1, null)]);
+const T_JAB = template('t-jab', [step(1, JAB, 'A')]);
+// A workout withdrawn since, with a step on jab at A and two steps typed in words.
+const T_GONE_TYPED = template('t-gone-typed', [step(1, JAB, 'A'), step(2, null), step(3, null)], { active: false });
+const TG1 = template('t-g', [step(1, JAB, 'A')], { superseded_at: OLD });
+const TG2 = template('t-g', [step(1, JAB, 'A')], { version: 2 });
 const JAB2 = drill('jab', { skill_id: CODE, version: 2, name: 'Jab on the line' });
 const OUT1 = drill('out', { superseded_at: OLD, name: 'Hook bag rounds' });
 const OUT2 = drill('out', { version: 2, name: 'Hook bag rounds' });
@@ -295,7 +308,99 @@ const CASES: readonly GoldenCase[] = [
     input: base({ templates: [template('t-jab', [step(1, JAB, 'A')]), template('t-jab', [step(1, JAB, 'A')])] }) },
   { id: 'throws-step-drill', covers: "a listed workout's step names a drill not supplied",
     input: base({ templates: [template('t-jab', [{ ...step(1, JAB, 'A'), drill_id: 'lib-missing' }])] }) },
-  { id: 'throws-earlier-work', covers: 'earlier work names a drill not supplied', input: base({ earlierWork: read(did(OUT, 'A')) }) },
+  // C-11 (ruling 8231072103 on #3212): a version the gym no longer holds is counted, whatever its delivery, and the list
+  // is still given. Before, this was the throw earlier_work_not_supplied.
+  // Detail 3 of 8247889925 on #3005: a level the held version no longer has is counted the same way, and leaves the
+  // version's other levels as they would be without it.
+  // Ruling 8248973620, point 2: the workout version gone was delivered, so its steps cannot be read, and the level with
+  // no work of its own is not known.
+  { id: 'earlier-work-no-longer-held', covers: 'earlier work names a drill version and a workout version not supplied, one delivered, '
+      + 'one planned and one not delivered, and a level a drill version supplied no longer has: counted in one note, never listed; the '
+      + 'work on a version and level held is still listed, and the other level is not known, since the workout gone may have been it',
+    input: base({ drills: [JAB_AB], earlierWork: read(did(OUT, 'A'), did(OUT, 'B', 'planned'), did(OUT, 'C', 'not_delivered'),
+      didWorkout(template('t-gone', [step(1, JAB, 'A')])), did(JAB_AB, 'C'), did(JAB_AB, 'B')) }) },
+  { id: 'earlier-work-workout-gone-delivered', covers: 'only a delivered workout version not supplied: in the note, and every drill option '
+      + 'with no work of its own is not known, since its steps cannot be read',
+    input: base({ drills: [JAB], earlierWork: read(didWorkout(template('t-gone', []))) }) },
+  { id: 'earlier-work-workout-gone-and-no-option', covers: 'a delivered workout version not supplied and a row naming no option: '
+      + 'the workout gone is the reason given',
+    input: base({ drills: [JAB], earlierWork: read(did(null, null), didWorkout(template('t-gone', []))) }) },
+  { id: 'earlier-work-workout-gone-unknown', covers: 'only unknown work on a workout version not supplied: as delivered, the drill options '
+      + 'with no work of their own are not known',
+    input: base({ drills: [JAB], earlierWork: read(didWorkout(template('t-gone', []), 'unknown')) }) },
+  { id: 'earlier-work-workout-gone-planned', covers: 'only planned work on a workout version not supplied: in the note, and not tried yet is true',
+    input: base({ drills: [JAB], earlierWork: read(didWorkout(template('t-gone', []), 'planned')) }) },
+  { id: 'earlier-work-workout-gone-current-lineage', covers: 'delivered work on a workout version not supplied whose lineage has a '
+      + 'current version: the drills are not known, and the current workout, a workout option, is not tried yet',
+    input: base({ drills: [JAB], templates: [TG2], earlierWork: read(didWorkout(TG1)) }) },
+  { id: 'earlier-work-workout-gone-beside-current', covers: 'a delivered workout version not supplied, beside another current workout '
+      + 'with a step on the drill: the drills are not known, and that workout is not tried yet',
+    input: base({ drills: [JAB], templates: [T_JAB], earlierWork: read(didWorkout(template('t-gone', []))) }) },
+  { id: 'earlier-work-drill-gone', covers: 'only delivered work on a drill version not supplied: in the note, and another drill is not tried yet',
+    input: base({ drills: [JAB], earlierWork: read(did(OUT, 'A')) }) },
+  // Ruling 8250883776, point 1: a step typed in words may have been the drill. No words are matched to names.
+  { id: 'earlier-work-step-in-words', covers: 'a delivered workout with a step typed in words, beside a current workout with a step on '
+      + 'the drill: the drills with no other answer are not known, the work is counted in a note, and the current workout is not tried yet',
+    input: base({ drills: [JAB], templates: [T_TYPED, T_JAB], earlierWork: read(didWorkout(T_TYPED)) }) },
+  { id: 'earlier-work-step-in-words-unknown', covers: 'unknown work on a workout with a step typed in words: the same',
+    input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED, 'unknown')) }) },
+  { id: 'earlier-work-step-in-words-not-delivered', covers: 'a workout with a step typed in words, not delivered: no step-in-words note '
+      + '(the planned-or-not-delivered one stays), and not tried yet',
+    input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED, 'not_delivered')) }) },
+  { id: 'earlier-work-step-in-words-is-last', covers: 'a step typed in words beside own work only not delivered and a level not named: '
+      + 'each of those answers first, and the rest are not known for the typed step',
+    input: base({ drills: [JAB, SEC], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), did(JAB, 'A', 'not_delivered'),
+      did(SEC, null)) }) },
+  { id: 'earlier-work-step-in-words-after-workout-gone', covers: 'a step typed in words beside a delivered workout gone: the workout gone answers',
+    input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), didWorkout(template('t-gone', []))) }) },
+  { id: 'earlier-work-step-in-words-after-no-option', covers: 'a step typed in words beside a row naming no option: the row answers',
+    input: base({ drills: [JAB], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), did(null, null)) }) },
+  // 8251402384: the typed steps answer last on a workout withdrawn since and beside a level gone, and work is counted, not steps.
+  { id: 'earlier-work-step-in-words-withdrawn-workout', covers: 'a workout withdrawn since, with a step on the drill at A and two steps '
+      + 'typed in words, delivered twice: A was done in a workout, the other levels are not known for the typed steps, and the note counts 2',
+    input: base({ drills: [JAB], templates: [T_GONE_TYPED], earlierWork: read(didWorkout(T_GONE_TYPED), didWorkout(T_GONE_TYPED)) }) },
+  { id: 'earlier-work-step-in-words-after-gone-level', covers: 'a step typed in words beside work at a level gone: the gone level answers, '
+      + 'with its counts',
+    input: base({ drills: [JAB_NONE], templates: [T_TYPED], earlierWork: read(didWorkout(T_TYPED), did(JAB_NONE, 'B')) }) },
+  { id: 'earlier-work-workout-gone-after-level-not-named', covers: "a delivered workout gone beside work naming no level of one drill: "
+      + "that drill's levels are not known for the level, another drill's for the workout gone",
+    input: base({ drills: [JAB, SEC], earlierWork: read(didWorkout(template('t-gone', [])), did(SEC, null)) }) },
+  { id: 'earlier-work-own-not-done-before-level-not-named', covers: "a drill's own work at A only not delivered, and work naming no level "
+      + 'of it: A is recorded, the other levels are not known',
+    input: base({ drills: [JAB], earlierWork: read(did(JAB, null), did(JAB, 'A', 'not_delivered')) }) },
+  { id: 'earlier-work-workout-gone-not-delivered', covers: 'only a workout version not supplied, not delivered: in the note, and nothing done, '
+      + 'so the drill options are not tried yet',
+    input: base({ drills: [JAB], earlierWork: read(didWorkout(template('t-gone', []), 'not_delivered')) }) },
+  // Ruling 8248973620, point 1 (R-01): the no-level option of a drill with no level left counts a step at any level.
+  { id: 'earlier-work-no-level-drill-in-a-workout', covers: 'a drill with no level, done as a workout step at a level: the workout is '
+      + 'recorded, and the drill is done in a workout, never not tried yet',
+    input: base({ drills: [JAB_NONE], templates: [T_NONE], earlierWork: read(didWorkout(T_NONE)) }) },
+  // Ruling 8248499609: a held version with no level left was done, so its own option never says "not tried yet".
+  { id: 'earlier-work-every-level-gone', covers: 'work on a held drill version that has no level left, one piece delivered and one not delivered: '
+      + 'counted in the note, and the version\'s own option says it was done before at a level it no longer has, each piece with its state',
+    input: base({ drills: [JAB_NONE], earlierWork: read(did(JAB_NONE, 'B'), did(JAB_NONE, 'C', 'not_delivered')) }) },
+  // Ruling 8248973620, point 3: own work done, then work done at a level gone, then done in a workout, then the rest.
+  { id: 'earlier-work-gone-level-unknown', covers: 'unknown work at a level gone: as delivered, the gone level answers, with its counts',
+    input: base({ drills: [JAB_NONE], earlierWork: read(did(JAB_NONE, 'B', 'unknown')) }) },
+  { id: 'earlier-work-no-level-drill-step-no-level', covers: 'a drill with no level, done as a workout step with no level: done in a workout',
+    input: base({ drills: [JAB_NONE], templates: [T_NONE_ANY], earlierWork: read(didWorkout(T_NONE_ANY)) }) },
+  { id: 'earlier-work-order-gone-level-then-workout', covers: 'work at a level gone, then a workout with a step on the drill: '
+      + 'the gone level answers first, with its counts',
+    input: base({ drills: [JAB_NONE], templates: [T_NONE], earlierWork: read(did(JAB_NONE, 'B'), didWorkout(T_NONE)) }) },
+  { id: 'earlier-work-order-workout-then-gone-level', covers: 'the same work in the other order: the same answer',
+    input: base({ drills: [JAB_NONE], templates: [T_NONE], earlierWork: read(didWorkout(T_NONE), did(JAB_NONE, 'B')) }) },
+  { id: 'earlier-work-order-own-then-gone-level', covers: "the version's own work done, at no level, and work at a level gone: recorded, as own work",
+    input: base({ drills: [JAB_NONE], earlierWork: read(did(JAB_NONE, 'B'), did(JAB_NONE, null)) }) },
+  { id: 'earlier-work-gone-level-not-delivered-in-a-workout', covers: 'work at a level gone only not delivered, and the workout done: '
+      + 'that work is in the note only, and the workout answers',
+    input: base({ drills: [JAB_NONE], templates: [T_NONE], earlierWork: read(did(JAB_NONE, 'B', 'not_delivered'), didWorkout(T_NONE)) }) },
+  { id: 'earlier-work-gone-level-not-delivered', covers: 'work at a level gone, only not delivered: in the note, and not tried yet is true',
+    input: base({ drills: [JAB_NONE], earlierWork: read(did(JAB_NONE, 'B', 'not_delivered')) }) },
+  { id: 'earlier-work-gone-level-and-no-option', covers: 'work at a level gone, and a row naming no option: the gone level answers',
+    input: base({ drills: [JAB_NONE], earlierWork: read(did(null, null), did(JAB_NONE, 'B')) }) },
+  { id: 'earlier-work-gone-level-other-version', covers: 'work at a level gone on an older version with no level left: the current '
+      + 'version, which has none either, is not tried yet',
+    input: base({ drills: [JAB_NONE1, JAB_NONE2], earlierWork: read(did(JAB_NONE1, 'B')) }) },
   { id: 'throws-delivery', covers: 'earlier work with a delivery state that is not one',
     input: base({ earlierWork: read({ ...did(JAB, 'A'), delivery: 'done' as 'delivered' }) }) },
   { id: 'throws-linked-drill', covers: 'a live easier link names a lineage with no version supplied', input: base({ easierLinks: [link('jab', 'missing')] }) },
@@ -306,7 +411,7 @@ const CASES: readonly GoldenCase[] = [
     input: base({ harderThan: { lineage: 'missing', version: 1, demandLevel: 'A' } }) },
 ];
 
-const THROWS = ['duplicate_drill_version', 'duplicate_demand_level', 'duplicate_template_version', 'step_drill_not_supplied', 'earlier_work_not_supplied',
+const THROWS = ['duplicate_drill_version', 'duplicate_demand_level', 'duplicate_template_version', 'step_drill_not_supplied',
   'earlier_work_delivery', 'harder_than_not_supplied', 'linked_drill_not_supplied', 'uncoded_drills_not_counted'];
 
 function run(c: GoldenCase): unknown {
@@ -362,11 +467,12 @@ describe('gather options golden vectors', () => {
     expect(uniq(options.flatMap((o) => o.reasons.filter((r: Out) => r.via === 'skill_code').map((r: Out) => r.code)))).toEqual(['primary', 'secondary']);
     expect(uniq(facts.map((f) => f.gym))).toEqual(['cannot_be_picked', 'not_in_gym_drills_yet', 'retired_by_gym', 'runs_another_version', 'runs_this_version']);
     expect(uniq(listed.flatMap((c) => c.expected.notes.map((n: Out) => n.note)))).toEqual(['earlier_work_cannot_be_identified', 'earlier_work_names_no_option',
-      'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_planned_or_not_delivered', 'energy_has_no_skill_code',
+      'earlier_work_no_current_version', 'earlier_work_not_read_yet', 'earlier_work_option_no_longer_held', 'earlier_work_planned_or_not_delivered', 'earlier_work_step_in_words', 'energy_has_no_skill_code',
       'harder_option_not_used_for_energy', 'linked_drill_has_no_current_version', 'newer_version_level_not_on_drill', 'next_demand_level_not_on_drill',
       'no_demand_level_above', 'uncoded_drills']);
-    expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_in_a_workout', 'not_known:not_read_yet',
-      'not_known:some_work_names_no_level', 'not_known:some_work_names_no_option', 'not_tried_yet:', 'recorded:']);
+    expect(uniq(options.map((o) => `${o.earlier.state}:${o.earlier.why ?? ''}`))).toEqual(['not_known:done_at_a_level_no_longer_held', 'not_known:done_in_a_workout', 'not_known:not_read_yet',
+      'not_known:some_work_has_a_step_in_words', 'not_known:some_work_names_a_workout_no_longer_held', 'not_known:some_work_names_no_level',
+      'not_known:some_work_names_no_option', 'not_tried_yet:', 'recorded:']);
     expect(uniq(options.map((o) => o.limits.status))).toEqual(['clear', 'confirm_first', 'not_ordered', 'past_limit']);
     expect(uniq(facts.flatMap((f) => [f.skillCode.primaryMark, ...f.levelMarks.map((m: Out) => m.mark)]))).toEqual(['draft', 'not_checked', 'not_draft']);
     const codeReasons = options.flatMap((o) => o.reasons.filter((r: Out) => r.via === 'skill_code').map((r: Out) => ({ ...r, primaryMark: o.drill.skillCode.primaryMark })));
@@ -399,6 +505,13 @@ describe('gather options golden vectors', () => {
         // Done in a workout keeps the option's own counts, none of them delivered or unknown (ruling 2, point 1).
         if (o.earlier.why === 'done_in_a_workout') {
           expect([id, o.key, o.earlier, counts.delivered + counts.unknown]).toEqual([id, o.key, { state: 'not_known', why: 'done_in_a_workout', ...counts }, 0]);
+        } else if (o.earlier.why === 'done_at_a_level_no_longer_held') {
+          // Its counts are the work on its version at a level, which that version (with none left) does not have.
+          const gone = work.executions.filter((e) => e.option?.kind === 'drill' && e.option.lineage === o.identity.lineage
+            && e.option.version === o.identity.version && e.option.demandLevel !== null);
+          const goneCounts = Object.fromEntries(DELIVERIES.map((d) => [d, gone.filter((e) => e.delivery === d).length]));
+          expect([id, o.key, o.identity.demandLevel, named.length, goneCounts.delivered + goneCounts.unknown > 0, o.earlier])
+            .toEqual([id, o.key, null, 0, true, { state: 'not_known', why: 'done_at_a_level_no_longer_held', ...goneCounts }]);
         } else {
           expect([id, o.key, o.earlier]).toEqual([id, o.key, named.length > 0 ? { state: 'recorded', ...counts } : expect.not.objectContaining({ state: 'recorded' })]);
         }
@@ -406,11 +519,27 @@ describe('gather options golden vectors', () => {
     }
   });
 
-  it('"not tried yet" is said only when earlier work was read and every row of it names an option', () => {
+  it('"not tried yet" is said only when nothing the athlete did on this target could be the option (ruling 8248973620)', () => {
     for (const { id, input, expected } of listed) {
       const work = input.earlierWork;
+      const done = work.state === 'read' ? work.executions.filter((e) => e.delivery === 'delivered' || e.delivery === 'unknown') : [];
+      const templateOf = (o: OptionIdentity) => input.templates.find((t) => t.lineage_id === o.lineage && t.version === o.version);
+      // Read, and every row names an option. For a drill only (R3221-06): no workout done whose steps cannot be read,
+      // and none with a step typed in words, which may have been it.
       const fullyRead = work.state === 'read' && work.executions.every((e) => e.option !== null);
-      for (const o of all(expected).filter((option) => option.earlier.state === 'not_tried_yet')) expect([id, o.key, fullyRead]).toEqual([id, o.key, true]);
+      const doneWorkouts = done.filter((e) => e.option?.kind === 'workout').map((e) => templateOf(e.option as OptionIdentity));
+      const drillsKnown = doneWorkouts.every((t) => t !== undefined && t.items.every((item) => item.drill_lineage_id !== null));
+      const either = (a: ScaleLevel | null, b: ScaleLevel | null) => a === null || b === null || a === b;
+      for (const o of all(expected).filter((option) => option.earlier.state === 'not_tried_yet')) {
+        const { kind, lineage, version, demandLevel } = o.identity as OptionIdentity;
+        // Nothing done on its version at its level, at none, or (for an option with no level) at any.
+        const onIt = done.some((e) => e.option?.kind === kind && e.option.lineage === lineage && e.option.version === version
+          && either(e.option.demandLevel, demandLevel));
+        // Nothing done in a workout with a step on it at its level, at none, or at any.
+        const inAWorkout = kind === 'drill' && done.some((e) => e.option?.kind === 'workout'
+          && (templateOf(e.option)?.items ?? []).some((item) => item.drill_lineage_id === lineage && either(item.scale_level, demandLevel)));
+        expect([id, o.key, fullyRead, kind === 'workout' || drillsKnown, onIt, inAWorkout]).toEqual([id, o.key, true, true, false, false]);
+      }
     }
   });
 

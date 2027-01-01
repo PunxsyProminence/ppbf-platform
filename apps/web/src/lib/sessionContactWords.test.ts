@@ -1,4 +1,4 @@
-import { plannedContactWords } from './sessionContactWords';
+import { plannedContactWords, plansContact } from './sessionContactWords';
 
 const NONE6 = ['none', 'none', 'none', 'none', 'none', 'none'];
 
@@ -35,4 +35,12 @@ describe('plannedContactWords (WEEKONE-1 PR b)', () => {
     expect(plannedContactWords('non_contact', NONE6)).toBe('non contact');
     expect(plannedContactWords('non_contact', [])).toBe('non contact');
   });
+});
+
+it('plansContact: by the label or by any block, and in doubt it does', () => {
+  for (const label of ['contact', 'split_non_contact_then_contact', 'something_new']) for (const levels of [[], null, undefined, NONE6]) expect([label, plansContact(label, levels)]).toEqual([label, true]);
+  for (const label of ['non_contact', 'observation_only']) {
+    for (const levels of [[], null, NONE6]) expect([label, plansContact(label, levels)]).toEqual([label, false]);
+    expect(plansContact(label, ['none', 'light_technical'])).toBe(true);
+  }
 });
