@@ -313,6 +313,8 @@ describe('nothing in the app calls it (slice 2 is not wired)', () => {
   const ALLOWED = new Set([
     'improvementEpisodes.test.ts', 'improvementEpisodesGolden.test.ts',
     'improvementComparison.ts', 'improvementComparison.test.ts', 'improvementComparisonGolden.test.ts',
+    // A test, not a caller: it reads The Work's own saved requests as episodes (slice 10 PR 1, GO 8248499934).
+    'interventionExecutionOptionSessions.pg.test.ts',
   ]);
 
   function sources(dir: string): string[] {
