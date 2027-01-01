@@ -11,6 +11,14 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import AttemptLogPage from './page';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -107,6 +115,7 @@ test('recording posts raw facts only; an empty target posts null (a measurement)
   expect(posted).toMatchObject({ athlete_id: 'ath-1', metric_kind: 'reps', target_value: null, achieved_value: 12 });
   // The verdict is the server's to compute.
   expect(posted).not.toHaveProperty('made');
+  expect(mockSounds).toEqual(['stamp']);
 });
 
 test('a sparring-context miss posts its context and renders it -- where it failed is part of the fact', async () => {

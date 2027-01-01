@@ -35,6 +35,7 @@ import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { readChosenChild } from '@/src/lib/chosenChild';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import CalendarPages from './CalendarPages';
 import s from './ScheduleRoom.module.css';
 import { checkInRestrictionFrom, checkInRestrictionWords, type CheckInRestriction } from '@/src/lib/checkInRestriction';
@@ -1365,6 +1366,7 @@ export default function SchedulerPage() {
                 )
                 : successMessage;
       if (payload.action === 'attendance_checkin') {
+        if (result.recorded !== false) playGymSound('chalk');
         const warned = checkInHoldWarningFrom(result.hold_warning);
         setCheckInHold(warned ? { athleteId: String(payload.athlete_id ?? ''), hold: warned } : null);
         const restricted = checkInRestrictionFrom(result.restriction_note);

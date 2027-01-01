@@ -3,6 +3,14 @@
 
 import { startClassSession, startRefusalWords, unconfirmedStartWords } from './startClassSession';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
 const RUN = { run_id: 'ssrun_1', run_state: 'in_progress' };
@@ -29,6 +37,7 @@ test('a plain start tied to a class sends one POST with class_id only, and retur
   expect(url).toBe('/api/pilot/session-scripts/runs');
   expect(init.method).toBe('POST');
   expect(JSON.parse(String(init.body))).toEqual({ class_id: 'cls-1' });
+  expect(mockSounds).toEqual(['bell']);
 });
 
 test('a plan started as open gym sends script_id only', async () => {
@@ -80,6 +89,7 @@ test('already live: the running session is read and returned, never a second sta
   const fetchMock = respond({ ok: false, body: { error: 'SESSION_RUN_ALREADY_LIVE' } }, { ok: true, body: { run: RUN } });
   await expect(startClassSession({ scriptId: null, classId: null })).resolves.toEqual({ kind: 'already_live', run: RUN });
   expect(fetchMock.mock.calls.map(([, init]) => (init as RequestInit | undefined)?.method)).toEqual(['POST', 'GET']);
+  expect(mockSounds).toEqual([]); // nothing started
 });
 
 test('already live but unreadable: says so, and Session Plans words it as before', async () => {

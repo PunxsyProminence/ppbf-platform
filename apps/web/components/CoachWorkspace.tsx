@@ -37,6 +37,7 @@ import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
 import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
 import { useRoomLook } from './look/roomLook';
+import { playGymSound } from './useGymSound';
 import { cx, ui } from './uiStyles';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -3374,6 +3375,7 @@ export default function CoachWorkspace() {
       reviewSendKeyRef.current = null;
       // The review's id is the database's business, not the coach's (F-072).
       showResult('Coach review saved.', false);
+      playGymSound('stamp');
       // Close the loop: the review just written comes back from the server's
       // own read, so the panel shows what was actually stored, not what this
       // tab believes it sent. Only while that session is still the one open;

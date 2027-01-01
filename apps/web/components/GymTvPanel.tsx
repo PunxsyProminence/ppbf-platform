@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
+import { playGymSound } from '@/components/useGymSound';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 import type { GymTvListItem, MintedPairCode } from '@/src/server/pilot/gymTvs';
 
@@ -359,6 +360,7 @@ export default function GymTvPanel({
           await loadTvs();
           return;
         }
+        if (path === '/session' && init.method === 'POST') playGymSound('card');
         const updated = payload.tv as GymTvListItem | undefined;
         if (updated && typeof updated.tv_id === 'string') {
           setTvs((current) => current.map((row) => (row.tv_id === updated.tv_id ? updated : row)));

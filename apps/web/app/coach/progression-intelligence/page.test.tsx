@@ -22,6 +22,14 @@ import { PASSBOOK_PAGE, PROGRESSION_INTELLIGENCE_PAGE } from '@/components/athle
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import CoachProgressionIntelligencePage from './page';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 /* The role list the page hands its shell, captured on every render. The shell
    is stubbed out here -- it fetches a session and would gate every test in
    this file -- and a stub that drops `allowedRoles` also drops the only
@@ -1000,6 +1008,7 @@ describe('assigning a drill requires an operational drill', () => {
     expect(alert.textContent).toBe(refusal);
     expect(document.activeElement).toBe(alert);
     expect(alert.nextElementSibling).toBe(screen.getByRole('button', { name: 'Assign drill' }));
+    expect(mockSounds).toEqual([]);
   });
 
   test('a drill the server would refuse for a missing cue is labelled and cannot be picked', async () => {
@@ -3188,6 +3197,7 @@ describe('drill assignment warns on an active training hold and does not block',
     expect(posted).toHaveLength(1);
     expect(await screen.findByText(/Drill assigned\. This athlete has an active training hold \(CONTACT WORK\)/)).toBeTruthy();
     expect(screen.getByText(/Assigning was NOT blocked/)).toBeTruthy();
+    expect(mockSounds).toEqual(['card']);
   });
 
   test('a hold the page did not know about is picked up from the assignment answer', async () => {

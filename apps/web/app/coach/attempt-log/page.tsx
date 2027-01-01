@@ -11,6 +11,7 @@ import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
 import CoachBeyondBest from '@/components/CoachBeyondBest';
 import CoachMissToMake from '@/components/CoachMissToMake';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
@@ -760,6 +761,7 @@ export default function AttemptLogPage() {
       // Cleared only while the coach is still on that athlete: once they have
       // moved on, the form on screen is the next athlete's (WRONGREC-1).
       pendingAttempt.current = null;
+      playGymSound('stamp');
       // Only what was sent is cleared (R2 B-F8): text typed while the save ran
       // stays.
       if (currentAthlete.current === athleteId) {

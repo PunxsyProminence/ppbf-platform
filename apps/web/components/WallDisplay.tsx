@@ -801,9 +801,11 @@ function PairBox({ onPaired }: { onPaired: () => void }) {
  *
  * On a PAIRED screen only -- an unpaired wall keeps the pair box as its one
  * control. It is the app's one sound engine (useGymSound over
- * design-system/ppbf-sound.js): off until somebody presses it, and that press
- * is the browser's audio activation, so "Sound on" rings the bell once to prove
- * the TV can be heard. "Test bell" rings it again on demand. Nothing here
+ * design-system/ppbf-sound.js). The TV starts with sound on (Jason 2026-12-26:
+ * sound on for the gym TV), which a browser lets through with no press on some
+ * TVs and right after pairing; where it does not, the switch says so, and that
+ * press starts it and rings the bell once to prove the TV can be heard. "Sound
+ * off" is kept. "Test bell" rings it again on demand. Nothing here
  * touches the poll, the pairing or the board, and the engine is one module-wide
  * instance, so a re-pair, a poll or a remount never opens a second one.
  *
@@ -812,7 +814,7 @@ function PairBox({ onPaired }: { onPaired: () => void }) {
  */
 const WALL_SOUND_LABEL: Record<'off' | 'arming' | 'on' | 'unavailable', string> = {
   off: 'Sound off',
-  arming: 'Sound waiting',
+  arming: 'Press for sound',
   on: 'Sound on',
   unavailable: 'No audio',
 };
@@ -834,7 +836,7 @@ const WALL_CONTROL_SIZE = { minHeight: 'var(--tap)', fontSize: 'var(--t-md)' } a
 export const WALL_BELL_RECORDING_URL = '/sounds/boxing-bell.wav';
 
 function WallSound() {
-  const { enabled, status, setEnabled, play } = useGymSound();
+  const { enabled, status, setEnabled, play } = useGymSound({ gymTv: true });
   useEffect(() => {
     setGymRecording('bell', WALL_BELL_RECORDING_URL);
     return () => setGymRecording('bell', null);
@@ -847,7 +849,7 @@ function WallSound() {
 
   async function toggle() {
     // Inside the press, which is what lets the browser start audio. Only a
-    // screen whose sound is on turns it off; "Sound waiting" (a reloaded TV)
+    // screen whose sound is on turns it off; "Press for sound" (a reloaded TV)
     // and "No audio" are a press to start it.
     const turnOn = intent.current ?? status !== 'on';
     intent.current = null;

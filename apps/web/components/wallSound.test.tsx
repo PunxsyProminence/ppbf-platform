@@ -167,7 +167,7 @@ describe('the TV sound control', () => {
   });
 
   test.each([
-    ['arming', 'Sound waiting'],
+    ['arming', 'Press for sound'],
     ['unavailable', 'No audio'],
   ] as const)('a %s engine says "%s" and offers no test bell', async (status, label) => {
     setSound(status);
@@ -179,7 +179,7 @@ describe('the TV sound control', () => {
   });
 
   test.each([
-    ['arming', 'Sound waiting'],
+    ['arming', 'Press for sound'],
     ['unavailable', 'No audio'],
   ] as const)('a %s engine: pressing "%s" turns sound on, never off', async (status, label) => {
     setSound(status);
@@ -210,12 +210,12 @@ describe('the TV sound control', () => {
     expect(screen.getAllByRole('group', { name: 'TV sound' })).toHaveLength(1);
   });
 
-  test('a press on "Sound waiting" turns sound on even when the hook starts audio before the click lands', async () => {
+  test('a press on "Press for sound" turns sound on even when the hook starts audio before the click lands', async () => {
     setSound('arming');
     global.fetch = pairedFetch() as unknown as typeof fetch;
     const { rerender } = render(<WallDisplay />);
     await settle();
-    const button = screen.getByRole('button', { name: 'Sound waiting' });
+    const button = screen.getByRole('button', { name: 'Press for sound' });
     fireEvent.pointerDown(button);
     // The hook's own pointerdown listener armed audio mid-gesture: the next render reads "on".
     setSound('on');

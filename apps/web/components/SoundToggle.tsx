@@ -1,11 +1,12 @@
 'use client';
 
 /**
- * THE OPT-IN.
+ * THE SWITCH.
  *
- * Sound in this platform is off until somebody asks for it, and asking has to
+ * Sound is off on anyone's own device until they ask for it, and asking has to
  * happen inside a click — no browser starts audio otherwise. So the opt-in is
- * a button, and the button is the gesture.
+ * a button, and the button is the gesture. A marked gym tablet starts with
+ * sound on (useGymSound.ts), and this is where it is turned off.
  *
  * WHERE IT LIVES. On the session bar, beside the other quiet controls: it is
  * on every signed-in surface, so anyone who wants it can find it, and it says
@@ -26,6 +27,8 @@
  * label says.
  */
 
+import { useRef } from 'react';
+
 import useGymSound, { type GymSoundStatus } from './useGymSound';
 import { CONTROL_QUIET } from './sessionBarControls';
 
@@ -40,7 +43,7 @@ const FACES: Record<GymSoundStatus, Face> = {
     glyph: '○',
     label: 'Sound off',
     title:
-      'Sound is off. Turn it on and the gym confirms a check-in and rings the bell when you cross a milestone. '
+      'Sound is off. Turn it on and you hear a mark, a save and the bell as each one goes through. '
       + 'Nothing on screen needs sound to be understood, and the gym floor is loud — leaving this off costs you nothing.',
   },
   arming: {
@@ -53,7 +56,7 @@ const FACES: Record<GymSoundStatus, Face> = {
   on: {
     glyph: '◉',
     label: 'Sound on',
-    title: 'Sound is on. A check-in is confirmed, and the bell rings when you cross a milestone.',
+    title: 'Sound is on. You hear a mark, a save and the bell as each one goes through.',
   },
   unavailable: {
     glyph: '✕',
@@ -75,10 +78,16 @@ const CONTROL = `${CONTROL_QUIET} gap-[var(--s2)]`;
 export default function SoundToggle() {
   const { enabled, status, setEnabled, play } = useGymSound();
   const face = FACES[status];
+  // What this press means, decided as it begins: the hook starts a waiting device's audio on the
+  // same press, and the click that follows must not then read "on" and turn it off (WallDisplay's
+  // switch does the same).
+  const turnOn = useRef<boolean | null>(null);
 
   async function toggle() {
     // Inside the click, which is what makes it a user gesture.
-    const live = await setEnabled(!enabled);
+    const on = turnOn.current ?? (status === 'arming' || !enabled);
+    turnOn.current = null;
+    const live = await setEnabled(on);
     // The one sound that is its own confirmation: a latch engaging, so the
     // listener hears immediately that audio actually works. The label flipping
     // beside it carries the same message on its own.
@@ -90,6 +99,7 @@ export default function SoundToggle() {
   return (
     <button
       type="button"
+      onPointerDown={() => { turnOn.current = status === 'arming' || !enabled; }}
       onClick={() => { void toggle(); }}
       aria-pressed={enabled}
       title={face.title}

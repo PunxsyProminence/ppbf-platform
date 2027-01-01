@@ -9,6 +9,7 @@ import WorkAxis from '@/components/WorkAxis';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 
 import s from './MagnetBoard.module.css';
 
@@ -169,6 +170,7 @@ export default function FloorGroupsPage() {
         throw new Error(err.error || `${failure} (${response.status})`);
       }
       setErrorMessage(null);
+      playGymSound('chalk');
       return (await response.json()) as { item?: { plan_id?: string }; groups?: GroupRow[] };
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : failure);

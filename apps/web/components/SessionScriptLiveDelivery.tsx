@@ -13,6 +13,7 @@ import {
   stepMinutesWords,
 } from '@/src/lib/sessionScriptWords';
 import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
 import ClassFloor, { ClassSlate } from '@/components/ClassFloor';
 import CoachLiveTiles, { type PainTileRead } from '@/components/CoachLiveTiles';
 import RoundTimerControls from '@/components/RoundTimerControls';
@@ -619,6 +620,8 @@ export default function SessionScriptLiveDelivery({
     if (reachedNow.current.runId !== runId) return;
     landedHere.current.add(`${runId}:${blockId}`);
     addReached(runId, [blockId]);
+    // Not the wooden knock: on the gym TV that one means ten seconds left in the round.
+    playGymSound('card');
   }, [addReached]);
   /** A kept finish's ticked blocks that only a kept move ahead of it reached (see keptRunAction). */
   const keptOnlyBlocks = useRef(new WeakMap<object, readonly string[]>());
@@ -776,6 +779,7 @@ export default function SessionScriptLiveDelivery({
     // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
     const current = settled.run_id === runIdNow.current;
     if (current) settledHere.current = true;
+    if (current && settled.run_state === 'completed') playGymSound('bell');
     // A drop of the kept saves since the finish was sent (a sign-out, another account, a 401): the
     // members' names and P22's words never reach the screen, even when its answer is read after the
     // drop (lane SP14; reviewer on e3a0183d). The run's settle is handed over all the same.
@@ -1157,7 +1161,10 @@ export default function SessionScriptLiveDelivery({
             const item = response
               ? ((await response.json().catch(() => ({}))) as { item?: { execution_id: string; created_at: string } }).item
               : landedItem;
-            if (item) showLogged(item);
+            if (item) {
+              showLogged(item);
+              playGymSound('stamp');
+            }
           })();
           const words = (name: string | null) => (answersDropped ? alreadyLogged(protocolTitle, name) : SAVED_WITHOUT_START);
           if (!answersDropped && !savedWithoutStart) return undefined;

@@ -16,6 +16,14 @@ import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotes
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
 // SP-14 (lane SP14): the real levels panel, with what each draw of it was given kept, so a test can
@@ -626,6 +634,7 @@ describe('block movement always names the target block', () => {
 
     // With the step on screen at the tap (WEEKONE-1 PR c).
     expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-3', from_block_id: 'blk-2' }]);
+    expect(mockSounds).toEqual(['card']);
     const items = blockItems();
     expect(items[2].textContent).toContain('Current');
   });
@@ -672,10 +681,12 @@ describe('block movement always names the target block', () => {
     expect(screen.getByRole('alert').textContent).toBe('This move was not made: the class had already moved to Conditioning finish on another screen.');
     expect(reads).toBe(1);
     expect(blockItems()[2].textContent).toContain('Current');
+    expect(mockSounds).toEqual([]); // moved from another screen: no card turned here
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Previous block' }));
     });
     expect(patchCalls(fetchMock).at(-1)).toEqual({ action: 'advance', to_block_id: 'blk-2', from_block_id: 'blk-3' });
+    expect(mockSounds).toEqual(['card']);
     expect(blockItems()[1].textContent).toContain('Current');
   });
 
@@ -766,6 +777,7 @@ describe('finishing a session', () => {
         levels_shown: [],
       },
     ]);
+    expect(mockSounds).toEqual(['bell']);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
@@ -866,6 +878,7 @@ describe('finishing a session', () => {
     // Overwatch on #2661, A: the ticks were not touched, so an abandoned finish states no blocks.
     expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', levels_shown: [] }]);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
+    expect(mockSounds).toEqual([]);
   });
 
   // RUNS-1, Overwatch on #2661 option A: an abandoned finish records the ticks only if the coach
@@ -1157,6 +1170,7 @@ describe('logging an intervention against this run', () => {
     ]);
     expect(screen.getByText('Round-3 endurance block')).toBeInTheDocument();
     expect(screen.getByText('logged')).toBeInTheDocument();
+    expect(mockSounds).toEqual(['stamp']);
   });
 
   it('refuses to submit before an athlete and a protocol are both picked, with no request sent', async () => {
@@ -1209,6 +1223,7 @@ describe('logging an intervention against this run', () => {
     expect(screen.getByRole('alert').textContent).toContain('Not found');
     expect(screen.queryByText('logged')).not.toBeInTheDocument();
     expect(logPostCalls(fetchMock)).toHaveLength(1);
+    expect(mockSounds).toEqual([]);
   });
 
   it('a failed roster or protocol load disables logging instead of pretending the lists are empty', async () => {

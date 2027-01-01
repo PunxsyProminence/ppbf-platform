@@ -16,6 +16,14 @@ import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ href, children }: { readonly href: string; readonly children: ReactNode }) => <a href={href}>{children}</a>,
@@ -167,6 +175,7 @@ describe('18A-F5: the stored note is shown and kept', () => {
     expect(posts[0]).toMatchObject({ action: 'attendance_checkin', athlete_id: 'athlete-1', status: 'excused' });
     expect(posts[0]).not.toHaveProperty('note');
     expect(server.register[0].note).toBe('Called in sick');
+    expect(mockSounds).toEqual(['chalk']);
   });
 
   test('a box cleared on purpose sends an empty note, which erases', async () => {
@@ -364,6 +373,7 @@ describe('a lost answer or a 5xx is not known (wave 5; Q1 = A)', () => {
     expect(await screen.findByText('The register was read again: it shows this mark.')).toBeInTheDocument();
     expect(screen.queryByText('Internal server error')).not.toBeInTheDocument();
     expect(screen.queryByText(/did not go through/)).not.toBeInTheDocument();
+    expect(mockSounds).toEqual([]);
   });
 
   test('a lost answer whose read fails too: not known, check the register; the form and list say they may be out of date', async () => {

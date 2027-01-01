@@ -2,8 +2,8 @@
  * @jest-environment jsdom
  */
 
-// The engine's knock voice (WO-N1-04), against a minimal fake Web Audio context: it sounds only
-// while audio is live, it is short, and like every voice it never stacks on a sound still playing.
+// The engine's short voices, the knock (WO-N1-04), the chalk and the card, against a minimal fake Web
+// Audio context: each sounds only while audio is live, is short, and never stacks on a sound still playing.
 
 import '@/../../design-system/ppbf-sound.js';
 
@@ -82,4 +82,16 @@ test('a live engine knocks: two dry hits, short, and nothing stacks on top of it
   // Under a third of a second later it is free again.
   ctx.currentTime = 0.27;
   expect(engine.play('bell')).toBe(true);
+});
+
+test.each(['chalk', 'card'])('the %s is silent until audio is live, then short, and nothing stacks on top of it', async (voice) => {
+  const engine = new Engine();
+  expect(engine.play(voice)).toBe(false);
+  await engine.enable();
+  const ctx = FakeAudioContext.created[0];
+  expect(engine.play(voice)).toBe(true);
+  expect(ctx.noises).toHaveLength(2);
+  expect(engine.play('stamp')).toBe(false);
+  ctx.currentTime = 0.3;
+  expect(engine.play('stamp')).toBe(true);
 });

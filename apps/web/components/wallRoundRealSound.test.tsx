@@ -3,13 +3,14 @@
  */
 
 // The wall's round bell through the REAL sound path (WO-N1-04): the app's useGymSound hook and the
-// design system's engine, with only the browser's Web Audio faked. A TV whose sound was switched on
-// before is armed by the first press of the remote, and from then on the round bell actually
-// reaches the engine. Nothing here mocks playGymSound.
+// design system's engine, with only the browser's Web Audio faked. A paired TV starts with sound on
+// (Jason 2026-12-26): where its browser lets audio start with no press it rings by itself, and
+// elsewhere the first press of the remote starts it. Nothing here mocks playGymSound.
 
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { resetGymSoundForTests } from './useGymSound';
 import WallDisplay from './WallDisplay';
 import type { RoundTimerView } from '@/src/server/pilot/roundTimers';
 import type { WallBoard } from '@/src/server/pilot/wallDisplay';
@@ -20,14 +21,19 @@ const node = (extra: Record<string, unknown> = {}): Node => ({ connect: jest.fn(
 
 class FakeAudioContext {
   static oscillators = 0;
+  /** Whether this browser lets audio start with no press; a press always does. */
+  static allowed = false;
   state = 'suspended';
   sampleRate = 8000;
   destination = node();
   get currentTime() {
     return Date.now() / 1000;
   }
-  async resume() {
+  resume() {
+    // As Chrome does it: refused, the promise waits for a press that never reaches this call.
+    if (!FakeAudioContext.allowed) return new Promise<void>(() => {});
     this.state = 'running';
+    return Promise.resolve();
   }
   createGain() {
     return node({ gain: param() });
@@ -77,6 +83,8 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.setSystemTime(T0);
   FakeAudioContext.oscillators = 0;
+  FakeAudioContext.allowed = false;
+  resetGymSoundForTests();
   (globalThis as unknown as { AudioContext: unknown }).AudioContext = FakeAudioContext;
   global.fetch = jest.fn(async () => ({
     ok: true,
@@ -92,37 +100,56 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-test("a TV whose sound is on rings the real engine's bell at the end of the round, once the remote has been pressed", async () => {
-  window.localStorage.setItem('ppbf.sound.enabled', '1');
+async function seconds(n: number) {
+  for (let i = 0; i < n; i += 1) {
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    await settle();
+  }
+}
+
+test('a paired TV nobody has touched rings the end of the round by itself, where its browser lets it', async () => {
+  FakeAudioContext.allowed = true;
   render(<WallDisplay />);
   await settle();
-  expect(screen.getByRole('button', { name: 'Sound waiting' })).toBeInTheDocument();
-  // The first press anywhere arms audio (the hook's own gesture listener).
+  expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
+  expect(FakeAudioContext.oscillators).toBe(0);
+  await seconds(6);
+  // The bell is five partials: the engine was asked to play it.
+  expect(FakeAudioContext.oscillators).toBeGreaterThanOrEqual(5);
+  // Nobody chose anything on this TV, so nothing is kept as a choice.
+  expect(window.localStorage.getItem('ppbf.sound.enabled')).toBeNull();
+});
+
+test('where the browser wants a press the TV says so, and the first press of the remote starts the bell', async () => {
+  render(<WallDisplay />);
+  await settle();
+  // Past the second it tries for by itself.
+  for (let i = 0; i < 12; i += 1) {
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+    });
+  }
+  expect(screen.getByRole('button', { name: 'Press for sound' })).toBeInTheDocument();
+  FakeAudioContext.allowed = true;
   await act(async () => {
-    fireEvent.pointerDown(document.body);
     fireEvent.keyDown(document.body, { key: 'Enter' });
   });
   await settle();
+  expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
   expect(FakeAudioContext.oscillators).toBe(0);
-  for (let i = 0; i < 6; i += 1) {
-    await act(async () => {
-      jest.advanceTimersByTime(1000);
-    });
-    await settle();
-  }
-  // The bell is five partials: the engine was asked to play it.
+  await seconds(5);
   expect(FakeAudioContext.oscillators).toBeGreaterThanOrEqual(5);
 });
 
-test('a TV whose sound is off rings nothing, and the clock still shows', async () => {
+test('a TV somebody turned off stays off, even where its browser would let it ring, and the clock still shows', async () => {
+  FakeAudioContext.allowed = true;
+  window.localStorage.setItem('ppbf.sound.enabled', '0');
   render(<WallDisplay />);
   await settle();
-  for (let i = 0; i < 6; i += 1) {
-    await act(async () => {
-      jest.advanceTimersByTime(1000);
-    });
-    await settle();
-  }
+  await seconds(6);
+  expect(screen.getByRole('button', { name: 'Sound off' })).toBeInTheDocument();
   expect(FakeAudioContext.oscillators).toBe(0);
   expect(screen.getByRole('region', { name: 'Round clock' })).toBeInTheDocument();
 });
