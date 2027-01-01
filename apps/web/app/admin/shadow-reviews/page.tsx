@@ -238,7 +238,7 @@ function formatWhen(value: string | null): string {
 
 /** Which ticket words are about, when they stand anywhere but on it: what its own row says of it. */
 const ticketNamed = (review: HumanReview) =>
-  `${review.category.replace(/_/g, ' ')} · ${formatWhen(review.created_at)} · ${review.account_id}`;
+  `${review.category.replace(/_/g, ' ')} · ${formatWhen(review.created_at)} · ${personLabel(review.account_name, review.account_role, review.account_age_band)}`;
 
 /** What a refusal on this page is about: the next 200, or the one ticket that was pressed. */
 interface PageError { readonly text: string; readonly about: 'next' | 'ticket' }
