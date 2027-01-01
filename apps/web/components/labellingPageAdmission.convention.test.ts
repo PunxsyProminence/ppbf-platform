@@ -95,6 +95,8 @@ const CLIENT = 'components/labellingModeClient.ts';
 const GATE = 'components/LabellingSessionGate.tsx';
 const START_PANEL = 'components/StartLabellingModePanel.tsx';
 const ROUTE_INVENTORY = 'src/server/pilot/apiRouteInventory.json';
+/** Names routes for the gym isolation suites to answer for, as the inventory does. It calls none. */
+const ISOLATION_LIST = 'src/server/pilot/gymIsolationOpen.json';
 
 describe('only the annotation page and the labelling page draw for a labelling session', () => {
   test('the scan still sees the whole tree', () => {
@@ -102,8 +104,8 @@ describe('only the annotation page and the labelling page draw for a labelling s
     expect(FILES).toEqual(expect.arrayContaining([ANNOTATION_PAGE, LABELLING_PAGE, CLIENT, GATE, START_PANEL]));
   });
 
-  test('outside the API routes, only the client module (and the route inventory) names the labelling-mode route', () => {
-    expect(filesMentioning(/teach-shadow\/labelling-mode/i, isNotApiRoute)).toEqual([CLIENT, ROUTE_INVENTORY].sort());
+  test('outside the API routes, only the client module (and two lists of routes) names the labelling-mode route', () => {
+    expect(filesMentioning(/teach-shadow\/labelling-mode/i, isNotApiRoute)).toEqual([CLIENT, ROUTE_INVENTORY, ISOLATION_LIST].sort());
   });
 
   test('the read that says "this device is labelling" is used by the gate alone', () => {

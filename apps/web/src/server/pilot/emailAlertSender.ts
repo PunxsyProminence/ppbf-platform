@@ -56,7 +56,7 @@
  */
 
 
-import { sessionCredentialFits } from './auth';
+import { sessionCredentialFits, visitingSessionFits } from './auth';
 import type { PilotRole } from './contracts';
 import { pinLoginPermitted } from './credentialPolicy';
 import { isLoopbackPostgresConnectionString, query, queryOne } from './db';
@@ -172,8 +172,8 @@ async function recheck(row: ClaimedEmailAlertSend, dependencies: EmailAlertSende
   const person = await queryOne<{
     active_flag: boolean;
     account_deleted: boolean;
-    home_organization_id: string;
     home_role: string;
+    at_home: boolean;
     auth_provider: string;
     is_platform_owner: boolean;
     holds_board_seat: boolean;
@@ -187,7 +187,7 @@ async function recheck(row: ClaimedEmailAlertSend, dependencies: EmailAlertSende
     confirmed_address: string | null;
   }>(
     `select a.active_flag, ${accountDeletedSql('a')} as account_deleted,
-            a.organization_id as home_organization_id, a.role as home_role, a.auth_provider,
+            a.role as home_role, a.organization_id = $1 as at_home, a.auth_provider,
             a.is_platform_owner,
             exists (select 1 from pilot.board_seats bs
                      where bs.organization_id = $1 and bs.account_id = a.account_id) as holds_board_seat,
@@ -227,16 +227,18 @@ async function recheck(row: ClaimedEmailAlertSend, dependencies: EmailAlertSende
   return to ? { send: true, to } : { send: false, reason: 'no_address' };
 }
 
-/** Sign-in to this gym is on, as resolvePrincipal (auth.ts) would find it. */
+/**
+ * Sign-in to this gym is on, as resolvePrincipal (auth.ts) would find it: the
+ * active membership in this gym decides, whichever gym is the login's home.
+ */
 function signInIsOn(
   row: ClaimedEmailAlertSend,
   person: {
-    active_flag: boolean; account_deleted: boolean; home_organization_id: string; home_role: string;
+    active_flag: boolean; account_deleted: boolean; home_role: string; at_home: boolean;
     auth_provider: string; is_platform_owner: boolean; holds_board_seat: boolean;
     member_role: string | null; member_active: boolean | null; gym_status: string | null;
   },
 ): boolean {
-  if (person.home_organization_id !== row.organization_id) return false;
   if (!person.active_flag || person.account_deleted || !person.member_active || !person.member_role) return false;
   if (person.gym_status !== 'active') return false;
   const sessionRole = person.member_role as PilotRole;
@@ -249,7 +251,9 @@ function signInIsOn(
     && (!pinLoginPermitted({ role: sessionRole }, pinContext) || !pinLoginPermitted({ role: homeRole }, pinContext))) {
     return false;
   }
-  return sessionCredentialFits({ homeRole, sessionRole, isPlatformOwner: person.is_platform_owner });
+  const pairing = { homeRole, sessionRole, isPlatformOwner: person.is_platform_owner };
+  // Away from home they can open this gym on a Microsoft sign-in, so it counts.
+  return person.at_home ? sessionCredentialFits(pairing) : visitingSessionFits({ ...pairing, signInMethod: 'microsoft' });
 }
 
 type Outcome = 'sent' | 'skipped' | 'retried' | 'failed' | 'unsure' | 'lost';

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import WallOfNames from '@/components/WallOfNames';
-import { getOperatingOrganizationProfileOrNull } from '@/src/server/pilot/organizationProfileStore';
+import { getScreenGym } from '@/src/server/pilot/screenGym';
 
 /**
  * /names -- the Wall of Names.
@@ -19,7 +19,7 @@ import { getOperatingOrganizationProfileOrNull } from '@/src/server/pilot/organi
  */
 export async function generateMetadata(): Promise<Metadata> {
   // The gym's legal name, from its stored profile (lane L31); left out if it cannot be read.
-  const gym = await getOperatingOrganizationProfileOrNull();
+  const { profile: gym } = await getScreenGym();
   return {
   title: 'The Wall of Names',
   ...(gym ? { description: `Everyone who has come through ${gym.legalName}.` } : {}),

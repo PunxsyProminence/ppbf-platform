@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
+import { activityOfGym } from './gymReferences';
 import { hasUnsafeBehaviorPrefix, isUnsafeBehaviorFlagCode } from './unsafeBehaviorFlags';
 
 // pilot.safety_flags, pilot.v_flag_calibration, pilot.return_to_training_plans
@@ -154,6 +155,8 @@ export async function raiseSafetyFlag(input: RaiseSafetyFlagInput): Promise<Safe
     }
   }
 
+  const sourceActivityId = await activityOfGym(input.organizationId, input.sourceActivityId, input.athleteId);
+
   const flagId = randomUUID();
   const row = await queryOne<SafetyFlagRow>(
     `insert into pilot.safety_flags
@@ -173,7 +176,7 @@ export async function raiseSafetyFlag(input: RaiseSafetyFlagInput): Promise<Safe
       input.triggerDetail ?? '',
       input.evidenceBasis ?? '',
       input.confidenceNote ?? '',
-      input.sourceActivityId ?? null,
+      sourceActivityId,
       input.sourceReference ?? null,
     ],
   );

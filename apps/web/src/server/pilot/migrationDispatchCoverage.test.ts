@@ -602,5 +602,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
       expect(at(prerequisite)).toBeGreaterThan(-1);
       expect(at('improvement-drafts')).toBeGreaterThan(at(prerequisite));
     }
+    // gym-invitations keys its rows onto the gyms and the logins; its SQL refuses
+    // to run without either table.
+    expect(at('gym-invitations')).toBeGreaterThan(at('multiorg'));
   });
 });

@@ -65,7 +65,6 @@ import {
   loginWithAccountIdAndPin,
   loginWithMicrosoftEmail,
   resolvePrincipal,
-  upsertOrganizationMembership,
 } from './auth';
 import type { PilotRole } from './contracts';
 import { issueMagicLink } from './magicLink';
@@ -571,10 +570,16 @@ describe('a credential must fit the membership role as well as the home role', (
     await addMembership('srm-session-owner', OTHER_ORG, 'platform_owner');
 
     const token = await seedSession('srm-session-owner', OTHER_ORG);
+    const signedIn = (method: string) => client.query(`update pilot.session_tokens set sign_in_method = $1 where account_id = 'srm-session-owner'`, [method]);
+    await signedIn('microsoft');
     expect(await resolvePrincipal(requestWithSession(token))).toBeNull();
 
-    // Control: the same membership on the platform owner's own account row resolves.
+    // Control: the same membership on the platform owner's own account row resolves,
+    // in a gym that is not the home one only on a session signed in with Microsoft.
     await client.query(`update pilot.accounts set is_platform_owner = true where account_id = 'srm-session-owner'`);
+    await signedIn('magic_link');
+    expect(await resolvePrincipal(requestWithSession(token))).toBeNull();
+    await signedIn('microsoft');
     expect((await resolvePrincipal(requestWithSession(token)))?.role).toBe('platform_owner');
   });
 });
@@ -607,9 +612,14 @@ describe('magic link after a move to another gym', () => {
     expect(sent).toHaveLength(1);
     const linkToken = linkTokenFrom(sent[0].body);
 
-    // The platform owner makes them a coach at the other gym. This leaves the
-    // old gym's parent membership active and the emailed link unspent.
-    await upsertOrganizationMembership('srm-parent-moved', OTHER_ORG, 'coach', true);
+    // They are made a coach at the other gym. This leaves the old gym's parent
+    // membership active and the emailed link unspent. By hand: the platform
+    // owner's route refuses to move a guardian since #3162.
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ('srm-parent-moved', $1, 'coach', true)`,
+      [OTHER_ORG],
+    );
+    await client.query(`update pilot.accounts set organization_id = $1, role = 'coach' where account_id = 'srm-parent-moved'`, [OTHER_ORG]);
 
     const redeemed = await redeemMagicLink(linkToken);
 

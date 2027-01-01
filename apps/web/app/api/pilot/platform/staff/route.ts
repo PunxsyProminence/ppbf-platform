@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { LoginHeldElsewhereError } from '@/src/server/pilot/errors';
+import { accountIdByLoginEmail, setMembershipOrAsk } from '@/src/server/pilot/gymInvitations';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal, requireRole } from '@/src/server/pilot/http';
 import {
   createOrUpdateMicrosoftStaffAccount,
@@ -121,7 +123,7 @@ export async function POST(request: NextRequest) {
         }
       : undefined;
 
-    const result = await createOrUpdateMicrosoftStaffAccount({
+    const provision = createOrUpdateMicrosoftStaffAccount({
       loginEmail,
       organizationId,
       role,
@@ -135,6 +137,25 @@ export async function POST(request: NextRequest) {
       // of the very accounts only this route can create.
       callerInvitableRoles: INVITABLE_STAFF_ROLES,
     });
+    let result: Awaited<typeof provision>;
+    try {
+      result = await provision;
+    } catch (error) {
+      // Their login is another gym's: the same rule as his other form
+      // (setMembershipOrAsk). Not with roster details, which would be lost
+      // without a word.
+      const held = error instanceof LoginHeldElsewhereError && error.reason === 'other_organization' && !volunteer
+        ? await accountIdByLoginEmail(loginEmail)
+        : null;
+      if (held) {
+        const set = await setMembershipOrAsk(principal, organizationId, held, role, true);
+        const said = { ok: true, organization_id: organizationId, account_id: held, login_email: loginEmail, role };
+        return set.done === 'asked'
+          ? NextResponse.json({ ...said, invited: true, login_off: set.loginOff }, { status: 202 })
+          : NextResponse.json({ ...said, created: false, login_off: set.done === 'set' && set.loginOff });
+      }
+      throw error;
+    }
 
     await writePilotAuditEvent({
       event_type: result.created ? 'create' : 'update',

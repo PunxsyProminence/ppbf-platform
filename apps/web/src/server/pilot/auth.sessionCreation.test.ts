@@ -198,6 +198,7 @@ function localAccountRow(accountId: string, role: string) {
     holds_board_seat: false,
     // resolvePrincipal reads the home role beside the membership role; no drift here.
     home_role: role,
+    home_organization_id: 'org-1',
   };
 }
 

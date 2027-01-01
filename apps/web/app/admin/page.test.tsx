@@ -904,7 +904,7 @@ describe('the office writes its own record in its own hand', () => {
 
     await screen.findByRole('heading', { name: 'Capabilities' });
     expect(screen.queryByText(/authority console/i)).toBeNull();
-    expect(screen.getByText('PPBF ADMIN DESK').className).toContain('t-eyebrow');
+    expect(screen.getByText('ADMIN DESK').className).toContain('t-eyebrow');
   });
 });
 

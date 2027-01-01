@@ -13,9 +13,7 @@ import WallOfNamesPage from './page';
 
 let allowed: readonly string[] | null = null;
 
-jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
-  getOperatingOrganizationProfileOrNull: jest.fn(),
-}));
+jest.mock('@/src/server/pilot/screenGym', () => ({ getScreenGym: jest.fn() }));
 
 jest.mock('@/components/WallOfNames', () => ({ __esModule: true, default: () => null }));
 

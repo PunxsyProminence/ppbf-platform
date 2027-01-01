@@ -13,6 +13,8 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { usePathname } from 'next/navigation';
 
 import GlobalRoleHeader from './GlobalRoleHeader';
+import { OrganizationProfileProvider } from './OrganizationProfileProvider';
+import { PPBF_PROFILE } from '@/src/testing/organizationProfileFixtures';
 import { BUILDING } from './buildingMap';
 import WallWear from './look/WallWear';
 import { landed } from './look/wear/marks';
@@ -332,10 +334,12 @@ describe('self-heal against the server when no session is cached', () => {
 describe('the deny screen keeps this bar out of it', () => {
   it('offers a refused session nothing at all to press', () => {
     mockUsePathname.mockReturnValue('/shadow');
-    renderAs('board');
+    mockSnapshot.mockReturnValue({ role: 'board', expiresAt: Date.now() + 60_000 } as never);
+    render(<OrganizationProfileProvider profile={{ ...PPBF_PROFILE, shortName: 'RLBF' }}><GlobalRoleHeader /></OrganizationProfileProvider>);
 
-    // The mark, and nothing else. Not a second Dashboard, not a second Logout.
-    expect(screen.getByText('PPBF')).toBeTruthy();
+    // The mark of the gym they are signed in to, and nothing else. Not a second Dashboard, not a second Logout.
+    expect(screen.getByText('RLBF')).toBeTruthy();
+    expect(screen.queryByText('PPBF')).toBeNull();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
@@ -457,7 +461,7 @@ describe('the safety escalation badge rides the session bar', () => {
 
     expect(screen.queryByText(/Safety/)).toBeNull();
     expect(fetchedUrls(fetchMock).filter((url) => url.includes('/api/pilot/escalations'))).toEqual([]);
-    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1'))).toBe(true);
+    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1') || url.endsWith('/api/pilot/auth/gyms'))).toBe(true);
   });
 
   test('a signed-out visitor gets nothing, and nothing is fetched', async () => {

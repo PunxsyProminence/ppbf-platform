@@ -71,7 +71,7 @@ test('control: the platform owner still suspends a staff account in any gym', as
   mockGetRole.mockResolvedValue('coach');
   const response = await post('acct-coach-1', false);
   expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('acct-coach-1', 'org-b', false, 'platform');
+  expect(mockSetStatus).toHaveBeenCalledWith('acct-coach-1', 'org-b', false, 'platform', expect.objectContaining({ organization_id: 'org-b', entity_id: 'acct-coach-1', details: { action: 'disable_user', active_flag: false } }));
 });
 
 // Ruled behaviour (option B): OFF is allowed.
@@ -79,7 +79,7 @@ test('ruled: the platform owner can switch a parent login off', async () => {
   mockGetRole.mockResolvedValue('parent');
   const response = await post('acct-parent-1', false);
   expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', false, 'platform');
+  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', false, 'platform', expect.objectContaining({ organization_id: 'org-b', entity_id: 'acct-parent-1', details: { action: 'disable_user', active_flag: false } }));
 });
 
 test('F-04: the platform owner cannot switch a parent login back on', async () => {

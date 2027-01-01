@@ -19,6 +19,11 @@ jest.mock('@/src/server/pilot/http', () => {
 jest.mock('@/src/server/pilot/auth', () => ({
   upsertOrganizationMembership: jest.fn(),
 }));
+// Nobody has been asked. The questions themselves: gymInvitations.pg.test.ts.
+jest.mock('@/src/server/pilot/db', () => ({
+  query: jest.fn(async () => []),
+  withTransaction: (run: (client: unknown) => unknown) => run({ query: async () => ({ rows: [], rowCount: 0 }) }),
+}));
 
 jest.mock('@/src/server/pilot/audit', () => ({
   writePilotAuditEvent: jest.fn(),
@@ -40,7 +45,7 @@ beforeEach(() => {
     signInMethod: 'microsoft',
   });
   mockPlainSession.mockRejectedValue(new Error('Forbidden: the plain session read is not the gate of this route'));
-  mockUpsertMembership.mockResolvedValue(undefined);
+  mockUpsertMembership.mockResolvedValue({ thisGymOnly: false, loginOff: false });
 });
 
 test('allows the platform-authorized membership path to assign Board', async () => {
@@ -64,6 +69,8 @@ test('allows the platform-authorized membership path to assign Board', async () 
     'org-1',
     'board',
     true,
+    // Its record goes with it, in the same transaction.
+    expect.objectContaining({ organization_id: 'org-1', entity_id: 'org-1:board-account', details: { action: 'manage_organization_membership', role: 'board', active_flag: true } }),
   );
   await expect(response.json()).resolves.toMatchObject({
     ok: true,
@@ -134,7 +141,7 @@ test.each(['organization_admin', 'admin', 'coach', 'volunteer', 'staff'])('still
   ));
 
   expect(response.status).toBe(200);
-  expect(mockUpsertMembership).toHaveBeenCalledWith('coach-account', 'org-1', role, true);
+  expect(mockUpsertMembership).toHaveBeenCalledWith('coach-account', 'org-1', role, true, expect.objectContaining({ entity_id: 'org-1:coach-account' }));
 });
 
 test('a session that did not sign in with Microsoft is refused, and no membership is written', async () => {
