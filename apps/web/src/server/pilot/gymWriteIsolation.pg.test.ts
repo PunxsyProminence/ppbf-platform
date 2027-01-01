@@ -596,15 +596,18 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
   return best;
 }
 
-/** An answer without the time of day and the new ids in it, which differ each time by themselves. */
 /**
  * What a request makes new each time it is sent is not an answer that wavers: an
  * id minted from the clock or at random, a one-time code, the number of the row
- * it wrote. Only for asking twice. Two gyms' answers are compared with all of it.
+ * it wrote. This cannot tell new from old: every id, one-time code, row number
+ * and time is left out, whether new or not, so an answer that differs only there
+ * counts as steady (GYM2_PLAN.md, open list). Only for asking twice: the
+ * comparison with gym B's rows gone leaves out only uuids and times (steadyText).
  */
 const withoutNew = (text: string) => steadyText(text)
   .replace(/\b[a-z]+_\d{13}_[0-9a-f]{8}\b/g, '*').replace(/\b(?:bk_|ppbf-mobility-c-)[0-9a-f]{16}\b/g, '*')
   .replace(/"(activation_code|join_code|code|auditEventId|row_version|researchRequirementId|research_requirement_id)":"?[\w-]+"?/g, '"$1":*');
+/** An answer without its uuids and times, new or not: they differ each time by themselves. */
 const steadyText = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
 
 /** How a second answer to the same request differs from the first, or '' when it does not: the same words, and the same tables changed. */
@@ -785,7 +788,7 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
       if ([...leaks].slice(before).some((leak) => !known(leak))) continue;
       const varying = [...inB, ...inA].filter(({ varies }) => varies);
       if (varying.length > 0) varied[name] = varying.map(({ role, varies }) => `${role}: ${varies}`).join(' | ');
-      if (worked(inB) && worked(inA)) proven[name] = [...new Set([...inB, ...inA].flatMap(({ changed }) => changed))];
+      if (worked(inB) && worked(inA)) proven[name] = [...new Set([...inB, ...inA].filter(({ works, steady }) => works && steady).flatMap(({ changed }) => changed))];
       else if (worked(inB)) refusedOnly[name] = described(inA);
       else unproven[name] = described(inB);
     }
