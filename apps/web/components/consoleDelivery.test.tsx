@@ -5,7 +5,9 @@
 import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
+import { useState } from 'react';
 import SessionScriptLiveDelivery, { RUN_NOT_LIVE } from './SessionScriptLiveDelivery';
+import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS } from './SaveQueueNotice';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { LOOK_KEY } from '@/components/look/looks';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -142,6 +144,38 @@ async function openForm(handlers: Handlers = {}, run = liveRun(), onRunGone = je
   await tap('Drill and day', itemOf('Jordan P.'));
   return fetchMock;
 }
+
+// The class page as it treats the console (app/coach/class/page.tsx): a settle or a run gone takes it away; the list stays.
+function Page() {
+  const [on, setOn] = useState(true);
+  return (
+    <>
+      {on && <SessionScriptLiveDelivery initialRun={liveRun()} onSettled={() => setOn(false)} onRunGone={() => setOn(false)} />}
+      <SaveQueueNotice />
+    </>
+  );
+}
+async function openOnPage(handlers: Handlers) {
+  mockFetch(handlers);
+  await act(async () => {
+    render(<Page />);
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  await tap('Log an intervention...');
+  await tap('Drill and day', itemOf('Jordan P.'));
+}
+const NOTE = /Not known whether this was saved/;
+const JAB_ONLY = 'Drill: Jab ladder, version 3, level B';
+const console_ = () => screen.queryByRole('region', { name: 'Live session delivery' }) ?? screen.queryByText('Log an intervention...');
+async function endHere() {
+  fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+  expect(screen.getByRole('button', { name: 'Record as completed' })).toBeEnabled();
+  await tap('Record as completed');
+  await flush();
+}
+// A second piece of work in progress, for another athlete.
+const RIA = { ...RECORD, execution_id: 'exec-3', lineage_id: 'exec-3', athlete_id: 'ath-3', athlete_name: 'Ria T.', row_version: '79' };
+const ENDED = () => json({ run: liveRun({ run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' }) });
 
 describe.each(['new', 'old'] as const)('the live console in the %s look: Drill and day', (look) => {
   beforeEach(() => {
@@ -297,6 +331,152 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     expect(screen.queryByLabelText('What worked')).toBeNull();
     expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
     expect(screen.getByText(/Not known whether this was saved/)).toBeInTheDocument();
+  });
+
+  it('ending the class here with a note up: the note moves to the page\'s list with its own "I\'ve checked it", no athlete named (8287661779, 1)', async () => {
+    await openOnPage({ patch: () => Promise.reject(new TypeError('Failed to fetch')), runPatch: ENDED });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await endHere();
+    expect(console_()).toBeNull();
+    const list = screen.getByRole('alert');
+    expect(list).toHaveTextContent(UNKNOWN_WORDS);
+    expect(list).toHaveTextContent(`Drill and day: Round-3 endurance block: Not known whether this was saved. You sent: ${JAB_ONLY}. Check what the record holds before you add anything.`);
+    expect(screen.queryByText(/Jordan P\./)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'OK' })).toBeNull();
+    fireEvent.click(within(list).getByRole('button', { name: "I've checked it" }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['no answer', () => Promise.reject(new TypeError('Failed to fetch')), UNKNOWN_WORDS, `Drill and day: Round-3 endurance block: Not known whether this was saved. You sent: ${JAB_ONLY}. Check what the record holds before you add anything.`],
+    ['a refusal that closes the form', () => json({ error: 'This record changed.', code: 'INTERVENTION_RECORD_CHANGED' }, 409), FAILED_WORDS, `Drill and day: Round-3 endurance block: Not saved: this record changed after you opened it. You sent: ${JAB_ONLY}. Check what it holds now before you add anything.`],
+    ['a clean save', () => json({ item: { ...RECORD, row_version: '80', option: JAB_B }, unchanged: false }), null, null],
+  ] as const)('ending the class here with a save on its way: %s that lands after the console has gone is listed, or says nothing (8287661779, 1)', async (_label, answer, heading, line) => {
+    let release: () => void = () => {};
+    await openOnPage({ patch: () => new Promise<Response>((resolve, reject) => { release = () => { void Promise.resolve(answer()).then(resolve, reject); }; }), runPatch: ENDED });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await endHere();
+    expect(console_()).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => { release(); await jest.advanceTimersByTimeAsync(0); });
+    if (heading === null) {
+      expect(screen.queryByRole('alert')).toBeNull();
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent(heading);
+      expect(screen.getByRole('alert')).toHaveTextContent(line);
+      expect(screen.queryByText(/Jordan P\./)).toBeNull();
+    }
+  });
+
+  it('ended elsewhere, the note sits outside the guard and "I\'ve checked it" works; closed, the screen moves it to the list once (8287661779, 2; 8287751562, 3)', async () => {
+    let ended = false;
+    await openOnPage({
+      patch: () => Promise.reject(new TypeError('Failed to fetch')), runs: () => json({ run: ended ? null : liveRun() }), runLogs: () => json({ items: [RECORD, RIA, CLOSED] }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await tap('Drill and day', itemOf('Ria T.'));
+    await tap('This class, ' + formatCalendarDay(CLASS_DAY));
+    await tap('Record');
+    expect(screen.getAllByText(NOTE)).toHaveLength(2);
+    ended = true;
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 5_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    const away = screen.getByTestId('run-not-live-here');
+    expect(away).toHaveTextContent(RUN_NOT_LIVE);
+    // Each note once, and only there: not under its work, nor on the list.
+    expect(screen.getAllByText(NOTE)).toHaveLength(2);
+    expect(within(away).getAllByText(NOTE)).toHaveLength(2);
+    fireEvent.click(within(away).getAllByRole('button', { name: "I've checked it" })[0]);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    await tap('Close this screen');
+    await flush();
+    expect(console_()).toBeNull();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(within(screen.getByRole('alert')).getAllByRole('button', { name: "I've checked it" })).toHaveLength(1);
+  });
+
+  it.each(['here', 'elsewhere'] as const)('the log panel closed with "Done logging" first, the class ends %s: the note is still said, and can be checked (8287889757)', async (where) => {
+    let ended = false;
+    await openOnPage({ patch: () => Promise.reject(new TypeError('Failed to fetch')), runPatch: ENDED, runs: () => json({ run: ended ? null : liveRun() }) });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await tap('Done logging');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    if (where === 'here') {
+      await endHere();
+      expect(console_()).toBeNull();
+    } else {
+      ended = true;
+      await act(async () => {
+        jest.setSystemTime(Date.now() + 5_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
+    }
+    const shown = where === 'here' ? screen.getByRole('alert') : screen.getByTestId('run-not-live-here');
+    expect(within(shown).getByText(NOTE)).toBeInTheDocument();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    fireEvent.click(within(shown).getByRole('button', { name: "I've checked it" }));
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('a note over the list (its work no longer listed) shows once, under "Close this screen", when the run ends elsewhere', async () => {
+    let ended = false;
+    let reads = 0;
+    await openOnPage({
+      patch: () => Promise.reject(new TypeError('Failed to fetch')), runs: () => json({ run: ended ? null : liveRun() }),
+      runLogs: () => json({ items: ++reads > 1 ? [CLOSED] : [RECORD, CLOSED] }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await flush();
+    expect(screen.queryByText('Jordan P.', { selector: 'span.t-data' })).toBeNull();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    ended = true;
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 5_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(within(screen.getByTestId('run-not-live-here')).getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('another person signs in: the list empties of these, and a save that lands after adds nothing (8287661779, 3)', async () => {
+    let account = 'acct-a';
+    let fail: () => void = () => {};
+    let calls = 0;
+    await openOnPage({
+      patch: () => (++calls === 1 ? Promise.reject(new TypeError('Failed to fetch')) : new Promise<Response>((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); })),
+      runPatch: ENDED, runLogs: () => json({ items: [RECORD, RIA, CLOSED] }),
+      session: () => json({ authenticated: true, account_id: account }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await tap('Drill and day', itemOf('Ria T.'));
+    await tap('This class, ' + formatCalendarDay(CLASS_DAY));
+    await tap('Record');
+    await endHere();
+    expect(screen.getByRole('alert')).toHaveTextContent(NOTE);
+    account = 'acct-b';
+    await act(async () => {
+      clearRoleSession();
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await flush(RESEND_MS);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => { fail(); await jest.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 
   it('while a save is on its way the form is locked, and no other form can open; the day is the class\'s own, not the UTC start\'s', async () => {

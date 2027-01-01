@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { executionOptionError } from '@/src/shared/executionOption';
+import { saveQueueGeneration, sayOnPage } from '@/src/lib/saveQueue';
 import {
   NotKnownNote, OptionPicker, nameOf, optionOf, readDrill, recordSentLine, UNFINISHED, Unread, useDeliveryLibrary, type Level, type LibraryItem,
 } from '@/components/ExecutionDelivery';
@@ -29,10 +30,10 @@ type DrillRead = 'reading' | 'failed' | { item: LibraryItem; levels: Level[] };
 /** A plan suggestion names itself; a pick from the library is named by the library's list. */
 type Pick = { option: DeliveryOption; named: LibraryItem[] | 'library' } | typeof UNFINISHED | undefined;
 
-export function useConsoleDelivery({ account, plan, currentId, classDay, reread }: {
+export function useConsoleDelivery({ account, plan, currentId, classDay, reread, away }: {
   /** Who the log panel is read as; null while not known. `plan` is null until tonight's plan is read, and 'none' for a session
-   *  with no script, which has no plan to say anything about. */
-  account: number | null; plan: readonly PlanStep[] | null | 'none'; currentId: string | null; classDay: string; reread: () => void;
+   *  with no script, which has no plan to say anything about. `away`: the run is not live, so the notes show outside the guard. */
+  account: number | null; plan: readonly PlanStep[] | null | 'none'; currentId: string | null; classDay: string; reread: () => void; away: boolean;
 }) {
   const [forAccount, setForAccount] = useState(account);
   // The record as the form opened on it, always (The Work's rule): a later read does not change what Record adds to.
@@ -44,7 +45,8 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   // A record as its last save answered, while the list's read still holds a version that save stood on, or one before it (The
   // Work shows the saved row).
   const [saved, setSaved] = useState<Record<string, { older: (string | undefined)[]; record: ConsoleRecord }>>({});
-  const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; words: string }>>([]);
+  // `label` names the work for the page's list, no athlete; `sentIn` is the save queue's generation when it was sent.
+  const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; label: string; sentIn: number; words: string }>>([]);
   const [drills, setDrills] = useState<Record<string, DrillRead>>({});
   const [busy, setBusy] = useState(false);
   // The panel was emptied for another person (or the same one, signed in again): nothing picked, said or read stays.
@@ -64,6 +66,16 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   const notesNow = useRef(notes);
   useLayoutEffect(() => { notesNow.current = notes; }, [notes]);
   const holds = useCallback(() => sending.current || notesNow.current.length > 0, []);
+  // Once the console has gone (the class ended, here or elsewhere, or the screen was closed), its notes, and any answer that
+  // lands after, are said in the page's list (8287661779; 8287751562).
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+      for (const one of notesNow.current) sayOnPage({ label: one.label, words: one.words, known: false, note: true }, one.sentIn);
+    };
+  }, []);
   const noteKey = useRef(0);
   const library = useDeliveryLibrary([]);
 
@@ -118,7 +130,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     setSaid(null);
   };
 
-  const record = async (at: ConsoleRecord, about: string) => {
+  const record = async (at: ConsoleRecord, about: string, label: string) => {
     if (sending.current) return;
     const id = at.execution_id;
     const say = (words: string, done = false) => setSaid({ id, about, words, done });
@@ -131,6 +143,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     // What was said before this send is not about its answer.
     setSaid(null);
     const sentFor = account;
+    const sentIn = saveQueueGeneration();
     try {
       const answer = await readSaveAnswer(await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
         method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -138,6 +151,14 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
       // Another person is signed in by now: this answer is not theirs to see.
       if (accountNow.current !== sentFor) return;
       const refused = answer.kind === 'refused' ? answer : null;
+      // A plan pick by its own drill first, then tonight's drills as read now, for a name two of them share.
+      const sent = () => recordSentLine(body.option, added, pick?.named === 'library' ? library.items : [...(pick?.named ?? []), ...found]);
+      if (!onPage.current) {
+        // A clean save says nothing there, as a log's does.
+        if (refused) sayOnPage({ label, words: CLOSES_ON.includes(refused.code ?? '') ? notSavedWords(refusalOf(refused), sent()) : refused.error, known: true }, sentIn);
+        else if (answer.kind !== 'saved') sayOnPage({ label, words: notKnownWords(sent()), known: false, note: true }, sentIn);
+        return;
+      }
       if (refused && !CLOSES_ON.includes(refused.code ?? '')) return say(refused.error);
       setBase(null);
       // Saved, or already held: either way the record holds what was sent. ("Unchanged" does not come back to a body built
@@ -147,10 +168,8 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
         const item = answer.item as ConsoleRecord | undefined;
         if (item?.execution_id === id) setSaved((all) => ({ ...all, [id]: { older: [...(all[id]?.older ?? []), at.row_version], record: item } }));
       } else {
-        // A plan pick by its own drill first, then tonight's drills as read now, for a name two of them share.
-        const sent = recordSentLine(body.option, added, pick?.named === 'library' ? library.items : [...(pick?.named ?? []), ...found]);
-        if (refused) say(notSavedWords(refusalOf(refused), sent));
-        else setNotes((all) => [...all, { key: ++noteKey.current, id, about, words: notKnownWords(sent) }]);
+        if (refused) say(notSavedWords(refusalOf(refused), sent()));
+        else setNotes((all) => [...all, { key: ++noteKey.current, id, about, label, sentIn, words: notKnownWords(sent()) }]);
       }
       // Read once; a list that cannot be read says so in the panel, as it always has.
       reread();
@@ -167,7 +186,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   const saidOf = (words: NonNullable<typeof said>, named = false) => (
     <p role={words.done ? 'status' : 'alert'} className="t-body">{named ? `${words.about}: ${words.words}` : words.words}</p>
   );
-  const form = (at: ConsoleRecord, about: string) => {
+  const form = (at: ConsoleRecord, about: string, label: string) => {
     const notDelivered = at.adherence === 'not_delivered';
     const chosen = (option: DeliveryOption) => typeof pick === 'object' && pick.named !== 'library' && sameOption(pick.option, option);
     return (
@@ -209,7 +228,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
           </button>
         ))}
         <div className="flex flex-wrap gap-[var(--s2)]">
-          <button type="button" className="btn" onClick={() => void record(at, about)}>{busy ? 'Recording…' : 'Record'}</button>
+          <button type="button" className="btn" onClick={() => void record(at, about, label)}>{busy ? 'Recording…' : 'Record'}</button>
           <button type="button" className="btn btn--ghost" onClick={() => setBase(null)}>Cancel</button>
         </div>
       </fieldset>
@@ -219,7 +238,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   return {
     holds,
     /** Under one logged item: "Drill and day" or its form, and what its last Record left. A log the list has not returned: nothing. */
-    controlsFor(listed: ConsoleRecord | undefined, about: string): ReactNode {
+    controlsFor(listed: ConsoleRecord | undefined, about: string, work: string): ReactNode {
       if (!listed) return null;
       const id = listed.execution_id;
       const kept = saved[id];
@@ -229,7 +248,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
       const offered = item.status === 'in_progress'
         && (!item.option || (item.adherence !== 'not_delivered' && !(item.delivered_session_days ?? []).includes(classDay)));
       const words = said?.id === id ? said : null;
-      const mine = notes.filter((one) => one.id === id);
+      const mine = away ? [] : notes.filter((one) => one.id === id);
       return (
         <>
           {offered && !openHere && <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => open(item)}>Drill and day</button>}
@@ -237,7 +256,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
             <div className="basis-full space-y-[var(--s2)]">
               {mine.map(noteOf)}
               {words && saidOf(words)}
-              {openHere && form(openHere, about)}
+              {openHere && form(openHere, about, `Drill and day: ${work}`)}
             </div>
           )}
         </>
@@ -245,8 +264,10 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     },
     /** The notes and words whose work the list does not hold now: over the list, named, so none is lost from sight. */
     notListed: (listed: readonly string[]) => [
-      ...notes.filter((one) => !listed.includes(one.id)).map(noteOf),
+      ...notes.filter((one) => !away && !listed.includes(one.id)).map(noteOf),
       said && !listed.includes(said.id) ? <div key="said">{saidOf(said, true)}</div> : null,
     ],
+    /** While the run is not live: every note, outside the guard, where "I've checked it" acts on the note, not the run. */
+    away: () => (away ? notes.map(noteOf) : null),
   };
 }
