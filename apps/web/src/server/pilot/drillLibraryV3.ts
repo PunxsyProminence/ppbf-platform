@@ -1,5 +1,6 @@
-import { INLINE_CLAIM_TAG_PATTERN } from './contentImport/ids';
+import { stripGroundingClaimTags } from '@/src/lib/groundingClaimTags';
 import { query, queryOne } from './db';
+import { NOT_PARKED } from './parkedDrills';
 import { memberCodesForFamily } from './skillFamilies';
 
 // pilot.drill_library, pilot.drill_scale_levels, pilot.drill_stop_rules and
@@ -210,6 +211,8 @@ export const DRILL_MARKED_FIELDS = [
   'name', 'difficulty', 'discipline', 'category', 'contact_level', 'requires_coach_authorization', 'stop_rules',
   'purpose', 'standard_setup', 'equipment_needed', 'execution', ...DRILL_DRAFT_FIELDS, 'common_errors',
   'exit_condition', 'correction_path', 'target_behavior', 'transfer',
+  // Its code, under Source and version: slice 5 of SHADOW_IMPROVE_DESIGN section 10 drafts it (R3190-01).
+  'skill_id',
 ] as const;
 export type DrillMarkedField = (typeof DRILL_MARKED_FIELDS)[number];
 
@@ -230,6 +233,8 @@ export interface DrillWithDetail extends DrillLibraryRow {
    */
   field_drafts?: DrillFieldDrafts;
 }
+
+export { stripGroundingClaimTags };
 
 const DRILL_FIELDS =
   'organization_id, drill_id, lineage_id, version, supersedes_drill_id, superseded_at, name, '
@@ -362,6 +367,7 @@ export async function listDrillLibrary(
      where d.organization_id = $1
        and d.active
        and d.superseded_at is null
+       and${NOT_PARKED}
        and ($2::text is null or d.discipline = $2)
        and ($3::text is null or d.category = $3)
        and ($4::text is null or d.difficulty = $4)
@@ -855,6 +861,7 @@ export async function listCueLibrary(
      where c.organization_id = $1
        and d.active = true
        and d.superseded_at is null
+       and${NOT_PARKED}
        and ($2::text is null or c.focus_type = $2)
        and ($3::text is null or c.cue_text ilike '%' || $3 || '%' or c.cue_family ilike '%' || $3 || '%' or d.name ilike '%' || $3 || '%')
      order by c.cue_family asc, c.cue_text asc`,
@@ -1099,32 +1106,6 @@ interface AthleteInstructionRow {
   equipment_needed: string;
 }
 
-/**
- * Inline grounding-claim tags -- `[A2-070]`, `[B4-027]`, `[PS-012]`,
- * `[CB-003]` -- are the evidence model's citations. In the seeded corpus they
- * sit in what_good_looks_like, what_bad_looks_like and corrections among the
- * fields above (and in transfer, which athletes do not get); every field here
- * is stripped regardless, so a tag added to another one later cannot leak.
- * They are provenance, and OD-2026-09-17-001 clause 8 keeps grounding claim ids
- * off an athlete's screen, so they are removed before the text leaves the
- * server rather than left for a renderer to remember.
- *
- * THE SHAPE IS contentImport/ids.ts's, not a copy of it. This regex used to be
- * its own `\[[A-Z]\d+-\d+\]`, which accepts only letter-digit tracks -- so a
- * PS- or CB- claim, which the registry also holds and which the content
- * validator accepts in drill prose, reached athletes verbatim. Every tag in
- * the committed drill CSVs matches the imported shape (291 of 291 checked when
- * this changed), so nothing the old pattern stripped is now left behind. The
- * pattern is the claim-id shape only, so ordinary bracketed prose is untouched;
- * the leading spaces or tabs are taken with the tag so no gap is left before
- * the punctuation that follows it.
- */
-const GROUNDING_CLAIM_TAG = new RegExp(`[ \\t]*${INLINE_CLAIM_TAG_PATTERN.source}`, 'g');
-
-export function stripGroundingClaimTags(text: string): string {
-  return text.replace(GROUNDING_CLAIM_TAG, '');
-}
-
 /** Constructive, like the other projections: every key named, tags stripped. */
 export function toAthleteInstruction(row: AthleteInstructionRow): AthleteInstructionRow {
   return {
@@ -1223,6 +1204,7 @@ export async function listAthleteDrillLibrary(
      where d.organization_id = $1
        and d.active
        and${ATHLETE_PROMOTED_AND_LIVE}${homeSafe}
+       and${NOT_PARKED}
      order by d.name`,
     [organizationId],
   );
@@ -1243,6 +1225,7 @@ export async function listAthleteDrillLibrary(
      where c.organization_id = $1
        and d.active
        and${ATHLETE_PROMOTED_AND_LIVE}${homeSafe}
+       and${NOT_PARKED}
      order by c.cue_family asc, c.cue_text asc`,
     [organizationId],
   );
@@ -1394,6 +1377,7 @@ export async function listAthleteCueLibrary(
      where c.organization_id = $1
        and d.active
        and${ATHLETE_PROMOTED_AND_LIVE}
+       and${NOT_PARKED}
        and ($2::text is null or c.focus_type = $2)
        and ($3::text is null or c.cue_text ilike '%' || $3 || '%' or c.cue_family ilike '%' || $3 || '%' or d.name ilike '%' || $3 || '%')
      order by c.cue_family asc, c.cue_text asc`,

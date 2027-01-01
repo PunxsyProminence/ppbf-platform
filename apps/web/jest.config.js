@@ -5,6 +5,10 @@ module.exports = {
   // startup cost. Component tests opt into a DOM per file with a
   // `@jest-environment jsdom` docblock -- see shadowMessageRender.test.tsx.
   testEnvironment: 'node',
+  // Jest's own 5 s was too tight for the long page tests at three workers on a slow
+  // runner (main's run 53193506325: markBenchNewLook.test.tsx timed out). A test's own
+  // limit and the --testTimeout of the test:migrations:* scripts still win over this.
+  testTimeout: 15000,
   // .test.tsx was absent here, and the environment had no jsdom, so every file
   // under app/ and components/ was untestable by construction: the whole client
   // layer sat outside the suite while it reported green. The transform below
@@ -19,6 +23,9 @@ module.exports = {
   // dependency and no "@/" alias, so they need no additional mapping here.
   roots: ['<rootDir>', '<rootDir>/../../packages'],
   moduleNameMapper: {
+    // Stylesheets: a CSS Module (app/coach/drills/DrillCabinet.module.css) and the ones app/layout.tsx
+    // imports for their effect. Before "@/", so an "@/....css" import finds it too.
+    '\\.css$': '<rootDir>/src/testing/cssModuleStub.js',
     // Must mirror tsconfig.json's "paths", which resolves "@/*" against
     // ./src/* before ./*. Mapping only to the root meant any module importing
     // "@/lib/..." (which lives at src/lib) was resolvable by tsc and the Next

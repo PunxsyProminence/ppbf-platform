@@ -12,6 +12,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import FloorGroupsPage from './page';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -107,6 +115,7 @@ test('placing an athlete posts a session-scoped placement', async () => {
   expect(capture.posts[0]).toMatchObject({
     action: 'place', plan_id: 'p-1', group_id: 'g-bags', athlete_id: 'ath-2',
   });
+  expect(mockSounds).toEqual(['chalk']);
 });
 
 test('a failed groups read says so, never "No groups yet", and holds back the add-group form', async () => {

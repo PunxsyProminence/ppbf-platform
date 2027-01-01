@@ -16,6 +16,11 @@ import type { ReactNode } from 'react';
 
 import CutStudyClipPage from './page';
 import { formatMediaOffset } from '@/src/lib/clipTime';
+import { LOOK_KEY } from '@/components/look/looks';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
+// The tests of what the page from before the new look stands on ask for it by name. The bench is benchNewLook.test.tsx.
+afterEach(() => window.localStorage.removeItem(LOOK_KEY));
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -365,6 +370,7 @@ function textOnTheWall(container: HTMLElement): string[] {
 }
 
 test('the title and introduction are on the wood header, not the wall', async () => {
+  wearTheOldLook();
   mockFetch();
   const { container } = render(<CutStudyClipPage />);
 
@@ -377,6 +383,7 @@ test('the title and introduction are on the wood header, not the wall', async ()
 });
 
 test('no text sits on the wall when a read fails', async () => {
+  wearTheOldLook();
   mockFetch({ released: () => jsonResponse({ error: 'Released footage could not be read.' }, false) });
   const { container } = render(<CutStudyClipPage />);
 
@@ -386,6 +393,7 @@ test('no text sits on the wall when a read fails', async () => {
 });
 
 test('no text sits on the wall after a cut, or when a cut is refused', async () => {
+  wearTheOldLook();
   const fetchMock = mockFetch();
   const view = render(<CutStudyClipPage />);
 

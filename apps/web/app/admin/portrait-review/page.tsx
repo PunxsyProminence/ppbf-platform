@@ -1,10 +1,14 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './ProofEnvelopes.module.css';
+import { bringSlipIntoSight, heard, holdThePage, Slip, SlipRows, type Word, withWord } from './Slips';
 
 interface PendingPortrait {
   account_id: string;
@@ -52,9 +56,22 @@ function portraitKey(item: PendingPortrait): string {
 }
 
 export default function PortraitReviewPage() {
+  // One page, two drawings: the reads, the locks, the decisions and the words are the same lines, and only what they
+  // are drawn on is chosen here. In the new look, the photographer's proof envelopes on his bench.
+  const newLook = useRoomLook('portraits') === 'new';
+  const hang = (old: string, bench: string, paper = false) =>
+    newLook ? { className: bench, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  // A row drawn as an envelope is still a row: some browsers drop a table's parts when they are laid out as anything else.
+  const part = (role: string) => (newLook ? { role } : {});
+  /** One line on an envelope. Its column's name is written beside it, because the head of the list is not drawn. */
+  const cell = (label: string, bench: string) => (newLook ? { role: 'cell', className: bench, 'data-label': label } : {});
   const [items, setItems] = useState<PendingPortrait[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
+  // The same in the new look, held for each member by themselves, and whose landed last with the list read again after it.
+  const [words, setWords] = useState<Word[]>([]);
+  const [landed, setLanded] = useState<{ id: string } | null>(null);
+  const room = useRef<HTMLDivElement | null>(null);
   // A set, not a single id -- an admin can start a decision on one row while
   // another row's request is still in flight, and each row's own button must
   // only re-enable when THAT row's request resolves.
@@ -93,6 +110,17 @@ export default function PortraitReviewPage() {
       await load();
     })();
   }, [load]);
+
+  function leaveWord(item: PendingPortrait, how: Word['how'], what: string) {
+    const ids = (items ?? []).map((one) => one.account_id);
+    const ahead = ids.slice(0, Math.max(0, ids.indexOf(item.account_id)));
+    if (newLook) holdThePage(room.current);
+    setWords((current) => withWord(current, { id: item.account_id, whose: item.full_name, how, what, ahead }, ids));
+  }
+
+  useEffect(() => {
+    if (landed) bringSlipIntoSight(landed.id);
+  }, [landed]);
 
   async function decide(item: PendingPortrait, decision: Decision) {
     const accountId = item.account_id;
@@ -141,13 +169,19 @@ export default function PortraitReviewPage() {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(payload.error || 'Unable to record the decision.');
       }
-      setActionMessage(decision === 'approve' ? 'Portrait approved.' : 'Portrait rejected.');
+      const done = decision === 'approve' ? 'Portrait approved.' : 'Portrait rejected.';
+      setActionMessage(done);
+      leaveWord(item, decision, done);
       // The decision is made, so the face comes off the screen. A refused
       // decision deliberately leaves it up: the reviewer is still working on it.
       setShownAccountId((current) => (current === accountId ? null : current));
       await load();
+      setLanded({ id: accountId });
     } catch (error) {
-      setActionMessage(error instanceof Error ? error.message : 'Unable to record the decision.');
+      const refusal = error instanceof Error ? error.message : 'Unable to record the decision.';
+      setActionMessage(refusal);
+      leaveWord(item, 'failed', refusal);
+      setLanded({ id: accountId });
     } finally {
       setPendingAccountIds((prev) => {
         const next = new Set(prev);
@@ -159,19 +193,22 @@ export default function PortraitReviewPage() {
 
   const isLoading = items === null;
 
+  const listed = (items ?? []).map((one) => one.account_id);
+  const slips = newLook ? words : [];
+
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)} ref={room}>
+          <header data-kept="" {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Safety</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Portrait Review</h1>
-            <p className="t-body mt-[var(--s3)] max-w-4xl">
+            <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>Portrait Review</h1>
+            <p {...hang('t-body mt-[var(--s3)] max-w-4xl', `t-body ${s.lead}`)}>
               Every uploaded photo starts here and is visible to nobody but its uploader until an admin decides.
               Approving releases it under the platform&rsquo;s usual visibility rules; rejecting deletes the photo and
               keeps the record for the audit trail.
             </p>
-            <p className="t-body mt-[var(--s3)] max-w-4xl">
+            <p {...hang('t-body mt-[var(--s3)] max-w-4xl', `t-body ${s.lead}`)}>
               Approving is an attestation about a photograph of a member, and most members here are children. What you
               are attesting is that you have looked at that photograph and that it is an appropriate one: show the
               portrait, look at it, then decide. Rejecting asks nothing of you first &mdash; refusing a photograph is the
@@ -183,11 +220,12 @@ export default function PortraitReviewPage() {
                 <span className="alert-msg">{errorMessage}</span>
               </p>
             ) : null}
-            {actionMessage ? <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p> : null}
+            {actionMessage && !newLook ? <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p> : null}
           </header>
 
+          {errorMessage || listed.length === 0 ? slips.map((one) => <Slip key={one.id} word={one} />) : null}
           {isLoading ? (
-            <div className="empty mt-[var(--s5)]">
+            <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Loading the review queue…</div>
             </div>
@@ -195,13 +233,13 @@ export default function PortraitReviewPage() {
             // A failed load must not wear the empty state's clothes: "Nothing
             // pending" is a claim about the data, and after an error there is
             // no data to make claims about.
-            <div className="empty mt-[var(--s5)]">
+            <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank} ${s.unread}`)}>
               <div className="empty-glyph" aria-hidden="true">✕</div>
               <div className="empty-title">The queue could not be loaded</div>
               <div className="empty-msg">The list above is unavailable, not empty. Reload to retry.</div>
             </div>
           ) : items.length === 0 ? (
-            <div className="empty mt-[var(--s5)]">
+            <div {...hang('empty mt-[var(--s5)]', `empty ${s.blank}`)}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Nothing pending</div>
               <div className="empty-msg">No portraits are waiting for review right now.</div>
@@ -212,17 +250,18 @@ export default function PortraitReviewPage() {
                 rules, head rule, and the mono voice Law 4 gives anything
                 auditable -- so the hand-rolled px/py/border on every row is
                 gone with it. */
-            <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger">
-                <caption className="text-left">Portraits awaiting review</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Uploaded</th>
-                    <th scope="col">Actions</th>
+            <section {...hang('mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.bench)}>
+              <table {...hang('ledger', s.list)} {...part('table')}>
+                <caption {...hang('text-left', s.tape)}>Portraits awaiting review</caption>
+                <thead {...part('rowgroup')}>
+                  <tr {...part('row')}>
+                    <th scope="col" {...part('columnheader')}>Name</th>
+                    <th scope="col" {...part('columnheader')}>Uploaded</th>
+                    <th scope="col" {...part('columnheader')}>Actions</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody {...part('rowgroup')}>
+                  <SlipRows words={slips} listed={listed} />
                   {items.map((item) => {
                     const key = portraitKey(item);
                     const isShown = shownAccountId === item.account_id;
@@ -232,11 +271,11 @@ export default function PortraitReviewPage() {
 
                     return (
                       <Fragment key={item.account_id}>
-                        <tr>
-                          <td>{item.full_name}</td>
-                          <td>{formatDate(item.uploaded_at)}</td>
-                          <td>
-                            <div className="flex flex-col gap-[var(--s2)]">
+                        <tr {...(newLook ? { role: 'row', className: `${s.envelope} ${isShown ? s.open : ''}`, 'data-paper': true } : {})}>
+                          <td {...cell('Name', s.whose)}>{item.full_name}</td>
+                          <td {...cell('Uploaded', s.when)}>{formatDate(item.uploaded_at)}</td>
+                          <td {...cell('Actions', s.act)}>
+                            <div {...(newLook ? { className: s.levers, 'data-own': true } : { className: 'flex flex-col gap-[var(--s2)]' })}>
                               {/* .btn--ghost is bone text on a translucent black
                                   wash: it was tuned against leather and goes
                                   grey-on-grey on a light ground, which is what
@@ -246,7 +285,7 @@ export default function PortraitReviewPage() {
                               <button
                                 type="button"
                                 onClick={() => setShownAccountId(isShown ? null : item.account_id)}
-                                className="btn--lever min-h-[44px]"
+                                {...hang('btn--lever min-h-[44px]', s.show)}
                               >
                                 {isShown ? 'Hide portrait' : 'Show portrait'}
                               </button>
@@ -257,8 +296,8 @@ export default function PortraitReviewPage() {
                                       corollary that a greyed control must say
                                       why -- a disabled button on its own leaves
                                       the reviewer guessing. */}
-                                  <span className="stamp stamp--sm stamp--flat">Not viewed</span>
-                                  <p className="t-body max-w-[34ch]" data-testid={`approve-gate-${item.account_id}`}>
+                                  <span {...hang('stamp stamp--sm stamp--flat', `stamp ${s.unseen}`)}>Not viewed</span>
+                                  <p {...hang('t-body max-w-[34ch]', s.why)} data-testid={`approve-gate-${item.account_id}`}>
                                     Look at this portrait before approving it. Rejecting does not require it.
                                   </p>
                                 </>
@@ -267,7 +306,7 @@ export default function PortraitReviewPage() {
                                 type="button"
                                 disabled={isBusy || !isInspected}
                                 onClick={() => void decide(item, 'approve')}
-                                className="btn--lever min-h-[44px] disabled:opacity-50"
+                                {...hang('btn--lever min-h-[44px] disabled:opacity-50', s.yes)}
                               >
                                 Approve
                               </button>
@@ -275,27 +314,28 @@ export default function PortraitReviewPage() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void decide(item, 'reject')}
-                                className="btn--lever min-h-[44px] disabled:opacity-50"
+                                {...hang('btn--lever min-h-[44px] disabled:opacity-50', s.no)}
                               >
                                 Reject
                               </button>
                             </div>
                           </td>
                         </tr>
+                        <SlipRows words={slips} listed={listed} after={item.account_id} own />
                         {isShown ? (
                           // A full-width row rather than a thumbnail in the
                           // Actions cell: this is the object under review, and a
                           // face too small to judge is the same rubber stamp
                           // with a picture next to it.
-                          <tr>
-                            <td colSpan={3}>
+                          <tr {...(newLook ? { role: 'row', className: s.print } : {})}>
+                            <td colSpan={3} {...part('cell')}>
                               {/* The photograph is pinned to the same sheet as
                                   the row it belongs to. It used to sit in a
                                   near-black box; on paper that box would have
                                   taken .mat-paper's dark inks for .t-label and
                                   .t-body and printed them on ink. */}
-                              <div className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_.28)] p-[var(--s4)]">
-                                <p className="t-label">
+                              <div {...hang('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_.28)] p-[var(--s4)]', `${s.mount} ${isInspected && !isUnavailable ? s.seen : ''}`, true)}>
+                                <p {...hang('t-label', `t-label ${s.of}`)}>
                                   Portrait under review — {item.full_name}
                                 </p>
                                 {/* A bare <img>, not next/image, for the reason
@@ -332,7 +372,7 @@ export default function PortraitReviewPage() {
                                   }}
                                 />
                                 {isUnavailable ? (
-                                  <div className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                                  <div {...hang('mt-[var(--s3)] flex flex-col gap-[var(--s2)]', s.gone)}>
                                     <span className="stamp stamp--sm stamp--flat">Portrait unavailable</span>
                                     <p className="t-body max-w-[60ch]">
                                       This photograph could not be loaded, so it cannot be approved. It may already
@@ -345,6 +385,7 @@ export default function PortraitReviewPage() {
                             </td>
                           </tr>
                         ) : null}
+                        <SlipRows words={slips} listed={listed} after={item.account_id} />
                       </Fragment>
                     );
                   })}
@@ -353,7 +394,10 @@ export default function PortraitReviewPage() {
             </section>
           )}
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          {/* Heard as it lands, whatever is drawn where: this line stays on the page when it is empty. */}
+          {newLook ? <p role="status" className={s.heard}>{heard(slips.at(-1))}</p> : null}
+
+          <div {...hang('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome />
           </div>
         </div>

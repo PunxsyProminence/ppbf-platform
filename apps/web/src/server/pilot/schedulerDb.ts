@@ -1364,6 +1364,21 @@ export async function listRegisteredAthleteIdsForClass(organizationId: string, c
   return rows.map((row) => row.athlete_id);
 }
 
+/**
+ * Athlete ids marked Present on one class's register, whoever made the mark (staff, the athlete or a
+ * parent). The raw table is the source: the reconciled view (CT-13) has one row per day and no class.
+ */
+export async function listPresentAthleteIdsForClass(organizationId: string, classId: string): Promise<string[]> {
+  const rows = await query<{ athlete_id: string }>(
+    `select athlete_id
+     from pilot.scheduler_attendance
+     where organization_id = $1 and class_id = $2 and status = 'present'
+       and ${athleteNotDeletedSql('pilot.scheduler_attendance')}`,
+    [organizationId, classId],
+  );
+  return rows.map((row) => row.athlete_id);
+}
+
 // Marks a whole roster in one call -- a coach standing in front of a class
 // should not have to make one round trip per athlete. A single set-based
 // upsert rather than a select-then-write loop per athlete: the loop was both

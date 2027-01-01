@@ -65,7 +65,7 @@ const DRILL = {
 const SHOWN = [
   'name', 'difficulty', 'discipline', 'category', 'contact_level', 'requires_coach_authorization', 'stop_rules', 'purpose',
   'standard_setup', 'equipment_needed', 'execution', 'cues', 'what_good_looks_like', 'what_bad_looks_like', 'corrections',
-  'common_errors', 'exit_condition', 'correction_path', 'target_behavior', 'transfer',
+  'common_errors', 'exit_condition', 'correction_path', 'target_behavior', 'transfer', 'skill_id',
 ] as const;
 
 function every(state: boolean | null): DrillFieldDrafts {
@@ -74,7 +74,7 @@ function every(state: boolean | null): DrillFieldDrafts {
 
 function renderCoach(fieldDrafts: DrillFieldDrafts | undefined, overrides: Record<string, unknown> = {}) {
   const drill = { ...DRILL, ...overrides, field_drafts: fieldDrafts } as unknown as DrillWithDetail;
-  return render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" />);
+  return render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" review={{ open: true, onChange: () => {} }} />);
 }
 
 const marks = () => screen.queryAllByText(AI_DRAFT_MARK);
@@ -83,6 +83,8 @@ const hasNotChecked = (element: Element | null) => Boolean(element?.textContent?
 const besideHeading = (name: string) => screen.getByRole('heading', { name }).parentElement;
 const summary = (text: string) => [...document.querySelectorAll('summary')].find((element) => element.textContent?.startsWith(text)) ?? null;
 const line = (label: string) => screen.getByText(label).closest('p');
+// The Skill line under "Source and version": its code, any secondary codes, and the code's mark.
+const skillLine = () => screen.getByText('Skill').nextElementSibling;
 
 test('every drafted field shows the mark where the screen shows it, and only there', () => {
   renderCoach(every(true));
@@ -108,8 +110,9 @@ test('every drafted field shows the mark where the screen shows it, and only the
   expect(hasMark(summary('Standard (B)'))).toBe(true);
   expect(hasMark(line('Target behaviour:'))).toBe(true);
   expect(hasMark(screen.getByText(/^Transfer/))).toBe(true);
-  // 20 fields, the drill's own stop rules marked in both of their groups, and two scale levels.
-  expect(marks()).toHaveLength(23);
+  expect(hasMark(skillLine())).toBe(true);
+  // 21 fields, the drill's own stop rules marked in both of their groups, and two scale levels.
+  expect(marks()).toHaveLength(24);
 });
 
 // One field drafted, every other field not: its mark is the only one, at its own place.
@@ -134,6 +137,7 @@ const PLACE: Record<(typeof SHOWN)[number], (mark: Element) => boolean> = {
   correction_path: (mark) => screen.getByText(/^If it breaks/).contains(mark),
   target_behavior: (mark) => Boolean(line('Target behaviour:')?.contains(mark)),
   transfer: (mark) => screen.getByText(/^Transfer/).contains(mark),
+  skill_id: (mark) => Boolean(skillLine()?.contains(mark)),
 };
 
 test.each(SHOWN)('only %s drafted: its mark alone, at its own place', (key) => {
@@ -237,6 +241,45 @@ test('a response with no field_drafts at all reads as not checked, never as "no 
   expect(screen.getAllByText(NOT_CHECKED)).toHaveLength(1);
 });
 
+// R3190-01 (OD-2026-11-19-012): slice 5 of SHADOW_IMPROVE_DESIGN section 10 drafts library drills' skill codes;
+// a drafted code carries the mark beside it, an established one does not, and an athlete never sees either.
+describe('the skill code\'s mark', () => {
+  const coded = { skill_id: 'SK-DEF-03', secondary_skills: [{ organization_id: 'org-1', drill_id: 'd-1', skill_id: 'SK-CTR-02' }] };
+
+  test('a drafted code carries the mark right after the code, before its secondary codes', () => {
+    renderCoach({ ...every(false), skill_id: true }, coded);
+    const [mark] = screen.getAllByText(AI_DRAFT_MARK);
+    expect(marks()).toHaveLength(1);
+    expect(mark.closest('span.badge')?.previousSibling?.textContent).toBe('SK-DEF-03');
+    expect(skillLine()).toHaveTextContent(`SK-DEF-03◉${AI_DRAFT_MARK} (also SK-CTR-02)`);
+  });
+
+  test('an established code (labelled, not a draft) has no mark and no draft words', () => {
+    renderCoach(every(false), coded);
+    expect(skillLine()).toHaveTextContent(/^SK-DEF-03 \(also SK-CTR-02\)$/);
+    expect(marks()).toHaveLength(0);
+  });
+
+  test('a code with no label of its own on a labelled version says "not checked", never reads as established', () => {
+    renderCoach({ ...every(false), skill_id: null }, coded);
+    expect(hasNotChecked(skillLine())).toBe(true);
+    expect(hasMark(skillLine())).toBe(false);
+  });
+
+  test('an athlete never sees the mark, nor the code in their own read', () => {
+    const drafted = { ...DRILL, ...coded, field_drafts: { ...every(false), skill_id: true } } as unknown as DrillWithDetail;
+    const { unmount } = render(<DrillDetail view={fromCoachDrillDetail(drafted)} audience="athlete" />);
+    expect(marks()).toHaveLength(0);
+    expect(screen.queryByText(NOT_CHECKED)).not.toBeInTheDocument();
+    unmount();
+    const athlete = { ...DRILL, ...coded, setup: DRILL.standard_setup, cues: ['Snap back'] } as unknown as AthleteDrillDetail;
+    render(<DrillDetail view={fromAthleteDrillDetail(athlete)} audience="athlete" />);
+    expect(marks()).toHaveLength(0);
+    expect(screen.queryByText('Skill')).not.toBeInTheDocument();
+    expect(screen.queryByText(/SK-DEF-03/)).not.toBeInTheDocument();
+  });
+});
+
 test('never on an athlete view: no mark and no draft words, whatever the drill holds', () => {
   const drill = { ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail;
   const { unmount } = render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="athlete" />);
@@ -276,7 +319,7 @@ describe('"Looks right" beside a drafted field', () => {
     const looksRight = (target: string, label: string, describedBy?: string) => (
       <button type="button" aria-label={`Looks right: ${label}`} aria-describedby={describedBy} onClick={() => onPress(target)} disabled={disabled}>Looks right</button>
     );
-    render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" looksRight={looksRight} />);
+    render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" review={{ open: true, onChange: () => {} }} looksRight={looksRight} />);
     return onPress;
   }
 
@@ -288,7 +331,9 @@ describe('"Looks right" beside a drafted field', () => {
       'If it breaks', 'Target behaviour', 'Transfer', 'Easier (A)', 'Standard (B)',
     ]) expect(press(name)).toHaveTextContent(/^Looks right$/);
     expect(press('Discipline')).toBeNull();
-    // 19 fields (all 20 shown but discipline) and two scale levels; the stop rules once, not per group.
+    // The skill code is not editable (drillLibraryEdit.ts): its mark alone (R3190-01).
+    expect(skillLine()?.querySelector('button')).toBeNull();
+    // 19 fields (all 21 shown but discipline and the skill) and two scale levels; the stop rules once, not per group.
     expect(presses()).toHaveLength(21);
   });
 
@@ -332,7 +377,7 @@ describe('"Looks right" beside a drafted field', () => {
     renderWith({ ...every(true), stop_rules: false });
     expect(screen.queryByText(COVERS)).toBeNull();
     cleanup();
-    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(screen.queryByText(COVERS)).toBeNull();
   });
 
@@ -346,7 +391,7 @@ describe('"Looks right" beside a drafted field', () => {
   });
 
   test('a page that does not offer it (the live console) shows the marks and no press; nor does an athlete view', () => {
-    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail({ ...DRILL, field_drafts: every(true) } as unknown as DrillWithDetail)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     expect(marks().length).toBeGreaterThan(0);
     expect(presses()).toHaveLength(0);
     cleanup();

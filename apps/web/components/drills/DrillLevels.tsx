@@ -133,7 +133,7 @@ export default function DrillLevels(props: DrillLevelsProps) {
 
   const offered = levels.filter((level) => level.available);
   return (
-    <div className="mat-leather--raised min-w-0 rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
+    <div data-kept="" className="mat-leather--raised min-w-0 rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
       <div className="min-w-0">
         {stepNumber !== null && <p className="t-label">Step {stepNumber}</p>}
         <Heading className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{name}</Heading>
@@ -196,7 +196,7 @@ function ClosedSafety({ closed, gymRulesApply, audience }: { closed: ClosedState
 }
 
 function ruleViews(texts: readonly string[], origin: DrillStopRuleView['origin']): DrillStopRuleView[] {
-  return texts.map((text, index) => ({ ordinal: index + 1, text, origin, kind: '' }));
+  return texts.map((text, index) => ({ ordinal: index + 1, text, origin, kind: '', sharedReadiness: false }));
 }
 
 /** The gym's rules and the re-warm line, once, above every card (Overwatch Q1; no step numbers beside them). */
@@ -210,7 +210,7 @@ export function WorkoutTopRules({ top }: { top: ClosedCards['top'] | null }) {
   const everyDrill = top.every_drill.map(said);
   const beforeContact = top.before_contact.map(said);
   return (
-    <section aria-label="Safety" className="mat-leather--raised rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)] space-y-[var(--s3)]">
+    <section data-kept="" aria-label="Safety" className="mat-leather--raised rounded-[var(--r-lg)] border-2 border-[color:var(--brass-700)] p-[var(--s4)] space-y-[var(--s3)]">
       {everyDrill.length > 0 && <StopRuleList heading={DRILL_WORDS.everyDrill} rules={ruleViews(everyDrill, 'universal')} />}
       {beforeContact.length > 0 && <StopRuleList heading={DRILL_WORDS.beforeContact} rules={ruleViews(beforeContact, 'universal')} />}
     </section>
@@ -232,8 +232,8 @@ export interface RowFacts {
 
 /**
  * Levels 2 and 3 of a drill. Level 2: what it is for, set-up, how it runs, how
- * much, cues, what good looks like, "If it breaks", "Move on when", the readiness
- * lines of this drill, the chosen (or starting) scale level, and the log action.
+ * much, cues, what good looks like, "If it breaks", "Move on when",
+ * the chosen (or starting) scale level, and the log action.
  * Level 3: common errors, corrections, what to avoid, every other scale level.
  */
 export function drillLevels(
@@ -302,7 +302,8 @@ export function drillLevels(
       {written(view?.good) && <DrillListSection id={`${view?.id}-good`} heading={DRILL_WORDS.good} items={written(view?.good) ?? []} mark={mark('what_good_looks_like')} />}
       {written(view?.correctionPath) && <DrillListSection id={`${view?.id}-path`} heading={DRILL_WORDS.ifItBreaks} items={written(view?.correctionPath) ?? []} mark={mark('correction_path')} />}
       {written(view?.exitCondition) && <DrillListSection id={`${view?.id}-exit`} heading={DRILL_WORDS.exit} items={written(view?.exitCondition) ?? []} mark={mark('exit_condition')} />}
-      {readiness.length > 0 && (
+      {/* Said once at the top of the list (WorkoutTopRules); here only when that could not be read. */}
+      {!closedLinesRead && readiness.length > 0 && (
         // As DrillDetail: the drill's own lines carry the mark, the gym's stored-once lines none.
         <StopRuleList heading={DRILL_WORDS.beforeContact} rules={readiness} itemMark={(rule) => (rule.origin === 'drill' ? mark('stop_rules') : null)} />
       )}

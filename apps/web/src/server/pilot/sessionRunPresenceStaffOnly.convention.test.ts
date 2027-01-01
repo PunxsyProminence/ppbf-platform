@@ -57,7 +57,7 @@ const ALL_SOURCE = ['app', 'components', 'lib', 'src'].flatMap((dir) => filesUnd
 /** What reaches the records: the presence module (either quote style, with or without a file
  *  ending, so `export * from './sessionRunAthletes.js'` is seen; F1), and each read or writer by name. */
 const REACHES =
-  /sessionRunAthletes(\.[cm]?[jt]sx?)?['"]|\b(setRunAthletePresent|listPresentAthletes|staffPermittedAthleteIds|staffPermittedAthletes|listRunStaffNotes|createRunStaffNote|listSettledRunsForOrganization|isSessionRunningForAthleteToday|setSessionRunClass|markSessionNoShowsAbsent|describeRunClass|listStoppedComing|listOnTheFloorForStaff|setStoppedComingReachedOut|onTheFloorForFamily)\b/;
+  /sessionRunAthletes(\.[cm]?[jt]sx?)?['"]|\b(setRunAthletePresent|listPresentAthletes|staffPermittedAthleteIds|staffPermittedAthletes|listRunStaffNotes|createRunStaffNote|listSettledRunsForOrganization|isSessionRunningForAthleteToday|setSessionRunClass|markSessionNoShowsAbsent|describeRunClass|listStoppedComing|listOnTheFloorForStaff|setStoppedComingReachedOut|onTheFloorForFamily|athletesToCheckInOwnRun)\b/;
 
 /** Either table, named in a file's own text (inline SQL included). */
 const NAMES_A_TABLE = /session_run_athletes|session_staff_notes/;
@@ -75,6 +75,8 @@ const STAFF_ROUTES = [
   'app/api/pilot/session-scripts/runs/[runId]/athletes/route.ts',
   // tie_class and mark_no_shows (D4): a tie answers which of the run's marked athletes it copied.
   'app/api/pilot/session-scripts/runs/[runId]/route.ts',
+  // Ids of those in the run, or signed up for or Present in its class, on a hold or restriction (OPEN-1).
+  'app/api/pilot/session-scripts/runs/[runId]/safety-tags/route.ts',
   'app/api/pilot/session-scripts/runs/route.ts',
 ];
 
@@ -174,6 +176,11 @@ const TABLE_FILES = [
 // athlete, so a module importing it alone is held to this list too (#2987 review F9). behaviourDrafts.ts (ALGO-POSE-SLICE-3B)
 // makes and withdraws pose drafts; it asks reportPlaceFor for a day, never a run, so it reads no presence. knowledgeLadderSweep.ts is the nightly
 // job's caller of that writer (SIA-02): it answers counts only, and no route or other module may import it.
+// improvementRawFacts2.ts (SHADOW_IMPROVE slice 7) takes only the writer's pure pieces, to read saved snapshots its caller
+// passes in: the evaluation check and its refusal, the review point, and two types. It reads nothing, files nothing and
+// opens no window, and nothing may import it until its caller is declared here (see its case below).
+// improvementWorkReadingsLoader.ts (SHADOW_IMPROVE slice 8) takes the lesson evaluator's one read of the reports, for the readings around
+// each piece of work; it files nothing and opens no window, and only the staff work-readings route imports it (its case below).
 const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows|Drafts)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-double-read/route.ts',
@@ -189,8 +196,11 @@ const WRITER_ROUTES = [
 const WRITER_MODULES = [
   'src/server/pilot/behaviourDrafts.ts',
   'src/server/pilot/behaviourSampleWindows.ts',
+  'src/server/pilot/improvementRawFacts2.ts',
+  'src/server/pilot/improvementWorkReadingsLoader.ts',
   'src/server/pilot/knowledgeLadderSweep.ts',
   'src/server/pilot/knowledgeLadderWriter.ts',
+  'src/server/pilot/lessonEvaluator.ts',
   'src/server/pilot/patternStanding.ts',
 ];
 
@@ -240,7 +250,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     expect(VALUE_IMPORT.test("import type { RunAthlete } from '@/src/server/pilot/sessionRunAthletes';")).toBe(false);
   });
 
-  it('exactly the three staff routes, the defining modules, the session-note read, the stopped-coming read and the on-the-floor read reach them, anywhere in the app', () => {
+  it('exactly the staff routes, the defining modules, the session-note read, the stopped-coming read and the on-the-floor read reach them, anywhere in the app', () => {
     expect(ALL_SOURCE.filter((file) => REACHES.test(source(file))).map(relative).sort())
       .toEqual([...STAFF_ROUTES, ...DEFINING_MODULES, ...SESSION_NOTE_READERS, ...STOPPED_COMING_READERS, ...ON_THE_FLOOR_READERS].sort());
   });
@@ -480,10 +490,80 @@ describe('who was in a session, and notes on a run, are reached only from staff 
       'const writer = await import("./knowledgeLadderWriter");',
     ]) expect(WRITER_IMPORT.test(line)).toBe(true);
     expect(WRITER_IMPORT.test("import { x } from './knowledgeLadderWriterNotes';")).toBe(false);
-    // Two modules import it: the staff route, and the nightly job, which nothing under app, components or src imports.
+    // Three modules import it: the staff route; the nightly job, which nothing under app, components or src imports; and the
+    // raw-facts module, held below to the writer's pure pieces and to having no importer.
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderWriter(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative))
-      .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/knowledgeLadderSweep.ts']);
+      .toEqual(['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/improvementRawFacts2.ts', 'src/server/pilot/knowledgeLadderSweep.ts']);
     expect(ALL_SOURCE.filter((file) => /\bknowledgeLadderSweep(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
+  });
+
+  it('the raw-facts module takes only the writer\'s pure pieces and passes none on, and nothing imports it (SHADOW_IMPROVE slice 7)', () => {
+    const text = source(path.join(PILOT_DIR, 'improvementRawFacts2.ts'));
+    // Its whole import list, by source, so nothing reaches the writer through another file (a relay in scripts/ is not swept
+    // as a writer importer), and no module is loaded any other way: no import() or require(), whatever the quotes (#3218 review).
+    expect(Array.from(text.matchAll(/\bfrom\s*['"`]([^'"`]+)['"`]/g), (match) => match[1])).toEqual([
+      '../../lib/gymTime', './gapOutcome', './knowledgeLadderWriter', './learningPolicies', './patterns/inference/singleCase',
+    ]);
+    expect(text.split('\n').filter((line) => /^\s*import\b/.test(line))).toHaveLength(5);
+    expect(text).not.toMatch(/\b(?:import|require)\s*\(/);
+    // From the writer, these five by name.
+    const named = Array.from(text.matchAll(/^import\s*\{([^}]*)\}\s*from\s*'\.\/knowledgeLadderWriter';$/gm), (match) => match[1]);
+    expect(named).toHaveLength(1);
+    expect(named[0].split(',').map((name) => name.trim()).filter(Boolean).sort())
+      .toEqual(['KnowledgeLadderRefusal', 'assertLadderEvaluation', 'lastClosedReviewPoint', 'type LadderEvaluation', 'type LadderSnapshotRow']);
+    // None passed on: every export opens its own line and names its own declaration, and the values exported are these three.
+    const exportLines = text.split('\n').filter((line) => /\bexport\b/.test(line));
+    expect(exportLines.filter((line) => !/^export (?:type|interface|const|function) [A-Za-z]/.test(line))).toEqual([]);
+    expect(exportLines.filter((line) => !/^export (?:type|interface) /.test(line))).toEqual([
+      'export const TIER_REFUSALS = [', 'export const TIER_MOVE_REASONS = [', 'export function tierMove(input: {',
+    ]);
+    // Whoever adds its caller declares it here, as for the lesson evaluator: scripts and the app's root files are swept too.
+    const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
+      ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
+    expect(everywhere.filter((file) => /\bimprovementRawFacts2(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([]);
+  });
+
+  it('the work readings loader takes one read of the reports, and only the staff work-readings route imports it (SHADOW_IMPROVE slice 8)', () => {
+    const text = source(path.join(PILOT_DIR, 'improvementWorkReadingsLoader.ts'));
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
+    expect(text).not.toMatch(/\b(?:import|require)\s*\(/);
+    // Every export but a type: these two, and nothing passed on from the writer.
+    const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());
+    expect(exports).toEqual([
+      'export async function gapAthleteId(organizationId: string, gapId: string): Promise<string | null> {',
+      'export async function readWorkReadings(organizationId: string, athleteId: string, subject: WorkReadingsSubject): Promise<WorkReadingsAnswer | null> {',
+    ]);
+    // Its one importer anywhere, scripts and root files included, is the route; its one handler holds one role gate, the three staff roles.
+    const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
+      ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
+    const route = 'app/api/pilot/progression/work-readings/route.ts';
+    expect(everywhere.filter((file) => /\bimprovementWorkReadingsLoader(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([route]);
+    const handler = source(path.join(WEB_DIR, route));
+    expect(handler).not.toMatch(/^export\s*(\{|\*)/m);
+    expect(Array.from(handler.matchAll(HANDLER), (match) => match[1])).toEqual(['GET']);
+    expect(Array.from(handler.matchAll(/requireRole\(\s*principal\s*,\s*\[\.\.\.([A-Z_]+)\]\s*\)/g), (match) => match[1])).toEqual(['DECISION_LOOP_ROLES']);
+    expect(handler).toContain("import { DECISION_LOOP_ROLES } from '@/src/server/pilot/shadowRoleSets';");
+    expect(source(path.join(PILOT_DIR, 'shadowRoleSets.ts')))
+      .toContain("export const DECISION_LOOP_ROLES: readonly PilotRole[] = [\n  'coach',\n  'organization_admin',\n  'admin',\n];");
+  });
+
+  it('the lesson evaluator takes one read of the reports from the behaviour writer, and nothing imports the evaluator', () => {
+    const text = source(path.join(PILOT_DIR, 'lessonEvaluator.ts'));
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
+    // Every export but a type is counted: these two, and nothing passed on from the writer.
+    const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());
+    expect(exports).toEqual([
+      'export async function readLessonRecord(client: PoolClient, subject: LessonSubject): Promise<LessonRecord> {',
+      'export async function evaluateLessons(subject: LessonSubject): Promise<LessonJudgement> {',
+    ]);
+    // And anywhere on a line: the word is only on those two and the one exported interface.
+    expect(text.split('\n').filter((line) => /\bexport\b/.test(line))).toEqual(['export interface LessonSubject {', ...exports]);
+    // Whoever adds its caller decides here, on purpose, who may see a lesson's answer. A nightly job is a script and its log is
+    // public (scripts/pilot-save-knowledge-ladder.ts), so the scripts and the files at the app's root are swept too (R3186-01).
+    const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
+      ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
+    for (const file of ['scripts/pilot-save-knowledge-ladder.ts', 'instrumentation.ts']) expect(everywhere.map(relative)).toContain(file);
+    expect(everywhere.filter((file) => /\blessonEvaluator(\.[cm]?[jt]sx?)?['"]/.test(source(file))).map(relative)).toEqual([]);
   });
 
   it.each(WRITER_ROUTES)('%s admits only coach, organization admin and the legacy admin name, on every handler', (route) => {

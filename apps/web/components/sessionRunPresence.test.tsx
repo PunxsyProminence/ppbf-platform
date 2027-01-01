@@ -11,6 +11,20 @@ import { ANSWER_WAIT_MS, RESEND_MS, prepareSaveQueue, resetSaveQueueForTests } f
 import { unknownOffPage } from './SessionRunClass';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
+// The hold and restriction tags have their own suite (sessionSafetyTags.test.tsx): a quiet read here.
+jest.mock('@/components/useSafetyTags', () => {
+  const quiet = { line: { failed: false, text: '' }, rowTags: () => null };
+  return { useSafetyTags: () => quiet };
+});
+
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 // "Who is here" on the live session screen (audit finding F-067). The server decides who may be
 // marked and by whom (sessionRunAthletes.pg.test.ts); this suite asserts what the screen does with
 // its answers: which route it calls with what, what it shows, and that it never says more than it
@@ -215,6 +229,7 @@ describe('marking', () => {
     expect(screen.getByText('1 marked here.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Staff notes on Ada Reyes' })).toBeTruthy();
     expect(onPresentCount).toHaveBeenLastCalledWith(1);
+    expect(mockSounds).toEqual(['chalk']);
   });
 
   test('tapping a marked athlete takes the mark back with present: false', async () => {
@@ -249,6 +264,7 @@ describe('marking', () => {
     expect(screen.getByRole('alert').textContent).toBe(words);
     expect(screen.getByText('Nobody marked here yet. Tap each athlete in the room.')).toBeTruthy();
     expect(gets).toHaveLength(1);
+    expect(mockSounds).toEqual([]);
   });
 
   test('any other error is NOT KNOWN, not "not saved", and the list is read again', async () => {
@@ -1167,8 +1183,10 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     expect(screen.getByText('Nobody marked here yet. Tap each athlete in the room.')).toBeTruthy();
     // A mark not saved yet opens no notes for the athlete: the server takes a note only for one marked here.
     expect(screen.queryByRole('button', { name: 'Staff notes on Ada Reyes' })).toBeNull();
+    expect(mockSounds).toEqual([]);
     await wait(RESEND_MS);
     expect(sent).toHaveLength(2);
+    expect(mockSounds).toEqual(['chalk']);
     for (const call of sent) {
       expect(call.body).toEqual({ athlete_id: 'ath-1', present: true, tapped_ms_ago: expect.any(Number), page_id: expect.any(String), request_key: expect.any(String) });
       expect(call.signal).toBeInstanceOf(AbortSignal);

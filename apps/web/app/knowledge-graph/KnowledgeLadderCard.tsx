@@ -7,6 +7,8 @@ import { useId } from 'react';
 
 import type { KnowledgeLadderReason, KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
 
+import s from './RedString.module.css';
+
 export const LADDER_REASON_SENTENCES: Record<KnowledgeLadderReason, string> = {
   TIER_NOT_ESTABLISHED: 'The saved record is below the Established level.',
   SUPERSEDED: 'A later record has replaced this one.',
@@ -54,7 +56,11 @@ export function ladderSubjects(items: readonly KnowledgeLadderState[]): LadderSu
   return [...subjects.values()];
 }
 
-function LadderStanding({ label, state }: Readonly<{ label: string; state: KnowledgeLadderState }>) {
+/** In the new look a subject is cards on one red string: its name, how it stands, and whose record it is. */
+const hang = (strung: boolean, old: string, own: string, card = false) =>
+  strung ? { className: own, ...(card ? { 'data-paper': true, 'data-own': true } : {}) } : { className: old };
+
+function LadderStanding({ label, state, strung }: Readonly<{ label: string; state: KnowledgeLadderState; strung: boolean }>) {
   const counted = state.counted === true;
   const sentences = counted
     ? [LADDER_COUNTED_SENTENCE]
@@ -62,18 +68,18 @@ function LadderStanding({ label, state }: Readonly<{ label: string; state: Knowl
   if (sentences.length === 0) sentences.push(LADDER_UNKNOWN_SENTENCE);
 
   return (
-    <div role="group" aria-label={label} className="mt-[var(--s3)]">
+    <div role="group" aria-label={label} {...hang(strung, 'mt-[var(--s3)]', s.tied, true)}>
       <span className={counted ? 'badge badge--cleared' : 'badge badge--filed'}>
         <i>{counted ? '✓' : '◌'}</i>
         {label}: {counted ? 'Counted' : 'Not counted'}
       </span>
       {state.policy_kind === 'pattern_formation' ? (
-        <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
+        <p {...hang(strung, 't-typed mt-[var(--s2)] text-[length:var(--t-sm)]', s.line)}>
           Level: {state.tier === null ? 'None' : (own(LADDER_LEVEL_WORDS, state.tier) ?? 'Unknown')}
         </p>
       ) : null}
       {sentences.map((sentence) => (
-        <p key={sentence} className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
+        <p key={sentence} {...hang(strung, 't-typed mt-[var(--s2)] text-[length:var(--t-sm)]', s.line)}>
           {sentence}
         </p>
       ))}
@@ -81,17 +87,17 @@ function LadderStanding({ label, state }: Readonly<{ label: string; state: Knowl
   );
 }
 
-export default function KnowledgeLadderCard({ subject }: Readonly<{ subject: LadderSubject }>) {
+export default function KnowledgeLadderCard({ subject, strung = false }: Readonly<{ subject: LadderSubject; strung?: boolean }>) {
   // Named by behaviour and athlete record id, so two athletes' cards for one behaviour do not share a name.
   const titleId = useId();
   const athleteLineId = useId();
   return (
-    <article aria-labelledby={`${titleId} ${athleteLineId}`} className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]">
-      <span className="pin pin--brass" aria-hidden="true" />
-      <p id={titleId} className="t-typed text-[length:var(--t-sm)] font-bold">{subject.behaviourKey.replaceAll('_', ' ')}</p>
-      {subject.pattern ? <LadderStanding label="Pattern" state={subject.pattern} /> : null}
-      {subject.lesson ? <LadderStanding label="Lesson" state={subject.lesson} /> : null}
-      <p id={athleteLineId} className="t-data mt-[var(--s2)]">
+    <article aria-labelledby={`${titleId} ${athleteLineId}`} {...hang(strung, 'relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]', s.strung)}>
+      <span className={strung ? s.pin : 'pin pin--brass'} aria-hidden="true" />
+      <p id={titleId} {...hang(strung, 't-typed text-[length:var(--t-sm)] font-bold', `${s.tied} ${s.title}`, true)}>{subject.behaviourKey.replaceAll('_', ' ')}</p>
+      {subject.pattern ? <LadderStanding label="Pattern" state={subject.pattern} strung={strung} /> : null}
+      {subject.lesson ? <LadderStanding label="Lesson" state={subject.lesson} strung={strung} /> : null}
+      <p id={athleteLineId} {...hang(strung, 't-data mt-[var(--s2)]', s.tied, true)}>
         <span className="text-[color:var(--hide-800)]">athlete / {subject.athleteId}</span>
       </p>
     </article>

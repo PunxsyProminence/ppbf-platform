@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
@@ -17,6 +18,8 @@ import {
   APPROVED_PATTERN_FORMATION_V1,
 } from '@/src/server/pilot/learningPolicyApprovedV1';
 import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '@/src/server/pilot/lessonPolicyApprovedV2';
+
+import s from './SwitchPanel.module.css';
 
 // PATTERN-1c (PunxsyProminence/ppbf-platform#2082): the learning bars the gym
 // owner approved (OD-2026-10-17-027), with the sources each one rests on, and
@@ -160,7 +163,24 @@ const BARS: readonly Bar[] = [
 
 const ENDPOINT = '/api/pilot/admin/learning-policies';
 
+/**
+ * How a bar's knife switch stands in the new look: closed only for a bar the page calls in force. A bar that nothing in the
+ * app reads has no wires, saved or not, and one whose state is not known has no blade at all.
+ */
+function switchOf(known: boolean, inForce: boolean, waits: boolean): string {
+  if (!known) return s.unknown;
+  if (waits) return s.unwired;
+  return inForce ? s.closed : s.open;
+}
+
+/** What came of a save can land off the screen: it is brought into sight once, as it is drawn. */
+const intoSight = (one: HTMLElement | null) => one?.scrollIntoView?.({ block: 'nearest' });
+
 function LearningBars() {
+  // One page, two drawings: the read, the save and the words are the same lines, and only what they are drawn on is
+  // chosen here. In the new look, the knife switches on the panel in the workshop.
+  const newLook = useRoomLook('learningRules') === 'new';
+  const hang = (old: string, panel: string) => ({ className: newLook ? panel : old });
   const session = usePilotSession();
   const [policies, setPolicies] = useState<readonly PolicyRow[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -230,10 +250,10 @@ function LearningBars() {
 
   return (
     <main className="min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-4xl">
-        <header className="mb-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+        <header {...hang('mb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Front Office · Coaching patterns</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+          <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>
             Learning Bars
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
@@ -250,7 +270,7 @@ function LearningBars() {
         </header>
 
         {readError && (
-          <div className="alert alert--warning" role="alert">
+          <div {...hang('alert alert--warning', `alert alert--warning ${s.alert}`)} role="alert">
             <span className="alert-icon" aria-hidden="true">▲</span>
             <span>The bars could not be read, so what is in force is not known: {readError}</span>
           </div>
@@ -261,27 +281,32 @@ function LearningBars() {
             ?? policies?.find((row) => row.policy_kind === bar.kind && row.status === 'active' && isBarShown(row)) ?? null;
           const headingId = `bar-${bar.kind}`;
           return (
-            <section key={bar.kind} aria-labelledby={headingId} className="mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
-              <h2 id={headingId} className="t-title" style={{ fontSize: 'var(--t-lg)' }}>{bar.title}</h2>
+            <section
+              key={bar.kind}
+              aria-labelledby={headingId}
+              {...hang('mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]', `${s.slab} ${switchOf(policies !== null || inForce !== null, inForce !== null, Boolean(bar.waits))}`)}
+              {...(newLook ? { 'data-paper': true } : {})}
+            >
+              <h2 id={headingId} {...(newLook ? { className: s.plate } : { className: 't-title', style: { fontSize: 'var(--t-lg)' } })}>{bar.title}</h2>
               {(policies || inForce) && (
-                <p className="t-body mt-[var(--s2)]">
+                <p {...hang('t-body mt-[var(--s2)]', s.state)} ref={newLook && saved[bar.kind] ? intoSight : undefined}>
                   {inForce
                     ? `${bar.waits ? 'Saved' : 'In force'}: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
                     : 'Not in force'}
                 </p>
               )}
-              {bar.waits && <p className="t-body mt-[var(--s2)]">{UNREAD_BAR}{!inForce && ` ${bar.waits}`}</p>}
-              <ul className="t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
+              {bar.waits && <p {...hang('t-body mt-[var(--s2)]', `t-body ${s.waits}`)}>{UNREAD_BAR}{!inForce && ` ${bar.waits}`}</p>}
+              <ul {...hang('t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]', `t-body ${s.lines}`)}>
                 {bar.lines.map((line) => <li key={line}>{line}</li>)}
               </ul>
-              <details className="mt-[var(--s3)]">
-                <summary className="t-body min-h-[var(--tap)] cursor-pointer">Every number in this bar</summary>
-                <ul className="t-body mt-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-300)]">
+              <details {...hang('mt-[var(--s3)]', s.numbers)}>
+                <summary {...hang('t-body min-h-[var(--tap)] cursor-pointer', `t-body ${s.pull}`)}>Every number in this bar</summary>
+                <ul {...hang('t-body mt-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-300)]', s.gauge)}>
                   {everyNumber(bar.parameters).map((line) => <li key={line}>{line}</li>)}
                 </ul>
               </details>
-              <h3 className="t-eyebrow mt-[var(--s4)]">Sources</h3>
-              <ul className="t-body mt-[var(--s2)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
+              <h3 {...hang('t-eyebrow mt-[var(--s4)]', s.sources)}>Sources</h3>
+              <ul {...hang('t-body mt-[var(--s2)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]', `t-body ${s.lines}`)}>
                 {bar.citations.map((citation) => (
                   <li key={citation.source}>
                     <span>{citation.source}</span>
@@ -290,7 +315,7 @@ function LearningBars() {
                 ))}
               </ul>
               {mayRatify && policies && !inForce && !bar.waits && (
-                <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+                <div {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.throw)}>
                   {confirming === bar.kind ? (
                     <>
                       <button
@@ -323,7 +348,7 @@ function LearningBars() {
                 </div>
               )}
               {saveError?.kind === bar.kind && (
-                <div className="alert alert--warning mt-[var(--s3)]" role="alert">
+                <div {...hang('alert alert--warning mt-[var(--s3)]', `alert alert--warning ${s.refused}`)} role="alert" ref={newLook ? intoSight : undefined}>
                   <span className="alert-icon" aria-hidden="true">▲</span>
                   <span>{saveError.message}</span>
                 </div>
@@ -332,7 +357,7 @@ function LearningBars() {
           );
         })}
 
-        <div className="mt-[var(--s6)]">
+        <div {...hang('mt-[var(--s6)]', s.doors)}>
           <BackHome />
         </div>
       </div>

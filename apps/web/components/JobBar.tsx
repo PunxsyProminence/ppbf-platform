@@ -178,7 +178,9 @@ export default function JobBar({ variant }: { readonly variant: JobBarVariant })
         sheet.style.maxHeight = `${Math.max(120, window.innerHeight - box.top - gap)}px`;
       } else {
         const header = document.querySelector('header');
-        const headerBottom = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+        // The bar may be away while the page is read down (BarSlides): it comes back over an open sheet, so its height counts.
+        const away = header && document.documentElement.hasAttribute('data-bar-away') ? header.offsetHeight : 0;
+        const headerBottom = header ? Math.max(0, away, header.getBoundingClientRect().bottom) : 0;
         // No floor here: on a landscape phone the room below the session bar
         // can be small, and a taller sheet would slide under that bar (layout
         // review round 2). It scrolls instead.

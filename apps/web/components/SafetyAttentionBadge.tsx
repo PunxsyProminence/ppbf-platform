@@ -191,6 +191,7 @@ function EscalationBadge({ role }: { readonly role: string | null }) {
         className={CONTROL_QUIET}
         aria-label="Open safety escalations. The count of unacknowledged escalations could not be read."
         title="Safety escalations could not be read. This is not a statement that there are none."
+        data-unread=""
       >
         Safety: unread
       </ChromeLink>
@@ -279,6 +280,7 @@ function EscalationBadge({ role }: { readonly role: string | null }) {
     <ChromeLink
       href="/admin/escalations"
       className="inline-flex min-h-[var(--tap)] items-center no-underline"
+      data-kept=""
       aria-label={`Safety escalations needing acknowledgement: ${label}. Open the escalation records.`}
     >
       <span className={`badge ${rung}`}>
@@ -454,6 +456,7 @@ function RefusedTeamClipsBadge({ role }: { readonly role: string | null }) {
         className={CONTROL_QUIET}
         aria-label="Open video review. The count of refused team clips could not be read."
         title="Refused team clips could not be read. This is not a statement that there are none."
+        data-unread=""
       >
         Clips: unread
       </ChromeLink>
@@ -471,6 +474,7 @@ function RefusedTeamClipsBadge({ role }: { readonly role: string | null }) {
     <ChromeLink
       href={REFUSED_REVIEW_HREF}
       className="inline-flex min-h-[var(--tap)] items-center no-underline"
+      data-kept=""
       aria-label={`${count} ${noun}. Open video review.`}
     >
       <span className="badge badge--restricted">

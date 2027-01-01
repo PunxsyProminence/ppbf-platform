@@ -281,14 +281,15 @@ test.describe('Athlete journey', () => {
       ),
     ).toBeVisible();
 
-    // The drill itself, safety first and open.
+    // The drill itself, on the short card: contact and its own stop rules first, never folded.
     const drill = page.getByRole('article', { name: LINKED_ASSIGNMENT.drill_name, exact: true });
     await expect(drill).toBeVisible();
     await expect(drill.getByRole('heading', { level: 2, name: LINKED_ASSIGNMENT.drill_name, exact: true })).toBeVisible();
-    const safety = drill.getByRole('region', { name: 'Safety', exact: true });
-    await expect(safety).toBeVisible();
-    await expect(safety).toContainText('Contact: No contact');
-    await expect(safety).toContainText(LINKED_INSTRUCTION.drill.stop_rules[0].condition_text);
+    await expect(drill.getByText('No contact', { exact: true })).toBeVisible();
+    const stopRules = drill.getByRole('region', { name: 'Stop rules', exact: true });
+    await expect(stopRules.getByText(LINKED_INSTRUCTION.drill.stop_rules[0].condition_text)).toBeVisible();
+    // The full form and its review controls are the coach's.
+    await expect(drill.getByRole('button', { name: /^Full details and review/ })).toHaveCount(0);
 
     /* LEARNING IS NOT LOGGING. Opening sent exactly one request: a GET keyed
        by the assignment, carrying nothing else -- no drill id the page could
@@ -319,9 +320,10 @@ test.describe('Athlete journey', () => {
     expect(sent.filter((r) => r.path === '/api/pilot/progression/completions')).toEqual([]);
 
     /* ...and logging is where it always was, doing exactly what it did. Two
-       cards, two Log completion buttons: this one is the linked card's. */
+       cards, two Log completion buttons: this one is the linked card's -- a
+       leather panel in the old look, a bag in the new. */
     const linkedCard = page
-      .locator('div.mat-leather')
+      .locator('div.mat-leather, [data-bag]')
       .filter({ has: page.getByRole('heading', { level: 3, name: LINKED_ASSIGNMENT.drill_name, exact: true }) });
     await linkedCard.getByRole('button', { name: 'Log completion' }).click();
     await page.getByLabel('Reps completed (optional)').fill('20');

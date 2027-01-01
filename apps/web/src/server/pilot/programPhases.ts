@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 
 import type { PoolClient } from 'pg';
 
+import { formatCalendarDay } from '@/lib/calendarDay';
 import { gymDayIso } from '@/src/lib/gymTime';
 
 import { query, queryOne, withTransaction } from './db';
-import { ValidationError } from './errors';
+import { ConflictError, ValidationError } from './errors';
 import { resolveProgramName } from './programs';
 
 // Program phases (register module 129): which block a program is in,
@@ -147,24 +148,53 @@ export async function startPhase(input: {
   return started ? getPhase(input.organizationId, phaseId) : null;
 }
 
-/** Ends an open phase without starting another -- a program between
- * blocks is an honest state, not a gap to paper over. `record` writes the audit
- * on the same transaction: cancelPhase reads the end date back from it. */
+/** Gives a phase its last day without starting another -- a program between
+ * blocks is an honest state, not a gap to paper over. The day may be ahead, and
+ * may be moved until it has passed: the gym's wear follows it (src/shared/gymWear.ts).
+ * Never into the phase that comes after. `record` writes the audit
+ * on the same transaction: cancelPhase reads the end date back from it.
+ * `wasEndedOn` is the last day the asker was shown: if the stored one is
+ * another, nothing is written, so nobody's day is replaced unseen. A day
+ * that is stored already is answered as it stands. */
 export async function endPhase(input: {
   organizationId: string;
   phaseId: string;
   endedOn: string;
+  wasEndedOn: string | null;
   record: (client: PoolClient, ended: ProgramPhaseRow) => Promise<void>;
 }): Promise<DatedProgramPhase | null> {
   return withTransaction(async (client) => {
     await lockProgramOfPhase(client, input.organizationId, input.phaseId);
+    const { rows: [stored] } = await client.query<ProgramPhaseRow>(
+      `select ${FIELDS} from pilot.program_phases
+       where organization_id = $1 and phase_id = $2 and (ended_on is null or ended_on >= $3::date)`,
+      [input.organizationId, input.phaseId, gymToday()],
+    );
+    if (!stored) return null;
+    if (stored.ended_on === input.endedOn) return dated(stored, gymToday());
+    if (stored.ended_on !== input.wasEndedOn) {
+      const now = stored.ended_on === null ? 'taken away' : `changed to ${formatCalendarDay(stored.ended_on)}`;
+      throw new ConflictError(`The last day of this phase was ${now} since this page was loaded. Look at it before you change it.`);
+    }
+    const { rows: after } = await client.query<{ started_on: string }>(
+      `select min(later.started_on)::text as started_on
+       from pilot.program_phases later
+       join pilot.program_phases one on one.organization_id = later.organization_id
+         and lower(btrim(one.program_name)) = lower(btrim(later.program_name)) and later.started_on > one.started_on
+       where one.organization_id = $1 and one.phase_id = $2 and (one.ended_on is null or one.ended_on >= $3::date)`,
+      [input.organizationId, input.phaseId, gymToday()],
+    );
+    const next = after[0]?.started_on;
+    if (next && input.endedOn >= next) {
+      throw new ValidationError(`The next phase of this program starts on ${formatCalendarDay(next)}. Pick an earlier last day.`);
+    }
     const { rows } = await client.query<ProgramPhaseRow>(
       `update pilot.program_phases
        set ended_on = $3::date, updated_at = now()
-       where organization_id = $1 and phase_id = $2 and ended_on is null
+       where organization_id = $1 and phase_id = $2 and (ended_on is null or ended_on >= $4::date)
          and $3::date >= started_on
        returning ${FIELDS}`,
-      [input.organizationId, input.phaseId, input.endedOn],
+      [input.organizationId, input.phaseId, input.endedOn, gymToday()],
     );
     if (!rows[0]) return null;
     await input.record(client, rows[0]);
@@ -180,7 +210,7 @@ export interface CancelledPhase {
 
 /** Withdraws a phase that has not started: its row is removed, and the phase
  * it was going to replace runs on as before the queue. That means the end date
- * someone recorded for it with "End phase" (read from the audit trail), or
+ * someone recorded for it with "Set the last day" (read from the audit trail), or
  * none, and never past a later queued phase. `record` writes the audit on the
  * same transaction, so a row is never removed unrecorded. Refused from the
  * start day on. Returns null when there is no such phase. */

@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import { GapResults, useGapResults } from '@/components/GapResults';
+import { GapWorkReadings } from '@/components/GapWorkReadings';
 import { GapStartDayControl, useGapStartDays } from '@/components/GapStartDay';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
@@ -20,6 +21,10 @@ import type { CoachRosterAthlete } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import { orderAssignedWork, readIssuedWorkouts, type IssuedWorkoutView } from '@/src/lib/issuedWorkouts';
+import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
+import { useTabInSight } from '@/components/look/useTabInSight';
+import s from './BagBacks.module.css';
 
 // A rabbit hole renders as a paper note pinned to the leather panel, so it
 // takes the design system's paper material (which carries its own dark ink)
@@ -29,6 +34,10 @@ import { orderAssignedWork, readIssuedWorkouts, type IssuedWorkoutView } from '@
 // when they do not.
 const GAP_RABBIT_HOLE_CLASS =
   'mat-paper mt-[var(--s3)] rounded-[var(--r-sm)] border-l-4 border-[color:var(--brass-500)] p-[var(--s3)]';
+
+/** Behind the bag row in the new look (BagBacks.module.css), or the page as it always was. The words are one. */
+const drawnAs = (behind: boolean) => (mine: string, old: string, paper = false) =>
+  behind ? { className: mine, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
 
 interface ProgressionGap {
   gap_id: string;
@@ -171,16 +180,17 @@ const HOLD_SCOPE_LABEL: Record<ActiveHoldSummary['scope'], string> = {
  * (OD-2026-10-06-024 ruling 1, "Warn only, both places": the warning rides next
  * to the action; nothing is blocked). Wording and markup are the banner's own.
  */
-function HoldStatusNotice({ hold }: { hold: ActiveHoldSummary | 'unreadable' }) {
+function HoldStatusNotice({ hold, behind }: { hold: ActiveHoldSummary | 'unreadable'; behind: boolean }) {
+  const as = drawnAs(behind);
   if (hold === 'unreadable') {
     return (
       /* Not a hold, and not the absence of one. The restricted rung
          rather than the safeguarding red: this is "do not read this
          screen as a clearance", not "this person may not
          participate". */
-      <section
+      <section data-kept=""
         role="status"
-        className="mat-paper rounded-[var(--r-md)] border-2 border-[var(--restricted)] p-[var(--s4)]"
+        {...as(`${s.hold} ${s.unlooked}`, 'mat-paper rounded-[var(--r-md)] border-2 border-[var(--restricted)] p-[var(--s4)]', true)}
       >
         <p className="t-eyebrow text-[var(--restricted-ink)]">Training hold: could not be read</p>
         <p className="t-body mt-[var(--s2)] font-semibold">
@@ -194,9 +204,9 @@ function HoldStatusNotice({ hold }: { hold: ActiveHoldSummary | 'unreadable' }) 
     );
   }
   return (
-    <section
+    <section data-kept=""
       role="status"
-      className="mat-paper rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]"
+      {...as(s.hold, 'mat-paper rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] p-[var(--s4)]', true)}
     >
       <p className="t-eyebrow">Active Training Hold</p>
       <p className="t-body mt-[var(--s2)] font-semibold">
@@ -322,6 +332,10 @@ const EMPTY_ASSIGN = {
 };
 
 export default function CoachProgressionIntelligencePage() {
+  const behind = useRoomLook('coachPath') === 'new';
+  const as = drawnAs(behind);
+  const room = useRef<HTMLDivElement | null>(null);
+  useTabInSight(room, behind);
   const [gaps, setGaps] = useState<ProgressionGap[]>([]);
   const [assignments, setAssignments] = useState<DrillAssignment[]>([]);
   // The issued workouts the assignments answer names, read and set WITH the assignments (20C-F7).
@@ -960,6 +974,7 @@ export default function CoachProgressionIntelligencePage() {
       }
       if (warned && warned !== 'unreadable') setActiveHold({ athleteId, hold: warned });
       setShowAssignForm(false);
+      playGymSound('card');
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setAssignForm(EMPTY_ASSIGN);
       await reloadAthleteData(athleteId);
@@ -1269,8 +1284,8 @@ export default function CoachProgressionIntelligencePage() {
      behind this page would bounce it. */
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/progression-intelligence" allowedRoles={['coach', 'admin']} room="floor" showShellHeader={false}>
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div ref={room} {...as(s.room, 'space-y-[var(--s5)]')}>
+        <header {...as(s.beam, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')}>
           <p className="t-eyebrow">Closed-Loop Progression Intelligence</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Progression Intelligence</h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
@@ -1278,16 +1293,16 @@ export default function CoachProgressionIntelligencePage() {
           </p>
           {/* --restricted-ink, not --locked-ink: see sports-medicine, where
               the same correction is made and the reason written out. */}
-          {errorMessage ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{errorMessage}</p> : null}
+          {errorMessage ? <p {...as(`${s.wrong} text-[var(--restricted-ink)]`, 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]', true)}>{errorMessage}</p> : null}
           {displacedRefusal ? (
-            <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">
+            <p {...as(`${s.wrong} text-[var(--restricted-ink)]`, 'mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]', true)}>
               {displacedRefusal.reason} Drill: {displacedRefusal.drillName} (this was for {displacedRefusal.athleteName})
             </p>
           ) : null}
         </header>
 
         {/* Athlete Selector — roster first, free-text fallback for edge IDs */}
-        <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+        <div {...as(s.collar, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
           <div className="field">
             <label htmlFor="athlete-select" className="t-label">Select Athlete</label>
             {rosterRead === 'loading' && rosterAttempt === 0 && (
@@ -1346,9 +1361,9 @@ export default function CoachProgressionIntelligencePage() {
         </div>
 
         {suggestions.filter((item) => !dismissedSuggestions.has(suggestionKey(item))).length > 0 && (
-          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-command text-[length:var(--t-lg)]">Suggested Gaps</h2>
-            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>
+          <section data-kept="" {...as(s.part, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
+            <h2 {...as(s.name, 't-command text-[length:var(--t-lg)]')}>Suggested Gaps</h2>
+            <p {...as(s.says, 't-body mt-[var(--s2)] text-[color:var(--bone-300)]', true)} style={behind ? undefined : { fontSize: 'var(--t-sm)' }}>
               Deterministic rules over records the gym already keeps — readiness scores gym staff entered, training days,
               overdue assignments, and session load. Training load jumped means the last 7 days&apos; session load
               (RPE × minutes) is at least twice the athlete&apos;s usual week over the 4 weeks before; it is a prompt
@@ -1360,7 +1375,7 @@ export default function CoachProgressionIntelligencePage() {
               mean act. A warning never blocks. Items waiting on data are listed last.
               Dismissing hides a suggestion for this visit only.
             </p>
-            <ul className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <ul {...as(s.strips, 'mt-[var(--s4)] space-y-[var(--s3)]')}>
               {suggestions
                 .filter((item) => !dismissedSuggestions.has(suggestionKey(item)))
                 .map((item, index, shown) => {
@@ -1371,9 +1386,9 @@ export default function CoachProgressionIntelligencePage() {
                   return (
                     <Fragment key={key}>
                       {firstWaiting && (
-                        <li className="t-label">Waiting on data — these cannot be confirmed yet.</li>
+                        <li {...as(s.waitingOn, 't-label')}>Waiting on data — these cannot be confirmed yet.</li>
                       )}
-                      <li className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
+                      <li {...as(blocked ? `${s.printed} ${s.held}` : s.printed, 'mat-paper rounded-[var(--r-md)] p-[var(--s4)]', true)}>
                         <div className="flex flex-wrap items-center gap-[var(--s3)]">
                           <span className="badge badge--monitor"><i aria-hidden="true">◉</i>{blocked ? 'waiting on data' : 'suggested'}</span>
                           <span className="t-body font-semibold">{item.full_name}</span>
@@ -1381,14 +1396,14 @@ export default function CoachProgressionIntelligencePage() {
                             {blocked ? 'Training load check' : SUGGESTION_RULE_LABEL[item.rule] ?? item.rule}
                           </span>
                         </div>
-                        <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{item.suggested_description}</p>
+                        <p {...as(s.reads, 't-body mt-[var(--s2)]')} style={behind ? undefined : { fontSize: 'var(--t-sm)' }}>{item.suggested_description}</p>
                         {item.blocked?.map((line) => (
-                          <p key={line} className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Missing: {line}</p>
+                          <p key={line} {...as(s.reads, 't-body mt-[var(--s2)]')} style={behind ? undefined : { fontSize: 'var(--t-sm)' }}>Missing: {line}</p>
                         ))}
                         {item.warnings?.map((line) => (
-                          <p key={line} className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Warning: {line}</p>
+                          <p key={line} {...as(`${s.reads} ${s.first}`, 't-body mt-[var(--s2)]')} style={behind ? undefined : { fontSize: 'var(--t-sm)' }}>Warning: {line}</p>
                         ))}
-                        <div className="mt-[var(--s3)] flex gap-[var(--s2)]">
+                        <div {...as(s.acts, 'mt-[var(--s3)] flex gap-[var(--s2)]')}>
                           <button
                             type="button"
                             className="btn"
@@ -1415,13 +1430,13 @@ export default function CoachProgressionIntelligencePage() {
 
         {selectedAthlete && (
           <>
-            {shownHold && <HoldStatusNotice hold={shownHold} />}
+            {shownHold && <HoldStatusNotice hold={shownHold} behind={behind} />}
 
             {/* Progression Gaps Section */}
-            <section className="space-y-[var(--s4)]">
-              <div className="flex items-center justify-between gap-[var(--s3)]">
-                <h2 className="t-command text-[length:var(--t-lg)]">Progression Gaps ({!dataCurrent ? '…' : progressionUnreadable ? 'unavailable' : gaps.length})</h2>
-                <div className="flex gap-[var(--s2)]">
+            <section {...as(s.part, 'space-y-[var(--s4)]')}>
+              <div {...as(s.head, 'flex items-center justify-between gap-[var(--s3)]')}>
+                <h2 {...as(s.name, 't-command text-[length:var(--t-lg)]')}>Progression Gaps ({!dataCurrent ? '…' : progressionUnreadable ? 'unavailable' : gaps.length})</h2>
+                <div {...as(s.acts, 'flex gap-[var(--s2)]')}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1456,13 +1471,13 @@ export default function CoachProgressionIntelligencePage() {
               {/* OD-2026-10-06-024 ruling 1: told beside the action, after the
                   fact, and nothing was blocked. Stays up after the form closes. */}
               {shownAssignedUnderHold && shownAssignedUnderHold !== 'unreadable' && (
-                <p role="status" className="t-body font-semibold">
+                <p role="status" {...as(s.note, 't-body font-semibold', true)}>
                   Drill assigned. This athlete has an active training hold ({HOLD_SCOPE_LABEL[shownAssignedUnderHold.scope]}).
                   Assigning was NOT blocked; confirm the hold&apos;s scope covers this drill.
                 </p>
               )}
               {shownAssignedUnderHold === 'unreadable' && (
-                <p role="status" className="t-body font-semibold">
+                <p role="status" {...as(s.note, 't-body font-semibold', true)}>
                   Drill assigned. Whether this athlete is under a training hold could not be read; check the
                   training holds record.
                 </p>
@@ -1474,7 +1489,7 @@ export default function CoachProgressionIntelligencePage() {
               )}
 
               {showGapForm && (
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
+                <div {...as(`mat-leather ${s.form}`, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]')}>
                   <div className="field">
                     <label htmlFor="gap-type-select" className="t-label">Gap Type</label>
                     <select
@@ -1532,7 +1547,7 @@ export default function CoachProgressionIntelligencePage() {
                   no drills" call for different actions, and conflating them
                   would send a coach to add drills that already exist. */}
               {showAssignForm && drillsLoadFailed && (
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+                <div {...as(`mat-leather ${s.form}`, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
                   <p className="t-body text-[color:var(--bone-300)]">
                     The gym&apos;s drill library did not load, so a drill cannot be assigned right now. This is a
                     failure to load, not an empty library.
@@ -1552,16 +1567,16 @@ export default function CoachProgressionIntelligencePage() {
 
               {/* Not answered yet: say only that. */}
               {showAssignForm && !drillsLoaded && !drillsLoadFailed && (
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+                <div {...as(`mat-leather ${s.form}`, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
                   <p className="t-body text-[color:var(--bone-300)]">Loading the gym&apos;s drills…</p>
                 </div>
               )}
 
               {/* Outside the form card: removing the only drill takes the card away. */}
-              {showAssignForm && clearedDrillNote && <p role="status" className="t-body font-semibold">{clearedDrillNote}</p>}
+              {showAssignForm && clearedDrillNote && <p role="status" {...as(s.note, 't-body font-semibold', true)}>{clearedDrillNote}</p>}
 
               {showAssignForm && drillsLoaded && drills.length === 0 && (
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s2)]">
+                <div {...as(`mat-leather ${s.form}`, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s2)]')}>
                   <p className="t-body text-[color:var(--bone-300)]">
                     This gym has no drills to assign yet. Every assignment is built from a drill in the gym&apos;s own
                     library -- add one there, or promote one from the reference library, and it will appear here.
@@ -1571,10 +1586,10 @@ export default function CoachProgressionIntelligencePage() {
               )}
 
               {showAssignForm && !drillsLoadFailed && drills.length > 0 && (
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]">
+                <div {...as(`mat-leather ${s.form}`, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s3)]')}>
                   {/* The hold, beside the Assign controls (OD-2026-10-06-024
                       ruling 1). A warning only: the form below is unchanged. */}
-                  {shownHold && <HoldStatusNotice hold={shownHold} />}
+                  {shownHold && <HoldStatusNotice hold={shownHold} behind={behind} />}
                   <div className="field">
                     <label htmlFor="assign-gap" className="t-label">Gap</label>
                     <select
@@ -1704,25 +1719,25 @@ export default function CoachProgressionIntelligencePage() {
               )}
 
               {/* Always mounted, so a screen reader is already listening when a line is written into it. */}
-              <div data-surface="kiosk">
+              <div data-surface="kiosk" {...(behind ? { className: s.heard } : {})}>
                 <p role="status" data-testid="gap-results-notice" className="t-body text-[color:var(--bone-300)]">{gapResults.notice}</p>
               </div>
-              <div className="space-y-[var(--s3)]">
+              <div {...as(s.patches, 'space-y-[var(--s3)]')}>
                 {!dataCurrent ? (
-                  <p className="t-body text-[color:var(--bone-300)]" data-testid="gaps-loading">Loading…</p>
+                  <p {...as(s.note, 't-body text-[color:var(--bone-300)]', true)} data-testid="gaps-loading">Loading…</p>
                 ) : progressionUnreadable ? (
-                  <p className="t-body text-[color:var(--bone-300)]" data-testid="gaps-unreadable">
+                  <p {...as(`${s.note} ${s.unread}`, 't-body text-[color:var(--bone-300)]', true)} data-testid="gaps-unreadable">
                     This athlete&rsquo;s gaps could not be read, so this cannot say whether they have any.
                   </p>
                 ) : gaps.length === 0 ? (
-                  <p className="t-body text-[color:var(--bone-300)]">No gaps identified yet.</p>
+                  <p {...as(s.note, 't-body text-[color:var(--bone-300)]', true)}>No gaps identified yet.</p>
                 ) : (<>
                   {gaps.map((gap) => (
-                    <div key={gap.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                      <div className="flex items-start justify-between gap-[var(--s3)]">
+                    <div key={gap.gap_id} {...as(s.patch, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}>
+                      <div {...as(s.sewn, 'flex items-start justify-between gap-[var(--s3)]')}>
                         <div className="flex-1">
-                          <p className="font-semibold text-[color:var(--bone-100)]">{gap.gap_description}</p>
-                          <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
+                          <p {...as(s.title, 'font-semibold text-[color:var(--bone-100)]')}>{gap.gap_description}</p>
+                          <div {...as(s.tags, 'mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]')}>
                             <span className="t-data text-[color:var(--bone-300)]">{gap.gap_type.replaceAll('_', ' ')}</span>
                             <span className="t-data text-[color:var(--bone-300)]">{gap.severity}</span>
                             <span className="t-data text-[color:var(--bone-400)]">{statusWords(gap.status)}</span>
@@ -1771,7 +1786,7 @@ export default function CoachProgressionIntelligencePage() {
                         </div>
                       ) : null}
                       {gapMoveFailure?.gapId === gap.gap_id ? (
-                        <p role="alert" className="t-body mt-[var(--s2)] text-[var(--restricted-ink)]">
+                        <p role="alert" {...as(`${s.wrong} text-[var(--restricted-ink)]`, 't-body mt-[var(--s2)] text-[var(--restricted-ink)]', true)}>
                           {gapMoveFailure.message}
                         </p>
                       ) : null}
@@ -1779,7 +1794,7 @@ export default function CoachProgressionIntelligencePage() {
                         const current = justification.athleteId === selectedAthlete ? justification : null;
                         const item = current?.items?.find((entry) => entry.gap_id === gap.gap_id);
                         return (
-                          <div className="mt-[var(--s3)]" data-testid={`gap-why-${gap.gap_id}`}>
+                          <div {...(item ? as(s.figures, 'mt-[var(--s3)]', true) : as(s.why, 'mt-[var(--s3)]'))} data-testid={`gap-why-${gap.gap_id}`}>
                             {!current || (!current.items && !current.unreadable) ? (
                               <p className="t-body text-[color:var(--bone-300)]">Reading…</p>
                             ) : current.unreadable ? (
@@ -1788,17 +1803,17 @@ export default function CoachProgressionIntelligencePage() {
                               <p className="t-body text-[color:var(--bone-300)]">A coach filed this gap by observation; there are no rule numbers behind it.</p>
                             ) : (
                               <>
-                                <p className="t-data text-[color:var(--bone-300)]">
+                                <p {...as(s.typed, 't-data text-[color:var(--bone-300)]')}>
                                   Rule: {SUGGESTION_RULE_LABEL[item.rule] ?? item.rule}
                                 </p>
-                                <p className="t-data mt-[var(--s2)] text-[color:var(--bone-300)]">
+                                <p {...as(s.typed, 't-data mt-[var(--s2)] text-[color:var(--bone-300)]')}>
                                   Filed {(item.filed_at && formatGymDay(item.filed_at)) || '(date unknown)'}, against today
                                 </p>
                                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                                   {Object.entries(item.fields).map(([field, value]) => {
                                     const filedValue = item.filed?.[field];
                                     return (
-                                      <li key={field} className="t-data text-[color:var(--bone-200)]">
+                                      <li key={field} {...as(s.typed, 't-data text-[color:var(--bone-200)]')}>
                                         {JUSTIFICATION_FIELD_LABEL[field] ?? field}:{' '}
                                         filed {typeof filedValue === 'number' ? filedValue : 'not kept'}
                                         {' · '}today {value === null ? 'no reading' : value}
@@ -1811,7 +1826,8 @@ export default function CoachProgressionIntelligencePage() {
                           </div>
                         );
                       })() : null}
-                      <GapResults gapId={gap.gap_id} gapName={gap.gap_description} results={gapResults} />
+                      <GapResults gapId={gap.gap_id} gapName={gap.gap_description} results={gapResults} paper={behind ? s.figures : undefined} />
+                      <GapWorkReadings key={`${selectedAthlete}:${gap.gap_id}`} athleteId={dataCurrent ? selectedAthlete : ''} gapId={gap.gap_id} gapName={gap.gap_description} />
                       <GapStartDayControl gapId={gap.gap_id} gapName={gap.gap_description} startDays={startDays} />
                       <RabbitHole
                         anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }}
@@ -1828,28 +1844,28 @@ export default function CoachProgressionIntelligencePage() {
             </section>
 
             {/* Drill Assignments + verify surface */}
-            <section>
-              <h2 className="t-command mb-[var(--s4)] text-[length:var(--t-lg)]">Assigned Drills ({!dataCurrent ? '…' : progressionUnreadable ? 'unavailable' : assignments.length})</h2>
+            <section {...(behind ? { className: s.part } : {})}>
+              <h2 {...as(s.name, 't-command mb-[var(--s4)] text-[length:var(--t-lg)]')}>Assigned Drills ({!dataCurrent ? '…' : progressionUnreadable ? 'unavailable' : assignments.length})</h2>
               {/* Always mounted, so a screen reader is already listening when
                   a cancel's result is written into it. Empty otherwise. */}
-              <p role="status" aria-live="polite" className="t-body text-[color:var(--bone-300)]">
-                {cancelNotice ? <span className="mb-[var(--s3)] block">{cancelNotice}</span> : null}
+              <p role="status" aria-live="polite" {...as(s.heard, 't-body text-[color:var(--bone-300)]')}>
+                {cancelNotice ? <span {...as(s.note, 'mb-[var(--s3)] block', true)}>{cancelNotice}</span> : null}
               </p>
-              <div className="space-y-[var(--s3)]">
+              <div {...as(s.row, 'space-y-[var(--s3)]')}>
                 {!dataCurrent ? (
-                  <p className="t-body text-[color:var(--bone-300)]" data-testid="assignments-loading">Loading…</p>
+                  <p {...as(s.note, 't-body text-[color:var(--bone-300)]', true)} data-testid="assignments-loading">Loading…</p>
                 ) : progressionUnreadable ? (
-                  <p className="t-body text-[color:var(--bone-300)]" data-testid="assignments-unreadable">
+                  <p {...as(`${s.note} ${s.unread}`, 't-body text-[color:var(--bone-300)]', true)} data-testid="assignments-unreadable">
                     This athlete&rsquo;s assigned drills could not be read, so this cannot say whether they have any.
                   </p>
                 ) : assignments.length === 0 ? (
-                  <p className="t-body text-[color:var(--bone-300)]">No drills assigned yet.</p>
+                  <p {...as(s.note, 't-body text-[color:var(--bone-300)]', true)}>No drills assigned yet.</p>
                 ) : (
                   orderAssignedWork(assignments, workouts).map((row) => {
                     // An issued workout is one workout: its heading, its blocks, then its steps in the coach's order (20C-F7).
                     if (row.kind === 'workout') {
                       return (
-                        <div key={row.key} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" data-testid="issued-workout">
+                        <div key={row.key} {...as(s.workout, 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')} data-testid="issued-workout">
                           <p className="t-eyebrow">Workout</p>
                           <h3 className="mt-[var(--s1)] font-bold text-[color:var(--bone-100)]">{row.workout.template_name}</h3>
                           <p className="t-muted mt-[var(--s1)]">
@@ -1860,7 +1876,7 @@ export default function CoachProgressionIntelligencePage() {
                     }
                     if (row.kind === 'block') {
                       return (
-                        <h4 key={row.key} className="t-label ml-[var(--s4)]">
+                        <h4 key={row.key} {...as(s.block, 't-label ml-[var(--s4)]')}>
                           {row.block.replace(/_/g, ' ')}
                         </h4>
                       );
@@ -1878,7 +1894,7 @@ export default function CoachProgressionIntelligencePage() {
                     return (
                       <div
                         key={assignment.assignment_id}
-                        className={step ? 'mat-leather ml-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]' : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]'}
+                        {...as(step ? `${s.bag} ${s.step}` : s.bag, step ? 'mat-leather ml-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]' : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]')}
                       >
                         <div className="flex items-start justify-between gap-[var(--s3)]">
                           <div className="flex-1">
@@ -1893,16 +1909,16 @@ export default function CoachProgressionIntelligencePage() {
                               </p>
                             )}
                             {step && <p className="t-label">Step {step.ordinal}</p>}
-                            <p className="font-semibold text-[color:var(--bone-100)]">
+                            <p {...as(s.title, 'font-semibold text-[color:var(--bone-100)]')}>
                               {assignment.drill_display_name || assignment.drill_name}
                             </p>
                             <p className="t-muted text-[color:var(--bone-300)]">
                               {assignment.drill_display_description || assignment.drill_description}
                             </p>
                             {step && <StepNotes step={step} />}
-                            <div className="mt-[var(--s3)] h-2 rounded-[var(--r-sm)] bg-[rgba(0,0,0,.4)]">
+                            <div {...as(s.gauge, 'mt-[var(--s3)] h-2 rounded-[var(--r-sm)] bg-[rgba(0,0,0,.4)]')}>
                               <div
-                                className="h-full rounded-[var(--r-sm)] bg-[var(--brass-500)]"
+                                {...as(s.wound, 'h-full rounded-[var(--r-sm)] bg-[var(--brass-500)]')}
                                 style={{ width: `${assignment.completion_percentage}%` }}
                               />
                             </div>
@@ -1950,7 +1966,7 @@ export default function CoachProgressionIntelligencePage() {
                                   <div
                                     role="group"
                                     aria-labelledby={`cancel-question-${assignment.assignment_id}`}
-                                    className="mat-leather--raised rounded-[var(--r-md)] border-l-4 border-[color:var(--brass-500)] p-[var(--s3)] space-y-[var(--s2)]"
+                                    {...as(s.ask, 'mat-leather--raised rounded-[var(--r-md)] border-l-4 border-[color:var(--brass-500)] p-[var(--s3)] space-y-[var(--s2)]', true)}
                                   >
                                     <p id={`cancel-question-${assignment.assignment_id}`} className="t-body font-semibold">
                                       Cancel {assignmentName}?
@@ -1963,7 +1979,7 @@ export default function CoachProgressionIntelligencePage() {
                                     {/* A failed write, so the page's alert
                                         channel -- said once, on this card. */}
                                     {failedCancel && (
-                                      <p role="alert" className="t-body text-[var(--restricted-ink)]">
+                                      <p role="alert" {...as(`${s.wrong} text-[var(--restricted-ink)]`, 't-body text-[var(--restricted-ink)]', true)}>
                                         {failedCancel}
                                       </p>
                                     )}
@@ -2026,7 +2042,7 @@ export default function CoachProgressionIntelligencePage() {
                                   onChange={(e) => setWatched({ ...watched, notes: e.target.value })}
                                 />
                                 {watchedFailure?.assignmentId === assignment.assignment_id && (
-                                  <p role="alert" className="t-body text-[var(--restricted-ink)]">{watchedFailure.message}</p>
+                                  <p role="alert" {...as(`${s.wrong} text-[var(--restricted-ink)]`, 't-body text-[var(--restricted-ink)]', true)}>{watchedFailure.message}</p>
                                 )}
                                 <div className="flex flex-wrap gap-[var(--s2)]">
                                   <button type="button" className="btn" disabled={busy} onClick={() => void handleLogWatched(assignment.assignment_id)}>
@@ -2040,7 +2056,7 @@ export default function CoachProgressionIntelligencePage() {
                             ) : (
                               <>
                               {watchedSavedEarlier === assignment.assignment_id && (
-                                <p role="status" className="t-body" data-testid="watched-saved-earlier">
+                                <p role="status" {...as(s.note, 't-body', true)} data-testid="watched-saved-earlier">
                                   This was already saved the first time. Changes you made after that were not saved.
                                 </p>
                               )}
@@ -2062,18 +2078,18 @@ export default function CoachProgressionIntelligencePage() {
                           </div>
                         )}
                         {completionsUnread[assignment.assignment_id] && (
-                          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]" data-testid="completions-unreadable">
+                          <p {...as(`${s.note} ${s.unread}`, 't-body mt-[var(--s3)] text-[color:var(--bone-300)]', true)} data-testid="completions-unreadable">
                             This drill&rsquo;s completions could not be read, so this cannot say whether any are waiting
                             for verification.
                           </p>
                         )}
                         {comps.length > 0 && (
-                          <div className="mt-[var(--s4)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)] space-y-[var(--s2)]">
+                          <div {...as(s.log, 'mt-[var(--s4)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)] space-y-[var(--s2)]', true)}>
                             <p className="t-label">Completions</p>
                             {comps.map((completion) => (
                               <div
                                 key={completion.completion_id}
-                                className="flex flex-wrap items-center justify-between gap-[var(--s2)] mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]"
+                                {...as(completion.verification_status === 'verified' ? `${s.entry} ${s.verified}` : s.entry, 'flex flex-wrap items-center justify-between gap-[var(--s2)] mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]')}
                               >
                                 <div>
                                   <span className="t-data text-[length:var(--t-xs)]">
@@ -2148,7 +2164,7 @@ export default function CoachProgressionIntelligencePage() {
           </>
         )}
 
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div {...as(s.foot, 'flex flex-wrap gap-[var(--s3)]')}>
           <BackHome />
           <Link href="/rabbit-holes" className="btn btn--ghost">
             Write a Rabbit Hole

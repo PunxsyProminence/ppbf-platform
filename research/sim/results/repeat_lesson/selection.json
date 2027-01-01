@@ -1,0 +1,1360 @@
+{
+ "code": [
+  "1cbeda3ef73c4828813ae6d0c9e84cd4e3edc969",
+  "f62187b51cfa60f27b5ee6159c8dbef85a640910",
+  "9d7cee12d3aa35054a9bf29beb3674083e928ed2",
+  "ebc5fdb8ae1bec89a686aa37b039b943ade6eb59",
+  "dc4cbf78a63b8443c799e49f137467d6c301cc24",
+  "e7118c3dabbfeda1c0764a797a19c400422ac2d4"
+ ],
+ "picks": {
+  "0": null,
+  "1": "8",
+  "2": "8",
+  "3": "8",
+  "4": "8"
+ },
+ "judged": {
+  "0": {
+   "3": {
+    "false_cells": 444,
+    "z": 1.6449,
+    "as_built": {
+     "result": "never given",
+     "never_given": [
+      "likely_worked",
+      "worked_replicated"
+     ],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.06800520833333333,
+      "likely_worked": 0.0,
+      "worked_replicated": 0.0
+     }
+    },
+    "one_fault_off": {
+     "result": "never given",
+     "never_given": [
+      "likely_worked",
+      "worked_replicated"
+     ],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.33269791666666665,
+      "likely_worked": 0.0,
+      "worked_replicated": 0.0
+     }
+    }
+   },
+   "8": {
+    "false_cells": 444,
+    "z": 1.6449,
+    "as_built": {
+     "result": "never given",
+     "never_given": [
+      "likely_worked",
+      "worked_replicated"
+     ],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.06800520833333333,
+      "likely_worked": 0.0,
+      "worked_replicated": 0.0
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [
+      "worked_replicated"
+     ],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 1,
+       "taught": 5000,
+       "athletes": 5000,
+       "upper": 0.000895980015353545,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.33269791666666665,
+      "likely_worked": 0.0,
+      "worked_replicated": 0.0
+     }
+    }
+   }
+  },
+  "1": {
+   "3": {
+    "false_cells": 444,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 2,
+       "taught": 5000,
+       "athletes": 15459,
+       "upper": 0.001208005276023267,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "goes_fast",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": true
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.06800520833333333,
+      "likely_worked": 0.005239583333333333,
+      "worked_replicated": 0.001
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 7,
+       "taught": 5000,
+       "athletes": 5301,
+       "upper": 0.0025800321600272973,
+       "cell": {
+        "chances": 10,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 2,
+       "taught": 5000,
+       "athletes": 5089,
+       "upper": 0.001208005276023267,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.33269791666666665,
+      "likely_worked": 0.0630703125,
+      "worked_replicated": 0.028638020833333333
+     }
+    }
+   },
+   "8": {
+    "false_cells": 444,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 2,
+       "taught": 5000,
+       "athletes": 5204,
+       "upper": 0.001208005276023267,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "goes_slow",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.06801041666666667,
+      "likely_worked": 0.0052421874999999995,
+      "worked_replicated": 0.001
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 13,
+       "taught": 5000,
+       "athletes": 5000,
+       "upper": 0.004083426804084807,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.5,
+        "lasts": 56,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 4,
+       "taught": 5000,
+       "athletes": 5000,
+       "upper": 0.0017807449693476025,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.5,
+        "lasts": 56,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.3328046875,
+      "likely_worked": 0.06307552083333333,
+      "worked_replicated": 0.02864322916666667
+     }
+    }
+   }
+  },
+  "2": {
+   "3": {
+    "false_cells": 444,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 4,
+       "taught": 5000,
+       "athletes": 5798,
+       "upper": 0.0017807449693476025,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.06800520833333333,
+      "likely_worked": 0.007817708333333334,
+      "worked_replicated": 0.0026171874999999997
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 18,
+       "taught": 5000,
+       "athletes": 6066,
+       "upper": 0.0052869110025354285,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 4,
+       "taught": 5000,
+       "athletes": 5000,
+       "upper": 0.0017807449693476025,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "not_third",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.33269791666666665,
+      "likely_worked": 0.0691328125,
+      "worked_replicated": 0.035458333333333335
+     }
+    }
+   },
+   "8": {
+    "false_cells": 444,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 5,
+       "taught": 5000,
+       "athletes": 5798,
+       "upper": 0.0020528764972423045,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 0,
+       "taught": 5000,
+       "athletes": 5124,
+       "upper": 0.0005408160505539929,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.06801822916666667,
+      "likely_worked": 0.007820312500000001,
+      "worked_replicated": 0.0026171874999999997
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 25,
+       "taught": 5000,
+       "athletes": 6066,
+       "upper": 0.006929698305329835,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 56,
+        "works": "first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 6,
+       "taught": 5000,
+       "athletes": 5000,
+       "upper": 0.0023188588213429034,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.5,
+        "lasts": 56,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.33282552083333333,
+      "likely_worked": 0.06912239583333334,
+      "worked_replicated": 0.03546614583333333
+     }
+    }
+   }
+  },
+  "3": {
+   "3": {
+    "false_cells": 636,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 1,
+       "taught": 5000,
+       "athletes": 6966,
+       "upper": 0.000895980015353545,
+       "cell": {
+        "chances": 2,
+        "level": 0.9,
+        "phi": 0.0,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "first",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 1,
+       "taught": 5000,
+       "athletes": 5148,
+       "upper": 0.000895980015353545,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.5,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.09913671875,
+      "likely_worked": 0.003927083333333334,
+      "worked_replicated": 9.375000000000002e-05
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 5,
+       "taught": 5000,
+       "athletes": 5184,
+       "upper": 0.0020528764972423045,
+       "cell": {
+        "chances": 10,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "coach_80",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 2,
+       "taught": 5000,
+       "athletes": 5184,
+       "upper": 0.001208005276023267,
+       "cell": {
+        "chances": 10,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "coach_80",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.29348046875,
+      "likely_worked": 0.029272135416666664,
+      "worked_replicated": 0.0022213541666666666
+     }
+    }
+   },
+   "8": {
+    "false_cells": 636,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 3,
+       "taught": 5000,
+       "athletes": 5147,
+       "upper": 0.0015003533610243344,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "goes_slow",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 1,
+       "taught": 5000,
+       "athletes": 5148,
+       "upper": 0.000895980015353545,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.5,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.11165104166666667,
+      "likely_worked": 0.005532552083333333,
+      "worked_replicated": 0.00014192708333333334
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 11,
+       "taught": 5000,
+       "athletes": 7463,
+       "upper": 0.0035915623023785154,
+       "cell": {
+        "chances": 10,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 3,
+       "taught": 5000,
+       "athletes": 5184,
+       "upper": 0.0015003533610243344,
+       "cell": {
+        "chances": 10,
+        "level": 0.9,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "coach_80",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 0.0,
+        "carry": 0.0,
+        "behaviours": 1,
+        "onset": 0,
+        "link": 0.0,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.3213046875,
+      "likely_worked": 0.04414192708333334,
+      "worked_replicated": 0.00427734375
+     }
+    }
+   }
+  },
+  "4": {
+   "3": {
+    "false_cells": 984,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 3,
+       "taught": 5000,
+       "athletes": 6371,
+       "upper": 0.0015003533610243344,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.3,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "goes_fast",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": true,
+        "waits": true
+       }
+      },
+      "worked_replicated": {
+       "false": 1,
+       "taught": 5000,
+       "athletes": 5015,
+       "upper": 0.000895980015353545,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.0,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.13184244791666666,
+      "likely_worked": 0.0214609375,
+      "worked_replicated": 0.0023268229166666667
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 20,
+       "taught": 5000,
+       "athletes": 5042,
+       "upper": 0.005760413115266483,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 3,
+       "taught": 5000,
+       "athletes": 5038,
+       "upper": 0.0015003533610243344,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.52725390625,
+      "likely_worked": 0.17239453125,
+      "worked_replicated": 0.039975260416666665
+     }
+    }
+   },
+   "8": {
+    "false_cells": 984,
+    "z": 1.6449,
+    "as_built": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 6,
+       "taught": 5000,
+       "athletes": 5106,
+       "upper": 0.0023188588213429034,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.0,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "goes_fast",
+        "effect": 0.0,
+        "lasts": 100000,
+        "works": "none",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 1,
+       "taught": 5000,
+       "athletes": 5000,
+       "upper": 0.000895980015353545,
+       "cell": {
+        "chances": 2,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.0,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_third",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.14966796875,
+      "likely_worked": 0.028708333333333336,
+      "worked_replicated": 0.0030742187499999997
+     }
+    },
+    "one_fault_off": {
+     "result": "holds",
+     "never_given": [],
+     "capped": [],
+     "worst": {
+      "likely_worked": {
+       "false": 43,
+       "taught": 5000,
+       "athletes": 5042,
+       "upper": 0.011029468186342555,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      },
+      "worked_replicated": {
+       "false": 9,
+       "taught": 5000,
+       "athletes": 5042,
+       "upper": 0.0030913502217754245,
+       "cell": {
+        "chances": 10,
+        "level": 0.95,
+        "phi": 0.6,
+        "trend": 0.05,
+        "trained": 0.3333333333333333,
+        "per_week": 2,
+        "sessions": 104,
+        "story": "steady",
+        "effect": 0.1,
+        "lasts": 100000,
+        "works": "not_first",
+        "spread": 1.0,
+        "carry": 0.0,
+        "behaviours": 3,
+        "onset": 12,
+        "link": 0.5,
+        "together": false,
+        "waits": false
+       }
+      }
+     },
+     "mean_reach": {
+      "improved_after": 0.5827903645833333,
+      "likely_worked": 0.23003645833333333,
+      "worked_replicated": 0.05082291666666666
+     }
+    }
+   }
+  }
+ }
+}

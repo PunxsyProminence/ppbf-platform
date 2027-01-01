@@ -194,6 +194,8 @@ async function catalogOf(client: Client): Promise<unknown> {
 async function withoutMigration(client: Client): Promise<void> {
   await client.query(`drop table ${ATTEMPTS}`);
   await client.query('drop function pilot.progression_gap_start_day_attempts_guard()');
+  // A later file's key onto the scoped index (improvement-drafts, after this one in the `all` order) goes first.
+  await client.query('alter table if exists pilot.improvement_drafts drop constraint if exists pilot_improvement_drafts_gap_fk');
   await client.query('drop index pilot.pilot_progression_gaps_gap_athlete_scope');
   await client.query(`alter table pilot.progression_gaps drop constraint ${GAP_CHECK}, drop column delivered_on,
     drop column start_day_recorded_by_account_id, drop column start_day_recorded_by_role, drop column start_day_recorded_at,

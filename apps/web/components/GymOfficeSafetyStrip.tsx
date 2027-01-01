@@ -79,6 +79,7 @@ export default function GymOfficeSafetyStrip() {
   return (
     <section
       aria-labelledby="gym-office-safety"
+      data-kept=""
       className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]"
     >
       <h2 id="gym-office-safety" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Morning check</h2>

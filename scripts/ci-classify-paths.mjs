@@ -89,6 +89,8 @@ export const PG_SUITE_DEPENDENCIES = [
   // parentResources.ts (PH-11) checks internal links against the building map.
   'apps/web/components/buildingMap.ts',
   'apps/web/components/drills/drillDetailView.ts',
+  // The Work's drill-and-days requests; the option suite sends them through the route (slice 10).
+  'apps/web/components/executionDeliveryRequest.ts',
   'apps/web/components/operationsAccess.ts',
   'apps/web/components/roleRoutes.ts',
   // DOC-154 sheets 3-4 (lane PL2); yrContentPackage.pg.test.ts builds lane YR's row with its withoutSheets.
@@ -106,6 +108,7 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/lib/drillFloorValidation.ts',
   'apps/web/src/lib/drillLevels.ts',
   'apps/web/src/lib/drillPresentation.ts',
+  'apps/web/src/lib/groundingClaimTags.ts',
   'apps/web/src/lib/gymTime.ts',
   // The age rule (lane AS-10): wallDisplay.ts re-exports it, and the guardian,
   // minor-limit and consent suites run through it.
@@ -123,6 +126,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/enjoyment.ts',
   // Exact decimals at a boundary; nutritionRecoveryRules.ts and athleteBodyMass.ts import it, so the rules-loader and body-mass pg suites reach it (PR #2977 round 2).
   'apps/web/src/shared/exactDecimal.ts',
+  // The option check the writer and the live console share; interventionExecutions.ts imports it, so the execution pg suites reach it (slice 10, Overwatch 8284023740).
+  'apps/web/src/shared/executionOption.ts',
   // The fatigue words; wellnessScales.ts imports it, so the check-in pg suites reach it (NUTRI-1 PR 11b).
   'apps/web/src/shared/fatigueAnchors.ts',
   // The words that are no guardian's name; guardianRecordedNames.ts imports it, so its pg suite reaches it (lane PEOPLE-GUARDIAN-NAME).

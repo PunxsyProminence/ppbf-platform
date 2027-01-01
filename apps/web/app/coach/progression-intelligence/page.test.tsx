@@ -21,6 +21,15 @@ import type { AssignmentCompletion, DrillAssignment } from '@/src/server/pilot/p
 import { PASSBOOK_PAGE, PROGRESSION_INTELLIGENCE_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import CoachProgressionIntelligencePage from './page';
+import { fullForm } from '@/src/testing/fullDrillForm';
+
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
 
 /* The role list the page hands its shell, captured on every render. The shell
    is stubbed out here -- it fetches a session and would gate every test in
@@ -1000,6 +1009,7 @@ describe('assigning a drill requires an operational drill', () => {
     expect(alert.textContent).toBe(refusal);
     expect(document.activeElement).toBe(alert);
     expect(alert.nextElementSibling).toBe(screen.getByRole('button', { name: 'Assign drill' }));
+    expect(mockSounds).toEqual([]);
   });
 
   test('a drill the server would refuse for a missing cue is labelled and cannot be picked', async () => {
@@ -1690,7 +1700,10 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
    * instruction. Not in the live region, which says only what the toggle
    * produced.
    */
-  function headerNote(article: HTMLElement, text: string): HTMLElement {
+  function headerNote(shortCard: HTMLElement, text: string): HTMLElement {
+    // On the short card too: it is what a reader must know now.
+    expect(shortCard.querySelector('header')?.textContent).toContain(text);
+    const article = fullForm(shortCard);
     const note = within(article).getByText(text);
     expect(note.closest('header')?.parentElement).toBe(article);
 
@@ -1785,7 +1798,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       const article = await screen.findByRole('article', { name: 'Seeded jab return' });
       // Safety is the first section and always open: the stop rule reads
       // without another click.
-      expect(within(article).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(article)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the hand stops coming home.',
       );
 
@@ -1858,7 +1871,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       await jab.release();
 
       const hook = screen.getByRole('article', { name: 'Seeded lead hook' });
-      expect(within(hook).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(hook)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the elbow drops below the fist.',
       );
       expect(toggle('assign-picked-instructions').getAttribute('aria-label')).toBe('Hide instructions: Lead hook check');
@@ -1970,7 +1983,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       await click(screen.getByRole('button', { name: 'View instructions: Jab return' }));
 
       const article = await screen.findByRole('article', { name: 'Seeded jab return' });
-      expect(within(article).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(article)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the hand stops coming home.',
       );
 
@@ -2127,7 +2140,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       expect(within(article).getByText(/Retracted\./)).toBeTruthy();
       // The full drill still opens for the coach: the note qualifies it, it
       // does not replace it.
-      expect(within(article).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(article)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the hand stops coming home.',
       );
       expectLiveRegionSaysOnlyOpened('Seeded jab return');
@@ -2186,7 +2199,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
       await jab.release();
 
       const hook = screen.getByRole('article', { name: 'Seeded lead hook' });
-      expect(within(hook).getByRole('region', { name: 'Safety' }).textContent).toContain(
+      expect(within(fullForm(hook)).getByRole('region', { name: 'Safety' }).textContent).toContain(
         'Stop when the elbow drops below the fist.',
       );
       expect(screen.getAllByRole('article')).toHaveLength(1);
@@ -2528,7 +2541,7 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
 
   /** The card an assignment renders in, found from its name. */
   function cardOf(name: string): HTMLElement {
-    const card = screen.getByText(name).closest('.mat-leather');
+    const card = screen.getByText(name).closest('.mat-leather, .bag');
     if (!(card instanceof HTMLElement)) throw new Error(`no card for ${name}`);
     return card;
   }
@@ -3188,6 +3201,7 @@ describe('drill assignment warns on an active training hold and does not block',
     expect(posted).toHaveLength(1);
     expect(await screen.findByText(/Drill assigned\. This athlete has an active training hold \(CONTACT WORK\)/)).toBeTruthy();
     expect(screen.getByText(/Assigning was NOT blocked/)).toBeTruthy();
+    expect(mockSounds).toEqual(['card']);
   });
 
   test('a hold the page did not know about is picked up from the assignment answer', async () => {
@@ -3497,11 +3511,11 @@ describe('recovery homework on the coach page', () => {
     // It names the work and promises no one: an adult's guardian link has
     // ended, and some athletes have no linked guardian.
     expect(tags[0].textContent).toBe('Recovery homework');
-    const recoveryCard = tags[0].closest('.mat-leather') as HTMLElement;
+    const recoveryCard = tags[0].closest('.mat-leather, .bag') as HTMLElement;
     expect(within(recoveryCard).getByText('Breathing walk')).toBeTruthy();
     await waitFor(() => expect(within(recoveryCard).getByText('Completions')).toBeTruthy());
 
-    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather') as HTMLElement;
+    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(otherCard).queryByTestId('coach-recovery-homework')).toBeNull();
   });
 
@@ -3546,11 +3560,11 @@ describe('recovery homework on the coach page', () => {
     const tags = screen.getAllByTestId('coach-life-skill-homework');
     expect(tags).toHaveLength(1);
     expect(tags[0].textContent).toBe('Life-skill homework');
-    const lifeCard = tags[0].closest('.mat-leather') as HTMLElement;
+    const lifeCard = tags[0].closest('.mat-leather, .bag') as HTMLElement;
     expect(within(lifeCard).getByText('Reset breath')).toBeTruthy();
     expect(within(lifeCard).queryByTestId('coach-recovery-homework')).toBeNull();
     for (const name of ['Breathing walk', 'Pivot drill']) {
-      const card = screen.getByText(name).closest('.mat-leather') as HTMLElement;
+      const card = screen.getByText(name).closest('.mat-leather, .bag') as HTMLElement;
       expect(within(card).queryByTestId('coach-life-skill-homework')).toBeNull();
     }
   });
@@ -3858,7 +3872,7 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
   test('a disputed completion offers Verify only; the press goes through the same call and the row then reads Verified', async () => {
     const { posts } = start([row('c-disp', 'disputed', 5)]);
     await open();
-    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(card).queryByRole('button', { name: 'Dispute' })).toBeNull();
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Verify' })); });
     await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-disp', athlete_id: 'athlete-001', verify: true, verified: true }]));
@@ -3876,7 +3890,7 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
   test('a wrong Verify is taken back: Dispute on a verified row posts verified:false and the row reads Disputed (22C-F2)', async () => {
     const { posts } = start([row('c-v', 'verified', 4)]);
     await open();
-    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(card).queryByRole('button', { name: 'Verify' })).toBeNull();
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Dispute' })); });
     await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-v', athlete_id: 'athlete-001', verify: true, verified: false }]));

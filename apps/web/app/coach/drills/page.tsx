@@ -25,6 +25,9 @@ import type {
 import type { DrillLibraryResponse, PilotDrill } from '@/src/server/pilot/drills';
 import type { DrillChangeProposalListResponse } from '@/app/api/pilot/drills/proposals/route';
 import BackHome from '@/components/BackHome';
+import { type RoomLook, useRoomLook } from '@/components/look/roomLook';
+
+import DrillCabinet, { CardNews } from './DrillCabinet';
 
 // The gym's drill library: the reference drills it can adopt, and the
 // operational drills -- promoted from the reference library or written here --
@@ -128,6 +131,8 @@ const NO_FILTERS: Record<FilterKey, string> = {
 // rather than defaulting to Promote. A component rather than a helper called
 // during render, so the page's ref-guarded handlers are only ever passed down
 // as event handlers.
+const LIFECYCLE_NOT_READ = 'This drill\'s status in this gym could not be read.';
+
 function ReferenceActions({
   referenceDrillId,
   name,
@@ -196,7 +201,7 @@ function ReferenceActions({
     )
     : null;
   if (!state) {
-    return <p className="t-label text-[color:var(--bone-300)]">This drill&apos;s status in this gym could not be read.</p>;
+    return <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_NOT_READ}</p>;
   }
   const label = <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_LABELS[state.state]}</p>;
   // The promote route checks adoption readiness before it adopts OR updates in
@@ -601,7 +606,9 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
   );
 }
 
-function CoachDrillLibrary() {
+// `look` is how the page is drawn and nothing else (components/look/roomLook.ts):
+// every read, action, refusal and focus move below is the same in both.
+function CoachDrillLibrary({ look }: { look: RoomLook }) {
   const [drills, setDrills] = useState<Drill[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -701,6 +708,9 @@ function CoachDrillLibrary() {
   // so it happens where the coach can see what they are adopting.
   const [openReferenceId, setOpenReferenceId] = useState('');
   const [openReference, setOpenReference] = useState<DrillDetailView | null>(null);
+  // The open drill's form. The page holds it, so a re-read after Adopt, Edit or "Looks right" stays in review.
+  // Leaving the drill ends the review: the next one opens as the short card.
+  const [reviewing, setReviewing] = useState(false);
   // The raw detail as well as the view: adoption readiness is judged on the
   // server's own fields, by the same function the promote route enforces.
   const [openReferenceDetail, setOpenReferenceDetail] = useState<DrillWithDetail | null>(null);
@@ -818,10 +828,11 @@ function CoachDrillLibrary() {
 
   // Name search and the durable filters, applied to the list the server sent.
   const searchTerm = search.trim().toLowerCase();
-  const visibleReferenceDrills = referenceDrills.filter((drill) => {
+  const matchesSearch = (drill: ReferenceDrill, specs: FilterSpec[] = FILTERS) => {
     if (searchTerm && !drill.name.toLowerCase().includes(searchTerm)) return false;
-    return FILTERS.every((spec) => !filters[spec.key] || spec.valueOf(drill, lifecycle[drill.drill_id]) === filters[spec.key]);
-  });
+    return specs.every((spec) => !filters[spec.key] || spec.valueOf(drill, lifecycle[drill.drill_id]) === filters[spec.key]);
+  };
+  const visibleReferenceDrills = referenceDrills.filter((drill) => matchesSearch(drill));
   const filtering = searchTerm !== '' || FILTERS.some((spec) => filters[spec.key] !== '');
   // Options are the values actually present, so a filter never offers a choice
   // that can only return nothing -- except the one already chosen. An action can
@@ -833,6 +844,37 @@ function CoachDrillLibrary() {
       ...referenceDrills.map((drill) => spec.valueOf(drill, lifecycle[drill.drill_id])),
       filters[spec.key],
     ].filter(Boolean))].sort();
+
+  // The new look keeps the search, the drawers and the filters in reach while a
+  // drill is open (the old one hides them). Using one puts that drill back first,
+  // or the cards it asks for would be laid out behind the drill.
+  function usingCabinet() {
+    if (openReferenceId) putDrillBack();
+  }
+  const filterFields = (specs: FilterSpec[]) => specs.map((spec) => (
+    <div key={spec.key} className="field">
+      <label htmlFor={`reference-filter-${spec.key}`} className="t-label">{spec.label}</label>
+      <select
+        id={`reference-filter-${spec.key}`}
+        value={filters[spec.key]}
+        onChange={(event) => {
+          usingCabinet();
+          setFilters((prev) => ({ ...prev, [spec.key]: event.target.value }));
+        }}
+        className="select input--kiosk"
+      >
+        <option value="">Any</option>
+        {filterOptions(spec).map((value) => (
+          <option key={value} value={value}>{spec.labelOf(value)}</option>
+        ))}
+      </select>
+    </div>
+  ));
+  function clearFilters() {
+    setSearch('');
+    setFilters(NO_FILTERS);
+    document.getElementById('reference-search')?.focus();
+  }
 
   // Reading only: the coach detail endpoint is a GET. A request counter keeps a
   // slow answer for a drill the coach has already left from landing on the one
@@ -900,9 +942,7 @@ function CoachDrillLibrary() {
     }
   }
 
-  // Back returns focus -- and the page -- to the control that opened the
-  // drill, including an operational card far below the reference grid.
-  function closeReferenceDrill() {
+  function putDrillBack() {
     openRequestRef.current += 1;
     // A notice ("Retired. It can no longer...") speaks of the drill being
     // left; above the library it would name no drill at all.
@@ -911,6 +951,7 @@ function CoachDrillLibrary() {
     setRestoreCueNeededFor('');
     setRestoreCues('');
     setEditingId('');
+    setReviewing(false);
     setOpenReferenceId('');
     setOpenReference(null);
     setOpenReferenceDetail(null);
@@ -919,6 +960,12 @@ function CoachDrillLibrary() {
     setOpenReferenceError('');
     setOpenReferenceLoading(false);
     setPromoteError('');
+  }
+
+  // Back returns focus -- and the page -- to the control that opened the
+  // drill, including an operational card far below the reference grid.
+  function closeReferenceDrill() {
+    putDrillBack();
     const openerId = openerRef.current;
     if (openerId && typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
@@ -1385,26 +1432,9 @@ function CoachDrillLibrary() {
     }
   }
 
-  return (
-    <main className="ge-drillcase room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[length:var(--t-md)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
-          <p className="t-eyebrow">Coach</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Drill Library</h1>
-          {/* Truthful since W-D2: athletes read a drill in Learn only when it was
-              promoted from the reference library. A drill written by hand here
-              is assignable, and its name and purpose reach the athlete on the
-              assignment, but it has no reference instructions to read. */}
-          <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
-            Operational drills are what assignments point at, so the same drill means the same thing for
-            every coach and every athlete. Athletes can read a drill&apos;s full instructions once this gym
-            promotes it from the reference library.
-          </p>
-          <BackHome className="btn btn--ghost mt-[var(--s4)]" />
-        </header>
-
-        <WhatToScorePanel />
-
+  // THE PARTS BOTH LOOKS DRAW. One copy of each: a control, a refusal or a state
+  // added to one of these is on the page in either look.
+  const addADrill = (
         <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
           <h2 className="t-command text-[length:var(--t-lg)]">Add a drill</h2>
 
@@ -1492,16 +1522,10 @@ function CoachDrillLibrary() {
             {saving ? 'Saving…' : 'Add drill'}
           </button>
         </section>
+  );
 
-        <section ref={referenceSectionRef} className="mt-[var(--s6)]">
-          <h2 id="reference-library-heading" tabIndex={-1} className="t-command text-[length:var(--t-lg)]">Reference library</h2>
-          <p className="t-body mt-[var(--s2)] max-w-3xl text-[color:var(--bone-300)]">
-            Seeded coaching material for planning and review. Open a
-            drill to read all of it; promoting it from there adopts that exact version into this gym&apos;s
-            operational drills below, where assignments point. Once promoted, athletes in this gym can read
-            it in Learn. Promoting does not assign the drill to any athlete.
-          </p>
-
+  const libraryNews = (
+        <>
           {promoteNotice && (
             <p role="status" className="t-body mt-[var(--s3)] text-[color:var(--bone-200)]">{promoteNotice}</p>
           )}
@@ -1529,9 +1553,17 @@ function CoachDrillLibrary() {
           {!referenceLoading && !referenceLoadError && referenceDrills.length === 0 && (
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No reference drills are available.</p>
           )}
+        </>
+  );
 
-          {/* LEVEL 2: the opened reference drill, with Promote on it. */}
-          {openReferenceId && (
+  // In the new look the opened card carries the news, beside the button that made
+  // it. It has no card while the drill is loading, failed to load or is being edited.
+  // The short card has no review controls, so the news shows above it instead.
+  const newsOnCard = look === 'new' && reviewing && !openReferenceLoading && openReference !== null
+    && (editingId !== openReference.id || !openReferenceDetail);
+
+  // LEVEL 2: the opened reference drill, with Promote on it.
+  const openedDrill = openReferenceId && (
             <div className="mt-[var(--s4)] space-y-[var(--s4)]">
               <button type="button" onClick={closeReferenceDrill} disabled={leavingLocked} className="btn btn--ghost">
                 Back to the reference library
@@ -1541,6 +1573,10 @@ function CoachDrillLibrary() {
                 <div ref={looksRightAlertRef} tabIndex={-1} role="alert" className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[color:var(--hide-900)] p-[var(--s4)]">
                   <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]"><span aria-hidden="true">▲</span> <span>{looksRightError}</span></p>
                 </div>
+              )}
+              {/* In review it shows beside its button; that button is not on the short card. */}
+              {homeSafeError && !reviewing && (
+                <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{homeSafeError}</p>
               )}
               {openReferenceLoading && <p className="t-body text-[color:var(--bone-300)]">Loading the drill...</p>}
               {!openReferenceLoading && openReferenceError && (
@@ -1565,6 +1601,20 @@ function CoachDrillLibrary() {
                   view={openReference}
                   audience="coach"
                   focusOnMount
+                  review={{
+                    open: reviewing,
+                    onChange: (open) => {
+                      setReviewing(open);
+                      // A half-made choice does not wait behind the short card.
+                      if (!open) setWithdrawConfirmFor('');
+                    },
+                  }}
+                  // Where the drill stands in this gym, when it is not simply available. In review, ReferenceActions says it.
+                  actions={!reviewing && lifecycle[openReference.id]?.state !== 'available' ? (
+                    <p className="t-label text-[color:var(--bone-300)]">
+                      {lifecycle[openReference.id] ? LIFECYCLE_LABELS[lifecycle[openReference.id].state] : LIFECYCLE_NOT_READ}
+                    </p>
+                  ) : undefined}
                   looksRight={canEdit && openReferenceDetail && openReferenceDetail.superseded_at === null
                     ? (target, label, describedBy) => (
                       // "Looks right" (OW25-55; Q7 = A), named for its field; the page owns the action, the detail places it.
@@ -1574,7 +1624,7 @@ function CoachDrillLibrary() {
                       </button>
                     )
                     : undefined}
-                  actions={(
+                  reviewActions={(
                     <>
                       {/* Only the current version: the route refuses any other
                           (DRILL_VERSION_STALE), and an older one already says it
@@ -1614,6 +1664,7 @@ function CoachDrillLibrary() {
                         restoreCues={restoreCues}
                         onRestoreCuesChange={setRestoreCues}
                       />
+                      {newsOnCard && <CardNews told={promoteError || promoteNotice}>{libraryNews}</CardNews>}
                       {/* Safe to do at home (lane HOME-1): on a drill the gym runs or
                           has retired. A retired drill is off the families' list but
                           keeps its mark, so it is shown and can be cleared here. */}
@@ -1723,112 +1774,9 @@ function CoachDrillLibrary() {
                 />
               )}
             </div>
-          )}
+  );
 
-          {/* DISCOVERY: name search and durable filters (W-D4C). Hidden while a
-              drill is open, with the grid it narrows. */}
-          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && (
-            <div className={`mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]${openReferenceId ? ' hidden' : ''}`}>
-              <div className="grid gap-[var(--s3)] md:grid-cols-3">
-                <div className="field md:col-span-3">
-                  <label htmlFor="reference-search" className="t-label">Search by name</label>
-                  <input
-                    id="reference-search"
-                    type="search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    className="input input--kiosk"
-                    autoComplete="off"
-                  />
-                </div>
-                {FILTERS.map((spec) => (
-                  <div key={spec.key} className="field">
-                    <label htmlFor={`reference-filter-${spec.key}`} className="t-label">{spec.label}</label>
-                    <select
-                      id={`reference-filter-${spec.key}`}
-                      value={filters[spec.key]}
-                      onChange={(event) => setFilters((prev) => ({ ...prev, [spec.key]: event.target.value }))}
-                      className="select input--kiosk"
-                    >
-                      <option value="">Any</option>
-                      {filterOptions(spec).map((value) => (
-                        <option key={value} value={value}>{spec.labelOf(value)}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
-                <p role="status" className="t-label text-[color:var(--bone-300)]">
-                  Showing {visibleReferenceDrills.length} of {referenceDrills.length} reference drills
-                </p>
-                {filtering && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch('');
-                      setFilters(NO_FILTERS);
-                      document.getElementById('reference-search')?.focus();
-                    }}
-                    className="btn btn--ghost"
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && visibleReferenceDrills.length === 0 && !openReferenceId && (
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No reference drills match this search and these filters.</p>
-          )}
-
-          {/* LEVEL 1: concise cards. Equipment is labelled as equipment -- it
-              used to be printed under "Setup:", which for most of the corpus
-              made an equipment word look like the setup instructions. */}
-          <div className={`mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2${openReferenceId ? ' hidden' : ''}`}>
-            {visibleReferenceDrills.map((drill) => (
-              <article key={drill.drill_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-                <div className="flex items-baseline justify-between gap-[var(--s3)]">
-                  <h3 className="t-command text-[length:var(--t-md)]">{drill.name}</h3>
-                  <span className="plaque"><span className="in-data-[surface=kiosk]:text-[length:var(--t-md)]">{drill.difficulty}</span></span>
-                </div>
-                <p className="t-label mt-[var(--s2)]">{drill.discipline} · {drill.category}</p>
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{drill.purpose}</p>
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-                  <span className="font-semibold text-[color:var(--bone-200)]">Contact:</span> {humanizeContactLevel(drill.contact_level)}
-                </p>
-                {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id) && (
-                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
-                    <span className="font-semibold text-[color:var(--bone-200)]">Equipment:</span> {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id)}
-                  </p>
-                )}
-                {/* .t-body: the parchment card's dark ink (golden-era .mat-leather--raised .t-body) and the kiosk size. */}
-                {drill.requires_coach_authorization && (
-                  <p className="t-body mt-[var(--s3)] font-semibold">
-                    <span aria-hidden="true">▲</span> <span>Coach authorization required</span>
-                  </p>
-                )}
-                <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
-                  <button
-                    type="button"
-                    id={`view-reference-${drill.drill_id}`}
-                    onClick={() => void openReferenceDrill(drill.drill_id, `view-reference-${drill.drill_id}`)}
-                    disabled={leavingLocked}
-                    className="btn btn--ghost"
-                    aria-label={`View drill: ${drill.name}`}
-                  >
-                    View drill
-                  </button>
-                  {lifecycle[drill.drill_id] && lifecycle[drill.drill_id].state !== 'available' && (
-                    <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_LABELS[lifecycle[drill.drill_id].state]}</p>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-
+  const gymDrills = (
         <section className="mt-[var(--s6)]">
           {/* "Gym-authored" was false for every promoted drill (OD-2026-09-19-001).
               These are the gym's operational drills -- promoted or written here --
@@ -1929,7 +1877,11 @@ function CoachDrillLibrary() {
                   <button
                     type="button"
                     id={`view-instructions-${drill.drill_id}`}
-                    onClick={() => void openReferenceDrill(drill.reference_drill_id as string, `view-instructions-${drill.drill_id}`)}
+                    onClick={() => {
+                      // From one drill straight to another, with no Back between them.
+                      setReviewing(false);
+                      void openReferenceDrill(drill.reference_drill_id as string, `view-instructions-${drill.drill_id}`);
+                    }}
                     disabled={leavingLocked}
                     className="btn btn--ghost mt-[var(--s3)]"
                     aria-label={`View instructions: ${drill.name}`}
@@ -1967,15 +1919,172 @@ function CoachDrillLibrary() {
             ))}
           </div>
         </section>
+  );
+
+  if (look === 'new') {
+    const besideDrawers = FILTERS.filter((spec) => spec.key !== 'category');
+    // A cue typed for Restore, while Restore is still what the drill offers: using
+    // the cabinet would put the drill back and lose it. Only while the box it sits in is on screen:
+    // from the short card the cue is still there on going back, but taking up the cabinet lets it go.
+    const standing = lifecycle[openReferenceId]?.state;
+    const cueTyped = reviewing && restoreCues.trim() !== '' && (standing === 'retired' || standing === 'newer_version_retired');
+    return (
+      <DrillCabinet
+        drills={referenceDrills}
+        lifecycle={lifecycle}
+        search={search}
+        onSearch={(value) => { usingCabinet(); setSearch(value); }}
+        drawer={filters.category}
+        onDrawer={(value) => { usingCabinet(); setFilters((prev) => ({ ...prev, category: value })); }}
+        matches={(drill, anyDrawer) => matchesSearch(drill, anyDrawer ? besideDrawers : FILTERS)}
+        filtersOn={besideDrawers.filter((spec) => filters[spec.key] !== '').length}
+        onClear={clearFilters}
+        filterFields={filterFields(besideDrawers)}
+        openId={openReferenceId}
+        shut={leavingLocked || cueTyped}
+        onOpen={(id) => void openReferenceDrill(id, `view-reference-${id}`)}
+        tableRef={referenceSectionRef}
+        news={newsOnCard ? null : libraryNews}
+        opened={openedDrill}
+        gymDrills={gymDrills}
+        addADrill={addADrill}
+        whatToScore={<WhatToScorePanel />}
+        backHome={<BackHome className="btn btn--ghost" />}
+      />
+    );
+  }
+
+  return (
+    <main className="ge-drillcase room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[length:var(--t-md)] text-[color:var(--bone-200)]">
+      <div className="mx-auto max-w-5xl">
+        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+          <p className="t-eyebrow">Coach</p>
+          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Drill Library</h1>
+          {/* Truthful since W-D2: athletes read a drill in Learn only when it was
+              promoted from the reference library. A drill written by hand here
+              is assignable, and its name and purpose reach the athlete on the
+              assignment, but it has no reference instructions to read. */}
+          <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
+            Operational drills are what assignments point at, so the same drill means the same thing for
+            every coach and every athlete. Athletes can read a drill&apos;s full instructions once this gym
+            promotes it from the reference library.
+          </p>
+          <BackHome className="btn btn--ghost mt-[var(--s4)]" />
+        </header>
+
+        <WhatToScorePanel />
+
+        {addADrill}
+
+        <section ref={referenceSectionRef} className="mt-[var(--s6)]">
+          <h2 id="reference-library-heading" tabIndex={-1} className="t-command text-[length:var(--t-lg)]">Reference library</h2>
+          <p className="t-body mt-[var(--s2)] max-w-3xl text-[color:var(--bone-300)]">
+            Seeded coaching material for planning and review. Open a
+            drill for its short card, and press Full details and review to read all of it. Promoting it from there adopts that exact version into this gym&apos;s
+            operational drills below, where assignments point. Once promoted, athletes in this gym can read
+            it in Learn. Promoting does not assign the drill to any athlete.
+          </p>
+
+          {libraryNews}
+
+          {openedDrill}
+
+          {/* DISCOVERY: name search and durable filters (W-D4C). Hidden while a
+              drill is open, with the grid it narrows. */}
+          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && (
+            <div className={`mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]${openReferenceId ? ' hidden' : ''}`}>
+              <div className="grid gap-[var(--s3)] md:grid-cols-3">
+                <div className="field md:col-span-3">
+                  <label htmlFor="reference-search" className="t-label">Search by name</label>
+                  <input
+                    id="reference-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    className="input input--kiosk"
+                    autoComplete="off"
+                  />
+                </div>
+                {filterFields(FILTERS)}
+              </div>
+              <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
+                <p role="status" className="t-label text-[color:var(--bone-300)]">
+                  Showing {visibleReferenceDrills.length} of {referenceDrills.length} reference drills
+                </p>
+                {filtering && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="btn btn--ghost"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && visibleReferenceDrills.length === 0 && !openReferenceId && (
+            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No reference drills match this search and these filters.</p>
+          )}
+
+          {/* LEVEL 1: concise cards. Equipment is labelled as equipment -- it
+              used to be printed under "Setup:", which for most of the corpus
+              made an equipment word look like the setup instructions. */}
+          <div className={`mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2${openReferenceId ? ' hidden' : ''}`}>
+            {visibleReferenceDrills.map((drill) => (
+              <article key={drill.drill_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
+                <div className="flex items-baseline justify-between gap-[var(--s3)]">
+                  <h3 className="t-command text-[length:var(--t-md)]">{drill.name}</h3>
+                  <span className="plaque"><span className="in-data-[surface=kiosk]:text-[length:var(--t-md)]">{drill.difficulty}</span></span>
+                </div>
+                <p className="t-label mt-[var(--s2)]">{drill.discipline} · {drill.category}</p>
+                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{drill.purpose}</p>
+                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                  <span className="font-semibold text-[color:var(--bone-200)]">Contact:</span> {humanizeContactLevel(drill.contact_level)}
+                </p>
+                {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id) && (
+                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+                    <span className="font-semibold text-[color:var(--bone-200)]">Equipment:</span> {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id)}
+                  </p>
+                )}
+                {/* .t-body: the parchment card's dark ink (golden-era .mat-leather--raised .t-body) and the kiosk size. */}
+                {drill.requires_coach_authorization && (
+                  <p data-kept="" className="t-body mt-[var(--s3)] font-semibold">
+                    <span aria-hidden="true">▲</span> <span>Coach authorization required</span>
+                  </p>
+                )}
+                <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
+                  <button
+                    type="button"
+                    id={`view-reference-${drill.drill_id}`}
+                    onClick={() => void openReferenceDrill(drill.drill_id, `view-reference-${drill.drill_id}`)}
+                    disabled={leavingLocked}
+                    className="btn btn--ghost"
+                    aria-label={`View drill: ${drill.name}`}
+                  >
+                    View drill
+                  </button>
+                  {lifecycle[drill.drill_id] && lifecycle[drill.drill_id].state !== 'available' && (
+                    <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_LABELS[lifecycle[drill.drill_id].state]}</p>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {gymDrills}
       </div>
     </main>
   );
 }
 
 export default function CoachDrillLibraryPage() {
+  const look = useRoomLook('drills');
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
-      <CoachDrillLibrary />
+      <CoachDrillLibrary look={look} />
     </RoleSessionGate>
   );
 }

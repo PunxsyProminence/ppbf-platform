@@ -23,6 +23,14 @@ import TestDayPage from './page';
 import { gymDayIso } from '@/src/lib/gymTime';
 import { announceSessionChange } from '@/src/lib/sessionChanged';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('@/components/RoleStandaloneView', () => ({
   __esModule: true,
   default: ({ children }: { readonly children: ReactNode }) => <div>{children}</div>,
@@ -176,8 +184,10 @@ test('a retry after a lost reply reuses the key, never claims "not saved", and a
   await pressSave();
   expect(screen.getByRole('alert').textContent).toMatch(/may or may not have saved/);
   expect(screen.getByRole('alert').textContent).not.toMatch(/Nothing was saved/);
+  expect(mockSounds).toEqual([]);
   await pressSave();
   expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\./);
+  expect(mockSounds).toEqual(['stamp']);
   expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
   const [first, second] = saves();
   expect(second.request_key).toBe(first.request_key);

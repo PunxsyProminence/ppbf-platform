@@ -10,7 +10,9 @@ import { buildStepsBoard, type StepsTarget } from '@/src/lib/coachBoardSteps';
 import { BOARD_WORDS, boardDayView, buildBoardDay, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { boardSaying } from './class-board/saying';
 import type { LibraryQuote } from './gymSayings';
-import CoachFloorFocus, { type FocusFeed, type FocusItem, type RegisterMark, type RegisterRead, type ShownClass } from './CoachFloorFocus';
+import CoachFloorFocus, { type CoachFloorFocusProps, type FocusFeed, type FocusItem, type RegisterMark, type RegisterRead, type ShownClass } from './CoachFloorFocus';
+import CoachHomeBoard, { needsWords } from './CoachHomeBoard';
+import CoachHomeRoom from './CoachHomeRoom';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
 import OnTheFloorStaffLine from './OnTheFloorStaffLine';
 import PainReportsPanel, {
@@ -34,6 +36,8 @@ import ProfilePortrait from './ProfilePortrait';
 import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
 import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
+import { useRoomLook } from './look/roomLook';
+import { playGymSound } from './useGymSound';
 import { cx, ui } from './uiStyles';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -132,6 +136,19 @@ function labelled(items: readonly JobItem[]): Array<{ href: string; label: strin
     const label = doorLabel(item.href);
     return label ? [{ href: item.href, label }] : [];
   });
+}
+
+/** The pages Safety keeps in view, on the new home. "Every page, by job" is a closed drawer there, and these stay one press away. */
+function SafetyPages() {
+  const job = HOME_JOBS.find((one) => one.section === 'Safety');
+  const pages = labelled(jobBarFor('coach')?.sections.find((one) => one.label === 'Safety')?.items ?? []);
+  const inView = pages.filter((page, i) => i === 0 || job?.shown?.includes(page.href));
+  if (inView.length === 0) return null;
+  return (
+    <nav aria-label="Safety pages" className="flex flex-wrap gap-[var(--s2)]">
+      {inView.map((page) => <Link key={page.href} href={page.href} className="btn btn--ghost">{page.label}</Link>)}
+    </nav>
+  );
 }
 
 /** The "Not known whether ..." lines setBarrierReportHandled shows after a lost reply or a server error. */
@@ -1229,6 +1246,7 @@ const PREVIOUS_ATHLETE_SEND_FAILED =
   'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
 
 export default function CoachWorkspace() {
+  const newLook = useRoomLook('coachHome') === 'new';
   const [activeTab, setActiveTab] = useState<TabID>('dashboard');
   const activeTabLabel = COACH_TABS.find((tab) => tab.id === activeTab)?.label ?? 'Dashboard';
   const [coachAccountId, setCoachAccountId] = useState('');
@@ -3365,6 +3383,7 @@ export default function CoachWorkspace() {
       // a decision or notes changed while the save was out stay, both of them
       // (WRONGREC-1 PR b).
       if (stillOnSubmitted()) {
+        playGymSound('stamp');
         const current = reviewFormRef.current;
         if (current.decision === sentDecision && current.notes === sentNotes) {
           setReviewDecision('approved');
@@ -3619,14 +3638,71 @@ export default function CoachWorkspace() {
     const row = Array.from(document.querySelectorAll<HTMLElement>('[data-roster-athlete-id]'))
       .find((candidate) => candidate.dataset.rosterAthleteId === athleteId);
     if (row) {
+      // In the new look the roster is in a drawer, and a row in a closed one cannot take focus.
+      row.closest('details')?.setAttribute('open', '');
       row.scrollIntoView({ behavior: 'smooth', block: 'center' });
       row.focus({ preventScroll: true });
     }
   };
 
-  return (
-    <div className="text-[color:var(--bone-200)]">
-      <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
+  /* What the floor board draws, the same for both looks. */
+  const floorProps: CoachFloorFocusProps = {
+    athletes: athletes.map((athlete) => ({
+      id: athlete.id,
+      name: athlete.name,
+      readiness: athlete.readiness,
+      unvalidatedReading: contextualReadiness.some((entry) => entry.athleteId === athlete.id),
+      checkedInToday: checkedInToday.has(athlete.id),
+      // The roster row says "Not your athlete" from the register's
+      // coverage; the floor says it from the same place, or from the
+      // faces read when that is all there is.
+      isMine: athlete.isMine === false || athlete.attendance === 'NotCovered' ? false : athlete.isMine,
+      isInactive: athlete.inactive === true,
+    })),
+    readinessState: readinessFeedState,
+    athletesState: athletesLoading ? 'loading' : athletesError ? 'error' : 'loaded',
+    athletesError,
+    onSelectAthlete: showAthleteOnRoster,
+    sessionState: liveRunState === 'unavailable' ? 'error' : liveRunState,
+    sessionLive: liveRunState === 'loaded' && liveRun !== null,
+    sessionPaused: liveRun?.is_paused ?? false,
+    everythingElseHref: '#coach-dashboard-details',
+    classBoard,
+    accountRead,
+    stepsBoard,
+    onRetrySteps: retryStepsBoard,
+    stepsReading: stepsRead.reading || liveReading,
+    register: registerRead,
+    floor: floorRead.names,
+    todayPresent,
+    shownClass,
+    day: boardDay,
+    saying: homeSaying,
+    liveRead: liveRun ? {
+      currentBlockId: liveRun.current_block_id ?? null,
+      elapsedSeconds: liveRun.elapsed_seconds,
+      readAt: liveReadAt,
+      mayBeOld: liveRunMayBeOld,
+      openGym: !liveRun.class_id,
+      planned: liveRun.script_id !== null,
+    } : null,
+    stepsPlan: stepsRead.read?.state === 'loaded' ? stepsRead.read.plan : null,
+    onRetryReads: () => {
+      reloadLiveRun();
+      reloadReadiness();
+      reloadClasses();
+      floorRead.reload();
+      if (accountRead === 'failed' && !accountRetrying) {
+        setAccountRetrying(true);
+        void loadAccount();
+      }
+    },
+    readsRetrying: liveReading || scheduleReading || accountRetrying || floorRead.reading,
+  };
+  /* THE PARTS OF THE PAGE, in the order the old look draws them. Each is drawn once, here; the two looks at the foot
+     of this function only put them in different places. */
+  const masthead = (
+    <>
         {/* HEADER */}
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
           <div>
@@ -3665,7 +3741,10 @@ export default function CoachWorkspace() {
               at that size on leather it also sat under the contrast floor Law
               3 exists to hold. */}
         </div>
-
+    </>
+  );
+  const tabRow = (
+    <>
         {/* TAB NAVIGATION -- directly under the masthead (app scrub CF-03,
             lane 6C7 7a-2). It sat below the safety lists, the notices and the
             Coach Standard, so the tabs were the last thing on the first screen
@@ -3706,7 +3785,10 @@ export default function CoachWorkspace() {
             ))}
           </div>
         </div>
-
+    </>
+  );
+  const needsYouStrip = (
+    <>
         {/* NEEDS YOU NOW, THE HOME'S STRIP (stage 2 section 3.4 row 11; Q6 = A;
             lane 6C7 7b): the board's card, moved to the top of the home and
             widened with a count per list. On the home only, like the card. */}
@@ -3718,63 +3800,10 @@ export default function CoachWorkspace() {
             painWindowDays={painRead.windowDays}
           />
         )}
-
-        {activeTab === 'dashboard' && (
-          <CoachFloorFocus
-            athletes={athletes.map((athlete) => ({
-              id: athlete.id,
-              name: athlete.name,
-              readiness: athlete.readiness,
-              unvalidatedReading: contextualReadiness.some((entry) => entry.athleteId === athlete.id),
-              checkedInToday: checkedInToday.has(athlete.id),
-              // The roster row says "Not your athlete" from the register's
-              // coverage; the floor says it from the same place, or from the
-              // faces read when that is all there is.
-              isMine: athlete.isMine === false || athlete.attendance === 'NotCovered' ? false : athlete.isMine,
-              isInactive: athlete.inactive === true,
-            }))}
-            readinessState={readinessFeedState}
-            athletesState={athletesLoading ? 'loading' : athletesError ? 'error' : 'loaded'}
-            athletesError={athletesError}
-            onSelectAthlete={showAthleteOnRoster}
-            sessionState={liveRunState === 'unavailable' ? 'error' : liveRunState}
-            sessionLive={liveRunState === 'loaded' && liveRun !== null}
-            sessionPaused={liveRun?.is_paused ?? false}
-            everythingElseHref="#coach-dashboard-details"
-            classBoard={classBoard}
-            accountRead={accountRead}
-            stepsBoard={stepsBoard}
-            onRetrySteps={retryStepsBoard}
-            stepsReading={stepsRead.reading || liveReading}
-            register={registerRead}
-            floor={floorRead.names}
-            todayPresent={todayPresent}
-            shownClass={shownClass}
-            day={boardDay}
-            saying={homeSaying}
-            liveRead={liveRun ? {
-              currentBlockId: liveRun.current_block_id ?? null,
-              elapsedSeconds: liveRun.elapsed_seconds,
-              readAt: liveReadAt,
-              mayBeOld: liveRunMayBeOld,
-              openGym: !liveRun.class_id,
-              planned: liveRun.script_id !== null,
-            } : null}
-            stepsPlan={stepsRead.read?.state === 'loaded' ? stepsRead.read.plan : null}
-            onRetryReads={() => {
-              reloadLiveRun();
-              reloadReadiness();
-              reloadClasses();
-              floorRead.reload();
-              if (accountRead === 'failed' && !accountRetrying) {
-                setAccountRetrying(true);
-                void loadAccount();
-              }
-            }}
-            readsRetrying={liveReading || scheduleReading || accountRetrying || floorRead.reading}
-          />
-        )}
-
+    </>
+  );
+  const safetyLists = (
+    <>
         {/* ATHLETE PAIN REPORTS -- deliberately outside the tab switch and above
             everything else on the page but the tab row and, on the Dashboard,
             the Needs You Now strip and the floor board (the strip pages
@@ -3796,7 +3825,7 @@ export default function CoachWorkspace() {
             OW25-48 A: "Medical-stop mark only for a medical stop"). --locked is
             the medical stop, and no escalation source is one; each card's badge
             still names its severity. */}
-        <section id="coach-safety-escalations" aria-live="polite" className="mat-leather rounded-[var(--r-lg)] border-2 border-[color:var(--restricted)] p-[var(--s4)] space-y-[var(--s3)]">
+        <section data-kept="" id="coach-safety-escalations" aria-live="polite" className="mat-leather rounded-[var(--r-lg)] border-2 border-[color:var(--restricted)] p-[var(--s4)] space-y-[var(--s3)]">
           <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
             <h2 className="font-mono text-[length:var(--t-sm)] font-bold uppercase tracking-[0.12em] text-[var(--restricted-ink)]">
               Safety Escalations
@@ -3858,7 +3887,7 @@ export default function CoachWorkspace() {
 
                     {escalation.status === 'open' && boardShown ? (
                       <p className="t-data text-[color:var(--bone-300)]">
-                        Open. Acknowledge it from Needs You Now at the top of the page.
+                        Open. Acknowledge it from Needs You Now, above.
                       </p>
                     ) : escalation.status === 'open' ? (
                       // The armed second press, as on the board (#1678, F-129).
@@ -4021,13 +4050,19 @@ export default function CoachWorkspace() {
             </div>
           )}
         </section>
-
+    </>
+  );
+  const jobs = (
+    <>
         {/* THE FOUR JOBS AND MORE (stage 2 3.9; lane 6C7 7a-2). On the home
             only, below the safety lists, which keep their place above
             everything but the floor board until 7b's needs-you strip; the
             notices and the Coach Standard follow them. */}
         {activeTab === 'dashboard' && <CoachHomeJobs />}
-
+    </>
+  );
+  const notices = (
+    <>
         {/* Announcements are pinned notes from the office: paper, not another
             leather panel. .mat-paper sets its own dark ink so the text does not
             inherit bone-on-bone (the old bg-[--bone-200] wrapper did exactly
@@ -4044,7 +4079,10 @@ export default function CoachWorkspace() {
           heading="From the Gym"
           className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
         />
-
+    </>
+  );
+  const standing = (
+    <>
         <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
           <p className="t-eyebrow">Coach Standard</p>
           <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">Lead with discipline, protect the culture, and model the grind. The room rises when the coach stays locked in.</p>
@@ -4057,7 +4095,10 @@ export default function CoachWorkspace() {
             above stay as they are; beside the session-status line, which the panel
             below carries on every tab but the Dashboard. */}
         <OnTheFloorStaffLine read={floorRead} />
-
+    </>
+  );
+  const summary = (
+    <>
         {/* ROLE SUMMARY PANEL -- not on the Dashboard, where the floor
             board's gauges and the tiles below already give each count. */}
         {!boardShown && (
@@ -4082,18 +4123,16 @@ export default function CoachWorkspace() {
           assignmentsDue={shadowQueueUnavailable ? null : assignmentsDue}
         />
         )}
-
-        {/* TAB CONTENT */}
-        <div className="space-y-6">
-          {/* DASHBOARD */}
-          {activeTab === 'dashboard' && (
-            <div className="space-y-6 animate-fadeIn">
+    </>
+  );
+  const readinessTiles = (
+    <>
               {/* Quick Actions and the Clinic row left the Dashboard for the
                   four jobs above (stage 2 section 3.4 rows 21 and 22; lane 6C7
                   7a-2): each of their pages is in Class, Plan or Safety. */}
 
               <section className="grid gap-[var(--s3)] md:grid-cols-3">
-                <article className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
+                <article data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
                   <p className="t-eyebrow">Readiness Alerts</p>
                   {readinessTrackingAvailable ? (
                     <>
@@ -4139,7 +4178,7 @@ export default function CoachWorkspace() {
                     </>
                   )}
                 </article>
-                <article className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
+                <article data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] px-[var(--s4)] py-[var(--s3)]">
                   <p className="t-eyebrow">Injury Flags</p>
                   {injuryTrackingAvailable ? (
                     <>
@@ -4150,7 +4189,7 @@ export default function CoachWorkspace() {
                     <>
                       <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-400)]">Not tracked</p>
                       <p className="t-muted">No backend injury feed yet -- do not read this as &quot;no injuries&quot;</p>
-                      <p className="t-muted mt-[var(--s2)]">Pain an athlete reported themselves is a separate feed, at the top of this page.</p>
+                      <p className="t-muted mt-[var(--s2)]">Pain an athlete reported themselves is a separate feed, higher up this page.</p>
                     </>
                   )}
                 </article>
@@ -4175,7 +4214,10 @@ export default function CoachWorkspace() {
                   )}
                 </article>
               </section>
-
+    </>
+  );
+  const dashboardHelp = (
+    <>
               <HelpPanel
                 title="Coach Dashboard"
                 description="Overview of your session status, athlete roster, and immediate action items."
@@ -4191,8 +4233,10 @@ export default function CoachWorkspace() {
                   'Overlooking RED readiness athletes'
                 ]}
               />
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+    </>
+  );
+  const todaysSession = (
+    <>
                 {/* Session Status.
 
                     Two real feeds, kept apart on purpose. The live run
@@ -4368,7 +4412,10 @@ export default function CoachWorkspace() {
                   coachAccountId={coachAccountId}
                   onRunStale={loadLiveRun}
                 />
-
+    </>
+  );
+  const rosterAndPicked = (
+    <>
                 {/* Athlete Roster */}
                 <div className={ui.panelSpaced}>
                   <h3 className="t-eyebrow">Athlete Roster</h3>
@@ -4691,7 +4738,7 @@ export default function CoachWorkspace() {
                     reported". Nothing here is ranked, coloured by value,
                     averaged or turned into a band -- the number and its
                     shared words are the whole claim. */}
-                <section
+                <section data-kept=""
                   aria-labelledby="coach-wellness-check-in-heading"
                   className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]"
                 >
@@ -5040,7 +5087,10 @@ export default function CoachWorkspace() {
                     />
                   </div>
                 )}
-
+    </>
+  );
+  const openTasks = (
+    <>
                 {/* Open Tasks */}
                 <div className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
                   <h3 className="t-eyebrow">Open Tasks</h3>
@@ -5076,10 +5126,10 @@ export default function CoachWorkspace() {
                     ))}
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
-
+    </>
+  );
+  const otherTabs = (
+    <>
           {/* THE "ATHLETE FLOOR PLANS" TAB IS GONE, and honestly rather than
               quietly. Every plan it listed was auto-generated at athlete
               check-in from the readiness slider -- an unvalidated 1-10
@@ -5149,7 +5199,7 @@ export default function CoachWorkspace() {
                     document_ref, and /api/pilot/credentials/document is the
                     single path to the file. The band is the server's own
                     derivation, displayed, never recomputed here. */}
-                <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+                <div data-kept="" className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
                   <h3 className="t-eyebrow">Current Certifications</h3>
 
                   {credentialsState === 'loading' && (
@@ -5475,7 +5525,7 @@ export default function CoachWorkspace() {
                 chatContext="Coach Workspace"
               />
 
-              <div className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+              <div data-kept="" className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
                 <h3 className="t-eyebrow">SHADOW Coach Assistant</h3>
                 <p className="t-body text-[color:var(--bone-400)]">Ask questions about session management, athlete readiness, goals, tasks, or coaching strategy.</p>
               </div>
@@ -5621,7 +5671,7 @@ export default function CoachWorkspace() {
 
           {/* FILM STUDY */}
           {activeTab === 'film-study' && (
-            <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)] animate-fadeIn">
+            <div data-kept="" className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)] animate-fadeIn">
               {/* Human film study is BUILT. Per-skill machine scoring is not,
                   and is parked by owner decision.
 
@@ -5839,6 +5889,66 @@ export default function CoachWorkspace() {
               </div>
             </div>
           )}
+    </>
+  );
+
+  if (newLook) {
+    // What the closed drawer holds that a coach would open it for, on its front.
+    const alerts = readinessTrackingAvailable ? redReadinessCount + yellowReadinessCount : 0;
+    const moreWaiting = shadowQueueTotal !== null && shadowQueueTotal > shadowQueue.length;
+    const workOpen = [
+      readinessFeedState === 'error' ? 'Not read: readiness' : alerts > 0 && `Readiness alerts: ${alerts}`,
+      shadowQueueUnavailable ? 'The review queue could not be read' : reviewsNeeded > 0 && `Open reviews: ${reviewsNeeded}${moreWaiting ? '+' : ''}`,
+    ].filter(Boolean).join('. ') || 'The counts, and the work still open';
+    return (
+      <CoachHomeRoom
+        tab={activeTab}
+        top={boardShown ? <CoachHomeBoard floor={floorProps} counts={needsYouCounts} /> : masthead}
+        needsYou={{ name: 'Needs you', holds: needsWords(needsYouCounts).words, body: <>{needsYouStrip}{safetyLists}<SafetyPages /></> }}
+        notices={notices}
+        tabRow={tabRow}
+        folds={boardShown ? [
+          { name: 'Athletes', holds: 'The roster, and whoever you pick from it', body: <div className="space-y-6">{rosterAndPicked}</div>, open: athleteChosenByCoach },
+          { name: "Today's session", holds: "What is running, today's classes and the gym TVs", body: <div className="grid grid-cols-1 md:grid-cols-2 gap-6">{todaysSession}</div> },
+          { name: 'Readiness, reviews and tasks', holds: workOpen, body: <>{readinessTiles}{openTasks}</> },
+          { name: 'Every page, by job', holds: 'Class, athletes, plan, safety and more', body: jobs },
+        ] : []}
+        foot={<>{boardShown && dashboardHelp}{standing}<WorkAxis /></>}
+      >
+        {summary}
+        {otherTabs}
+      </CoachHomeRoom>
+    );
+  }
+
+  return (
+    <div className="text-[color:var(--bone-200)]">
+      <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
+        {masthead}
+        {tabRow}
+        {needsYouStrip}
+        {boardShown && <CoachFloorFocus {...floorProps} />}
+        {safetyLists}
+        {jobs}
+        {notices}
+        {standing}
+        {summary}
+
+        {/* TAB CONTENT */}
+        <div className="space-y-6">
+          {/* DASHBOARD */}
+          {boardShown && (
+            <div className="space-y-6 animate-fadeIn">
+              {readinessTiles}
+              {dashboardHelp}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {todaysSession}
+                {rosterAndPicked}
+                {openTasks}
+              </div>
+            </div>
+          )}
+          {otherTabs}
         </div>
 
         {/* The four words, at the foot of the page. See WorkAxis for why this

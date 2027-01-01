@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -8,6 +8,10 @@ import { gymDayIso } from '@/src/lib/gymTime';
 import WorkAxis from '@/components/WorkAxis';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import { useRoomLook } from '@/components/look/roomLook';
+import { playGymSound } from '@/components/useGymSound';
+
+import s from './MagnetBoard.module.css';
 
 // Today's floor (modules 121 + 123): the room split for the people who
 // actually showed up. Groups may carry a station (a circuit) or not (small
@@ -39,7 +43,18 @@ interface AthleteOption {
 
 const today = () => gymDayIso(new Date()) ?? new Date().toISOString().slice(0, 10);
 
+/** The chosen day: who is where. In the new look all of it hangs on the board. */
+const OnTheBoard = ({ on, children }: { readonly on: boolean; readonly children: ReactNode }) =>
+  on ? <div className={s.steel} data-paper>{children}</div> : <>{children}</>;
+
 export default function FloorGroupsPage() {
+  // THE MAGNET BOARD (MagnetBoard.module.css) or the page from before it: one
+  // drawing, dressed twice, so no word, control or refusal can differ.
+  const newLook = useRoomLook('coachGroups') === 'new';
+  const hang = (old: string, board: string, paper = false) =>
+    newLook ? { className: board, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const size = (name: string) => (newLook ? undefined : { fontSize: `var(--${name})` });
+
   const [plans, setPlans] = useState<PlanRow[]>([]);
   const [groups, setGroups] = useState<GroupRow[]>([]);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
@@ -180,6 +195,7 @@ export default function FloorGroupsPage() {
       rotation_minutes: rotation === '' ? undefined : Number(rotation),
     }, 'Unable to start the floor plan.');
     if (!result?.item?.plan_id) return;
+    playGymSound('chalk');
     setPlanForm({ plan_on: today(), title: '', rotation_minutes: '' });
     // The coach may pick another day while the list re-reads; the new plan
     // is chosen only if they have not (WRONGREC-1).
@@ -207,6 +223,7 @@ export default function FloorGroupsPage() {
       rotation_order: groupForm.station_name.trim() === '' ? undefined : groups.length + 1,
     }, 'Unable to add the group.');
     if (!result) return;
+    playGymSound('chalk');
     setGroupForm({ group_name: '', station_name: '', focus: '' });
     await reloadGroups(selectedPlanId);
   };
@@ -223,6 +240,7 @@ export default function FloorGroupsPage() {
     if (result?.groups && pickedPlan.current === placedOn) {
       groupsAnswer.current += 1;
       setGroups(result.groups);
+      playGymSound('chalk');
     }
     setPlaceAthleteId('');
   };
@@ -239,6 +257,7 @@ export default function FloorGroupsPage() {
     if (result?.groups) {
       groupsAnswer.current += 1;
       setGroups(result.groups);
+      playGymSound('chalk');
     } else if (!result) {
       // Refused (for example the athlete was moved on another screen): the
       // error stays and the list is read again, so it shows where they are.
@@ -257,10 +276,10 @@ export default function FloorGroupsPage() {
           be told where to go. It is not desk work and it is not planned the
           night before. */}
       <main data-surface="kiosk" className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...hang('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Today&rsquo;s Floor</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={size('t-xl')}>Today&rsquo;s Floor</h1>
             <ClusterNav cluster="planning" />
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               The room split for whoever showed up. Add groups with stations for a circuit, or
@@ -279,9 +298,9 @@ export default function FloorGroupsPage() {
             </div>
           )}
 
-          <section className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-            <h2 className="t-label mb-[var(--s3)]">Start a floor plan</h2>
-            <div className="grid gap-[var(--s3)] md:grid-cols-3">
+          <section {...hang('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.slip, true)}>
+            <h2 {...hang('t-label mb-[var(--s3)]', s.name)}>Start a floor plan</h2>
+            <div {...hang('grid gap-[var(--s3)] md:grid-cols-3', s.fields)}>
               <div className="field">
                 <label className="t-label" htmlFor="plan-date">Day</label>
                 <input id="plan-date" type="date" className="input" value={planForm.plan_on}
@@ -305,13 +324,14 @@ export default function FloorGroupsPage() {
             </div>
           </section>
 
+          <OnTheBoard on={newLook}>
           {loading ? (
-            <div className="flex justify-center py-[var(--s6)]">
+            <div {...hang('flex justify-center py-[var(--s6)]', s.wait)}>
               <span className="working">Loading floor plans...</span>
             </div>
           ) : (
             <>
-              <div className="field mb-[var(--s4)] md:max-w-sm">
+              <div {...hang('field mb-[var(--s4)] md:max-w-sm', `field ${s.day}`)}>
                 <label className="t-label" htmlFor="plan-picker">Floor plan</label>
                 {/* Held while a write is out, so its answer lands under its own plan (WRONGREC-1). */}
                 <select id="plan-picker" className="select" value={selectedPlanId ?? ''} disabled={busy}
@@ -330,7 +350,7 @@ export default function FloorGroupsPage() {
               </div>
 
               {selectedPlanId && groupsUnreadable && (
-                <p className="t-body mb-[var(--s3)]" role="alert" data-testid="groups-unreadable">
+                <p {...hang('t-body mb-[var(--s3)]', `${s.word} ${s.unread}`)} role="alert" data-testid="groups-unreadable">
                   The groups for this day could not be read, so this page cannot show who is where.
                   Pick the day again to retry.
                 </p>
@@ -338,14 +358,14 @@ export default function FloorGroupsPage() {
 
               {selectedPlanId && !groupsUnreadable && (
                 <>
-                  <p className="t-data mb-[var(--s3)]" style={{ fontSize: 'var(--t-xs)' }}>
+                  <p {...hang('t-data mb-[var(--s3)]', s.word)} style={size('t-xs')}>
                     {groups.length === 0
                       ? 'No groups yet — add one with a station for a circuit, or without for small groups.'
                       : isCircuit ? 'Circuit day (stations set)' : 'Small-group day (no stations)'}
                   </p>
 
-                  <section className="mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]">
-                    <div className="grid gap-[var(--s3)] md:grid-cols-3">
+                  <section {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]', s.add)}>
+                    <div {...hang('grid gap-[var(--s3)] md:grid-cols-3', s.fields)}>
                       <div className="field">
                         <label className="t-label" htmlFor="group-name">Group name</label>
                         <input id="group-name" className="input" value={groupForm.group_name}
@@ -370,7 +390,7 @@ export default function FloorGroupsPage() {
                   </section>
 
                   {groups.length > 0 && athletesUnreadable && (
-                    <p className="t-body mb-[var(--s3)]" role="status">
+                    <p {...hang('t-body mb-[var(--s3)]', `${s.word} ${s.unread}`)} role="status">
                       The athlete list could not be read.{' '}
                       <button type="button" className="btn btn--ghost" onClick={() => void loadAthletes()}>
                         Try again
@@ -379,7 +399,7 @@ export default function FloorGroupsPage() {
                   )}
 
                   {groups.length > 0 && (
-                    <div className="field mb-[var(--s3)] md:max-w-sm">
+                    <div {...hang('field mb-[var(--s3)] md:max-w-sm', `field ${s.hand}`)}>
                       <label className="t-label" htmlFor="place-athlete">Athlete to place</label>
                       <select id="place-athlete" className="select" value={placeAthleteId}
                         onChange={(e) => setPlaceAthleteId(e.target.value)}>
@@ -393,11 +413,11 @@ export default function FloorGroupsPage() {
                     </div>
                   )}
 
-                  <ul className="space-y-[var(--s2)]">
+                  <ul {...hang('space-y-[var(--s2)]', s.lanes)}>
                     {groups.map((group) => (
-                      <li key={group.group_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
-                        <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                          <span className="t-body font-semibold text-[color:var(--bone-100)]">{group.group_name}</span>
+                      <li key={group.group_id} {...hang('mat-leather rounded-[var(--r-md)] p-[var(--s3)]', s.lane)}>
+                        <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.head)}>
+                          <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.strip)}>{group.group_name}</span>
                           {group.station_name ? (
                             <span className="badge badge--monitor">
                               <i aria-hidden="true">◉</i>
@@ -407,18 +427,18 @@ export default function FloorGroupsPage() {
                             <span className="badge badge--filed"><i aria-hidden="true">▣</i>small group</span>
                           )}
                           {group.focus ? (
-                            <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>{group.focus}</span>
+                            <span {...hang('t-data', s.focus)} style={size('t-xs')}>{group.focus}</span>
                           ) : null}
-                          <button type="button" className="btn btn--ghost" disabled={busy || !placeAthleteId}
+                          <button type="button" className={newLook ? `btn ${s.put}` : 'btn btn--ghost'} disabled={busy || !placeAthleteId}
                             onClick={() => void handlePlace(group.group_id)}>
                             Place here
                           </button>
                         </div>
-                        <ul className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
+                        <ul {...hang('mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]', s.tags)}>
                           {group.members.length === 0 ? (
-                            <li className="t-body" style={{ fontSize: 'var(--t-sm)' }}>Nobody placed yet.</li>
+                            <li {...hang('t-body', s.nobody)} style={size('t-sm')}>Nobody placed yet.</li>
                           ) : group.members.map((member) => (
-                            <li key={member.athlete_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                            <li key={member.athlete_id} {...hang('t-body', s.nameplate)} style={size('t-sm')}>
                               {member.athlete_name}
                               <button type="button" className="btn btn--ghost" disabled={busy}
                                 onClick={() => void handleRemove(member.athlete_id, group.group_id)}>
@@ -434,8 +454,9 @@ export default function FloorGroupsPage() {
               )}
             </>
           )}
+          </OnTheBoard>
 
-          <div className="mt-[var(--s5)]">
+          <div {...hang('mt-[var(--s5)]', s.doors)}>
             <BackHome />
           </div>
 

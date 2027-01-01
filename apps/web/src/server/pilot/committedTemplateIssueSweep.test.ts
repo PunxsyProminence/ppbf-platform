@@ -237,39 +237,15 @@ const COACH_RUN: Record<string, number[]> = {
   // Lane N72 batch 2 (2026-12-17) did the same for 9 more, which left this list too.
   // Lane BT-1 (2026-12-17) linked every step of the 14 Block Templates pages to library drills, so they left this list.
   // Lane CAMP-1 (2026-12-17) linked every step of the eight-week camp's bout-day page to library drills, so it left this list.
-  wtp_010bb6fbf7c731: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Thursday
-  wtp_060d401d23d474: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Tuesday
-  wtp_06679961df65bb: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Friday
-  wtp_08589f20aec776: [1], // Phase 1 — Foundation / Novice — Scenario A Saturday
-  wtp_08e72f7394aefe: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Tuesday
-  wtp_10c6082f9d5089: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Wednesday
-  wtp_15fd46693aae7e: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Saturday
-  wtp_1745f8a78ac098: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Saturday
-  wtp_1881d8b08576e5: [1, 2], // Phase 3 — Advanced — Peak-specific week Sunday
-  wtp_1e77dabdfa54f8: [1], // Phase 1 — Foundation / Novice — Scenario A Wednesday
-  wtp_23849b29f8592f: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Sunday
-  wtp_2759a2e4865091: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Monday
-  wtp_305c9d8653ae3c: [1], // Phase 1 — Foundation / Novice — Scenario A Friday
+  // Lane WORKOUTS-1 (2026-12-28) linked every step of the 7 First 90 Days pages to library drills, so they left this list.
+  // Lane WORKOUTS-2 (2026-12-28) did the same for the 7 Phase 1 Scenario A pages.
+  // Lane WORKOUTS-3 (2026-12-29) did the same for the 7 Phase 3 camp-week pages.
+  // Lane WORKOUTS-4 (2026-12-29) did the same for the 7 Phase 4 mid-camp pages.
   wtp_4d5eb0ed94d617: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Friday
-  wtp_588adc80b308df: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Monday
-  wtp_58f38298573058: [1], // Phase 1 — Foundation / Novice — Scenario A Thursday
-  wtp_5df3589b9085d2: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Sunday
-  wtp_650f015252583e: [1], // Phase 1 — Foundation / Novice — Scenario A Monday
-  wtp_66bc4949709320: [1], // Phase 1 — Foundation / Novice — Scenario A Tuesday
-  wtp_6bd117a9ae1263: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Thursday
   wtp_6bdab8e5169726: [1], // Phase 1 — Foundation / Novice — Scenario B Monday
-  wtp_70dc2415bd2c93: [1, 2], // Phase 3 — Advanced — Peak-specific week Saturday
-  wtp_7e4b1fcacf2a9b: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Tuesday
-  wtp_84cb2cf887a94a: [1], // Phase 1 — Foundation / Novice — Scenario A Sunday
-  wtp_aa6e79d35d0ec7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Wednesday
-  wtp_b52e6a56afea4b: [1, 2], // Phase 4 — Elite / Champion-tier — Mid-camp week Wednesday
   wtp_b604cd74564a8c: [1, 2], // Phase 1 — Foundation / Novice — Scenario B Tuesday
-  wtp_c90799996823b7: [1], // The First 90 Days — A Concrete Start — Weeks 1–4 Friday
-  wtp_cfa42f86002f98: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Thursday
-  wtp_e33a4f20bca215: [1, 2, 3, 4, 5, 6], // The First 90 Days — A Concrete Start — Weeks 1–4 Monday
   wtp_e3aa9cda9f1675: [1, 2], // Phase 1 — Foundation / Novice — Scenario C Monday
   wtp_f3d74ccca9cc85: [1, 2, 3], // 8-Week Non-Contact Boxing Pilot Program — Friday Protocol
-  wtp_f448464103ec0a: [1, 2, 3], // Phase 3 — Advanced — Peak-specific week Friday
 };
 
 /**

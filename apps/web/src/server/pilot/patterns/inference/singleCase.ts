@@ -31,6 +31,7 @@
  */
 
 import { assertPatternInferencePolicy, type PatternInferencePolicy } from './policy';
+import { tieBand } from './recurrence';
 
 /**
  * Which way is better. A fault behaviour improves by becoming LESS frequent,
@@ -502,7 +503,12 @@ export function conservativeDualCriterion(
   const sxx = baseline.reduce((sum, _value, x) => sum + (x - xMean) ** 2, 0);
   const slope = baseline.reduce((sum, value, x) => sum + (x - xMean) * (value - mean), 0) / sxx;
   const shift = (direction === 'decrease' ? -1 : 1) * rule.shiftSd * sd;
-  const beyond = (value: number, line: number) => (direction === 'decrease' ? value < line : value > line);
+  // A point on a line is not beyond it. The lines are averages of rounded rates, so an exact tie can come out a last bit to
+  // either side: within tieBand of a line a point is on it. On 8.5 million made-up comparisons (5 to 18 classes before, 3 to 20
+  // chances each) rounding was at most 6.2e-16, and no point truly off its line came nearer than 2e-7. Two averages of three
+  // classes of up to 20 chances are equal or at least 3.0e-8 apart (worked out exactly).
+  const beyond = (value: number, line: number) => (
+    direction === 'decrease' ? value < line - tieBand(line) : value > line + tieBand(line));
 
   const pointsBeyondBothLines = after.filter((value, index) => {
     const trendLine = mean + slope * (n + index - xMean) + shift;
