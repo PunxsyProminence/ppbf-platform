@@ -110,7 +110,7 @@ describe('POST /api/pilot/admin/staff', () => {
   test('an address the ask does find is answered as asked, and is written nowhere else', async () => {
     staffRows({ byEmail: login() });
     currentClient.query.mockImplementation(async (sql: string) => {
-      if (sql.includes('for no key update')) return { rows: [{ account_id: 'acct-x', at_home: false, askable: true }] };
+      if (sql.includes('for no key update')) return { rows: [{ account_id: 'acct-x', email: ADDRESS, at_home: false, askable: true }] };
       return { rows: [], rowCount: sql.includes('insert into pilot.gym_invitations') ? 1 : 0 };
     });
     expect(await send(inviteStaff, invite)).toEqual({ status: 202, body: { ok: true, invited: true, role: 'coach', login_email: ADDRESS } });

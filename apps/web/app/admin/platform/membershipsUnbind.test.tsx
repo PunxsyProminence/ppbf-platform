@@ -166,8 +166,28 @@ describe('Gym Membership', () => {
     expect(membership().getByText(/^Sets one account/).textContent).toBe(
       'Sets one account\'s role in the selected gym and switches its membership on or off. The account\'s own role'
         + ' and gym become these, it is switched on or off with them, and they are signed out on every device.'
-        + ' A membership it holds in another gym is left as it is.',
+        + ' A membership it holds in another gym is left as it is.'
+        + ' Someone active in another gym is asked instead: nothing changes until they accept.',
     );
+  });
+
+  test('someone another gym has is said to be asked, on both forms, and never to be in the gym', async () => {
+    mountDesk((_url, body) => jsonResponse({ ok: true, invited: true, role: body.role }));
+    await chooseGym();
+    const asked = (who: string, role: string) =>
+      `${who} belongs to another gym, so they have been asked to join Punxsy Prominence as ${role}. They are not in it until they accept`;
+
+    fillMembership('acct-7');
+    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
+    fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
+    expect(await screen.findByRole('status')).toHaveTextContent(asked('acct-7', 'Coach'));
+    expect(screen.getByRole('status')).not.toHaveTextContent(/membership on|signed out/);
+
+    fireEvent.change(screen.getByPlaceholderText('name@example.org'), { target: { value: 'coach@example.org' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add To Gym' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Press again: add/ }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(asked('coach@example.org', 'Organization Admin')));
+    expect(screen.queryByText(/is now organization admin/)).toBeNull();
   });
 
   test('nothing can be pressed before a gym is chosen', async () => {

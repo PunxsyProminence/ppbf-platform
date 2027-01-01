@@ -1833,6 +1833,9 @@ async function refuseIfAthleteLogin(client: PoolClient, accountId: string, organ
   }
 }
 
+/** The route asks the person instead (gymInvitations.ts); the message is for when it cannot. */
+export const MUST_ACCEPT_FIRST = 'MUST_ACCEPT_FIRST';
+
 export async function upsertOrganizationMembership(accountId: string, organizationId: string, role: PilotRole, activeFlag: boolean): Promise<void> {
   await withTransaction(async (client) => {
     // LOCK ORDER: THE ACCOUNT ROW, THEN ITS MEMBERSHIP -- the order
@@ -1887,6 +1890,28 @@ export async function upsertOrganizationMembership(accountId: string, organizati
         'Conflict: this person is a guardian in another gym, and one login cannot be used in two gyms yet. Nothing was changed.',
         'GUARDIAN_IN_ANOTHER_GYM',
       );
+    }
+
+    // Nobody who is active in another gym is put in this one without their own
+    // yes, by the platform owner either (OD-2026-12-31-002). Someone no other
+    // gym uses, or whose login is off, could not answer: added as before.
+    if (activeFlag) {
+      const asking = await client.query(
+        `select 1 from pilot.accounts a
+          where a.account_id = $1 and a.organization_id <> $2 and a.active_flag and not ${accountDeletedSql('a')}
+            and not exists (select 1 from pilot.organization_memberships
+                             where account_id = $1 and organization_id = $2 and active_flag)
+            and exists (select 1 from pilot.organization_memberships om
+                          join pilot.organizations o on o.organization_id = om.organization_id and o.status = 'active'
+                         where om.account_id = $1 and om.organization_id <> $2 and om.active_flag)`,
+        [accountId, organizationId],
+      );
+      if (asking.rows.length > 0) {
+        throw new ConflictError(
+          'Conflict: this person belongs to another gym, so they join this one only by accepting, and this login cannot be asked. Nothing was changed.',
+          MUST_ACCEPT_FIRST,
+        );
+      }
     }
 
     await client.query(

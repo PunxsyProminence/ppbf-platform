@@ -704,7 +704,16 @@ describe('session revocation regressions (real database, real application code)'
 
     // Grant this same account a new, higher-privilege membership in a
     // different organization.
-    await auth.upsertOrganizationMembership('coach-cross-org-1', 'org-B-inherit', 'organization_admin', true);
+    // While org A has them, that waits for their own yes (OD-2026-12-31-002),
+    // and the session goes on as what it was.
+    const grant = () => auth.upsertOrganizationMembership('coach-cross-org-1', 'org-B-inherit', 'organization_admin', true);
+    await expect(grant()).rejects.toMatchObject({ code: auth.MUST_ACCEPT_FIRST });
+    expect(await auth.resolvePrincipal(requestWithSessionCookie(loginA!.token))).toMatchObject({ organizationId: 'org-A-inherit', role: 'coach' });
+    // Once org A has let them go, the grant is made, and org A taking them back wakes nothing.
+    const inOrgA = (on: boolean) => rawQuery('update pilot.organization_memberships set active_flag = $2 where account_id = $1 and organization_id = $3', ['coach-cross-org-1', on, 'org-A-inherit']);
+    await inOrgA(false);
+    await grant();
+    await inOrgA(true);
 
     // The old org-A session is revoked -- it can never resolve again, so it
     // can never be observed carrying the organization_admin role granted in

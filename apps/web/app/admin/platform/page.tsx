@@ -178,6 +178,12 @@ async function postJson(path: string, body: Record<string, unknown>): Promise<Re
   return payload;
 }
 
+/** They belong to another gym: asked, not added (OD-2026-12-31-002). */
+function askedWords(who: string, role: string, gym: string): string {
+  const label = INVITABLE_ROLES.find((option) => option.value === role)?.label ?? role;
+  return `${who} belongs to another gym, so they have been asked to join ${gym} as ${label}. They are not in it until they accept, and nothing was sent: tell them to sign in and press the gym's name at the top of the page.`;
+}
+
 function metricLabel(metric: CountMetric): string {
   if (metric.status === 'available') {
     return String(metric.count);
@@ -348,11 +354,16 @@ export default function PlatformConsole() {
     const email = inviteEmail.trim();
     setIsBusy(true);
     try {
-      await postJson('/api/pilot/platform/staff', {
+      const result = await postJson('/api/pilot/platform/staff', {
         organization_id: selectedOrgId,
         login_email: email,
         role: inviteRole,
       });
+      if (result.invited === true) {
+        showFeedback('success', askedWords(email, inviteRole, selectedGymName));
+        setInviteEmail('');
+        return;
+      }
       // How they sign in comes from the credential policy, as on the People
       // page: coach, staff and volunteer use an emailed link; an admin or a
       // board member needs a PPBF Microsoft identity.
@@ -507,12 +518,16 @@ export default function PlatformConsole() {
     const gym = selectedGymName;
     setIsBusy(true);
     try {
-      await postJson('/api/pilot/platform/organizations/memberships', {
+      const result = await postJson('/api/pilot/platform/organizations/memberships', {
         organization_id: selectedOrgId,
         account_id: accountId,
         role: membershipRole,
         active_flag: activeFlag,
       });
+      if (result.invited === true) {
+        showFeedback('success', askedWords(accountId, membershipRole, gym));
+        return;
+      }
       showFeedback(
         'success',
         activeFlag
@@ -1157,7 +1172,8 @@ export default function PlatformConsole() {
           <p className="t-body mt-[var(--s3)]">
             Sets one account&apos;s role in the selected gym and switches its membership on or off. The account&apos;s
             own role and gym become these, it is switched on or off with them, and they are signed out on every
-            device. A membership it holds in another gym is left as it is.
+            device. A membership it holds in another gym is left as it is. Someone active in another gym is asked
+            instead: nothing changes until they accept.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             <label className="field">

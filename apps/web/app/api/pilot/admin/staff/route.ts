@@ -172,10 +172,11 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       // Another gym's login: this admin may ask its owner to join, and no more
       // (OD-2026-12-30-001, OD-2026-12-31-001). Nothing is added until they
-      // accept. A login that cannot be asked keeps the one neutral refusal.
+      // accept. A login that cannot be asked keeps the one neutral refusal, and
+      // so does an invite with roster details, which a question cannot keep.
       if (
         error instanceof LoginHeldElsewhereError && error.reason === 'other_organization'
-        && isAskableRole(role) && await askToJoin(principal, loginEmail, role)
+        && !volunteer && isAskableRole(role) && await askToJoin(principal, principal.organizationId, { loginEmail }, role)
       ) {
         return NextResponse.json({ ok: true, invited: true, role, login_email: loginEmail }, { status: 202 });
       }

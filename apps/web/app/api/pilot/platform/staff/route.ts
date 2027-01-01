@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { LoginHeldElsewhereError } from '@/src/server/pilot/errors';
+import { askToJoin, isOwnerAskableRole } from '@/src/server/pilot/gymInvitations';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal, requireRole } from '@/src/server/pilot/http';
 import {
   createOrUpdateMicrosoftStaffAccount,
@@ -121,7 +123,7 @@ export async function POST(request: NextRequest) {
         }
       : undefined;
 
-    const result = await createOrUpdateMicrosoftStaffAccount({
+    const provision = createOrUpdateMicrosoftStaffAccount({
       loginEmail,
       organizationId,
       role,
@@ -135,6 +137,21 @@ export async function POST(request: NextRequest) {
       // of the very accounts only this route can create.
       callerInvitableRoles: INVITABLE_STAFF_ROLES,
     });
+    let result: Awaited<typeof provision>;
+    try {
+      result = await provision;
+    } catch (error) {
+      // Someone another gym knows is asked, by the owner too (OD-2026-12-31-002).
+      // Not with roster details: a question keeps the role alone, and they would
+      // be lost without a word.
+      if (
+        error instanceof LoginHeldElsewhereError && error.reason === 'other_organization'
+        && !volunteer && isOwnerAskableRole(role) && await askToJoin(principal, organizationId, { loginEmail }, role)
+      ) {
+        return NextResponse.json({ ok: true, invited: true, organization_id: organizationId, role, login_email: loginEmail }, { status: 202 });
+      }
+      throw error;
+    }
 
     await writePilotAuditEvent({
       event_type: result.created ? 'create' : 'update',
