@@ -268,6 +268,7 @@ describe('the answer', () => {
 
     expect(await answer(token)).toEqual({ status: 200, body: { ok: true, joined: true } });
     expect(await seat()).toEqual({ role: 'coach', active_flag: true });
+    expect((await db.query('select 1 from pilot.volunteers where account_id = $1', [COACH])).rowCount).toBe(0);
     expect(await seat(COACH, GYM_A)).toEqual({ role: 'coach', active_flag: true });
     expect((await db.query('select role, organization_id from pilot.accounts where account_id = $1', [COACH])).rows).toEqual([{ role: 'coach', organization_id: GYM_A }]);
     expect(await questions()).toEqual([]);
@@ -521,6 +522,18 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
     await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'platform_owner', true) on conflict do nothing`, [OWNER, GYM_B]);
     expect(await byLogin('staff', {}, token)).toMatchObject({ status: 200, body: { active_flag: true } });
     expect([await seat(), await questions()]).toEqual([{ role: 'staff', active_flag: true }, []]);
+  });
+
+  test('someone whose home that gym is, is set straight back: it is no second gym to them', async () => {
+    await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', false)`, [COACH, GYM_B]);
+    await given('update pilot.accounts set organization_id = $2 where account_id = $1', [COACH, GYM_B]);
+    expect((await byLogin('coach')).status).toBe(200);
+    expect(await seat()).toEqual({ role: 'coach', active_flag: true });
+  });
+
+  test.each(['organization_admin', 'board'])('a gym\'s own admin may not ask for %s', async (role) => {
+    expect((await invite({ role })).status).toBe(400);
+    expect(await questions()).toEqual([]);
   });
 
   test('a role change for someone already in the gym is no new place, so it is set', async () => {
