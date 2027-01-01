@@ -65,7 +65,7 @@ function save(sequence: number, cutoff: string, shortfalls: Record<PatternTier, 
 }
 
 const LAPSED = { ...reached('established'), established: ['lapsed'] as TierShortfall[] };
-/** The reports before, and one new chance since. */
+/** The reports before, and one report admitted since (about a new chance, or an old one). */
 const NEW = { admittedObservationIds: [id(1), id(2), id(3), id(4)] };
 
 const input = (saves: StoredPatternSave[], direction: string | null = 'increase', extra: Partial<Input> = {}): Input => ({
@@ -162,8 +162,8 @@ function buildGolden(): string {
       + 'start only when its cutoff is that instant. The latest save is the greatest cutoff, then the greatest '
       + 'ladderSequence, of those made by asOf; when saves cut off at the start differ on a tier, nothing is stated '
       + '(START_DISAGREES). A loss is latest_chances_misses only when its one '
-      + 'shortfall after is lapsed, a report is newly admitted, and nothing else in the saves differs: no report '
-      + 'gone, none into or out of a list, nothing withheld or held, the same bars and engine. Parity proves '
+      + 'shortfall after is lapsed, a report is newly admitted, and nothing else in the saves could explain it: no '
+      + 'report gone, none into or out of a list, nothing withheld or held, the same bars and engine. Parity proves '
       + 'equivalence on these inputs, not validity.',
     reasons: TIER_MOVE_REASONS,
     refusals: TIER_REFUSALS,

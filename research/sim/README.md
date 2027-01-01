@@ -244,6 +244,72 @@ times the boundary where that is above 1), in the app and in the twin, so an exa
 a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
 library or is retired is open (OD-2026-12-20-004, D1).
 
+## Golden vectors for the limits of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_limits.py` is `checkImprovementLimits` and `optionContactLevel` (`improvementLimits.ts`), with
+`limitsStopReason` and the stage, limit and level lists behind them. `golden/improvement_limits.json` holds the vectors,
+one case to a line, and allows no tolerance. Every limit, level and answer in it is made up. Research only: the app does
+not call the copy, and the two agreeing on every case shows only that they agree there, not that the limits are right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementLimitsGolden
+```
+
+Inputs are what `JSON.parse` gives, so read the file with
+`json.loads(text, object_hook=golden_compare.decode, parse_int=float)`: every number is a double, and `decode` turns
+the markers NaN, Infinity and -0 are written as (`{"$nonFinite": "NaN"}`, `{"$minusZero": true}`) back into numbers.
+A key left out is `js_compat.UNDEFINED`, not `None`, and the JavaScript rules the module needs (truthiness, `===`,
+`trim`, `typeof`, `for ... of`) are in `js_compat`. The test compares the sign of every zero. An answer of
+`{"jsError": "TypeError"}` means the TypeScript throws a TypeError there, as on `options` that are no list.
+
+## Golden vectors for the episodes of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_episodes.py` is `buildEpisodes` (`improvementEpisodes.ts`): for each piece of work on a target,
+whether it gives a usable episode, its readings before and after, and why not. `golden/improvement_episodes.json` holds
+the vectors, one case to a line, and the test allows no tolerance. Every athlete, reading and rule value in it is made up.
+Research only: the app does not call the copy, and the two agreeing on every case shows only that they agree there, not
+that the rules are right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementEpisodesGolden
+```
+
+As for the limits: read the file with `json.loads(text, object_hook=golden_compare.decode, parse_int=float)`, and a
+key left out is `js_compat.UNDEFINED`. A day is `YYYY-MM-DD` in the digits 0-9 with nothing after it, and a real day as
+`Date` reads it (0000-01-01 is one; 2026-02-30 is not). A clock is `HH:MM:SS` the same way.
+
+## Golden vectors for the comparison of the improvement options (item 21, slice 3a)
+
+`ppbf_sim/improvement_comparison.py` is `compareOptions` (`improvementComparison.ts`): what each band names, if
+anything, the answer for each option and episode, and why nothing is named. `golden/improvement_comparison.json` holds
+the vectors, one case to a line. Every athlete, reading, value and arm in it is made up; none is approved. Research
+only: the app does not call the copy, and the two agreeing on every case shows only that they agree there, not that the
+comparison is right.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/improvementComparisonGolden
+```
+
+Read the file as for the limits. Answers, reasons, names, option keys and the order of every list must match exactly,
+and numbers within the file's 1e-12. An option key is JavaScript's `JSON.stringify`: no spaces, numbers as JavaScript
+prints them, and a lone surrogate escaped. Text is sorted by UTF-16 units, as `Array.prototype.sort` sorts it, so
+U+1F94A comes before U+E000. A case that throws is held to its colon there, and whole, with the error's name, in
+`golden/improvement_comparison_errors.json`, beside `tMultiple`'s own refusals.
+
+The t multiple comes from `recurrence.beta_quantile`, whose bisection stops at 1e-12, with `log`, `exp` and `log1p` from
+Python's own maths library. Where one rounds its last bit differently from Node's, t can move by up to about 5e-10 of
+itself: at df 1 to 400, with confidences 0.001 to 0.995 in steps of 0.007 and seven usual ones, 6 of 60,000 values moved
+more than 1e-12. No golden case does. Where t moves, an answer can move only when a bound lies within that change of t,
+times the standard error, of the figure it is tested against: within about 5e-10 of the half-width. For example, at df 1
+and confidence 0.5 t is exactly 1, and a change of -0.3 with a spread of 0.3 puts the top of its range at exactly 0: the
+app works it out as -2.7e-13 and the copy as +2.7e-13. A difference's low is tested against 0 the same way, so the
+option named, or the reason none is, can move while every answer stays the same: A twice, from [2, 3, 2, 3, 2] to [4, 5,
+4, 5, 4] and to [3, 4, 3, 4, 3], and B once to [3, 4, 3, 4, 3], under the wider range and the pulled order with K0
+0.8944271909967533, at df 1 and confidence 0.5, put A less B's low at +1.1e-16 in the app, which names A, and at
+-9.3e-13 in the copy, which names nobody. Unlike recurrence's `TIE_BAND`, the comparison has no tie band at these
+bounds, and is kept as it is (#3240, 8254917961). So answers and names are exact on every golden case, and on random
+inputs given the same t, but not on every input.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.

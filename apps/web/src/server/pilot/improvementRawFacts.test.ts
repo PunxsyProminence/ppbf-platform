@@ -801,6 +801,10 @@ describe('nothing in the app calls it yet', () => {
       }
     };
     walk('');
-    expect(found.sort()).toEqual(['src/server/pilot/improvementRawFacts.test.ts', 'src/server/pilot/improvementRawFactsGolden.test.ts']);
+    expect(found.sort()).toEqual([
+      'src/server/pilot/improvementRawFacts.test.ts', 'src/server/pilot/improvementRawFactsGolden.test.ts',
+      // Slice 7's second part reads the load checks (App Overwatch 8252343788, call 2).
+      'src/server/pilot/improvementTestDayAndLoad.ts',
+    ]);
   });
 });
