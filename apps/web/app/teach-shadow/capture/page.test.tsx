@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import TeachShadowCapturePage from './page';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
+import { wearTheOldLook } from '@/src/testing/openDrawers';
 
 // jsdom decodes no video; the read itself runs in Chromium (e2e/coach-capture-frame-size.spec.ts).
 jest.mock('@/src/lib/videoFrameSize', () => ({ readVideoFrameSize: jest.fn(async () => null) }));
@@ -451,6 +452,8 @@ test('a take that cannot be re-read after an upload says so, never "Nothing reco
 // this pins the structural cause: every element that carries its own text
 // sits inside a material. Buttons and button-styled links are exempt because
 // they carry their own face.
+afterEach(() => { window.localStorage.removeItem('ppbf.look'); });
+// The old look's own materials. What the bench is drawn on is held in cameraBenchNewLook.test.tsx.
 const MATERIAL = '.mat-leather, .mat-wood';
 
 function textOnTheWall(container: HTMLElement): string[] {
@@ -470,6 +473,7 @@ function textOnTheWall(container: HTMLElement): string[] {
 }
 
 test('no text sits on the wall before a session, or inside one', async () => {
+  wearTheOldLook();
   let container!: HTMLElement;
   await act(async () => {
     ({ container } = render(<TeachShadowCapturePage />));
@@ -484,6 +488,7 @@ test('no text sits on the wall before a session, or inside one', async () => {
 });
 
 test('a refused session start puts its alert on a material, not the wall', async () => {
+  wearTheOldLook();
   global.fetch = jest.fn(async () => (
     { ok: false, status: 403, json: async () => ({ error: 'Forbidden: role not allowed' }) } as Response
   )) as unknown as typeof fetch;
@@ -626,6 +631,7 @@ describe('a failed or refused upload keeps the footage (TEACH-02)', () => {
   });
 
   test('the held panel stands on a material, not the bare wall', async () => {
+    wearTheOldLook();
     uploadAnswers = [{ ok: false, status: 400, error: 'down' }];
     let container!: HTMLElement;
     await act(async () => {

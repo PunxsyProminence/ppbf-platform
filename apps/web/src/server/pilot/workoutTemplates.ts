@@ -508,6 +508,15 @@ async function resolveStepsToHead<T extends SteppedDrill>(
     : resolved.map((item) => (item.drill_id !== null && fallback.has(item.drill_id) ? { ...item, drill_id: fallback.get(item.drill_id) as string } : item));
 }
 
+/**
+ * The steps as an issue would judge and issue them (resolveStepsToHead), with one plan's reads, for a caller that
+ * lists options without planning an issue: improvementGatherLoader.ts (slice 11; App Overwatch's answer 2 in
+ * 8228971936 on #3005). Reads only; no existing caller uses it.
+ */
+export async function resolveTemplateStepsAsIssued<T extends SteppedDrill>(organizationId: string, rawItems: readonly T[]): Promise<T[]> {
+  return withPlanReads(organizationId, (reads) => resolveStepsToHead(organizationId, rawItems, reads));
+}
+
 /** One drill (or typed step) that stopped a template from being issued. */
 export interface TemplateIssueRefusedDrill {
   /** The template steps (ordinals) that name it. */

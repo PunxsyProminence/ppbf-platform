@@ -242,7 +242,7 @@ describe('GET /api/pilot/shadow/reviews', () => {
 describe('GET /api/pilot/shadow/reviews?reviewId=', () => {
   const EXCHANGE = {
     recorded: true,
-    subject: { accountId: 'acct-9', role: 'athlete', ageBand: 'under_18' },
+    subject: { role: 'athlete', ageBand: 'under_18' },
     userMessage: { messageId: 'u1', content: 'my chest hurts when i skip', createdAt: '2026-08-01T12:00:00.000Z' },
     assistantMessage: { messageId: 'a1', content: 'Tell a coach now.', createdAt: '2026-08-01T12:00:00.001Z', responseState: 'filtered' },
   } as const;

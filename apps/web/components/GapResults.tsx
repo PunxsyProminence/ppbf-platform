@@ -174,7 +174,9 @@ export function gapResultWords({ outcome, reasons, checks, baseline, after }: Ga
     : told('No improvement shown by these readings.', `${MISSED} It is not a finding against the drill.`);
 }
 
-export function GapResults({ gapId, gapName, results }: Readonly<{
+export function GapResults({ gapId, gapName, results, paper }: Readonly<{
+  /** The new look's own paper for what the app worked out; without it, the card's own ground, as always. */
+  paper?: string;
   gapId: string;
   gapName: string;
   results: ReturnType<typeof useGapResults>;
@@ -185,7 +187,7 @@ export function GapResults({ gapId, gapName, results }: Readonly<{
   const words = shown?.item ? gapResultWords(shown.item) : null;
   const action = `${open ? 'Hide' : 'Show'} the readings check`;
   return (
-    <div data-surface="kiosk" data-testid={`gap-results-${gapId}`}>
+    <div data-surface="kiosk" data-testid={`gap-results-${gapId}`} {...(paper && shown ? { className: paper, 'data-paper': true } : {})}>
       {shown ? <h3 className="t-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]">Readings before and after</h3> : null}
       {/* On every card from the start, so a screen reader is already listening when a line is written into it. */}
       <p role="status" className="t-body text-[color:var(--bone-200)]">{shown?.line}</p>

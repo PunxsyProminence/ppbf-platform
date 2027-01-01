@@ -381,7 +381,7 @@ export default function MinorLimitsPanel({ athleteId, athleteName, openAtStart =
       </button>
 
       {open ? (
-        <div id={panelId} className="mat-paper mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
+        <div id={panelId} data-kept="" className="mat-paper mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
           <p className="t-eyebrow">Limits — {athleteName}</p>
 
           {reading.state === 'loading' ? <p className="t-body mt-[var(--s2)]" role="status">Reading…</p> : null}

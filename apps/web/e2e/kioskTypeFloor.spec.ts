@@ -10,7 +10,8 @@ import { installPilotApi } from './support/signIn';
    Three layers, because the three kinds of line reach the screen differently:
    a class probe for the Training Card, whose route (/athlete/dashboard) is
    server-guarded and cannot load without a database; the real progression page
-   for .gauge-cap and .stat-label with data in them; and the real coach home for
+   for the caption of each drill's completion and the names of the three totals,
+   with data in them, in whichever look it wears; and the real coach home for
    the Tailwind text-xs lines in CoachWorkspace. */
 
 const FLOOR_PX = 19.1;
@@ -21,6 +22,10 @@ const GAP = {
   gap_description: 'Guard drops after the third punch.', severity: 'medium',
   status: 'assigned', created_at: '2026-08-18T10:00:00.000Z',
 };
+/* What the progression page calls its numbers, found by the words: the class on
+   them is .gauge-cap and .stat-label in the old look and the page's own in the
+   new. Two drills and three totals, so five. */
+const NUMBER_NAMES = 'text=/^(Completion|Total Gaps|Active Drills|Completed)$/';
 const assignment = (id: string, status: string, pct: number) => ({
   assignment_id: id, gap_id: GAP.gap_id, drill_name: `Return-to-guard rounds ${id}`,
   drill_description: 'Three rounds, hands back to the chin.', drill_difficulty: 'foundational',
@@ -90,10 +95,12 @@ test.describe('Kiosk type floor, in the browser', () => {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 412, height: 915 }]) {
       await page.setViewportSize(viewport);
       await page.goto('/athlete/progression-intelligence');
-      await expect(page.locator('.stat-label').first()).toBeVisible();
-      await expect(page.locator('.gauge-cap').first()).toBeVisible();
+      await expect(page.getByText('Total Gaps', { exact: true })).toBeVisible();
+      await expect(page.getByText('Completion', { exact: true }).first()).toBeVisible();
 
-      for (const size of await fontSizes(page, '.gauge-cap, .stat-label')) {
+      const sizes = await fontSizes(page, NUMBER_NAMES);
+      expect(sizes).toHaveLength(5);
+      for (const size of sizes) {
         expect(size).toBeGreaterThanOrEqual(FLOOR_PX - 0.05);
       }
       expect(await pageScrollsSideways(page)).toBe(false);

@@ -48,7 +48,7 @@
 .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; min-width: 0; }
 
 .tape.tape.tape label { display: block; margin-bottom: 8px; color: #fff4d9; font: 800 21px/1.2 var(--font-body, sans-serif); text-shadow: 0 1px 2px #000; text-transform: none; letter-spacing: .02em; }
-.tape input { width: 100%; min-height: 72px; padding: 6px 26px; border: 0; border-radius: 0; background: url('/look/tape.webp') 0 0 / 100% 100% no-repeat; box-shadow: none; color: var(--night); font: 700 27px/1.1 var(--font-body, sans-serif); filter: drop-shadow(0 4px 4px rgb(0 0 0 / .5)); }
+.tape input { width: 100%; min-height: 72px; padding: 6px 26px; border: 0; border-radius: 0; background: url('/look/tape.webp') 0 0 / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; box-shadow: none; color: var(--night); font: 700 27px/1.1 var(--font-body, sans-serif); filter: drop-shadow(0 4px 4px rgb(0 0 0 / .5)); }
 .tape input::placeholder { color: #54452f; opacity: 1; }
 
 .lock svg { display: block; width: min(176px, 48vw); height: auto; margin: 0 auto; filter: drop-shadow(0 12px 9px rgb(0 0 0 / .65)); }

@@ -26,13 +26,17 @@ import { useLinkedDrillText } from '@/components/drills/useLinkedDrillText';
 import SessionScriptEditor, { type SessionScriptEditBecause, type SessionScriptEditOutcome } from './SessionScriptEditor';
 import type { LiveSessionScriptRun, SessionScriptRunRow } from '@/src/server/pilot/sessionScriptRuns';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { plannedContactWords } from '@/src/lib/sessionContactWords';
+import { plannedContactWords, plansContact } from '@/src/lib/sessionContactWords';
 import type {
   SessionScriptBlockRow,
   SessionScriptRow,
   SessionScriptWithDetail,
 } from '@/src/server/pilot/sessionScripts';
 import ClusterNav from '@/components/ClusterNav';
+import { useRoomLook } from '@/components/look/roomLook';
+import { useUnderTheBar } from '@/components/useUnderTheBar';
+import { clearOfTheBars } from '../class-plans/clearOfTheBars';
+import s from './MusicStand.module.css';
 
 // The session plans the gym actually teaches from, read on the floor.
 //
@@ -103,6 +107,12 @@ const REVIEW_REFUSALS_BY_STATUS: Readonly<Record<number, string>> = {
 const PLAIN_ALERT = 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]';
 
 function CoachSessionScripts() {
+  // The music stand in the new look (MusicStand.module.css). The parts, their words and their order are the same.
+  const stand = useRoomLook('sessionScripts') === 'new';
+  const wear = (old: string, sheet: string) => (stand ? sheet : old);
+  const [room, setRoom] = useState<HTMLDivElement | null>(null);
+  useUnderTheBar(stand ? room : null);
+
   const [scripts, setScripts] = useState<Script[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -529,6 +539,13 @@ function CoachSessionScripts() {
     }
   }, [load, takeOverPanel]);
 
+  const finished = (
+    <FinishedSessions
+      onOpenVersion={(scriptId) => void openScript(scriptId, { pastVersion: true })}
+      openVersionDisabled={saving || editing}
+    />
+  );
+
   return (
     /* data-surface="kiosk" -- Law 5, the app's one-attribute device for a
        gym-floor surface (as on /coach/floor-groups and /coach/recognition): a
@@ -538,8 +555,8 @@ function CoachSessionScripts() {
        3b, with its own rendered check) the live run's wrapper -- rather than
        on <main>, so each part was raised when it had been looked at. */
     <main className="ge-scripts room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header data-surface="kiosk" className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div ref={setRoom} id={stand ? s.stand : undefined} className={wear('mx-auto max-w-5xl', s.room)} onKeyUp={stand ? clearOfTheBars : undefined}>
+        <header data-surface="kiosk" className={wear('border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Coach Workspace</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Session Plans</h1>
           <ClusterNav cluster="planning" />
@@ -552,7 +569,7 @@ function CoachSessionScripts() {
           </Link>
         </header>
 
-        <div data-surface="kiosk">
+        <div data-surface="kiosk" className={stand ? s.notices : undefined}>
         {liveRunCheck === 'loading' && (
           <p className="t-body mt-[var(--s5)] text-[color:var(--bone-300)]">
             Checking for a session in progress...
@@ -580,7 +597,7 @@ function CoachSessionScripts() {
             is live, this page shows only that and the link -- the plans and starts are put away,
             as they were while the console took this page -- and they come back when it ends. */}
         {liveRun && (
-          <section data-surface="kiosk" aria-labelledby="class-running" className="mt-[var(--s5)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
+          <section data-surface="kiosk" aria-labelledby="class-running" className={wear('mt-[var(--s5)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', `mat-leather ${s.running}`)}>
             <h2 id="class-running" className="t-command text-[length:var(--t-lg)]">A class is running</h2>
             <Link href={CLASS_SCREEN_HREF} className="btn mt-[var(--s3)]">
               Class screen
@@ -591,7 +608,7 @@ function CoachSessionScripts() {
         {!liveRun && (<>
         {/* A session does not need a plan (issue #1523): roster, check-in, notes and the TV all
             work for a plain one. Offered whether or not the gym has scripts. */}
-        <section data-surface="kiosk" className="mt-[var(--s6)]">
+        <section data-surface="kiosk" className={wear('mt-[var(--s6)]', `mat-leather ${s.start}`)}>
           {liveRunCheck === 'checked' && (
             <div className="mb-[var(--s4)]">
               <SessionClassPicker value={classChoice} onChange={onClassChoice} holding={startBusyScriptId !== null} />
@@ -614,7 +631,7 @@ function CoachSessionScripts() {
           )}
         </section>
 
-        <section data-surface="kiosk" className="mt-[var(--s6)]">
+        <section data-surface="kiosk" className={wear('mt-[var(--s6)]', s.plans)}>
           <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
             <h2 className="t-command text-[length:var(--t-lg)]">Plans</h2>
             <button
@@ -657,9 +674,12 @@ function CoachSessionScripts() {
             </div>
           )}
 
-          <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
+          <div className={wear('mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2', s.sheets)}>
             {scripts.map((script) => (
-              <article key={script.script_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
+              <article
+                key={script.script_id}
+                className={wear('mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]', `mat-leather--raised ${s.sheet}${openScriptId === script.script_id && !pastVersion ? ` ${s.up}` : ''}`)}
+              >
                 <div className="flex items-baseline justify-between gap-[var(--s3)]">
                   <h3 className="t-command text-[length:var(--t-md)]">{script.name}</h3>
                   <span className="plaque">{authoringStateWords(script.authoring_state)}</span>
@@ -672,7 +692,7 @@ function CoachSessionScripts() {
                 {script.theme.trim() !== '' && (
                   <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{script.theme}</p>
                 )}
-                <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+                <p data-kept={plansContact(script.contact_structure, script.block_contact_levels) ? '' : undefined} className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                   {plannedContactWords(script.contact_structure, script.block_contact_levels)}
                 </p>
                 <button
@@ -691,7 +711,7 @@ function CoachSessionScripts() {
         </section>
 
         {openScriptId !== null && (
-          <section data-surface="kiosk" className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
+          <section data-surface="kiosk" className={wear('mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.music}`)}>
             <h2 ref={detailHeadingRef} tabIndex={-1} className="t-command text-[length:var(--t-lg)]">
               {detail ? detail.name : 'Session plan'}
             </h2>
@@ -714,7 +734,7 @@ function CoachSessionScripts() {
                   </p>
                 )}
                 {detail.reset_protocol.trim() !== '' && (
-                  <div className="mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
+                  <div className={wear('mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]', s.reset)}>
                     <p className="t-label">Reset protocol</p>
                     <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{detail.reset_protocol}</p>
                   </div>
@@ -775,7 +795,7 @@ function CoachSessionScripts() {
                         type="button"
                         onClick={() => void startDelivery(detail.script_id)}
                         disabled={startBusyScriptId !== null || liveRunCheck !== 'checked' || saving || classChoice === undefined}
-                        className="btn px-[var(--s5)] py-[var(--s4)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
+                        className={wear('btn px-[var(--s5)] py-[var(--s4)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60', `btn ${s.go}`)}
                       >
                         {startBusyScriptId === detail.script_id ? 'Starting...' : 'Start live delivery'}
                       </button>
@@ -887,7 +907,7 @@ function CoachSessionScripts() {
                 {!editing && (
                 <ol
                   aria-label="Session blocks, in the order they run"
-                  className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]"
+                  className={wear('mt-[var(--s4)] flex flex-col gap-[var(--s3)]', s.cues)}
                 >
                   {detail.blocks.map((block) => (
                     <li
@@ -1060,10 +1080,7 @@ function CoachSessionScripts() {
         {/* Every session the gym has ended, plain ones included (F-067). It is not shown over a
             live session, so it is mounted, and reads, again once a session ends here. */}
         {/* Disabled while a plan is being edited or saved, as "Open plan" is: opening would drop the edit. */}
-        <FinishedSessions
-          onOpenVersion={(scriptId) => void openScript(scriptId, { pastVersion: true })}
-          openVersionDisabled={saving || editing}
-        />
+        {stand ? <div className={`mat-leather ${s.done}`}>{finished}</div> : finished}
         </>)}
 
       {/* The four words, at the foot of the page — the same foot the

@@ -3,6 +3,8 @@
 import BackHome from '@/components/BackHome';
 import MentalSkillsSubjectPanel, { entriesFrom, getJson, type SubjectLoaders } from '@/components/MentalSkillsSubjectPanel';
 import type { MentalSkillsData } from '@/components/MentalSkillsView';
+import m from '@/components/HeadGameMirror.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { VISIBILITY_LINES } from '@/src/lib/mentalSkills/content';
 
@@ -37,6 +39,11 @@ const LOADERS: SubjectLoaders = {
 };
 
 export default function ParentMentalSkillsPage() {
+  // The page's own drawing in the new look: the mirror fighters shadow-box in. One page, two drawings: the reads, the
+  // actions and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('headGame') === 'new';
+  const hang = (old: string, glass: string, paper = false) =>
+    newLook ? { className: glass, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   return (
     <RoleStandaloneView
       roleLabel="Mental Skills"
@@ -44,11 +51,11 @@ export default function ParentMentalSkillsPage() {
       allowedRoles={['parent']}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', m.page)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', m.top)}>
           <p className="t-eyebrow">Parent Hub</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Mental Skills</h1>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{VISIBILITY_LINES.guardian}</p>
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Mental Skills</h1>
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', m.seen, true)}>{VISIBILITY_LINES.guardian}</p>
         </header>
         <MentalSkillsSubjectPanel
           loaders={LOADERS}
@@ -59,11 +66,12 @@ export default function ParentMentalSkillsPage() {
           // child, else the only child, and remembers a pick for the next
           // family page. The route checks the link on every read.
           family
+          mirror={newLook}
         />
         {/* The one back link (FAM-18), at the foot on the family ground as on
             the film and progress pages. In the leather header above it was ink
             on dark. */}
-        <div className="flex flex-wrap gap-[var(--s3)]">
+        <div {...hang('flex flex-wrap gap-[var(--s3)]', m.back)}>
           <BackHome />
         </div>
       </div>

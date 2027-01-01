@@ -10,6 +10,9 @@ import LabellingPinPanel from '@/components/LabellingPinPanel';
 import StartLabellingModePanel from '@/components/StartLabellingModePanel';
 import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
 
+import { Laid, Pulled, useBench, useIntoSight } from './bench';
+import s from './TapeBench.module.css';
+
 /*
  * TEACH SHADOW: the home.
  *
@@ -123,6 +126,8 @@ function stanceLabel(stance: string | null): string {
 }
 
 export default function TeachShadowHomePage() {
+  // The page's own drawing in the new look: the wrapping bench (bench.tsx). One page, two drawings.
+  const { newLook, lay, sized } = useBench('teachShadow');
   const [coverage, setCoverage] = useState<Coverage | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -130,6 +135,8 @@ export default function TeachShadowHomePage() {
   const [held, setHeld] = useState<HeldFootage[]>([]);
   const [heldLoaded, setHeldLoaded] = useState(false);
   const [heldError, setHeldError] = useState('');
+  /* Which row was refused; empty when it is the list that could not be read. The bench says it on that row. */
+  const [heldErrorAt, setHeldErrorAt] = useState('');
   const [busyVideoId, setBusyVideoId] = useState('');
   /*
    * WHICH FILES THIS PAGE HAS OPENED FOR REVIEW, so Release can be offered.
@@ -144,6 +151,7 @@ export default function TeachShadowHomePage() {
   const [released, setReleased] = useState<ReleasedFootage[]>([]);
   const [releasedLoaded, setReleasedLoaded] = useState(false);
   const [releasedError, setReleasedError] = useState('');
+  const [releasedErrorAt, setReleasedErrorAt] = useState('');
   /*
    * WHICH ROW IS BEING ARCHIVED RIGHT NOW, and what has been typed for it.
    *
@@ -207,6 +215,7 @@ export default function TeachShadowHomePage() {
       setHeld(payload.items);
       setHeldError('');
     } catch (error) {
+      setHeldErrorAt('');
       setHeldError(error instanceof Error ? error.message : 'Held footage could not be read.');
     } finally {
       setHeldLoaded(true);
@@ -239,6 +248,7 @@ export default function TeachShadowHomePage() {
       setReleased(payload.items);
       setReleasedError('');
     } catch (error) {
+      setReleasedErrorAt('');
       setReleasedError(error instanceof Error ? error.message : 'Released footage could not be read.');
     } finally {
       setReleasedLoaded(true);
@@ -281,6 +291,7 @@ export default function TeachShadowHomePage() {
      */
     const reviewWindow = window.open('', '_blank');
     if (!reviewWindow) {
+      setHeldErrorAt(videoSessionId);
       setHeldError(
         'Your browser blocked the review window. Allow pop-ups for this site, then open it again.',
       );
@@ -313,6 +324,7 @@ export default function TeachShadowHomePage() {
     } catch (error) {
       // No URL to show, so the window it opened must not be left stranded.
       reviewWindow.close();
+      setHeldErrorAt(videoSessionId);
       setHeldError(error instanceof Error ? error.message : 'That footage could not be opened for review.');
     } finally {
       setBusyVideoId('');
@@ -333,6 +345,7 @@ export default function TeachShadowHomePage() {
       // still held, and a list this page edited by hand would drift from it.
       await loadHeld();
     } catch (error) {
+      setHeldErrorAt(videoSessionId);
       setHeldError(error instanceof Error ? error.message : 'That footage could not be released.');
     } finally {
       setBusyVideoId('');
@@ -393,6 +406,7 @@ export default function TeachShadowHomePage() {
       await loadReleased();
       await loadCoverage();
     } catch (error) {
+      setReleasedErrorAt(videoSessionId);
       setReleasedError(
         error instanceof Error
           ? error.message
@@ -440,6 +454,35 @@ export default function TeachShadowHomePage() {
    */
   const alsoEmpty = ranked.slice(8).filter((cell) => cell.events === 0).length;
 
+  /*
+   * ON THE BENCH A REFUSAL STANDS ON THE ROW THAT WAS REFUSED, which is where the press was; the list can be longer than
+   * the screen. A list that could not be read says so over the list, and is brought into sight when it lands under rows
+   * somebody is already working down.
+   */
+  const heldRow = newLook && held.some((item) => item.video_session_id === heldErrorAt) ? heldErrorAt : '';
+  const releasedRow = newLook && released.some((item) => item.video_session_id === releasedErrorAt) ? releasedErrorAt : '';
+  const coverageSaid = useIntoSight<HTMLDivElement>(newLook && coverage !== null && errorMessage);
+  const heldSaid = useIntoSight<HTMLDivElement>(newLook && held.length > 0 && !heldRow && heldError);
+  const releasedSaid = useIntoSight<HTMLDivElement>(newLook && released.length > 0 && !releasedRow && releasedError);
+  const heldAlert = heldError ? (
+    <div ref={heldSaid} role="alert" {...lay('alert alert--warning mt-[var(--s4)]', `alert alert--warning ${s.alarm}`)}>
+      <span className="alert-icon" aria-hidden="true">&#9650;</span>
+      <div className="alert-body">
+        <p className="alert-title">Attention</p>
+        <p className="alert-msg">{heldError}</p>
+      </div>
+    </div>
+  ) : null;
+  const releasedAlert = releasedError ? (
+    <div ref={releasedSaid} role="alert" {...lay('alert alert--warning mt-[var(--s4)]', `alert alert--warning ${s.alarm}`)}>
+      <span className="alert-icon" aria-hidden="true">&#9650;</span>
+      <div className="alert-body">
+        <p className="alert-title">Attention</p>
+        <p className="alert-msg">{releasedError}</p>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       {/* No room modifier class here. Rooms were retired as a VISUAL concept
@@ -450,14 +493,18 @@ export default function TeachShadowHomePage() {
           comments included, which is why this note does not spell the class
           out; the cap is gone (OD-2026-10-02-004). */}
       <main className="min-h-screen">
-        <div className="mx-auto w-full max-w-5xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-            <p className="t-eyebrow text-[color:var(--brass-200)]">Teach Shadow</p>
-            <h1 className="t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-2xl)' }}>
-              Teach Shadow
-            </h1>
-            <ClusterNav cluster="teach-shadow" />
-            <p className="t-body mt-[var(--s3)] max-w-3xl">
+        <div {...lay('mx-auto w-full max-w-5xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header {...lay('mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.bench)}>
+            <Laid on={newLook}>
+              <p {...lay('t-eyebrow text-[color:var(--brass-200)]', s.eyebrow)}>Teach Shadow</p>
+              <Pulled on={newLook}>
+                <h1 {...lay('t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]', undefined)} style={sized('var(--t-2xl)')}>
+                  Teach Shadow
+                </h1>
+              </Pulled>
+              <ClusterNav cluster="teach-shadow" />
+            </Laid>
+            <p {...lay('t-body mt-[var(--s3)] max-w-3xl', undefined)}>
               Shadow learns what a punch looks like the same way a boxer learns to throw one: you find the thing it
               has seen least of, film more of it, label what happened, and check what the corpus now holds. Nothing
               on this page trains or scores an athlete. Footage collected here is teaching evidence and stays
@@ -469,8 +516,8 @@ export default function TeachShadowHomePage() {
               tint with light type, so standing alone on the page ground it
               was unreadable (same fault #1108 fixed on Label Agreement). */}
           {errorMessage ? (
-            <div className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-              <div role="alert" className="alert alert--warning">
+            <div {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.alarm)}>
+              <div ref={coverageSaid} role="alert" className="alert alert--warning">
                 <span className="alert-icon" aria-hidden="true">▲</span>
                 <div className="alert-body">
                   <p className="alert-title">Attention</p>
@@ -481,9 +528,10 @@ export default function TeachShadowHomePage() {
           ) : null}
 
           {/* 1. WHAT SHADOW NEEDS */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>What Shadow needs more of</h2>
-            <p className="t-body mt-[var(--s2)] max-w-3xl">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.edge)}>
+            <Laid on={newLook} className={`${s.sheet} ${s.across}`} paper>
+            <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>What Shadow needs more of</h2>
+            <p {...lay('t-body mt-[var(--s2)] max-w-3xl', undefined)}>
               Ranked by how little governed evidence exists, not by how the recognizer performs. There is no
               recognizer yet, so nothing on this list is a statement about what Shadow finds hard &mdash; it is a
               statement about what nobody has filmed and labelled much of.
@@ -493,19 +541,22 @@ export default function TeachShadowHomePage() {
                 Ranked on {current.ontology_version}, the vocabulary new studies use.
               </p>
             ) : null}
+            </Laid>
             {!loaded ? (
-              <p className="t-body mt-[var(--s3)]">Loading footage&hellip;</p>
+              <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>Loading footage&hellip;</p>
             ) : thinnest.length === 0 ? (
-              <p className="t-body mt-[var(--s3)]">No coverage figures are available.</p>
+              <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>No coverage figures are available.</p>
             ) : (
-              <ul className="mt-[var(--s4)] flex flex-col gap-[var(--s2)]">
+              /* On the bench each is a length of tape stuck along the edge, and every length is as long as the next:
+                 how little there is of one is said in words and never drawn. */
+              <ul {...lay('mt-[var(--s4)] flex flex-col gap-[var(--s2)]', s.strips)}>
                 {thinnest.map((cell) => (
-                  <li key={`${cell.punch_type}-${cell.stance ?? 'none'}`} className="t-body">
-                    <span className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
+                  <li key={`${cell.punch_type}-${cell.stance ?? 'none'}`} {...lay('t-body', s.strip, true)}>
+                    <span {...lay('t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]', s.punch)}>
                       {readable(cell.punch_type)}
                       {current?.stance_split ? <> &middot; {stanceLabel(cell.stance)}</> : null}
                     </span>
-                    <br />
+                    {newLook ? null : <br />}
                     {cell.events === 0
                       ? 'No labelled examples yet'
                       : `${cell.events} labelled example${cell.events === 1 ? '' : 's'} across ${cell.clips} clip${cell.clips === 1 ? '' : 's'}`}
@@ -515,7 +566,7 @@ export default function TeachShadowHomePage() {
               </ul>
             )}
             {alsoEmpty > 0 ? (
-              <p className="t-body mt-[var(--s3)]">
+              <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>
                 {alsoEmpty} further combination{alsoEmpty === 1 ? '' : 's'} also {alsoEmpty === 1 ? 'has' : 'have'} no
                 labelled examples. The eight above are a place to start, not the whole gap.
               </p>
@@ -528,17 +579,18 @@ export default function TeachShadowHomePage() {
               release underneath would say "capture and label, then release".
               Footage cannot be labelled until it has been released, so the
               page reads in the order a coach must work. */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">Stage one</p>
-            <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Capture examples</h2>
-            <p className="t-body mt-[var(--s2)]">
+          <Laid on={newLook} className={s.work}>
+          <section data-kept="" {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Stage one</p>
+            <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Capture examples</h2>
+            <p {...lay('t-body mt-[var(--s2)]', s.say)}>
               Film an example for Shadow. Several coaches can join one session from their own phones and record
               the same attempt from different positions: shadowboxing, heavy bag, mitts or sparring. With two
               people in frame, each person&rsquo;s actions are labelled on their own.
             </p>
             {/* A plain anchor, so the recorder is served its own document
                 and with it the camera grant. See components/cameraDocuments.ts. */}
-            <a href="/teach-shadow/capture" className="btn mt-[var(--s4)] inline-block">
+            <a href="/teach-shadow/capture" {...lay('btn mt-[var(--s4)] inline-block', `btn ${s.go}`)}>
               Capture Examples
             </a>
           </section>
@@ -548,25 +600,18 @@ export default function TeachShadowHomePage() {
               This section exists because separating the Film Study read hid
               teaching footage from the only screen that had a Release control,
               and the footage then sat here forever with nothing to see. */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">Stage two</p>
-            <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Held teaching footage</h2>
-            <p className="t-body mt-[var(--s2)] max-w-3xl">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Stage two</p>
+            <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Held teaching footage</h2>
+            <p {...lay('t-body mt-[var(--s2)] max-w-3xl', s.say)}>
               Footage starts held while it is screened. Most clears itself and moves on; what appears here is what
               the screen could not settle on its own, and it stays held until a person opens it for review and
               releases it. Nothing can be labelled, and nothing counts as evidence, until then. You release what you
               filmed; an administrator can release anyone&rsquo;s.
             </p>
 
-            {heldError ? (
-              <div role="alert" className="alert alert--warning mt-[var(--s4)]">
-                <span className="alert-icon" aria-hidden="true">&#9650;</span>
-                <div className="alert-body">
-                  <p className="alert-title">Attention</p>
-                  <p className="alert-msg">{heldError}</p>
-                </div>
-              </div>
-            ) : null}
+            <Laid on={newLook} className={s.under}>
+            {heldRow ? null : heldAlert}
 
             {/*
                 THREE STATES, AND THE ORDER OF THE TESTS IS THE POINT.
@@ -582,27 +627,27 @@ export default function TeachShadowHomePage() {
                 falling back to zeros.
             */}
             {!heldLoaded ? (
-              <p className="t-body mt-[var(--s3)]">Reading held footage&hellip;</p>
+              <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>Reading held footage&hellip;</p>
             ) : held.length === 0 ? (
               heldError ? null : (
-                <p className="t-body mt-[var(--s3)]">
+                <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>
                   Nothing is waiting. Footage the content screen clears on its own never
                   appears here &mdash; only takes it could not decide about.
                 </p>
               )
             ) : (
-              <ul className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
+              <ul {...lay('mt-[var(--s4)] flex flex-col gap-[var(--s3)]', s.takes)}>
                 {held.map((item) => (
                   <li
                     key={item.video_session_id}
-                    className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
+                    {...lay('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.take, true)}
                   >
-                    <p className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
+                    <p {...lay('t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]', s.tag)}>
                       {item.take_number === null ? 'Take not recorded' : `Take ${item.take_number}`}
                       {' · '}
                       {cameraViewWords(item.camera_angle, item.camera_view) ?? 'View not described'}
                     </p>
-                    <p className="t-body mt-[var(--s2)]">{item.file_name}</p>
+                    <p {...lay('t-body mt-[var(--s2)]', s.file)}>{item.file_name}</p>
                     {/* WHAT IS TRUE OF THIS ROW, not a verdict on the footage.
                         'blocked' and 'infected' are the two a person cannot
                         clear; everything else is waiting on somebody. */}
@@ -623,7 +668,7 @@ export default function TeachShadowHomePage() {
                             : 'Still waiting on its content scan.'}
                     </p>
                     {item.releasable ? (
-                      <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                      <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.presses)}>
                         <button
                           type="button"
                           className="btn btn--ghost"
@@ -652,10 +697,12 @@ export default function TeachShadowHomePage() {
                         Open this footage for review before Release becomes available.
                       </p>
                     ) : null}
+                    {heldRow === item.video_session_id ? heldAlert : null}
                   </li>
                 ))}
               </ul>
             )}
+            </Laid>
           </section>
 
           {/* STAGE THREE: CUT. Between release and label because that is the
@@ -663,29 +710,29 @@ export default function TeachShadowHomePage() {
               loop -- footage could be filmed and clips could be labelled, and
               nothing a coach could do joined the two. Cutting was an operator
               script run by hand against a production connection string. */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">Stage three</p>
-            <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Cut study clips</h2>
-            <p className="t-body mt-[var(--s2)]">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Stage three</p>
+            <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Cut study clips</h2>
+            <p {...lay('t-body mt-[var(--s2)]', s.say)}>
               Watch a released take, find the moment worth labelling, and cut it into a few seconds
               with a code two coaches can say out loud. A clip is the unit everything after this
               measures: two coaches label the same one separately, and where they disagree is the
               finding. Nothing cut here scores an athlete.
             </p>
-            <Link href="/teach-shadow/cut" className="btn mt-[var(--s4)] inline-block">
+            <Link href="/teach-shadow/cut" {...lay('btn mt-[var(--s4)] inline-block', `btn ${s.go}`)}>
               Cut Study Clips
             </Link>
           </section>
 
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">Stage four</p>
-            <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Label &amp; verify</h2>
-            <p className="t-body mt-[var(--s2)]">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Stage four</p>
+            <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Label &amp; verify</h2>
+            <p {...lay('t-body mt-[var(--s2)]', s.say)}>
               Label what you saw in a study clip, from the fixed vocabulary. Two coaches label the same clip
               separately and neither sees the other&rsquo;s answers, so disagreement can be measured rather than
               averaged away. Nothing recorded there scores an athlete.
             </p>
-            <Link href="/teach-shadow/annotation" className="btn mt-[var(--s4)] inline-block">
+            <Link href="/teach-shadow/annotation" {...lay('btn mt-[var(--s4)] inline-block', `btn ${s.go}`)}>
               Clip Annotation
             </Link>
           </section>
@@ -693,21 +740,23 @@ export default function TeachShadowHomePage() {
           {/* STAGE FIVE: MEASURE. The step the loop named and had no screen
               for: once two coaches have labelled the same clips, where they
               differed is the finding. */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <p className="t-eyebrow">Stage five</p>
-            <h2 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>Measure</h2>
-            <p className="t-body mt-[var(--s2)]">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.length, true)}>
+            <p {...lay('t-eyebrow', s.eyebrow)}>Stage five</p>
+            <h2 {...lay('t-command mt-[var(--s2)]', s.name)} style={sized('var(--t-lg)')}>Measure</h2>
+            <p {...lay('t-body mt-[var(--s2)]', s.say)}>
               See where two coaches labelled the same clip differently. It measures the labelling,
               not a coach and not an athlete.
             </p>
-            <Link href="/teach-shadow/agreement" className="btn mt-[var(--s4)] inline-block">
+            <Link href="/teach-shadow/agreement" {...lay('btn mt-[var(--s4)] inline-block', `btn ${s.go}`)}>
               Label Agreement
             </Link>
           </section>
+          </Laid>
 
           {/* 4. CORPUS COVERAGE */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Corpus coverage</h2>
+          <Laid on={newLook} className={s.counted}>
+          <section data-kept="" {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.carton, true)}>
+            <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Corpus coverage</h2>
             <p className="t-body mt-[var(--s2)] max-w-3xl">
               Counts of evidence that exists. No readiness score and no percentage: a single number over these
               would need a denominator nobody has set, and inventing one would make the corpus look finished.
@@ -723,16 +772,16 @@ export default function TeachShadowHomePage() {
                  there. Each count below is a count of exactly one thing.
               */
               <>
-              <dl className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2">
+              <dl {...lay('mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2', s.facts)}>
                 <div>
-                  <dt className="t-eyebrow">Files captured</dt>
-                  <dd className="t-body">{coverage.capture.captured_files}</dd>
+                  <dt {...lay('t-eyebrow', undefined)}>Files captured</dt>
+                  <dd {...lay('t-body', s.count)}>{coverage.capture.captured_files}</dd>
                 </div>
                 <div>
                   {/* Files the content screen turned away: numbers and the
                       screen's own reason keys, never a file or a person. */}
-                  <dt className="t-eyebrow">Files blocked by the content screen or a reviewer</dt>
-                  <dd className="t-body">
+                  <dt {...lay('t-eyebrow', undefined)}>Files blocked by the content screen or a reviewer</dt>
+                  <dd {...lay('t-body', s.count)}>
                     {coverage.refused.files}
                     {coverage.refused.by_reason.length > 0
                       ? `: ${coverage.refused.by_reason
@@ -745,8 +794,8 @@ export default function TeachShadowHomePage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="t-eyebrow">Takes recorded</dt>
-                  <dd className="t-body">
+                  <dt {...lay('t-eyebrow', undefined)}>Takes recorded</dt>
+                  <dd {...lay('t-body', s.count)}>
                     {coverage.capture.capture_takes} in {coverage.capture.recording_sessions} session
                     {coverage.capture.recording_sessions === 1 ? '' : 's'}
                   </dd>
@@ -755,12 +804,12 @@ export default function TeachShadowHomePage() {
                   {/* Files, not cameras. The platform knows how many uploads
                       arrived against a take; it does not know how many phones
                       were in the room. */}
-                  <dt className="t-eyebrow">Takes with more than one file</dt>
-                  <dd className="t-body">{coverage.capture.takes_with_multiple_files}</dd>
+                  <dt {...lay('t-eyebrow', undefined)}>Takes with more than one file</dt>
+                  <dd {...lay('t-body', s.count)}>{coverage.capture.takes_with_multiple_files}</dd>
                 </div>
                 <div>
-                  <dt className="t-eyebrow">Clips cut for labelling</dt>
-                  <dd className="t-body">{coverage.clips_cut}</dd>
+                  <dt {...lay('t-eyebrow', undefined)}>Clips cut for labelling</dt>
+                  <dd {...lay('t-body', s.count)}>{coverage.clips_cut}</dd>
                 </div>
               </dl>
               {/* ONE VOCABULARY AT A TIME, EACH NAMED. Counts made under two
@@ -768,33 +817,33 @@ export default function TeachShadowHomePage() {
                   together (ontology.ts); new studies' first. Each is its own
                   section with its own list, so no list sits inside another. */}
               {coverage.versions.map((version) => (
-                <section key={version.ontology_version} className="mt-[var(--s4)]" data-testid={`coverage-${version.ontology_version}`}>
+                <section key={version.ontology_version} {...lay('mt-[var(--s4)]', s.kept)} data-testid={`coverage-${version.ontology_version}`}>
                   <h3 className="t-eyebrow text-[color:var(--brass-300)]">
                     {version.ontology_version} &middot;{' '}
                     {version.role === 'new_studies' ? 'new studies' : 'labellable for studies started on it'}
                   </h3>
-                  <dl className="mt-[var(--s2)] grid gap-[var(--s3)] sm:grid-cols-2">
+                  <dl {...lay('mt-[var(--s2)] grid gap-[var(--s3)] sm:grid-cols-2', s.facts)}>
                     <div>
-                      <dt className="t-eyebrow">Annotation sets submitted</dt>
-                      <dd className="t-body">{version.submitted_sets}</dd>
+                      <dt {...lay('t-eyebrow', undefined)}>Annotation sets submitted</dt>
+                      <dd {...lay('t-body', s.count)}>{version.submitted_sets}</dd>
                     </div>
                     <div>
                       {/* The only clips agreement can be measured on: one coach
                           labelling alone produces no disagreement to measure. */}
-                      <dt className="t-eyebrow">Clips with two submitted sets</dt>
-                      <dd className="t-body">{version.clips_with_two_submitted_sets}</dd>
+                      <dt {...lay('t-eyebrow', undefined)}>Clips with two submitted sets</dt>
+                      <dd {...lay('t-body', s.count)}>{version.clips_with_two_submitted_sets}</dd>
                     </div>
                     <div>
-                      <dt className="t-eyebrow">Adjudications settled</dt>
-                      <dd className="t-body">{version.adjudications}</dd>
+                      <dt {...lay('t-eyebrow', undefined)}>Adjudications settled</dt>
+                      <dd {...lay('t-body', s.count)}>{version.adjudications}</dd>
                     </div>
                     <div>
                       {/* PROMOTED, not nominated. A record defaults to candidate
                           and can be deliberately excluded, so counting every row
                           would report excluded records as part of the reference
                           set -- the opposite of why somebody excluded them. */}
-                      <dt className="t-eyebrow">Gold records promoted</dt>
-                      <dd className="t-body">
+                      <dt {...lay('t-eyebrow', undefined)}>Gold records promoted</dt>
+                      <dd {...lay('t-body', s.count)}>
                         {version.gold_records}
                         {version.gold_candidates > 0
                           ? `, with ${version.gold_candidates} still a candidate`
@@ -811,8 +860,8 @@ export default function TeachShadowHomePage() {
           </section>
 
           {/* 5. VOCABULARY */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Current vocabulary</h2>
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.sheet, true)}>
+            <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Current vocabulary</h2>
             <p className="t-body mt-[var(--s2)] max-w-3xl">
               The only terms anything may be labelled with. One canonical list, and only an administrator changes
               it. A term being in the list says it is nameable, not that Shadow has been taught it &mdash; the
@@ -829,7 +878,7 @@ export default function TeachShadowHomePage() {
                     <span key={version.ontology_version}> &middot; also labellable for studies started on it: {version.ontology_version}</span>
                   ))}
                 </p>
-                <div className="mt-[var(--s3)] grid gap-[var(--s4)] sm:grid-cols-2">
+                <div {...lay('mt-[var(--s3)] grid gap-[var(--s4)] sm:grid-cols-2', s.lists)}>
                   <div>
                     <h3 className="t-eyebrow">Punches</h3>
                     <ul className="mt-[var(--s2)] flex flex-col gap-[var(--s1)]">
@@ -866,8 +915,8 @@ export default function TeachShadowHomePage() {
           </section>
 
           {/* 6. MODEL PERFORMANCE */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Model performance</h2>
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.sheet, true)}>
+            <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Model performance</h2>
             {/* SAID IN WORDS, WITH NO DIAL BESIDE IT. A gauge at zero, a greyed
                 meter or an "0%" would all read as "measured, and bad" instead
                 of "not measured", and a coach who saw one would conclude the
@@ -879,6 +928,7 @@ export default function TeachShadowHomePage() {
               single number &mdash; one overall figure can hide a recognizer that fails completely on southpaws.
             </p>
           </section>
+          </Laid>
 
           {/* 7. FOOTAGE IN THE CORPUS.
               The inventory behind the counts above, and the only place footage
@@ -889,24 +939,18 @@ export default function TeachShadowHomePage() {
               Film Study list refuses take-backed ones, and coverage counted
               this footage without naming it. The first unwanted capture was
               therefore unremovable through the app. */}
-          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Footage in the corpus</h2>
-            <p className="t-body mt-[var(--s2)] max-w-3xl">
+          <section {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]', s.edge)}>
+            <Laid on={newLook} className={`${s.sheet} ${s.across}`} paper>
+            <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Footage in the corpus</h2>
+            <p {...lay('t-body mt-[var(--s2)] max-w-3xl', undefined)}>
               Every released take, and what has been cut and labelled from it. Archiving one withdraws it: it stops
               being playable, stops being clippable, and its clips and labels stop counting in the figures above.
               Nothing is deleted &mdash; the file stays in storage and the decision can be undone here.
               You archive what you filmed; an administrator can archive anyone&rsquo;s.
             </p>
 
-            {releasedError ? (
-              <div role="alert" className="alert alert--warning mt-[var(--s4)]">
-                <span className="alert-icon" aria-hidden="true">&#9650;</span>
-                <div className="alert-body">
-                  <p className="alert-title">Attention</p>
-                  <p className="alert-msg">{releasedError}</p>
-                </div>
-              </div>
-            ) : null}
+            </Laid>
+            {releasedRow ? null : releasedAlert}
 
             {/*
                 THREE STATES, AND THE ORDER OF THE TESTS IS THE POINT.
@@ -922,28 +966,28 @@ export default function TeachShadowHomePage() {
                 zeros.
             */}
             {!releasedLoaded ? (
-              <p className="t-body mt-[var(--s3)]">Reading released footage&hellip;</p>
+              <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>Reading released footage&hellip;</p>
             ) : released.length === 0 ? (
               releasedError ? null : (
-                <p className="t-body mt-[var(--s3)]">
+                <p {...lay('t-body mt-[var(--s3)]', s.scrap, true)}>
                   Nothing released yet. Footage appears here once it has cleared the content screen or
                   been released by hand.
                 </p>
               )
             ) : (
-              <ul className="mt-[var(--s4)] flex flex-col gap-[var(--s3)]">
+              <ul {...lay('mt-[var(--s4)] flex flex-col gap-[var(--s3)]', s.takes)}>
                 {released.map((item) => (
                   <li
                     key={item.video_session_id}
-                    className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]"
+                    {...lay('rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', item.archived ? `${s.take} ${s.out}` : s.take, true)}
                   >
-                    <p className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
+                    <p {...lay('t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]', s.tag)}>
                       {item.take_number === null ? 'Take not recorded' : `Take ${item.take_number}`}
                       {' · '}
                       {cameraViewWords(item.file_facts?.cameraAngle, item.camera_view) ?? 'View not described'}
                       {item.archived ? ' · Archived' : null}
                     </p>
-                    <p className="t-body mt-[var(--s2)]">{item.file_name}</p>
+                    <p {...lay('t-body mt-[var(--s2)]', s.file)}>{item.file_name}</p>
                     {/* WHAT ARCHIVING THIS ROW WOULD COST, stated before the
                         button rather than discovered from a coverage figure
                         that dropped afterwards. Labelled clips are called out
@@ -984,7 +1028,7 @@ export default function TeachShadowHomePage() {
                         </label>
                         <input
                           id={`archive-reason-${item.video_session_id}`}
-                          className="input mt-[var(--s2)]"
+                          {...lay('input mt-[var(--s2)]', `input ${s.field}`)}
                           type="text"
                           maxLength={2000}
                           autoFocus
@@ -997,7 +1041,7 @@ export default function TeachShadowHomePage() {
                           Whatever you write here stays on the footage, so the next person to wonder where
                           it went can read it without asking anybody.
                         </p>
-                        <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                        <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.presses)}>
                           <button
                             type="submit"
                             className="btn"
@@ -1016,7 +1060,7 @@ export default function TeachShadowHomePage() {
                         </div>
                       </form>
                     ) : (
-                      <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                      <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]', s.presses)}>
                         <button
                           type="button"
                           className={item.archived ? 'btn' : 'btn btn--ghost'}
@@ -1038,12 +1082,14 @@ export default function TeachShadowHomePage() {
                         </button>
                       </div>
                     )}
+                    {releasedRow === item.video_session_id ? releasedAlert : null}
                   </li>
                 ))}
               </ul>
             )}
           </section>
 
+          <Laid on={newLook} className={s.pair}>
           {/* The member's own labelling PIN (lane OFF, OFF-3). Draws nothing
               for a session the labeller-pin route refuses. */}
           <LabellingPinPanel />
@@ -1051,8 +1097,9 @@ export default function TeachShadowHomePage() {
           {/* Start labelling mode on this device (PUNCH-1 4b). Coaches and
               organization admins only; draws nothing for anyone else. */}
           <StartLabellingModePanel />
+          </Laid>
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          <div {...lay('mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]', s.doors)}>
             <BackHome />
           </div>
         </div>

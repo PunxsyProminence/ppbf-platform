@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import KioskSurface from '@/components/KioskSurface';
 import { apiBase } from '@/lib/apiBase';
 
+import { Laid, useBench } from '../bench';
+import s from '../TapeBench.module.css';
+
 /*
  * BODY POINTS ON THE LABEL AGREEMENT PAGE (lane PUNCH-1, item 6). How closely
  * body-point marks agree in one study, from
@@ -229,6 +232,7 @@ function counts(cell: Cell): string {
 }
 
 export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyId: string }>) {
+  const { newLook, lay, sized } = useBench('labelAgreement');
   const [payload, setPayload] = useState<BodyPointPayload | null>(null);
   const [error, setError] = useState('');
   const [showDetail, setShowDetail] = useState(false);
@@ -271,13 +275,15 @@ export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyI
   return (
     <KioskSurface>
       <section
-        className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)] space-y-[var(--s3)]"
+        {...lay('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)] space-y-[var(--s3)]', s.edge)}
         data-testid="body-points"
       >
-        <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Body points</h2>
+        <Laid on={newLook} className={s.band} paper>
+          <h2 {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Body points</h2>
+        </Laid>
 
         {error ? (
-          <div role="alert" className="alert alert--warning">
+          <div role="alert" {...lay('alert alert--warning', `alert alert--warning ${s.alarm}`)}>
             <span className="alert-icon" aria-hidden="true">&#9650;</span>
             <div className="alert-body">
               <p className="alert-title">Attention</p>
@@ -286,20 +292,23 @@ export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyI
           </div>
         ) : null}
 
-        {!payload && !error ? <p className="t-body">Reading body points&hellip;</p> : null}
+        {!payload && !error ? <p {...lay('t-body', s.scrap, true)}>Reading body points&hellip;</p> : null}
 
         {payload && !agreement ? (
-          <p className="t-body" data-testid="no-body-points">
+          <p {...lay('t-body', s.scrap, true)} data-testid="no-body-points">
             This study&rsquo;s labels have no body points, so there is nothing to compare here.
           </p>
         ) : null}
 
-        {agreement ? BLOCKS.map(({ kind, title, who, waiting }) => {
+        {agreement ? <Laid on={newLook} className={s.pair}>{BLOCKS.map(({ kind, title, who, waiting }) => {
           const block = agreement.kinds[kind];
           const below = block.clipsCompared > 0 && block.clipsCompared < agreement.minimumClips;
+          // On the bench a block with nothing measured, or too few clips, is bare board with a broken edge: it can
+          // never be taken for one that came out well.
+          const thin = below || !block.cells.some((cell) => figures(cell) !== null);
           return (
-            <div key={kind} className="mt-[var(--s4)]" data-testid={`block-${kind}`}>
-              <h3 className="t-eyebrow">{title}</h3>
+            <div key={kind} {...lay('mt-[var(--s4)]', thin ? `${s.sheet} ${s.thin}` : s.sheet, true)} data-testid={`block-${kind}`}>
+              <h3 {...lay('t-eyebrow', s.name)}>{title}</h3>
               <p className="t-body mt-[var(--s2)]" data-testid={`sentence-${kind}`}>{sentence(block, who, waiting)}</p>
               {below ? (
                 <p className="t-body mt-[var(--s2)]" data-testid={`below-minimum-${kind}`}>
@@ -325,7 +334,7 @@ export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyI
                   {SLOTS.map((slot) => {
                     const cells = block.cells.filter((cell) => cell.momentSlot === slot && cell.pointPairs > 0);
                     return (
-                      <div key={slot} className="mt-[var(--s3)]" data-testid={`slot-${kind}-${slot}`}>
+                      <div key={slot} {...lay('mt-[var(--s3)]', s.slot)} data-testid={`slot-${kind}-${slot}`}>
                         <h4 className="t-eyebrow">{pointName(slot)} of the action</h4>
                         {cells.length === 0 ? (
                           <p className="t-body">Not measured yet.</p>
@@ -345,12 +354,12 @@ export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyI
               ) : null}
             </div>
           );
-        }) : null}
+        })}</Laid> : null}
 
         {agreement && (agreement.kinds.same_coach_remarked.clipsCompared > 0 || agreement.kinds.two_coaches.clipsCompared > 0) ? (
           <button
             type="button"
-            className="btn mt-[var(--s4)]"
+            {...lay('btn mt-[var(--s4)]', `btn ${s.alone}`)}
             aria-expanded={showDetail}
             onClick={() => { setShowDetail((open) => !open); }}
           >

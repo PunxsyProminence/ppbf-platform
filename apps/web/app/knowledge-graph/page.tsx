@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
+import { useRoomLook } from '@/components/look/roomLook';
 import { readRoleSession, subscribeRoleSession } from '@/components/roleSession';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { apiBase } from '@/lib/apiBase';
@@ -11,6 +12,7 @@ import { SIGNED_OUT_KEY } from '@/src/lib/gymTabletMark';
 import { sessionChangeRunning, sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
 import type { KnowledgeLadderRead } from '@/src/server/pilot/knowledgeLadderReader';
 import KnowledgeLadderCard, { ladderSubjects } from './KnowledgeLadderCard';
+import s from './RedString.module.css';
 
 interface ShadowKnowledgeNode {
   type: 'Observation' | 'Pattern' | 'Finding' | 'Validated Lesson';
@@ -52,6 +54,12 @@ const PROJECTION_READ_LIMIT = 120;
 const REFRESH_MS = 5 * 60 * 1000;
 
 export default function KnowledgeGraphPage() {
+  // The page's own drawing in the new look: the wall of cards and red string. One page, two drawings: the reads and the
+  // words are the same lines below. A string is drawn only where the page itself says two things belong together, which
+  // here is one athlete's one behaviour (KnowledgeLadderCard); the four streams are four lists, and no string joins them.
+  const newLook = useRoomLook('redString') === 'new';
+  const hang = (old: string, wall: string, card = false) =>
+    newLook ? { className: wall, ...(card ? { 'data-paper': true, 'data-own': true } : {}) } : { className: old };
   const [nodes, setNodes] = useState<ShadowKnowledgeNode[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
   // Present only when the server sends it: staff, with the knowledge ladder reader switched on.
@@ -237,11 +245,11 @@ export default function KnowledgeGraphPage() {
     /* Room--file: the research wall -- cork, gooseneck light. Each knowledge
        stream is a column of paper records pinned to it. */
     <main className="room room--file min-h-screen bg-[var(--hide-950)]">
-      <header className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]">
+      <header {...hang('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.masthead)}>
+        <div {...hang('mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]', s.top)}>
           <div>
             <p className="t-eyebrow">Knowledge Graph</p>
-            <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
               Concept Relationship Map
             </h1>
             <p className="t-body mt-[var(--s3)] max-w-[64ch]">
@@ -263,7 +271,7 @@ export default function KnowledgeGraphPage() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]', s.room)}>
         <DevelopmentPipelineBanner currentStage="knowledge" />
 
         <section aria-label="Knowledge graph status" className="flex flex-wrap gap-[var(--s3)]">
@@ -275,7 +283,7 @@ export default function KnowledgeGraphPage() {
         </section>
 
         {errorMessage ? (
-          <section role="alert" className="mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]">
+          <section role="alert" {...hang('mat-leather rounded-[var(--r-md)] border-2 border-[color:var(--restricted)] p-[var(--s4)]', s.failed, true)}>
             <span className="badge badge--restricted">
               <i>▲</i>Projection Unavailable
             </span>
@@ -284,7 +292,7 @@ export default function KnowledgeGraphPage() {
         ) : null}
 
         {!errorMessage && projectionLoading ? (
-          <section aria-busy="true" className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
+          <section aria-busy="true" {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)}>
             {/* .working pins --brass-300 (tuned for leather, ~1.2:1 on paper).
                 --brass-800 is the rung .mat-paper already restates .t-eyebrow
                 to for the same reason; the ◴ glyph is a ::before on this
@@ -294,9 +302,9 @@ export default function KnowledgeGraphPage() {
         ) : null}
 
         {!errorMessage && !projectionLoading && shownCount === 0 ? (
-          <section className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
-            <p className="font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.13em] text-[color:var(--hide-600)]">Empty State</p>
-            <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
+          <section {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.slip, true)}>
+            <p {...hang('font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.13em] text-[color:var(--hide-600)]', s.kind)}>Empty State</p>
+            <p {...hang('t-typed mt-[var(--s2)] text-[length:var(--t-sm)]', s.line)}>
               No SHADOW knowledge projection data exists for this organization yet.
             </p>
           </section>
@@ -306,15 +314,15 @@ export default function KnowledgeGraphPage() {
             direction of travel, which is the room's stated motion. A 2x2 block
             hid it: the reader had to know the order to see one. Four columns
             read left to right and put the order on screen. */}
-        <div className="grid gap-[var(--s5)] sm:grid-cols-2 lg:grid-cols-4">
+        <div {...hang('grid gap-[var(--s5)] sm:grid-cols-2 lg:grid-cols-4', `${s.board} ${s.streams} ${projectionLoading || errorMessage ? s.covered : ''}`)}>
           {[
             { title: 'Observation', items: grouped.observation },
             { title: 'Pattern', items: grouped.pattern },
             { title: 'Finding', items: grouped.finding },
             { title: 'Validated Lesson', items: grouped.validated },
           ].map((group) => (
-            <section key={group.title} className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+            <section key={group.title} {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.stream)}>
+              <h2 {...(newLook ? { className: s.tape, 'data-paper': true } : { className: 't-command', style: { fontSize: 'var(--t-md)' } })}>
                 {group.title}
               </h2>
               {/* "No items." is a claim about the projection, so it waits for a
@@ -322,33 +330,33 @@ export default function KnowledgeGraphPage() {
                   empty by construction and said so four times beneath the
                   alert (the #991 class). */}
               {group.title === 'Pattern' && patterns.length > 0 ? (
-                <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+                <div {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.pinned)}>
                   {patterns.map((subject) => (
-                    <KnowledgeLadderCard key={subject.key} subject={subject} />
+                    <KnowledgeLadderCard key={subject.key} subject={subject} strung={newLook} />
                   ))}
                   {ladder?.truncated ? (
-                    <p className="t-muted">Only the most recent saved records are shown. Older ones may be missing.</p>
+                    <p {...hang('t-muted', s.slip, true)}>Only the most recent saved records are shown. Older ones may be missing.</p>
                   ) : null}
                 </div>
               ) : null}
               {group.items.length === 0 ? (
                 group.title === 'Pattern' && patterns.length > 0 ? null : errorMessage ? (
-                  <p className="t-muted mt-[var(--s3)]">Not available.</p>
+                  <p {...hang('t-muted mt-[var(--s3)]', s.slip, true)}>Not available.</p>
                 ) : projectionLoading ? null : (
-                  <p className="t-muted mt-[var(--s3)]">No items.</p>
+                  <p {...hang('t-muted mt-[var(--s3)]', s.slip, true)}>No items.</p>
                 )
               ) : (
-                <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+                <div {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.pinned)}>
                   {group.items.map((item, index) => {
                     const badge = REVIEW_STATE_BADGES[item.review_state];
                     return (
                       <article
                         key={`${item.entity_type}-${item.entity_id ?? index}-${item.created_at}`}
-                        className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]"
+                        {...hang('relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]', s.card, true)}
                       >
-                        <span className="pin pin--brass" aria-hidden="true" />
-                        <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
-                          <p className="t-typed text-[length:var(--t-sm)] font-bold">{item.title}</p>
+                        <span className={newLook ? s.pin : 'pin pin--brass'} aria-hidden="true" />
+                        <div {...hang('flex flex-wrap items-start justify-between gap-[var(--s3)]', s.says)}>
+                          <p {...hang('t-typed text-[length:var(--t-sm)] font-bold', s.title)}>{item.title}</p>
                           <span className={badge.className}>
                             <i>{badge.glyph}</i>
                             {badge.label}
@@ -361,7 +369,7 @@ export default function KnowledgeGraphPage() {
                             paper slip at about 1.05:1. A span carries no
                             .t-data of its own, so its utility wins -- the same
                             fix /evidence documents for .t-body. */}
-                        <p className="t-data mt-[var(--s2)]">
+                        <p {...hang('t-data mt-[var(--s2)]', s.line)}>
                           <span className="text-[color:var(--hide-800)]">
                             {item.entity_id === null ? item.entity_type : `${item.entity_type} / ${item.entity_id}`}
                           </span>
@@ -376,7 +384,7 @@ export default function KnowledgeGraphPage() {
         </div>
 
         {!errorMessage && !projectionLoading && nodes.length > 0 ? (
-          <p className="t-muted">
+          <p {...hang('t-muted', s.window)}>
             Observations are projected from the {PROJECTION_READ_LIMIT} most recent SHADOW events, so an older
             history may sit behind them. Patterns, findings and validated lessons are not read from events.
           </p>

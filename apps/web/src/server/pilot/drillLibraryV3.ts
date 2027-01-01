@@ -211,6 +211,8 @@ export const DRILL_MARKED_FIELDS = [
   'name', 'difficulty', 'discipline', 'category', 'contact_level', 'requires_coach_authorization', 'stop_rules',
   'purpose', 'standard_setup', 'equipment_needed', 'execution', ...DRILL_DRAFT_FIELDS, 'common_errors',
   'exit_condition', 'correction_path', 'target_behavior', 'transfer',
+  // Its code, under Source and version: slice 5 of SHADOW_IMPROVE_DESIGN section 10 drafts it (R3190-01).
+  'skill_id',
 ] as const;
 export type DrillMarkedField = (typeof DRILL_MARKED_FIELDS)[number];
 

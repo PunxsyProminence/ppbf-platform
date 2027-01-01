@@ -11,6 +11,8 @@ import EarnedItemsCard, {
   type PinnableGoal,
 } from '@/components/EarnedItemsCard';
 import { EarnedReadError, readEarnedFor, wasRefused } from '@/components/earnedRead';
+import b from '@/components/KitBench.module.css';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
@@ -90,6 +92,11 @@ async function readOwnEarned(signal?: AbortSignal): Promise<EarnedItemsPayload> 
 }
 
 export default function AthleteEarnedPage() {
+  // The page's own drawing in the new look: a bench with a kit bag on it. One page, two drawings: the reads, the choices
+  // and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('lockers') === 'new';
+  const hang = (old: string, bench: string, paper = false) =>
+    newLook ? { className: bench, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   // The last read, and when it started on the page's clock (every read start and save moves it on).
   const [lastRead, setLastRead] = useState<{ earned: EarnedItemsPayload; at: number } | null>(null);
   const [state, setState] = useState<LoadState>('loading');
@@ -213,11 +220,11 @@ export default function AthleteEarnedPage() {
       allowedRoles={['athlete']}
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <div {...hang('space-y-[var(--s5)]', `${b.page} ${b.athlete}`)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.top)}>
           <p className="t-eyebrow">Athlete · Personal</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Locker</h1>
-          <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+          <h1 {...hang('t-command mt-[var(--s3)] text-[length:var(--t-xl)]', 't-command')}>Locker</h1>
+          <p {...hang('mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.about)}>
             {/* PROPOSED wording. No line about who else can see it: which coaches and
                 guardians may (and until when) is the route's to decide, and a short line
                 would say it wrongly for somebody. */}
@@ -225,20 +232,20 @@ export default function AthleteEarnedPage() {
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+        <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', b.place)}>
           {/* Only the status lines are announced, not the whole card when it lands. PROPOSED wording. */}
-          <div aria-live="polite">
+          <div aria-live="polite" className={newLook ? b.lines : undefined}>
             {state === 'loading' && (
-              <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what you have earned…</p>
+              <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-300)]', b.slip, true)}>Reading what you have earned…</p>
             )}
             {state === 'failed' && (
-              <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">
+              <p {...hang('text-[length:var(--t-md)] text-[color:var(--bone-100)]', `${b.slip} ${b.failed}`, true)}>
                 This page could not be read right now. Nothing you earned has gone anywhere.
               </p>
             )}
           </div>
           {state === 'failed' && (
-            <div className="mt-[var(--s3)]">
+            <div {...hang('mt-[var(--s3)]', b.again)}>
               <button
                 type="button"
                 className="btn btn--kiosk min-h-[var(--tap)] text-[length:var(--t-md)]"
@@ -253,15 +260,15 @@ export default function AthleteEarnedPage() {
           )}
           {state === 'loaded' && earned && (
             // A refused "Show older" (signed out, no longer allowed) drops the card, as a refused read does.
-            <EarnedItemsCard earned={earned} audience="athlete" onRefused={() => setState('failed')} choices={choices} />
+            <EarnedItemsCard earned={earned} audience="athlete" onRefused={() => setState('failed')} choices={choices} stall={newLook} />
           )}
           {/* Kept in view while the athlete scrolls the card, and always there, so a screen reader hears each
               new line. Words PROPOSED. */}
-          <div className="sticky bottom-0 text-[length:var(--t-md)]">
-            <p role="status" className={saved ? 'mt-[var(--s3)] rounded-[var(--r-md)] bg-[rgba(0,0,0,.85)] p-[var(--s3)] text-[color:var(--bone-300)]' : ''}>
+          <div {...hang('sticky bottom-0 text-[length:var(--t-md)]', b.sticky)}>
+            <p role="status" {...(saved ? hang('mt-[var(--s3)] rounded-[var(--r-md)] bg-[rgba(0,0,0,.85)] p-[var(--s3)] text-[color:var(--bone-300)]', b.saved, true) : { className: '' })}>
               {saved ? 'Saved' : ''}
             </p>
-            <div role="alert" className={unsaved.length ? 'mt-[var(--s3)] rounded-[var(--r-md)] bg-[rgba(0,0,0,.85)] p-[var(--s3)] text-[color:var(--bone-100)]' : ''}>
+            <div role="alert" {...(unsaved.length ? hang('mt-[var(--s3)] rounded-[var(--r-md)] bg-[rgba(0,0,0,.85)] p-[var(--s3)] text-[color:var(--bone-100)]', b.unsaved, true) : { className: '' })}>
               {unsaved.map((field) => <p key={field}>{`Could not save ${FIELD_WORDS[field]}, so it is back to what was saved.`}</p>)}
             </div>
           </div>

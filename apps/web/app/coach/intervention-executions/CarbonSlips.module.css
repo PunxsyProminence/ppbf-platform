@@ -1,0 +1,132 @@
+/* THE WORK: the corner's duplicate book, on the same ring apron as the tool roll. Work is started on the top slip in the book,
+   its blue carbon sticking out under it. Each run is a slip and its copy: what was planned is the carbon's faint print on the
+   yellow copy, ruled in dashes, and cannot be written on; what was done is in ink beside it. Work in progress is still stapled
+   in the book; a run that was closed is torn out of it. That says only whether it is closed: how it went is the word on its tag.
+   A DESK ROOM. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { --t-xs: 17px; --t-sm: 18.5px; --white: #f6f2e6 url('/look/white.webp') 0 0 / 512px; --copy: #f2dd8e url('/look/manila.webp') 0 0 / 512px; --cloth: repeating-linear-gradient(90deg, rgb(255 255 255 / .06) 0 1px, transparent 1px 3px), linear-gradient(#3a2a1c, #1a100a 70%, #0c0704); position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1400px; margin: 0 auto; padding: 58px clamp(14px, 3vw, 40px) 40px; background: linear-gradient(rgb(18 12 7 / .5), rgb(18 12 7 / .62)), #3a3c30 url('/look/wall-canvas.webp') center / cover; box-shadow: inset 0 0 0 3px #120a05, 0 26px 30px rgb(0 0 0 / .6); align-items: start; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, [role='alert'], [role='status']) { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+/* The word for a state, as big as the words beside it. */
+.room span:has(> i) { max-width: 100%; font-size: 16px; white-space: normal; }
+/* The month, the day and the hour in a date box are stops of their own, and the browser asks each of them for its room. */
+.room input::-webkit-datetime-edit-month-field, .room input::-webkit-datetime-edit-day-field, .room input::-webkit-datetime-edit-year-field, .room input::-webkit-datetime-edit-hour-field, .room input::-webkit-datetime-edit-minute-field, .room input::-webkit-datetime-edit-ampm-field, .room input::-webkit-calendar-picker-indicator { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+/* The bottom rope, over the apron. */
+.room::before { content: ''; position: absolute; inset: 14px -8px auto; height: 26px; background: linear-gradient(90deg, transparent 0 calc(50% - 60px), #e9ddc0 calc(50% - 60px) calc(50% + 60px), transparent calc(50% + 60px)) 0 0 / 460px 100%, linear-gradient(#e2675a, #a3211a 34%, #7a1510 62%, #3d0a08); background-blend-mode: soft-light, normal; box-shadow: 0 12px 12px rgb(0 0 0 / .55); }
+
+.top > h1 { margin: 6px 0 0; font-size: clamp(38px, 5.4vw, 68px) !important; line-height: 1 !important; overflow-wrap: anywhere; }
+.top > p:first-child { font-size: 20px; line-height: 1.3; }
+.top > p:last-child { max-width: 82ch; font-size: 19.5px; line-height: 1.45; }
+
+/* The book: bound at the head, the slips under the top one in turn white and yellow, and the carbon between. */
+.book { position: relative; isolation: isolate; padding: 74px 26px 30px; }
+.book::before, .running::before { content: ''; position: absolute; z-index: -1; inset: 0; background: radial-gradient(circle, rgb(23 16 11 / .75) 0 2px, transparent 2.6px) 0 50px / 11px 8px repeat-x, var(--white); }
+.book::before { box-shadow: 0 3px 0 #c9bd9c, 0 6px 0 #f0d98a, 0 9px 0 #b99d4c, 0 12px 0 #f6f2e6, 0 15px 0 #c9bd9c, 0 18px 0 #f0d98a; }
+/* The binding, over the head of the slips. */
+.book > h2::before, .running > .facts::before { content: ''; position: absolute; background: linear-gradient(#f4efdf, #8d897d) 22% 50% / 46px 5px no-repeat, linear-gradient(#f4efdf, #8d897d) 78% 50% / 46px 5px no-repeat, var(--cloth); box-shadow: 0 5px 6px rgb(0 0 0 / .45); }
+.book > h2::before { inset: -8px -10px auto; height: 52px; }
+.book::after { content: ''; position: absolute; z-index: -2; inset: 80px -13px -38px 22px; box-shadow: 0 14px 20px rgb(0 0 0 / .65); background: linear-gradient(115deg, transparent 40%, rgb(190 205 255 / .3) 48%, transparent 56%), linear-gradient(#26316f, #1a2150); rotate: -.7deg; }
+.book > h2 { margin: 0 0 20px; padding-bottom: 10px; border-bottom: 4px solid #17100b; font-size: 29px; }
+.lines { display: grid; gap: 17px; }
+.lines > *, .answers > * { min-width: 0; margin: 0; }
+.lines > * { grid-column: 1 / -1; }
+.room :is(label, legend) { display: block; margin-bottom: 6px; font-size: 17.5px !important; line-height: 1.25; }
+.room :is(input, select) { width: 100%; font-size: 19px; }
+.room select { padding-inline: 12px 4px; text-overflow: ellipsis; }
+.lines p { margin-top: 7px; font-size: 17.5px !important; line-height: 1.35; }
+.go { display: grid; gap: 18px; margin-top: 24px; }
+.go > button { width: 100%; min-height: 66px; justify-content: center; font-size: 26px !important; }
+
+/* Whose slips these are, when it is one athlete's: a divider standing in the pile. */
+.whose { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 34px; padding: 14px 20px; background: #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: 0 8px 12px rgb(0 0 0 / .55); text-shadow: none; }
+.whose.whose > span { font: 400 27px/1.2 var(--head); color: #17120e; overflow-wrap: anywhere; min-width: 0; }
+
+/* A slip on its yellow copy. The paper is drawn behind the words, so it can be torn while they stay whole. */
+.slips { display: grid; gap: 44px; margin: 0; padding: 0; list-style: none; }
+.slips:empty { display: none; }
+.slip { position: relative; isolation: isolate; min-width: 0; margin: 0; padding: 40px 26px 26px; overflow-wrap: anywhere; }
+.slip::after { content: ''; position: absolute; z-index: -2; inset: 16px -9px -11px 10px; background: linear-gradient(#26316f, #1a2150) 0 100% / 100% 5px no-repeat, var(--copy); box-shadow: 0 14px 18px rgb(0 0 0 / .6); rotate: .4deg; }
+.torn::before { content: ''; position: absolute; z-index: -1; inset: 0; background: var(--white); clip-path: polygon(0 7px, 2% 1px, 5% 9px, 9% 3px, 13% 10px, 18% 2px, 22% 8px, 27% 3px, 31% 11px, 36% 4px, 41% 9px, 46% 1px, 50% 8px, 55% 3px, 60% 10px, 64% 2px, 69% 8px, 74% 3px, 78% 11px, 83% 4px, 87% 9px, 92% 1px, 96% 8px, 100% 3px, 100% 100%, 0 100%); }
+.running { padding-top: 58px; }
+.running::before { background-position: 0 36px, 0 0; }
+.running > .facts::before { inset: -6px -8px auto; height: 38px; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-bottom: 16px; }
+.facts > * { min-width: 0; max-width: 100%; }
+.facts > :nth-child(n + 3) { flex: 1 0 100%; }
+.facts.facts > :nth-child(3) { font: 400 27px/1.15 var(--head); letter-spacing: .01em; }
+.facts > :nth-child(4) { margin-block: -6px; font-size: 18.5px !important; line-height: 1.3; }
+.facts > :nth-child(5) { flex: 0 1 auto; padding: 7px 14px; background: #17100b; color: #ffd98c !important; font-size: 17.5px; }
+
+/* What was planned, and what was done. */
+.halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 12px; }
+.halves.halves > p { min-width: 0; margin: 0; padding: 13px 16px 15px; }
+.halves > p > strong { display: block; margin-bottom: 5px; }
+.halves.halves > :first-child { border: 3px dashed #4a4c93; background: var(--copy); color: #29296b; font-family: var(--typed); }
+.halves.halves > :last-child { border: 3px solid #17100b; background: #fffdf5; font: 700 28px/1.15 var(--marker); font-size: 28px !important; }
+.halves > :last-child > strong { font: 800 18.5px/1.45 var(--font-body); }
+.slip > p { margin: 0; padding: 9px 0 8px; border-top: 2px solid rgb(23 16 11 / .28); line-height: 1.45; }
+.acts { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+.acts > button { min-height: 54px; }
+
+/* A slip being filled in or put right. */
+.writing { display: grid; gap: 20px; margin-top: 18px; padding-top: 22px; border-top: 5px solid #17100b; }
+.writing > * { min-width: 0; margin: 0; }
+/* The fields of a form, held while its save is on its way: laid out as if they stood in .writing itself. */
+.held { display: grid; gap: 20px; padding: 0; border: 0; }
+.held > * { min-width: 0; margin: 0; }
+.answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 17px 16px; align-items: end; }
+.answers p { margin-top: 7px; font-size: 17.5px !important; line-height: 1.35; }
+.answers > :has(> p) { grid-column: 1 / -1; }
+.amounts { container-type: inline-size; min-width: 0; padding: 0; border: 0; }
+.boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border: 3px solid #17100b; background: rgb(23 16 11 / .05); }
+@container (min-width: 480px) { .boxes { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.boxes > * { display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; margin: 0; padding: 9px 9px 11px; box-shadow: 0 0 0 1px rgb(23 16 11 / .6); }
+.boxes.boxes input { font-size: 24px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+
+.none { background: var(--white); box-shadow: 0 14px 20px rgb(0 0 0 / .55); }
+.back { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 22px; }
+
+@media (min-width: 1100px) {
+  .room { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); column-gap: 52px; }
+  .room > :not(.book, .pile) { grid-column: 1 / -1; }
+  .book { margin: 8px 0 0 10px; }
+  .pile { margin: 6px 10px 0 0; }
+}
+@media (max-width: 1099px) {
+  .book { margin: 8px 12px 26px; }
+  .lines { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  .lines > :not(:has(> p)) { grid-column: auto; }
+  .pile { margin-inline: 8px 12px; }
+}
+@media (max-width: 700px) {
+  .room { gap: 40px; padding-inline: 10px; }
+  .top { padding-inline: 4px; }
+  .book { margin-inline: 8px; padding: 68px 16px 26px; }
+  .lines, .halves { grid-template-columns: minmax(0, 1fr); }
+  .lines > :not(:has(> p)) { grid-column: 1 / -1; }
+  .pile { margin-inline: 2px 9px; }
+  .slip { padding-inline: 16px; }
+  .acts > button { flex: 1 1 auto; justify-content: center; }
+}
+/* On a phone the slips run nearly to the edges, so that a long name shows as much of itself as it can. */
+@media (max-width: 480px) {
+  .room { margin-inline: -14px; padding-inline: 6px; }
+  .room::before { inset-inline: -4px; }
+  .top { padding-inline: 8px; }
+  .book { margin-inline: 4px 8px; padding-inline: 9px; }
+  .pile { margin-inline: 1px 7px; }
+  .slip { padding-inline: 7px; }
+  .book > h2::before { inset-inline: -5px; }
+  .running > .facts::before { inset-inline: -4px; }
+  .room :is(input, select) { padding-inline: 9px; font-size: 16px; }
+  .room select { padding-right: 2px; }
+}
+
+@media print {
+  .room, .slips { display: block; padding: 0; background: none; box-shadow: none; }
+  .room::before, .book::before, .book::after, .book > h2::before, .slip::before, .slip::after, .running > .facts::before, .acts { display: none; }
+  .book { margin: 0 0 18px; padding: 0; background: none; box-shadow: none; }
+  .slip { margin: 0 0 14px; padding: 8px; border: 1px solid #000; background: none; }
+  .facts > :nth-child(5) { padding: 0; color: #000 !important; }
+}
+@media (forced-colors: active) { .book, .slip { border: 2px solid; } }
