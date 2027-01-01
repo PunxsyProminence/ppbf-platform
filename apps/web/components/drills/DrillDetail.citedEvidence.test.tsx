@@ -43,7 +43,7 @@ describe('cited evidence on a surface that does not read the Library', () => {
     const view = fromCoachDrillDetail(drill);
     expect(view.coach?.groundingClaimIds).toEqual(['A2-070', 'A3-032']);
 
-    render(<DrillDetail view={view} audience="coach" />);
+    render(<DrillDetail view={view} audience="coach" review={{ open: true, onChange: () => {} }} />);
 
     expect(screen.getByText('Cited evidence (2)')).toBeInTheDocument();
     expect(screen.getByText('Open this drill in the Drill Library to read the 2 research claims it cites.')).toBeInTheDocument();
@@ -52,7 +52,7 @@ describe('cited evidence on a surface that does not read the Library', () => {
   });
 
   it('rises to the kiosk floors only on a gym-floor page (OD-2026-11-17-009 ruling 4)', () => {
-    const { container } = render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" />);
+    const { container } = render(<DrillDetail view={fromCoachDrillDetail(drill)} audience="coach" review={{ open: true, onChange: () => {} }} />);
     for (const summary of container.querySelectorAll('summary')) {
       expect(summary.className).toContain('min-h-[44px]');
       expect(summary.className).toContain('in-data-[surface=kiosk]:min-h-[var(--tap)]');
@@ -94,7 +94,7 @@ describe('cited evidence on a surface that does not read the Library', () => {
     ['labelled, nothing checked', { labelled: true }],
   ])('no bone ink is left on the parchment card without the card-ink fallback (%s)', (_case, fieldDrafts) => {
     const view = fromCoachDrillDetail({ ...drill, field_drafts: fieldDrafts } as unknown as DrillWithDetail);
-    const { container } = render(<main className="ge-drillcase"><DrillDetail view={view} audience="coach" /></main>);
+    const { container } = render(<main className="ge-drillcase"><DrillDetail view={view} audience="coach" review={{ open: true, onChange: () => {} }} /></main>);
     const bone = [...container.querySelectorAll('[class*="--bone-"]')];
     expect(bone.length).toBeGreaterThan(0);
     for (const node of bone) {
@@ -104,7 +104,7 @@ describe('cited evidence on a surface that does not read the Library', () => {
   });
 
   it('says a failed read failed', () => {
-    render(<DrillDetail view={fromCoachDrillDetail(drill, null)} audience="coach" />);
+    render(<DrillDetail view={fromCoachDrillDetail(drill, null)} audience="coach" review={{ open: true, onChange: () => {} }} />);
 
     expect(screen.getByText('A2-070: the evidence for this reference could not be loaded.')).toBeInTheDocument();
     expect(screen.getByText('A3-032: the evidence for this reference could not be loaded.')).toBeInTheDocument();
