@@ -247,9 +247,10 @@ function withoutLaneHw(files: Record<string, string>): Record<string, string> {
   out[TEMPLATES_CSV] = rewrite(files[TEMPLATES_CSV], (row) => !hwTemplateIds.has(row.template_id));
   // A P1CONTENT-1 page (2026-12-14, after lane HW) that links a lane HW drill does so by its own choice, labelled by
   // its items draft mark; the drill goes with lane HW, so that step goes too: the easy run page (wtp_3fddf4d7eaf797)
-  // links the Wall calf raise as its step 3 (and PR a's Strength page the Glute bridge as its step 2).
+  // links the Wall calf raise as its step 3 (and PR a's Strength page the Glute bridge as its step 2). The First 90 Days
+  // Friday page (lane WORKOUTS-1) links three lane HW drills the same way.
   out[ITEMS_CSV] = rewrite(files[ITEMS_CSV], (row) => !hwTemplateIds.has(row.template_id)
-    && !(P1CONTENT_PAGES.includes(row.template_id) && hwDrillIds.has(row.drill_id)));
+    && !((P1CONTENT_PAGES.includes(row.template_id) || WORKOUTS_PAGES.includes(row.template_id)) && hwDrillIds.has(row.drill_id)));
   return out;
 }
 /**
@@ -389,6 +390,28 @@ const CAMP_REUSE_PAGES = [
   'wtp_cab1866257f7c6', 'wtp_d73185e2f7d8b8', 'wtp_d965c3e8b300a5', 'wtp_e4f283a353a62f',
 ];
 /**
+ * Lanes WORKOUTS-1 to -4 (2026-12-28 and 29) rewrote these 28 one-line pages in place: First 90 Days weeks 1 to 4, Phase 1
+ * Scenario A, and the Phase 3 and Phase 4 weeks. The ones pinned second reuse lane W4-8 drills as those lanes' own choice.
+ * Their items labels carry the lanes' mark and no drill_id label. Strip them as for BT-1.
+ */
+const WORKOUTS_DRAFT = 'AI draft, lane WORKOUTS';
+const WORKOUTS_PAGES = [
+  'wtp_010bb6fbf7c731', 'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_08589f20aec776',
+  'wtp_08e72f7394aefe', 'wtp_10c6082f9d5089', 'wtp_15fd46693aae7e', 'wtp_1745f8a78ac098',
+  'wtp_1881d8b08576e5', 'wtp_1e77dabdfa54f8', 'wtp_23849b29f8592f', 'wtp_2759a2e4865091',
+  'wtp_305c9d8653ae3c', 'wtp_588adc80b308df', 'wtp_58f38298573058', 'wtp_5df3589b9085d2',
+  'wtp_650f015252583e', 'wtp_66bc4949709320', 'wtp_6bd117a9ae1263', 'wtp_70dc2415bd2c93',
+  'wtp_7e4b1fcacf2a9b', 'wtp_84cb2cf887a94a', 'wtp_aa6e79d35d0ec7', 'wtp_b52e6a56afea4b',
+  'wtp_c90799996823b7', 'wtp_cfa42f86002f98', 'wtp_e33a4f20bca215', 'wtp_f448464103ec0a',
+];
+const WORKOUTS_REUSE_PAGES = [
+  'wtp_010bb6fbf7c731', 'wtp_060d401d23d474', 'wtp_06679961df65bb', 'wtp_08589f20aec776',
+  'wtp_10c6082f9d5089', 'wtp_15fd46693aae7e', 'wtp_2759a2e4865091', 'wtp_588adc80b308df',
+  'wtp_58f38298573058', 'wtp_650f015252583e', 'wtp_6bd117a9ae1263', 'wtp_70dc2415bd2c93',
+  'wtp_7e4b1fcacf2a9b', 'wtp_b52e6a56afea4b', 'wtp_cfa42f86002f98', 'wtp_e33a4f20bca215',
+  'wtp_f448464103ec0a',
+];
+/**
  * The P1CONTENT-1 pages whose lane W4-8 (and lane HW) links are the lane's own choice, new pages and rewrites alike:
  * exactly PR a's four rewrites (#2748) joined with the 24 of PR d and its part 2 (the new ones mapped in
  * docs/content-review/phase1/PHASE1_PAGES_D_IDS.md; NEW_PAGES and REWRITTEN in phase1PagesD.test.ts).
@@ -456,7 +479,8 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   const isRewrite = (labels: { items?: { draft?: unknown; drill_id?: unknown } }) => {
     const draft = String(labels.items?.draft ?? '');
     return draft.startsWith(CONTENT1_DRAFT) || (draft.startsWith(P1CONTENT_DRAFT) && labels.items?.drill_id === undefined)
-      || draft.startsWith(Y48_DRAFT) || draft.startsWith(BT_DRAFT) || draft.startsWith(CAMP_DRAFT);
+      || draft.startsWith(Y48_DRAFT) || draft.startsWith(BT_DRAFT) || draft.startsWith(CAMP_DRAFT)
+      || draft.startsWith(WORKOUTS_DRAFT);
   };
   const content1Templates = new Set(rowsOf(files[TEMPLATES_CSV])
     .filter((row) => isRewrite(JSON.parse(row.field_labels || '{}')))
@@ -487,6 +511,14 @@ function withoutLaneW48(files: Record<string, string>): Record<string, string> {
   const campMatched = campMarked.filter((id) => linkedTemplates.has(id));
   if (JSON.stringify(campMatched) !== JSON.stringify(CAMP_REUSE_PAGES)) {
     throw new Error(`CAMP-1 pages stripped the lane's way: ${campMatched.join(', ')}; expected ${CAMP_REUSE_PAGES.join(', ')}`);
+  }
+  const workoutsMarked = [...content1Templates].filter((id) => String(JSON.parse(rowsOf(files[TEMPLATES_CSV]).find((row) => row.template_id === id)!.field_labels).items?.draft ?? '').startsWith(WORKOUTS_DRAFT)).sort();
+  if (JSON.stringify(workoutsMarked) !== JSON.stringify(WORKOUTS_PAGES)) {
+    throw new Error(`WORKOUTS marked pages: ${workoutsMarked.join(', ')}; expected ${WORKOUTS_PAGES.join(', ')}`);
+  }
+  const workoutsMatched = workoutsMarked.filter((id) => linkedTemplates.has(id));
+  if (JSON.stringify(workoutsMatched) !== JSON.stringify(WORKOUTS_REUSE_PAGES)) {
+    throw new Error(`WORKOUTS pages stripped the lane's way: ${workoutsMatched.join(', ')}; expected ${WORKOUTS_REUSE_PAGES.join(', ')}`);
   }
   const unlabelled = (row: Row): Row => {
     if (!linkedTemplates.has(row.template_id)) return row;
