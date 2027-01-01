@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { revokeOwnSessionsInOrganization } from '@/src/server/pilot/auth';
+import { revokeOwnSessionsEverywhere } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { sanitizedSqlState } from '@/src/server/pilot/db';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
@@ -9,7 +9,7 @@ import { jsonError, requirePrincipalForSignOut } from '@/src/server/pilot/http';
 export const runtime = 'nodejs';
 
 /**
- * Sign out of every session this account holds in this organization.
+ * Sign out of every session this account holds, in every gym.
  *
  * WHY THIS EXISTS. /api/pilot/auth/logout ends ONE session -- the token in the
  * request's own cookie. For an account whose credential is a magic link, the
@@ -28,15 +28,10 @@ export const runtime = 'nodejs';
  * wrong one. Revoking somebody else's sessions stays with the admin route,
  * where it is a deliberate act by a known human against a named target.
  *
- * SCOPE IS THIS ORGANIZATION, NOT EVERY ORGANIZATION. pilot.session_tokens
- * carries an organization_id and pilot.organization_memberships is keyed
- * (account_id, organization_id), so one account can legitimately hold live
- * sessions at more than one gym. revokeOwnSessionsInOrganization, like the
- * admin path's revokeAllSessionsForAccountInOrganization, deliberately leaves
- * the other organization's sessions alone. That is a real limit, not an oversight:
- * a caller signed in at two gyms who runs this at one is still signed in at
- * the other. Widening it to every organization would be a new capability with
- * a larger blast radius and is not what this route claims to do.
+ * EVERY GYM, NOT ONLY THIS ONE. One login can hold a session in more than one
+ * gym, and since the gym switch (gymSwitch.ts) a session can move between them.
+ * This used to leave the other gym's sessions alone. A lost phone that had
+ * switched would then have stayed signed in, and could have switched back.
  *
  * requirePrincipalForSignOut, not requireMicrosoftAuthenticatedPrincipal and
  * not requirePrincipal. The admin route demands a Microsoft session because it
@@ -67,10 +62,10 @@ export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipalForSignOut(request);
 
-    /* Refuses an account with no active membership in this organization.
+    /* Refuses an account with no active membership in the gym it is signed in to.
        A platform owner is admitted: the admin path refuses the owner as a
        target of somebody else, and here the caller is the target. */
-    await revokeOwnSessionsInOrganization(principal.accountId, principal.organizationId);
+    await revokeOwnSessionsEverywhere(principal.accountId, principal.organizationId);
 
     /* After the revocation, matching the admin route's ordering rather than
        inventing a different one. The principal is already in memory, so the

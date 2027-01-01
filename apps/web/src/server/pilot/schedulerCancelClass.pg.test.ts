@@ -149,6 +149,12 @@ async function freshDatabase(name: string): Promise<Client> {
     [COACH_ID, ADMIN_ID, ATHLETE_ACCOUNT_ID, PARENT_ACCOUNT_ID, ORG_ID],
   );
   await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+     select account_id, organization_id, role, active_flag from pilot.accounts where organization_id = $1
+     on conflict do nothing`,
+    [ORG_ID],
+  );
+  await client.query(
     `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
      values ($1, $2, 'Cancel Class Athlete', '2011-05-06', 'fly', 'active', 'contact', true, $3, now(), now()),
             ($1, $4, 'Second Athlete', '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,

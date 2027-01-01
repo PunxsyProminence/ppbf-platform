@@ -358,11 +358,12 @@ describe('web push sender', () => {
     ['a membership switched off', 'sign_in_off', 'coach', `update pilot.organization_memberships set active_flag = false where account_id = '${COACH_ID}'`],
     ['a gym suspended', 'sign_in_off', 'coach', `update pilot.organizations set status = 'suspended' where organization_id = '${ORG_ID}'`],
     [
-      'an account moved to another gym (its old membership left on)',
+      'an account moved to another gym, its membership here ended',
       'sign_in_off',
       'coach',
       `insert into pilot.organizations (organization_id, organization_name, status) values ('org-pushsender-new', 'org-pushsender-new', 'active');
-       update pilot.accounts set organization_id = 'org-pushsender-new' where account_id = '${COACH_ID}'`,
+       update pilot.accounts set organization_id = 'org-pushsender-new' where account_id = '${COACH_ID}';
+       update pilot.organization_memberships set active_flag = false where account_id = '${COACH_ID}'`,
     ],
     ['a coach account on a PIN', 'sign_in_off', 'coach', `update pilot.accounts set auth_provider = 'ppbf_local' where account_id = '${COACH_ID}'`],
     [

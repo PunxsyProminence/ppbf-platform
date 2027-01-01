@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { isOrganizationAdminRole, requireRole } from '@/src/server/pilot/access';
-import { revokeAllSessionsForAccountInOrganization } from '@/src/server/pilot/auth';
+import { revokeEverySessionAsGymAdmin } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
 
@@ -21,9 +21,9 @@ export async function POST(request: NextRequest) {
       throw new Error('Missing account_id');
     }
 
-    // Scoped to this organization: an organization admin can never revoke a
-    // user in another tenant or a platform owner.
-    await revokeAllSessionsForAccountInOrganization(accountId, principal.organizationId);
+    // Only one of this organization's people, never the platform owner. Their
+    // sessions end in every gym (auth.ts says why).
+    await revokeEverySessionAsGymAdmin(accountId, principal.organizationId);
 
     await writePilotAuditEvent({
       event_type: 'update',

@@ -132,6 +132,7 @@ on:
           - deletion-preflight
           - calibration-adjudication-ties
           - privacy-leftovers
+          - two-gym-guardians
           - discipline-values
           - waiver-statuses
           - cue-source-provenance
@@ -499,6 +500,7 @@ jobs:
               run_one deletion-preflight  pilot:check-deletion-preflight
               run_one calibration-adjudication-ties  pilot:check-calibration-adjudication-ties
               run_one privacy-leftovers pilot:check-privacy-leftovers
+              run_one two-gym-guardians pilot:check-two-gym-guardians
               run_one discipline-values   pilot:check-discipline-values
               run_one waiver-statuses     pilot:check-waiver-statuses
               run_one cue-source-provenance pilot:check-cue-source-provenance
@@ -521,6 +523,7 @@ jobs:
             deletion-preflight) run_one deletion-preflight  pilot:check-deletion-preflight ;;
             calibration-adjudication-ties) run_one calibration-adjudication-ties  pilot:check-calibration-adjudication-ties ;;
             privacy-leftovers) run_one privacy-leftovers pilot:check-privacy-leftovers ;;
+            two-gym-guardians) run_one two-gym-guardians pilot:check-two-gym-guardians ;;
             shadow-filter-rate) run_one shadow-filter-rate  pilot:check-shadow-filter-rate ;;
             medical-clearance-coverage) run_one medical-clearance-coverage pilot:check-medical-clearance-coverage ;;
             medical-restriction-presets) run_one medical-restriction-presets pilot:check-medical-restriction-presets ;;

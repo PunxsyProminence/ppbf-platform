@@ -163,6 +163,12 @@ async function freshDatabase(name: string): Promise<Client> {
             ($3, 'organization_admin', $4, 'microsoft', true)`,
     [COACH_ID, OTHER_COACH_ID, ADMIN_ID, ORG_ID],
   );
+  // Staff belong to a gym by their membership there; a class names a coach by it.
+  await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role)
+     select account_id, organization_id, role from pilot.accounts where organization_id = $1`,
+    [ORG_ID],
+  );
   for (const [index, athleteId] of ATHLETES.entries()) {
     await client.query(
       `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)

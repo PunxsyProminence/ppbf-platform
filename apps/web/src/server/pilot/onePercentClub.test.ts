@@ -106,7 +106,7 @@ describe('MENTOR-1 PR b: the majority counts current staff only', () => {
       expect(sql).toMatch(/role = any\(\$\d::text\[\]\)/);
     }
     expect(String(votes[0])).toContain('join pilot.accounts');
-    expect(String(votes[0])).toContain('a.organization_id = v.organization_id');
+    expect(String(votes[0])).toContain('om.organization_id = v.organization_id and om.active_flag = true');
     expect(votes[1][0]).toBe('org-1');
     expect(votes[1][2]).toEqual(['coach', 'organization_admin', 'admin']);
     expect(eligible[1][1]).toEqual(votes[1][2]);

@@ -336,6 +336,10 @@ describe('a membership change and a redemption on the same login', () => {
     // anything. Taken as FOR NO KEY UPDATE, it would hold that, wait here for
     // the upgrade, and the holder's own update of the account below would
     // wait on it: 40P01.
+    //
+    // Only a login no gym still uses moves straight over; anyone else is asked
+    // first (OD-2026-12-31-002).
+    await client.query('update pilot.organization_memberships set active_flag = false where account_id = $1', [STAFF_ACCOUNT_ID]);
     const holder = await connect();
     try {
       await holder.query('begin');

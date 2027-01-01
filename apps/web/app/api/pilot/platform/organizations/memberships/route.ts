@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { upsertOrganizationMembership } from '@/src/server/pilot/auth';
+import { MUST_ACCEPT_FIRST, upsertOrganizationMembership } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotRole } from '@/src/server/pilot/contracts';
+import { ConflictError } from '@/src/server/pilot/errors';
+import { askToJoin, isOwnerAskableRole } from '@/src/server/pilot/gymInvitations';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -54,7 +56,20 @@ export async function POST(request: NextRequest) {
       throw new Error('Unsupported role');
     }
 
-    await upsertOrganizationMembership(accountId, organizationId, role, activeFlag);
+    try {
+      await upsertOrganizationMembership(accountId, organizationId, role, activeFlag);
+    } catch (error) {
+      // They belong to another gym, so they are asked and nothing is set
+      // (OD-2026-12-31-002). 'admin' is the old word for the same seat.
+      const asked = role === 'admin' ? 'organization_admin' : role;
+      if (
+        error instanceof ConflictError && error.code === MUST_ACCEPT_FIRST
+        && isOwnerAskableRole(asked) && await askToJoin(principal, organizationId, { accountId }, asked)
+      ) {
+        return NextResponse.json({ ok: true, invited: true, organization_id: organizationId, account_id: accountId, role: asked }, { status: 202 });
+      }
+      throw error;
+    }
 
     await writePilotAuditEvent({
       event_type: 'update',

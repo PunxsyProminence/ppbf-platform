@@ -43,7 +43,7 @@ import { emailAlertCandidateUserType, type EmailAlertUserType } from '@/src/shar
 import { writePilotAuditEvent } from './audit';
 import { queryOne, withTransaction } from './db';
 import { accountDeletedSql } from './deletedAccountSignIn';
-import { emailAlertUserTypeFor, type EmailAlertSwitchSubject } from './emailAlertSwitches';
+import { LINKED_ATHLETE_DOB_SQL, emailAlertUserTypeFor, type EmailAlertSwitchSubject } from './emailAlertSwitches';
 import { ConflictError, ForbiddenError, ValidationError } from './errors';
 
 export type PushSubject = EmailAlertSwitchSubject;
@@ -252,13 +252,6 @@ export async function isPushOnHere(
   );
   return { on: row?.on === true };
 }
-
-/** The date of birth of the live athlete record linked to this very account in this gym (emailAlertSwitches.ts's read). */
-const LINKED_ATHLETE_DOB_SQL = `select to_char(ath.dob, 'YYYY-MM-DD') as dob
-       from pilot.accounts acc
-       join pilot.athletes ath
-         on ath.organization_id = $1 and ath.athlete_id = acc.athlete_id
-      where acc.account_id = $2 and acc.athlete_id = $3 and ath.deleted_at is null`;
 
 /**
  * EVERYTHING A SAVE RESTS ON, AGAIN UNDER THE SAVE'S OWN LOCKS (reviewers E
