@@ -28,6 +28,14 @@ test('each parked id is that drill in the library, by name', () => {
   expect(Object.fromEntries(IDS.map((id) => [id, names.get(id)]))).toEqual(PARKED_DRILL_LINEAGES);
 });
 
+// The nine, written out: the test above compares the list with the library, so a line deleted from it would pass there.
+test('the parked drills are these nine', () => {
+  expect(Object.values(PARKED_DRILL_LINEAGES).sort()).toEqual([
+    'Base Under Light Push', 'Chaos Recognition', 'Loaded Transfer Hold', 'Off-Balance Recovery', 'Roll Under',
+    'Single-Arm Adaptation', 'Slip the Line', 'Touch to Reposition', 'Weight Shift Metronome',
+  ]);
+});
+
 test('no workout in the package has a step on a parked drill', () => {
   expect(rows('workout-templates/seed_workout_template_items.csv').filter((row) => IDS.includes(row.drill_id))).toEqual([]);
 });

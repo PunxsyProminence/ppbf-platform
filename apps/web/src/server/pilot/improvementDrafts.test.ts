@@ -57,8 +57,8 @@ describe('the algorithm version', () => {
 
   test('the current version names the current fingerprint, and the saved version carries it', () => {
     expect({ version: IMPROVEMENT_DRAFT_ENGINE, fingerprint: fingerprint() })
-      .toEqual({ version: 'improve@1', fingerprint: IMPROVEMENT_DRAFT_FINGERPRINTS[IMPROVEMENT_DRAFT_ENGINE] });
-    expect(IMPROVEMENT_DRAFT_ALGORITHM_VERSION).toBe(`improve@1+${fingerprint().slice(0, 12)}`);
+      .toEqual({ version: 'improve@2', fingerprint: IMPROVEMENT_DRAFT_FINGERPRINTS[IMPROVEMENT_DRAFT_ENGINE] });
+    expect(IMPROVEMENT_DRAFT_ALGORITHM_VERSION).toBe(`improve@2+${fingerprint().slice(0, 12)}`);
     expect(IMPROVEMENT_DRAFT_ALGORITHM_VERSION).toMatch(/^[^\s]{1,64}$/);
   });
 

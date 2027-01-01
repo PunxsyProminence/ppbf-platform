@@ -9,7 +9,8 @@
 // NOT HIDDEN: a drill the gym had already promoted stays in the gym's own drills, and can be assigned from
 // there, until a coach retires it.
 //
-// TO BRING ONE BACK, delete its line. Keyed by LINEAGE, so an edited or re-imported version stays hidden.
+// TO BRING ONE BACK, delete its line, and its name in parkedDrills.test.ts. It changes SHADOW's gather list, so
+// give that a new version too (improvementDrafts.ts). Keyed by LINEAGE, so an edited or re-imported version stays hidden.
 
 export const PARKED_DRILL_LINEAGES: Readonly<Record<string, string>> = {
   drl_2268ec918e08c5: 'Roll Under',
