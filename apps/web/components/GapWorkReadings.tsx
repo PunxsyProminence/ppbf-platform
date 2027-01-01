@@ -26,9 +26,9 @@ const NO_CHECK = ' This gym has no check of the coaches in force, so no report c
 /** OVERWATCH 8285340808: practice only is not said while a report this card does not count leaves it in doubt. */
 const NOT_COUNTED_DIFFER = 'A coach’s report this card does not count shows, or may show, the wanted way in another setting.';
 const LEFT_OUT = 'A reading marked “left out” is on or before the latest day this work was chosen, asked for, accepted or recorded, so it is not used.';
-// The route answers not_measured only where no target was chosen through "Show options": a draft's target is a behaviour
-// or energy (improvement_drafts), and a rule gap that energy raised is read as energy.
-const NOT_MEASURED = ['Not measured by the app.', 'No target has been chosen for this gap through “Show options”.'];
+// The route answers not_measured only where no target was chosen: a draft's target is a behaviour or energy
+// (improvement_drafts), and a rule gap that energy raised is read as energy. No screen has "Show options" yet (8289503595).
+const NOT_MEASURED = ['Not measured by the app.', 'No target has been chosen for this gap.'];
 const READ_FAILED = 'The readings around each piece of work could not be read. Close and open to try again.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload.';
 const NOT_FOUND = 'This gap could not be found for this athlete, or your access to their work has ended. Reload to check.';
@@ -64,7 +64,7 @@ const UNUSABLE: Readonly<Record<EpisodeReason, string>> = {
 /** Why a session with reports gives no reading. */
 const NO_READING: Readonly<Record<NotCountedReason, string>> = {
   NO_CHECK_IN_FORCE: 'the gym has no check of the coaches in force',
-  NO_SESSION_BEFORE_WORK: 'there is no coached session before the work, so its coaches cannot be checked',
+  NO_SESSION_BEFORE_WORK: 'there is no session before the work with a usable coach’s report on this behaviour, so its coaches cannot be checked',
   BEFORE_CHECK_WINDOW: 'it is from before the 84 days the check of the coaches reaches back',
   COACHES_NOT_CHECKED: 'its coaches have not passed the check of two coaches marking the same chances, or a report does not name its coach',
   ATTEMPT_HELD: 'a coach whose reports do not count also marked a chance in it',
@@ -95,7 +95,8 @@ export function pieceWords(piece: PieceOfWork): { title: string; lines: string[]
   return {
     title,
     lines: [
-      piece.chosen_through_options ? 'Chosen through “Show options”.' : 'Picked by hand.',
+      // With no option recorded, how it was picked is not known either (8289503595): the title says "Option not recorded".
+      ...(piece.option === null ? [] : [piece.chosen_through_options ? 'Chosen through “Show options”.' : 'Picked by hand.']),
       piece.session_days.length > 0 ? `Sessions: ${days(piece.session_days)}.` : 'No session days stored.',
       piece.usable ? 'Usable.' : `Not usable. ${piece.reasons.map((reason) => UNUSABLE[reason]).join(' ')}`,
       listed('Before', piece.before.map(reading)),
@@ -176,8 +177,13 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
   const [read, setRead] = useState<Read>({ phase: 'idle' });
   const detailId = useId();
   const inFlight = useRef<AbortController | null>(null);
-  // A read still open when the card goes is dropped; the page gives each athlete and gap a card of its own.
-  useEffect(() => () => inFlight.current?.abort(), []);
+  // A read still open when the card goes is dropped; the page gives each athlete and gap a card of its own. RoleSessionGate
+  // hides the page with an Activity, which keeps this state: a read it stopped is then a failed read, asked again on the next
+  // open, not "Reading..." for good (8289503595).
+  useEffect(() => () => {
+    inFlight.current?.abort();
+    setRead((now) => (now.phase === 'reading' ? { phase: 'failed', line: READ_FAILED } : now));
+  }, []);
 
   async function readOnce() {
     const controller = new AbortController();
