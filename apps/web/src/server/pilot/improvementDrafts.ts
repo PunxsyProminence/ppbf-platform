@@ -44,8 +44,10 @@ import { writePilotAuditEvent } from './audit';
  */
 export const IMPROVEMENT_DRAFT_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   'improve@1': '6280c8f786c7057184f81701d2f418d33753bfd0e5db0992badd783be20d4c38',
+  // Parked drills (parkedDrills.ts) are left out.
+  'improve@2': '3fdf1e957dd43b20f96ecb78ccd365525553f2430b1feca6f4dc4cd26cb4c131',
 });
-export const IMPROVEMENT_DRAFT_ENGINE = 'improve@1';
+export const IMPROVEMENT_DRAFT_ENGINE = 'improve@2';
 export const IMPROVEMENT_DRAFT_ALGORITHM_VERSION = `${IMPROVEMENT_DRAFT_ENGINE}+${IMPROVEMENT_DRAFT_FINGERPRINTS[IMPROVEMENT_DRAFT_ENGINE].slice(0, 12)}`;
 
 export interface ImprovementDraftRequest extends ImprovementGatherRequest {

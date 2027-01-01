@@ -4,6 +4,8 @@ Authority: OD-2026-12-24-005 and OD-2026-12-28-001. First read on `main` `ac8285
 
 One app, one schema, one set of safety rules. The wrestling gym is an ordinary organization row plus a sport setting, not a copy of the code.
 
+Its name is **Punxsy Prominence Wrestling**, and the main gym's opening list is reviewed before it (OD-2027-01-01-004). A gym's id cannot be changed once it is made, and no screen renames a gym; the id to enter is `punxsy_prominence_wrestling`.
+
 ## Step 1: a safe second gym
 
 No real member's record goes into the second gym until step 1 is done, 1a's open routes included.

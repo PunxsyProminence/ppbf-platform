@@ -8,6 +8,7 @@
  */
 import { query } from './db';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors';
+import { notParked } from './parkedDrills';
 
 export interface EasierLinkWriter {
   organizationId: string;
@@ -89,7 +90,7 @@ export function mapWriteError(error: unknown): unknown {
  * version of drill X). The easier drill is named as its lineage's current
  * version (one head per lineage, content-import migration), else as the version
  * recorded, so a retired or withdrawn drill keeps its name and its lifecycle
- * word. Alphabetical; no count, rank or order of its own.
+ * word. A drill parked for now (parkedDrills.ts) is left out; its link stays recorded. Alphabetical; no count, rank or order of its own.
  */
 export async function listEasierLinks(organizationId: string, lineageId: string): Promise<EasierLink[]> {
   const rows = await query<{
@@ -111,7 +112,8 @@ export async function listEasierLinks(organizationId: string, lineageId: string)
        left join pilot.drill_library c
          on c.organization_id = l.organization_id and c.lineage_id = l.easier_lineage_id
         and c.active and c.superseded_at is null
-      where l.organization_id = $1 and l.drill_lineage_id = $2 and l.removed_at is null`,
+      where l.organization_id = $1 and l.drill_lineage_id = $2 and l.removed_at is null
+        and${notParked('r')}`,
     [organizationId, lineageId],
   );
   return rows
