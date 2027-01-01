@@ -14426,6 +14426,35 @@
     }
   },
   {
+    "id": "app/api/pilot/session-scripts/runs/[runId]/safety-tags/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/session-scripts/runs/[runId]/safety-tags",
+    "gate": "requirePrincipal + requireRole; active staff membership + the caller's own live run in the session's gym in sessionRunAthletes.ts athletesToCheckInOwnRun (404 otherwise; 409 if the run is not live)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "OPEN-1. Which athletes in the caller's own live run carry a training-hold or USA Boxing medical-restriction tag on the class screen before anyone is tapped: two lists of athlete ids (held, restricted), each 'unreadable' on its own when it could not be read, never an empty list for a failure. Ids only: no name, reason, category, scope, note or date. The athletes asked about come from the server, never the request: the gym's live athletes marked here and, on a run tied to a class, those registered (not waitlisted) for it or Present on its register. The reads are readStaffHoldWarnings (its list read first marks holds past their end date expired, as every hold list does) and readCheckInRestrictions, the ones a staff check-in uses. Warn only: it blocks nothing. Athletes and parents are refused, and no family answer carries this.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/session-scripts/runs/[runId]/timer/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/session-scripts/runs/[runId]/timer",

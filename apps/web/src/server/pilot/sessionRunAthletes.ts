@@ -4,9 +4,10 @@ import type { ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import { organizationActionableRoster } from './coachAthleteRoster';
 import { VOCABULARIES } from './contentImport/vocabularies';
-import { query, withTransaction } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { ForbiddenError } from './errors';
 import { gymDayOf, isGatedContactLevel, MEDICAL_RESTRICTION_REFUSAL_CODE, type MedicalRestrictionNote, medicalRestrictionNote, medicalRestrictionRefusal } from './medicalRestrictions';
+import { listPresentAthleteIdsForClass, listRegisteredAthleteIdsForClass } from './schedulerDb';
 import { copyTapToRegister, type RegisterResult, undoTapOnRegister } from './sessionRunClass';
 import { closeRunWindows, type FinishExtra, SessionScriptRunError, type SessionScriptRunRow } from './sessionScriptRuns';
 import { lockLiveAthlete, lockStaffMembership, staffNoteRoleInOrganization, staffRoleReachingAthlete, type StaffNoteRole } from './sessionStaffNotes';
@@ -374,6 +375,44 @@ export async function staffPermittedAthletes(actor: ActorIdentity): Promise<Perm
   return (await organizationActionableRoster(actor.organizationId))
     .map(({ athlete_id, full_name }) => ({ athlete_id, full_name }))
     .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.athlete_id.localeCompare(b.athlete_id));
+}
+
+/**
+ * Whom the live class screen checks for a training hold or a medical restriction before anyone is
+ * tapped (OPEN-1): the athletes marked here in the caller's OWN live run, and on a run tied to a class
+ * those signed up for it ('registered', never waitlisted or cancelled) or Present on its register,
+ * whoever wrote that mark (the athlete's own check-in and a parent's included). Ids only.
+ *
+ * REFUSED, NEVER EMPTY: an empty list reads as "nobody to check", so a caller with no active staff
+ * membership here, another coach's run, another gym's and a missing one all answer
+ * SESSION_RUN_NOT_FOUND, and a run that is over SESSION_RUN_NOT_LIVE, as a mark on it would.
+ * Each read is this gym's and leaves out a deleted athlete, whose active hold stays in the holds table
+ * until it is lifted or lapses.
+ */
+export async function athletesToCheckInOwnRun(actor: ActorIdentity, runId: string): Promise<string[]> {
+  const run = (await staffNoteRoleInOrganization(actor))
+    ? await queryOne<Pick<RunOwnership, 'run_state' | 'class_id'>>(
+      `select run_state, class_id
+         from pilot.session_script_runs
+        where organization_id = $1 and run_id = $2 and delivered_by_account_id = $3`,
+      [actor.organizationId, runId, actor.accountId],
+    )
+    : null;
+  if (!run) throw new SessionScriptRunError('SESSION_RUN_NOT_FOUND', 404);
+  if (run.run_state !== 'in_progress') throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
+  const marked = await query<{ athlete_id: string }>(
+    `select m.athlete_id
+       from pilot.session_run_athletes m
+       join pilot.athletes a
+         on a.organization_id = m.organization_id and a.athlete_id = m.athlete_id and a.deleted_at is null
+      where m.organization_id = $1 and m.run_id = $2 and m.removed_at is null`,
+    [actor.organizationId, runId],
+  );
+  const ofClass = run.class_id === null ? [] : [
+    ...await listRegisteredAthleteIdsForClass(actor.organizationId, run.class_id),
+    ...await listPresentAthleteIdsForClass(actor.organizationId, run.class_id),
+  ];
+  return [...new Set([...marked.map((row) => row.athlete_id), ...ofClass])];
 }
 
 // THE CONTACT LEVEL REACHED (SP-14, D-SP14; lane SP14, PR SP14-2a): what the session reached, on the

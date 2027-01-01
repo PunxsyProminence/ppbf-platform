@@ -11,6 +11,12 @@ import { ANSWER_WAIT_MS, RESEND_MS, prepareSaveQueue, resetSaveQueueForTests } f
 import { unknownOffPage } from './SessionRunClass';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
+// The hold and restriction tags have their own suite (sessionSafetyTags.test.tsx): a quiet read here.
+jest.mock('@/components/useSafetyTags', () => {
+  const quiet = { line: { failed: false, text: '' }, rowTags: () => null };
+  return { useSafetyTags: () => quiet };
+});
+
 /** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
 const mockSounds: string[] = [];
 jest.mock('@/components/useGymSound', () => ({

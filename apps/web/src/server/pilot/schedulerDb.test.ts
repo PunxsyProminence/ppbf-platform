@@ -6,6 +6,7 @@ jest.mock('./db', () => ({
 
 import {
   bulkUpsertSchedulerAttendance,
+  listPresentAthleteIdsForClass,
   listRegisteredAthleteIdsForClass,
   listSchedulerStore,
   upsertSchedulerAttendance,
@@ -107,6 +108,18 @@ describe('listRegisteredAthleteIdsForClass', () => {
     expect(ids).toEqual(['ATH-1', 'ATH-2']);
     const [sql, params] = mockQuery.mock.calls[0];
     expect(String(sql)).toContain("status = 'registered'");
+    expect(params).toEqual(['org-1', 'class-1']);
+  });
+});
+
+describe('listPresentAthleteIdsForClass', () => {
+  test('returns only Present marks of live athletes, scoped to org and class', async () => {
+    mockQuery.mockResolvedValueOnce([{ athlete_id: 'ATH-1' }]);
+
+    expect(await listPresentAthleteIdsForClass('org-1', 'class-1')).toEqual(['ATH-1']);
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(String(sql)).toContain("organization_id = $1 and class_id = $2 and status = 'present'");
+    expect(String(sql)).toContain('deleted_athlete.deleted_at is not null');
     expect(params).toEqual(['org-1', 'class-1']);
   });
 });
