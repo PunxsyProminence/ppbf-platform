@@ -56,8 +56,9 @@ describe('the reached-out mark is written and read only through stoppedComing.ts
       .toEqual(['src/server/pilot/stoppedComing.ts']);
   });
 
-  it('only reachedOutMarks.ts and privacyTiers.ts name the table in their own text', () => {
+  // loginLeavesGym.ts lists it among the tables a one-gym purge cannot clear, and only asks whether a login is named there.
+  it('only reachedOutMarks.ts, privacyTiers.ts and loginLeavesGym.ts name the table in their own text', () => {
     expect(ALL_SOURCE.filter((file) => NAMES_TABLE.test(source(file))).map(relative).sort())
-      .toEqual(['src/server/pilot/privacyTiers.ts', 'src/server/pilot/reachedOutMarks.ts']);
+      .toEqual(['src/server/pilot/loginLeavesGym.ts', 'src/server/pilot/privacyTiers.ts', 'src/server/pilot/reachedOutMarks.ts']);
   });
 });

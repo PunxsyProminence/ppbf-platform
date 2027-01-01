@@ -69,7 +69,7 @@ function fetchMock(options: MockOptions = {}) {
     }
     if (url.includes('/api/pilot/admin/guardian-login')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-      const payload = options.onGuardianMove?.(body) ?? { ok: true, to_account_id: body.to_email, old_login_switched_off: true };
+      const payload = options.onGuardianMove?.(body) ?? { ok: true, to_account_id: body.to_email, old_login_left_gym: true };
       return { ok: payload.ok === true, status: payload.ok === true ? 200 : 409, json: async () => payload } as Response;
     }
     if (url.includes('/api/pilot/admin/accounts/pin-reset')) {
@@ -925,7 +925,7 @@ describe('removing a guardian link', () => {
       ...LINKED,
       onGuardianMove: (body) => {
         moves.push(body);
-        return { ok: true, to_account_id: 'dana.new@example.com', old_login_switched_off: true };
+        return { ok: true, to_account_id: 'dana.new@example.com', old_login_left_gym: true };
       },
     }) as never;
 
@@ -944,7 +944,7 @@ describe('removing a guardian link', () => {
       from_account_id: 'dana@example.com',
       to_email: 'dana.new@example.com',
     });
-    expect(await screen.findByText(/Moved to dana\.new@example\.com\. Nothing was sent.*The old sign-in is switched off\./)).toBeTruthy();
+    expect(await screen.findByText(/Moved to dana\.new@example\.com\. Nothing was sent.*The old sign-in no longer opens this gym\./)).toBeTruthy();
     expect(screen.queryByText(/dana@example\.com/)).toBeNull();
   });
 

@@ -22,6 +22,9 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-30-001 | 2026-12-30 | Each gym's admin may add someone who already has a login; a coach one gym switches off stays on in the other | PRIMARY |  | yes |
+| OD-2026-12-28-002 | 2026-12-28 | A gym removes a guardian only from itself; the login goes away once no gym uses it | PRIMARY |  | yes |
+| OD-2026-12-28-001 | 2026-12-28 | The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -33,6 +36,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-26-003 | 2026-12-26 | "#1 focus": the SHADOW algorithm, connected end to end, is the build priority | REPORTED |  |  |
 | OD-2026-12-26-002 | 2026-12-26 | 27C-F6: add a drill pick when the coach logs an attempt (answer "2") | REPORTED |  |  |
 | OD-2026-12-26-001 | 2026-12-26 | F-11 "how": staff confirm the name other families see for an athlete (answer "1") | REPORTED |  |  |
+| OD-2026-12-24-005 | 2026-12-24 | A second gym in the app, built for wrestling: boys and girls, all levels, year round | PRIMARY |  | yes |
 | OD-2026-12-24-004 | 2026-12-24 | CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket) | PRIMARY |  | yes |
 | OD-2026-12-24-003 | 2026-12-24 | Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity" | PRIMARY |  | yes |
 | OD-2026-12-24-002 | 2026-12-24 | "ok you guys are supposed to check on each other every 15 mins" | PRIMARY |  | yes |
@@ -451,7 +455,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-08-009 | 2026-10-08 | Second question round, part 2 (D13-D24): schedule, floor cards, purge, test logins, punch map, SHADOW model, sayings, API routes, engine unlocks, policy shelf, quotes, plate rules | RECONSTRUCTED | partly replaced by OD-2026-10-17-002 (D22) (2026-11-11) | yes |
 | OD-2026-10-08-008 | 2026-10-08 | Second question round, part 1 (D1-D12): drill versions, content import, stop rules, equipment, parent drill view, sparring wording, staging checks | RECONSTRUCTED | partly replaced by OD-2026-12-02-017 (D7: one universal injury stop rule, "Stop the drill for any injury."; every other stop decision stays the coach's call) (2026-12-02) | yes |
 | OD-2026-10-08-007 | 2026-10-08 | Read-back of the 15 inferred defaults: "Confirm all 15 (Recommended)" (row GO-RECS-CONFIRMED) | RECONSTRUCTED |  | yes |
-| OD-2026-10-08-006 | 2026-10-08 | Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym | RECONSTRUCTED |  | yes |
+| OD-2026-10-08-006 | 2026-10-08 | Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym | RECONSTRUCTED | partly replaced by OD-2026-12-24-005 (the overwatch note on A-Q22 that the build stays one-gym) (2026-12-28) | yes |
 | OD-2026-10-08-005 | 2026-10-08 | Teach, SHADOW and research questions A-Q10a/b/c, A-Q11 to A-Q14: Fighter 1 / Fighter 2, late angles, punch match window, passage text, the "20 passages" limit, closing a research requirement, "Allow public use" | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-004 | 2026-10-08 | Publications library is gym-wide ("Gym-wide (Recommended)", row Q-D); SUPERSEDES OD-2026-10-07-012 ruling 3 | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-003 | 2026-10-08 | Route survey Q1 to Q4 re-answered (R1-R4) and extended (PLAN-3): coach gym-wide reads kept with a recorded exception; platform owner off the gym routes; athlete rows hidden; family wording only; R1 SUPERSEDES OD-2026-10-07-011 Question 1 | RECONSTRUCTED |  | yes |
@@ -483,7 +487,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-06-021 | 2026-10-06 | Release 12: "staging OK" and "ran all 3"; production deployed from main `411333a2`; "bothe work" (Admin@ and ppbf@ Microsoft sign-in after the identity binding) | PRIMARY |  |  |
 | OD-2026-10-06-020 | 2026-10-06 | "how bout we clean house first", then "i want scratch polders gon": remove old worktree folders, scratch folders included | PRIMARY |  |  |
 | OD-2026-10-06-019 | 2026-10-06 | Route survey: Jason proposed "a mass of small model agenegts out under a fable" (multi-agent opt-in for the route list) | PRIMARY |  |  |
-| OD-2026-10-06-018 | 2026-10-06 | Route access checks cover one gym | PRIMARY |  |  |
+| OD-2026-10-06-018 | 2026-10-06 | Route access checks cover one gym | PRIMARY | partly replaced by OD-2026-12-24-005 (the gym-versus-gym checks are back in scope) (2026-12-28) |  |
 | OD-2026-10-06-017 | 2026-10-06 | "yes merge 1300 then stage": merge the CI time-limit PR, then stage Release 12 | PRIMARY |  |  |
 | OD-2026-10-06-016 | 2026-10-06 | CL-A19 recovery: who may reset a person's Microsoft link ("A: admin + platform + key (Recommended)"), and the reset signs out their devices ("Yes, sign out devices (Recommended)") | PRIMARY |  |  |
 | OD-2026-10-06-015 | 2026-10-06 | Release 11: "looks good lets deploy" and "staging OK"; production deployed from main `42b6025d` | PRIMARY |  |  |
@@ -831,6 +835,69 @@ and should not try to.
 
 ---
 
+## OD-2026-12-30-001 -- Each gym's admin may add someone who already has a login; a coach one gym switches off stays on in the other
+
+**Provenance: PRIMARY.** Jason's answers on a two-question card in the claude.ai chat session that built PR #3162, read directly in that session. The card was shown on 2026-12-30 at about 00:08 UTC. The time of the answers is not recorded; they were read on 2026-12-31 at 04:10 UTC.
+
+**Question 1**, as asked: "Who can add someone who already has a login to the second gym?" Options as written: "Only me (Recommended)": "Neither gym can find out who belongs to the other by trying email addresses." "Me and each gym's admin": "Faster, but a gym's admin could learn that a person already belongs to the other gym." Jason chose *"Me and each gym's admin"*.
+
+**Question 2**, as asked: "If one gym switches a coach off, what happens in the other gym?" Options as written: "They stay on there (Recommended)": "Same as your ruling for parents. You could still switch someone off everywhere yourself." "They are off in both": "One gym's decision ends the coach's access to both gyms." Jason chose *"They stay on there (Recommended)"*.
+
+**Rulings:**
+
+1. The platform owner and each gym's own admin may add a person who already has a login to that gym. That an admin may learn from this that the person belongs to the other gym is accepted.
+2. A gym that switches a coach off ends that coach's use of that gym only. The platform owner can still switch a login off everywhere.
+
+**Applied as:** not built yet. `GYM2_PLAN.md`, 1c, has both. Until one gym's side of a guardian can be purged in full, a guardian is still refused a second gym, whoever asks.
+
+**Not ruled here:** whether the person must agree before a gym adds them; whether ruling 2 covers staff who are not coaches; whether either holds for a gym that is not under PPBF; whether an athlete may be in both gyms on one login.
+
+**Status:** recorded 2026-12-31 by PR.
+
+---
+
+## OD-2026-12-28-002 -- A gym removes a guardian only from itself; the login goes away once no gym uses it
+
+**Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3142, read directly in that session.
+
+Asked: "if a parent has kids in both gyms and one gym deletes them, should they keep their login for the other gym? Right now they'd lose both. I recommend that a gym can only remove the parent from itself, and the login goes away once no gym uses it."
+
+Jason, whole message: *"go with your recomendation"*
+
+**Rulings:**
+
+1. A gym that deletes a guardian removes them from that gym only. Another gym that uses the same login keeps it, and nothing of that gym's changes.
+2. The login itself is deleted when no gym uses it.
+
+**Applied as:** for a guardian only this gym uses, a deletion is unchanged. For one another gym uses, a child here with no other guardian is withdrawn, the guardian record waits a year for the purge, and the purge then clears what they wrote or read here too, in this gym only. Where the database does not allow that yet, the deletion is refused and nothing changes (GYM2_PLAN.md, 1c). The same rule is applied to the old login when a guardian is moved to a new email: it stops opening this gym, and is switched off when no gym uses it. INFERRED from ruling 1, not asked separately.
+
+**Not ruled here:** who may add a person to the second gym (ruled since: OD-2026-12-30-001); whether an athlete may be in both gyms on one login.
+
+**Status:** recorded 2026-12-28 by PR.
+
+---
+
+## OD-2026-12-28-001 -- The second gym: one login for a person in both gyms, and the wrestling gym is a new program under PPBF
+
+**Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3006, read directly in that session. The UTC time was not captured.
+
+Asked: "1. Are separate logins still what you want for people in both gyms? If you'd rather have one login with a switch, tell me before I build that part. 2. Is this gym [another club], or a new program under PPBF?" (The club's name is left out here: this repository is public.) The message before the questions told him that OD-2026-10-01-007 had already ruled two emails, one account each, for a person on both sides.
+
+Jason, whole message: *"1 login 2 new under ppbf"*
+
+**Rulings:**
+
+1. A person in both gyms has one login, with a gym switch. INFERRED reading of "1 login"; it was put back to him in the same session.
+2. The wrestling gym is a new program under PPBF. It is not another club's.
+
+**What this changes:** for two gyms, it replaces the separate-login reading App Overwatch applied in PR #3006 (comment 8036853595). OD-2026-10-01-007 item 2 itself is unchanged: inside one gym, one login still holds one role.
+
+**Not ruled here:** the program's name; whether "under ppbf" means its own organization in the app, as `GYM2_PLAN.md` assumes; when real members' records go in; whether an athlete may be in both gyms on one login; who may add a person to the second gym; what deleting a guardian who is in both gyms does to the other gym (ruled since: OD-2026-12-28-002).
+
+**Status:** recorded 2026-12-28 by PR.
+
+---
+
 ## OD-2026-12-27-006 -- An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`
 
 **Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC.
@@ -1099,6 +1166,32 @@ The question's text is not in the item. The time is from the Claude review, #304
 **Work:** FAMILY-NAME-1, PRs #3010 and #3081, both open and not merged when this was written.
 
 **Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-24-005 -- A second gym in the app, built for wrestling: boys and girls, all levels, year round
+
+**Provenance: PRIMARY.** Jason's typed messages on 2026-12-24 in the claude.ai chat session that opened PR #3006, read directly in that session by the Claude that built it. That chat has no transcript file on the Overwatch PC, so the quotes cannot be checked from there. The UTC times were not captured.
+
+Jason: *"i want to start a 2nd wrestling gym in the App, same principles as the main, but build specifically for wrestling"*
+
+Claude reported what exists and what is missing, recommended one app with a sport setting per gym instead of a copy, in three steps (1. a safe second gym: gym-versus-gym access checks, logins that work in both gyms, the right name on each gym's screens; 2. wrestling setup; 3. wrestling tools), and said it changes the one-gym ruling. Asked: "Do you want me to get push access to `ppbf-platform` and start step 1 on a branch, with a pull request for you to review?"
+
+Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, while step 1 was being built: *"make it both boys and girls"*
+
+**Rulings:**
+
+1. A second gym is in scope. It is a wrestling gym, on the same principles as the main gym.
+2. It is for boys and girls, all levels, year round. The second message replaces "Girls wrestling" in the first.
+3. Step 1 starts now, on a branch, with a pull request for Jason's review.
+
+**What this changes:** OD-2026-10-06-018 (route access checks cover one gym) and the "build stays one-gym" reading in OD-2026-10-08-006 item 8 no longer hold for this work. The gym-versus-gym checks come back.
+
+**Not ruled here:** which club or organization the gym belongs to (asked, not answered); its name; when real members' records go in; who may belong to both gyms; whether girls and boys share a roster, practices or partners; which governing bodies' rules apply; anything in steps 2 and 3 beyond their order.
+
+**How a person in both gyms signs in** was asked in PR #3006 and is not ruled in this entry. App Overwatch applied OD-2026-10-01-007 item 2 (PR #3006, comment 8036853595): a separate login per gym, and no gym switch is built, unless Jason overrides it. He did, for two gyms, on 2026-12-28: OD-2026-12-28-001.
+
+**Status:** recorded 2026-12-24 by PR #3006.
 
 ---
 
@@ -12405,6 +12498,8 @@ Overwatch listed 15 defaults in plain words: O1 both check-ins; O2 block; O3 rec
 
 ## OD-2026-10-08-006 -- Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym
 
+**Status, 2026-12-28:** partly replaced by OD-2026-12-24-005 (the overwatch note on A-Q22 that the build stays one-gym). The newer entry's own words: "i want to start a 2nd wrestling gym in the App"
+
 **Provenance: RECONSTRUCTED.** Quoted from `Documents\PPBF-overwatch\OWNER-QUESTIONS-LIVE.md` rows A-Q15 to A-Q22 and PLAN-4 (dated 2026-10-08), as copied by overwatch; the records lane did not re-read the transcript. A card answer is a button pick: the option's label is quoted as picked; where he typed, his typed words are quoted. Text labelled "overwatch reading" or "overwatch note" is not his words. New; edits no earlier entry. PLAN-4 extends A-Q20 and says so below.
 
 - **A-Q15.** Parent Hub tabs with no feed: hide / keep as roadmap / build now? Jason: *"Keep as roadmap"*
@@ -13016,6 +13111,8 @@ Jason did not choose A or B: line 4585, *"how bout we clean house first"*. Later
 ---
 
 ## OD-2026-10-06-018 -- Route access checks cover one gym: "right now we are just focusining on one gy"
+
+**Status, 2026-12-28:** partly replaced by OD-2026-12-24-005 (the gym-versus-gym checks are back in scope). The newer entry's own words: "i want to start a 2nd wrestling gym in the App"
 
 **Provenance: PRIMARY.** Jason's typed message in the "Overwatch lane" session (transcript `a7361afb-1461-4223-9da3-20e915b4d60d.jsonl`, line 4538, 2026-10-07T02:32:13.790Z). Read by script (records pass, 2026-10-06, third batch). New; edits no earlier entry.
 

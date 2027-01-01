@@ -1295,7 +1295,7 @@ function PeopleConsoleContent({
         ok?: boolean;
         error?: string;
         to_account_id?: string;
-        old_login_switched_off?: boolean;
+        old_login_left_gym?: boolean;
       };
       if (!response.ok || !payload.ok) {
         throw new Error(payload.error || 'Could not move that guardian');
@@ -1306,7 +1306,7 @@ function PeopleConsoleContent({
       setMoveEmail('');
       setNotice(
         `Moved to ${movedTo}. Nothing was sent to them: tell the family to ask for a sign-in link at that address.`
-        + (payload.old_login_switched_off ? ' The old sign-in is switched off.' : ''),
+        + (payload.old_login_left_gym ? ' The old sign-in no longer opens this gym.' : ''),
       );
       await load();
     } catch (moveError) {
