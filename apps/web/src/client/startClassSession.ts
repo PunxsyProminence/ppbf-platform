@@ -19,6 +19,7 @@
 // open it); if there is none, or it cannot be read, the screen says the start
 // may not have gone through ('unconfirmed') -- never that nothing started.
 
+import { playGymSound } from '@/components/useGymSound';
 import { apiBase } from '@/lib/apiBase';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import type { ClassPlanView } from '@/src/shared/sessionClassChoice';
@@ -116,6 +117,7 @@ export async function startClassSession(input: {
   if (response.ok && !payload.run) return afterLostAnswer();
 
   if (response.ok && payload.run) {
+    playGymSound('bell');
     return classPlan
       ? { kind: 'started', run: payload.run, classPlan: classPlanFrom(payload.class_plan) }
       : { kind: 'started', run: payload.run };

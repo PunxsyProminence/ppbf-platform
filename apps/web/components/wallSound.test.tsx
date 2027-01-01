@@ -167,7 +167,7 @@ describe('the TV sound control', () => {
   });
 
   test.each([
-    ['arming', 'Sound waiting'],
+    ['arming', 'Press for sound'],
     ['unavailable', 'No audio'],
   ] as const)('a %s engine says "%s" and offers no test bell', async (status, label) => {
     setSound(status);
@@ -179,7 +179,7 @@ describe('the TV sound control', () => {
   });
 
   test.each([
-    ['arming', 'Sound waiting'],
+    ['arming', 'Press for sound'],
     ['unavailable', 'No audio'],
   ] as const)('a %s engine: pressing "%s" turns sound on, never off', async (status, label) => {
     setSound(status);
@@ -210,21 +210,63 @@ describe('the TV sound control', () => {
     expect(screen.getAllByRole('group', { name: 'TV sound' })).toHaveLength(1);
   });
 
-  test('a press on "Sound waiting" turns sound on even when the hook starts audio before the click lands', async () => {
+  test.each([
+    ['held with a pointer', (button: HTMLElement) => fireEvent.pointerDown(button), true],
+    ['held with the space bar', (button: HTMLElement) => fireEvent.keyDown(button, { key: ' ' }), true],
+    ['held with Enter', (button: HTMLElement) => fireEvent.keyDown(button, { key: 'Enter' }), true],
+    ['begun with no press the page hears (a remote)', () => {}, false],
+    ['cancelled', (button: HTMLElement) => { fireEvent.pointerDown(button); fireEvent.pointerCancel(button); }, false],
+    ['dropped by moving off', (button: HTMLElement) => { fireEvent.pointerDown(button); fireEvent.mouseLeave(button); }, false],
+    ['begun on the keyboard, and then left', (button: HTMLElement) => { fireEvent.keyDown(button, { key: 'Enter' }); fireEvent.blur(button); }, false],
+  ])('sound comes up by itself during a press that began on "Press for sound": %s', async (_how, begin, turnsOn) => {
     setSound('arming');
     global.fetch = pairedFetch() as unknown as typeof fetch;
     const { rerender } = render(<WallDisplay />);
     await settle();
-    const button = screen.getByRole('button', { name: 'Sound waiting' });
-    fireEvent.pointerDown(button);
-    // The hook's own pointerdown listener armed audio mid-gesture: the next render reads "on".
+    begin(screen.getByRole('button', { name: 'Press for sound' }));
     setSound('on');
     rerender(<WallDisplay />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Sound on' }));
     });
+    expect(sound.setEnabled.mock.calls).toEqual([[turnsOn]]);
+    // And that press decides nothing after itself.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Sound on' }));
+    });
+    expect(sound.setEnabled.mock.calls[1]).toEqual([false]);
+  });
+
+  test('a key held down repeats: only its first beat says what the press means', async () => {
+    setSound('arming');
+    global.fetch = pairedFetch() as unknown as typeof fetch;
+    const { rerender } = render(<WallDisplay />);
+    await settle();
+    const button = screen.getByRole('button', { name: 'Press for sound' });
+    fireEvent.keyDown(button, { key: ' ' });
+    setSound('on');
+    rerender(<WallDisplay />);
+    fireEvent.keyDown(button, { key: ' ', repeat: true });
+    await act(async () => {
+      fireEvent.click(button);
+    });
     expect(sound.setEnabled.mock.calls).toEqual([[true]]);
-    expect(sound.play.mock.calls).toEqual([['bell']]);
+  });
+
+  test('a finger leaves the switch as it lifts, before its click: the press still counts', async () => {
+    setSound('arming');
+    global.fetch = pairedFetch() as unknown as typeof fetch;
+    const { rerender } = render(<WallDisplay />);
+    await settle();
+    const button = screen.getByRole('button', { name: 'Press for sound' });
+    fireEvent.pointerDown(button);
+    setSound('on');
+    rerender(<WallDisplay />);
+    fireEvent.pointerLeave(button);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(sound.setEnabled.mock.calls).toEqual([[true]]);
   });
 
   test('both sound controls carry the gym-floor size floor (--tap, --t-md)', async () => {

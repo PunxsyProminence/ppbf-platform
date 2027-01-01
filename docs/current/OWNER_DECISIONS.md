@@ -22,6 +22,9 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-28-005 | 2026-12-28 | "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line | PRIMARY |  | yes |
+| OD-2026-12-28-004 | 2026-12-28 | "remove these from the app for now": nine drills with no published source are hidden | PRIMARY |  | yes |
+| OD-2026-12-28-003 | 2026-12-28 | Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app | PRIMARY |  |  |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -830,6 +833,68 @@ policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
 
 ---
+
+## OD-2026-12-28-005 -- "less noise on the card": the gym's safety rules show once per screen, and drills open as a short card with one draft line
+
+**Provenance: PRIMARY.** Typed by Jason in his Claude chat session on the drill-text fix, 2026-12-28 (branch `claude/short-drill-card`). The message time in UTC was not visible to the session that recorded this.
+
+**Jason**, on seeing a preview of 30 drill cards (typos kept): *"that one looks right, that saftey check is on all cards im assuming based on what ive seen so far, can we put that in only one spot so it doesnt show up in so many different places? less noise on the card"*
+
+He was then shown a Short card in the preview and asked: "Should I build the Short card into the app as a draft PR, with one safety box per screen and one draft line per card?" He asked what that meant, was told "one spot" means once per screen, and answered: *"build it"*
+
+**Ruling:**
+
+1. The gym's stop rules and the re-warm line stand once per screen, always open, not on each card.
+2. A drill opens as a short card. The rest is folded under "More".
+3. For coaches and admins, one draft line on the short card stands for the mark on each field. This changes OD-2026-11-19-012 ruling 1 for the short card only. Athletes and parents still see no AI-draft line.
+
+**How it was built (the session's choices, open to his correction):** the mark beside each field, "Looks right" and the edit and adopt controls are behind "Full details and review". A drill's own stop rules, its contact level and a required coach authorization stay on the card, never folded (OD-2026-09-19-001).
+
+**Not ruled here:** the marks on workout step cards; the wording of any rule; whether the contact line counts as a contact drill's own stop rule.
+
+**Status:** recorded 2026-12-28 by PR. Built in the same PR.
+
+---
+
+## OD-2026-12-28-004 -- "remove these from the app for now": nine drills with no published source are hidden
+
+**Provenance: PRIMARY.** Typed by Jason in the same chat session, 2026-12-28. The message time in UTC was not visible to the session that recorded this.
+
+He was replying to this line from a research summary: "Drills with no published source (about a quarter of the cards): rope heights, the push/nudge balance drills, the loaded band hold, the weight-shift metronome, "touch to reposition," "chaos recognition," a beginner neck protocol, and coaching for one-armed boxers. These are marked "NO SOURCE FOUND - COACH INPUT NEEDED.""
+
+**Jason:** *"remove these from the app for now,"*
+
+**Ruling:** the drills named there come out of the app for now, and he will have them researched further.
+
+**How it was applied (the session's reading, open to his correction):** Roll Under, Slip the Line, Base Under Light Push, Off-Balance Recovery, Loaded Transfer Hold, Weight Shift Metronome, Touch to Reposition, Chaos Recognition and Single-Arm Adaptation are hidden from every list of the reference library by `parkedDrills.ts`. They are not withdrawn, because a withdrawal cannot be undone. Work already issued on one still opens. One the gym had already promoted stays in the gym's own drills until a coach retires it. One training track, the Drill Assignment Matrix, still names Touch to Reposition and Chaos Recognition in its text.
+
+**Not ruled here:** the neck drills. The list names a beginner neck protocol. Several neck cards exist, among them Neck Preparation, Cervical Endurance Hold and Cervical holds into stance cues, and neck work is also in many warm-ups. None were hidden; he has not been asked which he meant.
+
+**Status:** recorded 2026-12-28 by PR. Built in the same PR.
+
+---
+## OD-2026-12-28-003 -- Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app
+
+**Provenance: PRIMARY.** Typed by Jason in his Claude chat session on drill and workout content, 2026-12-28 (branch `claude/park-unsourced-drills`). The message time in UTC was not visible to the session that recorded this.
+
+He was replying to this line from a research summary: "Youth boxing: the American Academy of Pediatrics and the Canadian Paediatric Society oppose boxing for under-19s, while USA Boxing sanctions youth competition. Whether you run youth sessions is a call for you and your board".
+
+**Jason** (typos kept): *"remove opposing research, it is aknolodge on y end but causes conflict while building the app, youth  will be part of the program"*
+
+**Ruling:**
+
+1. Youth are part of the program.
+2. He has acknowledged the AAP/CPS position. A session building the app does not raise it again as an open question or a reason to hold youth work.
+3. Drill, workout and research briefs for the content lane leave the position statement out.
+
+4. Later the same day, when the session asked about it again, **Jason** answered: *"this idrift into safety again, we have always been a youth contact boxing club"*. Youth contact boxing is what the club has always done, not an expansion. A content session does not ask about it again.
+
+**Applied:** no drill or workout instruction carries the statement. One drill (Score-and-Leave) and one training track (the 48-session youth manual) cite it in their evidence field. The research evidence files and the SHADOW library do too; they are not this lane's files and this entry changes nothing in them, conflict ledger CT-11 included. Findings on injury, head impact, age or dose are not the position statement and are still used.
+
+**Status:** recorded 2026-12-28 by PR.
+
+---
+
 
 ## OD-2026-12-27-006 -- An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`
 

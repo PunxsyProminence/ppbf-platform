@@ -13,6 +13,14 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import CoachWorkspace from './CoachWorkspace';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => <a href={href}>{children}</a>,
@@ -73,9 +81,11 @@ test('LOSTREPLY-1 a review pressed again after a lost reply keeps its review id'
   const posts = await openReview(['lost', 'saved']);
   notes('Good rounds.');
   await press();
+  expect(mockSounds).toEqual([]);
   await press();
   expect(posts).toHaveLength(2);
   expect(posts[1].review_id).toBe(posts[0].review_id);
+  expect(mockSounds).toEqual(['stamp']);
 });
 
 test('LOSTREPLY-1 a new review after a confirmed save gets a new review id', async () => {

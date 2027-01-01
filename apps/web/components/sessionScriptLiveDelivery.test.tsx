@@ -16,6 +16,14 @@ import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotes
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
 // The hold and restriction tags have their own suite (sessionSafetyTags.test.tsx): a quiet read here.
@@ -632,6 +640,7 @@ describe('block movement always names the target block', () => {
 
     // With the step on screen at the tap (WEEKONE-1 PR c).
     expect(patchCalls(fetchMock)).toEqual([{ action: 'advance', to_block_id: 'blk-3', from_block_id: 'blk-2' }]);
+    expect(mockSounds).toEqual(['card']);
     const items = blockItems();
     expect(items[2].textContent).toContain('Current');
   });
@@ -678,10 +687,12 @@ describe('block movement always names the target block', () => {
     expect(screen.getByRole('alert').textContent).toBe('This move was not made: the class had already moved to Conditioning finish on another screen.');
     expect(reads).toBe(1);
     expect(blockItems()[2].textContent).toContain('Current');
+    expect(mockSounds).toEqual([]); // moved from another screen: no card turned here
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Previous block' }));
     });
     expect(patchCalls(fetchMock).at(-1)).toEqual({ action: 'advance', to_block_id: 'blk-2', from_block_id: 'blk-3' });
+    expect(mockSounds).toEqual(['card']);
     expect(blockItems()[1].textContent).toContain('Current');
   });
 
@@ -772,6 +783,7 @@ describe('finishing a session', () => {
         levels_shown: [],
       },
     ]);
+    expect(mockSounds).toEqual(['bell']);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
@@ -872,6 +884,7 @@ describe('finishing a session', () => {
     // Overwatch on #2661, A: the ticks were not touched, so an abandoned finish states no blocks.
     expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', levels_shown: [] }]);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
+    expect(mockSounds).toEqual([]);
   });
 
   // RUNS-1, Overwatch on #2661 option A: an abandoned finish records the ticks only if the coach
@@ -1163,6 +1176,7 @@ describe('logging an intervention against this run', () => {
     ]);
     expect(screen.getByText('Round-3 endurance block')).toBeInTheDocument();
     expect(screen.getByText('logged')).toBeInTheDocument();
+    expect(mockSounds).toEqual(['stamp']);
   });
 
   it('refuses to submit before an athlete and a protocol are both picked, with no request sent', async () => {
@@ -1215,6 +1229,7 @@ describe('logging an intervention against this run', () => {
     expect(screen.getByRole('alert').textContent).toContain('Not found');
     expect(screen.queryByText('logged')).not.toBeInTheDocument();
     expect(logPostCalls(fetchMock)).toHaveLength(1);
+    expect(mockSounds).toEqual([]);
   });
 
   it('a failed roster or protocol load disables logging instead of pretending the lists are empty', async () => {
@@ -3000,6 +3015,43 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'abandoned' }), true);
       expect(onRunGone).not.toHaveBeenCalled();
     });
+  });
+
+  it.each([
+    ['the next block', ['Next block'], 'card'],
+    ['a completed finish', ['End session...', 'Record as completed'], 'bell'],
+    ['an intervention log', ['Log an intervention...', 'Log intervention'], 'stamp'],
+  ])('%s that lands after the coach left the page makes no sound; on the page it does', async (_what, taps, voice) => {
+    jest.useFakeTimers();
+    for (const stays of [true, false]) {
+      let sends = 0;
+      mockSounds.length = 0;
+      await renderKept(liveRun(), {
+        logPost: () => {
+          sends += 1;
+          if (sends === 1) throw new TypeError('Failed to fetch');
+          return jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } });
+        },
+        patch: (body) => {
+          sends += 1;
+          if (sends === 1) throw new TypeError('Failed to fetch');
+          return jsonResponse({ run: body.action === 'finish' ? { ...liveRun(), run_state: body.run_state, ended_at: 'x' } : liveRun({ current_block_id: String(body.to_block_id) }) });
+        },
+      });
+      await tap(taps[0]);
+      if (voice === 'stamp') {
+        await wait(0);
+        fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+        fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+      }
+      if (taps[1]) await tap(taps[1]);
+      expect(mockSounds).toEqual([]);
+      if (!stays) cleanup();
+      await wait(RESEND_MS);
+      expect(sends).toBe(2);
+      expect(mockSounds).toEqual(stays ? [voice] : []);
+      cleanup();
+    }
   });
 
   it('a run action refused because the session is no longer live reads the server again, as today', async () => {

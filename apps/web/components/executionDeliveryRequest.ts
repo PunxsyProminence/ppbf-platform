@@ -82,3 +82,25 @@ export async function readSaveAnswer(response: Response | null): Promise<SaveAns
   if (response.ok) return { kind: 'saved', item: payload.item, unchanged: payload.unchanged === true };
   return { kind: 'refused', status: response.status, code: payload.code, error: payload.error || `Not saved (${response.status}).` };
 }
+
+// THE WORDS A SAVE LEAVES, the same on every screen that records a drill or workout and its days. Moved unchanged
+// from The Work's page, so the live console says exactly what The Work says (Overwatch 8281217451).
+
+/** Record's refusals that close its form (Overwatch 8258238934, 3). Each speaks only of the send it answers. */
+export const CLOSES_ON: readonly string[] = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
+export const UNFINISHED_PICK = 'Finish the pick first (a drill needs the level it was done at), or press Pick another.';
+
+/** What Record asks for when the form holds nothing to send. */
+export const nothingToSend = (record: { option?: DeliveryOption | null; adherence?: string | null }) => (record.option ? 'Add a day first.'
+  : record.adherence === 'not_delivered' ? 'Pick a drill or workout first.' : 'Pick a drill or workout, or add a day, first.');
+
+/** A save with no answer or a 5xx: fixed words that quote what was sent and judge nothing (Overwatch 8258238934, 2;
+ * a correction's, 8258860805). */
+export const notKnownWords = (sent: string, correction = false) => (correction
+  ? `Not known whether this correction was saved. You sent: ${sent}. Check what the record holds before you send it again.`
+  : `Not known whether this was saved. You sent: ${sent}. Check what the record holds before you add anything.`);
+
+/** A Record refused with one of `CLOSES_ON`: why, as its words say it, and those words. */
+export const refusalOf = (refused: { code?: string; error: string }) => (refused.code === 'INTERVENTION_RECORD_CHANGED'
+  ? 'this record changed after you opened it' : refused.error.replace(/\.$/, ''));
+export const notSavedWords = (refusal: string, sent: string) => `Not saved: ${refusal}. You sent: ${sent}. Check what it holds now before you add anything.`;

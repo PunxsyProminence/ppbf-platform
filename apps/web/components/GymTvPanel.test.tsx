@@ -7,6 +7,14 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import GymTvPanel, { describeRefusal, type GymTvPanelLiveRun } from './GymTvPanel';
 import type { GymTvListItem } from '@/src/server/pilot/gymTvs';
 
+/** Every sound asked for, in order. A sound goes with an answer that it went through, never with the tap. */
+const mockSounds: string[] = [];
+jest.mock('@/components/useGymSound', () => ({
+  ...jest.requireActual('@/components/useGymSound'),
+  playGymSound: (voice: string) => { mockSounds.push(voice); return true; },
+}));
+beforeEach(() => { mockSounds.length = 0; });
+
 const LIST_URL = '/api/pilot/gym-tvs';
 const ME = 'acct_coach_1';
 const LIVE = { run_id: 'run_mine', show_on_wall: true };
@@ -403,6 +411,7 @@ test('"Send to TV" posts the live run id and the row shows the session', async (
   // Now it is on the TV, the control flips to take-off.
   expect(screen.queryByRole('button', { name: 'Send to TV Ring wall' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Take off TV Ring wall' })).toBeTruthy();
+  expect(mockSounds).toEqual(['card']);
 });
 
 test('two taps on "Send to TV" send once, and every control waits while it is in flight', async () => {
@@ -504,6 +513,7 @@ test('"Take off TV" sends DELETE and the row shows nothing', async () => {
   await screen.findByText('Showing nothing');
   expect(writes()).toEqual([{ url: `${LIST_URL}/gymtv_1/session`, method: 'DELETE', body: null }]);
   expect(screen.getByRole('button', { name: 'Send to TV Ring wall' })).toBeTruthy();
+  expect(mockSounds).toEqual([]);
 });
 
 test('a refused take-off is written under the TV', async () => {

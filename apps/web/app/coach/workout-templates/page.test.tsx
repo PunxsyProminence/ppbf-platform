@@ -3000,7 +3000,7 @@ describe('RH-1 PR b: the steps open level by level', () => {
   });
   const TYPED_ITEM = item({ item_id: 'wti-rope', ordinal: 2, block: 'skill_work', contact_level: 'none', coach_note: null, scale_level: null, details: {} });
   const CLOSED = {
-    cards: { 'dl-jab-v1': { contact_level: 'light_technical', requires_coach_authorization: true, stop_rules: ['[A2-070] Stop when the hand stops coming home.'], readiness_at_top: false, scale_levels: [], level_three_text: true, stop_rules_draft: true } },
+    cards: { 'dl-jab-v1': { contact_level: 'light_technical', requires_coach_authorization: true, stop_rules: ['[A2-070] Stop when the hand stops coming home.', 'Stop the set when the jab stops sharpening.'], readiness_at_top: false, scale_levels: [], level_three_text: true, stop_rules_draft: true } },
     top: { every_drill: [{ text: 'Stop on any sign of a head injury.', contact_levels: null }], before_contact: [] },
   };
 
@@ -3033,6 +3033,7 @@ describe('RH-1 PR b: the steps open level by level', () => {
     expect(within(jab).getByText('Coach authorization required')).toBeInTheDocument();
     // As the coach's drill read gives them: claim tags kept (Overwatch answer 1), with the AI-draft mark.
     expect(jab).toHaveTextContent('[A2-070] Stop when the hand stops coming home.');
+    expect(jab).toHaveTextContent('Stop the set when the jab stops sharpening.');
     expect(jab).toHaveTextContent(`Stop rules◉${AI_DRAFT_MARK}`);
     // Level 2 and 3 lines are not on the card face.
     expect(jab).not.toHaveTextContent('3 x 2 min');
@@ -3064,10 +3065,11 @@ describe('RH-1 PR b: the steps open level by level', () => {
       + 'Issuing gives the newest version when the gym runs it or can adopt it, and the workout is not issued, with this step named, when the gym retired it. '
       + 'If the newest version is withdrawn or not ready, issuing gives an older version of it that the gym runs and this workout names, '
       + 'and the workout is not issued, with this step named, when there is none.');
-    // The coach's draft marks ride along in level 2: the drill's own readiness line has one, the gym's none (as DrillDetail).
+    // The coach's draft marks ride along in level 2: the readiness lines do not: they are said once, above the
+    // steps or on the closed card (WorkoutTopRules, ClosedSafety).
     expect(within(jab).getAllByText(AI_DRAFT_MARK).length).toBeGreaterThan(1);
-    expect(within(jab).getByText('Stop the set when the jab stops sharpening.').closest('li')).toHaveTextContent(AI_DRAFT_MARK);
-    expect(within(jab).getByText('Gym re-warm before sparring.').closest('li')).not.toHaveTextContent(AI_DRAFT_MARK);
+    expect(within(jab).queryByText('Before contact or maximal effort')).toBeNull();
+    expect(within(jab).queryByText('Gym re-warm before sparring.')).toBeNull();
 
     fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));
     fireEvent.click(within(jab).getByRole('button', { name: 'Do it: Step 1, Jab return' }));

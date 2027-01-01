@@ -8,6 +8,7 @@ import SessionStaffNotesPanel from '@/components/SessionStaffNotesPanel';
 import { unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import { keepSave, saveQueueAccountConfirmed, saveQueueGeneration, subscribeSaveQueue, type KeptSave } from '@/src/lib/saveQueue';
 import { SafetyTag } from '@/components/class-board/SafetyTag';
+import { playGymSound } from '@/components/useGymSound';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { useSafetyTags } from '@/components/useSafetyTags';
 import { formatGymTimeOfDay } from '@/src/lib/gymTime';
@@ -552,6 +553,7 @@ export default function SessionRunPresence({
           if (runGone) onRunNotLive?.();
           if (onPage.current) {
             const reading = showMark(replayed && !runGone);
+            playGymSound('chalk');
             if (replayed && !runGone) await reading;
             forgetRefusal(athlete.athlete_id);
           }
@@ -748,6 +750,7 @@ export default function SessionRunPresence({
             else next.delete(athlete.athlete_id);
             return { ...current, present: next };
           });
+          playGymSound('chalk');
           // A list read on its way was asked before this tap was written: read again (pendingRead).
           if (pendingRead.current !== null) void read();
           // A tap on a tied session writes the class register too: what it now has is read again.
