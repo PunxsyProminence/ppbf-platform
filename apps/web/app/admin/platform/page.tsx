@@ -191,7 +191,7 @@ async function postJson(path: string, body: Record<string, unknown>): Promise<Re
 /** They belong to another gym: asked, not added (OD-2026-12-31-002). */
 function askedWords(who: string, role: string, gym: string): string {
   const label = INVITABLE_ROLES.find((option) => option.value === role)?.label ?? role;
-  return `${who} belongs to another gym, so they have been asked to join ${gym} as ${label}. They are not in it until they accept, and nothing was sent: tell them to sign in and press the gym's name at the top of the page.`;
+  return `${who} belongs to another gym, so they have been asked to join ${gym} as ${label}. They are not in it until they accept, and nothing was sent: tell them to sign in and press their own gym's name at the top of the page.`;
 }
 
 function metricLabel(metric: CountMetric): string {
