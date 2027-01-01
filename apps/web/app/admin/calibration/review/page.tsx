@@ -386,7 +386,7 @@ function CalibrationReviewTable() {
             </section>
 
             {counts && (
-              <section {...hang('mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.tally, true)}>
+              <section data-kept="" {...hang('mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.tally, true)}>
                 <table {...hang('ledger', s.ruled)}>
                   <caption {...hang('text-left', s.head)}>
                     Disagreements by category — counts, with no denominator

@@ -1857,7 +1857,7 @@ function ShadowChatPageContent() {
           </section>
         ) : null}
 
-        <section
+        <section data-kept=""
           aria-label="Saved SHADOW sessions"
           {...hang('mat-leather mb-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]', `mat-leather ${s.sheet}`)}
         >

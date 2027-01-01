@@ -103,6 +103,7 @@ test('seasons render from the API read', async () => {
   });
 
   expect(await screen.findByText('Winter League 2026')).toBeTruthy();
+  expect(document.body.textContent).toContain('Nov 1, 2026'); // the day that was stored, not the day before
 });
 
 test('creating a season posts the form', async () => {

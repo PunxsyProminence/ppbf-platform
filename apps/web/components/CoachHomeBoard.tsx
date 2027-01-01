@@ -286,7 +286,7 @@ export default function CoachHomeBoard({ floor, counts }: CoachHomeBoardProps) {
     <section aria-label="The floor" className={s.room}>
       {/* First on the page at every width: who needs the coach, above what is planned. */}
       <div className={s.first} data-own>
-        <a className={`${s.door} ${s.needs}`} href="#coach-needs-you-heading"><DoorFace drawn="letter" name={W.needsYou} words={needs.words} n={needs.n} /></a>
+        <a className={`${s.door} ${s.needs}`} href="#coach-needs-you-heading" data-kept=""><DoorFace drawn="letter" name={W.needsYou} words={needs.words} n={needs.n} /></a>
       </div>
 
       <div className={s.go} data-own>
@@ -358,7 +358,7 @@ export default function CoachHomeBoard({ floor, counts }: CoachHomeBoardProps) {
       <nav className={s.doors} data-own aria-label="On the floor">
         <Link className={s.door} href="/coach/floor-groups"><DoorFace drawn="ring" name="Groups" words="Split the room" /></Link>
         <Link className={s.door} href="/coach/test-day"><DoorFace drawn="watch" name="Test day" words="Stopwatch and tape" /></Link>
-        <button type="button" ref={readingsDoor} className={s.door} aria-expanded={readingsOpen} onClick={() => setReadingsOpen(!readingsOpen)}>
+        <button data-kept="" type="button" ref={readingsDoor} className={s.door} aria-expanded={readingsOpen} onClick={() => setReadingsOpen(!readingsOpen)}>
           <DoorFace drawn="book" name="How they feel" words={board.readings.words} />
         </button>
       </nav>

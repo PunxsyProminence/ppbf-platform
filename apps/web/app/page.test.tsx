@@ -22,6 +22,8 @@ jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   // The real module loads pg, which jsdom cannot; the layout only needs the class to compare with.
   OrganizationProfileUnavailableError: class OrganizationProfileUnavailableError extends Error {},
 }));
+// It reads the program phases, through pg as well. The gym is new here.
+jest.mock('@/src/server/pilot/gymWear', () => ({ gymWearToday: async () => 0 }));
 // What the gym has on public sale. Empty, as in production today, unless a test fills it.
 let mockGear: PublicGearProduct[] = [];
 jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => mockGear }));
