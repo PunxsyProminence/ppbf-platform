@@ -954,7 +954,7 @@ export default function SessionScriptLiveDelivery({
   // "Drill and day" under each piece of work logged here (slice 10): tonight's plan, once read, and this class's day.
   const delivery = useConsoleDelivery({
     account: logAccount, plan: isPlain ? 'none' : detailState === 'loaded' ? blocks : null, currentId: run.current_block_id, classDay: run.delivered_on,
-    reread: rereadRunLogs,
+    reread: rereadRunLogs, away: notLiveFor === run.run_id, offPanel: () => finishKeptNow.current || !logOpenNow.current,
   });
   const deliveryHolds = delivery.holds;
   // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.
@@ -2447,7 +2447,7 @@ export default function SessionScriptLiveDelivery({
                     <span className="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>
                     <span className="t-body text-[color:var(--bone-200)]">{item.protocol_title}</span>
                     <span className="t-data">{item.athlete_name}</span>
-                    {delivery.controlsFor(item.record, `${item.protocol_title} · ${item.athlete_name}`)}
+                    {delivery.controlsFor(item.record, `${item.protocol_title} · ${item.athlete_name}`, item.protocol_title)}
                   </li>
                 ))}
               </ul>
@@ -2731,6 +2731,7 @@ export default function SessionScriptLiveDelivery({
                 Close this screen
               </button>
               {closeState === 'unread' && <p role="alert" className="t-body text-[length:var(--t-md)]">{RUN_NOT_LIVE_CLOSE_UNREAD}</p>}
+              {delivery.away()}
             </div>
           ) : run.is_paused ? (
             <span className="badge badge--restricted"><i>▲</i>PAUSED</span>

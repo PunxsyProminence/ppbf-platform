@@ -142,6 +142,9 @@ export interface FailedSave {
   known: boolean;
   /** true: the save went through, and these words say what the coach should still check (onSaved). */
   saved?: boolean;
+  /** true: a "Drill and day" note whose console has gone. Only its own "I've checked it" takes it away, never OK (the save
+   *  model, 8258238934, 2; 8287751562). */
+  note?: boolean;
 }
 
 export interface SaveQueueState {
@@ -823,11 +826,25 @@ export function saveQueueAccountId(): string | null {
   return accountId;
 }
 
-/** Clears the failed words and the not-sent count once the person has read them. */
+/** Clears the failed words and the not-sent count once the person has read them. A note stays (see FailedSave). */
 export function dismissFailedSaves(): void {
-  if (failed.length === 0 && notSent.length === 0) return;
-  failed = [];
+  if (failed.every((one) => one.note) && notSent.length === 0) return;
+  failed = failed.filter((one) => one.note);
   notSent = [];
+  notify();
+}
+
+/** Words of a save made on a screen that has gone, for the page's list; none once a drop has come since it was sent. */
+export function sayOnPage(line: FailedSave, sentIn: number): void {
+  if (sentIn !== generation || accountId === null) return;
+  failed.push(line);
+  notify();
+}
+
+/** A note's own "I've checked it": that note goes, and nothing else. */
+export function checkedOnPage(line: FailedSave): void {
+  if (!failed.includes(line)) return;
+  failed = failed.filter((one) => one !== line);
   notify();
 }
 
