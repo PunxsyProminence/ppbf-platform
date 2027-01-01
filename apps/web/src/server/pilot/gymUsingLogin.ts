@@ -44,6 +44,22 @@ export async function otherGymUsingLogin(
 }
 
 /**
+ * Login `a`'s place at home (`m`) went off with the whole login, by the platform
+ * owner's Account Status: the gym did not let them go, and Restore gives the
+ * place back. Whose word was last there is asked of the audit trail, since the
+ * flags cannot say. Membership Off, or the gym's own switch, ends the place.
+ */
+const PAUSED_AT_HOME_SQL = `(
+  m.organization_id = a.organization_id and not a.active_flag
+  and (select e.details->>'action' from pilot.audit_events e
+        where e.organization_id = m.organization_id
+          and ((e.entity_type = 'account' and e.entity_id = a.account_id and e.details->>'action' in
+                 ('disable_user', 'reactivate_user', 'organization_admin_deactivate_account', 'organization_admin_reactivate_account'))
+            or (e.entity_type = 'organization_membership' and e.entity_id = m.organization_id || ':' || a.account_id
+                and e.details->>'action' = 'manage_organization_membership'))
+        order by e.audit_id desc limit 1) = 'disable_user')`;
+
+/**
  * Another gym that has the login as one of its people now, or null; an open one
  * first, and with `openOnly` no other. Narrower than otherGymUsingLogin: that
  * one asks who would lose something by a deletion, this one whose person it is,
@@ -60,7 +76,7 @@ export async function gymUsingLoginNow(
        from pilot.organization_memberships m
        join pilot.organizations o on o.organization_id = m.organization_id and (o.status = 'active' or not $3::boolean)
        join pilot.accounts a on a.account_id = m.account_id and not ${accountDeletedSql('a')}
-      where m.account_id = $1 and m.organization_id <> $2 and m.active_flag
+      where m.account_id = $1 and m.organization_id <> $2 and (m.active_flag or ${PAUSED_AT_HOME_SQL})
       order by (o.status = 'active') desc, m.created_at, m.organization_id
       limit 1`,
     [accountId, organizationId, openOnly],

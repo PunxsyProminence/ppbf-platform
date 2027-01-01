@@ -35,7 +35,13 @@ let lastSeen: string | null = null;
 // No way to hear other tabs: the name then stays down.
 let deaf = false;
 
-const tell = (own: boolean) => listeners.forEach((listener) => listener(own));
+// Notices taken in since the page was loaded.
+let notices = 0;
+
+function tell(own: boolean): void {
+  notices += 1;
+  listeners.forEach((listener) => listener(own));
+}
 
 /*
  * A message is "<notice> <sender>:<number>": the notice is "changed",
@@ -174,6 +180,11 @@ export function sessionChangeRunning(): boolean {
   return running.size > 0;
 }
 
+/** Above nothing once this page has heard of any change: what was loaded with it may be another person's. */
+export function sessionChangeCount(): number {
+  return notices;
+}
+
 export function subscribeSessionChange(listener: Listener): () => void {
   listen();
   listeners.add(listener);
@@ -199,5 +210,6 @@ export function resetSessionChangedForTests(): void {
   heard.clear();
   sender = '';
   sent = 0;
+  notices = 0;
   listeners.clear();
 }

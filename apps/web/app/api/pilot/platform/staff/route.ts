@@ -152,7 +152,7 @@ export async function POST(request: NextRequest) {
         const said = { ok: true, organization_id: organizationId, account_id: held, login_email: loginEmail, role };
         return set.done === 'asked'
           ? NextResponse.json({ ...said, invited: true, login_off: set.loginOff }, { status: 202 })
-          : NextResponse.json({ ...said, created: false });
+          : NextResponse.json({ ...said, created: false, login_off: set.done === 'set' && set.loginOff });
       }
       throw error;
     }

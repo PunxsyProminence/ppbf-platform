@@ -29,11 +29,12 @@ function headerEyebrow(file: string, headerIndex = 0): string {
   const source = readFileSync(path.join(APP, file), 'utf8');
   const header = (source.match(/<header[\s\S]*?<\/header>/g) ?? []).filter((block) => block.includes('<h1'))[headerIndex];
   if (!header) throw new Error(`${file}: no <header> number ${headerIndex} holding an <h1>`);
-  const match = header.match(/<p className="t-eyebrow[^"]*">(?:\{gym \? `\$\{gym\.shortName\} [^`]+` : ')?([^<{}']+)(?:'\})?<\/p>/);
+  const match = header.match(/<p className="t-eyebrow[^"]*">(?:\{gym \? `\$\{gym\.shortName\} ([^`]+)` : ')?([^<{}']+)(?:'\})?<\/p>/);
   if (!match) throw new Error(`${file}: no t-eyebrow paragraph with plain text in the page header`);
-  // (The Capabilities desk puts the gym's own name before its words: the words are what is read.)
+  // The Capabilities desk puts the gym's own name before its words: the same words with a gym as without.
+  if (match[1] !== undefined && match[1] !== match[2]) throw new Error(`${file}: the eyebrow says "${match[1]}" with a gym and "${match[2]}" without`);
   // JSX text writes '&' as '&amp;' in this repo (Parent Consent's h1, Teach Shadow's h2).
-  return match[1].replace(/&amp;/g, '&').trim();
+  return match[2].replace(/&amp;/g, '&').trim();
 }
 
 function doorRoles(href: string): ClubRole[] {
