@@ -599,8 +599,8 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
 /**
  * What a request makes new each time it is sent is not an answer that wavers: an
  * id minted from the clock or at random, a one-time code, the number of the row
- * it wrote. This cannot tell new from old: every id, one-time code, row number
- * and time is left out, whether new or not, so an answer that differs only there
+ * it wrote. This cannot tell new from old: ids, one-time codes, row numbers and
+ * times are left out whether new or not, so an answer that differs only there
  * counts as steady (GYM2_PLAN.md, open list). Only for asking twice: the
  * comparison with gym B's rows gone leaves out only uuids and times (steadyText).
  */

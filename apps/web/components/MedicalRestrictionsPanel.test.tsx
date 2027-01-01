@@ -450,29 +450,23 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     fireEvent.change(screen.getByLabelText('Incident id (optional)'), { target: { value: 'typed by hand' } });
   }
 
-  test('a lost answer, and the list shows the restriction without its incident id: said as saved without it, the form closes and the next record gets a new key', async () => {
-    const sent = serve((n) => (n === 1 ? 'drop' : SAVED), (n) => (n >= 1 ? [LANDED] : []));
-    await start();
-    typeIncident();
-    fillAndSave();
-    expect(await screen.findByText(WITHOUT_INCIDENT)).toBeTruthy();
-    expect(screen.queryByText(/Not saved/)).toBeNull();
-    expect(screen.queryByLabelText('Start date')).toBeNull();
-    fillAndSave('2026-11-12');
-    await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1].request_key).not.toBe(sent[0].request_key);
-  });
-
-  test.each([
-    ['without its incident id: said', null, true],
-    ['with it: nothing said', 'typed by hand', false],
-  ])('a save whose answer arrives but cannot be read, and the list shows the restriction %s, and the form closes', async (_what, linked, said) => {
-    const sent = serve((n) => (n === 1 ? { status: 201, body: undefined } : SAVED), (n) => (n >= 1 ? [{ ...LANDED, linked_incident_id: linked }] : []));
+  const WITH_INCIDENT = { ...LANDED, linked_incident_id: 'typed by hand' };
+  /** The same entry as someone else recorded it meanwhile, with no incident id. */
+  const ANOTHERS = { ...LANDED, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000cc' };
+  const UNREADABLE = { status: 201, body: undefined };
+  test.each<[string, string, Reply, unknown[], string | null]>([
+    ['is lost', 'without its incident id: said', 'drop', [LANDED], WITHOUT_INCIDENT],
+    ['is lost', "with it, after another's without: said as saved", 'drop', [ANOTHERS, WITH_INCIDENT], SAVED_LINE],
+    ['arrives but cannot be read', 'without its incident id: said', UNREADABLE, [LANDED], WITHOUT_INCIDENT],
+    ['arrives but cannot be read', "with it, after another's without: nothing said", UNREADABLE, [ANOTHERS, WITH_INCIDENT], null],
+  ])('a save whose answer %s, and the list shows the restriction %s; the form closes and the next record gets a new key', async (_answer, _shown, reply, listed, line) => {
+    const sent = serve((n) => (n === 1 ? reply : SAVED), (n) => (n >= 1 ? listed : []));
     await start();
     typeIncident();
     fillAndSave();
     await waitFor(() => expect(screen.queryByLabelText('Start date')).toBeNull());
-    expect(screen.queryAllByText(WITHOUT_INCIDENT)).toHaveLength(said ? 1 : 0);
+    if (line) expect(screen.getByText(line)).toBeTruthy();
+    else expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(/Not saved/)).toBeNull();
     fillAndSave('2026-11-12');
     await waitFor(() => expect(sent).toHaveLength(2));

@@ -10,14 +10,14 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 
 | PR | What | State |
 |---|---|---|
-| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
+| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 270 of 320 proven, 1 public by design, 49 open (below) |
 | 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | This PR. 208 of 383 proven, 175 open (below) |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
 | 1d | Each gym's own name on its own screens | Next |
 
 ### What is still open, by name
 
-`apps/web/src/server/pilot/gymIsolationOpen.json` names every route the two suites do not prove, and every action they know of and did not see work. Both suites fail on one that is not in it, so a new route is proven or listed. An action hidden in a helper, which neither the route's text nor its refusal names, is not listed. Measured 2026-12-28:
+`apps/web/src/server/pilot/gymIsolationOpen.json` names every route the two suites do not prove, and every action they know of and did not see work. Both suites fail on one that is not in it, so a new route is proven or listed. An action hidden in a helper, which neither the route's text nor its refusal names, is not listed. Measured 2027-01-01, with `main` `0d4e44d8f1ef640390a62a76fe8da35e455dd407` merged in:
 
 | List | Reads (GET) | Writes |
 |---|---|---|
@@ -28,19 +28,27 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
 | **Total** | **49** | **175** |
 
-`writeActions` holds 118 more: a thing a route can be asked to do that was not seen to work in both gyms, 53 of them on proven routes. Some are only a status the code compares.
+`writeActions` holds 119 more: a thing a route can be asked to do that was not seen to work in both gyms, 54 of them on proven routes. Some are only a status the code compares.
 
 Not proven is not leaking: every route was asked from gym A, and no answer showed gym B's text and no request changed a gym B row. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
 
 Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes the session's organization. Not every helper around it was read.
 
+**To close before a second gym is switched on** (the two reviews of PR #3142, 2027-01-01). The first three can count too much as proven or shown; no leak check uses them.
+
+- Write sweep, asking twice: ids, one-time codes, row numbers and times are left out of the comparison whether new or not, so a real difference there counts as a steady answer.
+- Read sweep: while tables are emptied one after another, whether an answer holds still is checked only against the start.
+- Read sweep: a refusal that changes counts as proof. Only an answer that worked (2xx) should.
+- Write sweep, with gym B's rows gone: an answer that carries a new code or row version is left out whole, so a figure in it that came from gym B would not show there.
+- Medical restriction: an incident id typed in capitals is dropped, though the gym has that incident.
+
 ### 1a: athlete tables no GET answer showed
 
-Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were there. These 24 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `behaviour_observations_drafts`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`). Step 1 is not done until each of the 24 is shown in an answer, or its readers are read by hand and noted here.
+Of 119 tables that name an athlete, 96 changed an answer when gym B's rows were there. These 23 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`). Step 1 is not done until each of the 23 is shown in an answer, or its readers are read by hand and noted here.
 
 ### 1b: what the write sweep does, and what it found
 
-Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. It counts only when the same request, sent again, is answered the same way and changes the same tables; new ids and times of day are left out of that comparison. The read sweep likewise counts only a request gym B is answered twice the same. One that varies is not proven. Then:
+Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. It counts only when the same request, sent again, is answered the same way and changes the same tables; ids, one-time codes, row numbers and times are left out of that comparison, whether new or not. The read sweep likewise counts only a request gym B is answered twice the same. One that varies is not proven. Then:
 
 - each working gym A request is sent again with gym B's ids in its links, lists included;
 - a parent's requests are sent again with the parent linked to the child in gym B only;
