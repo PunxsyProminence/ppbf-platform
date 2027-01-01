@@ -47,6 +47,7 @@ const PLAN = [
   step('blk-3', 3, 'Jab again', 'drl-jab-3', 'B'),
   step('blk-4', 4, 'Under the line', 'drl-roll-1', 'A'),
   step('blk-5', 5, 'Cool down', null, null),
+  step('blk-6', 6, 'Jab at C', 'drl-jab-3', 'C'),
 ];
 const plan = (blocks: unknown[] = PLAN) => json({ script: {
   script_id: 'scr-friday', name: 'Friday sparring', version: 3, discipline: 'boxing', theme: '', reset_protocol: '', coach_priorities: '', blocks, renderings: [],
@@ -174,8 +175,11 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
   it("offers tonight's plan in its own order, the current step first, and sends only what is tapped: four taps", async () => {
     const fetchMock = await openForm();
     const offered = within(screen.getByRole('group', { name: "In tonight's plan" })).getAllByRole('button').map((button) => button.textContent);
-    // Slips is the current step and names no level: each of its drill's levels. Jab again repeats Jab work.
-    expect(offered).toEqual(['Slip line, version 2, level A', 'Slip line, version 2, level C', 'Jab ladder, version 3, level B', 'Roll Under, version 1, level A']);
+    // Slips is the current step and names no level: each of its drill's levels. Jab again repeats Jab work. Jab at C names a
+    // level the drill lacks: each of its levels, B already offered.
+    expect(offered).toEqual([
+      'Slip line, version 2, level A', 'Slip line, version 2, level C', 'Jab ladder, version 3, level B', 'Roll Under, version 1, level A', 'Jab ladder, version 3, level A',
+    ]);
     expect(screen.getByRole('button', { name: THIS_CLASS })).toHaveAttribute('aria-pressed', 'false');
     await tap('Record');
     expect(screen.getByText('Pick a drill or workout, or add a day, first.')).toBeInTheDocument();
@@ -184,7 +188,10 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     await tap(THIS_CLASS);
     // The athlete is named where Record is tapped, as the log panel names them, and nothing more.
     expect(within(itemOf('Jordan P.')).getByRole('button', { name: 'Record' })).toBeInTheDocument();
+    const reads = runLogReads(fetchMock);
     await tap('Record');
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    expect(runLogReads(fetchMock)).toBe(reads + 1);
     expect(patches(fetchMock)).toEqual([{
       action: 'record_delivery', execution_id: 'exec-1', athlete_id: 'ath-1', expected_row_version: '77', option: JAB_B, delivered_session_days: [CLASS_DAY],
     }]);
@@ -192,12 +199,48 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
   });
 
   it("offers a drill hidden since #3144 because tonight's plan names it, and reads by id no drill the plan does not name", async () => {
-    const fetchMock = await openForm();
+    const fetchMock = await openForm({
+      library: (url) => json(url.includes('workout-templates') ? { templates: [] }
+        : { drills: [{ drill_id: 'drl-jab-3', lineage_id: 'lin-jab', version: 3, name: 'Jab ladder' }] }),
+    });
+    // The library's list leaves it out, as the server's list does since #3144.
+    await tap('Another drill or workout');
+    await flush();
+    fireEvent.change(screen.getByLabelText('Find a drill or workout (part of its name)'), { target: { value: 'Roll' } });
+    expect(screen.getByText('No current drill or workout of this gym has that in its name.')).toBeInTheDocument();
+    await tap("Back to tonight's plan");
     await tap('Roll Under, version 1, level A');
     await tap('Record');
     expect(patches(fetchMock)[0].option).toEqual({ kind: 'drill', lineage_id: 'drl_2268ec918e08c5', version: 1, demand_level: 'A' });
     expect(new Set(drillReads(fetchMock))).toEqual(new Set(['drl-jab-3', 'drl-slip-2', 'drl-roll-1']));
     expect(drillReads(fetchMock)).toHaveLength(3);
+  });
+
+  it('names a drill in what it says it sent as its button named it, discipline and all, when two on the plan share a name', async () => {
+    await openForm({
+      patch: () => { throw new TypeError('Failed to fetch'); },
+      drill: (id) => json(id === 'drl-slip-2'
+        ? { drill: { ...drillRow(id, 'lin-jab-mt', 2, 'Jab ladder', ['A']).drill, discipline: 'muay_thai' } }
+        : id === 'drl-jab-3' ? { drill: { ...drillRow(id, 'lin-jab', 3, 'Jab ladder', ['A', 'B']).drill, discipline: 'boxing' } } : DRILLS[id]),
+    });
+    await tap('Jab ladder (boxing), version 3, level B');
+    await tap('Record');
+    expect(screen.getByText(/Not known whether this was saved/)).toHaveTextContent('You sent: Drill: Jab ladder (boxing), version 3, level B.');
+  });
+
+  it('after a save, offers from the record as saved until the list reads past it, even when that read fails', async () => {
+    let failing = false;
+    const fetchMock = await openForm({
+      patch: () => { failing = true; return json({ item: { ...RECORD, row_version: '80', option: JAB_B, delivered_session_days: [CLASS_DAY] }, unchanged: false }); },
+      runLogs: () => (failing ? json({ error: 'Server error.' }, 500) : json({ items: [RECORD] })),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap(THIS_CLASS);
+    await tap('Record');
+    expect(patches(fetchMock)).toHaveLength(1);
+    // Both are recorded now: nothing is left to add here, whatever the list last read.
+    expect(within(itemOf('Jordan P.')).queryByRole('button', { name: 'Drill and day' })).toBeNull();
+    expect(within(itemOf('Jordan P.')).getByRole('status')).toHaveTextContent('Recorded.');
   });
 
   it("offers nothing the server's own check refuses: a blank lineage is not offered, and that is said", async () => {
@@ -206,6 +249,19 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     expect(screen.getByText("A drill in tonight's plan cannot be recorded from here.")).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Jab ladder, version 3, level B' })).toBeInTheDocument();
     expect(patches(fetchMock)).toEqual([]);
+  });
+
+  it('once the list reads past the version the form opened on, the list is what it offers from again', async () => {
+    let after = false;
+    await openForm({
+      patch: () => { after = true; return json({ item: { ...RECORD, row_version: '80', option: JAB_B }, unchanged: false }); },
+      // Another tablet added this class just after: the list's read is newer than the save's answer.
+      runLogs: () => json({ items: [after ? { ...RECORD, row_version: '81', option: JAB_B, delivered_session_days: [CLASS_DAY] } : RECORD] }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await flush();
+    expect(within(itemOf('Jordan P.')).queryByRole('button', { name: 'Drill and day' })).toBeNull();
   });
 
   it("tonight's plan not read: it says so, offers nothing from it, and the library is still there", async () => {
@@ -220,13 +276,13 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
   it('says a drill it could not read, and reads it again when asked', async () => {
     let fail = true;
     await openForm({ drill: (id) => (id === 'drl-jab-3' && fail ? json({}, 500) : json(DRILLS[id])) });
-    expect(screen.getByText("A drill in tonight's plan could not be read.")).toBeInTheDocument();
+    expect(screen.getByText("A drill in tonight's plan could not be read, or has no levels in the library.")).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Jab ladder/ })).toBeNull();
     fail = false;
     await tap('Read it again');
     await flush();
     expect(screen.getByRole('button', { name: 'Jab ladder, version 3, level B' })).toBeInTheDocument();
-    expect(screen.queryByText("A drill in tonight's plan could not be read.")).toBeNull();
+    expect(screen.queryByText("A drill in tonight's plan could not be read, or has no levels in the library.")).toBeNull();
   });
 
   it("picks from the gym's library with The Work's picker when the plan does not have it", async () => {
@@ -279,10 +335,13 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     ['a 5xx', () => json({ error: 'Server error.' }, 503)],
   ])('%s: the form closes, a fixed note stands with the work until it is checked, and the list is read once', async (_, answer) => {
     const fetchMock = await openForm({ patch: answer });
+    await tap('Record');
+    expect(screen.getByText('Pick a drill or workout, or add a day, first.')).toBeInTheDocument();
     await tap('Jab ladder, version 3, level B');
     await tap(THIS_CLASS);
     const reads = runLogReads(fetchMock);
     await tap('Record');
+    // Only the note: what was said before this send is not about its answer.
     const note = within(itemOf('Jordan P.')).getByRole('alert');
     expect(note).toHaveTextContent('Round-3 endurance block · Jordan P.');
     expect(note).toHaveTextContent(`Not known whether this was saved. You sent: ${SENT_JAB_B}. Check what the record holds before you add anything.`);
@@ -305,6 +364,20 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     expect(within(itemOf('Jordan P.')).getByRole('alert')).toHaveTextContent(`Not saved: ${refusal}. You sent: ${SENT_JAB_B}. Check what it holds now before you add anything.`);
     expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
     expect(runLogReads(fetchMock)).toBe(reads + 1);
+  });
+
+  it("a closing refusal for work the list no longer holds (corrected on The Work since) is said over the list, with whose it was", async () => {
+    let listed = true;
+    await openForm({
+      patch: () => { listed = false; return json({ error: 'This record changed.', code: 'INTERVENTION_RECORD_CHANGED' }, 409); },
+      runLogs: () => json({ items: listed ? [RECORD, CLOSED] : [{ ...RECORD, execution_id: 'exec-1b' }, CLOSED] }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await flush();
+    const words = screen.getByText(/^Round-3 endurance block · Jordan P\.: Not saved: this record changed after you opened it\./);
+    expect(words).toHaveTextContent('You sent: Drill: Jab ladder, version 3, level B. Check what it holds now before you add anything.');
+    expect(words.compareDocumentPosition(itemOf('Sam Q.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('any other refusal stays in the open form with its words; two quick taps send once', async () => {
@@ -409,5 +482,9 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     await flush(RESEND_MS);
     expect(screen.queryByText(/Not known whether this was saved/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+    await tap('Drill and day', itemOf('Jordan P.'));
+    await flush();
+    expect(screen.getByRole('button', { name: 'Jab ladder, version 3, level B' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryAllByRole('button', { pressed: true })).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { executionOptionError } from '@/src/shared/executionOption';
@@ -13,8 +13,9 @@ import {
 } from '@/components/executionDeliveryRequest';
 
 // WHICH DRILL OR WORKOUT, AND THIS CLASS AS ITS DAY, from the live console (slice 10; GO 8281109116, 8281217451). Under a piece
-// of work logged in this class, as The Work records it: the same request (deliveryBody), the same answers and the same words,
-// from The Work's own parts. Only what the coach taps is sent. Nothing about the athlete is shown beyond the log panel's line.
+// of work logged in this class, as The Work records it: the same request (deliveryBody), and The Work's own words for a save
+// whose answer is not known and for a refusal. Only what the coach taps is sent. Nothing about the athlete is shown beyond the
+// log panel's line.
 
 /** A logged record as the run's list reads it: what Record needs. None of it is shown. */
 export interface ConsoleRecord extends DeliveryRecord {
@@ -38,7 +39,9 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   const [pick, setPick] = useState<Pick>(undefined);
   const [day, setDay] = useState(false);
   const [browsing, setBrowsing] = useState(false);
-  const [said, setSaid] = useState<{ id: string; words: string; done?: boolean } | null>(null);
+  const [said, setSaid] = useState<{ id: string; about: string; words: string; done?: boolean } | null>(null);
+  // A record as its save answered, until the list's read moves past the version the form opened on (The Work shows the saved row).
+  const [saved, setSaved] = useState<Record<string, { from?: string; record: ConsoleRecord }>>({});
   const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; words: string }>>([]);
   const [drills, setDrills] = useState<Record<string, DrillRead>>({});
   const [busy, setBusy] = useState(false);
@@ -49,9 +52,11 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     setSaid(null);
     setNotes([]);
     setDrills({});
+    setSaved({});
   }
   const accountNow = useRef(account);
-  useEffect(() => { accountNow.current = account; }, [account]);
+  // Before any answer can land after the emptied panel is drawn.
+  useLayoutEffect(() => { accountNow.current = account; }, [account]);
   const sending = useRef(false);
   const noteKey = useRef(0);
   const library = useDeliveryLibrary([]);
@@ -62,7 +67,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     .flatMap((step) => (step.drill_id ? [{ drill_id: step.drill_id, level: step.scale_level }] : []));
   const ids = [...new Set(steps.map((step) => step.drill_id))];
   const found = Object.values(drills).flatMap((one) => (typeof one === 'object' ? [one.item] : []));
-  const offers = new Map<string, { label: string; option: DeliveryOption; item: LibraryItem }>();
+  const offers = new Map<string, { label: string; option: DeliveryOption }>();
   const cannot = new Set<string>();
   for (const step of steps) {
     const drill = drills[step.drill_id];
@@ -74,7 +79,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     if (recordable.length === 0) cannot.add(step.drill_id);
     for (const level of recordable) {
       if (!offers.has(`${step.drill_id} ${level}`)) {
-        offers.set(`${step.drill_id} ${level}`, { label: `${nameOf(drill.item, found)}, version ${drill.item.version}, level ${level}`, option: optionOf(drill.item, level), item: drill.item });
+        offers.set(`${step.drill_id} ${level}`, { label: `${nameOf(drill.item, found)}, version ${drill.item.version}, level ${level}`, option: optionOf(drill.item, level) });
       }
     }
   }
@@ -86,6 +91,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     const sentFor = account;
     for (const id of which) {
       setDrills((all) => ({ ...all, [id]: 'reading' }));
+      // readDrill throws for a drill with no levels too: that is said with the unread ones.
       void readDrill(id).then((answer): DrillRead => answer, (): DrillRead => 'failed')
         .then((answer) => { if (accountNow.current === sentFor) setDrills((all) => ({ ...all, [id]: answer })); });
     }
@@ -108,13 +114,15 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   const record = async (at: ConsoleRecord, about: string) => {
     if (sending.current) return;
     const id = at.execution_id;
-    const say = (words: string, done = false) => setSaid({ id, words, done });
+    const say = (words: string, done = false) => setSaid({ id, about, words, done });
     if (pick === UNFINISHED) return say(UNFINISHED_PICK);
     const added = day ? [classDay] : [];
     const body = deliveryBody(at, pick?.option ?? null, added);
     if (!body) return say(nothingToSend(at));
     sending.current = true;
     setBusy(true);
+    // What was said before this send is not about its answer.
+    setSaid(null);
     const sentFor = account;
     try {
       const answer = await readSaveAnswer(await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
@@ -125,9 +133,13 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
       const refused = answer.kind === 'refused' ? answer : null;
       if (refused && !CLOSES_ON.includes(refused.code ?? '')) return say(refused.error);
       setBase(null);
-      // Saved, or already held ("unchanged"): either way the record holds what was sent.
-      if (answer.kind === 'saved') say('Recorded.', true);
-      else {
+      // Saved, or already held: either way the record holds what was sent. ("Unchanged" does not come back to a body built
+      // from the record as the form opened on it: the server checks its version first.)
+      if (answer.kind === 'saved') {
+        say('Recorded.', true);
+        const item = answer.item as ConsoleRecord | undefined;
+        if (item?.execution_id === id) setSaved((all) => ({ ...all, [id]: { from: at.row_version, record: item } }));
+      } else {
         const sent = recordSentLine(body.option, added, pick?.named === 'library' ? library.items : pick?.named ?? []);
         if (refused) say(notSavedWords(refusalOf(refused), sent));
         else setNotes((all) => [...all, { key: ++noteKey.current, id, about, words: notKnownWords(sent) }]);
@@ -143,6 +155,9 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   const noteOf = (one: (typeof notes)[number]) => (
     <NotKnownNote key={one.key} noteKey={one.key} about={one.about} words={one.words} busy={busy}
       onChecked={() => setNotes((all) => all.filter((other) => other.key !== one.key))} />
+  );
+  const saidOf = (words: NonNullable<typeof said>, named = false) => (
+    <p role={words.done ? 'status' : 'alert'} className="t-body">{named ? `${words.about}: ${words.words}` : words.words}</p>
   );
   const form = (at: ConsoleRecord, about: string) => {
     const notDelivered = at.adherence === 'not_delivered';
@@ -164,14 +179,14 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
                   <div className="flex flex-wrap gap-[var(--s2)]">
                     {[...offers].map(([key, offer]) => (
                       <button key={key} type="button" className={chosen(offer.option) ? 'btn' : 'btn btn--ghost'} aria-pressed={chosen(offer.option)}
-                        onClick={() => setPick(chosen(offer.option) ? undefined : { option: offer.option, named: [offer.item] })}>{offer.label}</button>
+                        onClick={() => setPick(chosen(offer.option) ? undefined : { option: offer.option, named: found })}>{offer.label}</button>
                     ))}
                   </div>
                 </fieldset>
               )}
               {ids.some((id) => drills[id] === 'reading') && <p className="t-body">Reading the drills in tonight&apos;s plan…</p>}
               {unread.length > 0 && (
-                <Unread words={`${unread.length === 1 ? 'A drill' : `${unread.length} drills`} in tonight's plan could not be read.`} again="Read it again"
+                <Unread words={`${unread.length === 1 ? 'A drill' : `${unread.length} drills`} in tonight's plan could not be read, or has no levels in the library.`} again="Read it again"
                   busy={busy} retry={() => readPlanDrills(unread)} />
               )}
               {cannot.size > 0 && <p className="t-body">{cannot.size === 1 ? 'A drill' : `${cannot.size} drills`} in tonight&apos;s plan cannot be recorded from here.</p>}
@@ -195,9 +210,11 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
 
   return {
     /** Under one logged item: "Drill and day" or its form, and what its last Record left. A log the list has not returned: nothing. */
-    controlsFor(item: ConsoleRecord | undefined, about: string): ReactNode {
-      if (!item) return null;
-      const id = item.execution_id;
+    controlsFor(listed: ConsoleRecord | undefined, about: string): ReactNode {
+      if (!listed) return null;
+      const id = listed.execution_id;
+      const kept = saved[id];
+      const item = kept && kept.from === listed.row_version ? kept.record : listed;
       const openHere = base?.execution_id === id ? base : null;
       // Closed work, or nothing left that the console could add: no button.
       const offered = item.status === 'in_progress'
@@ -210,14 +227,17 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
           {(openHere || words || mine.length > 0) && (
             <div className="basis-full space-y-[var(--s2)]">
               {mine.map(noteOf)}
-              {words && <p role={words.done ? 'status' : 'alert'} className="t-body">{words.words}</p>}
+              {words && saidOf(words)}
               {openHere && form(openHere, about)}
             </div>
           )}
         </>
       );
     },
-    /** The notes whose work the list does not hold now: over the list, so none is lost from sight. */
-    notesNotListed: (listed: readonly string[]) => notes.filter((one) => !listed.includes(one.id)).map(noteOf),
+    /** The notes and words whose work the list does not hold now: over the list, named, so none is lost from sight. */
+    notListed: (listed: readonly string[]) => [
+      ...notes.filter((one) => !listed.includes(one.id)).map(noteOf),
+      said && !listed.includes(said.id) ? <div key="said">{saidOf(said, true)}</div> : null,
+    ],
   };
 }

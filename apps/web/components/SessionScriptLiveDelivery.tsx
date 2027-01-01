@@ -2426,7 +2426,7 @@ export default function SessionScriptLiveDelivery({
                 : `${logsWaitingCount === 1 ? 'One intervention is' : `${logsWaitingCount} interventions are`} not saved yet. This page keeps sending ${logsWaitingCount === 1 ? 'it' : 'them'} while it stays open.`}
             </p>
 
-            {delivery.notesNotListed(loggedHere.map((item) => item.execution_id))}
+            {delivery.notListed(loggedHere.map((item) => item.execution_id))}
             {loggedHere.length > 0 && (
               <ul className="space-y-[var(--s2)]">
                 {loggedHere.map((item) => (
