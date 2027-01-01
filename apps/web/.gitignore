@@ -48,3 +48,5 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# written and removed by clearanceReplay/run-replay.sh
+/app/coach/athlete-safety/clearanceReplay/versions/

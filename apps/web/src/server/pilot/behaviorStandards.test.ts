@@ -24,7 +24,7 @@ afterEach(() => {
 
 test('meeting a standard writes an ordinary recognition with a typed standard link', async () => {
   mockQueryOne
-    .mockResolvedValueOnce({ standard_id: 'std-1', recognition_kind: 'took_the_correction' }) // standard lookup
+    .mockResolvedValueOnce({ standard_id: 'std-1', recognition_kind: 'took_the_correction', active: true }) // standard lookup
     .mockResolvedValueOnce({ athlete_id: 'ath-1' })                                            // athlete lookup
     .mockResolvedValueOnce({ recognition_id: 'rec-1' });                                       // insert
 
@@ -48,7 +48,17 @@ test('meeting a standard writes an ordinary recognition with a typed standard li
 });
 
 test('a retired standard or an out-of-org athlete recognizes nothing', async () => {
-  mockQueryOne.mockResolvedValueOnce(null); // retired/unknown standard
+  mockQueryOne
+    .mockResolvedValueOnce({ standard_id: 'std-retired', recognition_kind: 'good_partner', active: false })
+    .mockResolvedValueOnce({ athlete_id: 'ath-1' });
+  expect(await recognizeStandardMet({
+    organizationId: 'org-1', athleteId: 'ath-1', standardId: 'std-retired',
+    coachAccountId: 'acct-coach', coachDisplayName: 'Coach A',
+  })).toBeNull();
+  expect(mockQueryOne.mock.calls.some(([sql]) => String(sql).includes('insert into'))).toBe(false);
+
+  mockQueryOne.mockReset();
+  mockQueryOne.mockResolvedValueOnce(null); // unknown standard
   expect(await recognizeStandardMet({
     organizationId: 'org-1', athleteId: 'ath-1', standardId: 'std-gone',
     coachAccountId: 'acct-coach', coachDisplayName: 'Coach A',
@@ -56,7 +66,7 @@ test('a retired standard or an out-of-org athlete recognizes nothing', async () 
 
   mockQueryOne.mockReset();
   mockQueryOne
-    .mockResolvedValueOnce({ standard_id: 'std-1', recognition_kind: 'showed_up_hard_day' })
+    .mockResolvedValueOnce({ standard_id: 'std-1', recognition_kind: 'showed_up_hard_day', active: true })
     .mockResolvedValueOnce(null); // athlete not in this org
   expect(await recognizeStandardMet({
     organizationId: 'org-1', athleteId: 'ath-elsewhere', standardId: 'std-1',

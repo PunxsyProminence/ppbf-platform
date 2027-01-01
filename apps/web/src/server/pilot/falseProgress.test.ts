@@ -10,7 +10,9 @@ import {
   LIVE_CONTEXTS,
   MIN_ATTEMPTS_PER_SIDE,
   classifyTransfer,
+  transferCutoff,
 } from './falseProgress';
+import { gymDayIso } from '../../lib/gymTime';
 
 test('unknown is not clear: thin records classify as insufficient evidence, never as a flag', () => {
   // No attempts at all.
@@ -57,4 +59,22 @@ test('context classes are disjoint and deliberately exclude open_floor and film_
   expect(all.has('open_floor')).toBe(false);
   expect(all.has('film_study')).toBe(false);
   expect(MIN_ATTEMPTS_PER_SIDE).toBeGreaterThanOrEqual(3);
+});
+
+// The gym's clocks went back on 2026-11-01. The window is 60 whole 24-hour days,
+// as the database counts them, so the gym day it reaches back to does not turn
+// over at the reader's own midnight when the two ends are on different offsets.
+test.each([
+  // Read in November (EST), reaching back into September (EDT): turns one hour early.
+  ['2026-11-02T03:59:59.999Z', '2026-09-03T03:59:59.999Z', '2026-09-02'],
+  ['2026-11-02T04:00:00.000Z', '2026-09-03T04:00:00.000Z', '2026-09-03'],
+  // Read in January (EST), reaching back to the days either side of the change.
+  ['2027-01-01T04:59:59.999Z', '2026-11-02T04:59:59.999Z', '2026-11-01'],
+  ['2027-01-01T05:00:00.000Z', '2026-11-02T05:00:00.000Z', '2026-11-02'],
+  ['2026-12-31T04:00:00.000Z', '2026-11-01T04:00:00.000Z', '2026-11-01'],
+  ['2026-12-31T03:59:59.999Z', '2026-11-01T03:59:59.999Z', '2026-10-31'],
+])('transfer window across the fall clock change: read at %s reaches %s, gym day %s', (asOf, cutoff, day) => {
+  const reached = transferCutoff(new Date(asOf), 60);
+  expect(reached.toISOString()).toBe(cutoff);
+  expect(gymDayIso(reached)).toBe(day);
 });

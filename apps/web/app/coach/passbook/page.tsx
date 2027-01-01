@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import AthleteRecordLinks from '@/components/AthleteRecordLinks';
+import BehaviourPairShare from '@/components/BehaviourPairShare';
 import BehaviourPatternReview from '@/components/BehaviourPatternReview';
 import BehaviourReportsList from '@/components/BehaviourReportsList';
 import ConfidenceEntries from '@/components/ConfidenceEntries';
@@ -14,7 +15,11 @@ import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
+import { OPEN_GAP_STATUSES } from '@/src/lib/routeChangeProposals';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+import OpenBook, { BookPage } from './OpenBook';
+import s from './OpenBook.module.css';
 
 /*
  * ONE athlete's Passbook, for staff (work order N7-01).
@@ -79,10 +84,28 @@ type BookState = 'idle' | 'loading' | 'loaded' | 'refused' | 'missing' | 'unavai
 const humanize = (value: string) => value.replace(/_/g, ' ');
 const day = (value: string) => formatGymDay(value) ?? value;
 
-function Page({ title, empty, children }: { title: string; empty: boolean; children: React.ReactNode }) {
+const SEVERITIES = ['critical', 'high', 'medium', 'low'];
+
+/**
+ * The gaps' tab in the new look (Look Overwatch on #3172): how many are open and the highest severity among those, as the
+ * record words them: "2 open · high". A completed gap does not count. A severity this page has no order for is said
+ * beside the highest, and a gap that is neither open nor completed is counted under its own word.
+ */
+function gapsAtAGlance(gaps: Passbook['pages']['progression_gaps']): string {
+  const open = gaps.filter((gap) => OPEN_GAP_STATUSES.includes(gap.status)).map((gap) => gap.severity);
+  const highest = SEVERITIES.find((one) => open.includes(one));
+  const unknown = [...new Set(open.filter((one) => !SEVERITIES.includes(one)))];
+  const others = gaps.map((gap) => gap.status).filter((status) => status !== 'completed' && !OPEN_GAP_STATUSES.includes(status));
+  return [
+    ...(open.length > 0 ? [`${open.length} open`, highest, ...unknown] : []),
+    ...[...new Set(others)].map((status) => `${others.filter((one) => one === status).length} ${humanize(status)}`),
+  ].filter(Boolean).join(' · ');
+}
+
+function Page({ title, empty, newLook, children }: { title: string; empty: boolean; newLook: boolean; children: React.ReactNode }) {
   return (
-    <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]">
-      <h2 className="t-eyebrow">{title}</h2>
+    <section className={newLook ? s.part : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]'}>
+      <h2 className={newLook ? undefined : 't-eyebrow'}>{title}</h2>
       {empty ? <p className="t-body text-[color:var(--bone-300)]">Nothing recorded.</p> : children}
     </section>
   );
@@ -99,6 +122,8 @@ function OpenToggle({ open, controls, what, onToggle }: { open: boolean; control
 }
 
 export default function CoachPassbookPage() {
+  // The new look (OpenBook.tsx) is the same page in other clothes.
+  const newLook = useRoomLook('athleteBook') === 'new';
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
@@ -186,6 +211,11 @@ export default function CoachPassbookPage() {
   }, [selectAthlete]);
 
   const pages = book?.pages;
+  /* The behaviour reports' recurring patterns at a dated review point, read only and staff only
+     (lane FPR-1, CAP-O-018; OD-2026-11-21-004 LL-Q2 A). In the new look they stand on the reports' own page. */
+  const patterns = book
+    ? <BehaviourPatternReview key={`patterns-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
+    : null;
 
   return (
     <RoleStandaloneView
@@ -195,17 +225,20 @@ export default function CoachPassbookPage() {
       room="floor"
       showShellHeader={false}
     >
-      <div className="space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-          <p className="t-eyebrow">Records</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Passbook</h1>
-          <div className="mt-[var(--s3)]"><BackHome /></div>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+      <div className={newLook ? s.desk : 'space-y-[var(--s5)]'}>
+        <header data-kept="" className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+          {newLook ? null : <p className="t-eyebrow">Records</p>}
+          <h1 className={newLook ? s.title : 't-command mt-[var(--s3)] text-[length:var(--t-xl)]'}>Passbook</h1>
+          <div className={newLook ? undefined : 'mt-[var(--s3)]'}><BackHome /></div>
+          <p className={newLook ? 't-body' : 't-body mt-[var(--s3)] text-[color:var(--bone-300)]'}>
             One athlete&apos;s book: attendance, sessions, readiness, goals, their corner and progression gaps.
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
+        <section {...(newLook
+          ? { className: s.pick, 'data-paper': true }
+          : { className: 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]' })}
+        >
           <div className="field">
             <label htmlFor="passbookAthlete" className="t-label">Which athlete</label>
             <select
@@ -247,8 +280,23 @@ export default function CoachPassbookPage() {
 
         {book && pages && bookState === 'loaded' && (
           <>
-            <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-              <h2 id="passbook-athlete-name" className="t-command text-[length:var(--t-lg)]">{book.athlete.full_name}</h2>
+            <OpenBook
+              key={book.athlete.athlete_id}
+              drawn={newLook}
+              tabs={[
+                { id: 'sessions', name: 'Sessions', empty: pages.sessions.length === 0 },
+                { id: 'readiness', name: 'Readiness', empty: pages.readiness.length === 0 },
+                { id: 'goals', name: 'Goals', empty: pages.goals.length === 0 },
+                { id: 'corner', name: 'Corner', empty: pages.corner.guardians.length === 0 && pages.corner.observations.length === 0 },
+                { id: 'gaps', name: 'Progression gaps', empty: pages.progression_gaps.length === 0, says: gapsAtAGlance(pages.progression_gaps) },
+                // These read for themselves, and say for themselves what came back.
+                { id: 'behaviour', name: 'Behaviour' },
+                { id: 'head', name: 'Head' },
+              ]}
+              left={(
+                <>
+            <section data-kept="" className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+              <h2 id="passbook-athlete-name" className={newLook ? s.name : 't-command text-[length:var(--t-lg)]'}>{book.athlete.full_name}</h2>
               <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                 {book.athlete.weight_class || 'No weight class recorded'} · {humanize(book.athlete.gym_status)}
               </p>
@@ -258,18 +306,22 @@ export default function CoachPassbookPage() {
               <AthleteRecordLinks athleteId={book.athlete.athlete_id} labelledBy="passbook-athlete-name" />
             </section>
 
-            <Page title="Attendance" empty={pages.attendance.length === 0}>
-              <ul className="space-y-[var(--s1)]">
+            <Page newLook={newLook} title="Attendance" empty={pages.attendance.length === 0}>
+              {newLook && pages.attendance.length > 8 ? <p className={s.hint}>{pages.attendance.length} on record. Scroll the list if some are out of sight.</p> : null}
+              <ul className={newLook ? s.days : 'space-y-[var(--s1)]'} {...(newLook ? { tabIndex: 0, 'aria-label': 'Attendance' } : {})}>
                 {pages.attendance.map((a) => (
                   <li key={a.attendance_id}>
-                    {day(a.attendance_date)}: <span className="font-semibold">{a.stamp_code ?? a.status}</span>
+                    {day(a.attendance_date)}: {newLook ? <b>{a.stamp_code ?? a.status}</b> : <span className="font-semibold">{a.stamp_code ?? a.status}</span>}
                     {a.notes ? <span className="text-[color:var(--bone-300)]"> — {a.notes}</span> : null}
                   </li>
                 ))}
               </ul>
             </Page>
-
-            <Page title="Sessions" empty={pages.sessions.length === 0}>
+                </>
+              )}
+            >
+            <BookPage tab="sessions">
+            <Page newLook={newLook} title="Sessions" empty={pages.sessions.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.sessions.map((s) => (
                   <li key={s.session_id} className="space-y-[var(--s2)]">
@@ -295,8 +347,10 @@ export default function CoachPassbookPage() {
                 ))}
               </ul>
             </Page>
+            </BookPage>
 
-            <Page title="Readiness" empty={pages.readiness.length === 0}>
+            <BookPage tab="readiness">
+            <Page newLook={newLook} title="Readiness" empty={pages.readiness.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.readiness.map((r) => (
                   <li key={r.readiness_id}>
@@ -305,8 +359,10 @@ export default function CoachPassbookPage() {
                 ))}
               </ul>
             </Page>
+            </BookPage>
 
-            <Page title="Goals" empty={pages.goals.length === 0}>
+            <BookPage tab="goals">
+            <Page newLook={newLook} title="Goals" empty={pages.goals.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.goals.map((g) => (
                   <li key={g.goal_id} className="space-y-[var(--s2)]">
@@ -332,8 +388,11 @@ export default function CoachPassbookPage() {
                 ))}
               </ul>
             </Page>
+            </BookPage>
 
+            <BookPage tab="corner">
             <Page
+              newLook={newLook}
               title="Corner"
               empty={pages.corner.guardians.length === 0 && pages.corner.observations.length === 0}
             >
@@ -355,8 +414,10 @@ export default function CoachPassbookPage() {
                 </ul>
               )}
             </Page>
+            </BookPage>
 
-            <Page title="Progression gaps" empty={pages.progression_gaps.length === 0}>
+            <BookPage tab="gaps">
+            <Page newLook={newLook} title="Progression gaps" empty={pages.progression_gaps.length === 0}>
               <ul className="space-y-[var(--s2)]">
                 {pages.progression_gaps.map((g) => (
                   <li key={g.gap_id}>
@@ -368,10 +429,16 @@ export default function CoachPassbookPage() {
                 ))}
               </ul>
             </Page>
+            </BookPage>
 
             {/* What coaches reported this athlete did, read only and staff only
                 (lane REC, REC-2; OD-2026-10-17-022 ruling 2). One read per book. */}
-            <BehaviourReportsList key={book.athlete.athlete_id} athleteId={book.athlete.athlete_id} />
+            <BookPage tab="behaviour">
+              <BehaviourReportsList key={book.athlete.athlete_id} athleteId={book.athlete.athlete_id} />
+              {newLook ? patterns : null}
+            </BookPage>
+
+            <BookPage tab="head">
 
             {/* A coach's entries on how this athlete responded to frustration, staff only (FRUST-1c). */}
             <FrustrationResponses key={`frustration-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
@@ -381,10 +448,14 @@ export default function CoachPassbookPage() {
 
             {/* A coach's entries on how sure of themselves this athlete looked, staff only (CONF-1c). */}
             <ConfidenceEntries key={`confidence-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
+            </BookPage>
 
-            {/* Those reports' recurring patterns at a dated review point, read only and staff only
-                (lane FPR-1, CAP-O-018; OD-2026-11-21-004 LL-Q2 A). */}
-            <BehaviourPatternReview key={`patterns-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
+            {newLook ? null : patterns}
+            </OpenBook>
+
+            {/* The signed-in coach's own pairs against the double-coding share, every athlete's sessions, staff only
+                (ALGO-PAIR-SHARE-WARN, #3005). */}
+            <BehaviourPairShare />
           </>
         )}
       </div>

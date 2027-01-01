@@ -1,15 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { classesLineSentences, FloorLines, useOnTheFloorClasses, type ClassesState } from './OnTheFloorClassesLine';
+import { classesLineSentences, FloorLines, readFloorClasses, useFloorLineRead, type ClassesRead, type ClassesState } from './OnTheFloorClassesLine';
 import { apiBase } from '@/lib/apiBase';
 
 /**
  * THE "ON THE FLOOR NOW" LINE, for coaches and the gym admin (lane W4-3, FN-3;
- * W4 item 3). It reads GET /api/pilot/on-the-floor (onTheFloor.ts, FN-1) once,
- * when the page opens; a refresh of the page reads it again. Nothing is pushed
- * live (Jason, FN0-Q2 A: "the line refreshes when the page opens or is
- * refreshed"). On the coach home it is handed the home's one read instead
+ * W4 item 3). It reads GET /api/pilot/on-the-floor (onTheFloor.ts, FN-1) when
+ * the page opens and on each return to it (OVERWATCH on #2634, 7633144117).
+ * Nothing is pushed live or polled (Jason, FN0-Q2 A: "the line refreshes when
+ * the page opens or is refreshed"). On the coach home it is handed the home's one read instead
  * (useCoachFloorRead, CHALKBOARD-1 PR b3), which the class board shares and
  * reads again on return, focus and every two minutes (Overwatch GO, #2772).
  *
@@ -67,38 +66,34 @@ export const ON_THE_FLOOR_WORDS = {
 
 /**
  * `read`: the coach home's one read of the names and the classes (useCoachFloorRead, CHALKBOARD-1 PR b3),
- * shared with the board so the two never differ. Without it the line reads both once, when the page opens.
+ * shared with the board so the two never differ. Without it the line reads both itself, when the page opens and on return.
  */
 export default function OnTheFloorStaffLine({ read }: { readonly read?: { readonly names: FloorRead; readonly classes: ClassesState } }) {
   return read ? <StaffLines names={read.names} classes={read.classes} /> : <StaffLineOwnRead />;
 }
 
+interface FloorLineRead {
+  readonly names: readonly CountedAthlete[];
+  readonly classes: ClassesRead;
+}
+
+/** Both reads as one answer: either failing fails it at once, so new names never stand beside old classes. */
+async function readFloorLine(signal: AbortSignal): Promise<FloorLineRead> {
+  const readNames = async () => {
+    const response = await fetch(`${apiBase()}/api/pilot/on-the-floor`, { credentials: 'include', cache: 'no-store', signal });
+    const names = parseFloorNames(response.ok, await response.json());
+    if (!names) throw new Error('The names could not be read.');
+    return names;
+  };
+  const [names, classes] = await Promise.all([readNames(), readFloorClasses('coach', signal)]);
+  return { names, classes };
+}
+
 function StaffLineOwnRead() {
-  const [names, setNames] = useState<FloorRead>({ state: 'loading', last: null });
-  const classes = useOnTheFloorClasses('coach');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/on-the-floor`, {
-          credentials: 'include',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        const payload: unknown = await response.json().catch(() => ({}));
-        if (controller.signal.aborted) return;
-        const athletes = parseFloorNames(response.ok, payload);
-        setNames(athletes ? { state: 'loaded', last: athletes } : { state: 'failed', last: null });
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        setNames({ state: 'failed', last: null });
-      }
-    })();
-    return () => controller.abort();
-  }, []);
-
-  return <StaffLines names={names} classes={classes} />;
+  const line = useFloorLineRead(readFloorLine);
+  return line.state === 'read'
+    ? <StaffLines names={{ state: 'loaded', last: line.read.names }} classes={{ state: 'read', read: line.read.classes }} />
+    : <StaffLines names={{ state: line.state, last: null }} classes={line} />;
 }
 
 function StaffLines({ names, classes }: { readonly names: FloorRead; readonly classes: ClassesState }) {

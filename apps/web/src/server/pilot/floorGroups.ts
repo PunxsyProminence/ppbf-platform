@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne } from './db';
+import { accountDeletedSql } from './deletedAccountSignIn';
 
 // Floor groups and circuit stations (register modules 121 + 123). The gym
 // splits the room by who actually showed up, so a plan is made for a DAY,
@@ -86,6 +87,35 @@ export async function listPlans(organizationId: string, limit = 20): Promise<Flo
   );
 }
 
+// The roles the floor-groups route admits (FLOOR_ROLES there), so anyone who
+// may make the floor may also be named on it.
+const GROUP_COACH_ROLES = ['coach', 'organization_admin', 'admin'] as const;
+
+/* Whether an account may be named as a group's coach: a live account with an
+   active coach or admin membership in THIS gym. The membership row is read,
+   not pilot.accounts.role, because that is where a session's role comes from
+   (auth.ts readSession): the home role would refuse a coach who belongs here
+   through a membership and admit one whose membership here has ended. */
+async function mayCoachGroup(organizationId: string, accountId: string): Promise<boolean> {
+  const row = await queryOne<{ account_id: string }>(
+    `select a.account_id
+     from pilot.accounts a
+     join pilot.organization_memberships om on om.account_id = a.account_id
+     where a.account_id = $1
+       and om.organization_id = $2
+       and om.active_flag = true
+       and om.role = any($3::text[])
+       and a.active_flag = true
+       and not ${accountDeletedSql('a')}`,
+    [accountId, organizationId, [...GROUP_COACH_ROLES]],
+  );
+  return row !== null;
+}
+
+/** Null when the plan is not this gym's, or when the coach named is not a
+ * coach or admin of this gym. The route answers both with its hidden 404, so
+ * the answer never says whether an account id exists elsewhere (audit F-08);
+ * the reason goes to the server log. */
 export async function addGroup(input: {
   organizationId: string;
   planId: string;
@@ -97,6 +127,15 @@ export async function addGroup(input: {
 }): Promise<FloorGroupRow | null> {
   const plan = await getPlan(input.organizationId, input.planId);
   if (!plan) return null;
+
+  if (input.coachAccountId && !(await mayCoachGroup(input.organizationId, input.coachAccountId))) {
+    console.warn('[floor-groups] add_group refused', {
+      reason: 'coach_account_id is not an active coach or admin of this gym',
+      organizationId: input.organizationId,
+      planId: input.planId,
+    });
+    return null;
+  }
 
   const groupId = randomUUID();
   await queryOne(

@@ -160,7 +160,7 @@ export default function SparringSymptomCheck({
   const showList = !saved || adding;
 
   return (
-    <section className="space-y-[var(--s3)]" aria-labelledby={headingId}>
+    <section className="space-y-[var(--s3)]" aria-labelledby={headingId} data-kept="">
       <h3 className="t-label" id={headingId}>{question}</h3>
       {readFailed && <p className="t-data" role="status">{UNREAD_LINE}</p>}
 

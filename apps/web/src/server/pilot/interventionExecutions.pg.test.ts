@@ -116,10 +116,12 @@ let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let migrationSql: string;
 let evidenceSql: string;
+let optionSessionsSql: string;
 let applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
 let protocolsSql: string;
 let decisionLoopSql: string;
 let sessionScriptsSql: string;
+let runStateSql: string;
 let drillLibrarySql: string;
 let baseSchemaSql: string;
 
@@ -240,9 +242,14 @@ beforeAll(async () => {
   decisionLoopSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_shadow_decision_loop_migration.sql'), 'utf8');
   drillLibrarySql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_drill_library_v3_migration.sql'), 'utf8');
   sessionScriptsSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_session_scripts_migration.sql'), 'utf8');
+  runStateSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_session_run_state_migration.sql'), 'utf8');
   protocolsSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_intervention_protocols_migration.sql'), 'utf8');
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
   evidenceSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_intervention_evidence_migration.sql'), 'utf8');
+  optionSessionsSql = await fs.readFile(
+    path.join(INFRA_DIR, 'pilot_slice_postgres_intervention_execution_option_sessions_migration.sql'),
+    'utf8',
+  );
 
   const runnerModule = await nativeDynamicImport(pathToFileURL(MIGRATION_RUNNER_PATH).href);
   applyMigrationTransaction = runnerModule.applyMigrationTransaction as (
@@ -501,24 +508,32 @@ describe('the real intervention-execution lifecycle against real rows', () => {
     try {
       await client.query(migrationSql);
       await client.query(evidenceSql);
-      // Runs on the schema this suite loads (the session_scripts migration's own columns): each run
-      // needs a script of its organization.
+      // A start is refused in a session that is not live (SWEEP-RACE-1), so the runs have a state. On
+      // the schema this suite loads each run needs a script of its organization, and a live one a block.
+      await client.query(runStateSql);
       for (const [org, coach] of [[ORG_ID, COACH_ID], [OTHER_ORG_ID, OTHER_ADMIN_ID]]) {
         await client.query(
           `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, created_by_account_id)
            values ($1, 'scr-run-test', 'scr-run-test', 1, 'Run test plan', $2)`,
           [org, coach],
         );
+        await client.query(
+          `insert into pilot.session_script_blocks
+             (organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, what_to_say)
+           values ($1, 'blk-run-test', 'scr-run-test', 1, 0, 10, 'Block', 'say')`,
+          [org],
+        );
       }
       for (const [org, runId, coach] of [
         [ORG_ID, 'ssrun_a', COACH_ID],
-        [ORG_ID, 'ssrun_b', COACH_ID],
+        [ORG_ID, 'ssrun_b', ADMIN_ID], // a coach has one live run at a time
         [OTHER_ORG_ID, 'ssrun_a', OTHER_ADMIN_ID],
       ]) {
         await client.query(
           `insert into pilot.session_script_runs
-             (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on)
-           values ($1, $2, 'scr-run-test', 1, $3, current_date)`,
+             (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+              run_state, started_at, current_block_id)
+           values ($1, $2, 'scr-run-test', 1, $3, current_date, 'in_progress', now(), 'blk-run-test')`,
           [org, runId, coach],
         );
       }
@@ -964,13 +979,21 @@ describe('the real intervention-execution lifecycle against real rows', () => {
     try {
       await client.query(migrationSql);
       await client.query(evidenceSql);
+      await client.query(optionSessionsSql);
 
-      // Closed and reviewed, with a piece of evidence on it.
+      // Closed and reviewed, with a piece of evidence on it, and the option and two sessions on one
+      // day recorded (slice 9).
       await insertExecution(client, 'exec-reviewed', { status: 'completed' });
       await client.query(
-        `update pilot.intervention_executions set actual_start = '2026-09-01T09:00:00Z', actual_end = '2026-09-01T10:00:00Z'
+        `update pilot.intervention_executions set actual_start = '2026-09-01T09:00:00Z', actual_end = '2026-09-01T10:00:00Z',
+           option_kind = 'drill', option_lineage_id = 'lin-jab', option_version = 2, option_demand_level = 'A',
+           option_recorded_on = '2026-08-31', delivered_session_days = '{2026-09-01,2026-09-01}'
          where execution_id = 'exec-reviewed'`,
       );
+      const DELIVERY = {
+        option_kind: 'drill', option_lineage_id: 'lin-jab', option_version: 2, option_demand_level: 'A',
+        option_recorded_on: new Date('2026-08-31T00:00:00'), delivered_session_days: [new Date('2026-09-01T00:00:00'), new Date('2026-09-01T00:00:00')],
+      };
       await client.query(
         `insert into pilot.intervention_evidence_links
            (organization_id, link_id, execution_id, evidence_role, source_kind, source_id, linked_by_account_id)
@@ -1017,6 +1040,11 @@ describe('the real intervention-execution lifecycle against real rows', () => {
         .toMatchObject({ execution_id: kept!.execution_id, status: 'active' });
       expect(carried.links.find((row) => row.link_id === 'link-reviewed'))
         .toMatchObject({ execution_id: kept!.execution_id });
+      // Both versions hold the option and both sessions: the correction carried them, and the original kept them.
+      expect(carried.executions.filter((row) => row.lineage_id === 'exec-reviewed').sort((a, b) => a.version - b.version)).toEqual([
+        expect.objectContaining({ execution_id: 'exec-reviewed', status: 'superseded', ...DELIVERY }),
+        expect.objectContaining({ execution_id: kept!.execution_id, status: 'stopped', ...DELIVERY }),
+      ]);
 
       // REOPENED: the correction succeeds, in one act.
       const reopened = await correctExecution({
@@ -1031,6 +1059,7 @@ describe('the real intervention-execution lifecycle against real rows', () => {
       // record's end does not ride along into the reopened one.
       expect(reopened!.actual_end).toBeNull();
       const afterReopen = await everything();
+      expect(afterReopen.executions.find((row) => row.execution_id === reopened!.execution_id)).toMatchObject(DELIVERY);
       // The verdict is retired, not deleted: still there, on the current
       // record, with its reviewer, its notes and a retirement time.
       const retired = afterReopen.reviews.find((row) => row.review_id === 'rev-standing');

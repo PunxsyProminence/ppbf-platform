@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 
 import ChromeLink from './ChromeLink';
@@ -8,7 +8,7 @@ import { useBoardSession } from './BoardRoleGate';
 import { BUILDING, isRefusalSurface } from './buildingMap';
 import { jobBarFor, type JobItem, type JobSection } from './jobBars';
 import { getRoleSessionSnapshot, subscribeRoleSession } from './roleSession';
-import { openTabHere } from './useTabParam';
+import { openInPlaceOnClick } from './useTabParam';
 
 /**
  * THE JOB BAR (AS-4, U2-4b): each role's few jobs, on every page.
@@ -73,24 +73,6 @@ const DOOR_LABEL = new Map(BUILDING.map((door) => [door.href, door.label]));
 
 const drawable = (item: JobItem): boolean => PARENT_HUB_OPENS_TAB || !item.tab;
 
-/* A link to the page the reader is already on, where the address carries a
-   tab (lane AS4-4D4E; reviews on #2130): Next keys a page without its search,
-   so its soft navigation would change only the address and leave the open tab
-   as it was. Such a click opens the named tab, or the page's first tab, in
-   place instead. A plain click only: Ctrl, Cmd, Shift or Alt, or another
-   button, is left to the browser (a new tab or window), as Next's own link
-   leaves it. Runs in the capture phase, before the link's handler, which
-   stands down on a prevented click. */
-function openInPlace(event: ReactMouseEvent, item: JobItem, onOpened: () => void): void {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  if (typeof window === 'undefined') return;
-  if (!item.tab && !new URLSearchParams(window.location.search).has('tab')) return;
-  if (openTabHere(itemHref(item))) {
-    event.preventDefault();
-    onOpened();
-  }
-}
-
 function itemHref(item: JobItem): string {
   return item.tab ? `${item.href}?tab=${encodeURIComponent(item.tab)}` : item.href;
 }
@@ -142,6 +124,14 @@ export default function JobBar({ variant }: { readonly variant: JobBarVariant })
       seen.add(key);
       drawn.push({ ...section, key: `${section.label}:${key}` });
     }
+    /* A seat holder whose seat is unconfirmed here gets Board Hub from this
+       bar, while the session bar's "Home" opens their seat. It is named for
+       where it goes, never a second "Home" (UI walk U-17). */
+    if (role === 'board' && landingSeat) {
+      return drawn.map((section) =>
+        section.label === 'Home' && section.items[0].href === '/board' ? { ...section, label: 'Board hub' } : section,
+      );
+    }
     return drawn;
   }, [role, landingSeat, heldSeats]);
 
@@ -188,7 +178,9 @@ export default function JobBar({ variant }: { readonly variant: JobBarVariant })
         sheet.style.maxHeight = `${Math.max(120, window.innerHeight - box.top - gap)}px`;
       } else {
         const header = document.querySelector('header');
-        const headerBottom = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+        // The bar may be away while the page is read down (BarSlides): it comes back over an open sheet, so its height counts.
+        const away = header && document.documentElement.hasAttribute('data-bar-away') ? header.offsetHeight : 0;
+        const headerBottom = header ? Math.max(0, away, header.getBoundingClientRect().bottom) : 0;
         // No floor here: on a landscape phone the room below the session bar
         // can be small, and a taller sheet would slide under that bar (layout
         // review round 2). It scrolls instead.
@@ -244,7 +236,7 @@ export default function JobBar({ variant }: { readonly variant: JobBarVariant })
               const item = section.items[0];
               const current = active && !item.tab && item.href === here?.href;
               return (
-                <li key={section.key} className="job-bar__section" onClickCapture={(event) => openInPlace(event, item, () => close(false))}>
+                <li key={section.key} className="job-bar__section" onClickCapture={(event) => { if (openInPlaceOnClick(event, itemHref(item))) close(false); }}>
                   <ChromeLink href={itemHref(item)} className={control} aria-current={current ? 'page' : undefined}>
                     {section.label}
                   </ChromeLink>
@@ -284,7 +276,7 @@ export default function JobBar({ variant }: { readonly variant: JobBarVariant })
                       {section.items.map((item) => {
                         const current = active && !item.tab && item.href === here?.href;
                         return (
-                          <li key={itemKey(item)} onClickCapture={(event) => openInPlace(event, item, () => close(false))}>
+                          <li key={itemKey(item)} onClickCapture={(event) => { if (openInPlaceOnClick(event, itemHref(item))) close(false); }}>
                             <ChromeLink
                               href={itemHref(item)}
                               className={`job-bar__link${current ? ' is-current' : ''}`}

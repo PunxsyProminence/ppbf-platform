@@ -107,7 +107,7 @@ test('lists the pending-review queue with every ticket-mandated field: title, de
   expect(screen.getByText('Footwork Drill')).toBeInTheDocument();
 });
 
-test('an item whose athlete/uploader identity lookup failed falls back to the raw id, not a blank cell', async () => {
+test('an item whose identity lookup failed: the athlete id, and for the uploader a phrase, never the account id', async () => {
   const noNames = [
     { ...PENDING[0], athlete_name: null, uploader_name: null },
   ];
@@ -117,7 +117,20 @@ test('an item whose athlete/uploader identity lookup failed falls back to the ra
 
   await screen.findByText('Sparring Round 1');
   expect(screen.getByText('ath-1')).toBeInTheDocument();
-  expect(screen.getByText('acct-coach')).toBeInTheDocument();
+  expect(screen.getByText('Gym member')).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('acct-coach');
+});
+
+test('a draft, a published and a retracted row with no uploader name print the phrase, never the account id', async () => {
+  const row = (id: string) => ({ ...PENDING[0], publication_id: id, title: id, uploader_account_id: `acct-${id}`, uploader_name: null });
+  global.fetch = jest.fn().mockResolvedValue(jsonResponse({
+    ok: true, items: [], drafts: [row('draft')], published: [row('live')], retracted: [row('back')],
+  })) as unknown as typeof fetch;
+
+  render(<VideoCompliancePage />);
+
+  expect(await screen.findAllByText('Gym member')).toHaveLength(3);
+  expect(document.body.textContent).not.toMatch(/acct-(draft|live|back)/);
 });
 
 test('a re-queued item (manual_review) shows the previous-review badge and note', async () => {

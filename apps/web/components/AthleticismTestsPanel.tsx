@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useSaidInSight } from './useSaidInSight';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { timedTestChanges, type TimedChange, type TimedReading } from '@/src/lib/timedTestChange';
@@ -76,11 +77,13 @@ function newKey(): string {
 const SIDE_TITLE = { left: ', turning off the left foot', right: ', turning off the right foot', none: '' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
-export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved }: {
+export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved, atTheTable = false }: {
   athleteId: string;
   athleteName: string;
   /** Told when a time is saved (before its own list reloads), so a sibling panel can read again. */
   onSaved?: () => void;
+  /** On the judges' table of the new look: what a save answered is brought into sight. */
+  atTheTable?: boolean;
 }) {
   const [data, setData] = useState<Payload | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
@@ -92,6 +95,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
   const [right, setRight] = useState('');
   const [note, setNote] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const said = useSaidInSight(atTheTable, message);
   const [saving, setSaving] = useState(false);
   // The test chosen now, read when a save finishes.
   const liveTestId = useRef(testId);
@@ -275,7 +279,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
       <section className={box}>
         <h2 className="t-eyebrow">{heading('Speed and change-of-direction tests')}</h2>
         {message && (
-          <p role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
+          <p ref={said} role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
             {message.text}
           </p>
         )}

@@ -389,7 +389,7 @@ export const BUILDING: readonly Door[] = [
   { href: '/', label: 'Public Page', room: 'office', roles: OPEN,
     keywords: 'enrollment join intake public onboarding' },
   { href: '/help', label: 'Help', room: 'office', roles: SIGNED_IN_GATE, keywords: 'support docs how-to faq' },
-  { href: '/store', label: 'Equipment Store', room: 'office', roles: OPEN,
+  { href: '/store', label: 'Gear Store', room: 'office', roles: OPEN,
     keywords: 'shop store gear equipment gloves wraps buy price',
     hint: 'Gyms with a store, and what they sell.' },
   /* The office, not the board room: no door in the board room is visible below
@@ -424,10 +424,10 @@ export const BUILDING: readonly Door[] = [
 
   // ----------------------------------------------------------------- floor --
   /* "Wall of Names", not "Name Sync": the page's own header calls it the Wall
-     of Names and serves initials and years to every signed-in role. There is
+     of Names and serves initials and years to the gym's members. There is
      no synchronizing anything here, and a catalog entry that describes a
      directory tool sends a coach looking for admin settings. */
-  { href: '/names', label: 'The Wall of Names', room: 'floor', roles: ['athlete', 'coach', 'parent', 'admin', 'platform_owner', 'staff', 'volunteer', 'board'],
+  { href: '/names', label: 'The Wall of Names', room: 'floor', roles: ['athlete', 'coach', 'parent', 'admin'],
     keywords: 'names roll honour honor alumni initials years wall directory',
     hint: 'Everyone who has trained here — initials and years.' },
   { href: '/schedule', label: 'Schedule', room: 'floor',

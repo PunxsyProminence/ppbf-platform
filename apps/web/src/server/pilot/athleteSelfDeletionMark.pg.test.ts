@@ -334,7 +334,7 @@ afterAll(async () => {
     serverProcess.once('exit', finish);
     serverProcess.kill('SIGTERM');
   });
-  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
 });
 
 describe('scheduler: a deleted athlete reads none of their own rows', () => {

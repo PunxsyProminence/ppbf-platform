@@ -1,13 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { type FocusEvent, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDate, formatGymDateShort } from '@/src/lib/gymTime';
+import { formatGymDate, formatGymDateShort, formatGymDay, formatGymStamp } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { AthleteNameLink } from '@/components/AthleteRecordLinks';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './LacedUp.module.css';
 
 // Intervention review (module 026 slice 3): the whole loop on one page --
 // DECISION -> PLANNED -> ACTUAL -> WHAT HAPPENED -> WHAT WE LEARNED.
@@ -45,6 +48,27 @@ interface EvidenceLink {
   // are stamped, never hidden -- it just may not pass for evidence.
   source_admissible: boolean;
   inadmissible_reason?: string | null;
+  // What the linked record is; null when it is no longer there.
+  source_record?: { recorded_on: string | null; description: string } | null;
+}
+
+/* One record of this athlete's that may be linked (25B-F5). */
+interface EligibleRecord {
+  source_kind: string;
+  source_id: string;
+  recorded_on: string | null;
+  description: string;
+  source_admissible: boolean;
+  inadmissible_reason: string | null;
+}
+
+/* The list belongs to the execution it was asked for, so one athlete's records
+   are never offered on another's. */
+interface EligibleList {
+  executionId: string;
+  status: 'loading' | 'failed' | 'ready';
+  records: EligibleRecord[];
+  more: string[];
 }
 
 interface OutcomeReview {
@@ -129,13 +153,54 @@ const INADMISSIBLE_WORDS: Record<string, string> = {
   readiness_missing: 'the readiness record is gone',
 };
 
+const inadmissibleWords = (reason?: string | null) => INADMISSIBLE_WORDS[reason ?? ''] ?? 'not usable as evidence';
+
+/* A record in words: what it is, then when. An instant keeps its time, so two
+   attempts on one day read apart. */
+function recordText(record: { recorded_on: string | null; description: string }): string {
+  const on = record.recorded_on;
+  const when = on && (on.length === 10 ? formatGymDay(on) : formatGymStamp(on));
+  return when ? `${record.description}, ${when}` : record.description;
+}
+
+/** A text box is brought into sight by its first line, so a phone's foot bar could stand over the rest of it. */
+function clearOfTheFoot({ currentTarget: box }: FocusEvent<HTMLTextAreaElement>) {
+  window.requestAnimationFrame(() => {
+    if (document.activeElement !== box) return; // the keyboard has moved on
+    const under = box.getBoundingClientRect().bottom + Math.min(96, window.innerHeight * 0.2) - window.innerHeight;
+    if (under > 0) window.scrollBy(0, under);
+  });
+}
+
 export default function InterventionReviewPage() {
+  // THE LACED CUFF (LacedUp.module.css) or the page from before it: one drawing, dressed twice.
+  const cuff = useRoomLook('cornerWork') === 'new';
   const [items, setItems] = useState<ChainItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Which form the new look says it on, by what the form is for and whose it is; null is over the page, and there it says
+  // whose it was.
+  const [failedAt, setFailedAt] = useState<string | null>(null);
+  const [failedAbout, setFailedAbout] = useState('');
+  const [failuresSaid, setFailuresSaid] = useState(0);
+  const failureRef = useRef<HTMLDivElement>(null);
+  const fail = useCallback((words: string, at: string | null = null, about = '') => {
+    setErrorMessage(words);
+    setFailedAt(at);
+    setFailedAbout(about);
+    setFailuresSaid((said) => said + 1);
+  }, []);
+  // Brings it into sight, clear of the bars. In an effect, so the notice is on the page before it is looked for.
+  useEffect(() => {
+    if (cuff && failuresSaid > 0) failureRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [cuff, failuresSaid]);
+  // What is on its way: the form it was sent from, as for `failedAt`.
+  const [sending, setSending] = useState<string | null>(null);
+  const busy = sending !== null;
   const [linkingFor, setLinkingFor] = useState<string | null>(null);
   const [linkForm, setLinkForm] = useState(EMPTY_LINK_FORM);
+  const [eligible, setEligible] = useState<EligibleList | null>(null);
+  const eligibleAsk = useRef(0);
   const [reviewingFor, setReviewingFor] = useState<string | null>(null);
   // The verdict this screen was showing when the review form opened (null:
   // none). It goes back with the review, so a verdict someone else recorded
@@ -164,12 +229,42 @@ export default function InterventionReviewPage() {
         setLoaded(true);
       } catch {
         if (controller.signal.aborted) return;
-        setErrorMessage('Unable to load the review chain.');
+        fail('Unable to load the review chain.');
         setLoaded(true);
       }
     })();
     return () => controller.abort();
-  }, [reload]);
+  }, [fail, reload]);
+
+  const loadEligible = async (executionId: string) => {
+    const ask = ++eligibleAsk.current;
+    setLinkForm((f) => ({ ...f, source_id: '' }));
+    setEligible({ executionId, status: 'loading', records: [], more: [] });
+    let answer: EligibleList;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/coach/intervention-review?eligible_for=${encodeURIComponent(executionId)}`,
+        { credentials: 'include' },
+      );
+      if (!response.ok) throw new Error('Unable to load the records.');
+      const payload = (await response.json()) as { records?: EligibleRecord[]; more?: string[] };
+      answer = { executionId, status: 'ready', records: payload.records ?? [], more: payload.more ?? [] };
+    } catch {
+      answer = { executionId, status: 'failed', records: [], more: [] };
+    }
+    // Only the newest ask may answer: a slow one for a form since left, or
+    // since reopened, is dropped.
+    if (ask === eligibleAsk.current) setEligible(answer);
+  };
+
+  /** A form opens with nothing on it that was said about the one before: that is said over the page. */
+  const openFresh = (form: string) => setFailedAt((at) => (at === form ? null : at));
+
+  /** Whose work a form is about. */
+  const whose = (id: string) => {
+    const mine = items.find((entry) => entry.execution.execution_id === id || entry.evidence.some((link) => link.link_id === id))?.execution;
+    return mine ? `${mine.protocol_title ?? mine.protocol_id} (v${mine.protocol_version}) · ${mine.athlete_name ?? mine.athlete_id}` : '';
+  };
 
   /** Resolves null when the write failed; otherwise what the server answered,
    * and whether the list was read again after it. */
@@ -177,8 +272,10 @@ export default function InterventionReviewPage() {
     method: 'POST' | 'PATCH',
     body: Record<string, unknown>,
     failure: string,
+    form: 'link' | 'review' | 'remove',
+    id: string,
   ): Promise<{ item?: unknown; refreshed: boolean } | null> => {
-    setBusy(true);
+    setSending(`${form} ${id}`);
     let answered: { item?: unknown } = {};
     let refreshed = false;
     try {
@@ -194,8 +291,8 @@ export default function InterventionReviewPage() {
       }
       answered = (await response.json().catch(() => ({}))) as { item?: unknown };
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : failure);
-      setBusy(false);
+      fail(error instanceof Error ? error.message : failure, `${form} ${id}`, whose(id));
+      setSending(null);
       return null;
     }
     // The write is done from here on. A reload that fails is reported as
@@ -206,14 +303,14 @@ export default function InterventionReviewPage() {
       refreshed = true;
       setErrorMessage(null);
     } catch {
-      setErrorMessage(NOT_REFRESHED);
+      fail(NOT_REFRESHED);
     } finally {
-      setBusy(false);
+      setSending(null);
     }
     return { ...answered, refreshed };
   };
 
-  const post = (body: Record<string, unknown>, failure: string) => send('POST', body, failure);
+  const post = (body: Record<string, unknown>, failure: string, form: 'link' | 'review', id: string) => send('POST', body, failure, form, id);
 
   // Unlinking strikes the association only. The link stays on the record,
   // stamped with the reason; the attempt, assessment or film note it pointed
@@ -221,14 +318,14 @@ export default function InterventionReviewPage() {
   const handleRemove = async (linkId: string) => {
     const reason = removeReason.trim();
     if (!reason) {
-      setErrorMessage('Say why this link no longer counts before removing it.');
+      fail('Say why this link no longer counts before removing it.', `remove ${linkId}`, whose(linkId));
       return;
     }
     const ok = await send('PATCH', {
       action: 'remove_evidence',
       link_id: linkId,
       removed_reason: reason,
-    }, 'Unable to remove the link.');
+    }, 'Unable to remove the link.', 'remove', linkId);
     if (ok) {
       // Stamped here as the server stamped it, so the link reads removed even
       // when the reload did not come back. After a good reload it already
@@ -246,14 +343,14 @@ export default function InterventionReviewPage() {
 
   const handleLink = async (executionId: string) => {
     if (!linkForm.source_id.trim()) {
-      setErrorMessage('Name the source record (its id) to link it.');
+      fail('Choose the record to link.', `link ${executionId}`, whose(executionId));
       return;
     }
     const ok = await post({
       action: 'link_evidence',
       execution_id: executionId,
       ...linkForm,
-    }, 'Unable to link evidence.');
+    }, 'Unable to link evidence.', 'link', executionId);
     if (ok) {
       setLinkingFor(null);
       setLinkForm(EMPTY_LINK_FORM);
@@ -266,7 +363,7 @@ export default function InterventionReviewPage() {
       execution_id: executionId,
       expected_review_id: reviewingOver,
       ...reviewForm,
-    }, 'Unable to record the review.');
+    }, 'Unable to record the review.', 'review', executionId);
     if (ok) {
       // When the reload did not come back, the verdict is shown as the server
       // recorded it, so it stands on screen and the next review from this
@@ -301,11 +398,81 @@ export default function InterventionReviewPage() {
     </div>
   );
 
+  const recordPicker = (executionId: string, evidence: EvidenceLink[]) => {
+    const id = `link-source-${executionId}`;
+    const list = eligible?.executionId === executionId ? eligible : null;
+    const records = (list?.records ?? []).filter((record) => record.source_kind === linkForm.source_kind);
+    const kind = words(linkForm.source_kind);
+    const failed = list?.status === 'failed';
+    const loading = !failed && list?.status !== 'ready';
+    // The same record in the same role is refused by the server.
+    const linked = (record: EligibleRecord) => evidence.some((link) => link.status === 'active'
+      && link.evidence_role === linkForm.evidence_role
+      && link.source_kind === record.source_kind && link.source_id === record.source_id);
+    const cut = list?.more.includes(linkForm.source_kind);
+    // The wrapper stays mounted and takes focus on a retry, whose own button goes away.
+    return (
+      <div className="field" id={`${id}-field`} tabIndex={-1} aria-busy={loading}>
+        {failed ? (
+          <>
+            <p className="t-body" role="alert">This athlete&apos;s records could not be loaded.</p>
+            <button type="button" className="btn btn--ghost" onClick={() => {
+              document.getElementById(`${id}-field`)?.focus();
+              void loadEligible(executionId);
+            }}>Try again</button>
+          </>
+        ) : (
+          <>
+            <label className="t-label" htmlFor={id}>Record</label>
+            <select id={id} className="select" value={linkForm.source_id} disabled={loading || records.length === 0}
+              aria-describedby={cut ? `${id}-cut` : undefined}
+              onChange={(e) => setLinkForm((f) => ({ ...f, source_id: e.target.value }))}>
+              <option value="">
+                {loading ? 'Loading records…' : records.length === 0 ? `No ${kind} records that can be linked` : 'Choose a record'}
+              </option>
+              {records.map((record) => (
+                <option key={record.source_id} value={record.source_id} disabled={linked(record)}>
+                  {recordText(record)}
+                  {record.source_admissible ? '' : ` (inadmissible: ${inadmissibleWords(record.inadmissible_reason)})`}
+                  {linked(record) ? ' (already linked in this role)' : ''}
+                </option>
+              ))}
+            </select>
+            {cut && (
+              <p id={`${id}-cut`} className="t-body">Showing the newest {records.length}. Older {kind} records are not listed.</p>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  // On its form while that form is open; once it is shut it is said over the page, as in the old look.
+  const forms = items.flatMap(({ execution, evidence }) => [
+    linkingFor === execution.execution_id && `link ${execution.execution_id}`,
+    reviewingFor === execution.execution_id && `review ${execution.execution_id}`,
+    ...evidence.map((link) => link.status === 'active' && link.link_id === removingLink && `remove ${link.link_id}`),
+  ]);
+  const saidAt = cuff && failedAt && forms.includes(failedAt) ? failedAt : null;
+  const failure = errorMessage && (
+    <div ref={failureRef} className="alert alert--warning" role="alert">
+      <span className="alert-icon" aria-hidden="true">▲</span>
+      <div className="alert-body">
+        <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
+        {cuff && saidAt === null && failedAbout && <p className="alert-msg">{failedAbout}</p>}
+        {/* Written anew each time it is said, so that a screen reader says the same refusal twice. */}
+        <p key={failuresSaid} className="alert-msg">{errorMessage}</p>
+      </div>
+    </div>
+  );
+  /** A row of the chain: laced where something was recorded, its eyelets empty where nothing was. */
+  const row = (recorded: boolean, more = '') => (cuff ? `${recorded ? s.laced : s.bare}${more && ` ${more}`}` : undefined);
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div className={cuff ? s.room : 'mx-auto w-full max-w-4xl'}>
+          <header className={cuff ? s.top : 'mb-[var(--s5)]'}>
             <p className="t-eyebrow">Coach Workspace</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>What We Learned</h1>
             <ClusterNav cluster="interventions" />
@@ -316,29 +483,21 @@ export default function InterventionReviewPage() {
             </p>
           </header>
 
-          {errorMessage && (
-            <div className="alert alert--warning" role="alert">
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
-                <p className="alert-msg">{errorMessage}</p>
-              </div>
-            </div>
-          )}
+          {saidAt === null && failure}
 
           {loaded && (
             items.length === 0 && !errorMessage ? (
-              <div className="mat-leather rounded-[var(--r-lg)]">
+              <div data-paper={cuff ? '' : undefined} className={cuff ? s.none : 'mat-leather rounded-[var(--r-lg)]'}>
                 <div className="empty">
                   <div className="empty-title">Nothing to review yet</div>
                   <p className="empty-msg mx-auto">Executions land here once the work is recorded.</p>
                 </div>
               </div>
             ) : (
-              <ul className="space-y-[var(--s3)]">
+              <ul className={cuff ? s.cuffs : 'space-y-[var(--s3)]'}>
                 {items.map(({ execution, decision_text, evidence, review, review_history: reviewHistory }) => (
-                  <li key={execution.execution_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s4)]">
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
+                  <li key={execution.execution_id} data-paper={cuff ? '' : undefined} className={cuff ? s.cuff : 'mat-leather rounded-[var(--r-md)] p-[var(--s4)]'}>
+                    <div className={cuff ? s.facts : 'flex flex-wrap items-center gap-[var(--s3)]'}>
                       <span className="t-body font-semibold text-[color:var(--bone-100)]">
                         {execution.protocol_title ?? execution.protocol_id} (v{execution.protocol_version})
                       </span>
@@ -352,18 +511,18 @@ export default function InterventionReviewPage() {
                       </span>
                     </div>
 
-                    <dl className="mt-[var(--s3)] space-y-[var(--s2)]">
-                      <div>
+                    <dl className={cuff ? s.chain : 'mt-[var(--s3)] space-y-[var(--s2)]'}>
+                      <div className={row(decision_text !== null)}>
                         <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Decision</dt>
                         <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
                           {decision_text ?? 'No linked decision — execution recorded directly against the protocol.'}
                         </dd>
                       </div>
-                      <div>
+                      <div className={row(Object.keys(execution.planned_exposure).length > 0, s.planned)}>
                         <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Planned</dt>
                         <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>{exposureText(execution.planned_exposure)}</dd>
                       </div>
-                      <div>
+                      <div className={row(Object.keys(execution.actual_exposure).length > 0, s.done)}>
                         <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Actually did</dt>
                         <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
                           {exposureText(execution.actual_exposure)} — adherence {words(execution.adherence)}
@@ -371,22 +530,22 @@ export default function InterventionReviewPage() {
                           {execution.stop_change_reason ? ` — stopped: ${execution.stop_change_reason}` : ''}
                         </dd>
                       </div>
-                      <div>
+                      <div className={row(evidence.some((link) => link.status === 'active' && link.source_admissible !== false && link.source_record), s.shown)}>
                         <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>What happened (evidence)</dt>
                         <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
                           {evidence.length === 0 ? 'No evidence linked yet.' : (
-                            <ul className="space-y-[var(--s1)]">
+                            <ul className={cuff ? s.links : 'space-y-[var(--s1)]'}>
                               {evidence.map((link) => (
-                                <li key={link.link_id}>
+                                <li key={link.link_id} className={cuff && link.status === 'removed' ? s.struck : undefined}>
                                   <span className={`badge ${link.status === 'removed' ? 'badge--restricted' : link.evidence_role === 'counterevidence' || link.evidence_role === 'adverse_response' ? 'badge--restricted' : 'badge--monitor'}`}>
                                     <i aria-hidden="true">▪</i>{words(link.evidence_role)}
                                   </span>{' '}
-                                  {words(link.source_kind)} {link.source_id}
+                                  {words(link.source_kind)}: {link.source_record ? recordText(link.source_record) : 'the record is not available'}
                                   {link.source_admissible === false && (
                                     <>
                                       {' '}
                                       <span className="badge badge--restricted">
-                                        <i aria-hidden="true">▪</i>inadmissible — {INADMISSIBLE_WORDS[link.inadmissible_reason ?? ''] ?? 'not usable as evidence'}
+                                        <i aria-hidden="true">▪</i>inadmissible — {inadmissibleWords(link.inadmissible_reason)}
                                       </span>
                                     </>
                                   )}
@@ -396,13 +555,14 @@ export default function InterventionReviewPage() {
                                     <>
                                       {' '}
                                       <button type="button" className="btn btn--ghost" disabled={busy}
-                                        onClick={() => { setRemovingLink(link.link_id); setRemoveReason(''); }}>
+                                        onClick={() => { openFresh(`remove ${link.link_id}`); setRemovingLink(link.link_id); setRemoveReason(''); }}>
                                         Remove link
                                       </button>
                                     </>
                                   )}
                                   {link.status === 'active' && removingLink === link.link_id && (
-                                    <div className="mt-[var(--s2)] flex flex-wrap items-end gap-[var(--s2)]">
+                                    <div className={cuff ? s.taking : 'mt-[var(--s2)] flex flex-wrap items-end gap-[var(--s2)]'}>
+                                      {saidAt === `remove ${link.link_id}` && failure}
                                       <div className="field">
                                         <label className="t-label" htmlFor={`remove-reason-${link.link_id}`}>Why does this no longer count? (required)</label>
                                         <input id={`remove-reason-${link.link_id}`} className="input" value={removeReason}
@@ -410,7 +570,7 @@ export default function InterventionReviewPage() {
                                       </div>
                                       <button type="button" className="btn" disabled={busy}
                                         onClick={() => void handleRemove(link.link_id)}>
-                                        {busy ? 'Removing…' : 'Remove it'}
+                                        {sending === `remove ${link.link_id}` ? 'Removing…' : 'Remove it'}
                                       </button>
                                       <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setRemovingLink(null)}>Cancel</button>
                                     </div>
@@ -421,7 +581,7 @@ export default function InterventionReviewPage() {
                           )}
                         </dd>
                       </div>
-                      <div>
+                      <div className={cuff ? (review ? s.tied : s.loose) : undefined}>
                         <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Learned</dt>
                         <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
                           {review ? (
@@ -439,10 +599,10 @@ export default function InterventionReviewPage() {
                         </dd>
                       </div>
                       {reviewHistory && reviewHistory.length > 0 && (
-                        <div>
+                        <div className={row(false)}>
                           <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Earlier verdicts</dt>
                           <dd className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
-                            <ul className="space-y-[var(--s1)]">
+                            <ul className={cuff ? s.earlier : 'space-y-[var(--s1)]'}>
                               {reviewHistory.map((entry) => (
                                 <li key={entry.review_id}>
                                   {retiredLabel(entry)}: {words(entry.performance_result)}
@@ -457,16 +617,17 @@ export default function InterventionReviewPage() {
                       )}
                     </dl>
 
-                    <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+                    <div className={cuff ? s.acts : 'mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]'}>
                       {linkingFor !== execution.execution_id && (
                         <button type="button" className="btn btn--ghost" disabled={busy}
-                          onClick={() => { setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); }}>
+                          onClick={() => { openFresh(`link ${execution.execution_id}`); setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); void loadEligible(execution.execution_id); }}>
                           Link evidence
                         </button>
                       )}
                       {(execution.status === 'completed' || execution.status === 'stopped') && reviewingFor !== execution.execution_id && (
                         <button type="button" className="btn btn--ghost" disabled={busy}
                           onClick={() => {
+                            openFresh(`review ${execution.execution_id}`);
                             setReviewingFor(execution.execution_id);
                             setReviewForm(EMPTY_REVIEW_FORM);
                             setReviewingOver(review?.review_id ?? null);
@@ -478,27 +639,24 @@ export default function InterventionReviewPage() {
                     </div>
 
                     {linkingFor === execution.execution_id && (
-                      <div className="mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]">
-                        <div className="grid gap-[var(--s2)] md:grid-cols-2">
+                      <div className={cuff ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
+                        {saidAt === `link ${execution.execution_id}` && failure}
+                        <div className={cuff ? s.answers : 'grid gap-[var(--s2)] md:grid-cols-2'}>
                           {select(`link-role-${execution.execution_id}`, 'Evidence role', linkForm.evidence_role, EVIDENCE_ROLES,
-                            (value) => setLinkForm((f) => ({ ...f, evidence_role: value })))}
+                            (value) => setLinkForm((f) => ({ ...f, evidence_role: value, source_id: '' })))}
                           {select(`link-kind-${execution.execution_id}`, 'Source kind', linkForm.source_kind, SOURCE_KINDS,
-                            (value) => setLinkForm((f) => ({ ...f, source_kind: value })))}
-                          <div className="field">
-                            <label className="t-label" htmlFor={`link-source-${execution.execution_id}`}>Source record id</label>
-                            <input id={`link-source-${execution.execution_id}`} className="input" value={linkForm.source_id}
-                              onChange={(e) => setLinkForm((f) => ({ ...f, source_id: e.target.value }))} />
-                          </div>
+                            (value) => setLinkForm((f) => ({ ...f, source_kind: value, source_id: '' })))}
+                          {recordPicker(execution.execution_id, evidence)}
                           <div className="field">
                             <label className="t-label" htmlFor={`link-note-${execution.execution_id}`}>Note</label>
                             <input id={`link-note-${execution.execution_id}`} className="input" value={linkForm.note}
                               onChange={(e) => setLinkForm((f) => ({ ...f, note: e.target.value }))} />
                           </div>
                         </div>
-                        <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
+                        <div className={cuff ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                           <button type="button" className="btn" disabled={busy}
                             onClick={() => void handleLink(execution.execution_id)}>
-                            {busy ? 'Linking…' : 'Link it'}
+                            {sending === `link ${execution.execution_id}` ? 'Linking…' : 'Link it'}
                           </button>
                           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setLinkingFor(null); setLinkForm(EMPTY_LINK_FORM); }}>Cancel</button>
                         </div>
@@ -506,8 +664,9 @@ export default function InterventionReviewPage() {
                     )}
 
                     {reviewingFor === execution.execution_id && (
-                      <div className="mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]">
-                        <div className="grid gap-[var(--s2)] md:grid-cols-3">
+                      <div className={cuff ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
+                        {saidAt === `review ${execution.execution_id}` && failure}
+                        <div className={cuff ? `${s.answers} ${s.three}` : 'grid gap-[var(--s2)] md:grid-cols-3'}>
                           {select(`review-perf-${execution.execution_id}`, 'What happened', reviewForm.performance_result, PERFORMANCE_RESULTS,
                             (value) => setReviewForm((f) => ({ ...f, performance_result: value })))}
                           {select(`review-hyp-${execution.execution_id}`, 'The belief we tested', reviewForm.hypothesis_result, HYPOTHESIS_RESULTS,
@@ -516,7 +675,7 @@ export default function InterventionReviewPage() {
                             (value) => setReviewForm((f) => ({ ...f, learning_signal: value })))}
                           <div className="field md:col-span-3">
                             <label className="t-label" htmlFor={`review-notes-${execution.execution_id}`}>What happened, in your words (required)</label>
-                            <textarea id={`review-notes-${execution.execution_id}`} className="input" rows={2} value={reviewForm.performance_notes}
+                            <textarea id={`review-notes-${execution.execution_id}`} className="input" rows={2} value={reviewForm.performance_notes} onFocus={cuff ? clearOfTheFoot : undefined}
                               onChange={(e) => setReviewForm((f) => ({ ...f, performance_notes: e.target.value }))} />
                           </div>
                           <div className="field md:col-span-3">
@@ -525,10 +684,10 @@ export default function InterventionReviewPage() {
                               onChange={(e) => setReviewForm((f) => ({ ...f, learning_notes: e.target.value }))} />
                           </div>
                         </div>
-                        <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
+                        <div className={cuff ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                           <button type="button" className="btn" disabled={busy}
                             onClick={() => void handleReview(execution.execution_id)}>
-                            {busy ? 'Recording…' : 'Record review'}
+                            {sending === `review ${execution.execution_id}` ? 'Recording…' : 'Record review'}
                           </button>
                           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setReviewingFor(null); setReviewForm(EMPTY_REVIEW_FORM); }}>Cancel</button>
                         </div>
@@ -540,7 +699,7 @@ export default function InterventionReviewPage() {
             )
           )}
 
-          <div className="mt-[var(--s5)]">
+          <div className={cuff ? s.back : 'mt-[var(--s5)]'}>
             <Link href="/coach/intervention-executions" className="btn btn--ghost">The Work</Link>{' '}
             <Link href="/coach/intervention-protocols" className="btn btn--ghost">Protocols</Link>{' '}
             <BackHome />

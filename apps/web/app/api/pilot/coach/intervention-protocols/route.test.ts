@@ -8,7 +8,7 @@ import {
   createProtocol,
   listProtocols,
   listProtocolVersions,
-  getProtocol,
+  getProtocolAthlete,
   reviseProtocol,
   retireProtocol,
 } from '@/src/server/pilot/interventionProtocols';
@@ -37,7 +37,7 @@ jest.mock('@/src/server/pilot/interventionProtocols', () => {
     createProtocol: jest.fn(),
     listProtocols: jest.fn(),
     listProtocolVersions: jest.fn(),
-    getProtocol: jest.fn(),
+    getProtocolAthlete: jest.fn(),
     reviseProtocol: jest.fn(),
     retireProtocol: jest.fn(),
   };
@@ -51,7 +51,7 @@ const mockListVersions = listProtocolVersions as jest.Mock;
 const mockCreate = createProtocol as jest.Mock;
 const mockRevise = reviseProtocol as jest.Mock;
 const mockRetire = retireProtocol as jest.Mock;
-const mockGetProtocol = getProtocol as jest.Mock;
+const mockGetProtocol = getProtocolAthlete as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 // The athlete gate is permissive by default so each test states its own
@@ -292,5 +292,31 @@ describe('GET ?lineage_id= (every version of one protocol)', () => {
     await GET(lineageRequest('  '));
     expect(mockListProtocols).toHaveBeenCalledWith('org-1');
     expect(mockListVersions).not.toHaveBeenCalled();
+  });
+});
+
+describe('the behaviour a protocol targets (SIA-05)', () => {
+  const writes: Array<[string, (body: Record<string, unknown>) => Promise<Response>, jest.Mock]> = [
+    ['filing', (body) => POST(bodyRequest('POST', { ...CONTENT, ...body })), mockCreate],
+    ['revising', (body) => PATCH(bodyRequest('PATCH', { action: 'revise', protocol_id: 'p-1', ...CONTENT, ...body })), mockRevise],
+  ];
+
+  test.each(writes)('%s hands the module the name, null for none, and nothing when it is left out', async (_label, write, mock) => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mock.mockResolvedValue({ protocol_id: 'p-1', lineage_id: 'p-1', version: 1, athlete_id: null });
+    expect((await write({ behaviour_key: 'hands_drop' })).status).toBe(200);
+    expect(mock.mock.lastCall[0].behaviourKey).toBe('hands_drop');
+    await write({ behaviour_key: null });
+    expect(mock.mock.lastCall[0].behaviourKey).toBeNull();
+    await write({});
+    expect(mock.mock.lastCall[0].behaviourKey).toBeUndefined();
+  });
+
+  test.each(writes)('%s refuses a blank name or one that is not text', async (_label, write, mock) => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    for (const behaviour_key of ['', '   ', 7, ['hands_drop']]) {
+      expect((await write({ behaviour_key })).status).toBe(400);
+    }
+    expect(mock).not.toHaveBeenCalled();
   });
 });

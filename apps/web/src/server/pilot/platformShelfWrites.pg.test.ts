@@ -75,6 +75,7 @@ type Routes = {
   getReview: typeof import('@/app/api/pilot/shadow/evidence/review/route').GET;
   patchReview: typeof import('@/app/api/pilot/shadow/evidence/review/route').PATCH;
   library: typeof import('./shadowLibrary');
+  postCapabilities: typeof import('@/app/api/pilot/admin/gym-capabilities/route').POST;
 };
 
 let routes: Routes;
@@ -208,6 +209,7 @@ beforeAll(async () => {
     getReview: (await import('@/app/api/pilot/shadow/evidence/review/route')).GET,
     patchReview: (await import('@/app/api/pilot/shadow/evidence/review/route')).PATCH,
     library: await import('./shadowLibrary'),
+    postCapabilities: (await import('@/app/api/pilot/admin/gym-capabilities/route')).POST,
   };
 });
 
@@ -456,5 +458,116 @@ describe('platform-shelf writes through the routes (real database)', () => {
       [(await response.json()).source.source_id],
     );
     expect(row.organization_id).toBe(GYM_ID);
+  });
+});
+
+// The platform owner's other write into a gym it names (audit F-14): it seeds
+// the capability flags of a gym that has none, and never writes over a row.
+// Two seeds at once are settled by the primary key, which only a real database
+// can show.
+describe('the platform owner seeds a gym\'s capability flags once (real database)', () => {
+  async function newGym(organizationId: string) {
+    await rawQuery(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+      [organizationId],
+    );
+  }
+
+  function save(capabilityAccess: Record<string, boolean>, organizationId?: string) {
+    return routes.postCapabilities(jsonRequest('/api/pilot/admin/gym-capabilities', 'POST', {
+      capabilityAccess,
+      ...(organizationId ? { organization_id: organizationId } : {}),
+    }));
+  }
+
+  async function stored(organizationId: string) {
+    return rawQuery<{ capability_access: unknown; updated_by_account_id: string }>(
+      `select capability_access, updated_by_account_id
+       from pilot.admin_gym_capability_access where organization_id = $1`,
+      [organizationId],
+    );
+  }
+
+  async function audited(organizationId: string) {
+    const rows = await rawQuery<{ details: { capability_access: unknown } }>(
+      `select details from pilot.audit_events
+       where entity_type = 'gym_capability_access' and organization_id = $1`,
+      [organizationId],
+    );
+    return rows.map((row) => row.details.capability_access);
+  }
+
+  test('the first write lands and is audited; the second is refused and changes nothing', async () => {
+    await newGym('org-seed-once');
+
+    expect((await save({ attendance: true }, 'org-seed-once')).status).toBe(200);
+    expect((await save({ attendance: false }, 'org-seed-once')).status).toBe(403);
+
+    expect(await stored('org-seed-once')).toEqual([
+      { capability_access: { attendance: true }, updated_by_account_id: OWNER_ACCOUNT },
+    ]);
+    expect(await audited('org-seed-once')).toEqual([{ attendance: true }]);
+  });
+
+  test('a gym whose own admin saved its flags is refused; the admin still saves over them', async () => {
+    mockRequirePrincipal.mockResolvedValue(gymAdminPrincipal());
+    expect((await save({ sparring: true })).status).toBe(200);
+
+    mockRequirePrincipal.mockResolvedValue(ownerPrincipal());
+    expect((await save({}, GYM_ID)).status).toBe(403);
+    expect(await stored(GYM_ID)).toEqual([
+      { capability_access: { sparring: true }, updated_by_account_id: GYM_ADMIN_ACCOUNT },
+    ]);
+
+    mockRequirePrincipal.mockResolvedValue(gymAdminPrincipal());
+    expect((await save({ sparring: false })).status).toBe(200);
+    expect(await stored(GYM_ID)).toEqual([
+      { capability_access: { sparring: false }, updated_by_account_id: GYM_ADMIN_ACCOUNT },
+    ]);
+    expect(await audited(GYM_ID)).toEqual([]);
+  });
+
+  // An open transaction holds an uncommitted row for the gym, so both seeds are
+  // past any earlier read and waiting on the key when it lets go. Rolled back,
+  // exactly one of them may win; committed, neither may.
+  test.each([
+    ['rolls back: one seed wins', 'rollback', [200, 403]],
+    ['commits: neither seed writes over it', 'commit', [403, 403]],
+  ] as const)('two seeds at once behind a write that %s', async (_label, ending, expected) => {
+    const gym = `org-seed-race-${ending}`;
+    await newGym(gym);
+    const holder = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await holder.connect();
+    let seeds: Array<ReturnType<typeof save>> = [];
+    try {
+      await holder.query('begin');
+      await holder.query(
+        `insert into pilot.admin_gym_capability_access (organization_id, capability_access, updated_by_account_id)
+         values ($1, '{"held": true}', $2)`,
+        [gym, GYM_ADMIN_ACCOUNT],
+      );
+      seeds = [save({ first: true }, gym), save({ second: true }, gym)];
+      let waiting = 0;
+      for (let attempt = 0; waiting < 2 && attempt < 200; attempt += 1) {
+        const [row] = await rawQuery<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        waiting = row.n;
+        if (waiting < 2) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(waiting).toBe(2);
+      await holder.query(ending);
+    } finally {
+      // Closing the connection ends the transaction if a step above failed.
+      await holder.end();
+      await Promise.allSettled(seeds);
+    }
+
+    const statuses = (await Promise.all(seeds)).map((response) => response.status);
+    expect([...statuses].sort()).toEqual([...expected]);
+    const winner = [{ first: true }, { second: true }][statuses.indexOf(200)];
+    expect((await stored(gym)).map((row) => row.capability_access)).toEqual([winner ?? { held: true }]);
+    expect(await audited(gym)).toEqual(winner ? [winner] : []);
   });
 });

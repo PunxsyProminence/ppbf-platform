@@ -805,3 +805,43 @@ test('34A-F1: valid UTF-8 with accents and a leading byte order mark is accepted
 
   expect((sent() as { files: { text: string }[] }).files[0].text).toContain('Café – “Jab”');
 });
+
+test('a revised drill or template lists what changes, old then new; other kinds say only that they changed (27A-F1)', async () => {
+  reply = {
+    status: 200,
+    body: planBody({
+      units: [
+        {
+          dataset: 'workout-templates', key: 'wtp_0000000000000a', outcome: 'new_version', label: 'Guard Day', from_version: 1, to_version: 2,
+          changes: [{ field: 'intent', before: 'Old intent.', after: 'New intent.' }],
+          row_changes: [
+            { row: 'step 2', change: 'changed', fields: [{ field: 'coach_note', before: 'Chin.', after: '' }] },
+            { row: 'step 3', change: 'added', fields: [{ field: 'block', before: '', after: 'cooldown' }] },
+            { row: 'step 4', change: 'removed', fields: [{ field: 'block', before: 'warmup', after: '' }] },
+          ],
+        },
+        { dataset: 'session-scripts', key: 'ssc_0000000000000b', outcome: 'new_version', label: 'Plan B', from_version: 1, to_version: 2 },
+        { dataset: 'assessment-catalog', key: 'ac_c', outcome: 'new_version', label: 'Retired Test', retires: true },
+        { dataset: 'drill-library', key: 'drl_0000000000000d', outcome: 'new', label: 'Fresh Drill' },
+      ],
+    }),
+  };
+  render(<ContentImportPage />);
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+
+  expect(screen.getByText(/Drills and workout templates list what changes, field by field, old then new/)).toBeTruthy();
+  const changes = screen.getByRole('list', { name: /Changes to Guard Day/ });
+  const text = changes.textContent ?? '';
+  expect(text).toContain('intent: Old intent. → New intent.');
+  expect(text).toContain('step 2: changed');
+  expect(text).toContain('coach_note: Chin. → (blank)');
+  expect(text).toContain('step 3: added');
+  expect(text).toContain('block: cooldown');
+  expect(text).toContain('step 4: removed');
+  expect(text).toContain('block: warmup');
+  // Only the session plan: a retirement says so in its own words, a new item has nothing before it.
+  const without = screen.getAllByText('changed (details not shown)');
+  expect(without).toHaveLength(1);
+  expect(without[0].closest('li')?.textContent).toContain('Plan B');
+});

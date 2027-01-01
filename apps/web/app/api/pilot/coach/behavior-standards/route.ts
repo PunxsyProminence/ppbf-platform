@@ -46,6 +46,8 @@ type Severity = (typeof SEVERITIES)[number];
 const isSeverity = (value: unknown): value is Severity =>
   typeof value === 'string' && (SEVERITIES as readonly string[]).includes(value);
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
 export async function GET(request: NextRequest) {
@@ -119,6 +121,13 @@ export async function POST(request: NextRequest) {
       }
       await assertActorCanAccessAthlete(principal, athleteId);
 
+      // RECOG-RETRY: an optional UUID the page keeps per intended send, the
+      // same field and rule as the ordinary recognition route.
+      const requestId = body.recognition_id;
+      if (requestId !== undefined && (typeof requestId !== 'string' || !UUID_PATTERN.test(requestId))) {
+        throw new ValidationError('recognition_id must be a UUID.');
+      }
+
       const coachDisplayName = await getCoachDisplayName(principal.organizationId, principal.accountId);
       const result = await recognizeStandardMet({
         organizationId: principal.organizationId,
@@ -127,6 +136,7 @@ export async function POST(request: NextRequest) {
         coachAccountId: principal.accountId,
         coachDisplayName,
         note: text(body.note),
+        requestId,
       });
       if (!result) return hiddenNotFound();
 

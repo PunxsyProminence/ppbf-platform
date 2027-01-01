@@ -251,7 +251,7 @@ export function CoachAfterTraining({ athleteId, athleteName }: { athleteId: stri
 export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   return (
     <>
-      <section
+      <section data-kept=""
         aria-labelledby="coach-sleep-trend-heading"
         className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]"
       >

@@ -145,8 +145,7 @@ describe('GET /api/pilot/staff-credentials', () => {
 });
 
 /*
- * #1558 item three. staffDisplayName falls back to the account id when the
- * login email gives no name, and keeps the login's digits; the account id is
+ * #1558 item three. staffDisplayName keeps the login's digits; the account id is
  * the login email unless somebody chose otherwise. An athlete or a parent is
  * given the digit-free name, or "Staff member" (PROPOSED wording, accepted by
  * Overwatch for this lane; not an owner ruling). Every other reader of this
@@ -185,9 +184,13 @@ describe('the staff name an athlete or a parent is shown', () => {
   });
 
   test.each(['coach', 'organization_admin', 'admin', 'staff', 'volunteer', 'board', 'platform_owner'] as const)(
-    'a %s reads the name as before: the account id when the email gives none, the digits kept',
+    'a %s reads the digits kept, and "Gym member", never the account id, when the email gives no name',
     async (role) => {
-      expect((await namesFor(role, null)).names).toEqual([STAFF_ID]);
+      for (const email of [null, '4411-77@example.test']) {
+        const { names, raw } = await namesFor(role, email);
+        expect(names).toEqual(['Gym member']);
+        expect(raw).not.toContain(STAFF_ID);
+      }
       expect((await namesFor(role, 'mike1987@example.test')).names).toEqual(['Mike1987']);
     },
   );
@@ -205,4 +208,22 @@ describe('the name the gym typed (Q1 part B)', () => {
       expect(raw).not.toContain('Okafor');
     },
   );
+});
+
+// A name saved before the save refused it, equal to the person's own id.
+describe('a stored own account id is never the name a family is shown', () => {
+  test.each(['athlete', 'parent'] as const)('%s', async (role) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+    mockList.mockResolvedValueOnce([{
+      ...staffRows()[0],
+      account_id: 'Coach-Login-7',
+      login_email: 'dana.fox@example.test',
+      staff_display_name: 'coach-login-7',
+    }]);
+
+    const body = (await (await GET(getReq())).json()) as { staff: Array<{ display_name: string }> };
+
+    expect(body.staff[0].display_name).toBe('Dana Fox');
+    expect(JSON.stringify(body)).not.toMatch(/login-7/i);
+  });
 });

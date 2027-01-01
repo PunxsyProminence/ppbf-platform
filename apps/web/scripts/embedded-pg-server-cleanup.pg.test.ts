@@ -243,7 +243,7 @@ describe('embedded pg helper: cleanup after a hard kill', () => {
       await expectClusterGone(helper.dataDir, postmaster.pid);
     } finally {
       for (const dir of [stale, abandoned, young]) {
-        await fs.rm(dir, { recursive: true, force: true });
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
       }
     }
   });

@@ -89,6 +89,8 @@ export const PG_SUITE_DEPENDENCIES = [
   // parentResources.ts (PH-11) checks internal links against the building map.
   'apps/web/components/buildingMap.ts',
   'apps/web/components/drills/drillDetailView.ts',
+  // The Work's drill-and-days requests; the option suite sends them through the route (slice 10).
+  'apps/web/components/executionDeliveryRequest.ts',
   'apps/web/components/operationsAccess.ts',
   'apps/web/components/roleRoutes.ts',
   // DOC-154 sheets 3-4 (lane PL2); yrContentPackage.pg.test.ts builds lane YR's row with its withoutSheets.
@@ -125,6 +127,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/exactDecimal.ts',
   // The fatigue words; wellnessScales.ts imports it, so the check-in pg suites reach it (NUTRI-1 PR 11b).
   'apps/web/src/shared/fatigueAnchors.ts',
+  // The words that are no guardian's name; guardianRecordedNames.ts imports it, so its pg suite reaches it (lane PEOPLE-GUARDIAN-NAME).
+  'apps/web/src/shared/guardianRoleWords.ts',
   // The food and supplements log's limits; athleteNutritionLogs.ts imports it, so its pg suite reaches it (NUTRI-1 PR 7).
   'apps/web/src/shared/nutritionLogLimits.ts',
   // The sleep band resolution the rules use; the athlete's own plan read (athleteNutritionTargets.ts) imports it, so its pg suite reaches it (NUTRI-2 N2-11a).
@@ -137,6 +141,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/src/shared/painNote.ts',
   'apps/web/src/shared/painScoreLabel.ts',
   'apps/web/src/shared/parentObservations.ts',
+  // The rule nameForFamilies.pg.test.ts proves through the confirm route (FAMILY-NAME-1 PR b).
+  'apps/web/src/shared/nameForFamilies.ts',
   'apps/web/src/shared/pilotRoleRouting.ts',
   'apps/web/src/shared/researchClassification.ts',
   'apps/web/src/shared/researchProvenance.ts',

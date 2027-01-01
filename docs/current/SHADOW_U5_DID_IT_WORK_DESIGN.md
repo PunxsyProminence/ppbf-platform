@@ -162,7 +162,7 @@ Response item: `gap_id`, `outcome`, `reasons`, `measure`, `baseline`, `after` (v
 - `checks` is `null` unless ruling C ran **and did not abstain**: `rulingC: null`, `rulingC: 'abstains'` and an abstaining assessment all give `null` (the assessment object is not forwarded).
 - Otherwise each check carries its verdict and: `improvedPairs`, `totalPairs`, `needed`; `pointsBeyondBothLines`, `afterPoints`, `pointsNeeded`, `immediacy`.
 - **One judgement, one policy.** The route returns the judge's own output together with the thresholds the judge used (see "Depends on #2983"). It does not convert the bar a second time, judge a second time, or hold a threshold literal. `needed` is the returned `minimumNonoverlap` times `totalPairs`, rounded up to the next half pair with a small tolerance so floating-point error cannot add half a pair (a test pins 24 of 25 at 0.96); `pointsNeeded` is the smallest count whose one-tailed binomial tail is at or below the returned `alpha` (5 of 5 at 0.05, since 4 of 5 is 6/32).
-- No account ids, names or policy internals.
+- Beside the items the response names the caller's own account id (`read_by_account_id`), so a kept change (section 3) is re-sent only by the account that made it. No other account id, no names and no policy internals.
 
 ### 7.2 The evaluation day, stamped by the server at confirm
 

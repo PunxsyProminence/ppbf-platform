@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne } from './db';
+import { ConflictError } from './errors';
 import { fileEscalation, type SafetyEscalationSeverity } from './escalationLadder';
 
 // Behavior standards (register module 125). Two paths, deliberately
@@ -104,7 +105,14 @@ export async function retireStandard(organizationId: string, standardId: string)
 
 /** Recognizes an athlete for meeting a standard: an ordinary recognition
  * with a typed link. The coach's display name is stored as it stands
- * today, per the recognitions table's own rule. */
+ * today, per the recognitions table's own rule.
+ *
+ * `requestId` (RECOG-RETRY) is one UUID per intended send, reused by the page
+ * on a retry after a lost reply. As in createRecognitionOnce (achievements.ts),
+ * the row's id is `recog_<uuid>`, so the table's primary key makes the insert
+ * skip a repeat. A repeat is the SAME recognition only for the same athlete,
+ * author, standard, kind and note; anything else under that id is a conflict
+ * and overwrites nothing. Without an id every call is a new recognition. */
 export async function recognizeStandardMet(input: {
   organizationId: string;
   athleteId: string;
@@ -112,12 +120,13 @@ export async function recognizeStandardMet(input: {
   coachAccountId: string;
   coachDisplayName: string;
   note?: string;
+  requestId?: string;
 }): Promise<{ recognition_id: string } | null> {
   // The standard supplies the recognition kind: a posted expectation
   // already says how it is recognized, so the caller cannot mislabel it.
-  const standard = await queryOne<{ standard_id: string; recognition_kind: string }>(
-    `select standard_id, recognition_kind from pilot.behavior_standards
-     where organization_id = $1 and standard_id = $2 and active`,
+  const standard = await queryOne<{ standard_id: string; recognition_kind: string; active: boolean }>(
+    `select standard_id, recognition_kind, active from pilot.behavior_standards
+     where organization_id = $1 and standard_id = $2`,
     [input.organizationId, input.standardId],
   );
   if (!standard) return null;
@@ -128,23 +137,55 @@ export async function recognizeStandardMet(input: {
   );
   if (!athlete) return null;
 
-  const recognitionId = randomUUID();
-  await queryOne(
-    `insert into pilot.recognitions
-       (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, standard_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)
-     returning recognition_id`,
-    [
-      input.organizationId,
-      recognitionId,
-      input.athleteId,
-      input.coachAccountId,
-      input.coachDisplayName,
-      standard.recognition_kind,
-      input.note ?? '',
-      input.standardId,
-    ],
+  const recognitionId = input.requestId ? `recog_${input.requestId.toLowerCase()}` : randomUUID();
+  const note = input.note ?? '';
+
+  // Only an active standard can be recognized. A retired one still answers a
+  // retry of a send that was saved before it was retired (read below).
+  if (standard.active) {
+    const inserted = await queryOne<{ recognition_id: string }>(
+      `insert into pilot.recognitions
+         (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, standard_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
+       ${input.requestId ? 'on conflict (organization_id, recognition_id) do nothing' : ''}
+       returning recognition_id`,
+      [
+        input.organizationId,
+        recognitionId,
+        input.athleteId,
+        input.coachAccountId,
+        input.coachDisplayName,
+        standard.recognition_kind,
+        note,
+        input.standardId,
+      ],
+    );
+    if (inserted) return { recognition_id: recognitionId };
+  }
+  if (!input.requestId) return null;
+
+  const stored = await queryOne<{
+    athlete_id: string;
+    coach_account_id: string;
+    standard_id: string | null;
+    kind: string;
+    note: string;
+  }>(
+    `select athlete_id, coach_account_id, standard_id, kind, note
+     from pilot.recognitions
+     where organization_id = $1 and recognition_id = $2`,
+    [input.organizationId, recognitionId],
   );
+  if (!stored) return null;
+  if (
+    stored.athlete_id !== input.athleteId
+    || stored.coach_account_id !== input.coachAccountId
+    || stored.standard_id !== input.standardId
+    || stored.kind !== standard.recognition_kind
+    || stored.note !== note
+  ) {
+    throw new ConflictError('That recognition id is already used for a different recognition.');
+  }
   return { recognition_id: recognitionId };
 }
 

@@ -192,6 +192,12 @@ export async function setMedicalAdministrativeStatus(input: {
   });
 }
 
+const LATEST_STATUS_SQL = `select status_id, organization_id, athlete_id, status, restriction_flags, source_reference, set_by_account_id, set_by_role, effective_at, expires_at::text, created_at
+     from pilot.shadow_medical_administrative_status
+     where organization_id = $1 and athlete_id = $2
+     order by effective_at desc
+     limit 1`;
+
 // Read-only. Safe to import from anywhere, including recommendation/
 // decision logic -- it can only ever observe the latest status, never
 // change it.
@@ -205,12 +211,34 @@ export async function getLatestMedicalAdministrativeStatus(
   organizationId: string,
   athleteId: string,
 ): Promise<ShadowMedicalAdministrativeStatusRow | null> {
-  return queryOne<ShadowMedicalAdministrativeStatusRow>(
-    `select status_id, organization_id, athlete_id, status, restriction_flags, source_reference, set_by_account_id, set_by_role, effective_at, expires_at::text, created_at
-     from pilot.shadow_medical_administrative_status
-     where organization_id = $1 and athlete_id = $2
-     order by effective_at desc
-     limit 1`,
+  return queryOne<ShadowMedicalAdministrativeStatusRow>(LATEST_STATUS_SQL, [organizationId, athleteId]);
+}
+
+/** The latest record as one statement saw it (null: none), and the database's time of that statement. */
+export interface MedicalStatusEvaluation {
+  status: ShadowMedicalAdministrativeStatusRow | null;
+  /** UTC, always six decimals ('2026-10-01T17:00:00.123456Z'), so two of them compare as text to the microsecond. */
+  evaluatedAt: string;
+}
+
+/**
+ * The record above with the time it was read at (REREAD-6c), for the medical-status route. The gates keep
+ * getLatestMedicalAdministrativeStatus and their own clock.
+ *
+ * statement_timestamp(), not now(): now() is the start of the transaction, which can be long before this read.
+ * The one-row left join gives the time when there is no record too.
+ */
+export async function evaluateMedicalAdministrativeStatus(
+  organizationId: string,
+  athleteId: string,
+): Promise<MedicalStatusEvaluation> {
+  const read = await queryOne<Omit<ShadowMedicalAdministrativeStatusRow, 'status_id'> & { status_id: string | null; evaluated_at: string }>(
+    `select latest.*, to_char(asked.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as evaluated_at
+     from (select statement_timestamp() as at) asked
+     left join lateral (${LATEST_STATUS_SQL}) latest on true`,
     [organizationId, athleteId],
   );
+  if (!read) throw new Error('Unable to read medical administrative status.');
+  const { evaluated_at: evaluatedAt, ...row } = read;
+  return { status: row.status_id === null ? null : row as ShadowMedicalAdministrativeStatusRow, evaluatedAt };
 }

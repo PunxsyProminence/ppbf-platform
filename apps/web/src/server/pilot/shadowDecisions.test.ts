@@ -13,7 +13,7 @@ jest.mock('./shadowAuditEntries', () => ({
 import { query, queryOne, withTransaction } from './db';
 import { readMedicalStatusOnFile, type MedicalStatusOnFile } from './shadowRecommendations';
 import { writeShadowAuditEntry } from './shadowAuditEntries';
-import { getDecisionAthleteId, listDecisions, recordDecision, RecommendationNotActionableError } from './shadowDecisions';
+import { getDecisionAthleteId, listDecisions, listDecisionTimes, recordDecision, RecommendationNotActionableError } from './shadowDecisions';
 
 const mockQuery = jest.mocked(query);
 const mockQueryOne = jest.mocked(queryOne);
@@ -117,6 +117,20 @@ describe('getDecisionAthleteId', () => {
     const result = await getDecisionAthleteId('org-1', 'missing-decision');
 
     expect(result).toBeNull();
+  });
+});
+
+describe('listDecisionTimes', () => {
+  test('reads three columns of one athlete\'s decisions in one gym, newest first, and no other table', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+
+    await listDecisionTimes('org-1', 'athlete-1');
+
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(String(sql).replace(/\s+/g, ' ')).toBe(
+      'select decision_id, decided_at, status from pilot.shadow_decisions where organization_id = $1 and athlete_id = $2 order by decided_at desc',
+    );
+    expect(params).toEqual(['org-1', 'athlete-1']);
   });
 });
 

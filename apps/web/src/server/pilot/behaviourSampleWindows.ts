@@ -142,6 +142,14 @@ export async function openBehaviourWindow(input: {
       await reportPlaceFor(client, {
         organizationId: input.organizationId, athleteId: input.athleteId, session: { runId: input.runId }, context: input.context,
       });
+      // The name's row, held for share until the window commits: a retire
+      // waits for this open and then sees its window, or this open waits and finds the name retired. The
+      // table's guard reads the status without a lock, and a join never reaches it.
+      const name = await client.query<{ status: string }>(
+        'select status from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for share',
+        [input.organizationId, input.behaviourKey],
+      );
+      if (name.rows[0]?.status !== 'active') throw new ValidationError(REFUSALS.pilot_behaviour_windows_active_key);
       // Its own statement after the lock, under READ COMMITTED (set above): it sees a
       // window the other open committed while this one waited. Found, the caller joins it.
       const lookUp = async (): Promise<BehaviourWindowRow | undefined> => (await client.query<BehaviourWindowRow>(
@@ -248,6 +256,33 @@ export async function listOpenBehaviourWindows(input: {
       where organization_id = $1 and run_id = $2 and closed_at is null
       order by opened_at, window_id`,
     [input.organizationId, input.runId],
+  );
+}
+
+/** An open window as the gym-wide Join list shows it: no account id, and the athlete's name to file it under. */
+export type GymBehaviourWindow = Pick<BehaviourWindowRow,
+  'window_id' | 'athlete_id' | 'behaviour_key' | 'context_kind' | 'context_id' | 'task_constraint' | 'chances' | 'closed_at'>
+  & { athlete_name: string };
+
+/**
+ * Every open window of this gym on a session still running, whoever opened it, so a second coach can join a
+ * colleague's without running a session of their own (SHADOW-JOIN-1; audit SIA-18). The windows, not their taps
+ * (Q2 A: join blind). Staff of this gym only; the route drops any athlete the caller may not reach.
+ */
+export async function listOpenGymBehaviourWindows(input: {
+  organizationId: string;
+  readerAccountId: string;
+}): Promise<GymBehaviourWindow[]> {
+  await assertStaffOfThisGym(input.organizationId, input.readerAccountId, 'read a window');
+  return query<GymBehaviourWindow>(
+    `select w.window_id, w.athlete_id, a.full_name as athlete_name, w.behaviour_key, w.context_kind, w.context_id,
+            w.task_constraint, w.chances, w.closed_at
+       from pilot.behaviour_observations_windows w
+       join pilot.athletes a on a.organization_id = w.organization_id and a.athlete_id = w.athlete_id and a.deleted_at is null
+       join pilot.session_script_runs r on r.organization_id = w.organization_id and r.run_id = w.run_id and r.run_state = 'in_progress'
+      where w.organization_id = $1 and w.closed_at is null
+      order by a.full_name, w.athlete_id, w.opened_at, w.window_id`,
+    [input.organizationId],
   );
 }
 

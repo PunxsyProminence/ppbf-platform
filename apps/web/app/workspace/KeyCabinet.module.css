@@ -1,0 +1,69 @@
+/* THE STAFF AND VOLUNTEER WORKSPACE: the gym's steel key cabinet, open on the wall. Each room this person may open is a
+   brass key on its own hook with a card tag wired to it, and the button under the tag goes there. What their sign-in
+   does not open is the row of bare hooks underneath. Gym notices are slips on the spike file by it. Drawn here; no
+   photograph, no logo. Buttons are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1320px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 64px; overflow-wrap: anywhere; }
+.room :is(a, button) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+
+@media screen {
+  .top { display: flex; flex-wrap: wrap; gap: 18px 34px; align-items: end; justify-content: space-between; }
+  .top > div:first-child { flex: 1 1 min(100%, 520px); min-width: 0; }
+  .where.where { font-size: 21px; line-height: 1.2; }
+  .lead { max-width: 60ch; margin-top: 10px; font-size: 21px; line-height: 1.42; }
+
+  /* Who you are, on a riveted plate. */
+  .plate { --ink: #fff4d9; display: flex; flex-wrap: wrap; gap: 8px 30px; align-items: baseline; justify-self: start; max-width: 100%; margin: 4px; padding: 16px 40px 17px; border: 3px solid #d2a963; background: radial-gradient(circle at 18px 50%, #e9cf94 0 4px, #0c0704 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 18px) 50%, #e9cf94 0 4px, #0c0704 5px 6px, transparent 7px), #17100b; box-shadow: 0 0 0 4px #17100b, 0 10px 14px rgb(0 0 0 / .6); text-shadow: none; }
+  .plate > .title { font-size: 23px; }
+  .plate > dl > div { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
+  .plate dt { font-size: 20px; font-weight: 700; color: #ffd98c; }
+  .plate dd { font: 400 28px/1.1 var(--head); letter-spacing: .02em; }
+
+  /* The slips people left. */
+  .slips { min-width: 0; padding: 22px 24px 28px; border-left: 14px solid #6b3a12; background: #c49e6a url('/look/kraft.webp') 0 0 / 512px; box-shadow: 0 14px 18px rgb(0 0 0 / .6); }
+  .slips > .title { font-size: 31px; }
+  .slips > p { margin-top: 6px; font-size: 20px; line-height: 1.4; }
+  .slips > .state { display: inline-block; max-width: 100%; margin-top: 16px; padding: 12px 18px; background: #f6f2e6; font: 400 21px/1.4 var(--typed); }
+  .slips > .unread { border-left: 12px solid #6b2a04; background: #ffe2bf; }
+  .slips > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 20px; align-items: start; margin: 18px 0 0; padding: 0; list-style: none; }
+  .slip { min-width: 0; padding: 40px 20px 18px; background: radial-gradient(circle at 50% 18px, #17100b 0 5px, #8a7a58 6px 7px, transparent 8px), linear-gradient(transparent 33px, rgb(120 30 20 / .4) 33px 35px, transparent 35px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .45); }
+  .slip > p { font: 400 22px/1.4 var(--typed); }
+  .slip > .by { margin-top: 10px; font: 700 19.5px/1.3 var(--font-body); }
+
+  /* The cabinet: a pressed steel box, its name on the lid, felt at the back and a rail of hooks. The house sheet takes a
+     heading's own ground away, so the lid and the tags are drawn behind their words. */
+  .cabinet, .bare { min-width: 0; border: 12px solid; border-color: #8b9593 #66716f #4b5553 #75807e; box-shadow: inset 0 0 40px rgb(0 0 0 / .6), 0 0 0 3px #17100b, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none; }
+  .cabinet { padding: 0 22px 30px; background: radial-gradient(rgb(255 255 255 / .05) 1px, transparent 2px) 0 0 / 7px 7px, #1f3b2d; }
+  .cabinet > .title { --ink: #17100b; position: relative; isolation: isolate; margin: 0 -22px 34px; padding: 14px 62px 15px 24px; font-size: 31px; }
+  .cabinet > .title::before { content: ''; position: absolute; inset: 0; z-index: -1; border-bottom: 5px solid #17100b; background: radial-gradient(circle at calc(100% - 30px) 50%, #17100b 0 4px, #d5dcda 5px 11px, #4b5553 12px 14px, transparent 15px), linear-gradient(#b4bdbb, #8b9694 60%, #748180); box-shadow: 0 8px 10px rgb(0 0 0 / .5); }
+  .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 34px 24px; align-items: stretch; }
+  .key { --brass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 170'%3E%3Cg fill='none' stroke='%23000' stroke-opacity='.4' stroke-width='12' transform='translate(4 6)'%3E%3Ccircle cx='32' cy='34' r='20'/%3E%3Cpath d='M32 54v102'/%3E%3C/g%3E%3Cg fill='none' stroke='%23634214'%3E%3Ccircle cx='32' cy='34' r='20' stroke-width='15'/%3E%3Cpath stroke-width='14' d='M32 54v106M34 126h24M34 148h18'/%3E%3C/g%3E%3Cg fill='none' stroke='%23c89640'%3E%3Ccircle cx='32' cy='34' r='20' stroke-width='9'/%3E%3Cpath stroke-width='8' d='M32 54v103M34 126h21M34 148h15'/%3E%3C/g%3E%3Cpath fill='none' stroke='%23f6dfa2' stroke-width='2.5' d='M17 25a18 18 0 0 1 14-10M29 58v94'/%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%230b0805' stroke-width='8' d='M32 6v14'/%3E%3Cpath stroke='%23c7c2b4' stroke-width='4.5' d='M31 5v15'/%3E%3C/g%3E%3C/svg%3E"); position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 214px; padding: 20px 0 0 92px; border-top: 7px solid #8b9593; background: var(--brass) 4px 0 / 76px 185px no-repeat; }
+  .key > div { flex: 1; min-width: 0; }
+  .key > a { align-self: flex-start; }
+  /* The tag: card with a ringed hole and two cut corners, on a wire from the bow of the key. */
+  .tag.tag { --ink: #17120e; position: relative; isolation: isolate; width: fit-content; max-width: 100%; margin: 0; padding: 9px 18px 10px 44px; font-size: 25px; line-height: 1.15; }
+  .tag::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 23px 50%, #17100b 0 5px, #a3211a 6px 10px, transparent 11px), #dec48e url('/look/manila.webp') 0 0 / 512px; clip-path: polygon(15px 0, 100% 0, 100% 100%, 15px 100%, 0 calc(100% - 13px), 0 13px); }
+  .tag::after { content: ''; position: absolute; left: -26px; top: calc(50% - 6px); width: 50px; height: 14px; border-top: 3px solid #d8d2c2; border-radius: 50% 50% 0 0; rotate: 4deg; }
+  .key p { margin-top: 12px; font-size: 20px; line-height: 1.4; }
+
+  /* Bare hooks: nothing of yours hangs here. */
+  .bare { --hook: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 60'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath stroke='%230b0805' stroke-width='9' d='M20 6v30c0 14 14 12 14 2'/%3E%3Cpath stroke='%23b9b4a6' stroke-width='5' d='M19 6v30c0 13 14 11 14 2'/%3E%3C/g%3E%3C/svg%3E"); padding: 84px 26px 28px; background: linear-gradient(#8b9593 0 7px, transparent 7px), var(--hook) 0 4px / 128px 60px space no-repeat, #1a2b22; }
+  .bare > .title { font-size: 28px; }
+  .bare > p { max-width: 74ch; margin-top: 10px; font-size: 20px; line-height: 1.45; }
+
+  @media (max-width: 620px) {
+    .room { gap: 28px; }
+    /* The line's words stop short of what the sheet has picked up. */
+    .floor.floor { padding-right: 104px; }
+    .slips { padding-inline: 16px; }
+    .cabinet, .bare { margin-inline: -4px; border-width: 8px; }
+    .cabinet { padding: 0 12px 24px; }
+    .cabinet > .title { margin-inline: -12px; padding: 13px 54px 14px 14px; font-size: 27px; }
+    .key { padding-left: 72px; background-size: 60px 146px; background-position: 0 0; }
+    .tag.tag { font-size: 23px; }
+    .bare { padding-inline: 16px; background-size: auto, 82px 60px, auto; }
+  }
+}
+@media (forced-colors: active) { .plate, .cabinet, .slip, .bare, .tag.tag { border: 2px solid; } }
+/* On paper it is a plain list, in ink. */
+@media print { .room, .room :is(h1, h2, h3, p, dt, dd) { color: #000; } .room { display: block; padding: 0; } .room > * + * { margin-top: 20px; } .key, .slip { margin-top: 12px; break-inside: avoid; } }

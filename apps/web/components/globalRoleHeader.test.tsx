@@ -14,7 +14,10 @@ import { usePathname } from 'next/navigation';
 
 import GlobalRoleHeader from './GlobalRoleHeader';
 import { BUILDING } from './buildingMap';
+import WallWear from './look/WallWear';
+import { landed } from './look/wear/marks';
 import { getRoleSessionSnapshot, loadAuthoritativeRoleSession, persistAuthoritativeRoleSession } from './roleSession';
+import { keepWear } from '@/src/lib/keptWear';
 
 const mockUsePathname = usePathname as jest.MockedFunction<typeof usePathname>;
 
@@ -166,11 +169,82 @@ it.each(['athlete', 'coach', 'parent', 'staff', 'volunteer', 'board'])(
   (role) => {
     renderAs(role);
 
-    // The session bar's own Home (/dashboard); the job bar may draw a second Home beside it.
-    expect(screen.getAllByRole('link', { name: 'Home' }).some((link) => link.getAttribute('href') === '/dashboard')).toBe(true);
+    // The session bar's own Home; the job bar may draw a second Home beside it (U-17, below).
+    expect(screen.getAllByRole('link', { name: 'Home' }).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Logout' })).toBeTruthy();
   },
 );
+
+/* UI walk U-17: the bar and the job bar ("Your jobs") both said "Home" and
+   named different addresses. Every "Home" on the header now names one page,
+   the one the role lands on. */
+const hrefsNamed = (name: string) => screen.queryAllByRole('link', { name }).map((link) => link.getAttribute('href'));
+
+it.each([
+  ['athlete', '/dashboard', 1],
+  ['coach', '/coach/environment/intake-router', 2],
+  ['parent', '/parent/dashboard', 2],
+  ['admin', '/admin/people', 2],
+  ['platform_owner', '/admin/platform', 2],
+  ['staff', '/workspace', 2],
+  ['volunteer', '/workspace', 2],
+  ['board', '/board', 2],
+])('every "Home" a %s sees on the header goes to %s', (role, page, count) => {
+  renderAs(role);
+
+  expect(hrefsNamed('Home')).toEqual(Array(count).fill(page));
+});
+
+it.each([
+  ['the session bar', 0],
+  ['the job bar', 1],
+])("returns a parent on an open Parent Hub tab to Overview from %s's Home", (_where, index) => {
+  mockUsePathname.mockReturnValue('/parent/dashboard');
+  window.history.replaceState(null, '', '/parent/dashboard?tab=attendance');
+  renderAs('parent');
+  const home = screen.getAllByRole('link', { name: 'Home' })[index];
+
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+  act(() => {
+    home.dispatchEvent(event);
+  });
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(window.location.search).toBe('');
+  window.history.replaceState(null, '', '/');
+});
+
+/* The athlete workspace keeps its own note of the open tab, written only by its
+   own setter. A tab changed in place from up here left that note on the tab the
+   athlete had left, and the next check-in could move them to the Floor. */
+it("does not change an athlete's open tab in place: Home loads the workspace afresh", () => {
+  mockUsePathname.mockReturnValue('/athlete/dashboard');
+  window.history.replaceState(null, '', '/athlete/dashboard?tab=my-dashboard');
+  renderAs('athlete');
+  const home = screen.getByRole('link', { name: 'Home' });
+  let handledInPlace = true;
+  home.addEventListener('click', (e) => {
+    handledInPlace = e.defaultPrevented;
+    e.preventDefault();
+  });
+
+  act(() => {
+    home.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+
+  expect(home.getAttribute('href')).toBe('/dashboard');
+  expect(handledInPlace).toBe(false);
+  expect(window.location.search).toBe('?tab=my-dashboard');
+  window.history.replaceState(null, '', '/');
+});
+
+it("names a seat holder's two pages differently: Home is the seat, Board hub the job bar's", () => {
+  mockSnapshot.mockReturnValue({ role: 'board', boardSeat: 'treasurer', expiresAt: Date.now() + 60_000 } as never);
+  render(<GlobalRoleHeader />);
+
+  expect(hrefsNamed('Home')).toEqual(['/board/treasurer']);
+  expect(hrefsNamed('Board hub')).toEqual(['/board']);
+});
 
 // Regression coverage for the bug this branch fixes: the Logout button used
 // to depend entirely on some OTHER component (RoleSessionGate, /login's own
@@ -297,8 +371,8 @@ describe('the deny screen keeps this bar out of it', () => {
     renderAs('board');
 
     expect(screen.getByRole('button', { name: 'Logout' })).toBeTruthy();
-    // The session bar's own Home (/dashboard); the job bar may draw a second Home beside it.
-    expect(screen.getAllByRole('link', { name: 'Home' }).some((link) => link.getAttribute('href') === '/dashboard')).toBe(true);
+    // The session bar's Home and the job bar's: one page between them.
+    expect(screen.getAllByRole('link', { name: 'Home' }).map((link) => link.getAttribute('href'))).toEqual(['/board', '/board']);
   });
 
   it('is not fooled by a route the map has never heard of', () => {
@@ -459,7 +533,15 @@ describe('the phone bar keeps the whole room name', () => {
     renderAs('parent');
 
     const caption = screen.getByText('Session active');
-    expect(classesOf(caption)).toEqual(expect.arrayContaining(['hidden', 'sm:inline']));
+    // In the new look it steps off tablets and laptops too: only a wide desk has the room for it.
+    expect(classesOf(caption)).toEqual(expect.arrayContaining(['hidden', 'min-[1600px]:inline']));
+    cleanup();
+    window.localStorage.setItem('ppbf.look', 'old');
+    renderAs('parent');
+    expect(classesOf(screen.getByText('Session active'))).toEqual(expect.arrayContaining(['hidden', 'sm:inline']));
+    cleanup();
+    window.localStorage.removeItem('ppbf.look');
+    renderAs('parent');
 
     // AS-4 (U2-4c): the plate names Search's room for the page, from the Room Map.
     const trigger = screen.getByRole('button', { name: /where you are: the family room/i });
@@ -504,6 +586,26 @@ describe('the gym tablet idle watcher rides every signed-in bar', () => {
       await Promise.resolve();
     });
     expect(window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt')).not.toBeNull();
+  });
+
+  // An athlete's own phone keeps how worn it is between page loads (keptWear.ts). On a public page this bar is the one
+  // that hears that the athlete's session is over.
+  it.each([
+    ['the server answers that nobody is signed in', () => mockLoadAuthoritative.mockResolvedValueOnce({ ok: false, reason: 'unauthenticated', signedOut: true } as never), null, 0.5],
+    ['the server has an error', () => mockLoadAuthoritative.mockResolvedValueOnce({ ok: false, reason: 'server_error', statusCode: 503 } as never), '0.9', 0.9],
+    ['nobody answers', () => mockLoadAuthoritative.mockRejectedValueOnce(new Error('offline')), '0.9', 0.9],
+    ['the answer does not say so', () => mockLoadAuthoritative.mockResolvedValueOnce({ ok: false, reason: 'unauthenticated' } as never), '0.9', 0.9],
+  ])("the last athlete's wear, when %s", async (_what, arrange, left, drawn) => {
+    window.localStorage.clear();
+    keepWear(null);
+    keepWear(0.9);
+    mockUsePathname.mockReturnValue('/');
+    mockSnapshot.mockReturnValue(null);
+    arrange();
+    const { container } = render(<><GlobalRoleHeader /><WallWear gym={0.5} /></>);
+    await waitFor(() => expect(container.querySelector('.wear-wall')?.getAttribute('data-landed')).toBe(String(landed(drawn))));
+    expect(window.localStorage.getItem('ppbf.wear.own')).toBe(left);
+    keepWear(null);
   });
 
   it('is on the signed-in bar, with its plate', () => {

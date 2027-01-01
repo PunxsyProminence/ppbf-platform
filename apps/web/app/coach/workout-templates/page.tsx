@@ -6,6 +6,7 @@ import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import WorkAxis from '@/components/WorkAxis';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import DrillLevels, { type ClosedState, WorkoutTopRules, closedCardsFrom, drillLevels, gymRulesApplyTo } from '@/components/drills/DrillLevels';
 import { readReferenceInstruction } from '@/components/drills/drillInstructionRead';
@@ -16,6 +17,8 @@ import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED, templateSectionWords } from '@/src/li
 import type { ClosedCards } from '@/src/server/pilot/drillClosedCard';
 import { issueOrder } from '@/src/lib/templateIssueOrder';
 import MakeSessionScript from './MakeSessionScript';
+import { clearOfTheBars } from '../class-plans/clearOfTheBars';
+import s from './TemplatesRoom.module.css';
 import TemplateEditForm, { type TemplateEditOutcome } from './TemplateEditForm';
 import type {
   TemplateFieldDrafts,
@@ -94,10 +97,11 @@ interface TemplateDetail {
 //
 // THE ATHLETE GETS THE WORKOUT'S SHAPE (#1419): each step is still its own
 // assignment, and the issue keeps each step's block, order, scale level,
-// contact level and note, which the athlete's screen draws as one workout. The
-// result says so. It says nothing about the Coach Cards screen: that screen
-// lists a coach's own issues the same way, but an admin can issue here too,
-// and an admin's issue is on nobody's Coach Cards screen.
+// contact level and note. The athlete's screen draws them as one workout,
+// without the step note (STEPNOTE-1) and with a scale level only when one was
+// set. The result says so. It says nothing about the Coach Cards screen: that
+// screen lists a coach's own issues the same way, but an admin can issue here
+// too, and an admin's issue is on nobody's Coach Cards screen.
 //
 // ONE PRESS, ONE ISSUE. Each issue is sent with a request key: a random id
 // kept for that template and athlete until the server says what became of
@@ -627,8 +631,8 @@ function IssueToAthlete({
               <p className="t-body font-semibold">{cardsLine}</p>
               {outcome.already && <p className="t-body">{alreadyLine}</p>}
               <p className="t-body">
-                The athlete sees this as one workout: each step in your order, with its block, scale level,
-                contact level and note.
+                The athlete sees this as one workout: each step in your order, with its block and contact level,
+                and scale level when set. Step notes are not sent to the athlete.
               </p>
               {outcome.adopted.length > 0 && (
                 <p className="t-body">Adopted for this gym: {outcome.adopted.join(', ')}.</p>
@@ -956,6 +960,8 @@ function TemplateStepCard({ templateId, item, closed, levels }: {
 }
 
 function CoachWorkoutTemplates() {
+  // The new look (TemplatesRoom.module.css) is the same page in other clothes.
+  const newLook = useRoomLook('coachPlans') === 'new';
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -1280,7 +1286,7 @@ function CoachWorkoutTemplates() {
           <section
             key="open-template"
             aria-labelledby="open-template-heading"
-            className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] md:col-span-2"
+            className={newLook ? `mat-leather ${s.board}` : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] md:col-span-2'}
           >
             <div className="flex flex-wrap items-baseline">
               <h2
@@ -1433,18 +1439,22 @@ function CoachWorkoutTemplates() {
   );
 
   return (
-    <main className="room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
-          <p className="t-eyebrow">Coach Workspace</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Workout Templates</h1>
+    <main
+      className={newLook
+        ? 'room room--floor min-h-screen px-[var(--s4)] py-[var(--s6)]'
+        : 'room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]'}
+    >
+      <div className={newLook ? s.room : 'mx-auto max-w-5xl'} onKeyUp={newLook ? clearOfTheBars : undefined}>
+        <header className={newLook ? s.top : 'border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
+          {newLook ? null : <p className="t-eyebrow">Coach Workspace</p>}
+          <h1 className={newLook ? undefined : 't-command mt-[var(--s3)] text-[length:var(--t-2xl)]'}>Workout Templates</h1>
           <ClusterNav cluster="planning" />
-          <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
+          <p className={newLook ? 't-body' : 't-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]'}>
             The reusable session shapes behind the plans: what a session of each type looks like,
             block by block. Open one to issue it to an athlete, or to make a session plan from
             it. Delivering a session live happens from Session Plans.
           </p>
-          <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+          <div className={newLook ? s.links : 'mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]'}>
             <Link href="/coach/session-scripts" className="btn btn--ghost">
               Go to Session Plans
             </Link>
@@ -1454,8 +1464,8 @@ function CoachWorkoutTemplates() {
           </div>
         </header>
 
-        <section className="mt-[var(--s6)]">
-          <h2 className="t-command text-[length:var(--t-lg)]">Templates</h2>
+        <section className={newLook ? s.pile : 'mt-[var(--s6)]'}>
+          <h2 className={newLook ? undefined : 't-command text-[length:var(--t-lg)]'}>Templates</h2>
 
           {loading && <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">Loading...</p>}
 
@@ -1510,12 +1520,16 @@ function CoachWorkoutTemplates() {
               2026-11-19). A template the list does not hold (an address naming
               one this read did not return, or the list not loaded yet) is drawn
               first. */}
-          <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
+          <div className={newLook ? s.pads : 'mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2'}>
             {[
               ...(openIsListed || detailSection === null ? [] : [detailSection]),
               ...shown.flatMap((template) => {
               const card = (
-                <article key={template.template_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
+                <article
+                  key={template.template_id}
+                  className={newLook ? s.pad : 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]'}
+                  data-paper={newLook || undefined}
+                >
                   <div className="flex items-baseline justify-between gap-[var(--s3)]">
                     <h3 className="t-command text-[length:var(--t-md)]">{template.name}</h3>
                     <span className="plaque" style={{ fontSize: 'var(--t-md)' }}>{template.difficulty ?? `difficulty ${NOT_SET}`}</span>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
@@ -16,6 +17,9 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from '@/src/server/pilot/learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '@/src/server/pilot/lessonPolicyApprovedV2';
+
+import s from './SwitchPanel.module.css';
 
 // PATTERN-1c (PunxsyProminence/ppbf-platform#2082): the learning bars the gym
 // owner approved (OD-2026-10-17-027), with the sources each one rests on, and
@@ -25,8 +29,10 @@ import {
 // the approved bar can be put in force, so the page sends it as approved.
 // SHADOW U5 step 4 adds the gap-outcome verdict bar (OD-2026-12-23-001), put in
 // force here by the organization admin (D5 of OD-2026-12-20-004).
-// SIA-07: the lesson bar is not offered; it waits for D2 and the converter (D5),
-// and the save refuses it (learningPolicies.ts HELD_KINDS).
+// The lesson bar is the v2 set (OD-2026-12-27-006). A v1 lesson bar saved before
+// #3009 is not it, so it does not show as saved here. It is shown without
+// "Put in force": that waits for the lesson evaluator (OD-2026-12-27-006;
+// App Overwatch, #3013 comment 8125884498).
 
 type Kind = 'pattern_formation' | 'athlete_lesson' | 'observer_calibration' | 'gap_outcome_verdict';
 
@@ -35,6 +41,7 @@ interface PolicyRow {
   readonly version: number;
   readonly status: 'active' | 'superseded';
   readonly ratified_at: string;
+  readonly parameters?: unknown;
 }
 
 const pct = (share: number) => `${Math.round(share * 100)}%`;
@@ -60,6 +67,18 @@ function everyNumber(value: unknown, path = ''): string[] {
 }
 const calibration = APPROVED_OBSERVER_CALIBRATION_V1;
 const gap = APPROVED_GAP_OUTCOME_VERDICT_V2;
+const { bar: lesson, engineFields: lessonFields } = APPROVED_LESSON_POLICY_V2;
+
+/** The same JSON whatever order its keys come in: the database keeps its own order. */
+function sameJson(left: unknown, right: unknown): boolean {
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return left === right;
+  const keys = Object.keys(left);
+  return Array.isArray(left) === Array.isArray(right) && keys.length === Object.keys(right).length
+    && keys.every((key) => key in right && sameJson((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
+}
+
+/** Is this row the bar the page shows? A stored lesson bar may be an older one, which the converter refuses. */
+const isBarShown = (row: PolicyRow) => row.policy_kind !== 'athlete_lesson' || sameJson(row.parameters, APPROVED_LESSON_POLICY_V2);
 
 interface Bar {
   readonly kind: Kind;
@@ -68,7 +87,12 @@ interface Bar {
   /** The approved sources, sent with the bar exactly as approved. */
   readonly citations: readonly { readonly source: string; readonly note?: string }[];
   readonly lines: readonly string[];
+  /** Why this bar cannot be put in force from here yet. Set, it is shown and there is no button. */
+  readonly waits?: string;
 }
+
+/** Said of a bar that `waits`, saved or not. A saved one is not called in force: nothing uses it (#3013 comment 8129310674). */
+const UNREAD_BAR = 'Nothing in the app reads this bar until the lesson evaluator is built.';
 
 const BARS: readonly Bar[] = [
   {
@@ -97,6 +121,26 @@ const BARS: readonly Bar[] = [
     ],
   },
   {
+    kind: 'athlete_lesson',
+    title: 'Lesson results',
+    parameters: APPROVED_LESSON_POLICY_V2,
+    citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
+    waits: 'It waits for the evaluator before an admin can put it in force.',
+    lines: [
+      'It misses most lessons that worked: in made-up test data it found about 1 in 3, and the same-time-of-day rule, not in that test, can only lower it. "No effect found" never means the lesson failed.',
+      `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
+        + 'at about the same time of day, once the lesson is logged as delivered.',
+      `Check 1: ${pct(lessonFields.minimumNonoverlap)}+ of before/after pairs favor the later session (ties count half), with an exact `
+        + `chance test at ${lesson.effectRule.alpha}; not judged if the earlier sessions already trend (|tau| above ${lessonFields.maximumBaselineTrend}).`,
+      `Check 2: the conservative dual criterion (a ${lesson.effectRule.shiftSd} SD margin, alpha ${lesson.effectRule.alpha}, a step over the `
+        + `first ${lesson.effectRule.immediacyFirstPoints} later sessions); not judged if the earlier sessions were already improving `
+        + `(above ${lesson.baselineTrendScreenMaxNap}).`,
+      `Both checks must agree. The change must also show in ${lessonFields.minimumTransferContexts}+ setting the lesson did not train, and `
+        + `${lessonFields.minimumRetentionObservations}+ time at least ${lessonFields.retentionWindowDays} day later, and a coach's review must match it.`,
+      'The owner approved the v1 numbers (listed under "bar" below). Two AI reviewers, not the owner, approved the six under "engineFields" (OD-2026-12-27-006).',
+    ],
+  },
+  {
     kind: 'gap_outcome_verdict',
     title: 'Gap readings before and after',
     parameters: gap,
@@ -113,14 +157,30 @@ const BARS: readonly Bar[] = [
         + `readings were already improving (above ${gap.dualCriterion.baselineTrendScreenMaxNap}).`,
       'Both checks must agree, or nothing is claimed.',
       'Approved by two AI reviewers, not by the owner (OD-2026-12-23-001).',
-      'Nothing in the app reads this bar yet.',
     ],
   },
 ];
 
 const ENDPOINT = '/api/pilot/admin/learning-policies';
 
+/**
+ * How a bar's knife switch stands in the new look: closed only for a bar the page calls in force. A bar that nothing in the
+ * app reads has no wires, saved or not, and one whose state is not known has no blade at all.
+ */
+function switchOf(known: boolean, inForce: boolean, waits: boolean): string {
+  if (!known) return s.unknown;
+  if (waits) return s.unwired;
+  return inForce ? s.closed : s.open;
+}
+
+/** What came of a save can land off the screen: it is brought into sight once, as it is drawn. */
+const intoSight = (one: HTMLElement | null) => one?.scrollIntoView?.({ block: 'nearest' });
+
 function LearningBars() {
+  // One page, two drawings: the read, the save and the words are the same lines, and only what they are drawn on is
+  // chosen here. In the new look, the knife switches on the panel in the workshop.
+  const newLook = useRoomLook('learningRules') === 'new';
+  const hang = (old: string, panel: string) => ({ className: newLook ? panel : old });
   const session = usePilotSession();
   const [policies, setPolicies] = useState<readonly PolicyRow[] | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -190,19 +250,16 @@ function LearningBars() {
 
   return (
     <main className="min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-4xl">
-        <header className="mb-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-4xl', s.room)}>
+        <header {...hang('mb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Front Office · Coaching patterns</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+          <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>
             Learning Bars
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-            The numbers the app uses before it calls something a pattern or a coach pair that agrees, as the owner
-            approved them, with the sources each rests on. The last bar is for checking a gap&apos;s readings before
+            The numbers the app uses before it calls something a pattern, a coach pair that agrees or a lesson that helped, as approved,
+            with the sources each rests on. The last bar is for checking a gap&apos;s readings before
             and after. A bar does nothing until it is put in force.
-          </p>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-            The lesson results bar is not offered yet: it waits for its final numbers (D2) and the converter.
           </p>
           {!policies && !readError && <p className="t-body mt-[var(--s3)]">Reading the bars…</p>}
           {!mayRatify && !session.loading && (
@@ -213,7 +270,7 @@ function LearningBars() {
         </header>
 
         {readError && (
-          <div className="alert alert--warning" role="alert">
+          <div {...hang('alert alert--warning', `alert alert--warning ${s.alert}`)} role="alert">
             <span className="alert-icon" aria-hidden="true">▲</span>
             <span>The bars could not be read, so what is in force is not known: {readError}</span>
           </div>
@@ -221,29 +278,35 @@ function LearningBars() {
 
         {BARS.map((bar) => {
           const inForce = saved[bar.kind]
-            ?? policies?.find((row) => row.policy_kind === bar.kind && row.status === 'active') ?? null;
+            ?? policies?.find((row) => row.policy_kind === bar.kind && row.status === 'active' && isBarShown(row)) ?? null;
           const headingId = `bar-${bar.kind}`;
           return (
-            <section key={bar.kind} aria-labelledby={headingId} className="mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">
-              <h2 id={headingId} className="t-title" style={{ fontSize: 'var(--t-lg)' }}>{bar.title}</h2>
+            <section
+              key={bar.kind}
+              aria-labelledby={headingId}
+              {...hang('mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]', `${s.slab} ${switchOf(policies !== null || inForce !== null, inForce !== null, Boolean(bar.waits))}`)}
+              {...(newLook ? { 'data-paper': true } : {})}
+            >
+              <h2 id={headingId} {...(newLook ? { className: s.plate } : { className: 't-title', style: { fontSize: 'var(--t-lg)' } })}>{bar.title}</h2>
               {(policies || inForce) && (
-                <p className="t-body mt-[var(--s2)]">
+                <p {...hang('t-body mt-[var(--s2)]', s.state)} ref={newLook && saved[bar.kind] ? intoSight : undefined}>
                   {inForce
-                    ? `In force: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
+                    ? `${bar.waits ? 'Saved' : 'In force'}: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
                     : 'Not in force'}
                 </p>
               )}
-              <ul className="t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
+              {bar.waits && <p {...hang('t-body mt-[var(--s2)]', `t-body ${s.waits}`)}>{UNREAD_BAR}{!inForce && ` ${bar.waits}`}</p>}
+              <ul {...hang('t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]', `t-body ${s.lines}`)}>
                 {bar.lines.map((line) => <li key={line}>{line}</li>)}
               </ul>
-              <details className="mt-[var(--s3)]">
-                <summary className="t-body min-h-[var(--tap)] cursor-pointer">Every number in this bar</summary>
-                <ul className="t-body mt-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-300)]">
+              <details {...hang('mt-[var(--s3)]', s.numbers)}>
+                <summary {...hang('t-body min-h-[var(--tap)] cursor-pointer', `t-body ${s.pull}`)}>Every number in this bar</summary>
+                <ul {...hang('t-body mt-[var(--s2)] pl-[var(--s5)] text-[color:var(--bone-300)]', s.gauge)}>
                   {everyNumber(bar.parameters).map((line) => <li key={line}>{line}</li>)}
                 </ul>
               </details>
-              <h3 className="t-eyebrow mt-[var(--s4)]">Sources</h3>
-              <ul className="t-body mt-[var(--s2)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
+              <h3 {...hang('t-eyebrow mt-[var(--s4)]', s.sources)}>Sources</h3>
+              <ul {...hang('t-body mt-[var(--s2)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]', `t-body ${s.lines}`)}>
                 {bar.citations.map((citation) => (
                   <li key={citation.source}>
                     <span>{citation.source}</span>
@@ -251,8 +314,8 @@ function LearningBars() {
                   </li>
                 ))}
               </ul>
-              {mayRatify && policies && !inForce && (
-                <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
+              {mayRatify && policies && !inForce && !bar.waits && (
+                <div {...hang('mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]', s.throw)}>
                   {confirming === bar.kind ? (
                     <>
                       <button
@@ -285,7 +348,7 @@ function LearningBars() {
                 </div>
               )}
               {saveError?.kind === bar.kind && (
-                <div className="alert alert--warning mt-[var(--s3)]" role="alert">
+                <div {...hang('alert alert--warning mt-[var(--s3)]', `alert alert--warning ${s.refused}`)} role="alert" ref={newLook ? intoSight : undefined}>
                   <span className="alert-icon" aria-hidden="true">▲</span>
                   <span>{saveError.message}</span>
                 </div>
@@ -294,7 +357,7 @@ function LearningBars() {
           );
         })}
 
-        <div className="mt-[var(--s6)]">
+        <div {...hang('mt-[var(--s6)]', s.doors)}>
           <BackHome />
         </div>
       </div>

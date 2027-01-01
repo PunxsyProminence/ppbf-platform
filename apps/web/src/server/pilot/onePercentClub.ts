@@ -161,25 +161,16 @@ export async function resolveActorDisplayName(input: {
     return athlete?.full_name?.trim() || 'An athlete';
   }
 
-  const account = await queryOne<{ login_email: string | null; staff_display_name: string | null }>(
-    `select a.login_email, ${storedStaffNameSql('$1', 'a.account_id')} as staff_display_name from pilot.accounts a
+  const account = await queryOne<{ staff_display_name: string | null }>(
+    `select ${storedStaffNameSql('$1', 'a.account_id')} as staff_display_name from pilot.accounts a
      where a.organization_id = $1 and a.account_id = $2 and ${accountNotDeletedSql('a')}`,
     [input.organizationId, input.accountId],
   );
-  // The name the gym typed (Q1 part B) first, without a title typed into it.
-  const typed = bareTypedStaffName(account?.staff_display_name);
-  if (typed) return `Admin ${typed}`;
-  const local = account?.login_email?.split('@')[0];
-  if (!local) return 'An administrator';
-  const spoken = local
-    .replace(/[._-]+/g, ' ')
-    .replace(/\d+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-  return spoken ? `Admin ${spoken}` : 'An administrator';
+  // The name the gym typed (Q1 part B), without a title typed into it, or the
+  // phrase. Never the login: this name is frozen into the nomination or vote
+  // (A-016; OD-2026-10-06-025), so the login is not read here at all.
+  const typed = bareTypedStaffName(account?.staff_display_name, input.accountId);
+  return typed ? `Admin ${typed}` : 'An administrator';
 }
 
 /**

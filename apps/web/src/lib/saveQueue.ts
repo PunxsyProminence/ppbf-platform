@@ -1,6 +1,7 @@
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/src/lib/apiBase';
-import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { SIGNED_OUT_KEY, readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 /*
  * THE KEPT-SAVE QUEUE (W4 item 7; OD-2026-11-21-006: OW27-34 A, "In the open page; dropped at
@@ -64,6 +65,8 @@ import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 export const RESEND_MS = 15_000;
 /** The here-tap route's limit for tapped_ms_ago. */
 const MS_SINCE_MADE_MAX = 24 * 60 * 60 * 1000;
+/** How far the two clocks may differ on how long ago a save was made and still be believed. */
+export const CLOCKS_AGREE_MS = 5_000;
 /** A save that waited this long behind others has its account checked before its first send. */
 const WAITED_MS = 1_000;
 /** A send or an account check with no answer by then counts as unknown, so the queue moves on. */
@@ -91,6 +94,8 @@ export interface SendContext {
   madeByAccountId: string;
   /** Whole milliseconds since the save was made, for tapped_ms_ago. */
   msSinceMade: number;
+  /** The same, or null when it cannot be vouched for (msSinceIfSure). */
+  msSinceMadeIfSure: number | null;
   /**
    * One random id for this page (this tab's load), the same for every save it keeps, for page_id. In
    * memory only. The server can then tell two saves of one page, which this queue sends in the order
@@ -193,6 +198,8 @@ let learning: Promise<string | null> | null = null;
 let learnSeq = 0;
 /** The role session was written again and no answer has confirmed the account since. */
 let rechecking = false;
+/** A notice said the sign-in may be changing, and no answer has confirmed the account since. */
+let doubted = false;
 /** How many re-checks have begun: an answer to an ask made before the latest one began never ends it. */
 let rechecks = 0;
 let recheckTimer: ReturnType<typeof setTimeout> | undefined;
@@ -248,6 +255,7 @@ function later(): void {
 
 function stopRechecking(): void {
   rechecking = false;
+  doubted = false;
   if (recheckTimer !== undefined) clearTimeout(recheckTimer);
   recheckTimer = undefined;
 }
@@ -451,6 +459,7 @@ function learnAccount(again = false): Promise<string | null> {
       // A sign-out or sign-in on the device while asking: the answer may be about the last person.
       if (readGymTabletSignedOutAt() !== markAtAsk) {
         if (holding) dropAll();
+        else if (rechecking) recheckLater();
         return null;
       }
       if (answer === null) {
@@ -460,7 +469,9 @@ function learnAccount(again = false): Promise<string | null> {
         return null;
       }
       if (answer === 'unreachable') {
-        if (rechecking) recheckLater();
+        if (rechecking) {
+          recheckLater();
+        }
         return accountId;
       }
       confirmAccount(answer);
@@ -482,7 +493,15 @@ function install(): void {
     }
     // No mark since: a page read its session again, or someone signed in by a path that writes no
     // mark. Only a count shows until the account is confirmed; another account or nobody drops
-    // everything; an ask that cannot answer is asked again every 15 seconds.
+    // everything; an ask that cannot answer is asked again every 15 seconds. No doubt by itself: the page's
+    // gate writes the session again each time the server has named the same person, and the app's own sign-ins
+    // clear it, leave a mark or send the notice below.
+    recheck();
+  });
+  // Somebody said that who is signed in may be changing (this tab or another): that is a doubt until the
+  // account is confirmed, however many checks fail first.
+  subscribeSessionChange(() => {
+    doubted = true;
     recheck();
   });
   // Back in view (a tab switch), or back in focus (two windows side by side are both visible): with
@@ -495,8 +514,10 @@ function install(): void {
   };
   document.addEventListener('visibilitychange', backInView);
   window.addEventListener('focus', backInView);
-  window.addEventListener('storage', () => {
+  window.addEventListener('storage', (event) => {
     if (boundaryNewer()) dropAll();
+    // Before any account is confirmed there is nothing to drop, but the first answer may be someone else's.
+    else if (!holding && event.key === SIGNED_OUT_KEY) recheck();
   });
   window.addEventListener('online', () => {
     if (rechecking) void learnAccount(true);
@@ -513,9 +534,23 @@ export function prepareSaveQueue(): void {
 
 function msSinceMade(entry: Entry): number {
   // The larger of two counts: performance.now() may stop while a tablet sleeps, and Date.now() can
-  // be set back. Too large only makes a late tap lose to a register change more often.
+  // be set back. Too large (the clock set forward while a save waited) makes a late here tap lose to a
+  // register change more often. A time that is stored as when something happened uses msSinceIfSure.
   const elapsed = Math.max(performance.now() - entry.madeAtPerf, Date.now() - entry.madeAtWall);
   return Math.min(MS_SINCE_MADE_MAX, Math.max(0, Math.round(elapsed)));
+}
+
+/**
+ * Whole milliseconds since a moment read on both clocks (performance.now(), Date.now()), or null when
+ * it cannot be vouched for: the two disagree by more than CLOCKS_AGREE_MS (the device clock was
+ * changed, or performance.now() stopped while the tablet slept; the two look the same from here), or
+ * it is a day old or more.
+ */
+export function msSinceIfSure(atPerf: number, atWall: number): number | null {
+  const steady = performance.now() - atPerf;
+  const wall = Date.now() - atWall;
+  const elapsed = Math.round(Math.max(steady, wall));
+  return Math.abs(wall - steady) <= CLOCKS_AGREE_MS && elapsed < MS_SINCE_MADE_MAX ? Math.max(0, elapsed) : null;
 }
 
 async function codeOf(response: Response): Promise<unknown> {
@@ -600,6 +635,7 @@ async function pump(): Promise<void> {
           requestKey: head.requestKey,
           madeByAccountId: head.accountId,
           msSinceMade: msSinceMade(head),
+          msSinceMadeIfSure: msSinceIfSure(head.madeAtPerf, head.madeAtWall),
           pageId: pageId(head.accountId),
           first: head.sends === 0,
         });
@@ -707,9 +743,11 @@ function newRequestKey(): string | null {
 /**
  * Hands a save to the queue. 'kept': it is sent now, or after the saves before it, and resent until
  * it goes through. 'not_kept': this page does not know who is signed in, so the save cannot be tied
- * to an account; nothing was sent, and the screen says what it said before this queue.
+ * to an account; nothing was sent, and the screen says what it said before this queue. Also
+ * 'not_kept' when `stillTheirs` says the screen has passed to someone else while the account was asked:
+ * what one person picked is never kept as the next one's.
  */
-export async function keepSave(save: KeptSave): Promise<'kept' | 'not_kept'> {
+export async function keepSave(save: KeptSave, stillTheirs?: () => boolean): Promise<'kept' | 'not_kept'> {
   install();
   const madeAtPerf = performance.now();
   const madeAtWall = Date.now();
@@ -739,7 +777,7 @@ export async function keepSave(save: KeptSave): Promise<'kept' | 'not_kept'> {
     clearTimeout(keepWait);
     if (waits) pendingKeeps = Math.max(0, pendingKeeps - 1);
   }
-  if (!account || account !== accountId) {
+  if (!account || account !== accountId || stillTheirs?.() === false) {
     notify();
     return 'not_kept';
   }
@@ -766,6 +804,23 @@ export function saveQueueGeneration(): number {
  */
 export function saveQueueAccountConfirmed(): boolean {
   return accountId !== null && !rechecking;
+}
+
+/** True once an account was confirmed and not dropped since, even while it is being checked again. */
+export function saveQueueHoldsAccount(): boolean {
+  return accountId !== null;
+}
+
+/** True while the account is being checked again after a notice that it may have changed: a screen then
+ * hides what it holds for the last account and takes no new save. A check that could not answer is no such
+ * sign: with no connection nobody else can sign in here, and a save made then is checked before it is sent. */
+export function saveQueueAccountInDoubt(): boolean {
+  return rechecking && doubted;
+}
+
+/** The account last confirmed, or null: only for made_by_account_id in a body, and to tell whose a record is. */
+export function saveQueueAccountId(): string | null {
+  return accountId;
 }
 
 /** Clears the failed words and the not-sent count once the person has read them. */

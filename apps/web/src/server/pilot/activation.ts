@@ -4,7 +4,7 @@ import type { PilotRole } from './contracts';
 import { DEFAULT_ACTIVATION_TTL_HOURS, MAX_ACTIVATION_TTL_HOURS } from './activationPolicy';
 import { query, withTransaction } from './db';
 import { accountDeletedSql, refuseIfLoginDeleted } from './deletedAccountSignIn';
-import { ConflictError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, loginHeldElsewhereReason } from './errors';
 import { assertChosenPinAllowed, validatePinPolicy } from './pinPolicy';
 import { hashPin, hashToken } from './security';
 
@@ -81,8 +81,15 @@ export async function provisionAthleteActivation(params: {
         }
         throw new Error('Athlete is already linked to another account');
       }
-      const existing = await client.query('select account_id from pilot.accounts where account_id = $1 limit 1', [params.accountId]);
+      const existing = await client.query<{ organization_id: string | null; role: PilotRole; is_platform_owner: boolean }>(
+        'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1 limit 1',
+        [params.accountId],
+      );
       if (existing.rows.length > 0) {
+        // The id is unique across every gym. One held elsewhere is told apart
+        // from this gym's own here so the route can answer it neutrally (F-13).
+        const heldElsewhere = loginHeldElsewhereReason(existing.rows[0], params.organizationId);
+        if (heldElsewhere) throw new LoginHeldElsewhereError('Account already exists', heldElsewhere);
         await refuseIfLoginDeleted(client, params.accountId, params.organizationId);
         throw new Error('Account already exists');
       }

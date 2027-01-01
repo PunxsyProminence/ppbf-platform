@@ -20,10 +20,10 @@
  *   adherence             <- adherence, as recorded
  *
  * What it does NOT do: say how an outcome matched. The engine's
- * `InterventionOutcomeReview.matchState` has no column in the ledger, and
- * turning the coach's hypothesis and performance answers into one would be a
- * new mapping. That belongs to the lesson-bar converter (build item 12), so
- * the coach's review is handed on as read, and no match state is produced.
+ * `InterventionOutcomeReview.matchState` has no column in the ledger. Turning
+ * the coach's hypothesis and performance answers into one is the converter's
+ * (lessonPolicyConverter.ts `lessonOutcomeFromReview`), so here the coach's
+ * review is handed on as read, and no match state is produced.
  *
  * When a field the engine needs is missing, the intervention is null and the
  * gaps say why. It never guesses, and never fills one from another field.

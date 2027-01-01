@@ -3,6 +3,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { requireRole } from '@/src/server/pilot/access';
 import { isUuid, jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
+import { withoutHeldFilmStudyOutput } from '@/src/server/pilot/openDraftVideos';
 import { cancelJobForActor, getJobsForActor } from '@/src/server/pilot/shadowJobQueue';
 
 export const runtime = 'nodejs';
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid limit' }, { status: 400 });
     }
 
-    const jobs = await getJobsForActor(principal, limit);
+    const jobs = await withoutHeldFilmStudyOutput(principal.organizationId, await getJobsForActor(principal, limit));
     return NextResponse.json({ ok: true, jobs });
   } catch (error) {
     return jsonError(error);

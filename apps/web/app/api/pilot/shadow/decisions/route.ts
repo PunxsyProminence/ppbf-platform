@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { assertShadowRuntimeReadiness } from '@/src/server/pilot/shadowReadiness';
-import { listDecisions, recordDecision, RecommendationNotActionableError } from '@/src/server/pilot/shadowDecisions';
+import { listDecisions, listDecisionTimes, recordDecision, RecommendationNotActionableError } from '@/src/server/pilot/shadowDecisions';
 import { DECISION_LOOP_ROLES } from '@/src/server/pilot/shadowRoleSets';
 
 export const runtime = 'nodejs';
@@ -26,9 +26,18 @@ export async function GET(request: NextRequest) {
     }
 
     await assertActorCanAccessAthlete(principal, athleteId);
+    // details=none: the class screen's read (the gym floor tablet). What that screen must not show
+    // must not reach it either: no text, no outcome, no medical status (pain notes do the same,
+    // OD-2026-11-23-006). Absent: the full answer. Any other value is refused, never taken for it.
+    const details = request.nextUrl.searchParams.get('details');
+    if (details !== null && details !== 'none') {
+      return NextResponse.json({ ok: false, error: 'details is invalid.' }, { status: 400 });
+    }
     await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
 
-    const decisions = await listDecisions(principal.organizationId, athleteId);
+    const decisions = details === 'none'
+      ? await listDecisionTimes(principal.organizationId, athleteId)
+      : await listDecisions(principal.organizationId, athleteId);
     return NextResponse.json({ ok: true, decisions });
   } catch (error) {
     return jsonError(error);

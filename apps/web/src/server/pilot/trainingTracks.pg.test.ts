@@ -406,7 +406,7 @@ describe('a training-tracks package: 1 track, 2 blocks, 3 block sessions', () =>
       expect(out).toContain('training-tracks: 1 new');
       expect(out).toContain('RESULT: DRY RUN');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
     }
     expect(await trackRows(GYM)).toEqual([]);
   });

@@ -97,6 +97,20 @@ test('a refused call keeps the person signed in here and says so, in the server\
   expect(screen.getByRole('button', { name: 'Sign out of every device' })).toBeEnabled();
 });
 
+// A start-day save left unanswered in this tab (src/lib/gapStartDayRecords.ts) goes with a confirmed sign-out only.
+test.each([
+  ['done', () => jsonResponse({ ok: true }), 0],
+  ['refused', () => jsonResponse({ error: 'no' }, false), 1],
+] as Array<[string, () => Response, number]>)('a sign-out of every device that was %s clears the start-day records only when it is done', async (_name, answer, left) => {
+  window.sessionStorage.clear();
+  window.sessionStorage.setItem('ppbf.gapStartDay.made-up', '{}');
+  await renderCorner(answer);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+  if (left === 0) await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+  else await screen.findByRole('alert');
+  expect(window.sessionStorage).toHaveLength(left);
+});
+
 test('the wording is the member\'s own act, not the admin control\'s', async () => {
   await renderCorner(() => jsonResponse({ ok: true }));
 

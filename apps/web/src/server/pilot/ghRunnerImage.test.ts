@@ -66,9 +66,10 @@ function ctx(entry: string, over: Record<string, string> = {}): Record<string, s
 
 describe('job-started-guard.sh: allows exactly our jobs', () => {
   // Lane GOBACK-1, PR c1: 28 -> 29, go-back-check.yml:check (staging, read only).
-  it('lists the 29 database jobs', () => {
-    expect(allowed).toHaveLength(29);
-    expect(new Set(allowed).size).toBe(29);
+  // Lane ALGO-LADDER-CALLER, PR 2: 29 -> 30, knowledge-ladder-save.yml:sweep (nightly, production; SIA-02).
+  it('lists the 30 database jobs', () => {
+    expect(allowed).toHaveLength(30);
+    expect(new Set(allowed).size).toBe(30);
   });
 
   it.each(allowed)('allows %s on workflow_dispatch and on schedule', (entry) => {

@@ -197,6 +197,25 @@ describe('castVote', () => {
 });
 
 describe('createNomination', () => {
+  test('an unnamed admin\'s nomination stores "An administrator", no part of the login (A-016)', async () => {
+    mockQuery.mockResolvedValue([]);
+    let stored: unknown[] = [];
+    mockQueryOne.mockImplementation((sql: string, params: unknown[]) => {
+      if (sql.includes('insert into pilot.one_percent_nominations')) stored = params;
+      if (sql.includes('as staff_display_name from pilot.accounts a')) {
+        return Promise.resolve({ login_email: 'alex.rivera@example.test', staff_display_name: null });
+      }
+      return Promise.resolve({ athlete_id: 'ath-1', nomination_id: 'nom-new' });
+    });
+
+    await createNomination({
+      organizationId: 'org-1', athleteId: 'ath-1', nominatorAccountId: 'acct-admin', nominatorRole: 'admin',
+    });
+
+    expect(stored).toContain('An administrator');
+    expect(JSON.stringify(stored)).not.toMatch(/alex|rivera/i);
+  });
+
   function baseQueryOneMock(overrides: Record<string, unknown> = {}) {
     return (sql: string) => {
       if (sql.includes('select athlete_id from pilot.athletes')) {
@@ -376,11 +395,20 @@ describe('resolveActorDisplayName', () => {
     expect(name).toBe('Jordan P.');
   });
 
-  test('an admin is derived from login email with an admin, not coach, label', async () => {
-    mockQueryOne.mockResolvedValueOnce({ login_email: 'alex.rivera@ppbf.org' });
-    const name = await resolveActorDisplayName({ organizationId: 'org-1', accountId: 'acct-admin', role: 'admin' });
-    expect(name).toBe('Admin Alex Rivera');
-  });
+  // A-016: no typed name, or one that is a sign-in (the admin's own id, with
+  // or without a title, or an address), is "An administrator", and the login
+  // is not read. The name is frozen into the nomination and the vote.
+  test.each([null, 'admin-login-7', 'Admin ADMIN-LOGIN-7', 'alex.rivera@example.test'])(
+    'an admin whose typed name is %s is "An administrator", never part of the login',
+    async (stored) => {
+      mockQueryOne.mockResolvedValueOnce({ login_email: 'alex.rivera@example.test', staff_display_name: stored });
+      const name = await resolveActorDisplayName({
+        organizationId: 'org-1', accountId: 'Admin-Login-7', role: 'organization_admin',
+      });
+      expect(name).toBe('An administrator');
+      expect(String(mockQueryOne.mock.calls[0][0])).not.toContain('login_email');
+    },
+  );
 
   test('an admin the gym has named (Q1 part B) is signed with that name, not the login', async () => {
     mockQueryOne.mockResolvedValueOnce({ login_email: 'ppbf@ppbf.org', staff_display_name: 'Jordan Smith' });

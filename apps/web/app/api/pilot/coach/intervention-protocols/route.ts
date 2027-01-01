@@ -7,7 +7,7 @@ import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/
 import {
   exposureShapeError,
   createProtocol,
-  getProtocol,
+  getProtocolAthlete,
   listProtocols,
   listProtocolVersions,
   reviseProtocol,
@@ -43,6 +43,14 @@ function parseContent(body: Record<string, unknown>): ProtocolContentInput {
   const exposureError = exposureShapeError(exposure);
   if (exposureError) throw new ValidationError(exposureError);
 
+  // Left out is "say nothing" (a revision keeps its behaviour); null is "not named". Whether a key
+  // is one of this gym's names is the module's check.
+  const behaviourKey = body.behaviour_key;
+  if (behaviourKey !== undefined && behaviourKey !== null
+    && (typeof behaviourKey !== 'string' || !behaviourKey.trim())) {
+    throw new ValidationError('behaviour_key must be one of the behaviour names, or null for none.');
+  }
+
   return {
     title: required('title'),
     targetProblem: required('target_problem'),
@@ -54,6 +62,7 @@ function parseContent(body: Record<string, unknown>): ProtocolContentInput {
     contradictingEvidence: typeof body.contradicting_evidence === 'string' ? body.contradicting_evidence : undefined,
     alternativeExplanations: typeof body.alternative_explanations === 'string' ? body.alternative_explanations : undefined,
     evaluationPlan: typeof body.evaluation_plan === 'string' ? body.evaluation_plan : undefined,
+    behaviourKey: typeof behaviourKey === 'string' ? behaviourKey.trim() : behaviourKey,
   };
 }
 
@@ -132,7 +141,7 @@ export async function PATCH(request: NextRequest) {
     // the protocol and, when it is athlete-specific, run its athlete through
     // the same central gate before either action. An org-wide protocol
     // (athlete_id null) stays staff-authorized, as it is on read.
-    const target = await getProtocol(principal.organizationId, protocolId);
+    const target = await getProtocolAthlete(principal.organizationId, protocolId);
     if (!target) return hiddenNotFound();
     if (target.athlete_id) await assertActorCanAccessAthlete(principal, target.athlete_id);
 

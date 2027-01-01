@@ -15,6 +15,10 @@
 
 import { evaluateValidatedAthleteLesson, type AthleteLessonPolicy } from './lessons';
 import type { DualCriterionRule, RulingCAssessment, SingleCaseDesignPolicy } from './inference/singleCase';
+import { lessonBarInForce, type LearningPolicyRow } from '../learningPolicies';
+import { APPROVED_ATHLETE_LESSON_V1 } from '../learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2 } from '../lessonPolicyApprovedV2';
+import { convertLessonBar } from '../lessonPolicyConverter';
 import type {
   BehaviourObservation,
   InterventionOutcomeReview,
@@ -167,7 +171,7 @@ describe('single-case design inside the lesson gate', () => {
     expect(result.singleCase).toBeNull();
   });
 
-  test('a steady baseline supports the effect and the lesson still validates', () => {
+  test('a steady baseline supports the effect, and the lesson is eligible', () => {
     const result = evaluate(steadyBaseline);
     const ruling = result.singleCase as RulingCAssessment;
     const scd = ruling.singleCase;
@@ -657,7 +661,7 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
   });
   const ruling = (result: ReturnType<typeof run>) => result.singleCase as RulingCAssessment;
 
-  test('both tests agree on an effect: the lesson stands, both results kept', () => {
+  test('both tests agree on an effect: both results kept, and the lesson is eligible', () => {
     const result = run();
     expect(ruling(result).verdict).toBe('effect_supported');
     expect(ruling(result).singleCase.verdict).toBe('effect_supported');
@@ -724,5 +728,299 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
 
   test('a rule that cannot mean anything is refused, not half-applied', () => {
     expect(() => run({ dualCriterionRule: { ...cdcRule, alpha: 0 } })).toThrow(/CDC_RULE_INVALID/);
+  });
+});
+
+test('how a recorded lesson was delivered changes no verdict: all three words give one result', () => {
+  const delivered = (adherence: PatternIntervention['adherence']) => evaluateValidatedAthleteLesson({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention: { ...intervention, adherence }, outcome, preObservations: steadyBaseline, postObservations, policy, asOf: AS_OF,
+    singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
+  });
+  const planned = delivered('delivered_as_planned');
+  expect((planned.singleCase as RulingCAssessment).verdict).toBe('effect_supported');
+  expect(delivered('delivered_with_deviations')).toEqual(planned);
+  expect(delivered('under_delivered')).toEqual(planned);
+});
+
+describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, decision d1)', () => {
+  const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[]) => evaluateValidatedAthleteLesson({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention, outcome, preObservations: pre, postObservations: post, policy, asOf: AS_OF,
+    singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
+  });
+  type Edit = Partial<BehaviourObservation>;
+  const by = (observerAccountId: string | null): Edit => ({ observerAccountId });
+  /** The readings with the edit applied to the one at `index`. */
+  const edited = (readings: readonly BehaviourObservation[], index: number, edit: Edit) => (
+    readings.map((reading, at) => (at === index ? { ...reading, ...edit } : reading))
+  );
+  /** The same attempt read twice: the second reading, by someone else. */
+  const secondReading = (reading: BehaviourObservation, edit: Edit): BehaviourObservation => ({
+    ...reading, observationId: `${reading.observationId}-second`, ...edit,
+  });
+  const seriesBlockers = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[]) => (
+    compare(pre, post).blockers.filter((code) => code.startsWith('SERIES_OBSERVER'))
+  );
+  const pair = (readings: readonly BehaviourObservation[]) => edited(readings, 1, by('coach-b'));
+
+  test('one coach throughout, or the same two on both sides, raises nothing', () => {
+    expect(seriesBlockers(steadyBaseline, postObservations)).toEqual([]);
+    expect(seriesBlockers(pair(steadyBaseline), pair(postObservations))).toEqual([]);
+  });
+
+  test('a coach on one side only blocks, whichever side it is', () => {
+    expect(seriesBlockers(pair(steadyBaseline), postObservations)).toEqual(['SERIES_OBSERVERS_DIFFER']);
+    expect(seriesBlockers(steadyBaseline, pair(postObservations))).toEqual(['SERIES_OBSERVERS_DIFFER']);
+    // The same number of coaches is not the same coaches.
+    expect(seriesBlockers(pair(steadyBaseline), edited(postObservations, 1, by('coach-c')))).toEqual(['SERIES_OBSERVERS_DIFFER']);
+  });
+
+  test('both coaches of one attempt count, whether they agree or not', () => {
+    // Coach B only ever codes an attempt coach A coded too. Merged first, a
+    // shared attempt keeps coach A's name alone, or drops out when they disagree.
+    const doubled = (readings: readonly BehaviourObservation[], polarity: BehaviourObservation['polarity']) => {
+      const first = { ...readings[0], opportunityKey: 'rep-1' };
+      return [first, ...readings.slice(1), secondReading(first, { observerAccountId: 'coach-b', polarity })];
+    };
+    for (const polarity of ['occurrence', 'counterexample'] as const) {
+      expect(seriesBlockers(doubled(steadyBaseline, polarity), postObservations)).toEqual(['SERIES_OBSERVERS_DIFFER']);
+      expect(seriesBlockers(doubled(steadyBaseline, polarity), pair(postObservations))).toEqual([]);
+    }
+  });
+
+  test('a reading that names no coach blocks, on either side, even beside a coach on the same attempt', () => {
+    for (const nobody of [null, '', '  ']) {
+      expect(seriesBlockers(edited(steadyBaseline, 1, by(nobody)), postObservations)).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+      expect(seriesBlockers(steadyBaseline, edited(postObservations, 1, by(nobody)))).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+    }
+    const seen = { ...steadyBaseline[0], opportunityKey: 'rep-1' };
+    const film = secondReading(seen, { observerAccountId: null, interpretation: 'ai_proposed', source: { type: 'computer_vision', quality: 'high', referenceId: 'film' } });
+    expect(seriesBlockers([seen, ...steadyBaseline.slice(1), film], postObservations)).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+  });
+
+  test('a film or model reading is no coach, even when it carries an account id', () => {
+    const machine: Edit = { interpretation: 'ai_proposed', source: { type: 'computer_vision', quality: 'high', referenceId: 'film' } };
+    const read = (readings: readonly BehaviourObservation[]) => readings.map((reading) => ({ ...reading, ...machine }));
+    expect(seriesBlockers(read(steadyBaseline), read(postObservations))).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+  });
+
+  test('both blockers are raised when both hold, and a side nobody recorded is not the same coaches', () => {
+    const nobody = postObservations.map((reading) => ({ ...reading, observerAccountId: null }));
+    expect(seriesBlockers(steadyBaseline, nobody)).toEqual(['SERIES_OBSERVER_UNRECORDED', 'SERIES_OBSERVERS_DIFFER']);
+    expect(seriesBlockers(steadyBaseline, [])).toEqual(['SERIES_OBSERVERS_DIFFER']);
+  });
+
+  test('a coach whose only readings are in neither series is not compared', () => {
+    // One session with readings on both sides of the start: D25 leaves it out of both.
+    const early = { ...observation('early', 'session-split', '2026-05-31T23:00:00.000Z', 'occurrence'), ...by('coach-b') };
+    const late = observation('late', 'session-split', '2026-06-01T01:00:00.000Z', 'counterexample');
+    const result = compare([...steadyBaseline, early], [...postObservations, late]);
+    expect(result.excluded.map(({ id }) => id).sort()).toEqual(['early', 'late']);
+    expect(result.blockers.filter((code) => code.startsWith('SERIES_OBSERVER'))).toEqual([]);
+  });
+
+  test('the same coach at the same time of day, with nothing else wrong: the lesson is eligible', () => {
+    const result = compare(steadyBaseline, postObservations);
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
+  });
+
+  test('the check adds a blocker and changes nothing else', () => {
+    const same = compare(steadyBaseline, postObservations);
+    const changed = compare(steadyBaseline, pair(postObservations));
+    expect(changed).toEqual({ ...same, eligible: false, blockers: ['SERIES_OBSERVERS_DIFFER'] });
+  });
+});
+
+describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.md section 6)', () => {
+  const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[], startedAt = STARTED_AT, asOf = AS_OF) => evaluateValidatedAthleteLesson({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention: { ...intervention, startedAt }, outcome, preObservations: pre, postObservations: post, policy, asOf,
+    singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
+  });
+  /** The readings at these gym clock times, in turn, each on the day it had. The gym is four hours behind UTC in May and June. */
+  const at = (readings: readonly BehaviourObservation[], ...clocks: string[]) => readings.map((reading, index) => {
+    const asUtc = Date.parse(`${reading.observedAt.slice(0, 10)}T${clocks[index % clocks.length]}Z`);
+    return { ...reading, observedAt: new Date(asUtc + 4 * 3_600_000).toISOString() };
+  });
+  const before = (...clocks: string[]) => at(steadyBaseline, ...clocks);
+  const after = (...clocks: string[]) => at(postObservations, ...clocks);
+  const DIFFERS = ['SERIES_TIMING_DIFFERS'];
+
+  test('a 21:00 class is 01:00 UTC the next day, and compares like any other', () => {
+    const late = before('21:00:00');
+    late.forEach((reading, index) => {
+      const nextDay = new Date(Date.parse(`${steadyBaseline[index].observedAt.slice(0, 10)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      expect(reading.observedAt).toBe(`${nextDay}T01:00:00.000Z`);
+    });
+    // The last reading, 21:00 on June 30, is after AS_OF (midnight UTC), so this is judged a day later.
+    const asOf = '2026-07-02T00:00:00.000Z';
+    expect(compare(late, after('21:00:00'), STARTED_AT, asOf)).toMatchObject({ eligible: true, blockers: [] });
+    expect(compare(late, after('19:00:00'), STARTED_AT, asOf).blockers).toEqual(DIFFERS);
+  });
+
+  test('the same class time on both sides: the lesson is eligible, though one reading is outside the baseline\'s times', () => {
+    const result = compare(before('18:00:00', '18:55:00'), after('18:00:00', '18:30:00', '18:59:00'));
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
+  });
+
+  // Before: 18:00 to 18:55. The middle one of the five later times is their median.
+  test.each([
+    ['at the baseline\'s earliest', ['17:50:00', '17:50:00', '18:00:00', '18:40:00', '18:40:00'], []],
+    ['a second before it', ['17:50:00', '17:50:00', '17:59:59', '18:40:00', '18:40:00'], DIFFERS],
+    ['at the baseline\'s latest', ['18:20:00', '18:20:00', '18:55:00', '18:59:00', '18:59:00'], []],
+    ['a second after it', ['18:20:00', '18:20:00', '18:55:01', '18:59:00', '18:59:00'], DIFFERS],
+  ])('the later readings\' median, %s', (_label, clocks, blockers) => {
+    expect(compare(before('18:00:00', '18:55:00'), after(...clocks)).blockers).toEqual(blockers);
+  });
+
+  // Before: 18:00 to 18:55 with a median of 18:30.
+  test.each([
+    ['at the later readings\' earliest', ['18:30:00', '18:40:00', '18:45:00', '18:50:00', '18:55:00'], []],
+    ['a second before it', ['18:30:01', '18:40:00', '18:45:00', '18:50:00', '18:55:00'], DIFFERS],
+    ['at the later readings\' latest', ['18:05:00', '18:10:00', '18:15:00', '18:20:00', '18:30:00'], []],
+    ['a second after it', ['18:05:00', '18:10:00', '18:15:00', '18:20:00', '18:29:59'], DIFFERS],
+  ])('the baseline\'s median, %s', (_label, clocks, blockers) => {
+    expect(compare(before('18:00:00', '18:30:00', '18:30:00', '18:55:00'), after(...clocks)).blockers).toEqual(blockers);
+  });
+
+  test('an even count\'s median is the mean of the two middle times, not rounded', () => {
+    // Ten readings at each of two times a second apart: the median is half a second past the first.
+    const pair = before('18:00:00', '18:00:01');
+    expect(compare(pair, after('18:00:00')).blockers).toEqual(DIFFERS);
+    expect(compare(pair, after('18:00:01')).blockers).toEqual(DIFFERS);
+    expect(compare(pair, after('18:00:00', '18:00:01')).blockers).toEqual([]);
+  });
+
+  test('the same half of the day is not enough: 12:15 before and 20:00 after differ', () => {
+    expect(compare(before('12:15:00'), after('20:00:00')).blockers).toEqual(DIFFERS);
+  });
+
+  test('the start of class before and the end of it after differ', () => {
+    expect(compare(before('18:00:00', '18:10:00'), after('18:50:00', '18:59:00')).blockers).toEqual(DIFFERS);
+  });
+
+  test('a morning and evening mix blocks, even when each median is within the other side\'s times', () => {
+    expect(compare(before('09:00:00', '19:00:00'), after('09:30:00', '18:00:00')).blockers).toEqual(DIFFERS);
+    // The mix can be after the lesson alone: one reading there is before noon.
+    const oneEarly = after('11:55:00', '12:15:00', '12:20:00', '12:30:00', '12:40:00');
+    expect(compare(before('12:00:00', '13:00:00'), oneEarly).blockers).toEqual(DIFFERS);
+  });
+
+  test('noon belongs to the afternoon', () => {
+    const later = after('12:15:00', '12:45:00');
+    expect(compare(before('12:00:00', '13:00:00'), later).blockers).toEqual([]);
+    expect(compare(before('11:59:59', '13:00:00'), later).blockers).toEqual(DIFFERS);
+    expect(compare(before('11:00:00', '11:59:59'), after('11:15:00', '11:45:00')).blockers).toEqual([]);
+  });
+
+  test('every reading counts: all of a session\'s, and both of an attempt read twice', () => {
+    // Four readings in each session before the lesson. The median of all of them is 18:15; of each session's first, 18:00.
+    const spread = before('18:00:00', '18:10:00', '18:20:00', '18:50:00');
+    expect(compare(spread, after('18:15:00')).blockers).toEqual([]);
+    // After it, each attempt is read again twice, late. Merged to one reading each, they would still match.
+    const once = after('18:15:00').map((reading) => ({ ...reading, opportunityKey: `rep-${reading.observationId}` }));
+    const again = ['b', 'c'].flatMap((copy) => once.map((reading) => ({
+      ...reading, observationId: `${reading.observationId}-${copy}`, observedAt: reading.observedAt.replace('T22:15', 'T22:55'),
+    })));
+    expect(compare(spread, once).blockers).toEqual([]);
+    expect(compare(spread, [...once, ...again]).blockers).toEqual(DIFFERS);
+    // The same before it: 20 attempts at 18:15, each read again twice at 18:55.
+    const first = before('18:15:00').map((reading) => ({ ...reading, opportunityKey: `rep-${reading.observationId}` }));
+    const reread = ['b', 'c'].flatMap((copy) => first.map((reading) => ({
+      ...reading, observationId: `${reading.observationId}-${copy}`, observedAt: reading.observedAt.replace('T22:15', 'T22:55'),
+    })));
+    expect(compare(first, once).blockers).toEqual([]);
+    expect(compare([...first, ...reread], once).blockers).toEqual(DIFFERS);
+  });
+
+  test('the clock is the gym\'s, not UTC: 18:00 in winter time and 18:00 in summer time are the same time of day', () => {
+    // 87 days earlier: the baseline is in February, the lesson on 6 March, and the clocks change on 8 March 2026.
+    const DAYS_EARLIER = 87 * 86_400_000;
+    const moved = (readings: readonly BehaviourObservation[], utcHour: number) => readings.map((reading) => {
+      const day = new Date(Date.parse(reading.observedAt) - DAYS_EARLIER).toISOString().slice(0, 10);
+      return { ...reading, observedAt: `${day}T${utcHour}:00:00.000Z` };
+    });
+    const startedAt = new Date(Date.parse(STARTED_AT) - DAYS_EARLIER).toISOString();
+    expect(compare(moved(steadyBaseline, 23), moved(postObservations, 22), startedAt).blockers).toEqual([]);
+    // The same hour in UTC is an hour apart at the gym.
+    expect(compare(moved(steadyBaseline, 22), moved(postObservations, 22), startedAt).blockers).toEqual(DIFFERS);
+  });
+
+  test('a side with no reading cannot be compared, and says so instead of differing', () => {
+    for (const result of [compare(steadyBaseline, []), compare([], postObservations)]) {
+      expect(result.blockers.filter((code) => code.startsWith('SERIES_TIMING'))).toEqual(['SERIES_TIMING_UNDEFINED']);
+    }
+  });
+
+  test('a reading left out of both series is not compared', () => {
+    // One session with readings on both sides of the start (D25), at another time of day.
+    const early = observation('early', 'session-split', '2026-05-31T23:00:00.000Z', 'occurrence');
+    const late = observation('late', 'session-split', '2026-06-01T01:00:00.000Z', 'counterexample');
+    const result = compare([...steadyBaseline, early], [...postObservations, late]);
+    expect(result.excluded.map(({ id }) => id).sort()).toEqual(['early', 'late']);
+    expect(result.blockers.filter((code) => code.startsWith('SERIES_TIMING'))).toEqual([]);
+  });
+
+  test('the check adds a blocker and leaves the comparison itself alone', () => {
+    const same = compare(steadyBaseline, postObservations);
+    expect(compare(steadyBaseline, after('07:00:00'))).toMatchObject({ singleCase: same.singleCase, transfer: same.transfer, blockers: DIFFERS });
+  });
+});
+
+// The whole of Bar v2 in one chain: a stored row, the converter, the engine (#3013, item 8119765726). Made-up readings.
+describe('a lesson under the approved v2 bar, read from its stored row', () => {
+  const stored = (parameters: unknown): LearningPolicyRow => ({
+    policy_id: 'policy-1', policy_kind: 'athlete_lesson', version: 1, parameters: JSON.parse(JSON.stringify(parameters)), citations: [],
+    ratified_by_account_id: 'account-owner-1', ratified_by_role: 'organization_admin', ratified_at: '2026-01-01T00:00:00.000Z',
+    status: 'active', supersedes_policy_id: null,
+  });
+  type Input = Parameters<typeof evaluateValidatedAthleteLesson>[0];
+  const judge = (change: Partial<Input> = {}) => {
+    const conversion = convertLessonBar(lessonBarInForce([stored(APPROVED_LESSON_POLICY_V2)]));
+    if (conversion.state !== 'converted') throw new Error(conversion.reasons.join(', '));
+    const { lessonPolicy, verdictPolicy, dualCriterionRule } = conversion.policies.behaviourLesson;
+    return evaluateValidatedAthleteLesson({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+      intervention, outcome, preObservations: steadyBaseline, postObservations, asOf: AS_OF, improvementDirection: 'decrease',
+      policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, dualCriterionRule,
+      ...change,
+    });
+  };
+  const evening = (readings: readonly BehaviourObservation[]) => readings.map((reading) => ({
+    ...reading, observedAt: reading.observedAt.replace('T10:', 'T22:'),
+  }));
+
+  test('a lesson that meets all of it, timing included, passes', () => {
+    expect(judge()).toMatchObject({ eligible: true, blockers: [] });
+  });
+
+  test.each<[string, Partial<Input>, string[]]>([
+    ['recorded at another time of day after the lesson', { postObservations: evening(postObservations) }, ['SERIES_TIMING_DIFFERS']],
+    ['recorded by another coach after it', { postObservations: postObservations.map((reading) => ({ ...reading, observerAccountId: 'coach-b' })) }, ['SERIES_OBSERVERS_DIFFER']],
+    ['already improving before it', { preObservations: improvingBaseline }, ['SCD_BASELINE_UNSTABLE']],
+    ['four sessions after it', { postObservations: postObservations.slice(1) }, ['SCD_PHASE_TOO_SHORT']],
+    ['a partial match', { outcome: { ...outcome, matchState: 'partial' } }, ['OUTCOME_MISS']],
+    ['no review', { outcome: null }, ['OUTCOME_NOT_HUMAN_REVIEWED']],
+    ['no recorded delivery', { intervention: { ...intervention, adherence: null } as unknown as PatternIntervention }, ['INTERVENTION_DELIVERY_UNRECORDED']],
+    ['a pattern that is not established', { patternState: 'CONTINUE_OBSERVING' }, ['PATTERN_NOT_ESTABLISHED']],
+    ['shown in the trained setting only', { postObservations: postObservations.map((reading) => ({ ...reading, taskContextKey: 'task-mitts' })) }, ['NO_TRANSFER_EVIDENCE']],
+  ])('%s: abstains, and says why', (_label, change, blockers) => {
+    const result = judge(change);
+    expect(result.eligible).toBe(false);
+    expect(result.blockers).toEqual(blockers);
+  });
+
+  // The engine takes no missing policy, so here the converter's refusal is the reason.
+  test.each<[string, LearningPolicyRow[], string]>([
+    ['no bar in force', [], 'NO_RATIFIED_BAR'],
+    ['a superseded bar', [{ ...stored(APPROVED_LESSON_POLICY_V2), status: 'superseded' }], 'NO_RATIFIED_BAR'],
+    ['a v1 bar on its own', [stored(APPROVED_ATHLETE_LESSON_V1)], 'ENGINE_FIELDS_MISSING'],
+  ])('%s: there is nothing to judge a lesson by, and the converter says why', (_label, rows, reason) => {
+    const conversion = convertLessonBar(lessonBarInForce(rows));
+    expect(conversion.state).toBe('refused');
+    expect(conversion.state === 'refused' && conversion.reasons[0]).toContain(reason);
   });
 });

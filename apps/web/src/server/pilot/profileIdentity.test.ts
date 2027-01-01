@@ -325,8 +325,7 @@ describe('the card', () => {
     );
 
     it('a family viewer whose only name is their account id is given the floor, not the id', () => {
-      // profileDb.staffDisplayName returns the account id when a login has no
-      // usable email stem -- for a parent, an email-shaped id.
+      // A second guard: profileDb.staffDisplayName no longer answers the id (A-016).
       const card = buildFightCard(
         { ...base, accountId: PARENT, fullName: PARENT, viewerAccountId: PARENT, viewerRole: 'parent' },
         now,

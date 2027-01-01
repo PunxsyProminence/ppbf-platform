@@ -374,6 +374,44 @@ cleanup gives a window the same token as the child's reports, and the trigger
 `pilot_behaviour_observations_windows_follow_athlete` deletes any window still naming the athlete
 when the athlete row goes. A window holds no free text: its drill or block is an id of the gym's
 own, its context one of a fixed list, and its times are the database's.
+Pose drafts (`pilot.behaviour_observations_drafts`, ALGO-POSE-SLICE-2) take the same token, and the
+cleanup clears the draft's video id with it, because the audit log keeps rows that hold a video id
+beside the athlete's id, and the clip's and run file's hashes, which another athlete's draft of the
+same clip also holds. A purged draft keeps everything else: the gym, behaviour, rule and model
+fields, the run's settings, the filmed day, its own times, the maker, the context and the task; its
+chances with their exact times and readings; and on the reports `observed_at` and their other
+times, the session day, the observer, the behaviour, context, task and attempt, and the draft and
+chance numbers. The chance times and `observed_at` still match another athlete's draft and reports
+from the same clip, which can lead back to the person through the audit log, so slice 10 (real
+footage) must clear or coarsen what links them first. The trigger
+`pilot_behaviour_observations_drafts_follow_athlete` deletes any draft still naming the athlete,
+with its chances, when the athlete row goes.
+The lists of options a coach asked for (`pilot.improvement_drafts`, ALGO-IMPROVE slice 12) get the same
+anonymous code as the athlete's reports. The cleanup also empties the limit rows, whose ids the audit log keeps
+beside the athlete's, the request key, and the links to the gap and the decision. It cuts the time each list
+was made to the day, because an outcome can be written at the same moment as its decision's audit row, which
+leads to the athlete. The writer (`improvementDrafts.ts`) builds each list from fixed key names, so it holds no
+name, stop rule or step typed in words, and the table refuses the known name and word keys, limit row ids under
+their known keys, and any text with a space in it, in the list and the confirmations (not in its other columns),
+so there is nothing to scrub in a list. A list names each drill and workout by its version, and a reader takes
+the name from that version. So the cleanup scrubs the person's name, across the gym, from three columns where a
+person typed it in the app, in that version and the ones after it: library drill names
+(`drill_library.name`), workout names (`workout_templates.name`) and steps named in words
+(`workout_template_items.free_text_drill`). It leaves the values the content import wrote as they are, also in a
+version where a coach edited something else, because their words are often surnames and nothing checks an import
+for a member's name. A value counts as typed when an in-app edit's audit row names its version and no imported
+version of its lineage holds the same value; so any change to an imported name, a letter's case or a word added,
+makes it typed, a value changed back to one an imported version holds is left, and with no audit table every match
+is scrubbed. A scrubbed current name that would equal another current name takes its own row's id. This step
+leaves: a part of the name under 3 letters, or a particle (de, van, of ...), standing alone (the whole name still
+goes as a phrase); a template step's coach note; a gym drill's own name (`pilot.drills`), an adopted copy of a
+library drill included; and a workout's name as copied when it is issued, into the issued workout
+(`pilot.workout_issues`) and its audit row. A purged list keeps the gym, the maker, the target,
+its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
+option went past it), counts of earlier work, the options and the outcome. The maker, the day and the option can
+still lead to the athlete's id through the audit log, which keeps the decision's medical status entry, so slice
+13, which writes the first outcome, must close that first. The trigger `pilot_improvement_drafts_follow_athlete`
+deletes any list still naming the athlete when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,
@@ -751,11 +789,6 @@ live:
 - assigning or transferring the gym's admin seat to or from a deleted login, and granting or
   revoking master SHADOW access on one (`promoteAccountToOrganizationAdmin`,
   `transferOrganizationAdmin`, `setAccountMasterShadowAccess`).
-- the platform owner's athlete-shell route (`createAthleteAccount`, `auth.ts`): naming a deleted
-  login as the new `account_id`, in any organization, or an athlete record a deleted login still
-  holds (the second with the same message as mode `create` above). It only ever inserted, so it
-  never wrote to a deleted login; it answered "already exists" or "already linked" without saying
-  why;
 - the stranded-guardian repair (`repairStrandedGuardianAuthProvider`), which made a deleted login
   matchable by Microsoft sign-in again;
 - the platform-owner bootstrap (`createOrUpdateMicrosoftPlatformOwnerAccount`), whose upsert set a

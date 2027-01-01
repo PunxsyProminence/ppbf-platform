@@ -1,0 +1,10 @@
+{
+ "head": "ae166f3c4c990d2af77f49bd4a070e4862677c2c",
+ "pick": "moments",
+ "result": "CONFIRMED",
+ "near": {
+  "moments": 0.6766277777777778,
+  "likelihood": 0.6757222222222222
+ },
+ "ahead": 0.0009055555555555556
+}

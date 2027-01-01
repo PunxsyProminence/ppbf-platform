@@ -142,6 +142,58 @@ test('a term nobody has written about leaves no expander behind', async () => {
   expect(screen.getByText('Rear foot stays flat through the cross.')).toBeTruthy();
 });
 
+test('a gap that can take a start day carries its control, showing the stored day; another gap carries none (SHADOW-SD-1)', async () => {
+  const base = mockFetch({}, [GAP, { ...GAP, gap_id: 'gap-other', gap_description: 'Filed by hand.' }]);
+  await renderWithAthlete(jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+    String(input).includes('/progression/gap-outcomes')
+      ? { ok: true, status: 200, json: async () => ({ items: [{
+        gap_id: GAP.gap_id, outcome: 'unassessed', reasons: ['TOO_FEW_AFTER_POINTS'], measure: 'energy', baseline: [], after: [],
+        evaluation_day: '2026-12-01', start_day: '2026-12-05', start_day_version: 1, start_day_changed: false,
+        can_record_start_day: true, change_pending: false, checks: null,
+      }], read_by_account_id: 'acct-made-up' }) } as Response
+      : base(input, init)
+  )));
+
+  expect(await screen.findByText(/^Start day: December 5, 2026\./)).toBeTruthy();
+  expect(screen.getAllByText('First day the work was done')).toHaveLength(1);
+  expect((screen.getByLabelText(`First day the work was done: ${GAP.gap_description}`) as HTMLInputElement).value).toBe('2026-12-05');
+  expect(screen.getByTestId(`gap-start-day-${GAP.gap_id}`).getAttribute('data-surface')).toBe('kiosk');
+});
+
+test('a rule gap carries its before and after readings above the start day; a gap filed by hand carries none, and a read that did not come back is said (SIA-11)', async () => {
+  const base = mockFetch({}, [GAP, { ...GAP, gap_id: 'gap-other', gap_description: 'Filed by hand.' }]);
+  let status = 200;
+  await renderWithAthlete(jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/progression/gap-outcomes')) {
+      return { ok: status === 200, status, json: async () => ({ items: [{
+        gap_id: GAP.gap_id, outcome: 'unassessed', reasons: ['NOT_DELIVERED'], measure: 'energy', baseline: [], after: [],
+        evaluation_day: '2026-12-01', start_day: null, start_day_version: 0, start_day_changed: false,
+        can_record_start_day: true, change_pending: false, checks: null,
+      }], read_by_account_id: 'acct-made-up' }) } as Response;
+    }
+    return base(input, init);
+  }));
+
+  const summary = await screen.findByText('Not assessed. No coach-recorded start day yet.');
+  expect(screen.getAllByRole('heading', { level: 3, name: 'Readings before and after' })).toHaveLength(1);
+  const control = screen.getByTestId(`gap-start-day-${GAP.gap_id}`);
+  expect(summary.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // On the page, and empty, before the line is written into it.
+  const notice = screen.getByTestId('gap-results-notice');
+  expect(notice.textContent).toBe('');
+  expect(notice.getAttribute('role')).toBe('status');
+  expect(notice.closest('[data-surface="kiosk"]')).not.toBe(notice);
+  status = 500;
+  await act(async () => { fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-002' } }); });
+  await waitFor(() => expect(screen.getByTestId('gap-results-notice').textContent).toBe('The before and after readings could not be read.'));
+  expect(screen.getByTestId('gap-results-notice')).toBe(notice);
+  expect(screen.queryByText('Not assessed. No coach-recorded start day yet.')).toBeNull();
+  // One read, one failure line on the page.
+  expect(screen.getAllByText(/could not be read\./)).toHaveLength(1);
+});
+
 test('the coach can reach the surface where a rabbit hole is written', async () => {
   await renderWithAthlete(mockFetch({}));
 
@@ -2476,7 +2528,7 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
 
   /** The card an assignment renders in, found from its name. */
   function cardOf(name: string): HTMLElement {
-    const card = screen.getByText(name).closest('.mat-leather');
+    const card = screen.getByText(name).closest('.mat-leather, .bag');
     if (!(card instanceof HTMLElement)) throw new Error(`no card for ${name}`);
     return card;
   }
@@ -3445,11 +3497,11 @@ describe('recovery homework on the coach page', () => {
     // It names the work and promises no one: an adult's guardian link has
     // ended, and some athletes have no linked guardian.
     expect(tags[0].textContent).toBe('Recovery homework');
-    const recoveryCard = tags[0].closest('.mat-leather') as HTMLElement;
+    const recoveryCard = tags[0].closest('.mat-leather, .bag') as HTMLElement;
     expect(within(recoveryCard).getByText('Breathing walk')).toBeTruthy();
     await waitFor(() => expect(within(recoveryCard).getByText('Completions')).toBeTruthy());
 
-    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather') as HTMLElement;
+    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(otherCard).queryByTestId('coach-recovery-homework')).toBeNull();
   });
 
@@ -3494,11 +3546,11 @@ describe('recovery homework on the coach page', () => {
     const tags = screen.getAllByTestId('coach-life-skill-homework');
     expect(tags).toHaveLength(1);
     expect(tags[0].textContent).toBe('Life-skill homework');
-    const lifeCard = tags[0].closest('.mat-leather') as HTMLElement;
+    const lifeCard = tags[0].closest('.mat-leather, .bag') as HTMLElement;
     expect(within(lifeCard).getByText('Reset breath')).toBeTruthy();
     expect(within(lifeCard).queryByTestId('coach-recovery-homework')).toBeNull();
     for (const name of ['Breathing walk', 'Pivot drill']) {
-      const card = screen.getByText(name).closest('.mat-leather') as HTMLElement;
+      const card = screen.getByText(name).closest('.mat-leather, .bag') as HTMLElement;
       expect(within(card).queryByTestId('coach-life-skill-homework')).toBeNull();
     }
   });
@@ -3806,7 +3858,7 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
   test('a disputed completion offers Verify only; the press goes through the same call and the row then reads Verified', async () => {
     const { posts } = start([row('c-disp', 'disputed', 5)]);
     await open();
-    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(card).queryByRole('button', { name: 'Dispute' })).toBeNull();
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Verify' })); });
     await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-disp', athlete_id: 'athlete-001', verify: true, verified: true }]));
@@ -3824,7 +3876,7 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
   test('a wrong Verify is taken back: Dispute on a verified row posts verified:false and the row reads Disputed (22C-F2)', async () => {
     const { posts } = start([row('c-v', 'verified', 4)]);
     await open();
-    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(card).queryByRole('button', { name: 'Verify' })).toBeNull();
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Dispute' })); });
     await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-v', athlete_id: 'athlete-001', verify: true, verified: false }]));

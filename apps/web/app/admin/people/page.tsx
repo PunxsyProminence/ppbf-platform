@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -19,6 +19,7 @@ import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pil
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
 import { numberSameNames } from '@/src/shared/coachDisplayName';
+import { isGuardianRoleWordOnly } from '@/src/shared/guardianRoleWords';
 import { STAFF_LIST_NAME_FLOOR, staffListNameFor } from '@/src/shared/staffListNames';
 import {
   STAFF_DISPLAY_NAME_MAX,
@@ -29,6 +30,9 @@ import GymOfficeSafetyStrip from '@/components/GymOfficeSafetyStrip';
 import OnTheFloorStaffLine from '@/components/OnTheFloorStaffLine';
 import { BUILDING } from '@/components/buildingMap';
 import { JOB_BARS } from '@/components/jobBars';
+import { useRoomLook } from '@/components/look/roomLook';
+import FrontDeskRoom from './FrontDeskRoom';
+import s from './FrontDesk.module.css';
 
 /**
  * AS10-2b (lane AS-10; app scrub OFF-05; plan #2018 Q4 A, Q19 A). The office pages that the
@@ -79,6 +83,8 @@ interface Member {
   membership_active: boolean;
   /** The name the gym typed (Q1 part B), or null. Absent from an older server. */
   staff_display_name?: string | null;
+  /** On a guardian's row: the name the gym recorded for them, or null. Absent from an older server. */
+  guardian_recorded_name?: string | null;
   /** When the account was added; tells apart two coaches whose names read the same. */
   created_at?: string | null;
 }
@@ -393,6 +399,24 @@ function roleLabel(role: string): string {
 }
 
 /**
+ * The name a roster row has, or null. A guardian: the name the gym recorded
+ * (first, as in the session bar), else the name the login gives unless that is
+ * only a role word (guardian@); never an athlete's roster name, even when the
+ * row carries an athlete_id. Anyone else: the athlete's roster name, else for
+ * an adult what staffListNameFor reads (the typed staff name, else the name the
+ * login gives). An athlete is never named from a login. Never the sign-in
+ * address or the account id (OD-2026-10-06-025).
+ */
+function recordedNameFor(member: Member, athlete: RosterAthlete | undefined): string | null {
+  const guardian = member.role === 'parent';
+  const recorded = (guardian ? member.guardian_recorded_name : athlete?.full_name)?.trim();
+  if (recorded) return recorded;
+  if (member.role === 'athlete') return null;
+  const name = staffListNameFor(member);
+  return name === STAFF_LIST_NAME_FLOOR || (guardian && isGuardianRoleWordOnly(name)) ? null : name;
+}
+
+/**
  * Describes whether a person can actually sign in AND see the thing their role
  * exists for, which is the question an admin is really asking when they look
  * at this list. A row can exist and still be unusable in several very
@@ -511,6 +535,7 @@ function PeopleConsoleContent({
   // Read once from the address. Nothing behind RoleSessionGate renders on the
   // server, so this first render is already the browser's.
   const [tab, setTab] = useState<Tab>(tabFromAddress);
+  const desk = useRoomLook('frontDesk') === 'new';
   const [members, setMembers] = useState<Member[]>([]);
   // False until the staff read answers: an unread list is not an empty gym.
   const [membersAvailable, setMembersAvailable] = useState(false);
@@ -629,6 +654,9 @@ function PeopleConsoleContent({
 
   // The plaintext activation code exists only in this response and is shown
   // once; only its hash is persisted server-side.
+  // The slip is at the top of the page and the button that makes it can be far
+  // down the list, so a new one is brought into sight and gets the focus.
+  const slipHeading = useRef<HTMLHeadingElement>(null);
   const [createdAthlete, setCreatedAthlete] = useState<{
     accountId: string;
     activationCode: string;
@@ -636,11 +664,16 @@ function PeopleConsoleContent({
     /** The roster record the code's login is for, so the next steps can name it; null when this page cannot tell. */
     athleteId: string | null;
   } | null>(null);
+  useEffect(() => {
+    if (createdAthlete) slipHeading.current?.focus();
+  }, [createdAthlete]);
 
   // Resolves to the guardian links this read returned, or null when it gave
   // none, for a caller that must check the fresh links (the guardian remove).
   // keepOnFailure: the re-read after a lost reply (ADMINRECS-1, 32B-F4). A
-  // failed re-read then leaves the list already on screen as it was.
+  // failed re-read then leaves the list already on screen as it was, but a
+  // roster it could not read still counts as unread: that list may hold an
+  // athlete the kept roster does not name.
   const load = useCallback(async (keepOnFailure = false): Promise<GuardianLink[] | null> => {
     if (!keepOnFailure) setError('');
     // Whether THIS call replaced the roster. A reload that fails part way must
@@ -648,6 +681,15 @@ function PeopleConsoleContent({
     // record-ID suggestion is worked out from it, and a stale one names the id
     // an admin has just used as the gym's next free one.
     let rosterRefreshed = false;
+    // An unread roster takes the athlete rows' account controls away. Whatever
+    // was armed is dropped, so none comes back armed when the roster returns.
+    const rosterUnread = () => {
+      setRosterAvailable(false);
+      setCodeArmedId(null);
+      setRevokeArmedId(null);
+      setDeactivateArmedId(null);
+      setResetArmedId(null);
+    };
     try {
       const [membersResponse, rosterResponse] = await Promise.all([
         fetch(`${apiBase()}/api/pilot/admin/staff`, { method: 'GET', credentials: 'include' }),
@@ -671,8 +713,8 @@ function PeopleConsoleContent({
         setRoster(rosterPayload.items || []);
         setRosterAvailable(true);
         rosterRefreshed = true;
-      } else if (!keepOnFailure) {
-        setRosterAvailable(false);
+      } else {
+        rosterUnread();
       }
 
       const membersPayload = (await membersResponse.json().catch(() => ({}))) as {
@@ -726,13 +768,13 @@ function PeopleConsoleContent({
       }
       return null;
     } catch (loadError) {
-      if (keepOnFailure) return null;
-      // A rejected request (the network, not a refusal) lands here without the
-      // roster having been read at all. Same treatment as a refused roster
+      // A rejected request (the network, not a refusal), of either read, lands
+      // here before the roster was taken. Same treatment as a refused roster
       // read: unavailable, which is what it is for this load.
       if (!rosterRefreshed) {
-        setRosterAvailable(false);
+        rosterUnread();
       }
+      if (keepOnFailure) return null;
       setMembersAvailable(false);
       setError(loadError instanceof Error ? loadError.message : 'Unable to load your gym roster');
       return null;
@@ -822,29 +864,36 @@ function PeopleConsoleContent({
       ? 'There are no athlete records in your gym yet. Add the athlete first, then invite their guardian.'
       : null;
 
+  const rosterNoticeShown = !loading && !rosterAvailable && members.some((member) => member.role === 'athlete');
+
   const rosterById = useMemo(() => new Map(roster.map((athlete) => [athlete.athlete_id, athlete])), [roster]);
-  // The athlete's roster name for a login row, else the login id (F-110).
-  /* A person by name in this page's lines and labels, never by account id
-     (UXB-12). An athlete is named from the roster; an adult by the address
-     they sign in with, the only name this page holds for them. PROPOSED
-     fallback wording. */
-  const personLabel = (accountId: string): string => {
-    const member = members.find((item) => item.account_id === accountId);
-    // A roster that could not be read leaves the athlete's login id: on an
-    // account action it is the only thing that tells two athletes apart (F-110, #1693).
-    if (member?.athlete_id) return rosterById.get(member.athlete_id)?.full_name?.trim() || member.account_id;
-    return member?.login_email || 'Account with no sign-in address';
-  };
+  /* A person in this page's rows, lines and control labels: their name, else
+     their role and that no name is held. Never the sign-in address or the
+     account id (OD-2026-10-06-025). Rows that read the same are numbered, and
+     dated by when the account was added (numberSameNames). */
+  const personLabels = useMemo(() => {
+    const labels = numberSameNames(members.map((member) => {
+      const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
+      // A roster that could not be read is not a name nobody recorded.
+      const missing = member.role === 'athlete' && !rosterAvailable ? 'name could not be read' : 'name not recorded';
+      return {
+        name: recordedNameFor(member, athlete) ?? `${roleLabel(member.role)}, ${missing}`,
+        added: formatGymDateShort(member.created_at),
+      };
+    }));
+    return new Map(members.map((member, index) => [member.account_id, labels[index]]));
+  }, [members, rosterById, rosterAvailable]);
+  const personLabel = (accountId: string): string => personLabels.get(accountId) ?? 'Name not recorded';
 
   /*
    * FIND A PERSON ON THE ROSTER (lane AS-10, PR AS10-2a; app scrub OFF-06): a
    * box and a role filter, in Athlete Records' own pattern. They only narrow
    * what is shown; nothing is re-read.
    *
-   * The box searches what the row itself shows -- the person's name or sign-in
-   * address and the staff name the gym typed -- plus a PIN athlete's sign-in
-   * ID, which is what the athlete types at the tablet. It does not search an
-   * id or address the row does not show.
+   * The box searches the person's name and the staff name the gym typed, an
+   * adult's sign-in address (not shown on the row), and a PIN athlete's sign-in
+   * ID, which is what the athlete types at the tablet. A row with no name is
+   * not found by the words standing in for one.
    */
   // The roles present, by the Role column's own words ("Gym Admin" covers both
   // admin names), in the roster's order.
@@ -856,8 +905,9 @@ function PeopleConsoleContent({
     const needle = find.trim().toLowerCase();
     if (!needle) return true;
     const shown: Array<string | null | undefined> = [member.staff_display_name];
-    // Not the "no sign-in address" stand-in: that is not something to find a person by.
-    if (member.athlete_id || member.login_email) shown.push(personLabel(member.account_id));
+    const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
+    if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
+    if (member.role !== 'athlete') shown.push(member.login_email);
     if (member.auth_provider === 'ppbf_local' && member.role === 'athlete') shown.push(member.account_id);
     return shown.some((text) => typeof text === 'string' && text.toLowerCase().includes(needle));
   };
@@ -1251,13 +1301,12 @@ function PeopleConsoleContent({
         throw new Error(payload.error || 'Could not move that guardian');
       }
 
-      const oldLogin = personLabel(accountId);
       const movedTo = moveEmail.trim();
       setPendingMove(null);
       setMoveEmail('');
       setNotice(
         `Moved to ${movedTo}. Nothing was sent to them: tell the family to ask for a sign-in link at that address.`
-        + (payload.old_login_switched_off ? ` The old sign-in${oldLogin.includes('@') ? `, ${oldLogin},` : ''} is switched off.` : ''),
+        + (payload.old_login_switched_off ? ' The old sign-in is switched off.' : ''),
       );
       await load();
     } catch (moveError) {
@@ -1698,87 +1747,68 @@ function PeopleConsoleContent({
     }
   }
 
-  return (
-    /* ge-frontoffice: Golden Era Visual 007 scope. This class is the ONLY
-       change on this route -- the plank wall, the nameplate tab plaques, the
-       screwed register frame and the ruled paper all live in scoped CSS under
-       .ge-frontoffice in design-system/current/ppbf-golden-era.css, so every
-       control, gate and role check on this console is untouched. It sits on
-       the authorised console only: WrongRoleNotice and the loading state stay
-       outside the scope on purpose. */
-    <main className="ge-frontoffice room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
-        <header className="relative mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          {/* The desk lamp over the roster. .lamp draws the shade and the pool
-              of light under it, and had no app usage at all. */}
-          <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
-          <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
-            <div>
-              <p className="t-eyebrow">People</p>
-              <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Gym Office</h1>
-              <p className="t-body mt-[var(--s3)]">
-                Add coaches and staff, and create athlete sign-ins. A volunteer&rsquo;s sign-in is given here;
-                their volunteer record is kept on <Link href="/admin/volunteer-management" className="underline">Volunteers</Link>.
-                {organizationName && (
-                  <>
-                    {' '}Gym: <span className="t-data text-[color:var(--bone-100)]">{organizationName}</span>
-                  </>
-                )}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-[var(--s3)]">
-              {/* Board members are appointed to a seat, not added to the gym
-                  roster, so the two surfaces are separate. Only an
-                  organization admin reaches this markup -- a platform owner is
-                  shown WrongRoleNotice before the console renders. */}
-              <Link href="/admin/board-seats" className="btn btn--ghost">
-                Board Seats
-              </Link>
-              <Link href="/admin" className="btn btn--ghost">
-                Capabilities
-              </Link>
-              {/* What is left before the gym's first class (lane AS-10, OFF-09). */}
-              <Link href="/admin/setup" className="btn btn--ghost">
-                Gym Setup
-              </Link>
-            </div>
-          </div>
-          <nav aria-label="Office pages" className="mt-[var(--s5)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s4)]">
-            {OFFICE_PAGES.map((section, index) => (
-              <div key={section.label} role="group" aria-labelledby={`office-pages-${index}`}>
-                <h2 id={`office-pages-${index}`} className="t-eyebrow">{section.label}</h2>
-                <ul className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
-                  {section.links.map((link) => (
-                    <li key={link.href}>
-                      <Link href={link.href} className="btn btn--ghost">
-                        {link.label}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+  /* The parts of the page, drawn once and laid out by whichever look is on. */
+  const intro = (
+    <>
+      Add coaches and staff, and create athlete sign-ins. A volunteer&rsquo;s sign-in is given here;
+      their volunteer record is kept on <Link href="/admin/volunteer-management" className="underline">Volunteers</Link>.
+      {organizationName && (
+        <>
+          {' '}Gym: <span className="t-data text-[color:var(--bone-100)]">{organizationName}</span>
+        </>
+      )}
+    </>
+  );
+  const deskLinks = (
+    <>
+      {/* Board members are appointed to a seat, not added to the gym
+          roster, so the two surfaces are separate. Only an
+          organization admin reaches this markup -- a platform owner is
+          shown WrongRoleNotice before the console renders. */}
+      <Link href="/admin/board-seats" className="btn btn--ghost">
+        Board Seats
+      </Link>
+      <Link href="/admin" className="btn btn--ghost">
+        Capabilities
+      </Link>
+      {/* What is left before the gym's first class (lane AS-10, OFF-09). */}
+      <Link href="/admin/setup" className="btn btn--ghost">
+        Gym Setup
+      </Link>
+    </>
+  );
+  const officePages = (
+    <nav aria-label="Office pages" className="mt-[var(--s5)] flex flex-wrap gap-x-[var(--s6)] gap-y-[var(--s4)]">
+      {OFFICE_PAGES.map((section, index) => (
+        <div key={section.label} role="group" aria-labelledby={`office-pages-${index}`}>
+          <h2 id={`office-pages-${index}`} className="t-eyebrow">{section.label}</h2>
+          <ul className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
+            {section.links.map((link) => (
+              <li key={link.href}>
+                <Link href={link.href} className="btn btn--ghost">
+                  {link.label}
+                </Link>
+              </li>
             ))}
-            <ul className="flex basis-full flex-wrap gap-[var(--s3)]">
-              {OFFICE_PAGES_UNSECTIONED.map((link) => (
-                <li key={link.href}>
-                  <Link href={link.href} className="btn btn--ghost">
-                    {link.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        </header>
-
-        {/* The admin's morning safety check, from home (lane U2, audit UX-A A-2). */}
-        <GymOfficeSafetyStrip />
-
-        {/* Who is on the floor now (lane W4-3, FN-3; Jason Q3.3 A): names only, read once on open. */}
-        <OnTheFloorStaffLine />
-
+          </ul>
+        </div>
+      ))}
+      <ul className="flex basis-full flex-wrap gap-[var(--s3)]">
+        {OFFICE_PAGES_UNSECTIONED.map((link) => (
+          <li key={link.href}>
+            <Link href={link.href} className="btn btn--ghost">
+              {link.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+  const work = (
+      <>
         {/* The plaintext code is intentionally shown once. */}
         {createdAthlete && (
-          <section className="frame">
+          <section className={desk ? s.slip : 'frame'}>
             <span className="rivet rivet--tl" />
             <span className="rivet rivet--tr" />
             <span className="rivet rivet--bl" />
@@ -1786,7 +1816,9 @@ function PeopleConsoleContent({
             <div className="frame-in mat-leather p-[var(--s5)]">
               <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                 <div>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabel(createdAthlete.accountId)}</h2>
+                  <h2 ref={slipHeading} tabIndex={-1} className="t-command" style={{ fontSize: 'var(--t-lg)', scrollMarginTop: 'min(280px, 40vh)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
+                    // A login just made is not on the member list this page holds yet.
+                    ?? (rosterById.get(createdAthlete.athleteId ?? '')?.full_name?.trim() || 'this athlete')}</h2>
                   <p className="t-body mt-[var(--s2)]">
                     Tell them these two things. They will have to choose their own PIN the first time they sign in, and
                     you will never see what they pick.
@@ -1797,7 +1829,7 @@ function PeopleConsoleContent({
                 </button>
               </div>
 
-              <dl className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2">
+              <dl data-own={desk ? true : undefined} className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2">
                 <div className="mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)]">
                   <dt className="t-label">Sign-in ID</dt>
                   <dd className="t-data t-data--lg mt-[var(--s2)]">{createdAthlete.accountId}</dd>
@@ -1852,7 +1884,10 @@ function PeopleConsoleContent({
           </div>
         )}
 
-        <nav className="mat-leather flex flex-wrap gap-[var(--s2)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s2)]">
+        <nav
+          data-own={desk ? true : undefined}
+          className={desk ? s.tabs : 'mat-leather flex flex-wrap gap-[var(--s2)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s2)]'}
+        >
           {([
             ['people', `Everyone${members.length ? ` (${members.length})` : ''}`],
             ['invite-staff', 'Add Coach, Staff Or Guardian'],
@@ -1862,7 +1897,8 @@ function PeopleConsoleContent({
               key={key}
               type="button"
               onClick={() => setTab(key)}
-              className={`min-h-[44px] flex-1 rounded-[var(--r-md)] border px-[var(--s4)] text-[length:var(--t-sm)] font-bold uppercase tracking-[0.1em] transition ${
+              aria-current={desk && tab === key ? 'true' : undefined}
+              className={desk ? s.tab : `min-h-[44px] flex-1 rounded-[var(--r-md)] border px-[var(--s4)] text-[length:var(--t-sm)] font-bold uppercase tracking-[0.1em] transition ${
                 tab === key
                   ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
                   : 'border-transparent bg-transparent text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
@@ -1885,8 +1921,9 @@ function PeopleConsoleContent({
                 </p>
                 <p className="t-body mt-[var(--s2)]">
                   Signed in, {strandedGuardians.length === 1 ? 'this account shows' : 'these accounts show'} no
-                  children at all. Add the same email address again on “Add Coach, Staff Or Guardian”, choose
-                  Parent / Guardian, and name their athlete.
+                  children at all. Ask the guardian which email address this login uses, then add that same address
+                  again on “Add Coach, Staff Or Guardian” (a different one makes a second login), choose Parent /
+                  Guardian, and name their athlete.
                   {/* staffProvisioning refuses an address held by a ppbf_local login.
                       Said only where the row draws Repair Sign-In. */}
                   {microsoftSession && strandedGuardians.some(canRepairSignIn)
@@ -1895,7 +1932,7 @@ function PeopleConsoleContent({
                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                   {strandedGuardians.map((guardian) => (
                     <li key={guardian.account_id} className="t-data truncate">
-                      {guardian.login_email || guardian.account_id}
+                      {personLabel(guardian.account_id)}
                     </li>
                   ))}
                 </ul>
@@ -1912,6 +1949,18 @@ function PeopleConsoleContent({
               </p>
             )}
 
+            {/* Always mounted, so a screen reader hears the sentence arrive. */}
+            <p
+              role="status"
+              className={rosterNoticeShown
+                ? 'mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]'
+                : 'sr-only'}
+            >
+              {rosterNoticeShown
+                ? 'The athlete roster could not be read, so athlete rows offer no new activation code, sign-out, deactivate, reactivate or Microsoft sign-in reset. Reload the page to try again.'
+                : ''}
+            </p>
+
             {pendingAthletes.length > 0 && (
               <div className="mat-leather--raised rounded-[var(--r-md)] border border-[color:var(--restricted)] p-[var(--s4)]">
                 <p className="flex flex-wrap items-center gap-[var(--s3)]">
@@ -1921,13 +1970,13 @@ function PeopleConsoleContent({
                   </span>
                 </p>
                 <p className="t-body mt-[var(--s2)]">
-                  Give them their sign-in ID and one-time activation code. If they have forgotten
-                  where they are, “Issue New Activation Code” revokes the old credential and sessions.
+                  Give them their sign-in ID and one-time activation code.
+                  {rosterAvailable && ' If they have forgotten where they are, “Issue New Activation Code” revokes the old credential and sessions.'}
                 </p>
               </div>
             )}
 
-            <div className="frame">
+            <div className={desk ? s.roster : 'frame'}>
               <span className="rivet rivet--tl" />
               <span className="rivet rivet--tr" />
               <span className="rivet rivet--bl" />
@@ -1938,7 +1987,7 @@ function PeopleConsoleContent({
                   what an office keeps a register on. .pap rides along because
                   .mat-paper restates the t-* inks for a light ground and .pap
                   restates the .empty ones, and the empty roster lives here. */}
-              <div className="frame-in mat-paper pap">
+              <div className={desk ? undefined : 'frame-in mat-paper pap'}>
               {loading ? (
                 <p className="t-body p-[var(--s5)]">Loading your gym roster...</p>
               ) : members.length === 0 && !membersAvailable ? (
@@ -2005,8 +2054,10 @@ function PeopleConsoleContent({
                 {/* The scroller is a child of .frame-in, which sets
                    overflow:hidden unlayered -- a layered overflow-x utility on
                    the same element would never win. */}
-                <div className="overflow-x-auto">
-                <table className="ledger">
+                {/* In the new look the same table is a rack of time cards (FrontDesk.module.css). Its roles are
+                    written out because a browser drops them from a table that is not laid out as one. */}
+                <div className={desk ? undefined : 'overflow-x-auto'}>
+                <table role="table" className={desk ? s.rack : 'ledger'}>
                   {/* The caption is as wide as the table, and the table scrolls
                      inside this box at phone widths, so the title was cut off
                      at the screen edge (#1482 item 5). The text stays put while
@@ -2022,19 +2073,19 @@ function PeopleConsoleContent({
                             : ''}`}
                     </span>
                   </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Person</th>
-                      <th scope="col">Role</th>
-                      <th scope="col">Sign-in</th>
-                      <th scope="col">Sees</th>
-                      <th scope="col">Actions</th>
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th role="columnheader" scope="col">Person</th>
+                      <th role="columnheader" scope="col">Role</th>
+                      <th role="columnheader" scope="col">Sign-in</th>
+                      <th role="columnheader" scope="col">Sees</th>
+                      <th role="columnheader" scope="col">Actions</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody role="rowgroup">
                   {matchingIds.size === 0 && (
-                    <tr>
-                      <td colSpan={5}>
+                    <tr role="row" data-paper={desk ? true : undefined}>
+                      <td role="cell" colSpan={5}>
                         {rosterRole === 'all'
                           ? 'No one on the roster matches. Clear the box to see everyone.'
                           : 'No one on the roster matches. Clear the box or choose All roles.'}
@@ -2048,10 +2099,13 @@ function PeopleConsoleContent({
                     const status = signInStatus(member, linkCount, microsoftSession);
                     const isDeactivatable = canSwitchSignIn(member);
                     const isSwitchedOff = isSwitchedOffRow(member);
+                    // Without the roster an athlete row cannot say who it is,
+                    // so it offers no new code, sign-out, deactivate, reactivate or Microsoft reset.
+                    const unidentified = member.role === 'athlete' && !rosterAvailable;
 
                     return (
-                      <tr key={member.account_id}>
-                        <td>
+                      <tr key={member.account_id} role="row" data-paper={desk ? true : undefined}>
+                        <td role="cell" data-what="Person">
                           <span className="font-bold">{personLabel(member.account_id)}</span>
                           {canCarryStaffDisplayName(member.role) && (
                             <div className="mt-[var(--s1)] text-[length:var(--t-xs)]">
@@ -2133,8 +2187,8 @@ function PeopleConsoleContent({
                             </div>
                           )}
                         </td>
-                        <td>{roleLabel(member.role)}</td>
-                        <td>
+                        <td role="cell" data-what="Role">{roleLabel(member.role)}</td>
+                        <td role="cell" data-what="Sign-in">
                           <span
                             className={`badge ${
                               status.tone === 'ok' ? 'badge--cleared' : 'badge--restricted'
@@ -2144,7 +2198,7 @@ function PeopleConsoleContent({
                             {status.label}
                           </span>
                         </td>
-                        <td>
+                        <td role="cell" data-what="Sees">
                           {/* Exactly which children this adult can open. A
                               guardian row without it says nothing about the
                               only thing the account does. */}
@@ -2294,23 +2348,23 @@ function PeopleConsoleContent({
                             <p className="max-w-[34ch]">
                               {isOldPinLogin(member)
                                 ? microsoftSession && canRepairSignIn(member)
-                                  ? 'This guardian resolves no children. Use Repair Sign-In first, then invite the same'
-                                    + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete.'
+                                  ? 'This guardian resolves no children. Use Repair Sign-In first. Then ask them which email address this'
+                                    + ' login uses, add that same one on “Add Coach, Staff Or Guardian” and name the athlete.'
                                   : 'This guardian resolves no children.'
-                                : 'This guardian resolves no children, so they sign in to an empty page. Invite the same'
-                                  + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete to'
-                                  + ' repair it.'}
+                                : 'This guardian resolves no children, so they sign in to an empty page. Ask them which email address this'
+                                  + ' login uses, then add that same one on “Add Coach, Staff Or Guardian” and name the'
+                                  + ' athlete to repair it.'}
                             </p>
                           )}
                         </td>
 
-                        <td>
+                        <td role="cell" data-what="Actions">
                           <div className="flex flex-col items-start gap-[var(--s2)]">
                             {/* Not while a switched-off athlete's row shows
                                 Reactivate (OD-2026-11-19-025, Overwatch Q2 A):
                                 Reactivate is the way back on. The server still
                                 lets the gym admin issue a code. */}
-                            {rowStillOffers(member, 'code') && (codeArmedId === member.account_id ? (
+                            {!unidentified && rowStillOffers(member, 'code') && (codeArmedId === member.account_id ? (
                               <>
                                 <p className="max-w-[34ch]">
                                   {/* Named as the office knows them: the roster's name for
@@ -2365,7 +2419,7 @@ function PeopleConsoleContent({
                                 every session and took the membership off, so
                                 the route refuses it, and its "Their sign-in
                                 still works" would be false. */}
-                            {!rowStillOffers(member, 'signOut') ? null : revokeArmedId === member.account_id ? (
+                            {unidentified || !rowStillOffers(member, 'signOut') ? null : revokeArmedId === member.account_id ? (
                               <>
                                 <p className="max-w-[34ch]">
                                   Signs {personLabel(member.account_id)} out on every device now. Their sign-in
@@ -2408,7 +2462,7 @@ function PeopleConsoleContent({
                                 an athlete who has activated. Admins, guardians
                                 and an athlete awaiting activation have no
                                 switch here. */}
-                            {isDeactivatable && (
+                            {isDeactivatable && !unidentified && (
                               isSwitchedOff ? (
                                 <button
                                   type="button"
@@ -2460,7 +2514,7 @@ function PeopleConsoleContent({
 
                             {/* Not on the admin's own row: the route refuses
                                 it, and an admin who can sign in is linked. */}
-                            {microsoftSession && canResetMicrosoft(member) && ownAccountId !== null
+                            {microsoftSession && canResetMicrosoft(member) && !unidentified && ownAccountId !== null
                               && member.account_id !== ownAccountId && (
                               resetArmedId === member.account_id ? (
                                 <>
@@ -2690,7 +2744,7 @@ function PeopleConsoleContent({
                 </legend>
                 <p className="t-body">
                   A guardian sees only the athletes named here, and this is the only screen that links them. To give a
-                  guardian a second child, add the same email address again and choose the other athlete.
+                  guardian a second child, enter the email address their login already uses and choose the other athlete.
                 </p>
 
                 <div className="field">
@@ -2804,7 +2858,7 @@ function PeopleConsoleContent({
         )}
 
         {tab === 'add-athlete' && (
-          <form onSubmit={addAthlete} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <form data-kept="" onSubmit={addAthlete} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
             <div>
               <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Add an athlete</h2>
               <p className="t-body mt-[var(--s3)]">
@@ -3191,6 +3245,58 @@ function PeopleConsoleContent({
             </button>
           </form>
         )}
+      </>
+  );
+
+  if (desk) {
+    return (
+      <FrontDeskRoom
+        intro={intro}
+        links={deskLinks}
+        today={<><GymOfficeSafetyStrip /><OnTheFloorStaffLine /></>}
+        officePages={officePages}
+      >
+        {work}
+      </FrontDeskRoom>
+    );
+  }
+
+  return (
+    /* ge-frontoffice: Golden Era Visual 007 scope. This class is the ONLY
+       change on this route -- the plank wall, the nameplate tab plaques, the
+       screwed register frame and the ruled paper all live in scoped CSS under
+       .ge-frontoffice in design-system/current/ppbf-golden-era.css, so every
+       control, gate and role check on this console is untouched. It sits on
+       the authorised console only: WrongRoleNotice and the loading state stay
+       outside the scope on purpose. */
+    <main className="ge-frontoffice room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
+      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
+        <header className="relative mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          {/* The desk lamp over the roster. .lamp draws the shade and the pool
+              of light under it, and had no app usage at all. */}
+          <span className="lamp" aria-hidden="true" style={{ left: '50%', translate: '-50% 0' }} />
+          <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
+            <div>
+              <p className="t-eyebrow">People</p>
+              <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Gym Office</h1>
+              <p className="t-body mt-[var(--s3)]">
+                {intro}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-[var(--s3)]">
+              {deskLinks}
+            </div>
+          </div>
+          {officePages}
+        </header>
+
+        {/* The admin's morning safety check, from home (lane U2, audit UX-A A-2). */}
+        <GymOfficeSafetyStrip />
+
+        {/* Who is on the floor now (lane W4-3, FN-3; Jason Q3.3 A): names only, read once on open. */}
+        <OnTheFloorStaffLine />
+
+        {work}
       </div>
     </main>
   );

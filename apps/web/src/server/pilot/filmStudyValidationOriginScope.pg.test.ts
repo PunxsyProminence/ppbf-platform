@@ -268,7 +268,7 @@ afterAll(async () => {
     serverProcess.kill('SIGTERM');
   });
 
-  await fs.rm(DATA_DIR, { recursive: true, force: true });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
 beforeEach(truncateProposals);

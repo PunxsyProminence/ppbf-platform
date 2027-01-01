@@ -463,7 +463,7 @@ export default function RevenueFundingCenter() {
         </div>
       </article>
 
-      <section className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+      <section data-kept="" className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
         <p className="t-eyebrow">Mission Funding Mindset</p>
         <p className="t-body mt-[var(--s2)]">Every dollar supports discipline, safety, and long-term growth. Keep the work clean, accountable, and purpose-driven.</p>
       </section>

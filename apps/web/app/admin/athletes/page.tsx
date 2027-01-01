@@ -1,16 +1,26 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import AdminAthleteCoachNotes from '@/components/AdminAthleteCoachNotes';
+import NameForFamiliesField, { type NameForFamiliesOutcome } from '@/components/NameForFamiliesField';
 import TrackAssignmentControl from '@/components/TrackAssignmentControl';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { coachDisplayNameFor, deriveCoachDisplayName } from '@/src/shared/coachDisplayName';
+import {
+  bareTypedStaffName,
+  coachDisplayNameFor,
+  deriveCoachDisplayName,
+  numberSameNames,
+} from '@/src/shared/coachDisplayName';
+import { formatGymDateShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+
+import s from './FileCabinet.module.css';
 
 /** A row of pilot.athletes as GET /api/pilot/athletes/list returns it. */
 interface RosterAthlete {
@@ -24,6 +34,9 @@ interface RosterAthlete {
   coach_id: string;
   created_at: string;
   updated_at: string;
+  /** The name staff confirmed for other families, or null. */
+  name_for_families: string | null;
+  name_for_families_confirmed_at: string | null;
 }
 
 interface CoachOption {
@@ -31,6 +44,8 @@ interface CoachOption {
   login_email: string | null;
   /** The name the gym typed on the people screen (Q1 part B), or null. */
   staff_display_name?: string | null;
+  /** When the account was added; tells two same-named coaches apart. */
+  created_at?: string | null;
 }
 
 type RosterLoadState = 'loading' | 'loaded' | 'unavailable';
@@ -196,6 +211,8 @@ function normalizeRosterAthlete(row: unknown): RosterAthlete | null {
     coach_id: readString(record.coach_id),
     created_at: createdAt,
     updated_at: readString(record.updated_at),
+    name_for_families: readString(record.name_for_families) || null,
+    name_for_families_confirmed_at: readString(record.name_for_families_confirmed_at) || null,
   };
 }
 
@@ -228,7 +245,28 @@ function WrongRoleNotice() {
   );
 }
 
+/** The question asked inside a folder stands in a drawer that scrolls: it is brought into sight once, as it is asked. */
+const intoSight = (asked: HTMLElement | null) => asked?.scrollIntoView?.({ block: 'nearest' });
+
+/** The open file in the new look: one folder round every paper of this athlete, their name on its tab. */
+function OpenFile({ files, name, children }: { files: boolean; name: string; children: ReactNode }) {
+  return files ? <div className={s.file} data-name={name}>{children}</div> : <>{children}</>;
+}
+
 function AthleteRecordsConsoleContent() {
+  const files = useRoomLook('athleteFiles') === 'new';
+  const room = useRef<HTMLDivElement | null>(null);
+  // The app's bar stays at the top of the window, one row high or three, and the open file's tab stops under it.
+  useEffect(() => {
+    const bar = document.querySelector('[data-session-bar]');
+    if (!files || !bar) return undefined;
+    const measure = () => room.current?.style.setProperty('--bar', `${bar.getBoundingClientRect().height}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [files]);
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [unreadableRows, setUnreadableRows] = useState(0);
   const [rosterLoad, setRosterLoad] = useState<RosterLoadState>('loading');
@@ -249,6 +287,7 @@ function AthleteRecordsConsoleContent() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [nameOutcome, setNameOutcome] = useState<NameForFamiliesOutcome | null>(null);
 
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState('');
@@ -274,6 +313,12 @@ function AthleteRecordsConsoleContent() {
   const selectedIdRef = useRef('');
   const saveSeqRef = useRef(0);
   const savingRef = useRef(false);
+  // Two saves on this page can have re-reads out at once. A read is taken only
+  // when it started after the one last taken, so the newest is what shows.
+  const loadSeqRef = useRef(0);
+  const loadTakenRef = useRef(0);
+  const loadFailedRef = useRef(0);
+  const nameSeqRef = useRef(0);
 
   // CT-15: the structured, authoritative emergency contacts for whichever
   // athlete is open -- a SEPARATE read from the roster row above, because
@@ -289,6 +334,7 @@ function AthleteRecordsConsoleContent() {
   // says so, so the open record and its typing stay; any other failed read
   // clears the list as before.
   const load = useCallback(async (options: { keepOnFailure?: boolean } = {}): Promise<RosterAthlete[] | null> => {
+    const loadSeq = ++loadSeqRef.current;
     if (!options.keepOnFailure) setError('');
 
     // One deadline for both reads, bodies included: a read that hangs after a
@@ -308,7 +354,8 @@ function AthleteRecordsConsoleContent() {
       let readable: RosterAthlete[] | null = null;
       if (!payload || !Array.isArray(payload.items)) {
         if (options.keepOnFailure && rosterLoadRef.current === 'loaded') {
-          setRosterStale(true);
+          loadFailedRef.current = Math.max(loadFailedRef.current, loadSeq);
+          if (loadSeq > loadTakenRef.current) setRosterStale(true);
         } else {
           setRoster([]);
           setUnreadableRows(0);
@@ -321,11 +368,15 @@ function AthleteRecordsConsoleContent() {
           .map(normalizeRosterAthlete)
           .filter((athlete): athlete is RosterAthlete => athlete !== null);
 
-        setRoster(readable);
-        setUnreadableRows(rows.length - readable.length);
-        setRosterLoad('loaded');
-        rosterLoadRef.current = 'loaded';
-        setRosterStale(false);
+        if (loadSeq > loadTakenRef.current) {
+          loadTakenRef.current = loadSeq;
+          setRoster(readable);
+          setUnreadableRows(rows.length - readable.length);
+          setRosterLoad('loaded');
+          rosterLoadRef.current = 'loaded';
+          // Still stale when a read that started later has failed.
+          setRosterStale(loadSeq < loadFailedRef.current);
+        }
       }
 
       // The coach directory only decides whether the assignment can be changed
@@ -338,7 +389,7 @@ function AthleteRecordsConsoleContent() {
 
       const staffPayload = (await staffResult.value.json().catch(() => ({}))) as {
         ok?: boolean;
-        members?: Array<{ account_id?: string; login_email?: string | null; staff_display_name?: string | null; role?: string; active_flag?: boolean; membership_active?: boolean }>;
+        members?: Array<{ account_id?: string; login_email?: string | null; staff_display_name?: string | null; role?: string; active_flag?: boolean; membership_active?: boolean; created_at?: string | null }>;
       };
 
       if (staffPayload.ok !== true) {
@@ -356,14 +407,16 @@ function AthleteRecordsConsoleContent() {
             // Only for a coach still active here, as every server reader gates it
             // (staffDisplayNameRead.ts): one who has left is named from the login.
             staff_display_name: selectable ? member.staff_display_name ?? null : null,
+            created_at: member.created_at ?? null,
             selectable,
           };
         })
         .filter((coach) => coach.account_id.length > 0);
-      setCoachDirectory(everyCoach.map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
-      setCoaches(everyCoach
-        .filter((coach) => coach.selectable)
-        .map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
+      const asOption = ({ account_id, login_email, staff_display_name, created_at }: CoachOption): CoachOption => (
+        { account_id, login_email, staff_display_name, created_at }
+      );
+      setCoachDirectory(everyCoach.map(asOption));
+      setCoaches(everyCoach.filter((coach) => coach.selectable).map(asOption));
       setCoachesAvailable(true);
       return readable;
     } finally {
@@ -466,8 +519,8 @@ function AthleteRecordsConsoleContent() {
   const coachNameFor = useCallback((coachId: string) => {
     const known = coachDirectory.find((coach) => coach.account_id === coachId);
     // The name the gym typed comes first (Q1 part B), then the login.
-    if (known?.staff_display_name?.trim() || known?.login_email) {
-      return coachDisplayNameFor(known.staff_display_name, known.login_email);
+    if (known && (bareTypedStaffName(known.staff_display_name, known.account_id) || known.login_email)) {
+      return coachDisplayNameFor(known.staff_display_name, known.login_email, known.account_id);
     }
     if (coachId.includes('@')) return deriveCoachDisplayName(coachId);
     // On the staff list, with no login address to name them from: they are
@@ -495,35 +548,47 @@ function AthleteRecordsConsoleContent() {
       : [{ account_id: selected.coach_id, login_email: null }, ...coaches];
   }, [coaches, selected]);
 
-  // The picker names coaches the way the row and the notes do. Two coaches who
-  // would read the same get their login address added, so the choice is still
-  // unambiguous; otherwise the address is not shown.
+  // The picker names coaches the way the row and the notes do. Two who read the
+  // same are numbered, and dated when the date is known, as on /admin/people;
+  // never told apart by a sign-in address or account id (OD-2026-10-06-025).
   const coachOptionLabel = useMemo(() => {
-    // The address a coach signs in with, from the option itself, the staff
-    // list (a coach who has left is not among the choosable ones) or an
-    // email-shaped id.
-    const addressFor = (coach: CoachOption): string | null => (
-      coach.login_email
-      ?? coachDirectory.find((entry) => entry.account_id === coach.account_id)?.login_email
-      ?? (coach.account_id.includes('@') ? coach.account_id : null)
-    );
-    const names = coachChoices.map((coach) => {
-      const typed = coach.staff_display_name
-        ?? coachDirectory.find((entry) => entry.account_id === coach.account_id)?.staff_display_name;
-      const address = addressFor(coach);
-      if (typed?.trim()) return coachDisplayNameFor(typed, address);
-      return address ? deriveCoachDisplayName(address) : coachNameFor(coach.account_id);
+    const entries = coachChoices.map((coach) => {
+      // A coach who has left is not among the choosable ones; the directory has them.
+      const known = coachDirectory.find((entry) => entry.account_id === coach.account_id);
+      const added = known?.created_at ?? coach.created_at;
+      return { name: coachNameFor(coach.account_id), added: added ? formatGymDateShort(added) : null };
     });
-    return new Map(coachChoices.map((coach, index) => {
-      const duplicated = names.filter((name) => name === names[index]).length > 1;
-      if (!duplicated) return [coach.account_id, names[index]];
-      const address = addressFor(coach);
-      if (address) return [coach.account_id, `${names[index]} (${address})`];
-      // Nothing to tell them apart by: number them within the group.
-      const sameName = names.map((name, at) => (name === names[index] ? at : -1)).filter((at) => at >= 0);
-      return [coach.account_id, `${names[index]} (no login address on file, ${sameName.indexOf(index) + 1} of ${sameName.length})`];
-    }));
+    const labels = numberSameNames(entries);
+    return new Map(coachChoices.map((coach, index) => [coach.account_id, labels[index]]));
   }, [coachChoices, coachDirectory, coachNameFor]);
+
+  // What a confirm did, said against the newest read: a save the record no longer
+  // shows (a correction since, or another member of staff) is not said as "now see".
+  const nameSaved = nameOutcome?.saved;
+  const nameSavedRow = nameSaved && roster.find((athlete) => athlete.athlete_id === nameSaved.athleteId);
+  const nameSavedShows = !nameSaved || (nameSavedRow?.full_name === nameSaved.recordedName
+    && (nameSavedRow.name_for_families ?? '') === nameSaved.name
+    && nameSavedRow.name_for_families_confirmed_at === nameSaved.confirmedAt);
+  let shownNameOutcome = nameOutcome;
+  if (nameSaved && rosterStale) {
+    shownNameOutcome = {
+      ok: true,
+      message: `The name other families see for ${nameSaved.recordedName} was saved, but the record could not be read again, so this screen may not show it.`,
+    };
+  } else if (nameSaved && !nameSavedShows) {
+    shownNameOutcome = { ok: true, message: `The record for ${nameSaved.recordedName} has changed since that name was saved.` };
+  }
+
+  async function takeNameOutcome(outcome: NameForFamiliesOutcome | null) {
+    const seq = ++nameSeqRef.current;
+    if (!outcome) {
+      setNameOutcome(null);
+      return;
+    }
+    if (!outcome.saved) setNameOutcome(outcome);
+    await load({ keepOnFailure: true });
+    if (outcome.saved && seq === nameSeqRef.current) setNameOutcome(outcome);
+  }
 
   function requestRecord(athlete: RosterAthlete) {
     if (hasUnsavedEdits && selectedId !== athlete.athlete_id) {
@@ -571,6 +636,7 @@ function AthleteRecordsConsoleContent() {
     setConfirmingStatusChange(false);
     setError('');
     setNotice('');
+    setNameOutcome(null);
     const values = openedFrom(athlete);
     setOpenedValues(values);
     setDrafts(values);
@@ -672,6 +738,8 @@ function AthleteRecordsConsoleContent() {
     setPendingSwitch(null);
     setError('');
     setNotice('');
+    // A correction of the recorded name clears the confirmed one: "now see" would be false.
+    setNameOutcome(null);
 
     // Words land only from the newest save. When another athlete was opened
     // while it was out, the answer is still said, with this athlete's name,
@@ -812,8 +880,8 @@ function AthleteRecordsConsoleContent() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s6)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div ref={room} className={files ? s.room : 'mx-auto w-full max-w-5xl space-y-[var(--s5)]'} data-open={files ? Boolean(selected) : undefined}>
+        <header className={files ? s.top : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
           <div className="flex flex-wrap items-start justify-between gap-[var(--s4)]">
             <div>
               <p className="t-eyebrow">Athlete Records</p>
@@ -854,18 +922,24 @@ function AthleteRecordsConsoleContent() {
           </div>
         )}
 
-        <section className="frame">
-          <span className="rivet rivet--tl" />
-          <span className="rivet rivet--tr" />
-          <span className="rivet rivet--bl" />
-          <span className="rivet rivet--br" />
-          <div className="frame-in mat-leather space-y-[var(--s4)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Choose an athlete</h2>
+        <section className={files ? s.cabinet : 'frame'}>
+          {files ? null : (
+            <>
+              <span className="rivet rivet--tl" />
+              <span className="rivet rivet--tr" />
+              <span className="rivet rivet--bl" />
+              <span className="rivet rivet--br" />
+            </>
+          )}
+          <div className={files ? undefined : 'frame-in mat-leather space-y-[var(--s4)] p-[var(--s5)]'}>
+          {files
+            ? <div className={s.label} data-paper><h2>Choose an athlete</h2></div>
+            : <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Choose an athlete</h2>}
 
           {rosterLoad === 'loading' ? (
-            <p className="t-body">Loading your athlete records...</p>
+            <p className={files ? s.note : 't-body'} data-paper={files ? true : undefined}>Loading your athlete records...</p>
           ) : rosterLoad === 'unavailable' ? (
-            <div className="space-y-[var(--s3)]">
+            <div className={files ? s.note : 'space-y-[var(--s3)]'} data-paper={files ? true : undefined}>
               <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
                 ▲ Your athlete records could not be read. That is a problem reaching the app, not a sign that your gym
                 has none, so nothing is listed below.
@@ -879,24 +953,24 @@ function AthleteRecordsConsoleContent() {
               </button>
             </div>
           ) : roster.length === 0 ? (
-            <p className="t-body">
+            <p className={files ? s.note : 't-body'} data-paper={files ? true : undefined}>
               There are no athlete records in your gym yet. Add one on Gym Office first.
             </p>
           ) : (
             <>
               {rosterStale && (
-                <p role="status" className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
+                <p role="status" className={files ? `${s.note} ${s.warned}` : 'rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]'} data-paper={files ? true : undefined}>
                   ▲ The athlete list could not be read again. It shows what was read before, and may miss changes made since.
                 </p>
               )}
               {unreadableRows > 0 && (
-                <p className="rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]">
+                <p className={files ? `${s.note} ${s.warned}` : 'rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] font-semibold text-[color:var(--restricted-ink)]'} data-paper={files ? true : undefined}>
                   ▲ {unreadableRows} record{unreadableRows === 1 ? '' : 's'} could not be read and {unreadableRows === 1 ? 'is' : 'are'} not
                   listed below. They still exist — this screen cannot correct them.
                 </p>
               )}
 
-              <div className="field">
+              <div className={files ? `field ${s.find}` : 'field'}>
                 <label htmlFor="athlete-filter" className="t-label">
                   Find an athlete
                 </label>
@@ -911,19 +985,25 @@ function AthleteRecordsConsoleContent() {
               </div>
 
               {visibleRoster.length === 0 ? (
-                <p className="t-body">
+                <p className={files ? s.note : 't-body'} data-paper={files ? true : undefined}>
                   No athlete matches “{filter.trim()}”. All {roster.length} records are still there — clear the box to
                   see them.
                 </p>
               ) : (
-                <ul className="divide-y divide-[color:var(--hide-700)] overflow-hidden rounded-[var(--r-md)] border border-[color:var(--hide-700)]">
+                <ul className={files ? s.drawer : 'divide-y divide-[color:var(--hide-700)] overflow-hidden rounded-[var(--r-md)] border border-[color:var(--hide-700)]'}>
                   {visibleRoster.map((athlete) => {
                     const attendanceRate = attendanceRateByAthlete[athlete.athlete_id];
                     return (
-                    <li key={athlete.athlete_id} className="flex flex-wrap items-center justify-between gap-[var(--s3)] px-[var(--s4)] py-[var(--s3)]">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{athlete.full_name}</p>
-                        <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">
+                    <li
+                      key={athlete.athlete_id}
+                      data-paper={files ? true : undefined}
+                      className={files
+                        ? [s.folder, selectedId === athlete.athlete_id ? s.out : '', athlete.active_flag ? '' : s.gone].filter(Boolean).join(' ')
+                        : 'flex flex-wrap items-center justify-between gap-[var(--s3)] px-[var(--s4)] py-[var(--s3)]'}
+                    >
+                      <div className={files ? s.front : 'min-w-0 flex-1'}>
+                        <p className={files ? s.tab : 'truncate text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]'}>{athlete.full_name}</p>
+                        <p className={files ? s.line : 't-data mt-[var(--s2)] text-[color:var(--bone-400)]'}>
                           {athlete.athlete_id} · born {formatCalendarDay(athlete.dob.slice(0, 10))} · {coachNameFor(athlete.coach_id)}
                           {typeof attendanceRate === 'number' && (
                             <> · attendance {Math.round(attendanceRate * 100)}%</>
@@ -932,7 +1012,7 @@ function AthleteRecordsConsoleContent() {
                         {/* Left the gym is an office state, not a medical stop:
                             the administrative rung, not --locked (UXB-10). */}
                         {!athlete.active_flag && (
-                          <p className="mt-[var(--s2)]">
+                          <p className={files ? s.line : 'mt-[var(--s2)]'}>
                             <span className="badge badge--filed"><i>◌</i>Left the gym</span>
                           </p>
                         )}
@@ -945,7 +1025,7 @@ function AthleteRecordsConsoleContent() {
                         {selectedId === athlete.athlete_id ? 'Editing' : 'Correct Record'}
                       </button>
                       {pendingSwitch?.athlete_id === athlete.athlete_id && selected && (
-                        <div className="w-full space-y-[var(--s2)]" role="alert">
+                        <div ref={files ? intoSight : undefined} className={files ? s.asked : 'w-full space-y-[var(--s2)]'} role="alert">
                           <p className="t-body">Discard changes to {selected.full_name}?</p>
                           <div className="flex flex-wrap gap-[var(--s2)]">
                             <button type="button" onClick={() => openRecord(athlete)} className="btn">
@@ -968,7 +1048,7 @@ function AthleteRecordsConsoleContent() {
         </section>
 
         {selected && (
-          <>
+          <OpenFile files={files} name={selected.full_name}>
             {/* CT-15: the authoritative emergency contact record, shown
                 separately from -- and above -- the free-text note this form
                 corrects below. Structured contacts are the record; the note
@@ -977,7 +1057,7 @@ function AthleteRecordsConsoleContent() {
                 a full CRUD surface for pilot.emergency_contacts is a larger
                 change than relabeling this page, and is not built by this
                 fix. */}
-            <section className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <section data-kept="" className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Emergency Contacts on File</h2>
                 <p className="t-body mt-[var(--s3)]">
@@ -1047,7 +1127,7 @@ function AthleteRecordsConsoleContent() {
               )}
             </section>
 
-            <form onSubmit={saveCorrection} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <form data-kept="" onSubmit={saveCorrection} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>{selected.full_name}</h2>
                 <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">Record ID {selected.athlete_id}</p>
@@ -1187,6 +1267,16 @@ function AthleteRecordsConsoleContent() {
               )}
             </form>
 
+            <NameForFamiliesField
+              key={JSON.stringify([selected.athlete_id, selected.full_name])}
+              athleteId={selected.athlete_id}
+              recordedName={selected.full_name}
+              confirmedName={selected.name_for_families}
+              confirmedAt={selected.name_for_families_confirmed_at}
+              outcome={shownNameOutcome}
+              onOutcome={takeNameOutcome}
+            />
+
             {/* Lane FU2: what the gym's coaches wrote about this athlete,
                 for the organization admin (OD-2026-10-10-004 ruling 4). Keyed
                 by athlete so nothing read for one athlete shows under another. */}
@@ -1196,7 +1286,7 @@ function AthleteRecordsConsoleContent() {
               athleteName={selected.full_name}
             />
 
-            <section className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <section data-kept="" className="mat-leather space-y-[var(--s4)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
               <div>
                 <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
                   {openActive ? 'This athlete has left the gym' : 'This athlete is back'}
@@ -1257,14 +1347,14 @@ function AthleteRecordsConsoleContent() {
                 </button>
               )}
             </section>
-          </>
+          </OpenFile>
         )}
 
         {/* Who Trains On What, moved here from the foot of the Capabilities
             Overview tab (lane AS-10, AS10-4; app scrub OFF-13; Overwatch Q8 A).
             This console renders only for the gym's own admin, the role the
             track-assignments route admits. */}
-        <TrackAssignmentControl canAssign />
+        {files ? <div className={s.tracks}><TrackAssignmentControl canAssign /></div> : <TrackAssignmentControl canAssign />}
       </div>
     </main>
   );

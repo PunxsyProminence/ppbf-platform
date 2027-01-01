@@ -15,6 +15,7 @@ import {
 } from '@/src/server/pilot/http';
 import { setStaffDisplayName } from '@/src/server/pilot/profileDb';
 import { GuardianLinkEndedError } from '@/src/server/pilot/guardianAccess';
+import { listGuardianRecordedNames } from '@/src/server/pilot/guardianRecordedNames';
 
 // requireGuardianLinkForParentInvite and the role vocabulary stay real: the
 // refusal of an unlinked parent invite is the behaviour under test, and a
@@ -27,6 +28,10 @@ jest.mock('@/src/server/pilot/staffProvisioning', () => ({
   listOrganizationMembers: jest.fn(),
   listOrganizationGuardianLinks: jest.fn(),
   removeGuardianLink: jest.fn(),
+}));
+
+jest.mock('@/src/server/pilot/guardianRecordedNames', () => ({
+  listGuardianRecordedNames: jest.fn(),
 }));
 
 jest.mock('@/src/server/pilot/profileDb', () => ({
@@ -68,6 +73,7 @@ const mockProvision = jest.mocked(createOrUpdateMicrosoftStaffAccount);
 const mockListMembers = jest.mocked(listOrganizationMembers);
 const mockOrganizationName = jest.mocked(getOrganizationName);
 const mockListGuardianLinks = jest.mocked(listOrganizationGuardianLinks);
+const mockGuardianNames = jest.mocked(listGuardianRecordedNames);
 const mockRemoveLink = jest.mocked(removeGuardianLink);
 const mockAudit = jest.mocked(writePilotAuditEvent);
 const mockSetName = jest.mocked(setStaffDisplayName);
@@ -106,6 +112,7 @@ beforeEach(() => {
   mockRequireAttested.mockResolvedValue(principal());
   mockListMembers.mockResolvedValue([]);
   mockListGuardianLinks.mockResolvedValue([]);
+  mockGuardianNames.mockResolvedValue(new Map());
   mockOrganizationName.mockResolvedValue('Punxsy Prominence Boxing & Fitness');
 });
 
@@ -190,6 +197,42 @@ describe('GET', () => {
     expect(response.status).toBe(403);
     expect(mockListGuardianLinks).not.toHaveBeenCalled();
   });
+
+  test.each(['organization_admin', 'admin'])("gives %s each guardian's recorded name, or null, and no other row the field", async (role) => {
+    mockRequireAttested.mockResolvedValue(principal(role));
+    mockListMembers.mockResolvedValue([
+      { account_id: 'acct-g1', role: 'parent' },
+      { account_id: 'acct-g2', role: 'parent' },
+      { account_id: 'acct-c1', role: 'coach' },
+    ] as never);
+    // A coach's own guardian record is not put on the coach's row.
+    mockGuardianNames.mockResolvedValue(new Map([['acct-g1', 'Test Guardian One'], ['acct-c1', 'Test Coach Record']]));
+
+    const response = await GET(new NextRequest('https://ppbf.example/api/pilot/admin/staff?organization_id=org-2'));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).members).toEqual([
+      { account_id: 'acct-g1', role: 'parent', guardian_recorded_name: 'Test Guardian One' },
+      { account_id: 'acct-g2', role: 'parent', guardian_recorded_name: null },
+      { account_id: 'acct-c1', role: 'coach' },
+    ]);
+    // The session's gym, never one the request names.
+    expect(mockGuardianNames.mock.calls).toEqual([['org-1']]);
+  });
+
+  test.each(['coach', 'parent', 'athlete', 'staff', 'volunteer', 'board', 'platform_owner'])(
+    'refuses %s, and reads no guardian name',
+    async (role) => {
+      mockRequireAttested.mockResolvedValue(principal(role));
+
+      const response = await GET(new NextRequest('https://ppbf.example/api/pilot/admin/staff'));
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({ error: 'Forbidden: role not allowed' });
+      expect(mockGuardianNames).not.toHaveBeenCalled();
+      expect(mockListMembers).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // Invariant, not a D004 feature: provisioning and link removal stay behind

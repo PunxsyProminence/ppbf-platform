@@ -5,6 +5,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
+import AboveTheBars from '@/components/AboveTheBars';
 import BackHome from '@/components/BackHome';
 
 interface PendingPublication {
@@ -29,6 +30,10 @@ const PLAYBACK_BLOCKED_LABEL: Partial<Record<NonNullable<PendingPublication['pla
   consent_withdrawn: 'Consent withdrawn',
   photo_only: 'Photos only',
 };
+
+// No name came back for the uploader: said in the platform's words for that
+// (FAMILY_NAME_FLOOR, profileIdentity.ts), never by account id (A-016).
+const NO_UPLOADER_NAME = 'Gym member';
 
 interface DraftPublication {
   publication_id: string;
@@ -528,7 +533,7 @@ export default function VideoCompliancePage() {
                         <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                         <dd>{item.athlete_name ?? item.athlete_id}</dd>
                         <dt className="text-[color:var(--brass-300)]">Uploaded by</dt>
-                        <dd>{item.uploader_name ?? item.uploader_account_id}</dd>
+                        <dd>{item.uploader_name ?? NO_UPLOADER_NAME}</dd>
                         <dt className="text-[color:var(--brass-300)]">Submitted</dt>
                         <dd>{formatDate(item.created_at)}</dd>
                       </dl>
@@ -619,7 +624,7 @@ export default function VideoCompliancePage() {
                           <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                           <dd>{draft.athlete_name ?? draft.athlete_id}</dd>
                           <dt className="text-[color:var(--brass-300)]">Created by</dt>
-                          <dd>{draft.uploader_name ?? draft.uploader_account_id}</dd>
+                          <dd>{draft.uploader_name ?? NO_UPLOADER_NAME}</dd>
                           <dt className="text-[color:var(--brass-300)]">Created</dt>
                           <dd>{formatDate(draft.created_at)}</dd>
                         </dl>
@@ -680,7 +685,7 @@ export default function VideoCompliancePage() {
                           <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                           <dd>{row.athlete_name ?? row.athlete_id}</dd>
                           <dt className="text-[color:var(--brass-300)]">Published by</dt>
-                          <dd>{row.uploader_name ?? row.uploader_account_id}</dd>
+                          <dd>{row.uploader_name ?? NO_UPLOADER_NAME}</dd>
                         </dl>
                       </div>
                       <button
@@ -724,7 +729,7 @@ export default function VideoCompliancePage() {
                           <dt className="text-[color:var(--brass-300)]">Athlete</dt>
                           <dd>{row.athlete_name ?? row.athlete_id}</dd>
                           <dt className="text-[color:var(--brass-300)]">Created by</dt>
-                          <dd>{row.uploader_name ?? row.uploader_account_id}</dd>
+                          <dd>{row.uploader_name ?? NO_UPLOADER_NAME}</dd>
                         </dl>
                       </div>
                       <button
@@ -748,13 +753,14 @@ export default function VideoCompliancePage() {
               rivet per screen at most", and a riveted card is Front Office DNA,
               not this room's. */}
           {reasonFor ? (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-[var(--s4)]">
+            <AboveTheBars>
+            <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
               <div
                 ref={reasonDialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="video-reason-heading"
-                className="mat-wood w-full max-w-lg rounded-[var(--r-lg)] border border-[color:var(--brass-700)] p-[var(--s5)]"
+                className="m-auto mat-wood w-full max-w-lg rounded-[var(--r-lg)] border border-[color:var(--brass-700)] p-[var(--s5)]"
               >
                 <p className="t-eyebrow text-[color:var(--brass-200)]">Video Compliance</p>
                 <h2
@@ -812,6 +818,7 @@ export default function VideoCompliancePage() {
                 </div>
               </div>
             </div>
+            </AboveTheBars>
           ) : null}
 
           <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">

@@ -326,7 +326,7 @@ afterAll(async () => {
     serverProcess.kill('SIGTERM');
   });
   // Only this suite's own directory, named for this process.
-  await fs.rm(DATA_DIR, { recursive: true, force: true });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
 describe('dry run (real database)', () => {

@@ -39,6 +39,7 @@ import { MINT } from './contentImport/ids';
 import { type ImportPlan, planImport } from './contentImport/plan';
 import { claimIdsFromChunksCsv, LOADED_RESEARCH_CHUNKS } from './contentImport/referenceSets';
 import { ContentImportRefusal } from './contentImport/refusal';
+import { planView } from './contentImport/upload';
 import type { DatasetName } from './contentImport/types';
 import { insertLegacyGoldenRows, LEGACY_GOLDEN_TABLES, legacyGoldenFiles, legacyGoldenRows } from '../../testing/legacyLoaderGolden';
 
@@ -1032,6 +1033,36 @@ describe('a new:<short-name> never lands on a drill the gym already has', () => 
     expect(await versionsOf('gym_withdrawn', probeId)).toEqual([
       expect.objectContaining({ drill_id: probeId, version: 1, superseded: false, active: false, purpose: source.purpose }),
     ]);
+  });
+});
+
+// 27A-F1: what the preview (upload.ts planView) lists for a revision.
+describe('the preview of a revised drill', () => {
+  it("lists each changed field and child row, before and after, and nothing for what did not change", async () => {
+    const admin = await prepareGym('gym_drill_preview');
+    await applyCommitted('gym_drill_preview', admin, drillFiles());
+    const drill = COMMITTED.library.find((row) => rowsOf(COMMITTED.files, CUES_CSV).filter((cue) => cue.drill_id === row.drill_id).length > 1) as Row;
+    const cues = rowsOf(COMMITTED.files, CUES_CSV).filter((row) => row.drill_id === drill.drill_id);
+    const revised = withDrillRows(
+      withEdit(COMMITTED.files, LIBRARY_CSV, (row) => (row.drill_id === drill.drill_id ? { ...row, purpose: 'A new purpose.' } : row)),
+      CUES_CSV,
+      drill.drill_id,
+      [{ ...cues[0], cue_text: 'Fixture cue: chin down.' }, ...cues.slice(1)],
+    );
+
+    const view = planView(await plan('gym_drill_preview', admin, revised), revised);
+
+    const unit = view.units.find((candidate) => candidate.key === drill.drill_id);
+    expect(unit?.changes).toEqual([{ field: 'purpose', before: drill.purpose, after: 'A new purpose.' }]);
+    expect(unit?.row_changes?.map((row) => [row.row, row.change]).sort()).toEqual([
+      ['cue “Fixture cue: chin down.”', 'added'],
+      [`cue “${cues[0].cue_text}”`, 'removed'],
+    ].sort());
+    for (const other of view.units) {
+      if (other.key === drill.drill_id) continue;
+      expect(other.outcome).toBe('unchanged');
+      expect(other).not.toHaveProperty('changes');
+    }
   });
 });
 

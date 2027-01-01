@@ -16,6 +16,8 @@ import { buildPilotOpsReadinessReport } from '@/src/server/pilot/pilotOpsReadine
 import { readPaymentPlatformConfig } from '@/src/server/pilot/paymentConnect';
 import RoleLink from '@/components/RoleLink';
 
+import s from './BoilerRoom.module.css';
+import Fitted from './Fitted';
 import { AdvanceFindingForm, RaiseFindingForm } from './LocalFindingForms';
 
 export const dynamic = 'force-dynamic';
@@ -43,6 +45,9 @@ export const dynamic = 'force-dynamic';
 // NO RUN STATUS IS CLAIMED. Nothing this page may read records whether a route or job worked, so
 // every row says so (N7-03-Q2 A). A workflow's row links to its run history on GitHub. A route that
 // exists in source is not a route known to be working.
+//
+// TWO DRAWINGS OF ONE PAGE (Fitted.tsx): in the new look one pipe runs down the boiler room past every sheet, with a
+// valve at each. There is no gauge and no lamp on it, because this page has no reading to show.
 //
 // The inventory's auditor columns (confidence, missingGate, looksWrong) rate the audit, not the
 // route, and are not shown: printed here they would read as a confidence figure or a flag.
@@ -94,6 +99,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'evidence-corpus.yml', name: 'evidence-corpus', purpose: "Checks the SHADOW evidence corpus against its published tier spec.", runsOn: ['pull request', 'push', 'manual'] },
   { file: 'go-back-check.yml', name: 'go-back-check', purpose: 'Checks staging against an older released commit\'s database catalog before a go-back (read-only, staging only).', runsOn: ['manual'] },
   { file: 'import-shadow-research.yml', name: 'import-shadow-research', purpose: 'Imports the SHADOW research corpus.', runsOn: ['manual'] },
+  { file: 'knowledge-ladder-save.yml', name: 'knowledge-ladder-save', purpose: "Nightly: saves each athlete's SHADOW pattern standing where it changed, once its switch is on.", runsOn: ['schedule', 'manual'] },
   { file: 'load-licensed-excerpts.yml', name: 'load-licensed-excerpts', purpose: 'Loads licensed research excerpts into the SHADOW Library.', runsOn: ['manual'] },
   { file: 'merged-main-e2e.yml', name: 'merged-main-e2e', purpose: 'Runs the Playwright suites against merged main.', runsOn: ['manual', 'schedule'] },
   { file: 'migration-declaration.yml', name: 'migration-declaration', purpose: "Grades a pull request body's declarations.", runsOn: ['pull request'] },
@@ -153,7 +159,7 @@ function PlatformSystemView() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
+      <Fitted as="div" old="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]" rebuilt={s.room}>
         <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
           <p className="t-eyebrow">Platform Desk</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>System</h1>
@@ -167,10 +173,10 @@ function PlatformSystemView() {
         </header>
 
         {paymentRegistered ? null : (
-          <section className="mat-paper mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-payment-registration">
-            <h2 id="system-payment-registration" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+          <Fitted as="section" old="mat-paper mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]" rebuilt={s.sheet} paper aria-labelledby="system-payment-registration">
+            <Fitted as="h2" id="system-payment-registration" old="t-command" oldStyle={{ fontSize: 'var(--t-lg)' }} rebuilt={s.plate}>
               Platform account registration (done once by PPBF)
-            </h2>
+            </Fitted>
             <p className="t-body mt-[var(--s2)]">
               This is the slot Stripe drops into. Everything below happens on Stripe&rsquo;s and
               Azure&rsquo;s side — no code changes, and no key is ever pasted into this app.
@@ -212,11 +218,11 @@ function PlatformSystemView() {
               Even fully configured, nothing charges through these accounts yet. Configuration only
               opens onboarding.
             </p>
-          </section>
+          </Fitted>
         )}
 
-        <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-jobs">
-          <h2 id="system-jobs" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Jobs ({SYSTEM_JOBS.length + 1})</h2>
+        <Fitted as="section" old="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" rebuilt={s.sheet} paper aria-labelledby="system-jobs">
+          <Fitted as="h2" id="system-jobs" old="t-command" oldStyle={{ fontSize: 'var(--t-lg)' }} rebuilt={s.plate}>Jobs ({SYSTEM_JOBS.length + 1})</Fitted>
           <table className="ledger mt-[var(--s3)]" aria-labelledby="system-jobs">
             <thead>
               <tr>
@@ -250,7 +256,7 @@ function PlatformSystemView() {
               </tr>
             </tbody>
           </table>
-          <h3 className="t-command mt-[var(--s5)]" style={{ fontSize: 'var(--t-md)' }}>Scripts no workflow runs</h3>
+          <Fitted as="h3" old="t-command mt-[var(--s5)]" oldStyle={{ fontSize: 'var(--t-md)' }} rebuilt={s.sub}>Scripts no workflow runs</Fitted>
           <ul className="t-body mt-[var(--s2)] space-y-[var(--s2)]" aria-label="Scripts no workflow runs">
             {HAND_RUN_SCRIPTS.map((item) => (
               <li key={item.script}>
@@ -258,10 +264,10 @@ function PlatformSystemView() {
               </li>
             ))}
           </ul>
-        </section>
+        </Fitted>
 
-        <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-routes">
-          <h2 id="system-routes" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Routes ({ROUTES.length})</h2>
+        <Fitted as="section" old="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" rebuilt={s.sheet} paper aria-labelledby="system-routes">
+          <Fitted as="h2" id="system-routes" old="t-command" oldStyle={{ fontSize: 'var(--t-lg)' }} rebuilt={s.plate}>Routes ({ROUTES.length})</Fitted>
           <p className="t-body mt-[var(--s2)]">
             From the route inventory. Gate and roles are checked against the code by a test; writes, athlete
             data and notes are a reviewer&apos;s reading. No runtime status is recorded for any route.
@@ -296,8 +302,8 @@ function PlatformSystemView() {
               ))}
             </tbody>
           </table>
-        </section>
-      </div>
+        </Fitted>
+      </Fitted>
     </main>
   );
 }
@@ -392,7 +398,7 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
+      <Fitted as="div" old="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]" rebuilt={s.room}>
         <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
           <p className="t-eyebrow">Admin Workspace</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>System</h1>
@@ -404,8 +410,8 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
           </div>
         </header>
 
-        <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-findings">
-          <h2 id="system-findings" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Local findings</h2>
+        <Fitted as="section" old="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" rebuilt={s.sheet} paper aria-labelledby="system-findings">
+          <Fitted as="h2" id="system-findings" old="t-command" oldStyle={{ fontSize: 'var(--t-lg)' }} rebuilt={s.plate}>Local findings</Fitted>
           <form method="get" action="/admin/system" className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)]">
             <FilterSelect name="domain" label="Domain" options={FINDING_DOMAINS} value={domain} />
             <FilterSelect name="local_tier" label="Tier" options={FINDING_TIERS} value={localTier} />
@@ -458,10 +464,10 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
               findings={findings.rows.map((row) => ({ id: row.finding_id, title: row.title, tier: row.local_tier }))}
             />
           ) : null}
-        </section>
+        </Fitted>
 
-        <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-citations">
-          <h2 id="system-citations" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Citation checks</h2>
+        <Fitted as="section" old="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" rebuilt={s.sheet} paper aria-labelledby="system-citations">
+          <Fitted as="h2" id="system-citations" old="t-command" oldStyle={{ fontSize: 'var(--t-lg)' }} rebuilt={s.plate}>Citation checks</Fitted>
           <p className="t-body mt-[var(--s2)]">Written by verify-research-citations.mjs when someone runs it. No workflow runs it.</p>
           <form method="get" action="/admin/system" className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)]">
             <FilterSelect name="review_signal" label="Review signal" options={CITATION_SIGNALS} value={reviewSignal} />
@@ -502,10 +508,10 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
               </tbody>
             </table>
           </ReadState>
-        </section>
+        </Fitted>
 
-        <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-retractions">
-          <h2 id="system-retractions" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Retraction checks</h2>
+        <Fitted as="section" old="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" rebuilt={s.sheet} paper aria-labelledby="system-retractions">
+          <Fitted as="h2" id="system-retractions" old="t-command" oldStyle={{ fontSize: 'var(--t-lg)' }} rebuilt={s.plate}>Retraction checks</Fitted>
           <p className="t-body mt-[var(--s2)]">Written by check-source-retractions.mjs when someone runs it. No workflow runs it.</p>
           <ReadState result={retractions}>
             <table className="ledger mt-[var(--s3)]" aria-labelledby="system-retractions">
@@ -535,8 +541,8 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
               </tbody>
             </table>
           </ReadState>
-        </section>
-      </div>
+        </Fitted>
+      </Fitted>
     </main>
   );
 }

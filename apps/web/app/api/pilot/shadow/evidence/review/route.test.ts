@@ -5,6 +5,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import {
   completeShadowLibraryDocumentIndexing,
+  isGymWideShadowLibraryDocument,
   listShadowLibraryReviewQueue,
   reviewShadowLibraryDocument,
   reviewShadowLibrarySource,
@@ -17,6 +18,7 @@ jest.mock('@/src/server/pilot/http', () => {
 
 jest.mock('@/src/server/pilot/shadowLibrary', () => ({
   completeShadowLibraryDocumentIndexing: jest.fn(),
+  isGymWideShadowLibraryDocument: jest.fn(),
   listShadowLibraryReviewQueue: jest.fn(),
   reviewShadowLibraryDocument: jest.fn(),
   reviewShadowLibrarySource: jest.fn(),
@@ -24,6 +26,7 @@ jest.mock('@/src/server/pilot/shadowLibrary', () => ({
 
 const mockRequirePrincipal = requirePrincipal as jest.MockedFunction<typeof requirePrincipal>;
 const mockIndex = completeShadowLibraryDocumentIndexing as jest.MockedFunction<typeof completeShadowLibraryDocumentIndexing>;
+const mockGymWide = jest.mocked(isGymWideShadowLibraryDocument);
 const mockQueue = listShadowLibraryReviewQueue as jest.MockedFunction<typeof listShadowLibraryReviewQueue>;
 const mockReviewDocument = reviewShadowLibraryDocument as jest.MockedFunction<typeof reviewShadowLibraryDocument>;
 const mockReviewSource = reviewShadowLibrarySource as jest.MockedFunction<typeof reviewShadowLibrarySource>;
@@ -66,13 +69,17 @@ beforeEach(() => {
   mockRequirePrincipal.mockReset();
   mockQueue.mockResolvedValue({ sources: [], documents: [] });
   mockIndex.mockResolvedValue({} as never);
+  // The document named here is filed against nobody; the athlete-filed case is
+  // route.platformOwnerSubject.test.ts.
+  mockGymWide.mockResolvedValue(true);
   mockReviewDocument.mockResolvedValue({} as never);
   mockReviewSource.mockResolvedValue({} as never);
 });
 
 // Unchanged behaviour: a request naming no shelf reviews the caller's own
 // organization, for every reviewer role, platform owner included
-// (OD-2026-10-02-013 answer 5A, "as today").
+// (OD-2026-10-02-013 answer 5A, "as today"). For the platform owner that is
+// gym-wide documents only (OD-2026-09-28-005).
 describe('evidence review without a shelf, as before', () => {
   test.each(['organization_admin', 'admin', 'platform_owner'] as const)(
     '%s reviews its own organization',

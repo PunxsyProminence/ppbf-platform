@@ -2,6 +2,7 @@ import type { ClubRole } from './roleRoutes';
 import { getPilotRoleDestination, isBoardSeatSlug } from '@/src/shared/pilotRoleRouting';
 import type { BoardSeatSlug } from '@/app/board/boardWorkspaceConfig';
 import { forgetChosenChild } from '@/src/lib/chosenChild';
+import { keepWear } from '@/src/lib/keptWear';
 import { forgetOpenWorkCards } from '@/src/lib/openWorkCards';
 
 export { getPilotRoleDestination, isBoardSeatSlug } from '@/src/shared/pilotRoleRouting';
@@ -64,6 +65,8 @@ export interface RoleSession {
 export interface AuthoritativePilotSessionPayload {
   authenticated?: unknown;
   role?: unknown;
+  account_id?: unknown;
+  organization_id?: unknown;
   auth_provider?: unknown;
   must_change_pin?: unknown;
   // The server's PIN-policy verdict for this session. Read, never computed --
@@ -76,7 +79,13 @@ export interface AuthoritativePilotSessionPayload {
 }
 
 export type AuthoritativeRoleSessionResolution =
-  | { ok: true; session: RoleSession; destination: string }
+  | {
+      ok: true;
+      session: RoleSession;
+      destination: string;
+      /** Whose session, in which gym, as which server role: only for telling two answers apart. Never stored. */
+      identity?: string;
+    }
   | {
       ok: false;
       reason:
@@ -88,6 +97,8 @@ export type AuthoritativeRoleSessionResolution =
       statusCode?: number;
       /** The server answered, and said nobody is signed in here (authenticated: false). */
       signedOut?: true;
+      /** An OK answer whose body did not arrive whole: it says nothing about anybody. */
+      unreadable?: true;
     };
 
 function notifyRoleSessionChange(): void {
@@ -190,7 +201,9 @@ function dropExpiredRoleCache() {
   cachedRoleSessionValue = null;
   purgeLegacyRoleSessionStorage();
 
-  notifyRoleSessionChange();
+  // Not at once: a component reads the snapshot while it renders, and a
+  // subscriber may not update or flush the page inside another's render.
+  queueMicrotask(notifyRoleSessionChange);
 }
 
 export function clearRoleSession() {
@@ -202,6 +215,8 @@ export function clearRoleSession() {
   forgetChosenChild();
   // The athlete's open workout cards (lane RH-1): ids only, but not for whoever signs in next.
   forgetOpenWorkCards();
+  // How worn the athlete's own phone is: the next athlete here starts with their own.
+  keepWear(null);
   // NOT the gym tablet's idle clock (lane U1, AS2-b review A): this runs on
   // a cache clear too, which can happen while the session is still alive.
   // The clock is cleared on a confirmed sign-out and on a fresh sign-in.
@@ -321,6 +336,9 @@ export function resolveAuthoritativeRoleSession(
       ...(boardSeat ? { boardSeat } : {}),
     },
     destination,
+    ...(typeof payload.account_id === 'string' && payload.account_id
+      ? { identity: [payload.account_id, payload.organization_id, payload.role].join(' ') }
+      : {}),
   };
 }
 
@@ -358,7 +376,8 @@ export async function loadAuthoritativeRoleSession(
   }
 
   const payload = await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null;
-  return resolveAuthoritativeRoleSession(payload);
+  const resolution = resolveAuthoritativeRoleSession(payload);
+  return !resolution.ok && payload === null ? { ...resolution, unreadable: true } : resolution;
 }
 
 export function isRoleSessionAllowed(session: RoleSession, allowedRoles: readonly ClubRole[]): boolean {

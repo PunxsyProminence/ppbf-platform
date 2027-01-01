@@ -27,6 +27,7 @@ import { formatGymStamp, gymDayIso } from '@/src/lib/gymTime';
 import { IssuedWorkoutsUnreadableError } from '@/src/lib/issuedWorkouts';
 import { clearRoleSession } from './roleSession';
 import { setGymTabletMark } from '@/src/lib/gymTabletMark';
+import { LOOK_KEY } from './look/looks';
 import { leaveForLogin } from '@/src/lib/signOut';
 import { resetTabletSignOutForTests } from './TabletIdleSignOut';
 import { useArrivalShown } from './TabletArrival';
@@ -38,7 +39,7 @@ jest.mock('@/src/lib/signOut', () => ({
   ...jest.requireActual('@/src/lib/signOut'),
   leaveForLogin: jest.fn(),
 }));
-import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
+import { showSleep, skipToAnswers } from '@/src/testing/checkInSteps';
 
 /* How I feel today asks its short questions one at a time (ARRIVAL-1 PR a).
    Tests about what is saved go straight to the answers, where Save is; sleep
@@ -49,8 +50,7 @@ async function formAtSave(): Promise<HTMLElement> {
   return screen.getByRole('button', { name: 'Save how I feel' });
 }
 function sleepField(): HTMLElement {
-  if (!screen.queryByLabelText('How many hours did you sleep?')) openMoreDetail();
-  return screen.getByLabelText('How many hours did you sleep?');
+  return showSleep();
 }
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
@@ -436,7 +436,7 @@ beforeEach(() => {
       return jsonResponse({ card: profileCard });
     }
     if (url.includes('/api/pilot/auth/session')) {
-      return jsonResponse(authenticated ? { authenticated: true, athlete_id: 'ath_test' } : { authenticated: false });
+      return jsonResponse(authenticated ? { authenticated: true, organization_id: 'gym_test', account_id: 'acct_test', athlete_id: 'ath_test' } : { authenticated: false });
     }
     if (createDropped && sessionListFailsAfterDrop && url.includes('/api/pilot/sessions/list')) {
       throw new TypeError('Failed to fetch');
@@ -519,6 +519,17 @@ beforeEach(() => {
       const offset = Number(params.get('offset') ?? 0);
       return jsonResponse({ items: rows.slice(offset, offset + limit) });
     }
+    if (url.includes('/api/pilot/goals/active-count')) {
+      // Counted over every row, as the route's SQL does: no page (CORNERQ-1b).
+      const rows = storedGoals as Array<Record<string, unknown>>;
+      const own = rows.filter((row) => row.goal_kind === 'own_words');
+      const active = (row: Record<string, unknown>) => String(row.status).toLowerCase() === 'active';
+      return jsonResponse({
+        smart_active: rows.filter((row) => row.goal_kind !== 'own_words' && active(row)).length,
+        own_words_active: own.filter(active).length,
+        own_words_total: own.length,
+      });
+    }
     // Must be matched before the bare /api/pilot/goals branch below, which is
     // held open on purpose for the double-click test.
     if (url.includes('/api/pilot/goals/update')) {
@@ -580,7 +591,7 @@ beforeEach(() => {
     if (url.includes('/api/pilot/goals')) {
       // Held open so a second click lands while the first request is in flight.
       return new Promise((resolve) => {
-        resolveGoalPost = () => resolve(jsonResponse({ ok: true }));
+        resolveGoalPost = () => resolve(jsonResponse({ ok: true, goal_id: 'goal-from-server' }));
       });
     }
     return jsonResponse({});
@@ -784,13 +795,19 @@ describe('the opening screen (lane AS-8)', () => {
   /* ARRIVAL-1 PR c: the arrival steps strip, under Report pain and the hold,
      before I'm here, on How I feel today only. Each "✓ Done" comes from a
      record in hand; a read still out or failed marks nothing. */
-  describe('the arrival steps (ARRIVAL-1 PR c)', () => {
+  // In both drawings of My Corner (issue #3131): the marks follow the same records.
+  describe.each(['old', 'try'])('the arrival steps (ARRIVAL-1 PR c), ?look=%s', (look) => {
     const strip = () => screen.getByRole('list', { name: 'Arrival steps' });
-    const marks = () => within(strip()).getAllByRole('listitem').map((step) => step.textContent);
+    const marks = () => within(strip()).getAllByRole('listitem').map((step, at) => {
+      if (look === 'old') return step.textContent;
+      return ["I'm here", 'How I feel', 'Training', 'Done'][at] + (step.getAttribute('data-mark') === 'done' ? '✓ Done' : '');
+    }).slice(0, 3);
     // Today's check-in is from today's gym day (the shared default is a fixed date).
     beforeEach(() => {
+      window.localStorage.setItem(LOOK_KEY, look);
       storedCheckIn = { ...checkedInRecord(), checked_in_on: gymDayIso() };
     });
+    afterEach(() => window.localStorage.removeItem(LOOK_KEY));
     const todaysClass = (status: string, mark: string | null) => {
       const start = new Date(Date.now() + 60_000).toISOString();
       const end = new Date(Date.now() + 3_660_000).toISOString();
@@ -804,7 +821,7 @@ describe('the opening screen (lane AS-8)', () => {
       };
     };
 
-    test("drawn in My Corner after Report pain and the hold, before I'm here; not on the Dashboard", async () => {
+    test("drawn in My Corner after Report pain and the hold, before I'm here; on the Dashboard only in the new look", async () => {
       await renderAsOpened();
       const myCorner = screen.getByRole('region', { name: 'My Corner' });
       const reportPain = within(myCorner).getByRole('button', { name: 'Report pain or soreness' });
@@ -815,7 +832,7 @@ describe('the opening screen (lane AS-8)', () => {
       expect(screen.getAllByRole('list', { name: 'Arrival steps' })).toHaveLength(1);
 
       fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
-      expect(screen.queryByRole('list', { name: 'Arrival steps' })).toBeNull();
+      expect(screen.queryAllByRole('list', { name: 'Arrival steps' })).toHaveLength(look === 'old' ? 0 : 1);
     });
 
     test('each step is marked Done from its own record: present at a class, today\'s check-in, training started', async () => {
@@ -899,7 +916,7 @@ describe('the opening screen (lane AS-8)', () => {
       sessionListHangs = true;
       await renderAsOpened();
       expect(marks()).toEqual(["I'm here", 'How I feel', 'Training']);
-      expect(strip().textContent).not.toMatch(/not/i);
+      expect(strip().textContent).not.toMatch(/not (yet|done)/i);
     });
 
     test('a failed check-in read or a failed session read marks nothing', async () => {
@@ -971,7 +988,8 @@ describe('the opening screen (lane AS-8)', () => {
       const myCorner = screen.queryByRole('region', { name: 'My Corner' });
       if (tab === 'Dashboard') {
         expect(myCorner).not.toBeNull();
-        expect(precedes(heading, myCorner as Element)).toBe(true);
+        // Above My Corner in the old look, its own first words in the new one: before Report pain in both.
+        expect(precedes(heading, within(myCorner as HTMLElement).getByRole('button', { name: 'Report pain or soreness' }))).toBe(true);
         expect(precedes(within(myCorner as HTMLElement).getByRole('button', { name: 'Report pain or soreness' }), imHere)).toBe(true);
         expect((myCorner as Element).contains(imHere)).toBe(false);
       } else {
@@ -7180,7 +7198,7 @@ describe('the Tracks tab', () => {
 // button; the questions and the request are the Session Log's, moved.
 describe('End training is where the athlete sees training has started', () => {
   const EFFORT_Q = 'How hard was the session you just finished?';
-  const cornerEnd = () => document.querySelector('.athlete-corner [data-section="end-training"]') as HTMLElement | null;
+  const cornerEnd = () => document.querySelector('section[aria-label="My Corner"] [data-section="end-training"]') as HTMLElement | null;
   const floorEnd = () => document.querySelector('.room > div > .space-y-6 > [data-section="end-training"]') as HTMLElement | null;
 
   function checkOutBodies(): Array<Record<string, unknown>> {
@@ -7206,7 +7224,7 @@ describe('End training is where the athlete sees training has started', () => {
     await renderWorkspace();
 
     await screen.findByRole('button', { name: 'End training' });
-    const checkInPanel = document.querySelector('.athlete-corner [data-section="check-in"]') as HTMLElement;
+    const checkInPanel = document.querySelector('section[aria-label="My Corner"] [data-section="check-in"]') as HTMLElement;
     expect(checkInPanel.textContent).toMatch(/Training started /);
     expect(checkInPanel.nextElementSibling).toBe(cornerEnd());
     // One End training on the screen, and the questions wait for it.
@@ -7386,7 +7404,7 @@ describe('End training is where the athlete sees training has started', () => {
 
   // Q-SPAR A: the after-sparring symptom check moves with End training.
   const AFTER_Q = 'After sparring: do you have any of these right now?';
-  const cornerAfter = () => document.querySelector('.athlete-corner [data-section="after-sparring"]') as HTMLElement | null;
+  const cornerAfter = () => document.querySelector('section[aria-label="My Corner"] [data-section="after-sparring"]') as HTMLElement | null;
   const floorAfter = () => document.querySelector('.room > div > .space-y-6 > [data-section="after-sparring"]') as HTMLElement | null;
 
   test.each([
@@ -7410,7 +7428,7 @@ describe('End training is where the athlete sees training has started', () => {
     if (tab === 'Floor') {
       expect(where.parentElement?.firstElementChild).toBe(where);
     } else {
-      expect(document.querySelector('.athlete-corner [data-section="check-in"]')?.nextElementSibling).toBe(where);
+      expect(document.querySelector('section[aria-label="My Corner"] [data-section="check-in"]')?.nextElementSibling).toBe(where);
       expect(sessionLog().queryByText(AFTER_Q)).toBeNull();
     }
   });
@@ -7448,7 +7466,7 @@ describe('End training is where the athlete sees training has started', () => {
       await waitFor(() => expect(scrolled).toHaveLength(1));
       const line = scrolled[0];
       expect(line.textContent).toMatch(/^Training ended /);
-      expect(line.closest('.athlete-corner') !== null).toBe(tab === 'Dashboard');
+      expect(line.closest('section[aria-label="My Corner"]') !== null).toBe(tab === 'Dashboard');
     } finally {
       if (original) proto.scrollIntoView = original;
       else delete proto.scrollIntoView;
@@ -7597,6 +7615,22 @@ describe('ATHWORK-1 goals and assigned work', () => {
     const listCalls = fetchCalls.filter((c) => c.url.includes('/api/pilot/goals/list'));
     expect(listCalls.some((c) => c.url.includes('smart_only=1') && c.url.includes('offset=200'))).toBe(true);
     expect(screen.getAllByLabelText(/^Report progress for Smart goal/)).toHaveLength(250);
+  });
+
+  test('28C-F6: active own-words goals older than the newest 200 goals are in the Active Goals number', async () => {
+    const newer = Array.from({ length: 200 }, (_, i) => storedGoal({
+      goal_id: `smart_${i}`, title: `Smart goal ${i}`, goal_kind: 'smart', status: 'completed',
+    }));
+    // Newest first, as the route returns them: the own-words goals fall past the page.
+    storedGoals = [
+      ...newer,
+      storedGoal({ goal_id: 'own_old_1', title: 'Old own 1', goal_kind: 'own_words' }),
+      storedGoal({ goal_id: 'own_old_2', title: 'Old own 2', goal_kind: 'own_words' }),
+      storedGoal({ goal_id: 'own_old_done', title: 'Old own done', goal_kind: 'own_words', status: 'completed' }),
+    ];
+    await openGoals();
+
+    await waitFor(() => expect(screen.getByText('Active Goals').parentElement?.textContent).toBe('Active Goals2'));
   });
 
   test('3B-F3: work a coach assigns while the athlete is away appears when they return', async () => {
@@ -7944,7 +7978,7 @@ describe('arrival mode on a gym tablet (ARRIVAL-1 PR d)', () => {
     expect(document.querySelector('[data-section="goals"]')).toBeNull();
     // The corner's Open Schedule and Ask SHADOW row. (I'm here keeps its own
     // "Open Schedule" for another class, as the mock's "Other classes today".)
-    expect(document.querySelector('.athlete-corner__row')).toBeNull();
+    expect(document.querySelector('.athlete-corner__row, .patches')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ask SHADOW' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Gym today/ })).toBeNull();
     expect(screen.queryByText('Off the screen')).toBeNull();

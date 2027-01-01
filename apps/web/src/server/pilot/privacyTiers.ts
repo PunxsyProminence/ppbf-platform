@@ -450,6 +450,28 @@ const NUTRITION_RECOVERY_RULE_RUN_TIER: FieldTierEntry = {
     + 'behind a switch that ships off until the owner answers Question 4 (NUTRI-2 section 3).'
 };
 
+// Slice 9 of item 21 (WORK ITEM ALGO-IMPROVE-S9-DELIVERED): which option the work was, and its sessions.
+const EXECUTION_DELIVERY_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: [
+    'access.ts#assertActorCanAccessAthlete',
+    'access.ts#accessibleAthleteIds',
+    '../../../app/api/pilot/coach/intervention-executions/route.ts#EXECUTION_ROLES',
+    '../../../app/api/pilot/coach/intervention-review/route.ts#REVIEW_ROLES',
+  ],
+  note:
+    'On an athlete\'s intervention execution: which drill or workout version the work was and at what level, the gym '
+    + 'day that was recorded, and one gym day per delivered session. A lineage id, a version, a level and days; the '
+    + 'writers (recordExecutionDelivery, correctExecution) take an option only from this gym\'s library, which the '
+    + 'database does not check. STAFF ONLY: every reader and writer goes through interventionExecutions.ts, and its two routes, '
+    + 'coach/intervention-executions and coach/intervention-review, refuse all but coach, organization admin and admin, '
+    + 'take the gym from the session, and drop every row whose athlete the caller may not reach before anything is '
+    + 'returned (assertActorCanAccessAthlete for one athlete, accessibleAthleteIds for a list). Athletes, guardians, '
+    + 'the board and platform_owner are refused. Work in progress takes its option once and more days in place; a '
+    + 'correction copies or restates them onto its new version and leaves the old version as it was. Deleted '
+    + 'with the athlete (ON DELETE CASCADE), as the rest of the record is.',
+};
+
 /**
  * The SHADOW knowledge ladder, pilot.knowledge_ladder_snapshots and _supersessions (build item 13, reader item 16).
  * One entry, shared by every column of both tables.
@@ -470,6 +492,30 @@ const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
     + 'athlete (ON DELETE CASCADE), not de-identified. The public-surface denylist entry pilot.knowledge_ladder stays.',
 };
 
+/** Slice 12 of item 21 (ALGO-IMPROVE-S12-DRAFTS): pilot.improvement_drafts, every column, in the table's order. */
+export const IMPROVEMENT_DRAFT_COLUMNS = [
+  'organization_id', 'row_id', 'draft_id', 'row_kind', 'athlete_id', 'created_by_account_id', 'created_at', 'request_key',
+  'limit_rows', 'deidentified_at', 'target_kind', 'behaviour_key', 'gap_id', 'harder_lineage', 'harder_version', 'harder_level',
+  'asked_on', 'target_chosen_on', 'algorithm_version', 'ordering', 'list', 'outcome', 'option_kind', 'option_lineage',
+  'option_version', 'option_demand_level', 'option_contact_level', 'option_from_full_list', 'closed_as', 'reason',
+  'confirmations', 'without_7_day_number', 'decided_on', 'decision_id',
+] as const;
+const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: [
+    'wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts', 'improvementDrafts.ts#reaches', 'access.ts#assertActorCanAccessAthlete',
+    'improvementDrafts.pg.test.ts',
+  ],
+  note:
+    'A coach\'s list of options for one athlete, and its outcome (SHADOW_IMPROVE_DESIGN.md 7.2): ids, versions, levels, '
+    + 'days and codes, and the asker\'s request key; its checks refuse, in the list and the confirmations, the known name and '
+    + 'word keys, limit row ids under their known keys and any text with a space in it. The request key is the asker\'s own '
+    + 'text: the read never returns it and the purge empties it. STAFF ONLY (7.2). Its first row is written and read by improvementDrafts.ts (slice 12), which nothing in the '
+    + 'app calls yet, behind DECISION_LOOP_ROLES, an active staff seat and the athlete chokepoint, on the athlete stored on the '
+    + 'row; the slices that add an outcome or a route name them here. The purge gives it '
+    + 'the token of the person\'s reports, empties limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
+};
+
 /**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
@@ -487,6 +533,13 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     tier: 'organization',
     enforcedBy: ['wallDisplay.ts#resolveDisplayVisibility'],
     note: 'Reaches the public tier ONLY through a dated, guardian-signed consent row; defaults to initials.',
+  },
+  'athletes.name_for_families': {
+    tier: 'organization',
+    enforcedBy: ['nameForFamilies.ts#confirmedNamesForFamilies', 'achievements.ts#toFamilyMentorship'],
+    note:
+      'The name staff confirmed for other families (Jason 2026-12-26). The one part of a paired child\'s '
+      + 'record a family of the same gym is sent, on the mentorship read; null until confirmed.',
   },
   'athletes.dob': {
     tier: 'athlete_record',
@@ -1010,6 +1063,29 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + '(PATTERN-1e). The window routes are staff only and check the athlete. The public-surface denylist entry '
       + 'pilot.behaviour_observations covers it (the wall tests match it as a substring). The purge de-identifies it with the reports.',
   },
+  'behaviour_observations_drafts.athlete_id': {
+    tier: 'organization',
+    enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+    note:
+      'Which athlete a pose draft is about, with the video, the model run and the behaviour name '
+      + '(ALGO-POSE-SLICE-2, SHADOW_POSE_LINK_DESIGN.md 5.3). Staff only: no athlete or parent sees a draft '
+      + '(its section 9, Q6). It is read by behaviourObservations.ts recordDraftTap '
+      + 'and openDraftEpisodes and by the evidence mark in knowledgeLadderWriter.ts; behaviourDrafts.ts '
+      + 'makeBehaviourDraft, withdrawBehaviourDraft, tapBehaviourDraft, closeBehaviourDraft, listBehaviourDrafts and '
+      + 'readBehaviourDraft write or read it (the last four close one that must stop), and retireBehaviourKey reads whether one is open. '
+      + 'The slices that add a reader or a writer name it here. The denylist entry '
+      + 'pilot.behaviour_observations covers it by name, as a substring. The '
+      + 'purge gives it the token of the person\'s reports and clears the video id and the clip and run file hashes.',
+  },
+  'behaviour_observations_draft_chances.reading': {
+    tier: 'organization',
+    enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+    note:
+      'The pose model\'s reading of one chance in a draft: shown, not shown or cannot tell. Staff only, as the '
+      + 'draft it belongs to, and never counted as a coach\'s report. No coach may be shown it while the draft is '
+      + 'open, nor ever on one that stopped (design 5.4, 5.5): readBehaviourDraft, its one reader, asks for it only once the draft is closed. '
+      + 'It names no athlete.',
+  },
   'session_run_athletes.athlete_id': {
     tier: 'organization',
     enforcedBy: [
@@ -1333,6 +1409,12 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'before selecting: self, linked guardian, any coach of the athlete\'s gym (issue #1480), org admin. '
       + 'Writes are self-only. The text is kept out of audit details.',
   },
+  'intervention_executions.option_kind': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_lineage_id': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_version': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_demand_level': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.option_recorded_on': EXECUTION_DELIVERY_TIER,
+  'intervention_executions.delivered_session_days': EXECUTION_DELIVERY_TIER,
   // The SHADOW knowledge ladder (build items 13 and 16): every column of both tables, one rule.
   'knowledge_ladder_snapshots.organization_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_snapshots.snapshot_id': KNOWLEDGE_LADDER_TIER,
@@ -1361,6 +1443,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'knowledge_ladder_supersessions.superseded_snapshot_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_supersessions.superseding_snapshot_id': KNOWLEDGE_LADDER_TIER,
   'knowledge_ladder_supersessions.recorded_at': KNOWLEDGE_LADDER_TIER,
+  ...Object.fromEntries(IMPROVEMENT_DRAFT_COLUMNS.map((column) => [`improvement_drafts.${column}`, IMPROVEMENT_DRAFT_TIER])),
 };
 
 /**
@@ -1441,6 +1524,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.sparring_symptom_reports',
   // A coach's report of what a child did in a drill, and why (lane L49). Staff only.
   'pilot.behaviour_observations',
+  // A coach's list of options for one child, and what was chosen (ALGO-IMPROVE slice 12). Staff only.
+  'pilot.improvement_drafts',
   // A staff member's words on what held and what did not in a child's attempt (FAIL-1).
   'pilot.training_attempt_partials',
   // A coach's words on what a session did for one objective (OUTCOME-1). Staff only.

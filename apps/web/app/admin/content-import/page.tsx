@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import RefusalStamp from '@/components/RefusalStamp';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -8,6 +8,9 @@ import { apiBase } from '@/lib/apiBase';
 import { notUtf8Message, readUtf8 } from '@/src/server/pilot/contentImport/encoding';
 import type { PlanUnitView, PlanView } from '@/src/server/pilot/contentImport/upload';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './Crate.module.css';
 
 /**
  * The screen over POST /api/pilot/admin/content-import (IMP-12; R1 "for
@@ -209,6 +212,37 @@ async function errorText(response: Response): Promise<string> {
   return typeof payload?.error === 'string' && payload.error.trim() ? payload.error : `HTTP ${response.status}`;
 }
 
+function Change({ change, kind }: { readonly change: NonNullable<PlanUnitView['changes']>[number]; readonly kind: 'added' | 'removed' | 'changed' }) {
+  const value = (text: string) => (text === '' ? <span className="t-muted">(blank)</span> : <span className="whitespace-pre-wrap">{text}</span>);
+  return (
+    <li className="break-words">
+      <span className="t-data">{change.field}</span>:{' '}
+      {kind === 'added' ? value(change.after) : kind === 'removed' ? value(change.before) : <>{value(change.before)} → {value(change.after)}</>}
+    </li>
+  );
+}
+
+/** What a revision changes (27A-F1). Drills and workout templates say; every other kind says only that it changed. */
+function Changes({ unit }: { readonly unit: PlanUnitView }) {
+  if (unit.outcome !== 'new_version' || unit.retires) return null;
+  const fields = unit.changes ?? [];
+  const rows = unit.row_changes ?? [];
+  if (fields.length === 0 && rows.length === 0) return <span className="block t-muted">changed (details not shown)</span>;
+  return (
+    <ul className="t-body space-y-[var(--s1)] pl-[var(--s4)]" aria-label={`Changes to ${unitName(unit)}`}>
+      {fields.map((change) => <Change key={change.field} change={change} kind="changed" />)}
+      {rows.map((row, index) => (
+        <li key={`${row.row}-${row.change}-${index}`}>
+          {row.row}: {row.change}
+          <ul className="space-y-[var(--s1)] pl-[var(--s4)]">
+            {row.fields.map((change) => <Change key={change.field} change={change} kind={row.change} />)}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function UnitList({ units, title, note }: { readonly units: PlanUnitView[]; readonly title: string; readonly note?: string }) {
   if (units.length === 0) return null;
   return (
@@ -226,6 +260,7 @@ function UnitList({ units, title, note }: { readonly units: PlanUnitView[]; read
               ? <span className="t-data"> (history v{unit.from_version} → v{unit.to_version})</span>
               : null}
             {unit.reasons?.length ? <span className="block t-muted">{unit.reasons.join(' · ')}</span> : null}
+            <Changes unit={unit} />
           </li>
         ))}
       </ul>
@@ -300,6 +335,26 @@ function ContentImportScreen() {
   const [prompt, setPrompt] = useState<PromptState>({ kind: 'idle' });
   /** Bumped when an apply may have changed the catalog; a prompt fetched before that is stale. */
   const promptEpoch = useRef(0);
+  // In the new look this is a crate being unpacked and checked against its packing list (Crate.module.css): the same
+  // words, controls and requests. The parts above draw themselves the same in both; the sheet finds them by where they stand.
+  const newLook = useRoomLook('contentImport') === 'new';
+  const hang = (old: string, made?: string, paper = false) =>
+    newLook ? { className: made, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const title = newLook ? {} : { className: 't-command', style: { fontSize: 'var(--t-lg)' } };
+
+  // What the server said is brought into sight: a refused Apply takes a long plan away and answers up on the crate.
+  const intoSight = (one: HTMLElement) => { window.requestAnimationFrame(() => one.scrollIntoView?.({ block: 'nearest' })); };
+  const answer = useRef<HTMLElement>(null);
+  const planTitle = useRef<HTMLHeadingElement>(null);
+  const promptSaid = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // A Check pressed after an Apply leaves "What was loaded" on the page until its answer is in: that is not news.
+    if (!newLook || (applied && !result)) return;
+    (answer.current ?? planTitle.current)?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, result, plan, applied]);
+  useEffect(() => {
+    if (newLook && !(prompt.kind === 'ready' && prompt.stale)) promptSaid.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, prompt]);
 
   async function choose(chosen: File[]) {
     // A new choice is a new package: the old plan describes files that are
@@ -459,10 +514,10 @@ function ContentImportScreen() {
        tap floor and 19.1px type floor, because this may be run from a gym
        tablet. No room class: rooms are retired as a visual concept. */
     <main data-surface="kiosk" className="min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-        <header className="space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+        <header {...hang('space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Office</p>
-          <h1 className="t-command" style={{ fontSize: 'var(--t-2xl)' }}>Load Gym Content</h1>
+          <h1 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-2xl)' }}>Load Gym Content</h1>
           <p className="t-body max-w-3xl">
             Choose the content files &mdash; disciplines, competence levels, cohorts, drills, stop rules,
             workout templates, session plans &mdash; and check them. Nothing is written until you have
@@ -474,8 +529,8 @@ function ContentImportScreen() {
           </p>
         </header>
 
-        <section className="mt-[var(--s6)] space-y-[var(--s3)]" aria-labelledby="workout-prompt-heading">
-          <h2 id="workout-prompt-heading" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+        <section {...hang('mt-[var(--s6)] space-y-[var(--s3)]', s.lid, true)} aria-labelledby="workout-prompt-heading">
+          <h2 id="workout-prompt-heading" {...title}>
             A workout written in your own words
           </h2>
           <ol className="t-body max-w-3xl list-decimal space-y-[var(--s1)] pl-[var(--s5)]">
@@ -505,7 +560,7 @@ function ContentImportScreen() {
 
           {prompt.kind === 'ready' ? (
             <div className="field">
-              <p className="t-body" role="status">
+              <p ref={promptSaid as RefObject<HTMLParagraphElement>} className="t-body" role="status">
                 {prompt.stale
                   ? 'An import was applied after this was fetched, or the new one could not be fetched, so this list of drills may be out of date. Press the button to get the current prompt.'
                   : prompt.copied
@@ -519,7 +574,10 @@ function ContentImportScreen() {
                 rows={10}
                 className="textarea w-full"
                 value={prompt.text}
-                onFocus={(event) => event.currentTarget.select()}
+                onFocus={(event) => {
+                  event.currentTarget.select();
+                  if (newLook) intoSight(event.currentTarget);
+                }}
               />
             </div>
           ) : null}
@@ -530,23 +588,27 @@ function ContentImportScreen() {
             ) : prompt.httpStatus < 500 ? (
               <RefusalStamp kind="cannot_be_done" detail={trimTrailingPeriod(prompt.message)} />
             ) : (
-              <p className="t-body" role="status">
+              <p ref={promptSaid as RefObject<HTMLParagraphElement>} className="t-body" role="status">
                 The server answered with an error (HTTP {prompt.httpStatus}). The prompt was not fetched.
               </p>
             )
           ) : null}
 
           {prompt.kind === 'unreachable' ? (
-            <p className="t-body" role="status">The server could not be reached. The prompt was not fetched.</p>
+            <p ref={promptSaid as RefObject<HTMLParagraphElement>} className="t-body" role="status">The server could not be reached. The prompt was not fetched.</p>
           ) : null}
         </section>
 
-        <section className="frame mt-[var(--s6)]">
-          <span className="rivet rivet--tl" />
-          <span className="rivet rivet--tr" />
-          <span className="rivet rivet--bl" />
-          <span className="rivet rivet--br" />
-          <div className="frame-in mat-leather space-y-[var(--s4)] p-[var(--s5)]">
+        <section {...hang('frame mt-[var(--s6)]', s.crate)}>
+          {newLook ? null : (
+            <>
+              <span className="rivet rivet--tl" />
+              <span className="rivet rivet--tr" />
+              <span className="rivet rivet--bl" />
+              <span className="rivet rivet--br" />
+            </>
+          )}
+          <div {...hang('frame-in mat-leather space-y-[var(--s4)] p-[var(--s5)]', s.label, true)}>
             <div className="field">
               <label className="t-label" htmlFor="content-files">Content files (CSV)</label>
               <input
@@ -607,7 +669,7 @@ function ContentImportScreen() {
             ) : null}
 
             {result?.kind === 'refused' && result.httpStatus < 500 ? (
-              <div>
+              <div ref={answer as RefObject<HTMLDivElement>} className={newLook ? s.said : undefined}>
                 {result.httpStatus === 401 ? (
                   <RefusalStamp kind="signed_out" detail="sign in again with Microsoft, then reload this page" />
                 ) : (
@@ -620,7 +682,7 @@ function ContentImportScreen() {
             ) : null}
 
             {result?.kind === 'refused' && result.httpStatus >= 500 ? (
-              <p className="t-body" role="status">
+              <p ref={answer as RefObject<HTMLParagraphElement>} {...hang('t-body', s.said)} role="status">
                 {result.during === 'apply'
                   ? `The server answered with an error (HTTP ${result.httpStatus}: ${result.message}) and could not confirm whether the content was applied. Check the files again: anything that went through shows as unchanged.`
                   : `The server answered with an error (HTTP ${result.httpStatus}: ${result.message}). Nothing was checked.`}
@@ -628,7 +690,7 @@ function ContentImportScreen() {
             ) : null}
 
             {result?.kind === 'unknown' ? (
-              <p className="t-body" role="status">
+              <p ref={answer as RefObject<HTMLParagraphElement>} {...hang('t-body', s.said)} role="status">
                 {result.during === 'apply'
                   ? 'The screen could not tell whether the content was applied. Check the files again: anything that went through shows as unchanged.'
                   : 'The server could not be reached. Nothing was checked.'}
@@ -638,8 +700,10 @@ function ContentImportScreen() {
         </section>
 
         {plan ? (
-          <section className="mt-[var(--s6)] space-y-[var(--s5)]" aria-label="Plan">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>
+          /* Only a plan, or done: never the same paper. A plan is a dashed flimsy; what was loaded is a clean sheet under a
+             green plate. */
+          <section {...hang('mt-[var(--s6)] space-y-[var(--s5)]', `${s.list} ${applied ? s.done : s.plan}`, true)} aria-label="Plan">
+            <h2 ref={planTitle} {...title}>
               {applied ? 'What was loaded' : 'What this would do'}
             </h2>
             {/* The gym is the session's (route.ts); shown so a person signed in
@@ -649,7 +713,7 @@ function ContentImportScreen() {
               <span className="t-data">{plan.actor.account_id}</span> ({plan.actor.role})
             </p>
 
-            <ul className="t-body space-y-[var(--s2)]">
+            <ul {...hang('t-body space-y-[var(--s2)]', s.counts)}>
               {plan.datasets.map((name) => {
                 const counts = plan.counts[name];
                 if (!counts) return null;
@@ -666,7 +730,7 @@ function ContentImportScreen() {
             </ul>
 
             {blocking.length > 0 ? (
-              <section className="space-y-[var(--s2)]" aria-label="Blocking findings">
+              <section {...hang('space-y-[var(--s2)]', s.blocked)} aria-label="Blocking findings">
                 <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>▲ BLOCKING ({blocking.length})</h3>
                 <p className="t-body">
                   Apply stays off until every one of these is fixed in the files and they are checked again.
@@ -683,7 +747,7 @@ function ContentImportScreen() {
             ) : null}
 
             {plan.warnings.length > 0 ? (
-              <section className="space-y-[var(--s2)]" aria-label="Warnings">
+              <section {...hang('space-y-[var(--s2)]', s.warned)} aria-label="Warnings">
                 <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>◉ WARNINGS ({plan.warnings.length})</h3>
                 <p className="t-muted">Worth a second look. They never stop an apply.</p>
                 <ul className="t-body space-y-[var(--s2)]">
@@ -710,7 +774,11 @@ function ContentImportScreen() {
               note="Nobody edited these. Each depends on something held in this check (a drill a coach edited, or a template not loaded because of one) and cannot be written against it; each line says which. Nothing is written for these; the rest still applies."
             />
             <UnitList units={byOutcome('new')} title="New" />
-            <UnitList units={byOutcome('new_version')} title="New version (the old one is kept)" />
+            <UnitList
+              units={byOutcome('new_version')}
+              title="New version (the old one is kept)"
+              note="Drills and workout templates list what changes, field by field, old then new. Every other kind says only that it changed."
+            />
             <UnitList units={retiring} title="Retire (left out of the file; kept, marked inactive)" />
             <UnitList
               units={byOutcome('absent')}
@@ -725,7 +793,7 @@ function ContentImportScreen() {
             ) : null}
 
             {!applied ? (
-              <div className="space-y-[var(--s2)]">
+              <div {...hang('space-y-[var(--s2)]', s.apply)}>
                 <button
                   type="button"
                   disabled={!canApply}
@@ -749,7 +817,7 @@ function ContentImportScreen() {
             ) : null}
 
             {result?.kind === 'applied' ? (
-              <div className="mat-leather--raised space-y-[var(--s2)] rounded-[var(--r-md)] p-[var(--s4)]" role="status">
+              <div ref={answer as RefObject<HTMLDivElement>} {...hang('mat-leather--raised space-y-[var(--s2)] rounded-[var(--r-md)] p-[var(--s4)]', s.receipt)} role="status">
                 <p className="t-body">
                   {result.importId
                     ? `✓ Applied: ${plan.changes} item${plan.changes === 1 ? '' : 's'} written.`
@@ -773,7 +841,7 @@ function ContentImportScreen() {
           </section>
         ) : null}
 
-        <div className="mt-[var(--s6)]">
+        <div {...hang('mt-[var(--s6)]')}>
           <BackHome />
         </div>
       </div>

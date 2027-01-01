@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { gymDayIso } from '@/src/lib/gymTime';
 import {
   CHANGE_DOSE_RANGE_LABEL,
   CLEAR_DOSE_RANGE_LABEL,
@@ -71,7 +72,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 const numOrNull = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isFinite(value));
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const norm = (text: string): string => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-const WHEN = (time: string): string => formatGymDateNumeric(gymDayIso(new Date(time)) ?? '') ?? '';
+const WHEN = (time: string): string => formatCalendarDay(gymDayIso(new Date(time)));
 const ROW = 'rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s2)]';
 
 function rangeRow(raw: unknown): RangeRow | null {

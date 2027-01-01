@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import type { PoolClient } from 'pg';
 
+import { gymDayIso } from '@/src/lib/gymTime';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { createProgressionGap, getAthleteGaps } from '@/src/server/pilot/progression';
+import { databaseNow } from '@/src/server/pilot/databaseClock';
 import { withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal, requireRole, jsonError } from '@/src/server/pilot/http';
 import {
@@ -75,7 +77,11 @@ export async function POST(request: NextRequest) {
 
     await assertActorCanAccessAthlete(principal, body.athlete_id);
 
-    const create = (client?: PoolClient) => createProgressionGap({
+    // evaluated_on is the server's to write (U5 design 7.2): a sent value is
+    // dropped on every path, before the re-check compares the evidence.
+    delete body.detection_data?.evaluated_on;
+
+    const create = (client?: PoolClient, detectionData = body.detection_data) => createProgressionGap({
       organizationId: principal.organizationId,
       athleteId: body.athlete_id!,
       coachAccountId: principal.accountId,
@@ -84,7 +90,7 @@ export async function POST(request: NextRequest) {
       severity: body.severity || 'medium',
       detectedFrom: body.detected_from || 'manual_observation',
       detectedFromId: body.detected_from_id,
-      detectionData: body.detection_data,
+      detectionData,
     }, client);
 
     // D7: confirming a suggestion is re-checked against the records as they are
@@ -98,6 +104,9 @@ export async function POST(request: NextRequest) {
           `select pg_advisory_xact_lock(hashtextextended('pilot.progression_gap_confirm|' || $1 || '|' || $2, 0))`,
           [principal.organizationId, body.athlete_id],
         );
+        // One instant, taken once the lock is held: the re-check reads as of it
+        // and the stamp is its gym day, so the two cannot fall on two days.
+        const asOf = await databaseNow(client);
         await assertSuggestionStillConfirmable({
           organizationId: principal.organizationId,
           athleteId: body.athlete_id!,
@@ -105,8 +114,9 @@ export async function POST(request: NextRequest) {
           gapType: body.gap_type!,
           gapDescription: body.gap_description!,
           detectionData: body.detection_data,
+          asOf,
         }, client);
-        return create(client);
+        return create(client, { ...body.detection_data, evaluated_on: gymDayIso(asOf)! });
       })
       : await create();
 

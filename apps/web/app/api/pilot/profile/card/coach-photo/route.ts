@@ -14,6 +14,7 @@ import {
   resolveRelationship,
   toProfileSubject,
 } from '@/src/server/pilot/profileDb';
+import { isFamilyViewer } from '@/src/server/pilot/profileIdentity';
 import { photoBytesMatchRecord } from '@/src/server/pilot/profilePhotoIdentity';
 import { decidePortrait } from '@/src/server/pilot/profileVisibility';
 
@@ -45,7 +46,8 @@ export const dynamic = 'force-dynamic';
  *
  * The request also carries coach_name, the name the card displayed, and the
  * portrait is served only while that is still the coach of record's name for
- * this viewer (below).
+ * this viewer (below). A staff card also carries coach_account_id, checked the
+ * same way; a family card carries no account id.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -86,8 +88,13 @@ export async function GET(request: NextRequest) {
     // shows; the name the same viewer would be shown for the coach of record
     // now must match it, or the plate is shown. The name is what the viewer
     // already holds, so the check names no one new (Codex review, #1490).
-    const shownName = new URL(request.url).searchParams.get('coach_name') ?? '';
-    if (shownName !== await coachNameForViewer(principal, coachIdentity)) return hiddenNotFound();
+    const shown = new URL(request.url).searchParams;
+    if ((shown.get('coach_name') ?? '') !== await coachNameForViewer(principal, coachIdentity)) return hiddenNotFound();
+    // A name is not an identity: every unnamed coach reads "Gym member" to
+    // staff (A-016). A staff card holds the coach's account id and sends it.
+    if (!isFamilyViewer(principal.role) && shown.get('coach_account_id') !== coachIdentity.accountId) {
+      return hiddenNotFound();
+    }
 
     const coachProfile = await getAccountProfile(principal.organizationId, coachIdentity.accountId);
     const coachRelationship = await resolveRelationship(principal, coachIdentity, principal.organizationId);

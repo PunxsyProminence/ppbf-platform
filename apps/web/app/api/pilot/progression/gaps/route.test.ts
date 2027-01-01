@@ -13,6 +13,10 @@ jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
   return { ...actual, requirePrincipal: jest.fn() };
 });
+// No database here: its clock reads what this process's (faked) clock reads.
+jest.mock('@/src/server/pilot/databaseClock', () => ({
+  databaseNow: jest.fn(async () => new Date()),
+}));
 
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
@@ -388,5 +392,58 @@ describe('POST /api/pilot/progression/gaps suggestion re-check', () => {
   it('never re-checks a gap the coach files by hand', async () => {
     expect((await post('coach_observation')).status).toBe(201);
     expect(mockRecheck).not.toHaveBeenCalled();
+  });
+});
+
+// SHADOW U5 step 2 (design 7.2): the server stamps the gym day a confirmed
+// suggestion was checked on; nobody else can.
+describe('POST /api/pilot/progression/gaps evaluation-day stamp', () => {
+  let mockCreate: jest.SpyInstance;
+  beforeEach(() => {
+    mockCreate = jest.spyOn(progression, 'createProgressionGap').mockResolvedValue({ gap_id: 'g' } as never);
+    // 9pm on Dec 23 at the gym, already Dec 24 in UTC.
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'], now: new Date('2026-12-24T02:00:00Z') });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    mockCreate.mockRestore();
+    mockRecheck.mockReset();
+  });
+
+  const SUGGESTED = 'deterministic_rule:load_up_wellness_down';
+  const post = async (detected_from: string | undefined, detection_data?: Record<string, unknown>) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: undefined }));
+    mockQueryOne.mockResolvedValue({ athlete_id: 'ath-1' });
+    return POST(postRequest({ athlete_id: 'ath-1', gap_type: 'recovery', gap_description: 'x', detected_from, detection_data }));
+  };
+  const filed = () => mockCreate.mock.calls[0][0].detectionData;
+
+  it('stamps a confirmed suggestion with the gym day, not the UTC day', async () => {
+    expect((await post(SUGGESTED, { energy_recent_avg: 2 })).status).toBe(201);
+    expect(filed()).toEqual({ energy_recent_avg: 2, evaluated_on: '2026-12-23' });
+    expect(mockRecheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a sent value on a confirmed suggestion, and the re-check never sees it', async () => {
+    expect((await post(SUGGESTED, { energy_recent_avg: 2, evaluated_on: '2020-01-01' })).status).toBe(201);
+    expect(mockRecheck.mock.calls[0][0].detectionData).toEqual({ energy_recent_avg: 2 });
+    expect(filed()).toEqual({ energy_recent_avg: 2, evaluated_on: '2026-12-23' });
+  });
+
+  it.each([['coach_observation'], ['manual_observation'], [undefined]])(
+    'drops a sent value on a gap filed by hand (%s) and writes no stamp',
+    async (detectedFrom) => {
+      expect((await post(detectedFrom, { note: 'seen', evaluated_on: '2020-01-01' })).status).toBe(201);
+      expect(filed()).toEqual({ note: 'seen' });
+    },
+  );
+
+  it('gives the re-check the instant the stamp is derived from', async () => {
+    jest.setSystemTime(new Date('2026-12-24T04:59:59Z'));
+    mockRecheck.mockImplementationOnce(async () => { jest.setSystemTime(new Date('2026-12-24T05:00:01Z')); });
+    expect((await post(SUGGESTED, { energy_recent_avg: 2 })).status).toBe(201);
+    expect(mockRecheck).toHaveBeenCalledTimes(1);
+    expect(mockRecheck.mock.calls[0][0].asOf).toEqual(new Date('2026-12-24T04:59:59Z'));
+    expect(filed()).toEqual({ energy_recent_avg: 2, evaluated_on: '2026-12-23' });
   });
 });

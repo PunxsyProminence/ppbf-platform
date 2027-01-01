@@ -50,8 +50,11 @@ const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
 
 // queryOne is called in a fixed order by the module: organization existence,
-// then the email lookup, then (only for new accounts) the account_id
-// collision check.
+// then (only for a guardian invite) the named athlete, then the email lookup,
+// then (only for new accounts) the account_id collision check. The athlete is
+// answered from guardianClient's athleteRows, so call that first.
+let invitedAthletes: unknown[] | null = null;
+
 function stubLookups(options: {
   organizationExists?: boolean;
   existingByEmail?: Record<string, unknown> | null;
@@ -60,6 +63,7 @@ function stubLookups(options: {
   mockQueryOne.mockResolvedValueOnce(
     options.organizationExists === false ? null : { organization_id: 'org-1' },
   );
+  if (invitedAthletes) mockQueryOne.mockResolvedValueOnce(invitedAthletes[0] ?? null);
   // An existing login is active and not deleted unless the test says otherwise.
   mockQueryOne.mockResolvedValueOnce(
     options.existingByEmail ? { active_flag: true, account_deleted: false, ...options.existingByEmail } : null,
@@ -104,11 +108,14 @@ const GUARDIAN = { athleteId: 'ath-1', fullName: 'Dana Johnson', relationshipToA
 // record yet.
 function guardianClient(options: {
   athleteRows?: Array<{ athlete_id: string; dob?: string | null }>;
+  /** What the locked read finds, when the athlete changed after the first read. */
+  lockedAthleteRows?: Array<{ athlete_id: string; deleted?: boolean; dob?: string | null }>;
   parentRows?: Array<{ parent_id: string; account_id: string | null; email_matches?: boolean }>;
 } = {}) {
+  invitedAthletes = options.athleteRows ?? [{ athlete_id: 'ath-1' }];
   return fakeClient((sql) => {
     if (sql.includes('from pilot.athletes')) {
-      const rows = options.athleteRows ?? [{ athlete_id: 'ath-1' }];
+      const rows = options.lockedAthleteRows ?? options.athleteRows ?? [{ athlete_id: 'ath-1' }];
       return { rows, rowCount: rows.length };
     }
     if (sql.includes('from pilot.parents')) {
@@ -121,6 +128,7 @@ function guardianClient(options: {
 
 beforeEach(() => {
   currentClient = fakeClient();
+  invitedAthletes = null;
   // mockReset (not clearAllMocks) is required: the guard tests throw before
   // consuming every queued mockResolvedValueOnce, and clearAllMocks leaves
   // those leftovers queued for the next test.
@@ -639,6 +647,25 @@ describe('guardian link provisioning', () => {
     expect(parentUpsertCalls()).toHaveLength(0);
   });
 
+  // The first read is outside the transaction, so the locked one must refuse too.
+  test.each([
+    ['removed', [], /^Missing athlete_id: no athlete record "ath-1"/],
+    ['deleted', [{ athlete_id: 'ath-1', deleted: true }], /^Forbidden: athlete record "ath-1" is deleted/],
+    ['found to be 18 or over', [{ athlete_id: 'ath-1', dob: '1990-01-01' }], /^Forbidden: this athlete is 18 or older/],
+  ])('an athlete %s after the first read is refused by the locked read, and no link is written', async (_l, lockedAthleteRows, message) => {
+    currentClient = guardianClient({ lockedAthleteRows });
+    stubLookups({});
+
+    await expect(
+      createOrUpdateMicrosoftStaffAccount({
+        loginEmail: 'dana@example.com', organizationId: 'org-1', role: 'parent', guardian: GUARDIAN,
+      }),
+    ).rejects.toThrow(message);
+    expect(accountUpsertCalls()).toHaveLength(1);
+    expect(parentUpsertCalls()).toHaveLength(0);
+    expect(guardianLinkInsertCalls()).toHaveLength(0);
+  });
+
   test('reuses the guardian record this account already holds, so a second child adds a link', async () => {
     currentClient = guardianClient({ parentRows: [{ parent_id: 'par-7', account_id: 'dana@example.com' }] });
     stubLookups({
@@ -839,6 +866,7 @@ describe('guardian link provisioning', () => {
 
   test('a non-parent invite writes no guardian rows at all', async () => {
     currentClient = guardianClient();
+    invitedAthletes = null; // no guardian named, so no athlete is looked up
     stubLookups({});
 
     const result = await createOrUpdateMicrosoftStaffAccount({

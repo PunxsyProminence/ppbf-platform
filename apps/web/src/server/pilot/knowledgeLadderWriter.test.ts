@@ -222,6 +222,12 @@ describe('the engine version saved in algorithm_version', () => {
     'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
     // The fingerprint now also covers the bars' selection, PATTERN_TIERS and the window episode ids (#2987 review F3, round 2).
     'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
+    // A pair in full agreement keeps the standing of its last window in which kappa had a value (SIA-20 ruling).
+    'tiers@3': 'b7d7ac8229beea030b6fd57c721fe9edcba6fb00dbc7f0fcd5b3814d495fc05e',
+    // A tap in a pose draft that is not closed is left out of the evidence read (ALGO-POSE-SLICE-3A).
+    'tiers@4': '4276b3dddfd816ae50b3cf604ab42c2adc1de7cab910fb82a9ed6f4fe5bca265',
+    // Chances at one instant keep one order, and the latest misses are counted an instant at a time (ALGO-TIER-TIES).
+    'tiers@5': '42bcc329b869402bf5bbb0551486a0ec9dfff0bbd1007bc3a0c14fda183c7afb',
   };
 
   const WEB = path.resolve(__dirname, '../../..');
@@ -258,6 +264,7 @@ describe('the engine version saved in algorithm_version', () => {
       statement(text, 'const WINDOW_EPISODE_NAMESPACE = '),
       region(text, 'export function windowEpisodeId('),
       region(text, 'async function openWindowEpisodes('),
+      region(text, 'async function openDraftEpisodes('),
       region(text, 'export async function readBehaviourReadingsForEvaluation('),
     ].join('\n'),
   };
@@ -298,8 +305,8 @@ describe('the engine version saved in algorithm_version', () => {
 
   test('the current version names the current fingerprint, and the saved version carries it', () => {
     const { fingerprint } = engine();
-    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@2', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
-    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@2+${fingerprint.slice(0, 12)}`);
+    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@5', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
+    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@5+${fingerprint.slice(0, 12)}`);
     expect(PATTERN_ALGORITHM_VERSION).toMatch(/^[^\s]+$/);
   });
 
@@ -316,6 +323,8 @@ describe('the engine version saved in algorithm_version', () => {
     ['barFor', 'src/server/pilot/learningPolicies.ts', (text: string) => text.replace('return raw as LearningBar;', 'return (raw) as LearningBar;')],
     ['the evidence read', 'src/server/pilot/behaviourObservations.ts',
       (text: string) => text.replace('order by o.observed_at, o.observation_id', 'order by o.observed_at desc, o.observation_id')],
+    ['what hides a draft\'s taps', 'src/server/pilot/behaviourObservations.ts',
+      (text: string) => text.replace('and d.closed_at is null`', 'and d.closed_at is null and d.stopped_at is null`')],
     ['the window episode namespace', 'src/server/pilot/behaviourObservations.ts',
       (text: string) => text.replace("WINDOW_EPISODE_NAMESPACE = '5d0c3a2e-", "WINDOW_EPISODE_NAMESPACE = '6d0c3a2e-")],
     ['the window episode id', 'src/server/pilot/behaviourObservations.ts', (text: string) => text.replace('bytes[6] = (bytes[6] & 0x0f) | 0x50;', 'bytes[6] = (bytes[6] & 0x0f) | 0x40;')],

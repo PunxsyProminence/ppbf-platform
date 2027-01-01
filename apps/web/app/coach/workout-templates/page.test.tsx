@@ -1082,8 +1082,10 @@ describe('issue to athlete', () => {
       const status = await issuedStatus();
       expect(status).toHaveTextContent('Issued to Dana Reyes: 2 Coach Cards.');
       expect(status).toHaveTextContent(
-        'The athlete sees this as one workout: each step in your order, with its block, scale level, contact level and note.',
+        'The athlete sees this as one workout: each step in your order, with its block and contact level, and scale level when set. Step notes are not sent to the athlete.',
       );
+      // STEPNOTE-1: the athlete is never sent a step note, so the result never says they get one.
+      expect(status).not.toHaveTextContent(/contact level and note/);
       // Nothing about the Coach Cards screen: an admin can issue here, and an
       // admin's issue is on nobody's Coach Cards screen.
       expect(status).not.toHaveTextContent(/not carried|separate card|Coach Cards screen/);

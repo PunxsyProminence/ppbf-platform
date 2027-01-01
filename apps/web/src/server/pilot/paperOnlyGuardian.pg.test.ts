@@ -525,3 +525,200 @@ test('after a new signed consent, the organization admin removes the paper-only 
   expect(row.guardian_count).toBe(1);
   expect(row.per_guardian[0]).toMatchObject({ has_login: true, consented: false });
 });
+
+test('a guardian whose login was deleted is removed by record, and the audit row names that login, not "paper only"', async () => {
+  const invited = await db.query<{ parent_id: string; account_id: string }>(
+    `select parent_id, account_id from pilot.parents where organization_id = $1 and account_id is not null and full_name = 'Lee Paper'`,
+    [ORG],
+  );
+  const { parent_id: parentId, account_id: accountId } = invited.rows[0];
+  // Someone else still looks after the child, so the deletion does not withdraw the child too.
+  await db.query(
+    `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, $2, $3, 'mother')`,
+    [ORG, PAPER_PARENT, ATHLETE],
+  );
+  await db.query('update pilot.accounts set deleted_at = now(), active_flag = false where account_id = $1', [accountId]);
+
+  const response = await removeByRecord(parentId, principal(ADMIN, 'organization_admin'));
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({ ok: true, account_id: null, parent_id: parentId, athlete_id: ATHLETE });
+  expect(await linkRow(parentId)).toBeNull();
+
+  const audit = await db.query(
+    `select entity_type, entity_id, details from pilot.audit_events
+      where organization_id = $1 and details->>'action' = 'organization_admin_remove_guardian_link'
+        and details->>'guardian_parent_id' = $2`,
+    [ORG, parentId],
+  );
+  expect(audit.rows).toEqual([{
+    entity_type: 'account',
+    entity_id: accountId,
+    details: expect.objectContaining({ guardian_athlete_id: ATHLETE, login_deleted: true }),
+  }]);
+  expect(audit.rows[0].details).not.toHaveProperty('paper_only');
+});
+
+/* ---- An unlink by login and the deletion of that login queue on its row ---- */
+describe('an unlink racing the deletion of the login', () => {
+  const [KID, SIBLING] = ['ATH-RACE-1', 'ATH-RACE-2'];
+  let holder: Client;
+
+  /** A live login holding both children, with this choice for KID. A paper-only guardian stays, so no deletion withdraws a child. */
+  async function seedGuardian(accountId: string, choice: 'photo-only' | 'withdrawn' | 'video' = 'photo-only'): Promise<string> {
+    const parentId = `par-${accountId}`;
+    await db.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag) values ($1, 'parent', $2, 'microsoft', true)`,
+      [accountId, ORG],
+    );
+    await db.query(`insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, $2, $3, 'Made Up')`, [ORG, parentId, accountId]);
+    for (const athleteId of [KID, SIBLING]) {
+      await db.query(
+        `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, $2, $3, 'father')`,
+        [ORG, parentId, athleteId],
+      );
+    }
+    await db.query(
+      `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name, signed_by_role,
+         signed_at, consent_version, status, covers_video)
+       values ($1, gen_random_uuid(), $2, $3, 'photo_media', 'Made Up', 'guardian', now(), 'v1', $4, $5)`,
+      [ORG, KID, parentId, choice === 'withdrawn' ? 'withdrawn' : 'signed', choice !== 'photo-only'],
+    );
+    return parentId;
+  }
+
+  const unlink = (accountId: string) => staffProvisioning.removeGuardianLink({ organizationId: ORG, accountId, athleteId: KID });
+  // The real route, which writes the audit row.
+  const removeByLogin = (accountId: string) => {
+    mockRequireMicrosoft.mockResolvedValue(principal(ADMIN, 'organization_admin'));
+    return staffDelete(new NextRequest('http://localhost/api/pilot/admin/staff', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ account_id: accountId, athlete_id: KID }),
+    }));
+  };
+  const auditRows = async (parentId: string) => (await db.query(
+    `select entity_type, entity_id, details->'login_deleted' as login_deleted, details ? 'paper_only' as says_paper_only
+       from pilot.audit_events
+      where organization_id = $1 and details->>'action' = 'organization_admin_remove_guardian_link'
+        and details->>'guardian_parent_id' = $2`,
+    [ORG, parentId],
+  )).rows;
+  const markDeleted = (accountId: string, on: Client) =>
+    on.query('update pilot.accounts set deleted_at = now(), active_flag = false where account_id = $1', [accountId]);
+  const isLinked = async (parentId: string) => (await db.query(
+    'select 1 from pilot.guardian_links where organization_id = $1 and parent_id = $2 and athlete_id = $3',
+    [ORG, parentId, KID],
+  )).rowCount === 1;
+
+  async function waitForBlocked(count: number): Promise<void> {
+    let blocked = 0;
+    for (let tries = 0; tries < 100; tries += 1) {
+      blocked = (await db.query<{ n: number }>(
+        `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      )).rows[0].n;
+      if (blocked === count) return;
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    throw new Error(`expected ${count} blocked connections, saw ${blocked}`);
+  }
+
+  beforeAll(async () => {
+    for (const athleteId of [KID, SIBLING]) {
+      await db.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+           emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, $2, '2014-04-03', 'youth-60', 'active', 'Guardian', true, $3, now(), now())`,
+        [ORG, athleteId, COACH],
+      );
+      await db.query(
+        `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, $2, $3, 'mother')`,
+        [ORG, PAPER_PARENT, athleteId],
+      );
+    }
+    holder = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await holder.connect();
+  });
+  afterEach(async () => { await holder.query('rollback'); });
+  afterAll(async () => { await holder.end(); });
+
+  test('unlinking a deleted login named by account is audited as that login, deleted', async () => {
+    const parentId = await seedGuardian('deleted-by-account', 'video');
+    await markDeleted('deleted-by-account', db);
+
+    expect((await removeByLogin('deleted-by-account')).status).toBe(200);
+    expect(await auditRows(parentId)).toEqual([
+      { entity_type: 'account', entity_id: 'deleted-by-account', login_deleted: true, says_paper_only: false },
+    ]);
+  });
+
+  test.each([
+    ['photo-only', 403, /photos only/],
+    ['withdrawn', 403, /withdrawn media consent/],
+    ['video', 200, null],
+  ] as const)('deletion first, %s: the unlink waits, then follows the deleted-login rules', async (choice, status, refusal) => {
+    const accountId = `race-deletion-first-${choice}`;
+    const parentId = await seedGuardian(accountId, choice);
+    await holder.query('begin');
+    await markDeleted(accountId, holder);
+
+    const pending = removeByLogin(accountId);
+    try {
+      await waitForBlocked(1);
+    } finally {
+      await holder.query('commit');
+      await pending;
+    }
+
+    const response = await pending;
+    expect(response.status).toBe(status);
+    if (refusal) {
+      expect(((await response.json()) as { error: string }).error).toMatch(refusal);
+      expect(await auditRows(parentId)).toEqual([]);
+    } else {
+      expect(await auditRows(parentId)).toEqual([
+        { entity_type: 'account', entity_id: accountId, login_deleted: true, says_paper_only: false },
+      ]);
+    }
+    expect(await isLinked(parentId)).toBe(refusal !== null);
+  });
+
+  test('unlink first: the deletion waits until it has committed', async () => {
+    const { deleteGuardianAccount } = await import('./dataDeletion');
+    const parentId = await seedGuardian('race-unlink-first');
+    // Holds the unlink part-way: past its read of the login, waiting for the link.
+    await holder.query('begin');
+    await holder.query('select 1 from pilot.guardian_links where parent_id = $1 and athlete_id = $2 for update', [parentId, KID]);
+
+    const removal = unlink('race-unlink-first');
+    let deletion: Promise<unknown> = Promise.resolve();
+    try {
+      await waitForBlocked(1);
+      deletion = deleteGuardianAccount({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG }, 'race-unlink-first', 'test');
+      await waitForBlocked(2);
+      const login = await db.query(`select deleted_at from pilot.accounts where account_id = 'race-unlink-first'`);
+      expect(login.rows).toEqual([{ deleted_at: null }]);
+    } finally {
+      await holder.query('commit');
+      await Promise.allSettled([removal, deletion]);
+    }
+
+    // Decided on a live login, and nothing about it says otherwise.
+    await expect(removal).resolves.toEqual({ parentId, athleteId: KID });
+    await expect(deletion).resolves.toMatchObject({ deletedEntityId: 'race-unlink-first' });
+  });
+
+  // The purge locks links, then a deleted login. An unlink waiting on that login could close a cycle.
+  test('an unlink never waits on the row of a login already deleted', async () => {
+    await seedGuardian('race-already-deleted');
+    await markDeleted('race-already-deleted', db);
+    await holder.query('begin');
+    await holder.query(`select 1 from pilot.accounts where account_id = 'race-already-deleted' for update`);
+
+    const outcome = unlink('race-already-deleted').then(() => 'removed', (error: Error) => error.message);
+    const first = await Promise.race([outcome, new Promise((resolve) => { setTimeout(() => resolve('blocked'), 3_000); })]);
+    await holder.query('rollback');
+    await outcome;
+
+    expect(first).toMatch(/photos only/);
+  });
+});

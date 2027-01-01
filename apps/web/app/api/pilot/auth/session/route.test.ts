@@ -61,6 +61,27 @@ describe('POST /api/pilot/auth/session', () => {
     expect(mockReadDisplayName).not.toHaveBeenCalled();
   });
 
+  // The one case here with the real name rule, so the header's answer is pinned
+  // end to end: the "+tag" of a login is not part of the name (#3001).
+  test.each([
+    ['dave+test@example.test', 'Dave'],
+    ['coach+jordan@example.test', undefined],
+  ])('?name=1 for the login %s answers display_name %s', async (email, expected) => {
+    const actual = jest.requireActual<typeof import('@/src/server/pilot/sessionDisplayName')>(
+      '@/src/server/pilot/sessionDisplayName',
+    );
+    mockResolvePrincipal.mockResolvedValueOnce(boardPrincipal({ role: 'coach', ownName: { own_login_email: email } }));
+    // ask() above can leave a queued answer unused; drop it first.
+    mockReadDisplayName.mockReset().mockImplementationOnce(actual.sessionDisplayName);
+
+    const response = await POST(new NextRequest('https://ppbf.example/api/pilot/auth/session?name=1', { method: 'POST' }));
+
+    const payload = await response.json() as Record<string, unknown>;
+    expect(payload.authenticated).toBe(true);
+    // No name is an absent field, not null.
+    expect(payload.display_name).toBe(expected);
+  });
+
   test('reads no name for a session on a starting PIN', async () => {
     const answer = await ask(boardPrincipal({ role: 'athlete', mustChangePin: true }), '?name=1');
 

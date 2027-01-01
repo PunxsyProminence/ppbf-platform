@@ -291,7 +291,7 @@ afterAll(async () => {
     serverProcess.once('exit', finish);
     serverProcess.kill('SIGTERM');
   });
-  await fs.rm(DATA_DIR, { recursive: true, force: true });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
 describe('family threads, the guardian half (W4 item 4, PM-1b)', () => {

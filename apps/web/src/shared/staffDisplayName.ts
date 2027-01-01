@@ -30,6 +30,9 @@ export type StaffDisplayNameInput =
  * trimmed: the database refuses a leading or trailing space and any control
  * character, and this is the friendlier version of the same rule. Length is
  * counted in characters (code points), as the database counts it.
+ *
+ * A sign-in is never a name (OD-2026-10-06-025): anything with "@" is refused
+ * here, and the person's own account id by the writer (setStaffDisplayName).
  */
 export function normalizeStaffDisplayName(raw: unknown): StaffDisplayNameInput {
   if (raw === null || raw === undefined) return { ok: true, name: null };
@@ -50,6 +53,10 @@ export function normalizeStaffDisplayName(raw: unknown): StaffDisplayNameInput {
   // nothing; the screens would then print a blank instead of the login's name.
   if (!/[^\p{M}\p{Cf}\p{Z}\s]/u.test(name)) {
     return { ok: false, error: 'A display name needs at least one visible character.' };
+  }
+  // NFKC so a full-width "@" counts; a real name is still stored as typed.
+  if (name.normalize('NFKC').includes('@')) {
+    return { ok: false, error: 'A display name cannot contain "@". Type the person\'s name, not their sign-in.' };
   }
   return { ok: true, name };
 }

@@ -9,6 +9,8 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { wearTheOldLook } from '@/src/testing/openDrawers';
+
 import TransferCheckPage from './page';
 
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -46,9 +48,13 @@ function mockFetch() {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  window.localStorage.clear();
 });
 
+// The old look says both counts in one line. The new look's two windows, and the same counts in them, are held in
+// transferCheckNewLook.test.tsx.
 test('flags render with raw counts, and untested-live reads as unknown rather than failure', async () => {
+  wearTheOldLook();
   global.fetch = mockFetch();
 
   await act(async () => {
@@ -96,7 +102,10 @@ async function pick(athleteId: string) {
   });
 }
 
+// In the old look by name: "practice: 8 of 9 made" is one line only there, so nobody could find it in the new one. The new
+// look is held to the same promise in transferCheckNewLook.test.tsx.
 test('an athlete the server refuses shows nothing from the athlete before', async () => {
+  wearTheOldLook();
   global.fetch = mockRosterFetch((athleteId) => (athleteId === 'ath-1'
     ? okJson({ items: READOUT })
     : ({ ok: false, status: 403, json: async () => ({ error: 'Forbidden' }) }) as Response));
@@ -104,6 +113,7 @@ test('an athlete the server refuses shows nothing from the athlete before', asyn
   await act(async () => { render(<TransferCheckPage />); });
   await pick('ath-1');
   expect(await screen.findByText('not transferring')).toBeTruthy();
+  expect(screen.getByText(/practice: 8 of 9 made/)).toBeTruthy();
 
   await pick('ath-2');
   expect(await screen.findByText('Unable to load the transfer check.')).toBeTruthy();
@@ -147,6 +157,7 @@ test('a slow answer for the athlete before never renders under the athlete picke
 });
 
 test('each of the four states reads as itself, and insufficient evidence stays true when the counts are not thin', async () => {
+  wearTheOldLook();
   global.fetch = mockRosterFetch(() => okJson({
     items: [
       { metric_kind: 'reps', controlled_makes: 8, controlled_misses: 1, live_makes: 1, live_misses: 5, state: 'not_transferring' },

@@ -493,10 +493,11 @@ async function listStandingCohortSignoffs(
   // this gym (familySupportRecords.ts, the rule achievements.ts names staff by).
   const rows = await query<{
     cohort_id: string; signoff_id: string; signed_off_at: string;
-    signer_email: string | null; signer_display_name: string | null;
+    signer_account_id: string | null; signer_email: string | null; signer_display_name: string | null;
   }>(
     `select s.cohort_id, s.signoff_id,
             to_char(s.signed_off_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as signed_off_at,
+            acc.account_id as signer_account_id,
             acc.login_email as signer_email,
             ${storedStaffNameSql('s.organization_id', 'acc.account_id')} as signer_display_name
        from pilot.cohort_signoffs s
@@ -511,7 +512,7 @@ async function listStandingCohortSignoffs(
   return new Map(rows.map((row) => [row.cohort_id, {
     signoff_id: row.signoff_id,
     signed_off_at: row.signed_off_at,
-    signed_off_by_name: staffDisplayNameFor(row.signer_display_name, row.signer_email),
+    signed_off_by_name: staffDisplayNameFor(row.signer_display_name, row.signer_email, row.signer_account_id ?? undefined),
   }]));
 }
 

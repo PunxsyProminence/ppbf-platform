@@ -55,6 +55,7 @@ const COVERED = [
   'cleanup-membership-orphans.yml',
   'cleanup-test-logins.yml',
   'import-shadow-research.yml',
+  'knowledge-ladder-save.yml',
   'load-licensed-excerpts.yml',
   'move-policy-shelf.yml',
   'redact-intake-file-name-copies.yml',

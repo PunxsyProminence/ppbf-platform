@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import "./house-look.css";
 import GlobalRoleHeader from "@/components/GlobalRoleHeader";
 import JobBar from "@/components/JobBar";
 import PlateVariantGround from "@/components/PlateVariantGround";
+import { HOUSE_LOOK_SCRIPT } from "@/components/look/houseLookScript";
+import { LOOK_FOR_EVERYBODY } from "@/components/look/looks";
+import WallWear from "@/components/look/WallWear";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { OrganizationProfileProvider } from "@/components/OrganizationProfileProvider";
 import {
@@ -11,6 +15,7 @@ import {
   getOperatingOrganizationProfileOrNull,
   OrganizationProfileUnavailableError,
 } from "@/src/server/pilot/organizationProfileStore";
+import { gymWearToday } from "@/src/server/pilot/gymWear";
 
 /* Golden-era pass: every face is now served from files in this repo — no
    Google Fonts fetch at build time or run time. That matches the design
@@ -84,7 +89,7 @@ export default async function RootLayout({
 }>) {
   // The gym's profile for every browser component under this layout (print
   // sheets, the interest form, the wall, the names board, photo captions).
-  const gym = await getOperatingOrganizationProfileOrNull();
+  const [gym, worn] = await Promise.all([getOperatingOrganizationProfileOrNull(), gymWearToday()]);
   return (
     /* THE FONT VARIABLES BELONG ON <html>, NOT ON <body>, AND THE DIFFERENCE
        WAS NOT COSMETIC. globals.css declares --font-stencil, --font-body,
@@ -101,9 +106,14 @@ export default async function RootLayout({
        faces never reached the screen. */
     <html
       lang="en"
+      /* Everybody's look, for a browser that runs no script too. The script below takes it off, before React takes
+         the page over, on a device that keeps the old one. */
+      data-look={LOOK_FOR_EVERYBODY.house === 'new' ? 'new' : undefined}
+      suppressHydrationWarning
       className={`${tacticalDisplay.variable} ${tacticalBody.variable} ${geistMono.variable}`}
     >
       <body className="antialiased">
+        <script dangerouslySetInnerHTML={{ __html: HOUSE_LOOK_SCRIPT }} />
         <ThemeProvider>
           {/* The route-derived plate variant is marked here and nowhere else.
               78 surfaces paint a room class of their own and 73 of those are
@@ -114,6 +124,9 @@ export default async function RootLayout({
               component, and the PLATES section of design-system/ppbf.css for
               the cascade half. */}
           <PlateVariantGround>
+            {/* What a program's wear has left on the walls. First, so that it is
+                painted right over the wall and under everything else. */}
+            <WallWear gym={worn} />
             <OrganizationProfileProvider profile={gym}>
               <GlobalRoleHeader />
               {children}

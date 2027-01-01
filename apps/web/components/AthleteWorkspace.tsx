@@ -47,7 +47,8 @@ import {
 } from './RoleSummaryPanels';
 import ShadowChatButton from './ShadowChatButton';
 import { observationsForAthlete, reviewStateLine } from './shadowObservationsForAthlete';
-import AthleteCorner from './AthleteCorner';
+import AthleteCorner, { type AthleteCornerProps } from './AthleteCorner';
+import AthleteCornerRoom, { type CornerSteps, type StepMark } from './AthleteCornerRoom';
 import AthleteArrivalSteps, { type ArrivalStepsDone } from './AthleteArrivalSteps';
 import { TabletDoneBar, TabletWho, useGymTabletMarked, useShowArrival } from './TabletArrival';
 import type { FightCardPayload } from './profileClient';
@@ -83,6 +84,7 @@ import { ImHereCard, todaysLimit, useImHere, useTodaySchedulerRead, type TodaySc
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
+import { useRoomLook } from './look/roomLook';
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 import { SessionDetail } from './RecordDetails';
 
@@ -251,6 +253,49 @@ type SMARTCategory = (typeof SMART_GOAL_CATEGORIES)[number];
 type GoalStatus = 'Not Started' | 'Active' | 'Completed' | 'Paused';
 type PainType = 'Sharp' | 'Dull' | 'Burning' | 'Tight' | 'Pulling' | 'Throbbing' | 'Swollen' | 'Numbness/Tingling' | 'Instability' | 'Other';
 
+/* Who /api/pilot/auth/session says is signed in. */
+type SessionIdentity = { authenticated?: boolean; athlete_id?: string; account_id?: string; organization_id?: string };
+// A row or an identity without a usable id cannot be shown, matched or confirmed.
+const isBlank = (value: unknown) => typeof value !== 'string' || !value.trim();
+// Null unless signed in with gym, account and athlete all named: two half answers never match.
+const sessionKeyOf = (who: SessionIdentity) => {
+  const ids = [who.organization_id, who.account_id, who.athlete_id];
+  return who.authenticated !== true || ids.some(isBlank) ? null : JSON.stringify(ids);
+};
+// Whether a held send belongs to this sign-in. An unconfirmed sign-in owns nothing.
+export const isSameSender = (held: string | null, now: string | null) => held !== null && held === now;
+const SESSION_CHECK_MS = 10_000;
+
+/* Is it still the sign-in a goal was bound to? Only a positive answer is
+   'same'. An error, a refusal, nobody signed in or no answer in time is
+   'unknown' (A-013b). Never throws. */
+async function checkSignIn(key: string | null): Promise<'same' | 'other' | 'unknown'> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), SESSION_CHECK_MS);
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', signal: limit.signal });
+    if (!response.ok) return 'unknown';
+    const now = (await response.json()) as SessionIdentity;
+    if (now.authenticated !== true) return 'unknown';
+    if (key === null) return 'unknown';
+    const named = sessionKeyOf(now);
+    if (named !== null) return named === key ? 'same' : 'other';
+    // Half named (a coach or parent has no athlete): a different gym or account
+    // is still somebody else. Nothing different is just unconfirmed.
+    const [gym, account] = JSON.parse(key) as string[];
+    const differs = (theirs: unknown, ours: string) => !isBlank(theirs) && theirs !== ours;
+    return now.authenticated === true && (differs(now.organization_id, gym) || differs(now.account_id, account))
+      ? 'other'
+      : 'unknown';
+  } catch {
+    return 'unknown';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const GOAL_SIGN_IN_CHANGED = 'The sign-in on this screen changed. Reload the page before you save a goal.';
+
 interface SMARTGoal {
   id: string;
   title: string;
@@ -276,6 +321,34 @@ interface SMARTGoal {
   relevant: string;
   timeBound: string;
 }
+
+/* A SMART goal as /goals/list sends it to its athlete: the whole row, so at
+   least the fields named in goalProjection.ts FamilySmartGoal. */
+type GoalRow = { goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null };
+
+// Convert PilotGoal to SMARTGoal format.
+//
+// Neither null is coerced. `item.category || 'Boxing'` and
+// `item.progress_percent || 0` are what this did before the columns
+// existed, and both were claims the row did not support -- the second
+// doubly so, since `|| 0` also rewrites a real reported 0 into the same
+// value as "unreported" and then draws a bar from it.
+const goalCard = (item: GoalRow): SMARTGoal => ({
+  id: item.goal_id,
+  title: item.title,
+  category: (item.category ?? null) as SMARTCategory | null,
+  targetDate: item.target_date?.split('T')[0] || '',
+  successMetric: item.metric || '',
+  progressPercent: item.progress_percent ?? null,
+  status: (item.status ? item.status.charAt(0).toUpperCase() + item.status.slice(1).toLowerCase() : 'Not Started') as GoalStatus,
+  createdAt: item.created_at || '',
+  statusRaw: item.status || 'active',
+  specific: '',
+  measurable: '',
+  achievable: '',
+  relevant: '',
+  timeBound: ''
+});
 
 /**
  * One piece of work a coach assigned this athlete, as the Floor shows it.
@@ -1025,6 +1098,9 @@ const KIOSK_TAB_ACTIVE = 'border-[color:var(--brass-600)] bg-[var(--brass-500)] 
 const KIOSK_TAB_INACTIVE =
   'border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-400)] hover:text-[color:var(--bone-100)]';
 
+/* What the workspace is for, said on Today only. */
+const WORKSPACE_LEAD = "Say how you feel, do today's work, and keep your goals where you can see them.";
+
 /* Kiosk panel shells — the sheet's materials instead of bordered rectangles. */
 const PANEL = 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]';
 const PANEL_RAISED = 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]';
@@ -1318,6 +1394,7 @@ function EndTrainingControl({ children, failure, note }: { children: ReactNode; 
 }
 
 export default function AthleteWorkspace() {
+  const cornerLook = useRoomLook('athleteCorner');
   /* What the hold banner's last read found, for the restriction notice beside it (RESTRICT-1, 20G-F4). */
   const [holdRead, setHoldRead] = useState<HoldReadOutcome>('loading');
   /* The workspace opens on How I feel today, Today's first tab (lane AS-8,
@@ -1923,11 +2000,16 @@ export default function AthleteWorkspace() {
     ? 'Unavailable'
     : nextSessionRead;
 
+  /* The gym, account and athlete this page was loaded for, from the session
+     answer. A goal save is bound to it (A-013b). */
+  const sessionKeyRef = useRef<string | null>(null);
+
   const loadIdentity = useCallback(async () => {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
-      const payload = (await response.json()) as { authenticated?: boolean; athlete_id?: string };
+      const payload = (await response.json()) as SessionIdentity;
       if (response.ok && payload.authenticated && payload.athlete_id) {
+        sessionKeyRef.current = sessionKeyOf(payload);
         setBackendAthleteId(payload.athlete_id);
         setAthleteIdentityState('resolved');
         return;
@@ -2063,9 +2145,37 @@ export default function AthleteWorkspace() {
   };
 
   // Fetch goals when athlete ID is set
-  const loadGoals = useCallback(async () => {
+  // Ids of the cards this page saved, reconciled or reported progress on, in
+  // order: a board read that started before is older than those cards.
+  const changedGoalIdsRef = useRef<string[]>([]);
+  // The newest board read: an older one that answers late changes nothing.
+  const latestBoardReadRef = useRef(0);
+
+  /* Another sign-in was positively named: nothing of the earlier athlete's goals
+     stays on screen, and nothing puts it back before a reload. */
+  const [goalSignInChanged, setGoalSignInChanged] = useState(false);
+  const goalSignInChangedRef = useRef(false);
+  const dropEarlierGoals = useCallback(() => {
+    goalSignInChangedRef.current = true;
+    latestBoardReadRef.current += 1;
+    setGoalSignInChanged(true);
+    setSmartGoals([]);
+    setOwnWordsActive(0);
+    setOwnWordsCount(0);
+    setShowGoalForm(false);
+    setNewGoalTitle('');
+    setNewGoalTargetDate('');
+    setNewGoalSuccessMetric('');
+    setGoalsLoading(false);
+    setGoalsError('The sign-in on this screen changed. Reload the page.');
+    setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
+  }, [setGoalSyncMessage]);
+
+  // `boundKey`: apply the answers only if that sign-in is still the one.
+  const loadGoals = useCallback(async (boundKey?: string | null) => {
     // Identity is still resolving: "Loading..." is telling the truth.
     if (athleteIdentityState === 'loading') return;
+    if (goalSignInChangedRef.current) return;
 
     if (!backendAthleteId) {
       // Identity did not resolve, so the goals read is never going to be made.
@@ -2076,12 +2186,13 @@ export default function AthleteWorkspace() {
       return;
     }
 
+    const changedBeforeRead = changedGoalIdsRef.current.length;
+    const read = ++latestBoardReadRef.current;
+
     try {
       setGoalsLoading(true);
       setGoalsError(null);
-      type GoalRow = NonNullable<{ items?: Array<{ goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null }> }['items']>[number];
-      const listUrl = (extra: string) =>
-        `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(backendAthleteId)}${extra}`;
+      const athleteParam = `athlete_id=${encodeURIComponent(backendAthleteId)}`;
       // The SMART goals are read on their own (smart_only) and paged, so an
       // older SMART goal is never pushed out by own-words rows or by the
       // 200-row page (ATHWORK-1, 21B-F1). A page that fails fails the load.
@@ -2089,65 +2200,75 @@ export default function AthleteWorkspace() {
       const smartRows: GoalRow[] = [];
       for (let offset = 0; ; offset += GOALS_PAGE) {
         const pageResponse = await fetch(
-          listUrl(`&smart_only=1&limit=${GOALS_PAGE}&offset=${offset}`),
+          `${apiBase()}/api/pilot/goals/list?${athleteParam}&smart_only=1&limit=${GOALS_PAGE}&offset=${offset}`,
           { method: 'GET', credentials: 'include' }
         );
         if (!pageResponse.ok) throw new Error('Your goals did not load. Try again.');
-        const page = ((await pageResponse.json()) as { items?: GoalRow[] }).items || [];
+        // An answer without the list is a failed read, not an empty board.
+        const page = ((await pageResponse.json()) as { items?: GoalRow[] } | null)?.items;
+        if (!Array.isArray(page)) throw new Error('Your goals did not load. Try again.');
         smartRows.push(...page);
         if (page.length < GOALS_PAGE) break;
       }
-      // The full list is still read for the own-words counts only; those live
-      // on PersonalGoalBoard, never as a SMART card.
-      const response = await fetch(listUrl(''), { method: 'GET', credentials: 'include' });
+      // Own-words goals live on PersonalGoalBoard, never as a SMART card; only
+      // their numbers are needed here, and the server counts them, so one older
+      // than a page of the list still counts (28C-F6).
+      const response = await fetch(
+        `${apiBase()}/api/pilot/goals/active-count?${athleteParam}`,
+        { method: 'GET', credentials: 'include' }
+      );
       if (!response.ok) throw new Error('Your goals did not load. Try again.');
-
-      const data = (await response.json()) as { items?: GoalRow[] };
-      const allItems = data.items || [];
+      const counts = (await response.json()) as { own_words_active?: unknown; own_words_total?: unknown };
+      // An answer without the numbers is a failed read, not "0 goals".
+      if (typeof counts.own_words_active !== 'number' || typeof counts.own_words_total !== 'number') {
+        throw new Error('Your goals did not load. Try again.');
+      }
       // Pages are separate reads, so a goal created between them can shift a
       // row onto two pages: one card per goal id.
       const seenGoalIds = new Set<string>();
       const items = smartRows.filter((item) => {
-        if (item.goal_kind === 'own_words' || seenGoalIds.has(item.goal_id)) return false;
+        if (item?.goal_kind === 'own_words') return false;
+        // A blank id is a failed read, not a card.
+        if (isBlank(item?.goal_id)) throw new Error('Your goals did not load. Try again.');
+        if (seenGoalIds.has(item.goal_id)) return false;
         seenGoalIds.add(item.goal_id);
         return true;
       });
-      const ownWordsStillOpen = allItems.filter(
-        (item) => item.goal_kind === 'own_words' && (item.status ?? '').toLowerCase() === 'active',
-      ).length;
 
-      // Convert PilotGoal to SMARTGoal format.
-      //
-      // Neither null is coerced. `item.category || 'Boxing'` and
-      // `item.progress_percent || 0` are what this did before the columns
-      // existed, and both were claims the row did not support -- the second
-      // doubly so, since `|| 0` also rewrites a real reported 0 into the same
-      // value as "unreported" and then draws a bar from it.
-      const goals: SMARTGoal[] = items.map((item) => ({
-        id: item.goal_id,
-        title: item.title,
-        category: (item.category ?? null) as SMARTCategory | null,
-        targetDate: item.target_date?.split('T')[0] || '',
-        successMetric: item.metric || '',
-        progressPercent: item.progress_percent ?? null,
-        status: (item.status ? item.status.charAt(0).toUpperCase() + item.status.slice(1).toLowerCase() : 'Not Started') as GoalStatus,
-        createdAt: item.created_at || '',
-        statusRaw: item.status || 'active',
-        specific: '',
-        measurable: '',
-        achievable: '',
-        relevant: '',
-        timeBound: ''
-      }));
-      setSmartGoals(goals);
-      setOwnWordsActive(ownWordsStillOpen);
-      setOwnWordsCount(allItems.filter((item) => item.goal_kind === 'own_words').length);
+      const goals = items.map(goalCard);
+      const who = boundKey === undefined ? 'same' : await checkSignIn(boundKey);
+      // Somebody else is acted on even by a read that has been overtaken: the
+      // newer one may never answer, and the earlier goals must not stay up.
+      if (who === 'other') {
+        dropEarlierGoals();
+        return;
+      }
+      if (read !== latestBoardReadRef.current) return;
+      if (who !== 'same') {
+        // Nothing was applied: say so, never leave an unread board looking empty.
+        setGoalsError('Your goals did not load. Try again.');
+        return;
+      }
+      const changedSince = new Set(changedGoalIdsRef.current.slice(changedBeforeRead));
+      setSmartGoals((current) => {
+        // Such a card stays as it is, whether or not this older read names it.
+        const newer = new Map(current.filter((card) => changedSince.has(card.id)).map((card) => [card.id, card]));
+        const merged = goals.map((goal) => {
+          const kept = newer.get(goal.id);
+          newer.delete(goal.id);
+          return kept ?? goal;
+        });
+        return [...merged, ...newer.values()];
+      });
+      setOwnWordsActive(counts.own_words_active);
+      setOwnWordsCount(counts.own_words_total);
     } catch (error) {
+      if (read !== latestBoardReadRef.current) return;
       setGoalsError(error instanceof Error ? error.message : 'Your goals did not load. Try again.');
     } finally {
-      setGoalsLoading(false);
+      if (read === latestBoardReadRef.current) setGoalsLoading(false);
     }
-  }, [backendAthleteId, athleteIdentityState]);
+  }, [backendAthleteId, athleteIdentityState, dropEarlierGoals]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -2761,6 +2882,79 @@ export default function AthleteWorkspace() {
     await sessionWriteChainRef.current;
   };
 
+  /* A goal save that got no usable answer (A-013b). The server picks the id
+     (A-013) but stores the page's own created_at, so that stamp and the
+     other fields sent are how a goal that did land is known again in the list. */
+  const unconfirmedGoalRef = useRef<{
+    athleteId: string;
+    sessionKey: string | null;
+    title: string;
+    targetDate: string;
+    metric: string;
+    category: SMARTCategory;
+    createdAt: string;
+  } | null>(null);
+
+  // Counts Cancel presses, so a retry still reading the list sends nothing after one.
+  const goalCancelsRef = useRef(0);
+
+  /* The stored goal; null when the whole list was read and it is not in it;
+     'unknown' when the list could not be read, holds a row that cannot be
+     checked, or holds the title and stamp on a goal that is not certainly this
+     one (another field differs, or there are two: A-013b-2); `refused` when the
+     server would not show it to this sign-in. Never throws. */
+  const findSentGoal = async (
+    sent: NonNullable<typeof unconfirmedGoalRef.current>
+  ): Promise<{ goal: SMARTGoal } | { refused: string } | 'unknown' | null> => {
+    try {
+      const PAGE = 200;
+      // Every row with this title and stamp, by id: one row can be on two pages.
+      const alike = new Map<string, SMARTGoal>();
+      for (let offset = 0; ; offset += PAGE) {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(sent.athleteId)}&smart_only=1&limit=${PAGE}&offset=${offset}`,
+          { method: 'GET', credentials: 'include' }
+        );
+        if (response.status === 401 || response.status === 403) {
+          const refusal = (await response.json().catch(() => null)) as { error?: string } | null;
+          return {
+            refused: refusal?.error || (response.status === 401
+              ? 'You are signed out. Sign in again, then check your goal list.'
+              : 'This sign-in is not allowed to see those goals. Check who is signed in, then check your goal list.'),
+          };
+        }
+        if (!response.ok) return 'unknown';
+        const { items } = (await response.json()) as {
+          items?: Array<{ [field in keyof GoalRow]?: unknown } | null>;
+        };
+        // An answer without the list is a failed read, not "not there".
+        if (!Array.isArray(items)) return 'unknown';
+        for (const item of items) {
+          // One row that cannot be checked: neither there nor not there.
+          if (
+            typeof item?.goal_id !== 'string' || isBlank(item.goal_id)
+            || typeof item.title !== 'string' || isBlank(item.title)
+            || typeof item.created_at !== 'string' || Number.isNaN(Date.parse(item.created_at))
+          ) return 'unknown';
+          if (item.title === sent.title.trim() && Date.parse(item.created_at) === Date.parse(sent.createdAt)) {
+            // As the server stores them: trimmed, and active when created.
+            if (
+              item.category !== sent.category || item.target_date !== sent.targetDate
+              || item.metric !== sent.metric.trim() || item.status !== 'active'
+            ) return 'unknown';
+            alike.set(item.goal_id, goalCard(item as GoalRow));
+          }
+        }
+        if (items.length < PAGE) break;
+      }
+      if (alike.size > 1) return 'unknown';
+      const [goal] = alike.values();
+      return goal ? { goal } : null;
+    } catch {
+      return 'unknown';
+    }
+  };
+
   const handleCreateGoal = async () => {
     if (isCreatingGoal) return;
     if (!newGoalTitle || !newGoalTargetDate || !newGoalSuccessMetric) return;
@@ -2771,18 +2965,177 @@ export default function AthleteWorkspace() {
       return;
     }
 
-    const now = new Date().toISOString();
-    const goalId = `goal_${Date.now()}`;
+    const sessionKey = sessionKeyRef.current;
+    const held = unconfirmedGoalRef.current;
+    const unconfirmed = held?.athleteId === backendAthleteId && isSameSender(held.sessionKey, sessionKey) ? held : null;
+    const sameGoalAgain = unconfirmed !== null
+      // Trimmed, as the server stores them: a stray space is not a new goal.
+      && unconfirmed.title.trim() === newGoalTitle.trim()
+      && unconfirmed.targetDate === newGoalTargetDate
+      && unconfirmed.metric.trim() === newGoalSuccessMetric.trim()
+      && unconfirmed.category === newGoalCategory;
+    // The same goal sent again keeps its stamp, so whichever send landed is found.
+    const sent = sameGoalAgain ? unconfirmed : {
+      athleteId: backendAthleteId,
+      sessionKey,
+      title: newGoalTitle,
+      targetDate: newGoalTargetDate,
+      metric: newGoalSuccessMetric,
+      category: newGoalCategory,
+      createdAt: new Date().toISOString(),
+    };
+    const notKnown = 'It is not known whether that goal saved. Check your goal list before trying again.';
+    // Cancel closes the form: no line after it may invite a retry.
+    const cancels = goalCancelsRef.current;
+    const cancelled = () => goalCancelsRef.current !== cancels;
+
+    const showOnBoard = (card: SMARTGoal) => {
+      changedGoalIdsRef.current.push(card.id);
+      // A re-read of the board may have put it up already: that card is kept, as
+      // it may carry progress reported since.
+      setSmartGoals((current) => (current.some((item) => item.id === card.id) ? current : [...current, card]));
+    };
+
+    const saved = (card: SMARTGoal) => {
+      unconfirmedGoalRef.current = null;
+      showOnBoard(card);
+      setNewGoalTitle('');
+      setNewGoalTargetDate('');
+      setNewGoalSuccessMetric('');
+      setShowGoalForm(false);
+      setGoalSyncMessage("Goal's on the board. Now go work it.");
+    };
+
+    // A goal may be stored that the board does not show: it must not read as empty.
+    // Board reads still out are overtaken too: they were asked before this.
+    const boardUnread = () => {
+      if (goalSignInChangedRef.current) return;
+      latestBoardReadRef.current += 1;
+      setGoalsLoading(false);
+      setGoalsError('Your goals did not load. Try again.');
+    };
+
+    /* True when an answer may not be applied, having said why. `pending` is
+       the send still unanswered, if any: it is kept unless somebody else is
+       now signed in. */
+    const notMine = async (key: string | null, pending: typeof sent | null) => {
+      const who = await checkSignIn(key);
+      if (who === 'same') return false;
+      if (who === 'other') {
+        unconfirmedGoalRef.current = null;
+        dropEarlierGoals();
+      } else {
+        boardUnread();
+        unconfirmedGoalRef.current = pending;
+        setGoalSyncMessage(cancelled()
+          ? 'It is not known whether that goal saved. Reload the page and check your goal list.'
+          : 'It is not known whether that goal saved. Reload the page and check your goal list before trying again.');
+      }
+      return true;
+    };
+
+    /* A refusal shows nothing of anybody's, so it is said even when the
+       sign-in cannot be confirmed (a 401 never can be). Not to somebody
+       else, though. */
+    const sayRefusal = async (words: string) => {
+      if ((await checkSignIn(sent.sessionKey)) === 'other') {
+        unconfirmedGoalRef.current = null;
+        dropEarlierGoals();
+        return;
+      }
+      setGoalSyncMessage(words);
+    };
+
+    /* No usable answer is not "nothing was saved". Read the list before
+       inviting a retry, so a retry never makes a second goal (A-013b). */
+    const readBack = async () => {
+      unconfirmedGoalRef.current = sent;
+      const found = await findSentGoal(sent);
+      if (found !== null && typeof found === 'object' && 'refused' in found) {
+        boardUnread();
+        await sayRefusal(found.refused);
+        return;
+      }
+      if (await notMine(sent.sessionKey, sent)) return;
+      if (found === 'unknown') {
+        setGoalSyncMessage(cancelled()
+          ? 'It is not known whether that goal saved. Check your goal list.'
+          : notKnown);
+        // The board on screen is older than this send: read it again, so the
+        // list they are told to check is current or says it did not load.
+        // Waited for: a slow one must not land on top of a later save's card.
+        await loadGoals(sent.sessionKey);
+      } else if (found === null) {
+        // Only what was read: a send still on its way could yet land.
+        setGoalSyncMessage(cancelled()
+          ? 'That goal is not on your list.'
+          : 'That goal is not on your list. Press Create Goal to try again.');
+      } else {
+        saved(found.goal);
+      }
+    };
 
     setIsCreatingGoal(true);
 
     try {
+      // An earlier send with no answer may have landed since: look before sending.
+      if (unconfirmed) {
+        const earlier = await findSentGoal(unconfirmed);
+        // Cancelled while reading: nothing is sent and nothing more is said. But
+        // anything short of "not there" may mean a stored goal the board lacks.
+        if (cancelled()) {
+          if (earlier !== null) boardUnread();
+          return;
+        }
+        if (earlier !== null && typeof earlier === 'object' && 'refused' in earlier) {
+          boardUnread();
+          await sayRefusal(earlier.refused);
+          return;
+        }
+        // This also confirms the sign-in just before a retry is sent.
+        if (await notMine(sent.sessionKey, unconfirmed)) return;
+        // Cancel may have been pressed while that check was out.
+        if (cancelled()) {
+          if (earlier !== null) boardUnread();
+          return;
+        }
+        if (earlier === 'unknown') {
+          boardUnread();
+          setGoalSyncMessage(notKnown);
+          return;
+        }
+        if (earlier !== null) {
+          if (sameGoalAgain) {
+            saved(earlier.goal);
+          } else {
+            // The form holds a different goal now: keep it, and send nothing.
+            unconfirmedGoalRef.current = null;
+            showOnBoard(earlier.goal);
+            setGoalSyncMessage('Your earlier goal did save. Press Create Goal again to add this one.');
+          }
+          return;
+        }
+      } else {
+        // Nothing is sent unless this is still the sign-in the form was loaded for.
+        const who = await checkSignIn(sent.sessionKey);
+        if (who === 'other') {
+          dropEarlierGoals();
+          return;
+        }
+        if (cancelled()) return;
+        if (who !== 'same') {
+          setGoalSyncMessage(
+            'The screen could not check who is signed in, so that goal was not sent. Reload the page before you save a goal.');
+          return;
+        }
+      }
+      if (cancelled()) return;
+
       const response = await fetch(`${apiBase()}/api/pilot/goals`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          goal_id: goalId,
           athlete_id: backendAthleteId,
           title: newGoalTitle,
           target_date: newGoalTargetDate,
@@ -2795,41 +3148,51 @@ export default function AthleteWorkspace() {
           // goal created a second ago has no progress report, and 0 would be a
           // report saying no progress has been made.
           category: newGoalCategory,
-          created_at: now,
-          updated_at: now,
+          created_at: sent.createdAt,
+          updated_at: sent.createdAt,
         }),
       });
 
+      // A 5xx may come after the goal was stored: not known, never "refused".
+      if (response.status >= 500) {
+        await readBack();
+        return;
+      }
       if (!response.ok) {
-        const payload = (await response.json().catch(() => ({ error: "That goal did not take. Try it again." }))) as { error?: string };
-        setGoalSyncMessage(payload.error || "That goal did not take. Try it again.");
+        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+        if (response.status === 401 || response.status === 403) {
+          await sayRefusal(payload?.error || (response.status === 401
+            ? 'That goal did not save. You are signed out. Sign in again.'
+            : 'That goal did not save. This sign-in is not allowed to add it.'));
+          return;
+        }
+        if (await notMine(sent.sessionKey, sent)) return;
+        setGoalSyncMessage(cancelled()
+          ? 'That goal did not save.'
+          : payload?.error || "That goal did not take. Try it again.");
         return;
       }
 
-      const newGoal: SMARTGoal = {
-        id: goalId,
-        title: newGoalTitle,
-        category: newGoalCategory,
-        targetDate: newGoalTargetDate,
-        successMetric: newGoalSuccessMetric,
-        progressPercent: null,
-        status: 'Active',
-        createdAt: now,
-        statusRaw: 'active',
-        specific: '',
-        measurable: '',
-        achievable: '',
-        relevant: '',
-        timeBound: ''
-      };
-      setSmartGoals([...smartGoals, newGoal]);
-      setNewGoalTitle('');
-      setNewGoalTargetDate('');
-      setNewGoalSuccessMetric('');
-      setShowGoalForm(false);
-      setGoalSyncMessage("Goal's on the board. Now go work it.");
-    } catch (error) {
-      setGoalSyncMessage(error instanceof Error ? error.message : "That goal did not take. Try it again.");
+      // The server picks the id; a progress report on this card names it.
+      const created = (await response.json()) as { goal_id?: unknown };
+      if (typeof created.goal_id !== 'string' || isBlank(created.goal_id)) {
+        await readBack();
+        return;
+      }
+      // Unconfirmed, the send stays held: a later press reads before sending.
+      if (await notMine(sent.sessionKey, sent)) return;
+      saved(goalCard({
+        goal_id: created.goal_id,
+        title: sent.title,
+        category: sent.category,
+        target_date: sent.targetDate,
+        metric: sent.metric,
+        status: 'active',
+        created_at: sent.createdAt,
+      }));
+    } catch {
+      // The send or its answer was lost. The browser's own error text is not shown.
+      await readBack();
     } finally {
       setIsCreatingGoal(false);
     }
@@ -2855,6 +3218,7 @@ export default function AthleteWorkspace() {
 
     const previous = goal.progressPercent;
     setSavingGoalProgressId(goalId);
+    changedGoalIdsRef.current.push(goalId);
     // Optimistic, then reverted on failure -- the alternative is a control that
     // appears not to respond until the round trip lands.
     setSmartGoals((current) => current.map(
@@ -2889,6 +3253,12 @@ export default function AthleteWorkspace() {
         return;
       }
 
+      // Confirmed: a board read that began before this is older than the card,
+      // and one that has already answered is put right.
+      changedGoalIdsRef.current.push(goalId);
+      setSmartGoals((current) => current.map(
+        (candidate) => (candidate.id === goalId ? { ...candidate, progressPercent: percent } : candidate),
+      ));
       setGoalSyncMessage(
         percent === null ? 'Progress report cleared.' : `Progress saved: ${percent}%.`,
       );
@@ -3905,6 +4275,8 @@ export default function AthleteWorkspace() {
      other group keep their order, except that on Today the rail comes after
      I'm here. */
   const arrivalOrder = activeTab === 'bio-checkin';
+  // The new corner opens with the page's own first words, so the old header gives way to it there.
+  const newCorner = cornerLook === 'new' && cornerShownOn(activeTab);
   /* ARRIVAL MODE ON A GYM TABLET (ARRIVAL-1 PR d; the mock's "Shared door
      tablet"). On How I feel today, on a device the gym admin marked a gym
      tablet, the page is only the arrival steps: Report pain and any hold, the
@@ -3942,6 +4314,20 @@ export default function AthleteWorkspace() {
     feel: todayCheckIn !== null && todayCheckIn.checked_in_on === stripDay,
     training: athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded' && (Boolean(checkInTime) || checkedOutToday),
   };
+  /* THE NEW LOOK'S FOUR STEPS (issue #3131). The marks above, and "Done" for training ended today, by the athlete or by the
+     app. A read still loading or failed is 'unknown', so it never reads as "not yet"; so are a class read and a check-in from
+     an earlier gym day. "Not yet" for I'm here needs a class today that nobody has marked. */
+  const mark = (known: boolean, done: boolean): StepMark => (!known ? 'unknown' : done ? 'done' : 'open');
+  const hereKnown = hereRead.state === 'read' && scheduleRead.state === 'read' && gymDayIso(scheduleRead.readAt) === stripDay;
+  const hereOpen = hereRead.state === 'read' && hereRead.classes.some((klass) => klass.status !== 'cancelled' && !hereRead.marks.has(klass.class_id));
+  const feelKnown = !checkInLoading && checkInLoadError === null && (todayCheckIn === null || todayCheckIn.checked_in_on === stripDay);
+  const trainingKnown = athleteIdentityState === 'resolved' && storedSessionLoad === 'loaded';
+  const cornerSteps: CornerSteps = {
+    here: hereKnown && !arrivalDone.here && !hereOpen ? 'none' : mark(hereKnown, arrivalDone.here),
+    feel: mark(feelKnown, arrivalDone.feel),
+    train: mark(trainingKnown, arrivalDone.training),
+    done: mark(trainingKnown, heldClosedByApp || (!checkInTime && checkedOutToday)),
+  };
   /* CHECK IN -- the athlete's own arrival record.
 
      The ~70 lines of sliders that stood here wrote to local React state and
@@ -3977,6 +4363,31 @@ export default function AthleteWorkspace() {
      "who can see this" line shows when the athlete is not known to be an adult, the same rule as the check-in's lines. */
   const nutritionLogCard = <AthleteNutritionLog isAdult={isAdultAthlete} isAdultKnown={isAdultKnown} />;
 
+  /* My Corner in either look (issue #3131): the same props, so the same reads, words and presses. */
+  const cornerProps: AthleteCornerProps = {
+    sessionState: storedSessionLoad,
+    identityState: athleteIdentityState,
+    checkedInAt: checkInTime,
+    closedByApp: heldClosedByApp,
+    checkingIn: isCheckingIn,
+    onCheckIn: () => void handleCheckIn(),
+    onRetrySession: () => void loadStoredSessions(),
+    coachWork: openCoachWorkRead,
+    onOpenFloor: () => setActiveTab('athlete-floor'),
+    goals: goalsRead,
+    onOpenGoals: () => setActiveTab('smart-goals'),
+    onReportPain: goToPainReport,
+    onAskShadow: () => setActiveTab('message-coach'),
+    checkedOutToday: checkedOutToday,
+    checkInFailed: checkInFailed,
+    afterPain: <><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>,
+    beforeTraining: arrivalOrder ? <>{newCorner ? null : <AthleteArrivalSteps done={arrivalDone} />}{imHere}{checkInPanel}{nutritionLogCard}</> : undefined,
+    endTraining: endTraining,
+    afterEnd: afterTrainingCards ? <>{afterSparring}{afterTrainingCards}</> : afterSparring,
+    checkInLineRef: cornerLineRef,
+    tabletArrival,
+  };
+
   return (
     /* Gym-floor kiosk surface: ink ground with the floor room's brick wall
        (PAGE_MAP), the same room pattern /schedule uses. Law 5 applies to
@@ -3984,8 +4395,10 @@ export default function AthleteWorkspace() {
     <div ref={roomRef} className="room room--floor min-h-screen rounded-[var(--r-lg)] bg-[var(--hide-950)] text-[color:var(--bone-200)] font-sans">
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
         {/* HEADER */}
+        {(!newCorner || tabletMarked) && (
         <div className="border-b-2 border-[color:var(--brass-700)] pb-[var(--s5)] space-y-[var(--s4)]">
           {tabletMarked && <TabletWho name={fightCard?.displayName ?? null} />}
+          {!newCorner && (
           <div>
             {/* Coach in the corner, not a product manager. "Athlete
                 Development Workspace" and "execute daily work... achieve SMART
@@ -4001,7 +4414,7 @@ export default function AthleteWorkspace() {
                 Under "SHADOW" or "Schedule" it would be describing a screen
                 the athlete is not looking at. */}
             {activeGroup === 'today' && !tabletArrival && (
-              <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Say how you feel, do today&apos;s work, and keep your goals where you can see them.</p>
+              <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">{WORKSPACE_LEAD}</p>
             )}
             {/* The motto strip is gone from here, from the coach workspace, from
                 the parent hub and from the funding centre -- the same six words
@@ -4014,7 +4427,9 @@ export default function AthleteWorkspace() {
                 asks for 19.1px on anything an athlete reads on the floor, and
                 this was rendering at roughly half of it. */}
           </div>
+          )}
         </div>
+        )}
 
         {/* #82: an active training hold, in the athlete's own language.
             Same self-contained contract as ProfileHeader -- renders nothing
@@ -4038,29 +4453,18 @@ export default function AthleteWorkspace() {
             opening screen (Overwatch Q-PHONE A on #2036; measured there). The
             same handlers, the same reads. See AthleteCorner.tsx. */}
         {cornerShownOn(activeTab) && (
-          <AthleteCorner
-            sessionState={storedSessionLoad}
-            identityState={athleteIdentityState}
-            checkedInAt={checkInTime}
-            closedByApp={heldClosedByApp}
-            checkingIn={isCheckingIn}
-            onCheckIn={() => void handleCheckIn()}
-            onRetrySession={() => void loadStoredSessions()}
-            coachWork={openCoachWorkRead}
-            onOpenFloor={() => setActiveTab('athlete-floor')}
-            goals={goalsRead}
-            onOpenGoals={() => setActiveTab('smart-goals')}
-            onReportPain={goToPainReport}
-            onAskShadow={() => setActiveTab('message-coach')}
-            checkedOutToday={checkedOutToday}
-            checkInFailed={checkInFailed}
-            afterPain={<><TrainingHoldBanner onRead={setHoldRead} /><MedicalRestrictionNotice hold={holdRead} /></>}
-            beforeTraining={arrivalOrder ? <><AthleteArrivalSteps done={arrivalDone} />{imHere}{checkInPanel}{nutritionLogCard}</> : undefined}
-            endTraining={endTraining}
-            afterEnd={afterTrainingCards ? <>{afterSparring}{afterTrainingCards}</> : afterSparring}
-            checkInLineRef={cornerLineRef}
-            tabletArrival={tabletArrival}
-          />
+          newCorner ? (
+            <AthleteCornerRoom
+              {...cornerProps}
+              group={activeGroupLabel}
+              tab={activeTabLabel}
+              lead={tabletArrival ? null : WORKSPACE_LEAD}
+              name={tabletMarked ? null : fightCard?.displayName ?? null}
+              clock={formatGymTimeOfDay(new Date(tileClockMs).toISOString())}
+              next={tabletArrival ? null : nextSessionLine}
+              steps={cornerSteps}
+            />
+          ) : <AthleteCorner {...cornerProps} />
         )}
 
         {/* Attendance where the athlete already is (lane U2, audit UX-A A-4;
@@ -4249,7 +4653,7 @@ export default function AthleteWorkspace() {
                   anywhere in the app -- reachable only by typing the URL or
                   using site search. This card is the only thing that changed;
                   the page itself and its own naming are untouched. */}
-              <article className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+              <article data-kept="" className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
                 <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">Sparring Log</p>
                 <p className="t-muted mt-[var(--s2)]">Write down a sparring session -- rounds, contact, what you threw and what landed. Your coach reads it.</p>
                 <Link href="/athlete/dashboard/sparring" className="btn btn--ghost mt-[var(--s3)] min-h-[var(--tap)]">
@@ -4370,7 +4774,7 @@ export default function AthleteWorkspace() {
 
                 {/* Pain/Injury Card. My Corner's "Report pain or soreness"
                     brings the athlete here (to the location picker). */}
-                <div id="athlete-pain-report" className={PANEL_RAISED}>
+                <div data-kept="" id="athlete-pain-report" className={PANEL_RAISED}>
                   <h3 className="t-label mb-[var(--s4)]">Pain/Soreness Report</h3>
                   <div className="space-y-[var(--s4)]">
                     {/* THIS WAS A TICKBOX, AND TICKING IT DID NOTHING.
@@ -4720,7 +5124,7 @@ export default function AthleteWorkspace() {
             </div>
           ) : null}
           {activeTab === 'athlete-floor' && afterSparring ? (
-            <div className={`${PANEL_RAISED} panel-settle empty:hidden`} data-section="after-sparring">
+            <div data-kept="" className={`${PANEL_RAISED} panel-settle empty:hidden`} data-section="after-sparring">
               {afterSparring}
             </div>
           ) : null}
@@ -4733,7 +5137,7 @@ export default function AthleteWorkspace() {
           {/* ATHLETE FLOOR -- gated on today's check-in, and only this. */}
           {activeTab === 'athlete-floor' && floorLockedPendingCheckIn && (
             <div className="space-y-6 panel-settle">
-              <div className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
+              <div data-kept="" className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
                 <h3 className="t-label">How I feel today, first</h3>
                 <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
                   Your work for today opens once you have said how you feel. It takes a few
@@ -4876,7 +5280,9 @@ export default function AthleteWorkspace() {
                   board asks for a sentence, and it extends the same pilot.goals
                   table rather than replacing it, so the measurable conditioning
                   target a coach wants still has its form. */}
-              <PersonalGoalBoard athleteId={backendAthleteId} onChanged={() => void loadGoals()} />
+              {!goalSignInChanged && (
+                <PersonalGoalBoard athleteId={backendAthleteId} onChanged={() => void loadGoals()} />
+              )}
 
               <button
                 onClick={() => setShowGoalForm(!showGoalForm)}
@@ -4886,7 +5292,7 @@ export default function AthleteWorkspace() {
               </button>
 
               {showGoalForm && (
-                <div className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
+                <div data-kept="" className={`${PANEL_RAISED} space-y-[var(--s4)]`}>
                   <h3 className="t-label">Create SMART Goal</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
                     <input
@@ -4947,7 +5353,20 @@ export default function AthleteWorkspace() {
                       {isCreatingGoal ? 'Creating...' : 'Create Goal'}
                     </button>
                     <button
-                      onClick={() => setShowGoalForm(false)}
+                      onClick={() => {
+                        goalCancelsRef.current += 1;
+                        // A retry line must not stand beside a closed form.
+                        setGoalSyncMessage('');
+                        // An unanswered send is given up on: forget it and empty
+                        // the form, so only a goal typed again is sent again.
+                        if (unconfirmedGoalRef.current) {
+                          unconfirmedGoalRef.current = null;
+                          setNewGoalTitle('');
+                          setNewGoalTargetDate('');
+                          setNewGoalSuccessMetric('');
+                        }
+                        setShowGoalForm(false);
+                      }}
                       className="btn btn--kiosk btn--ghost flex-1"
                     >
                       Cancel
@@ -4968,32 +5387,35 @@ export default function AthleteWorkspace() {
                   <div className="alert-body">
                     <p className="alert-title">Could not load your goals</p>
                     <p className="alert-msg">{goalsError}</p>
-                    <div className="alert-action">
-                      <button
-                        onClick={() => {
-                          setGoalsError(null);
-                          if (athleteIdentityState === 'unavailable') {
-                            // The sign-in read failed, so a goals read has no
-                            // athlete to ask about: read who this is again.
-                            // loadGoals runs once that answers.
-                            setGoalsLoading(true);
-                            setAthleteIdentityState('loading');
-                            void loadIdentity();
-                            return;
-                          }
-                          void loadGoals();
-                        }}
-                        className="btn btn--ghost min-h-[var(--tap)]"
-                        aria-label="Try loading your goals again"
-                      >
-                        Try again
-                      </button>
-                    </div>
+                    {!goalSignInChanged && (
+                      <div className="alert-action">
+                        <button
+                          onClick={() => {
+                            setGoalsError(null);
+                            if (athleteIdentityState === 'unavailable') {
+                              // The sign-in read failed, so a goals read has no
+                              // athlete to ask about: read who this is again.
+                              // loadGoals runs once that answers.
+                              setGoalsLoading(true);
+                              setAthleteIdentityState('loading');
+                              void loadIdentity();
+                              return;
+                            }
+                            void loadGoals();
+                          }}
+                          className="btn btn--ghost min-h-[var(--tap)]"
+                          aria-label="Try loading your goals again"
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
 
-              {!goalsLoading && smartGoals.length === 0 && ownWordsCount === 0 && !goalsError && (
+              {/* Nor while a save is out: the goal may be stored already. */}
+              {!goalsLoading && !isCreatingGoal && smartGoals.length === 0 && ownWordsCount === 0 && !goalsError && (
                 <div className={`${PANEL} text-center`}>
                   <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Nothing on the board yet. Put up one goal and we&apos;ll track it.</p>
                 </div>
@@ -5134,14 +5556,14 @@ export default function AthleteWorkspace() {
           {/* The athlete's private cycle card (OD-2026-10-17-023 item 4): only
               the athlete's own route feeds it, and nothing else shows it. */}
           {activeTab === 'bio-checkin' && !tabletArrival && (
-            <div className={PANEL}>
+            <div data-kept="" className={PANEL}>
               <AthleteCyclePanel />
             </div>
           )}
           {/* The adult athlete's own photo and video consent (OD-2026-10-08-015):
               only the athlete's own route feeds it. */}
           {activeTab === 'my-dashboard' && (
-            <div className={PANEL}>
+            <div data-kept="" className={PANEL}>
               <AthleteMediaConsentPanel />
             </div>
           )}
@@ -5251,7 +5673,7 @@ export default function AthleteWorkspace() {
                     <div className="flex justify-between items-start gap-[var(--s3)]">
                       <h4 className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{drill.name}</h4>
                       {drill.requiresCoachAuthorization && (
-                        <span className="t-data">Coach authorization required</span>
+                        <span data-kept="" className="t-data">Coach authorization required</span>
                       )}
                     </div>
                     <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">{drill.purpose}</p>
@@ -5480,11 +5902,11 @@ export default function AthleteWorkspace() {
               </div>
 
               {/* A scope note, not a caution state — plain leather, no rung. */}
-              <div className={PANEL}>
+              <div data-kept="" className={PANEL}>
                 <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]"><strong>Note:</strong> SHADOW cannot answer questions about other athletes, board operations, financial data, or provide medical/legal advice.</p>
               </div>
 
-              <div className={PANEL}>
+              <div data-kept="" className={PANEL}>
                 <h3 className="t-label">What SHADOW Has Noticed</h3>
                 {shadowObservationError ? (
                   <div className="alert alert--warning" role="alert">
@@ -5606,7 +6028,7 @@ export default function AthleteWorkspace() {
         {/* PAIN MODAL */}
         {showPainModal && selectedPainLocation && aboveTheHeader(
           <div className="fixed inset-0 bg-[var(--hide-950)]/80 backdrop-blur-sm flex items-start justify-center overflow-y-auto z-[60] p-[var(--s4)] text-[color:var(--bone-200)] font-sans">
-            <div className="mat-leather--raised w-full max-w-md space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
+            <div data-kept="" className="mat-leather--raised w-full max-w-md space-y-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
               <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Soreness Details: {selectedPainLocation}</h3>
               <div className="space-y-[var(--s4)]">
                 <div className="field">

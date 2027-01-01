@@ -302,3 +302,135 @@ describe('check-in wellness windows on real Postgres', () => {
       ]);
   });
 });
+
+// ── Golden file for the simulation lane (research/sim/ppbf_sim/day_windows.py) ──
+// The queries above have no pure half a unit suite could run, so their answers on made-up records
+// are written here, by the real SQL, and the Python copy is held to them. Regenerate after a
+// deliberate change to a query:
+//   PPBF_WRITE_GOLDEN=1 npm run test:migrations:wellness-trend
+// then run `python3 -m pytest research/sim` and commit both.
+const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/wellness_windows.json');
+const FAKE_ATHLETES = ['FAKE-A1', 'FAKE-A2', 'FAKE-A3'];
+
+/** The gym day at `asOf`, by the server, and a day `n` before it. */
+async function goldenDays(asOf: string) {
+  const { rows: [row] } = await client.query<{ day: string }>(
+    `select ($1::timestamptz at time zone 'America/New_York')::date::text as day`, [asOf],
+  );
+  const base = Date.parse(`${row.day}T00:00:00Z`);
+  return { gymToday: row.day, before: (n: number) => new Date(base - n * 86_400_000).toISOString().slice(0, 10) };
+}
+
+async function addFakeAthletes() {
+  for (const athleteId of FAKE_ATHLETES) {
+    await client.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, $2, '2000-01-01', '75', 'active', 'contact', true, $3, now(), now())`,
+      [ORG_ID, athleteId, COACH_ID],
+    );
+  }
+}
+
+async function expectGolden(cases: readonly unknown[], sources: readonly string[], generatedBy: string) {
+  const text = `${JSON.stringify({
+    schema: 1,
+    sources,
+    generatedBy,
+    note: 'Synthetic parity fixtures: made-up records read by the real SQL. No value is a ratified threshold.',
+    tolerance: { relative: 0, absolute: 0 },
+    cases,
+  }, null, 1)}\n`;
+  const committed = await fs.readFile(GOLDEN_FILE, 'utf8').then((file) => file.replace(/\r\n/g, '\n'), () => '');
+  // Read before anything is written, and never written in CI, as readersGolden.test.ts does.
+  if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) {
+    await fs.writeFile(GOLDEN_FILE, text);
+    return;
+  }
+  expect(committed).toBe(text);
+}
+
+// Noon; a gym evening already tomorrow in UTC; and each side of midnight around both clock changes.
+const GOLDEN_INSTANTS = [
+  ['noon', '2025-01-15T17:00:00.000Z'],
+  ['evening', '2025-01-16T03:30:00.000Z'],
+  ['before-spring-midnight', '2025-03-09T04:59:59.999Z'],
+  ['spring-midnight', '2025-03-09T05:00:00.000Z'],
+  ['before-first-summer-midnight', '2025-03-10T03:59:59.999Z'],
+  ['first-summer-midnight', '2025-03-10T04:00:00.000Z'],
+  ['before-autumn-midnight', '2025-11-02T03:59:59.999Z'],
+  ['autumn-midnight', '2025-11-02T04:00:00.000Z'],
+  ['before-first-winter-midnight', '2025-11-03T04:59:59.999Z'],
+  ['first-winter-midnight', '2025-11-03T05:00:00.000Z'],
+  // Another year: the clock changes on March 14 and November 7, not on 2025's dates.
+  ['winter-in-2027', '2027-03-12T04:30:00.000Z'],
+  ['summer-in-2027', '2027-11-05T04:30:00.000Z'],
+] as const;
+
+interface FakeCheckIn { athlete_id: string; date: string; energy: number | null; soreness: number | null }
+type CheckInSpec = readonly [athlete: number, daysBack: number, energy: number | null, soreness: number | null];
+
+// Every day from tomorrow to 36 days back, so each window edge has a value of its own beside it.
+const EVERY_DAY: CheckInSpec[] = Array.from({ length: 38 }, (_, i) => [0, i - 1, (i % 5) + 1, ((i * 3) % 5) + 1]);
+const WELLNESS_CASES: { id: string; covers: string; asOf: string; ask: number[]; checkIns: CheckInSpec[] }[] = [
+  ...GOLDEN_INSTANTS.map(([name, asOf]) => ({
+    id: `every-day-${name}`, covers: 'the 7-day and 28-day edges, future and day 35 left out', asOf, ask: [0], checkIns: EVERY_DAY,
+  })),
+  {
+    id: 'averages-to-the-last-bit', covers: 'averages that sum / count gets wrong in the last digit (9 answers adding to 11, and longer ones)',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 1, 2],
+    checkIns: [
+      ...Array.from({ length: 9 }, (_, i): CheckInSpec => [0, 7 + i, i < 2 ? 2 : 1, i < 7 ? 1 : 3]),
+      ...Array.from({ length: 23 }, (_, i): CheckInSpec => [1, 7 + i, (i % 5) + 1, i < 3 ? 5 : 2]),
+      ...Array.from({ length: 28 }, (_, i): CheckInSpec => [2, 7 + i, i < 11 ? 4 : 1, (i % 3) + 1]),
+    ],
+  },
+  {
+    id: 'averages-round-half-up', covers: 'the 16th decimal rounds up, not down: 3 answers adding to 5, 9 adding to 32, 6 adding to 7 and to 10',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 1],
+    checkIns: [
+      [0, 0, 1, 1], [0, 1, 2, 2], [0, 2, 2, 2],
+      ...Array.from({ length: 9 }, (_, i): CheckInSpec => [0, 7 + i, i < 5 ? 4 : 3, 1]),
+      ...Array.from({ length: 6 }, (_, i): CheckInSpec => [1, i, i < 1 ? 2 : 1, i < 4 ? 2 : 1]),
+    ],
+  },
+  {
+    id: 'skipped-answers', covers: 'a skipped answer is in neither average, count nor newest day, item by item',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0],
+    checkIns: [[0, 0, null, 2], [0, 1, 4, null], [0, 2, 3, 5], [0, 6, 3, 5], [0, 8, null, 1], [0, 9, 5, null], [0, 34, 1, null]],
+  },
+  {
+    id: 'all-skipped', covers: 'check-ins with no answer still give a row, with no average',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0], checkIns: [[0, 1, null, null], [0, 10, null, null]],
+  },
+  {
+    id: 'one-side-only', covers: 'recent answers only for one athlete, prior only for another',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 1], checkIns: [[0, 0, 2, 4], [0, 6, 3, 3], [1, 7, 4, 2], [1, 34, 5, 1]],
+  },
+  {
+    id: 'outside-only', covers: 'an athlete whose check-ins are all outside the 35 days has no row',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 1], checkIns: [[0, -1, 1, 5], [0, 35, 1, 5], [1, 3, 4, 2]],
+  },
+  {
+    id: 'only-those-asked', covers: 'an athlete not asked for is left out, and one with no records has no row',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 2], checkIns: [[0, 1, 4, 2], [1, 1, 1, 5]],
+  },
+];
+
+test('the committed golden file holds what getWellnessWindows answers', async () => {
+  await addFakeAthletes();
+  const cases = [];
+  for (const spec of WELLNESS_CASES) {
+    const { gymToday, before } = await goldenDays(spec.asOf);
+    const checkIns: FakeCheckIn[] = spec.checkIns.map(([athlete, back, energy, soreness]) => (
+      { athlete_id: FAKE_ATHLETES[athlete], date: before(back), energy, soreness }));
+    const ask = spec.ask.map((athlete) => FAKE_ATHLETES[athlete]);
+    await client.query('begin');
+    for (const { athlete_id: athleteId, ...row } of checkIns) await addCheckIn({ athleteId, ...row });
+    const windows = await getWellnessWindows(ORG_ID, ask, new Date(spec.asOf));
+    await client.query('rollback');
+    windows.sort((left, right) => ask.indexOf(left.athlete_id) - ask.indexOf(right.athlete_id));
+    cases.push({ id: spec.id, covers: spec.covers, asOf: spec.asOf, gymToday, ask, checkIns, windows });
+  }
+  await expectGolden(cases, ['apps/web/src/server/pilot/wellnessTrend.ts'], 'apps/web/src/server/pilot/wellnessTrend.pg.test.ts');
+});

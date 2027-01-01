@@ -244,8 +244,8 @@ export async function GET(request: NextRequest) {
           athlete_name: onScreenAthlete?.full_name ?? null,
           uploader_account_id: publication.submitted_by_account_id,
           // No "display name" field exists on pilot.accounts -- getSubjectIdentity
-          // falls back to a formatted login_email, or the raw account id if
-          // even that is null. Not a name, the best available proxy for one.
+          // falls back to a formatted login_email, or "Gym member" if even
+          // that gives no name (never the account id). Null: nobody is there.
           uploader_name: uploader?.fullName ?? null,
           created_at: publication.created_at,
           compliance_check_status: publication.compliance_check_status,

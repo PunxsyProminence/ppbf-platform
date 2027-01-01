@@ -133,7 +133,6 @@ describe('Gym Membership', () => {
       'staff',
       'volunteer',
       'board',
-      'parent',
     ]);
     expect(options.map((option) => option.textContent)).toEqual([
       'Organization Admin',
@@ -141,7 +140,6 @@ describe('Gym Membership', () => {
       'Staff',
       'Volunteer',
       'Board',
-      'Parent',
     ]);
   });
 

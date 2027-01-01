@@ -17,7 +17,7 @@ import {
   type SuggestionInputs,
   type SuggestionRule,
 } from './progressionSuggestions';
-import { getActiveTrainingHold } from './trainingHolds';
+import { getTrainingHoldAsOf, readBoardInstant } from './trainingHolds';
 import { readLoadWaiting } from './weeklySessionLoad';
 import { readWellnessDeclines, WELLNESS_TREND_ITEMS } from './wellnessTrend';
 
@@ -155,16 +155,25 @@ async function readWarnings(
   actor: ActorIdentity,
   athleteId: string,
   today: string,
+  asOf: Date,
+  /** Holds from the instant's own statement; null when they could not be read. */
+  boardHolds: Awaited<ReturnType<typeof readBoardInstant>>['holds'],
 ): Promise<{ warnings: string[]; gated: boolean }> {
   const active: string[] = [];
   const unread: string[] = [];
   const couldNot = (what: string) => unread.push(`${what} could not be read. Do not read this as none.`);
+  let holdUnread = boardHolds === null;
+  // Either hold read showing one is enough.
+  const warnHold = (scope = boardHolds?.get(athleteId)) => {
+    if (scope) active.push(`Training hold on file (${scope.replace('_', ' ')}). Warning only.`);
+  };
   await Promise.all([
-    getActiveTrainingHold(actor.organizationId, athleteId).then(
-      (hold) => {
-        if (hold) active.push(`Training hold on file (${hold.scope.replace('_', ' ')}). Warning only.`);
+    getTrainingHoldAsOf(actor.organizationId, athleteId, asOf).then(
+      (hold) => warnHold(hold?.scope),
+      () => {
+        warnHold();
+        holdUnread = true;
       },
-      () => couldNot('Training hold'),
     ),
     findBlockingMedicalRestriction(actor.organizationId, athleteId, today).then(
       (restriction) => {
@@ -178,7 +187,7 @@ async function readWarnings(
       if (reading.state === 'set') active.push('A coach-set contact cap is in force. Warning only.');
       if (reading.state === 'unknown') couldNot('Contact cap');
     }),
-    readAthleteMinorLimits(actor, athleteId).then(
+    readAthleteMinorLimits(actor, athleteId, asOf).then(
       (reading) => {
         if (!reading.athlete_is_minor) return;
         const missing = MINOR_LIMIT_TYPES.filter((type) => reading.limits[type] === null).map((type) => LIMIT_WORDS[type]);
@@ -187,6 +196,7 @@ async function readWarnings(
       () => couldNot('Coach-set minor limits'),
     ),
   ]);
+  if (holdUnread) couldNot('Training hold');
   // The reads finish in any order; sorting keeps the card from shuffling.
   return { warnings: [...active.sort(), ...unread.sort()], gated: active.length > 0 };
 }
@@ -196,16 +206,19 @@ export async function getSuggestionBoard(
   athleteIds: readonly string[],
 ): Promise<BoardSuggestion[]> {
   if (athleteIds.length === 0) return [];
-  const today = gymDayIso() ?? '';
-  const inputs = await readSuggestionInputs(actor.organizationId, athleteIds);
-  const confirmable = deriveFromInputs(actor.organizationId, inputs);
+  // One instant for the rule reads, as at confirm, so the board and the
+  // re-check judge "overdue" and "this week" by the same gym day.
+  const { asOf, holds } = await readBoardInstant(actor.organizationId, athleteIds);
+  const today = gymDayIso(asOf) ?? '';
+  const inputs = await readSuggestionInputs(actor.organizationId, athleteIds, asOf);
+  const confirmable = deriveFromInputs(actor.organizationId, inputs, asOf);
   const cards = [
     ...confirmable.map((s) => ({ ...s, blocked: [] as string[] })),
     ...blockedLoadCards(inputs, today),
   ];
   const gates = new Map<string, ReturnType<typeof readWarnings>>();
   for (const { athlete_id: athleteId } of cards) {
-    if (!gates.has(athleteId)) gates.set(athleteId, readWarnings(actor, athleteId, today));
+    if (!gates.has(athleteId)) gates.set(athleteId, readWarnings(actor, athleteId, today, asOf, holds));
   }
   return sortBoard(await Promise.all(cards.map(async (card): Promise<BoardSuggestion> => {
     const { warnings, gated } = await gates.get(card.athlete_id)!;
@@ -249,10 +262,12 @@ export async function assertSuggestionStillConfirmable(input: {
   gapType: string;
   gapDescription: string;
   detectionData?: Record<string, unknown>;
+  /** The instant every time-dependent read below is made as of. */
+  asOf?: Date;
 }, client: PoolClient): Promise<void> {
   const rule = ruleFromDetectedFrom(input.detectedFrom);
-  const inputs = await readOnClient(client, () => readSuggestionInputs(input.organizationId, [input.athleteId]));
-  const current = deriveFromInputs(input.organizationId, inputs);
+  const inputs = await readOnClient(client, () => readSuggestionInputs(input.organizationId, [input.athleteId], input.asOf));
+  const current = deriveFromInputs(input.organizationId, inputs, input.asOf);
   const card = current.find((s) =>
     s.rule === rule
     && s.gap_type === input.gapType
@@ -267,7 +282,7 @@ export async function assertSuggestionStillConfirmable(input: {
   }
 
   const waiting = rule === 'load_jumped' || rule === 'load_up_wellness_down'
-    ? blockedLoadCards(inputs, gymDayIso() ?? '')[0]
+    ? blockedLoadCards(inputs, gymDayIso(input.asOf) ?? '')[0]
     : undefined;
   throw new ConflictError(
     waiting
