@@ -4,7 +4,8 @@ import { type FocusEvent, type ReactNode, useCallback, useEffect, useMemo, useRe
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, GYM_TIME_ZONE } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { GYM_TIME_ZONE } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 
 import s from './StrongBox.module.css';
@@ -466,7 +467,7 @@ export default function GrantObligationsPage() {
                     {overdue ? <span className="badge badge--restricted"><i aria-hidden="true">▲</i>overdue</span> : null}
                   </>
                 );
-                const day = formatGymDateNumeric(row.due_date);
+                const day = formatCalendarDay(row.due_date);
                 return (
                   <li key={row.obligation_id} {...draw('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.ticket} ${SETTLED.has(row.status) ? s.punched : ''} ${overdue ? s.late : ''}`, true)}>
                     <div {...draw('flex flex-wrap items-center gap-[var(--s3)]', s.facts)}>

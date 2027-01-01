@@ -3,7 +3,8 @@
 import { useCallback, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { gymDayIso } from '@/src/lib/gymTime';
 import {
   SUPPLEMENT_BATCH_MAX,
   SUPPLEMENT_DOSE_TEXT_MAX,
@@ -183,7 +184,7 @@ function offered(rows: readonly ChartRow[]): ChartRow[] {
   return rows.filter((row) => row.dosing.trim() !== '' && row.dosing.trim() !== DASH && row.supplement.length <= SUPPLEMENT_PRODUCT_MAX);
 }
 
-const dateLine = (day: string) => formatGymDateNumeric(day) ?? day;
+const dateLine = (day: string) => formatCalendarDay(day);
 
 function fieldsOf(entry: Entry): Fields {
   return {
