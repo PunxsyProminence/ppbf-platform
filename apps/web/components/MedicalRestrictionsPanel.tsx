@@ -149,10 +149,11 @@ function sentOf(form: typeof EMPTY_RECORD): SentRecord {
   };
 }
 
+/** An incident id typed in capitals is stored in lower case (gymReferences.ts), so its case is not a difference. */
 function sameRecord(a: SentRecord, b: SentRecord): boolean {
   return a.source === b.source && a.loss_of_consciousness === b.loss_of_consciousness
     && a.start_date === b.start_date && a.minimum_end_date === b.minimum_end_date
-    && (a.linked_incident_id || null) === (b.linked_incident_id || null) && (a.note || '') === (b.note || '');
+    && (a.linked_incident_id || '').toLowerCase() === (b.linked_incident_id || '').toLowerCase() && (a.note || '') === (b.note || '');
 }
 
 /** The row is what was sent, less the incident id: the server leaves out one that is not this gym's. */
@@ -170,10 +171,12 @@ const WRITE_WORDS: Record<string, string> = {
   lbc_informed: 'the LBC date',
   void: 'the entered-in-error mark',
 };
-/** The server kept the restriction and left out an incident id that is not this gym's. */
+/** Only when the server's own answer says so: it kept the restriction and left out an incident id that is not this gym's. */
 const SAVED_WITHOUT_INCIDENT = 'The restriction saved without the incident id: no incident in this gym has that id.';
+/** What the list read again shows, and no more: not why the id is missing, nor which id. */
+const LISTED_WITHOUT_INCIDENT = 'The list shows this new restriction, without an incident id.';
 /** Lines that say a write saved: the "Not saved" stamp does not head a status line made only of these. */
-const SAVED_LINES: ReadonlySet<string> = new Set([...Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')), SAVED_WITHOUT_INCIDENT]);
+const SAVED_LINES: ReadonlySet<string> = new Set([...Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')), SAVED_WITHOUT_INCIDENT, LISTED_WITHOUT_INCIDENT]);
 
 export default function MedicalRestrictionsPanel({
   athletes = [],
@@ -435,10 +438,11 @@ export default function MedicalRestrictionsPanel({
             setRecord(EMPTY_RECORD);
             const line = sameRecord(saved, form) ? recheckLine('the restriction record', 'saved')
               : exact ? SAVED_NOT_CHANGE
-                : leftOut(form, saved) ? SAVED_WITHOUT_INCIDENT : `${SAVED_NOT_CHANGE} ${SAVED_WITHOUT_INCIDENT}`;
+                : leftOut(form, saved) ? LISTED_WITHOUT_INCIDENT : `${SAVED_NOT_CHANGE} ${LISTED_WITHOUT_INCIDENT}`;
             setRefusal((shown) => (shown && shown !== line && body.action !== 'record' ? `${shown} ${line}` : line));
           }
-          if (unread && !added.some((r) => sameRecord(form, r)) && added.some((r) => leftOut(form, r))) setRefusal(SAVED_WITHOUT_INCIDENT);
+          if (unread && !added.some((r) => sameRecord(form, r)) && added.some((r) => leftOut(form, r))) setRefusal(LISTED_WITHOUT_INCIDENT);
+          if (reused && !exact && saved) setRefusal((shown) => `${shown} ${LISTED_WITHOUT_INCIDENT}`);
         }
       }
       setBusy(false);
@@ -484,7 +488,7 @@ export default function MedicalRestrictionsPanel({
     }, (after, before) => {
       const known = new Set(before.map((r) => r.restriction_id));
       const added = after.filter((r) => !known.has(r.restriction_id));
-      if (added.some((r) => sent.some((s) => sameRecord(s, r) || leftOut(s, r)))) return 'saved';
+      if (added.some((r) => sent.some((s) => sameRecord(s, r)))) return 'saved';
       // "Did not save" only when nothing new is on the list at all.
       return added.length === 0 ? 'not_saved' : 'unknown';
     }, changed ? SAVED_NOT_CHANGE : undefined);
@@ -741,7 +745,7 @@ export default function MedicalRestrictionsPanel({
 
           {refusal ? (
             <div className="mt-[var(--s3)]" role="alert">
-              {refusal.split(/ (?=The connection dropped|The restriction saved without)/).every((part) => SAVED_LINES.has(part)) ? null : (
+              {refusal.split(/ (?=The connection dropped|The list shows)/).every((part) => SAVED_LINES.has(part)) ? null : (
                 <span className="stamp stamp--brass stamp--flat stamp--kiosk">
                   <i aria-hidden="true">▲</i> Not saved
                 </span>
