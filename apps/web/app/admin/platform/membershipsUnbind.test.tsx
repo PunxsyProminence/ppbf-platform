@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import PlatformConsole from './page';
 import { usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
@@ -164,10 +164,10 @@ describe('Gym Membership', () => {
     mountDesk();
     await chooseGym();
     expect(membership().getByText(/^Sets one account/).textContent).toBe(
-      'Sets one account\'s role in the selected gym and switches its membership on or off. The account\'s own role'
-        + ' and gym become these, it is switched on or off with them, and they are signed out on every device.'
-        + ' A membership it holds in another gym is left as it is.'
-        + ' Someone active in another gym is asked instead: nothing changes until they accept.',
+      'Sets one account\'s role in the selected gym and switches its membership on or off. When no other gym has'
+        + ' them, the account\'s own role and gym become these, it is switched on or off with them, and they are signed'
+        + ' out on every device. When another gym has them, only this gym\'s side changes, and someone not in this gym'
+        + ' yet is asked: nothing changes until they accept. Membership Off takes that question back.',
     );
   });
 
@@ -188,6 +188,60 @@ describe('Gym Membership', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Press again: add/ }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(asked('coach@example.org', 'Organization Admin')));
     expect(screen.queryByText(/is now organization admin/)).toBeNull();
+  });
+
+  test.each([
+    ['their login off', { invited: true, login_off: true, account_id: 'acct-7' }, /so they cannot answer until you switch it on\. To take the question back, use Gym Membership, Membership Off, with the account ID acct-7\./],
+    ['the answer\'s words lost', {}, /belongs to another gym, so they have been asked/],
+  ])('asked, with %s: says so', async (_label, answer, said) => {
+    mountDesk(() => ({ ...jsonResponse(answer), status: 202 }) as Response);
+    await chooseGym();
+    fillMembership('acct-7');
+    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
+    fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
+    expect(await screen.findByRole('status')).toHaveTextContent(said);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/membership on/);
+  });
+
+  test('what was asked stays to be read; what was set goes after a few seconds, as before', async () => {
+    jest.useFakeTimers();
+    try {
+      let answer: Record<string, unknown> = { ok: true, this_gym_only: true };
+      mountDesk(() => jsonResponse(answer));
+      await chooseGym();
+      fillMembership('acct-7');
+      const press = async () => {
+        fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
+        fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
+        return screen.findByRole('status');
+      };
+      await press();
+      act(() => { jest.advanceTimersByTime(4000); });
+      answer = { ok: true, invited: true };
+      expect(await press()).toHaveTextContent(/have been asked/);
+      act(() => { jest.advanceTimersByTime(60_000); });
+      expect(screen.getByRole('status')).toHaveTextContent(/have been asked/);
+      answer = { ok: true };
+      await press();
+      act(() => { jest.advanceTimersByTime(5001); });
+      expect(screen.queryByRole('status')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test.each([
+    ['On', { this_gym_only: true }, 'acct-7 is Coach in Punxsy Prominence, membership on. They were signed out of it. Their other gym is unchanged.'],
+    ['Off', { this_gym_only: true }, 'acct-7 is off in Punxsy Prominence and was signed out of it. They stay on in their other gym.'],
+    ['Off', { question_taken_back: true }, 'The question to acct-7 is taken back. They are not in Punxsy Prominence.'],
+  ])('membership %s, answered %j: says what came of it and no more', async (way, answer, said) => {
+    mountDesk(() => jsonResponse({ ok: true, ...answer }));
+    await chooseGym();
+    fillMembership('acct-7');
+    fireEvent.click(membership().getByRole('button', { name: `Set Role, Membership ${way}` }));
+    fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
+    expect((await screen.findByRole('status')).textContent).toContain(said);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/every device|cannot sign in/);
   });
 
   test('nothing can be pressed before a gym is chosen', async () => {
@@ -214,7 +268,7 @@ describe('Gym Membership', () => {
     {
       button: 'Set Role, Membership On',
       armed:
-        'Press again: set acct-7 as Coach in Punxsy Prominence, membership on, and sign them out on every device',
+        'Press again: set acct-7 as Coach in Punxsy Prominence, membership on, and sign them out',
       sent: { organization_id: 'org-punxsy', account_id: 'acct-7', role: 'coach', active_flag: true },
       done:
         'acct-7 is Coach in Punxsy Prominence, membership on. They were signed out on every device.',
@@ -222,8 +276,8 @@ describe('Gym Membership', () => {
     {
       button: 'Set Role, Membership Off',
       armed:
-        'Press again: set acct-7 as Coach in Punxsy Prominence, membership off, and sign them out on every device;'
-        + ' they cannot sign in until it is switched back on',
+        'Press again: set acct-7 as Coach in Punxsy Prominence, membership off, and sign them out;'
+        + ' if no other gym has them, they cannot sign in until it is switched back on',
       sent: { organization_id: 'org-punxsy', account_id: 'acct-7', role: 'coach', active_flag: false },
       done:
         'acct-7 is Coach in Punxsy Prominence, membership off. They were signed out on every device and cannot'

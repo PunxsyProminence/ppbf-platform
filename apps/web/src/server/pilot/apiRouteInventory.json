@@ -12780,7 +12780,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Upserts an organization membership with a role from MANAGEABLE_ROLES (excludes athlete and platform_owner); gate memberships/route.ts:22-23. Someone active in another gym is asked instead (202, gymInvitations.ts; OD-2026-12-31-002).",
+    "notes": "Upserts an organization membership with a role from MANAGEABLE_ROLES (excludes athlete and platform_owner); gate memberships/route.ts:22-23. Someone another open gym has is asked instead (202, gymInvitations.ts setMembershipOrAsk; OD-2026-12-31-002); off takes an open question back; for someone in both gyms only this gym's membership and sessions change (answer this_gym_only).",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -12969,7 +12969,7 @@
     "missingGate": false,
     "looksWrong": "Platform_owner can provision a parent account with a guardian link to a named athlete_id (body guardian.athlete_id), although platform_owner is otherwise refused athlete records; validity is checked by requireGuardianLinkForParentInvite, which I did not open.",
     "confidence": "medium",
-    "notes": "Creates/updates a Microsoft staff account in the named organization for any invitable role including parent (with guardian link) and volunteer roster (route.ts:49-125); gate route.ts:49-50; audited. Guardian link names an athlete, hence athleteData true. Someone another gym has is asked instead (202, gymInvitations.ts; OD-2026-12-31-002).",
+    "notes": "Creates/updates a Microsoft staff account in the named organization for any invitable role including parent (with guardian link) and volunteer roster (route.ts:49-125); gate route.ts:49-50; audited. Guardian link names an athlete, hence athleteData true. Someone another gym has goes by the memberships route's rule (gymInvitations.ts setMembershipOrAsk; OD-2026-12-31-002): asked (202), or set when no open gym has them.",
     "mechanical": {
       "sessionGates": [
         "requireMicrosoftAuthenticatedPrincipal"
@@ -13078,7 +13078,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Activates/deactivates a non-athlete account in a body organization_id and revokes its sessions (route.ts:12-42); athlete targets refused at route.ts:35-40 via getAccountRoleInOrganization. Audited.",
+    "notes": "Activates/deactivates a non-athlete account in a body organization_id (the whole login, at its home gym, when it is a member of that one and lives in another) and revokes its sessions (route.ts:12-42); athlete targets refused at route.ts:35-40 via getAccountRoleInOrganization. Audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

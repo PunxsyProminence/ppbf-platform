@@ -19,6 +19,11 @@ jest.mock('@/src/server/pilot/http', () => {
 jest.mock('@/src/server/pilot/auth', () => ({
   upsertOrganizationMembership: jest.fn(),
 }));
+// Nobody has been asked. The questions themselves: gymInvitations.pg.test.ts.
+jest.mock('@/src/server/pilot/db', () => ({
+  query: jest.fn(async () => []),
+  withTransaction: (run: (client: unknown) => unknown) => run({ query: async () => ({ rows: [], rowCount: 0 }) }),
+}));
 
 jest.mock('@/src/server/pilot/audit', () => ({
   writePilotAuditEvent: jest.fn(),
@@ -40,7 +45,7 @@ beforeEach(() => {
     signInMethod: 'microsoft',
   });
   mockPlainSession.mockRejectedValue(new Error('Forbidden: the plain session read is not the gate of this route'));
-  mockUpsertMembership.mockResolvedValue(undefined);
+  mockUpsertMembership.mockResolvedValue({ thisGymOnly: false });
 });
 
 test('allows the platform-authorized membership path to assign Board', async () => {

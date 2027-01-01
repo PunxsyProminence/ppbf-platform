@@ -179,6 +179,8 @@ describe('asking', () => {
     const roster = async () => (await db.query('select full_name, status, active_flag from pilot.volunteers where account_id = $1 and organization_id = $2', [COACH, GYM_B])).rows;
     const token = await signIn(COACH, 'magic_link');
     const ask = { role: 'volunteer' };
+    // On their first gym's roster already: that line is not this gym's.
+    await given(`insert into pilot.volunteers (volunteer_id, organization_id, account_id, full_name, role) values ('vol-a', $1, $2, 'Of gym A', 'volunteer')`, [GYM_A, COACH]);
     expect((await invite(ask)).status).toBe(202);
     expect((await answer(token, { ...ask, accept: false })).status).toBe(200);
     expect(await roster()).toEqual([]);
@@ -510,18 +512,72 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
     expect((await withdraw(EMAIL)).status).toBe(200);
   });
 
-  test.each([
+  describe.each([['by email', byEmail], ['by login', byLogin]])('%s', (_how, add) => test.each([
     ['no gym has them any more', 'update pilot.organization_memberships set active_flag = false where account_id = $1'],
-    ['their login is off, so they could not answer', 'update pilot.accounts set active_flag = false where account_id = $1'],
-    ['the gym that has them is closed', `update pilot.organizations set status = 'suspended' where organization_id = (select organization_id from pilot.accounts where account_id = $1)`],
+    ['no gym has them and their login is off', 'with off as (update pilot.accounts set active_flag = false where account_id = $1) update pilot.organization_memberships set active_flag = false where account_id = $1'],
+    ['the gym that has them is closed, so they could not answer', `update pilot.organizations set status = 'suspended' where organization_id = (select organization_id from pilot.accounts where account_id = $1)`],
   ])('set straight away, as before, when %s', async (_, change) => {
     const token = await owner();
     await given(change, [COACH]);
     // The owner's own session is in gym A, which one of these closes.
     await given(`update pilot.session_tokens set organization_id = $2 where account_id = $1`, [OWNER, GYM_B]);
     await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'platform_owner', true) on conflict do nothing`, [OWNER, GYM_B]);
-    expect(await byLogin('staff', {}, token)).toMatchObject({ status: 200, body: { active_flag: true } });
-    expect([await seat(), await questions()]).toEqual([{ role: 'staff', active_flag: true }, []]);
+    expect(await add('staff', {}, token)).toMatchObject({ status: 200, body: { account_id: COACH, role: 'staff' } });
+    expect([await seat(), await questions(), await login()]).toEqual([{ role: 'staff', active_flag: true }, [], { role: 'staff', organization_id: GYM_B, active_flag: true }]);
+    expect((await db.query(`select details from pilot.audit_events where entity_id = $1`, [`${GYM_B}:${COACH}`])).rows).toEqual([{ details: { action: 'manage_organization_membership', role: 'staff', active_flag: true } }]);
+  }));
+
+  test.each([['by email', byEmail], ['by login', byLogin]])('%s: someone whose login is switched off is asked too, and he is told they cannot answer yet', async (_how, add) => {
+    await given('update pilot.accounts set active_flag = false where account_id = $1', [COACH]);
+    expect(await add('coach')).toMatchObject({ status: 202, body: { invited: true, login_off: true, account_id: COACH } });
+    expect([await seat(), (await login()).active_flag]).toEqual([undefined, false]);
+    await given('update pilot.accounts set active_flag = true where account_id = $1', [COACH]);
+    expect(await add('coach')).toMatchObject({ status: 202, body: { login_off: false } });
+  });
+
+  describe('membership off', () => {
+    const off = (more: Record<string, unknown> = {}) => byLogin('coach', { active_flag: false, ...more });
+
+    test.each([[false], [true]])('then on puts nobody in a second gym without their yes (that gym switched them off before: %s)', async (before) => {
+      const token = await signIn(COACH, 'microsoft');
+      if (before) await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', false)`, [COACH, GYM_B]);
+      const was = await seat();
+      expect(await off()).toEqual({ status: 409, body: { code: 'NOT_IN_THIS_GYM', error: 'Conflict: this person is not in this gym. Nothing was changed.' } });
+      // Nor shut out of their own gym by it.
+      expect([await seat(), await login(), (await resolvePrincipal(request(token, 'auth/gyms', 'GET')))?.organizationId]).toEqual([was, AT_HOME, GYM_A]);
+      expect((await byLogin('coach')).status).toBe(202);
+      expect(await seat()).toEqual(was);
+    });
+
+    test('takes back a question that is open, with a record, and changes nothing else', async () => {
+      await byEmail('organization_admin');
+      expect(await off()).toEqual({ status: 200, body: { ok: true, question_taken_back: true, organization_id: GYM_B, account_id: COACH } });
+      expect([await questions(), await seat(), await login()]).toEqual([[], undefined, AT_HOME]);
+      expect((await record()).at(-1)).toEqual({ organization_id: GYM_B, actor_account_id: OWNER, actor_role: 'platform_owner', entity_type: 'gym_invitation', entity_id: EMAIL, details: { action: 'gym_invitation_withdrawn', role: 'organization_admin' } });
+      // The one put by another gym is not his to take back from here.
+      await given(`insert into pilot.gym_invitations (organization_id, account_id, invited_email, role) values ($1, $2, $3, 'coach')`, [GYM_A, 'admin-b', 'admin-b@example.org']);
+      expect((await off({ account_id: 'admin-b', organization_id: GYM_B })).status).toBe(200);
+      expect(await questions()).toHaveLength(1);
+    });
+
+    test.each(['organization_admin', 'board', 'coach'])('ends that gym alone for someone in both, %s there', async (role) => {
+      await given('insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)', [COACH, GYM_B, role]);
+      const [here, there] = [await signIn(COACH, 'microsoft'), await signIn(COACH, 'microsoft', GYM_B)];
+      expect(await off()).toMatchObject({ status: 200, body: { this_gym_only: true, active_flag: false } });
+      expect([(await seat())?.active_flag, await seat(COACH, GYM_A), await login()]).toEqual([false, { role: 'coach', active_flag: true }, AT_HOME]);
+      expect([await resolvePrincipal(request(here, 'auth/gyms', 'GET')) !== null, await resolvePrincipal(request(there, 'auth/gyms', 'GET'))]).toEqual([true, null]);
+    });
+
+    test('in their home gym, moves the home to the gym they stay on in', async () => {
+      await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'staff', true)`, [COACH, GYM_B]);
+      expect(await off({ organization_id: GYM_A })).toMatchObject({ status: 200, body: { this_gym_only: true } });
+      expect([await seat(COACH, GYM_A), await login()]).toEqual([{ role: 'coach', active_flag: false }, { role: 'staff', organization_id: GYM_B, active_flag: true }]);
+    });
+
+    test('in the only gym they have, switches the login off, as before', async () => {
+      expect(await off({ organization_id: GYM_A })).toMatchObject({ status: 200, body: { this_gym_only: false } });
+      expect(await login()).toEqual({ ...AT_HOME, active_flag: false });
+    });
   });
 
   test('someone whose home that gym is, is set straight back: it is no second gym to them', async () => {
@@ -536,10 +592,14 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
     expect(await questions()).toEqual([]);
   });
 
-  test('a role change for someone already in the gym is no new place, so it is set', async () => {
+  test.each(['staff', 'organization_admin'])('a role change, to %s, for someone already in the gym is no new place, so it is set', async (role) => {
     await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [COACH, GYM_B]);
-    expect((await byLogin('staff')).status).toBe(200);
-    expect(await seat()).toEqual({ role: 'staff', active_flag: true });
+    const [here, there] = [await signIn(COACH, 'microsoft'), await signIn(COACH, 'microsoft', GYM_B)];
+    expect(await byLogin(role)).toMatchObject({ status: 200, body: { this_gym_only: true } });
+    expect(await seat()).toEqual({ role, active_flag: true });
+    // Nothing of their first gym's: not the home, the role there, or the way they sign in.
+    expect([await login(), await seat(COACH, GYM_A)]).toEqual([AT_HOME, { role: 'coach', active_flag: true }]);
+    expect([await resolvePrincipal(request(here, 'auth/gyms', 'GET')) !== null, await resolvePrincipal(request(there, 'auth/gyms', 'GET'))]).toEqual([true, null]);
   });
 
   test('a login with no address cannot be asked, and is not added instead', async () => {
@@ -557,6 +617,8 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
     await given(`delete from pilot.organization_memberships where account_id = 'parent-both' and organization_id = $1`, [GYM_B]);
     await given('delete from pilot.parents where organization_id = $1', [GYM_B]);
     expect(await byLogin('coach', { account_id: 'parent-both' })).toMatchObject({ status: 409, body: { code: 'GUARDIAN_IN_ANOTHER_GYM' } });
+    await given(`update pilot.accounts set login_email = 'parent-both@example.org' where account_id = 'parent-both'`);
+    expect(await byEmail('coach', { login_email: 'parent-both@example.org' })).toMatchObject({ status: 409, body: { code: 'GUARDIAN_IN_ANOTHER_GYM' } });
     expect(await questions()).toEqual([]);
   });
 });

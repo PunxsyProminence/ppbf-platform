@@ -481,9 +481,9 @@ test('someone already a guardian in one gym and staff in the other can have that
   await upsertOrganizationMembership(PARENT, GYM_B, 'volunteer', true);
   await upsertOrganizationMembership(PARENT, GYM_B, 'volunteer', false);
   expect(await opens(GYM_B)).toBe('401');
-  // Switched off and already moved here, their role can still be lowered.
-  await upsertOrganizationMembership(PARENT, GYM_B, 'staff', false);
-  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, role: 'staff', active_flag: false });
+  // In that gym alone: their children's pages in the first one still open.
+  expect(await opens(GYM_A)).toBe('200');
+  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_A, role: 'parent', active_flag: true });
 });
 
 test('someone who is staff in another gym is not made a guardian in this one', async () => {
