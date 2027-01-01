@@ -109,7 +109,8 @@ export async function switchInThisGymOnly(
 /**
  * Was the platform owner's last word on this login to switch it off, from
  * either page that does it (platform/users/status, and
- * platform/organizations/memberships, which sets the whole login's flag)? The
+ * platform/organizations/memberships, which sets the whole login's flag when no
+ * other gym has the person)? The
  * login's own flag cannot say who cleared it, so the audit trail is asked.
  */
 export async function platformSwitchedOff(client: PoolClient, accountId: string): Promise<boolean> {
@@ -118,7 +119,9 @@ export async function platformSwitchedOff(client: PoolClient, accountId: string)
        from pilot.audit_events
       where (entity_type = 'account' and entity_id = $1 and details->>'action' in ('disable_user', 'reactivate_user'))
          or (entity_type = 'organization_membership' and entity_id = organization_id || ':' || $1
-             and details->>'action' = 'manage_organization_membership')
+             and details->>'action' = 'manage_organization_membership'
+             -- One gym's side alone, while another had them: no word on the login.
+             and details->>'this_gym_only' is distinct from 'true')
       order by audit_id desc limit 1`,
     [accountId],
   );

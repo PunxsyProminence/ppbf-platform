@@ -80,24 +80,19 @@ const member = async (gym: Gym, accountId = COACH) => (await db.query<{ active_f
 const live = async (gym: Gym, accountId = COACH) => (await db.query(
   'select 1 from pilot.session_tokens where account_id = $1 and organization_id = $2 and revoked_at is null', [accountId, gym],
 )).rowCount;
-/** The platform owner's switch, as platform/users/status makes it: the login, then its audit row. */
+const recordOf = (gym: Gym, entity: 'account' | 'organization_membership', details: Record<string, unknown>) => ({
+  event_type: 'update' as const, actor_account_id: null, actor_role: 'platform_owner' as const, organization_id: gym,
+  entity_type: entity, entity_id: entity === 'account' ? COACH : `${gym}:${COACH}`, details,
+});
+/** The platform owner's switch, as platform/users/status makes it: the login and its audit row in one. */
 async function platformOff(gym: Gym) {
   const { setAccountActiveStatus } = await import('./auth');
-  await setAccountActiveStatus(COACH, gym, false, 'platform');
-  await db.query(
-    `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
-     values ('update', $1, 'account', $2, '{"action":"disable_user"}')`, [gym, COACH],
-  );
+  await setAccountActiveStatus(COACH, gym, false, 'platform', recordOf(gym, 'account', { action: 'disable_user', active_flag: false }));
 }
-/** The platform owner's other switch: a membership set to off, which takes the whole login off, or back to on. */
+/** The platform owner's other switch: a membership set to off, which takes the whole login off when no other gym has them, or back to on. */
 async function platformMembership(gym: Gym, activeFlag: boolean) {
   const { upsertOrganizationMembership } = await import('./auth');
-  await upsertOrganizationMembership(COACH, gym, 'coach', activeFlag);
-  await db.query(
-    `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
-     values ('update', $1, 'organization_membership', $1 || ':' || $2, jsonb_build_object('action', 'manage_organization_membership', 'role', 'coach', 'active_flag', $3::boolean))`,
-    [gym, COACH, activeFlag],
-  );
+  await upsertOrganizationMembership(COACH, gym, 'coach', activeFlag, recordOf(gym, 'organization_membership', { action: 'manage_organization_membership', role: 'coach', active_flag: activeFlag }));
 }
 /** Leaves the coach in one gym only. */
 async function onlyIn(gym: Gym) {
@@ -184,8 +179,8 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
   });
 
   test('nor one the platform owner switched off by its membership, until he switches it on', async () => {
-    await platformMembership(other(gym), false);
     await flip(gym, COACH, false);
+    await platformMembership(other(gym), false);
     await flip(gym, COACH, true);
     expect((await login()).active_flag).toBe(false);
     // On again by him, then off and on by the gyms: theirs to switch once more.
@@ -195,6 +190,26 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect((await login()).active_flag).toBe(false);
     await flip(gym, COACH, true);
     expect((await login()).active_flag).toBe(true);
+  });
+
+  test('one gym\'s side switched off by him is no word on the login: the gyms still switch their own', async () => {
+    await platformMembership(other(gym), false);
+    expect([await member(gym), await member(other(gym)), (await login()).active_flag]).toEqual([true, false, true]);
+    await flip(gym, COACH, false);
+    expect((await login()).active_flag).toBe(false);
+    await flip(gym, COACH, true);
+    expect(await login()).toEqual({ organization_id: gym, role: 'coach', active_flag: true });
+  });
+
+  test('the platform owner\'s whole-login switch works from either gym\'s page, and leaves the other seat as it was', async () => {
+    const { organization_id: home } = await login();
+    await platformOff(gym);
+    expect([await login(), await live(GYM_A), await live(GYM_B)]).toEqual([{ organization_id: home, role: 'coach', active_flag: false }, 0, 0]);
+    expect((await db.query(`select organization_id from pilot.audit_events where entity_id = $1 and details->>'action' = 'disable_user'`, [COACH])).rows).toEqual([{ organization_id: home }]);
+    const { setAccountActiveStatus } = await import('./auth');
+    await setAccountActiveStatus(COACH, gym, true, 'platform', recordOf(gym, 'account', { action: 'reactivate_user', active_flag: true }));
+    expect([(await login()).active_flag, await member(GYM_A), await member(GYM_B)]).toEqual([true, true, true]);
+    await expect(setAccountActiveStatus('admin-b', GYM_A, false, 'platform')).rejects.toThrow('Missing account_id or organization_id');
   });
 
   test('a login switched off as a whole while a gym still has them on is not switched on by that gym', async () => {
@@ -314,6 +329,33 @@ describe('inviting again', () => {
     expect(before.active_flag).toBe(false);
     await onlyIn(GYM_A);
     await invite('coach');
+    expect((await login()).active_flag).toBe(true);
+  });
+
+  test('does not bring one back that he switched off while the invite was on its way', async () => {
+    // The invite reads the login while it is on, then waits for the row he holds.
+    await db.query('begin');
+    await db.query('select 1 from pilot.accounts where account_id = $1 for update', [COACH]);
+    const inviting = expect(invite('coach')).rejects.toMatchObject({ code: 'LOGIN_NOT_SWITCHED_ON' });
+    for (let waiting = 0, tries = 0; waiting < 1 && tries < 200; tries += 1) {
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      waiting = (await db.query(`select 1 from pg_stat_activity where wait_event_type = 'Lock'`)).rowCount ?? 0;
+    }
+    await db.query('update pilot.accounts set active_flag = false where account_id = $1', [COACH]);
+    await db.query(
+      `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details) values ('update', $1, 'account', $2, '{"action":"disable_user"}')`,
+      [GYM_A, COACH],
+    );
+    await db.query('commit');
+    await inviting;
+    expect((await login()).active_flag).toBe(false);
+  });
+
+  test('his switch and the record of it stand or fall together', async () => {
+    const { setAccountActiveStatus, upsertOrganizationMembership } = await import('./auth');
+    const noSuchEvent = { ...recordOf(GYM_A, 'account', {}), event_type: 'no such event' as never };
+    await expect(setAccountActiveStatus(COACH, GYM_A, false, 'platform', noSuchEvent)).rejects.toThrow();
+    await expect(upsertOrganizationMembership(COACH, GYM_A, 'coach', false, noSuchEvent)).rejects.toThrow();
     expect((await login()).active_flag).toBe(true);
   });
 

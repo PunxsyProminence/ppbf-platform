@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { LoginHeldElsewhereError } from '@/src/server/pilot/errors';
-import { askToJoin, isOwnerAskableRole } from '@/src/server/pilot/gymInvitations';
+import { accountIdByLoginEmail, setMembershipOrAsk } from '@/src/server/pilot/gymInvitations';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal, requireRole } from '@/src/server/pilot/http';
 import {
   createOrUpdateMicrosoftStaffAccount,
@@ -141,14 +141,18 @@ export async function POST(request: NextRequest) {
     try {
       result = await provision;
     } catch (error) {
-      // Someone another gym knows is asked, by the owner too (OD-2026-12-31-002).
-      // Not with roster details: a question keeps the role alone, and they would
-      // be lost without a word.
-      if (
-        error instanceof LoginHeldElsewhereError && error.reason === 'other_organization'
-        && !volunteer && isOwnerAskableRole(role) && await askToJoin(principal, organizationId, { loginEmail }, role)
-      ) {
-        return NextResponse.json({ ok: true, invited: true, organization_id: organizationId, role, login_email: loginEmail }, { status: 202 });
+      // Their login is another gym's: the same rule as his other form
+      // (setMembershipOrAsk). Not with roster details, which would be lost
+      // without a word.
+      const held = error instanceof LoginHeldElsewhereError && error.reason === 'other_organization' && !volunteer
+        ? await accountIdByLoginEmail(loginEmail)
+        : null;
+      if (held) {
+        const set = await setMembershipOrAsk(principal, organizationId, held, role, true);
+        const said = { ok: true, organization_id: organizationId, account_id: held, login_email: loginEmail, role };
+        return set.done === 'asked'
+          ? NextResponse.json({ ...said, invited: true, login_off: set.loginOff }, { status: 202 })
+          : NextResponse.json({ ...said, created: false });
       }
       throw error;
     }

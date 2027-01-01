@@ -25,7 +25,8 @@ async function postJson(path: string, body: Record<string, unknown>) {
   if (!response.ok) {
     throw new Error(payload.error || `Request failed: ${path}`);
   }
-  return payload;
+  // 202 is asked, not added, even when the rest of the answer was lost.
+  return response.status === 202 ? { ...payload, invited: true } : payload;
 }
 
 /** What came of a press stands over both steps: it is brought into sight once, as it is said. */

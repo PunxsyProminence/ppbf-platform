@@ -329,6 +329,10 @@ describe('a role that needs another sign-in', () => {
   test('in the home gym the home role still decides: a stronger membership there opens on no sign-in', async () => {
     await holds('coach-both', GYM_A, 'organization_admin');
     expect(await who(await signIn('coach-both', 'microsoft'))).toBeNull();
+    // So going home is refused, and does not cost them the session they have.
+    const away = await signIn('coach-both', 'microsoft', { gym: GYM_B });
+    expect((await ask(away, GYM_A)).status).toBe(403);
+    expect(await who(away)).toMatchObject({ organizationId: GYM_B });
   });
   test('a platform owner\'s place opens to nobody else, Microsoft sign-in or not', async () => {
     await holds('coach-both', GYM_B, 'platform_owner');
