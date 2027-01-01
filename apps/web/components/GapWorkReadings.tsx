@@ -33,7 +33,7 @@ const NOT_FOUND = 'This gap could not be found for this athlete, or your access 
 type Target = { kind: 'behaviour'; behaviour_key: string } | { kind: 'energy' };
 type TargetAnswer = { target: Target } & (
   | { state: 'read'; check_in_force: boolean; pieces: PieceOfWork[]; removed_by_rule_4: number }
-  | { state: 'unreadable'; reasons: string[] }
+  | { state: 'unreadable'; check_in_force: boolean; reasons: string[] }
   | { state: 'work_not_identified' });
 /** The route's answer (improvementWorkReadingsLoader.ts), declared here: no screen imports the loader. */
 type Answer = { state: 'not_measured' } | { state: 'read'; targets: TargetAnswer[] };
@@ -145,7 +145,8 @@ function isPiece(piece: PieceOfWork): boolean {
 function isTarget(each: TargetAnswer): boolean {
   const { target } = each;
   const named = target?.kind === 'energy' || (target?.kind === 'behaviour' && typeof target.behaviour_key === 'string' && target.behaviour_key !== '');
-  return named && (each.state === 'work_not_identified' || (each.state === 'unreadable' && Array.isArray(each.reasons))
+  return named && (each.state === 'work_not_identified'
+    || (each.state === 'unreadable' && typeof each.check_in_force === 'boolean' && Array.isArray(each.reasons))
     || (each.state === 'read' && typeof each.check_in_force === 'boolean' && isCount(each.removed_by_rule_4) && each.pieces.every(isPiece)));
 }
 
@@ -198,7 +199,7 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
   const action = `${open ? 'Hide' : 'Show'} the readings around each piece of work`;
   const targets = read.phase === 'done' && read.answer.state === 'read' ? read.answer.targets : [];
   // The route says it on each target, whatever the sessions say (OVERWATCH 8284867659 point 4).
-  const uncheckedGym = targets.some((each) => each.state === 'read' && !each.check_in_force);
+  const uncheckedGym = targets.some((each) => (each.state === 'read' || each.state === 'unreadable') && !each.check_in_force);
   const line = (text: string, index = 0) => <p key={index} className="t-body text-[color:var(--bone-200)]">{text}</p>;
   return (
     <div data-surface="kiosk" data-testid={`gap-work-readings-${gapId}`}>

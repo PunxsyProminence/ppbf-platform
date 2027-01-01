@@ -159,6 +159,7 @@ describe('the words', () => {
     ['no target named', { state: 'read', targets: [{ state: 'work_not_identified' }] }],
     ['a target kind it does not know', target({ target: { kind: 'wellness' } })],
     ['no word on whether the check is in force', target({ check_in_force: undefined })],
+    ['an unreadable target with no word on the check', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', reasons: [] }] }],
     ['a check in force that is not yes or no', target({ check_in_force: 'no' })],
     ['no targets', { state: 'read', targets: [] }],
     ['an unusable reason it does not know', read(piece({ usable: false, reasons: ['A_NEW_REASON' as never] }))],
@@ -222,6 +223,12 @@ describe('the card', () => {
     expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
   });
 
+  test('an unreadable target whose gym has no check in force says so too', async () => {
+    const lines = await opened({ state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', check_in_force: false, reasons: ['UNREADABLE_DAY'] }] });
+    expect(lines).toContain(`${COUNTS} This gym has not switched that check on yet, so no report counts.`);
+    expect(lines).toContain('Its readings could not be read cleanly, so nothing is listed.');
+  });
+
   test('with a check in force, the line says why and nothing more', async () => {
     expect((await opened(read(piece()))).filter((line) => line.includes('read differently'))).toEqual([COUNTS]);
   });
@@ -251,7 +258,7 @@ describe('the card', () => {
   test.each([
     ['a gap with no target', { state: 'not_measured' }, ['Not measured by the app.', 'No target has been chosen for this gap through “Show options”.']],
     ['energy', { state: 'read', targets: [{ target: { kind: 'energy' }, state: 'work_not_identified' }] }, ['Energy', 'Which work was done for it cannot be identified, so nothing is listed.']],
-    ['readings that cannot be read', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', reasons: ['DUPLICATE_SESSION'] }] }, ['Behaviour slip', 'Its readings could not be read cleanly, so nothing is listed.']],
+    ['readings that cannot be read', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', check_in_force: true, reasons: ['DUPLICATE_SESSION'] }] }, ['Behaviour slip', 'Its readings could not be read cleanly, so nothing is listed.']],
     ['no work', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', check_in_force: true, pieces: [], removed_by_rule_4: 0 }] }, ['Behaviour slip', 'No recorded work on it.']],
   ])('%s says so plainly, never as an empty list', async (_name, body, expected) => {
     const lines = await opened(body);
