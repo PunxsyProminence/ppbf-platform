@@ -23,7 +23,7 @@ const piece = (over: Partial<PieceOfWork> = {}): PieceOfWork => ({
   usable: true,
   reasons: [],
   session_days: ['2026-03-12', '2026-03-14'],
-  before: ['2026-03-02', '2026-03-04', '2026-03-06', '2026-03-08', '2026-03-10'].map((day, i) => ({ ...reading(day), left_out_by_rule_2: i < 2 })),
+  before: ['2026-03-02', '2026-03-04', '2026-03-06', '2026-03-08', '2026-03-10'].map((day) => ({ ...reading(day), left_out_by_rule_2: false })),
   after: ['2026-03-16', '2026-03-18', '2026-03-20', '2026-03-22', '2026-03-24'].map((day) => reading(day)),
   sessions_without_reading: [{ days: ['2026-03-17'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] }],
   costs: {
@@ -55,40 +55,72 @@ const card = () => screen.getByTestId('gap-work-readings-gap-1');
 const toggle = async (action: 'Show' | 'Hide' = 'Show') => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: `${action} the readings around each piece of work: Name gap-1` })); });
 };
-const shown = () => [...card().querySelectorAll('h3, p, h4, h5')].map((line) => line.textContent ?? '').filter(Boolean);
+const shown = () => [...card().querySelectorAll('h3, p, h4, h5, h6')].map((line) => line.textContent ?? '').filter(Boolean);
 async function opened(body: unknown, status = 200): Promise<string[]> {
   replies = [{ status, body }];
   render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
   await toggle();
   return shown();
 }
-const WINDOW = 'Before: the last 5 readings before the work’s first session. After: the first 5 after its last session. “Readings before and after” counts from the start day instead.';
+const WINDOW = 'Before: the last 5 readings before the work’s first session. After: the first 5 after its last session. The “Readings before and after” card, where a gap has one, counts from the start day instead.';
+const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than on the “Readings before and after” card.';
+const BANNED = /\b(change|average|rate|rates|helped|improv\w*|better|worse|higher|lower|best|first choice)\b|[+↑↓%]/i;
 const FAILED = 'The readings around each piece of work could not be read. Close and open to try again.';
 
 describe('the words', () => {
   test.each(EPISODE_REASONS.map((reason) => [reason]))('%s is worded, and an answer with it is drawn', (reason) => {
     const words = pieceWords(piece({ usable: false, reasons: [reason] }));
     expect(words.lines[2]).toMatch(/^Not usable\. [A-Z].+\.$/);
+    expect(words.lines[2]).not.toMatch(BANNED);
     expect(answerOf(read(piece({ usable: false, reasons: [reason] })))).not.toBeNull();
+  });
+
+  test('no two reasons share their words', () => {
+    const unusable = EPISODE_REASONS.map((reason) => pieceWords(piece({ usable: false, reasons: [reason] })).lines[2]);
+    const noReading = NOT_COUNTED_REASONS.map((reason) => pieceWords(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: [reason] }] })).lines[5]);
+    expect(new Set(unusable).size).toBe(EPISODE_REASONS.length);
+    expect(new Set(noReading).size).toBe(NOT_COUNTED_REASONS.length);
+  });
+
+  test('where rule 2 left readings out, they are marked, and "too few before" counts only those not left out', () => {
+    const before = piece().before.map((each, i) => ({ ...each, left_out_by_rule_2: i < 2 }));
+    const { lines } = pieceWords(piece({ usable: false, reasons: ['TOO_FEW_BEFORE'], before }));
+    expect(lines[2]).toBe('Not usable. Fewer than 5 readings before it that are not left out.');
+    expect(lines[3]).toBe('Before: March 2, 2026: shown on 2 of 4 chances (left out); March 4, 2026: shown on 2 of 4 chances (left out); March 6, 2026: shown on 2 of 4 chances; March 8, 2026: shown on 2 of 4 chances; March 10, 2026: shown on 2 of 4 chances.');
+  });
+
+  test('where rule 2 had no day to apply, the readings before say they cannot be placed', () => {
+    const before = piece().before.map((each) => ({ ...each, left_out_by_rule_2: null }));
+    const { lines } = pieceWords(piece({ usable: false, reasons: ['OPTION_NOT_RECORDED', 'NO_START_DAY'], before }));
+    expect(lines[3].match(/\(cannot be placed\)/g)).toHaveLength(5);
+  });
+
+  test.each([
+    ['all_training', 'Training holds: no training, March 5, 2026 to March 7, 2026.'],
+    ['contact_only', 'Training holds: no contact, March 5, 2026 to March 7, 2026.'],
+    ['conditioning_only', 'Training holds: no conditioning, March 5, 2026 to March 7, 2026.'],
+  ])('a %s hold is named by what it stops and its days', (kind, line) => {
+    expect(pieceWords(piece({ holds: [{ kind, from_day: '2026-03-05', to_day: '2026-03-07' }] })).lines).toContain(line);
   });
 
   test.each(NOT_COUNTED_REASONS.map((reason) => [reason]))('a session with no reading because of %s says why, with no share', (reason) => {
     const { lines } = pieceWords(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: [reason] }] }));
     const line = lines.find((each) => each.startsWith('Sessions with reports but no reading'))!;
-    expect(line).toMatch(/^Sessions with reports but no reading: March 9, 2026, before the work: no reading, because [a-z].+\.$/);
+    expect(line).toMatch(/^Sessions with reports but no reading: March 9, 2026, before the work: no reading, because (it|its|there|the|a) [a-z].+\.$/);
     expect(line).not.toMatch(/shown on|\d+ of \d+/);
+    expect(line).not.toMatch(BANNED);
   });
 
-  test('a piece in plain dates and words: rule 2 marked, the costs, the setting, a hold by kind and a restriction by days', () => {
+  test('a piece in plain dates and words: the costs, the setting, a hold by kind and a restriction by days', () => {
     expect(pieceWords(piece())).toEqual({
       title: 'Slip and return, version 2, level B',
       lines: [
         'Picked by hand.',
         'Sessions: March 12, 2026, March 14, 2026.',
         'Usable.',
-        'Before: March 2, 2026: shown on 2 of 4 chances (left out); March 4, 2026: shown on 2 of 4 chances (left out); March 6, 2026: shown on 2 of 4 chances; March 8, 2026: shown on 2 of 4 chances; March 10, 2026: shown on 2 of 4 chances.',
+        'Before: March 2, 2026: shown on 2 of 4 chances; March 4, 2026: shown on 2 of 4 chances; March 6, 2026: shown on 2 of 4 chances; March 8, 2026: shown on 2 of 4 chances; March 10, 2026: shown on 2 of 4 chances.',
         'After: March 16, 2026: shown on 2 of 4 chances; March 18, 2026: shown on 2 of 4 chances; March 20, 2026: shown on 2 of 4 chances; March 22, 2026: shown on 2 of 4 chances; March 24, 2026: shown on 2 of 4 chances.',
-        'Sessions with reports but no reading: March 17, 2026, after the work: no reading, because its coaches have not marked the same chances often enough.',
+        'Sessions with reports but no reading: March 17, 2026, after the work: no reading, because its coaches have not passed the check of two coaches marking the same chances, or a report does not name its coach.',
         'Sessions counted: 2. Minutes recorded: not known (planned 40, not used).',
         'Setting: in practice only. Not shown the wanted way in another setting on the 2nd to the 6th day after the last session.',
         'Training holds: no contact, from March 19, 2026, not ended.',
@@ -116,34 +148,58 @@ describe('the words', () => {
     expect(loadWords(known)).toBe('Session effort × minutes: 1234, over March 2, 2026 to March 29, 2026. Unvalidated in boxing.');
   });
 
-  test('an answer this screen does not know is never drawn', () => {
-    expect(answerOf({ state: 'read', targets: [{ target: { kind: 'energy' }, state: 'guessed' }] })).toBeNull();
-    expect(answerOf(read(piece({ reasons: ['A_NEW_REASON' as never] })))).toBeNull();
-    expect(answerOf(read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['A_NEW_REASON' as never] }] })))).toBeNull();
-    expect(answerOf(read({ ...piece(), costs: undefined } as never))).toBeNull();
-    expect(answerOf({ state: 'something' })).toBeNull();
+  const target = (over: Record<string, unknown>) => ({ state: 'read', targets: [{ ...read(piece()).targets[0], ...over }] });
+  test.each([
+    ['a state it does not know', { state: 'read', targets: [{ target: { kind: 'energy' }, state: 'guessed' }] }],
+    ['no target named', { state: 'read', targets: [{ state: 'work_not_identified' }] }],
+    ['a target kind it does not know', target({ target: { kind: 'wellness' } })],
+    ['no targets', { state: 'read', targets: [] }],
+    ['an unusable reason it does not know', read(piece({ usable: false, reasons: ['A_NEW_REASON' as never] }))],
+    ['a reason on a piece called usable', read(piece({ reasons: ['TOO_FEW_AFTER'] }))],
+    ['a session reason it does not know', read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['A_NEW_REASON' as never] }] }))],
+    ['no costs', read({ ...piece(), costs: undefined } as never)],
+    ['a known cost with no value', read(piece({ costs: { ...piece().costs, sessions: { known: true } as never } }))],
+    ['a reading with no day', read(piece({ after: [{ ...reading('2026-03-16'), day: undefined as never }] }))],
+    ['a reading with no chances', read(piece({ after: [reading('2026-03-16', { chances: null, shown: null })] }))],
+    ['a hold kind it does not know', read(piece({ holds: [{ kind: 'constructor', from_day: '2026-03-05', to_day: null }] }))],
+    ['a restriction with no days', read(piece({ restrictions: [{ from_day: 'soon', to_day: null }] }))],
+    ['a rule 2 flag it does not know', read(piece({ before: [{ ...reading('2026-03-02'), left_out_by_rule_2: 'maybe' as never }] }))],
+    ['an answer of another kind', { state: 'something' }],
+  ])('%s is never drawn', (_name, body) => {
+    expect(answerOf(body as Record<string, unknown>)).toBeNull();
   });
 });
 
 describe('the card', () => {
-  test('it says its own window before it is opened, and reads nothing until then', async () => {
+  test('it says its own window before it is opened, reads nothing until then, and reads again on each open', async () => {
     render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
     expect(shown()).toEqual(['Readings around each piece of work', WINDOW]);
     expect(asked).toEqual([]);
     await toggle();
     expect(asked).toEqual(['/api/pilot/progression/work-readings?athlete_id=ath-1&gap_id=gap-1']);
     await toggle('Hide');
-    await toggle();
     expect(asked).toHaveLength(1);
+    await toggle();
+    expect(asked).toHaveLength(2);
+  });
+
+  test('the button controls a region that is there while it is open, and a status line is there from the start', async () => {
+    render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
+    const button = screen.getByRole('button', { name: 'Show the readings around each piece of work: Name gap-1' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(button.getAttribute('aria-controls')!)).not.toBeNull();
+    await act(async () => {});
   });
 
   test('no change, average, rate, order, sign or arrow, and nothing says the work helped', async () => {
     const text = (await opened(read(piece(), piece({ execution_id: 'exe-made-up-2', usable: false, reasons: ['TOO_FEW_AFTER'] })))).join(' ');
-    expect(text).not.toMatch(/\b(change|average|rate|rates|helped|improv\w*|better|worse|higher|lower|best|first choice)\b|[+↑↓%]/i);
+    expect(text).not.toMatch(BANNED);
     expect(text).toContain('Not usable. Fewer than 5 readings after it so far.');
   });
 
-  const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than in “Readings before and after”.';
   test('why a session can read differently on the two cards, said once with no number beside it, and that the gym has not switched its check on', async () => {
     const lines = await opened(read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_CHECK_IN_FORCE'] }] })));
     expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
@@ -162,7 +218,7 @@ describe('the card', () => {
   });
 
   test.each([
-    ['a gap with no target', { state: 'not_measured' }, ['Not measured by the app.']],
+    ['a gap with no target', { state: 'not_measured' }, ['Not measured by the app.', 'No target has been chosen for this gap through “Show options”.']],
     ['energy', { state: 'read', targets: [{ target: { kind: 'energy' }, state: 'work_not_identified' }] }, ['Energy', 'Which work was done for it cannot be identified, so nothing is listed.']],
     ['readings that cannot be read', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', reasons: ['DUPLICATE_SESSION'] }] }, ['Behaviour slip', 'Its readings could not be read cleanly, so nothing is listed.']],
     ['no work', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', pieces: [], removed_by_rule_4: 0 }] }, ['Behaviour slip', 'No recorded work on it.']],
@@ -170,12 +226,12 @@ describe('the card', () => {
     const lines = await opened(body);
     expect(lines.slice(0, 2)).toEqual(['Readings around each piece of work', WINDOW]);
     expect(lines).toEqual(expect.arrayContaining(expected));
-    if (body.state === 'not_measured') expect(lines).toHaveLength(3);
+    if (body.state === 'not_measured') expect(lines).toHaveLength(4);
   });
 
   test('how many rule 4 left unusable is shown', async () => {
     const lines = await opened({ ...read(piece()), targets: [{ ...read(piece()).targets[0], removed_by_rule_4: 2 }] });
-    expect(lines).toContain('Not usable because other work on it overlapped, or a coach’s review called it confounded: 2.');
+    expect(lines).toContain('Not usable because other work on it overlapped or could not be placed, or a coach’s review called it confounded: 2.');
   });
 
   test.each([
@@ -186,6 +242,15 @@ describe('the card', () => {
   ])('a %i says so, and draws no readings', async (status, line) => {
     const lines = await opened({ error: 'words' }, status);
     expect(lines).toEqual(['Readings around each piece of work', WINDOW, line]);
+  });
+
+  test('a refusal stands: opening again does not read again', async () => {
+    replies = [{ status: 404, body: { error: 'words' } }];
+    render(<GapWorkReadings athleteId="ath-1" gapId="gap-1" gapName="Name gap-1" />);
+    await toggle();
+    await toggle('Hide');
+    await toggle();
+    expect(asked).toHaveLength(1);
   });
 
   test('an answer it does not know is a failed read, and opening again reads again', async () => {

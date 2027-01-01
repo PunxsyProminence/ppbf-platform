@@ -18,11 +18,14 @@ import type { NotCountedReason, PieceOfWork } from '@/src/server/pilot/improveme
 
 const ROUTE = '/api/pilot/progression/work-readings';
 const TITLE = 'Readings around each piece of work';
-const WINDOW = 'Before: the last 5 readings before the work’s first session. After: the first 5 after its last session. “Readings before and after” counts from the start day instead.';
+const WINDOW = 'Before: the last 5 readings before the work’s first session. After: the first 5 after its last session. The “Readings before and after” card, where a gap has one, counts from the start day instead.';
 // Why the same session can read differently on the two cards, once and with no number beside it (8282555892).
-const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than in “Readings before and after”.';
+const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than on the “Readings before and after” card.';
 const NO_CHECK = ' This gym has not switched that check on yet, so no report counts.';
 const LEFT_OUT = 'A reading marked “left out” is on or before the latest day this work was chosen, asked for, accepted or recorded, so it is not used.';
+// The route answers not_measured only where no target was chosen through "Show options": a draft's target is a behaviour
+// or energy (improvement_drafts), and a rule gap that energy raised is read as energy.
+const NOT_MEASURED = ['Not measured by the app.', 'No target has been chosen for this gap through “Show options”.'];
 const READ_FAILED = 'The readings around each piece of work could not be read. Close and open to try again.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload.';
 const NOT_FOUND = 'This gap could not be found for this athlete, or your access to their work has ended. Reload to check.';
@@ -41,12 +44,12 @@ const UNUSABLE: Readonly<Record<EpisodeReason, string>> = {
   NOT_DELIVERED: 'It is not recorded as delivered.',
   NO_SESSION_DAYS: 'Its session days are not stored.',
   NO_START_DAY: 'No day shows when it was chosen or recorded, so the readings before it cannot be placed.',
-  TOO_FEW_BEFORE: 'Fewer than 5 readings before it.',
+  TOO_FEW_BEFORE: 'Fewer than 5 readings before it that are not left out.',
   TOO_FEW_AFTER: 'Fewer than 5 readings after it so far.',
   TRIGGER_IN_AFTER: 'A reading after it is on a day that raised the gap.',
-  DAY_SPLIT: 'One day’s readings would be split between before and after.',
+  DAY_SPLIT: 'One day’s readings would be cut in two at the far edge of the readings before or after.',
   SESSION_ON_TWO_DAYS: 'A session near it has reports on two days.',
-  OTHER_WORK_NOT_PLACED: 'Other work on this target has no session days, so it cannot be placed.',
+  OTHER_WORK_NOT_PLACED: 'Other work on this target cannot be placed in time against it.',
   OTHER_WORK_IN_SPAN: 'Other work on this target falls within its readings.',
   CONFOUNDED: 'A coach’s review called it confounded.',
   OBSERVER_UNRECORDED: 'A reading does not name its coach.',
@@ -58,20 +61,21 @@ const UNUSABLE: Readonly<Record<EpisodeReason, string>> = {
 /** Why a session with reports gives no reading. */
 const NO_READING: Readonly<Record<NotCountedReason, string>> = {
   NO_CHECK_IN_FORCE: 'the gym’s check of the coaches is not switched on',
-  NO_SESSION_BEFORE_WORK: 'no coached session before the work, so its coaches cannot be checked',
-  BEFORE_CHECK_WINDOW: 'from before the 84 days the check of the coaches reaches back',
-  COACHES_NOT_CHECKED: 'its coaches have not marked the same chances often enough',
-  ATTEMPT_HELD: 'a coach whose reports do not count marked a chance differently',
+  NO_SESSION_BEFORE_WORK: 'there is no coached session before the work, so its coaches cannot be checked',
+  BEFORE_CHECK_WINDOW: 'it is from before the 84 days the check of the coaches reaches back',
+  COACHES_NOT_CHECKED: 'its coaches have not passed the check of two coaches marking the same chances, or a report does not name its coach',
+  ATTEMPT_HELD: 'a coach whose reports do not count also marked a chance in it',
   ALL_DISPUTED: 'the coaches disagree on every chance',
   ON_TWO_DAYS: 'its reports are on two days',
 };
-const HOLD_KINDS: Readonly<Record<string, string>> = { all_training: 'all training', contact_only: 'no contact', conditioning_only: 'conditioning only' };
+/** A hold by what it stops, never by a reason. `conditioning_only` pauses conditioning (trainingHolds.ts). */
+const HOLD_KINDS: Readonly<Record<string, string>> = { all_training: 'no training', contact_only: 'no contact', conditioning_only: 'no conditioning' };
 
 const day = (value: string) => formatGymDay(value) ?? value;
 const days = (values: readonly string[]) => values.map(day).join(', ');
 const until = (from: string, to: string | null) => (to === null ? `from ${day(from)}, not ended` : `${day(from)} to ${day(to)}`);
 type Reading = PieceOfWork['after'][number] & { left_out_by_rule_2?: boolean | null };
-const reading = (each: Reading) => `${day(each.day)}: shown on ${each.shown} of ${each.chances} chances${each.left_out_by_rule_2 ? ' (left out)' : ''}`;
+const reading = (each: Reading) => `${day(each.day)}: shown on ${each.shown} of ${each.chances} chances${each.left_out_by_rule_2 ? ' (left out)' : each.left_out_by_rule_2 === null ? ' (cannot be placed)' : ''}`;
 const cost = (each: { known: boolean; value?: number }) => (each.known ? String(each.value) : 'not known');
 const listed = (name: string, lines: readonly string[]) => `${name}: ${lines.length > 0 ? lines.join('; ') : 'none'}.`;
 
@@ -97,7 +101,7 @@ export function pieceWords(piece: PieceOfWork): { title: string; lines: string[]
       setting === null ? 'Setting: not known.'
         : setting.standing === 'practice_only' ? 'Setting: in practice only. Not shown the wanted way in another setting on the 2nd to the 6th day after the last session.'
           : setting.standing === 'shown_elsewhere' ? `Setting: shown the wanted way ${sightings.join('; ')}.` : 'Setting: not known.',
-      ...(piece.holds.length > 0 ? [listed('Training holds', piece.holds.map((hold) => `${HOLD_KINDS[hold.kind ?? ''] ?? 'a hold'}, ${until(hold.from_day, hold.to_day)}`))] : []),
+      ...(piece.holds.length > 0 ? [listed('Training holds', piece.holds.map((hold) => `${HOLD_KINDS[hold.kind!]}, ${until(hold.from_day, hold.to_day)}`))] : []),
       ...(piece.restrictions.length > 0 ? [listed('Restrictions in force', piece.restrictions.map((each) => until(each.from_day, each.to_day)))] : []),
     ],
   };
@@ -112,21 +116,46 @@ export function loadWords({ costs }: PieceOfWork): string {
 
 const targetName = (target: Target) => (target.kind === 'energy' ? 'Energy' : `Behaviour ${target.behaviour_key}`);
 
+const isDay = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+const isCount = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
+const isCost = (value: { known?: unknown; value?: unknown }) => value?.known === false || (value?.known === true && Number.isFinite(value.value));
+const isSpan = (span: { from_day?: unknown; to_day?: unknown }) => isDay(span?.from_day) && (span.to_day === null || isDay(span.to_day));
+const isReading = (each: Reading) => isDay(each?.day) && isCount(each.shown) && isCount(each.chances) && each.shown! <= each.chances!;
+/** Every field the card draws, of the shape it draws: anything else is an answer it does not know. */
+function isPiece(piece: PieceOfWork): boolean {
+  const { costs, setting, option } = piece;
+  return typeof piece.execution_id === 'string' && typeof piece.usable === 'boolean' && typeof piece.chosen_through_options === 'boolean'
+    && (option === null || (isCount(option.version) && (option.name === null || typeof option.name === 'string')))
+    && piece.reasons.every((reason) => Object.hasOwn(UNUSABLE, reason)) && piece.usable === (piece.reasons.length === 0)
+    && piece.session_days.every(isDay) && piece.before.every(isReading) && piece.after.every(isReading)
+    && piece.before.every((each) => [true, false, null].includes(each.left_out_by_rule_2))
+    && piece.sessions_without_reading.every((session) => session.days.length > 0 && session.days.every(isDay)
+      && ['before', 'during', 'after'].includes(session.phase) && session.reasons.length > 0
+      && session.reasons.every((reason) => Object.hasOwn(NO_READING, reason)))
+    && isCost(costs.sessions) && isCost(costs.minutes) && (costs.minutes.planned === null || Number.isFinite(costs.minutes.planned))
+    && isCost(costs.load) && (costs.load.fromDay === null || isDay(costs.load.fromDay)) && (costs.load.toDay === null || isDay(costs.load.toDay))
+    && (setting === null || setting.standing === 'practice_only' || setting.standing === 'not_known'
+      || (setting.standing === 'shown_elsewhere' && setting.sightings.length > 0
+        && setting.sightings.every((each) => isDay(each.day) && typeof each.setting === 'string')))
+    && piece.holds.every((hold) => Object.hasOwn(HOLD_KINDS, hold.kind ?? '') && isSpan(hold)) && piece.restrictions.every(isSpan);
+}
+function isTarget(each: TargetAnswer): boolean {
+  const { target } = each;
+  const named = target?.kind === 'energy' || (target?.kind === 'behaviour' && typeof target.behaviour_key === 'string' && target.behaviour_key !== '');
+  return named && (each.state === 'work_not_identified' || (each.state === 'unreadable' && Array.isArray(each.reasons))
+    || (each.state === 'read' && isCount(each.removed_by_rule_4) && each.pieces.every(isPiece)));
+}
+
 /** The answer, or null for one this screen does not know: it is then never drawn as readings. */
 export function answerOf(body: Record<string, unknown>): Answer | null {
   if (body.state === 'not_measured') return { state: 'not_measured' };
-  if (body.state !== 'read' || !Array.isArray(body.targets)) return null;
+  // The route answers not_measured for a gap with no target, so an empty list is not an answer it gives.
+  if (body.state !== 'read' || !Array.isArray(body.targets) || body.targets.length === 0) return null;
   const targets = body.targets as TargetAnswer[];
   try {
-    const known = targets.every((each) => (each.state === 'read' && each.pieces.every((piece) => {
-      pieceWords(piece);
-      loadWords(piece);
-      return piece.reasons.every((reason) => Object.hasOwn(UNUSABLE, reason))
-        && piece.sessions_without_reading.every((session) => session.reasons.every((reason) => Object.hasOwn(NO_READING, reason)));
-    })) || each.state === 'unreadable' || each.state === 'work_not_identified');
-    return known ? { state: 'read', targets } : null;
+    return targets.every(isTarget) ? { state: 'read', targets } : null;
   } catch {
-    // A field missing or of another shape: never drawn as readings.
+    // A list or object missing: never drawn as readings.
     return null;
   }
 }
@@ -156,9 +185,10 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
     }
   }
 
+  // Read again on each open, so work recorded since is not missed; a refusal stands until the page is reloaded.
   function toggle() {
     setOpen(!open);
-    if (!open && (read.phase === 'idle' || read.phase === 'failed')) void readOnce();
+    if (!open && read.phase !== 'reading' && read.phase !== 'refused') void readOnce();
   }
 
   if (athleteId === '') return null;
@@ -179,9 +209,9 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
       <p role="status" className="t-body text-[color:var(--bone-200)]">
         {open ? (read.phase === 'reading' ? 'Reading...' : read.phase === 'refused' || read.phase === 'failed' ? read.line : '') : ''}
       </p>
-      {open && read.phase === 'done' ? (
+      {open ? (
         <div id={detailId} className="mt-[var(--s3)] space-y-[var(--s2)]">
-          {read.answer.state === 'not_measured' ? line('Not measured by the app.') : [COUNTS + (uncheckedGym ? NO_CHECK : ''), LEFT_OUT].map(line)}
+          {read.phase !== 'done' ? null : read.answer.state === 'not_measured' ? NOT_MEASURED.map(line) : [COUNTS + (uncheckedGym ? NO_CHECK : ''), LEFT_OUT].map(line)}
           {targets.map((each) => (
             <div key={targetName(each.target)} className="space-y-[var(--s2)]">
               <h4 className="t-body font-semibold text-[color:var(--bone-100)]">{targetName(each.target)}</h4>
@@ -190,14 +220,14 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
                   : (
                     <>
                       {each.pieces.length === 0 ? line('No recorded work on it.') : null}
-                      {each.removed_by_rule_4 > 0 ? line(`Not usable because other work on it overlapped, or a coach’s review called it confounded: ${each.removed_by_rule_4}.`) : null}
+                      {each.removed_by_rule_4 > 0 ? line(`Not usable because other work on it overlapped or could not be placed, or a coach’s review called it confounded: ${each.removed_by_rule_4}.`) : null}
                       {each.pieces.map((piece) => {
                         const words = pieceWords(piece);
                         return (
                           <div key={piece.execution_id} className="space-y-[var(--s1)]">
                             <h5 className="t-body font-semibold text-[color:var(--bone-100)]">{words.title}</h5>
                             {words.lines.map(line)}
-                            <p className="t-body font-semibold text-[color:var(--bone-100)]">Everything the athlete did</p>
+                            <h6 className="t-body font-semibold text-[color:var(--bone-100)]">Everything the athlete did</h6>
                             {line(loadWords(piece))}
                           </div>
                         );
