@@ -399,7 +399,7 @@ export default function CoachFoodAndSupplements({ athleteId, athleteName }: { at
   const entries = useCoachRead('/api/pilot/coach/athlete-supplements', athleteId, attempt, parseEntries);
   const doses = useCoachRead('/api/pilot/coach/athlete-supplement-doses', athleteId, attempt, parseDoses);
   return (
-    <section aria-labelledby="coach-food-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-food-section">
+    <section data-kept="" aria-labelledby="coach-food-heading" className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-testid="coach-food-section">
       <h3 id="coach-food-heading" className="t-eyebrow">{coachFoodTitle(athleteName)}</h3>
       {savedLine !== '' ? <p className="t-muted" role="status" data-testid="coach-food-saved">{savedLine}</p> : null}
 

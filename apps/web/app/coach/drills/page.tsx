@@ -2020,7 +2020,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
                 )}
                 {/* .t-body: the parchment card's dark ink (golden-era .mat-leather--raised .t-body) and the kiosk size. */}
                 {drill.requires_coach_authorization && (
-                  <p className="t-body mt-[var(--s3)] font-semibold">
+                  <p data-kept="" className="t-body mt-[var(--s3)] font-semibold">
                     <span aria-hidden="true">▲</span> <span>Coach authorization required</span>
                   </p>
                 )}
