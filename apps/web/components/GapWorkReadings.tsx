@@ -85,7 +85,7 @@ export function pieceWords(piece: PieceOfWork): { title: string; lines: string[]
   const title = option
     ? `${option.name ?? 'An option no longer in the library'}, version ${option.version}${option.demand_level ? `, level ${option.demand_level}` : ''}`
     : 'Option not recorded';
-  const without = piece.sessions_without_reading.map((session) => `${days(session.days)}, ${session.phase} the work: no reading, because ${session.reasons.map((reason) => NO_READING[reason]).join(' and ')}`);
+  const without = piece.sessions_without_reading.map((session) => `${days(session.days)}, ${session.phase} the work: no reading, because ${session.reasons.map((reason) => NO_READING[reason]).join('; and because ')}`);
   // One phrase for both directions: the answer carries no direction, and 7.2 lists none for this route (8282555892).
   const sightings = setting?.standing === 'shown_elsewhere' ? setting.sightings.map((each) => `in ${settingLabel(each.setting)}, on ${day(each.day)}`) : [];
   return {
@@ -118,14 +118,16 @@ const targetName = (target: Target) => (target.kind === 'energy' ? 'Energy' : `B
 
 const isDay = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const isCount = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
-const isCost = (value: { known?: unknown; value?: unknown }) => value?.known === false || (value?.known === true && Number.isFinite(value.value));
+// A known cost is above zero: missing or zero reads "not known" (4.2), and the server never sends it as known.
+const isCost = (value: { known?: unknown; value?: unknown }) => value?.known === false || (value?.known === true && Number.isFinite(value.value) && (value.value as number) > 0);
 const isSpan = (span: { from_day?: unknown; to_day?: unknown }) => isDay(span?.from_day) && (span.to_day === null || isDay(span.to_day));
 const isReading = (each: Reading) => isDay(each?.day) && isCount(each.shown) && isCount(each.chances) && each.shown! <= each.chances!;
 /** Every field the card draws, of the shape it draws: anything else is an answer it does not know. */
 function isPiece(piece: PieceOfWork): boolean {
   const { costs, setting, option } = piece;
   return typeof piece.execution_id === 'string' && typeof piece.usable === 'boolean' && typeof piece.chosen_through_options === 'boolean'
-    && (option === null || (isCount(option.version) && (option.name === null || typeof option.name === 'string')))
+    && (option === null || (isCount(option.version) && [null, 'A', 'B', 'C'].includes(option.demand_level)
+      && (option.name === null || typeof option.name === 'string')))
     && piece.reasons.every((reason) => Object.hasOwn(UNUSABLE, reason)) && piece.usable === (piece.reasons.length === 0)
     && piece.session_days.every(isDay) && piece.before.every(isReading) && piece.after.every(isReading)
     && piece.before.every((each) => [true, false, null].includes(each.left_out_by_rule_2))

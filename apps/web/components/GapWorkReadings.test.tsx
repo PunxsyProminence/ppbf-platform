@@ -82,6 +82,11 @@ describe('the words', () => {
     expect(new Set(noReading).size).toBe(NOT_COUNTED_REASONS.length);
   });
 
+  test('two reasons for one session stay apart, so a reason with "or" in it is not read across the other', () => {
+    const { lines } = pieceWords(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['BEFORE_CHECK_WINDOW', 'COACHES_NOT_CHECKED'] }] }));
+    expect(lines[5]).toBe('Sessions with reports but no reading: March 9, 2026, before the work: no reading, because it is from before the 84 days the check of the coaches reaches back; and because its coaches have not passed the check of two coaches marking the same chances, or a report does not name its coach.');
+  });
+
   test('where rule 2 left readings out, they are marked, and "too few before" counts only those not left out', () => {
     const before = piece().before.map((each, i) => ({ ...each, left_out_by_rule_2: i < 2 }));
     const { lines } = pieceWords(piece({ usable: false, reasons: ['TOO_FEW_BEFORE'], before }));
@@ -159,6 +164,9 @@ describe('the words', () => {
     ['a session reason it does not know', read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['A_NEW_REASON' as never] }] }))],
     ['no costs', read({ ...piece(), costs: undefined } as never)],
     ['a known cost with no value', read(piece({ costs: { ...piece().costs, sessions: { known: true } as never } }))],
+    ['a known cost of zero', read(piece({ costs: { ...piece().costs, sessions: { known: true, value: 0 } } }))],
+    ['a known cost below zero', read(piece({ costs: { ...piece().costs, minutes: { known: true, value: -5, planned: null } } }))],
+    ['a level it does not know', read(piece({ option: { ...piece().option!, demand_level: 'Z' } }))],
     ['a reading with no day', read(piece({ after: [{ ...reading('2026-03-16'), day: undefined as never }] }))],
     ['a reading with no chances', read(piece({ after: [reading('2026-03-16', { chances: null, shown: null })] }))],
     ['a hold kind it does not know', read(piece({ holds: [{ kind: 'constructor', from_day: '2026-03-05', to_day: null }] }))],
