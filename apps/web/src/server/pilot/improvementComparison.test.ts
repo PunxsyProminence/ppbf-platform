@@ -138,7 +138,7 @@ describe('the order arms change the difference test only', () => {
     });
   });
 
-  it('(d) with the wider range: the scatter of the changes round the fit, times sum(1/n²) over m², not the per-session values\'', () => {
+  it('(d) with the wider range: the scatter of the changes round the fit, times sum(1/n²) over m², not the per-session values\' scatter', () => {
     // A: changes 2.6 over two sessions and 0 over four, per-session 1.3 and 0. The fit through zero is 5.2 / 20 = 0.26 a
     // session, 0.52 and 1.04; the residuals 2.08 and -1.04 give 5.408 on one degree, and B's two zeros add one: 2.704 on
     // two, times (1/4 + 1/16) / 4. Round A's average change, 1.3, it would be 3.38, so 1.69 on two; the per-session

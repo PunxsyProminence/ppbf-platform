@@ -886,7 +886,7 @@ const CASES: GoldenCase[] = [
     want: { named: null, abstain: 'NO_CLEAR_DIFFERENCE', bandNamed: { '0|0|0': null, '1|0|0': null }, lows: [[KA, KB, -0.1270813764]] },
   },
   {
-    id: 'per-session-wider-mixed-sessions', why: '(d) with the wider range, one option over pieces of unequal sessions: A rose 2.6 over 2 sessions and 0 over 4, B 0 and 0 over 2 each. A\'s per-session fit through zero is 0.26 a session, so the scatter round it, 5.408 on 1 df, and B\'s none on 1, is 2.704 on 2 df (App Overwatch, #3242 comment 8275103378), times (1/4 + 1/16) / 4 for A and (1/4 + 1/4) / 4 for B; A less B, 0.65, has low -1.5140 and nothing is named. Round A\'s average change it was 1.69 on 2 df, low -1.0608256317',
+    id: 'per-session-wider-mixed-sessions', why: '(d) with the wider range, one option over pieces of unequal sessions: A rose 2.6 over 2 sessions and 0 over 4, B 0 and 0 over 2 each. A\'s per-session fit through zero is 0.26 a session, so the scatter round it, 5.408 on 1 df, and B\'s none on 1, is 2.704 on 2 df (App Overwatch, #3242 comment 8275103378), times (1/4 + 1/16) / 4 for A and (1/4 + 1/4) / 4 for B; A less B, 0.65, has low -1.5140 and nothing is named. Round A\'s average change it was 1.69 on 2 df, low -1.0608',
     episodes: episodes([
       { option: A, before: [2, 3, 2, 3, 2], after: [5, 5, 5, 5, 5], sessions: 2 }, { option: A, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 4 },
       { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 }, { option: B, before: [2, 3, 2, 3, 2], after: [2, 3, 2, 3, 2], sessions: 2 },

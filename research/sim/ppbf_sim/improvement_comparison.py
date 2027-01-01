@@ -8,11 +8,12 @@ changes to match. ``golden/improvement_comparison.json`` shows that the two agre
 those inputs, not proof that the comparison is right. Research only: nothing in the app calls it.
 
 Under ``per_session`` with the wider range the scatter is that of the changes round each option's per-session fit
-through zero in the band, n_i x sum(n_i x change_i) / sum(n_i^2), with m - 1 degrees of freedom for each, times
-sum(1/n^2) / m^2 (App Overwatch, #3242 comment 8275103378); where an option's pieces in a band have the same sessions
-the fit is its average change, as under ``difference``. The per-session values' own scatter is not used (#3005
-comment 8260149734). It assumes an episode's own variation adds the same variance to its change whatever its
-sessions; the TypeScript's header says why, and what happens when it does not hold.
+through zero in the band, n_i x sum(n_i x change_i) / sum(n_i^2), pooled as under ``difference``, with m - 1 degrees
+of freedom for each, times the same sum(1/n_i^2) / m^2 (App Overwatch, #3242 comment 8275103378); where an option's
+pieces in a band have the same sessions the fit is its average change, as under ``difference``; with mixed sessions,
+centring on the average would count the sessions' own differences as scatter. The per-session values' own scatter is
+not used (App Overwatch, #3005 comment 8260149734). It assumes an episode's own variation adds the same variance to
+its change whatever its sessions; the TypeScript's header says why, and what happens when it does not hold.
 
 Parity details that matter:
 
@@ -142,10 +143,11 @@ def _mean(values) -> float:
 
 
 def _pooled(groups, sessions=None):
-    """Sum of squares round each group's own mean, and its degrees of freedom (groups of one add nothing).
+    """The pooled variance round each group's own mean, and its degrees of freedom (groups of one add nothing).
 
-    Given each value's sessions, round the group's per-session fit through zero instead, n x sum(n x value) / sum(n^2);
-    where a group's sessions are all the same that fit is its mean, and the mean's own arithmetic is kept.
+    Given each value's sessions, round the group's per-session fit through zero instead, n x sum(n x value) / sum(n^2),
+    the least squares line through zero; where a group's sessions are all the same that fit is its mean, and the mean's
+    own arithmetic is kept.
     """
     squares = 0
     df = 0

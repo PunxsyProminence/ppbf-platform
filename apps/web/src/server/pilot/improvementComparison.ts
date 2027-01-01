@@ -13,8 +13,9 @@
 //
 // THE ARMS (every one the simulation compares; App Overwatch, #3005 comment 8188849183, answer A):
 //   range 'simple'   -- the variance above.
-//   range 'wider'    -- the scatter of episode changes round their own option's average, pooled over every (option,
-//                       band) with two or more episodes, divided by m, is set against the simple figure; the larger is
+//   range 'wider'    -- the scatter of episode changes round their own option's average (under (d), round its per-
+//                       session fit; below), pooled over every (option, band) with two or more episodes, divided by
+//                       m, is set against the simple figure; the larger is
 //                       used, with its degrees of freedom. With no option repeated it is the simple range (section 4.3).
 //   order 'difference' (c) -- options are compared by the difference of their average changes (section 4.3).
 //   order 'per_session' (d) -- the same test on each episode's change divided by its delivered sessions; the reading-
@@ -30,9 +31,10 @@
 //                       the per-session rate varies between episodes instead, one scatter pooled over every band is too
 //                       wide for short work and too narrow for long work, under (c) as well; slice 3b's generators are
 //                       to measure it. It is set against the simple figure as under (c), both scaled alike, so every
-//                       option takes the same figure, but for rounding at TIE's edge. Where in every band each option's
-//                       pieces share their sessions, (d) takes it where (c) does; with one session to every piece its
-//                       figures are (c)'s to the bit. The scatter of the per-session values themselves, pooled over
+//                       option takes the scatter, or every option the simple figure, but for rounding at TIE's edge.
+//                       Where in every band each option's pieces share their sessions, (d) takes the scatter where (c)
+//                       does, again but for rounding at TIE's edge; with one session to every piece its figures are
+//                       (c)'s to the bit. The scatter of the per-session values themselves, pooled over
 //                       every band, was narrowed by long work, whose values are small, and gave false differences in
 //                       short bands (LOW 3 of #3191 comment 8228029625; App Overwatch, #3005 comment 8260149734).
 //                       Section 4.3 defines the wider range by the scatter of episode changes; this is that scatter,
@@ -268,9 +270,10 @@ function mean(values: readonly number[]): number {
 }
 
 /**
- * Sum of squares round each group's own mean, and its degrees of freedom (groups of one add nothing). Given each value's
- * sessions, round the group's per-session fit through zero instead, n x sum(n x value) / sum(n²); where a group's
- * sessions are all the same that fit is its mean, and the mean's own arithmetic is kept.
+ * The pooled variance round each group's own mean, and its degrees of freedom (groups of one add nothing). Given each
+ * value's sessions, round the group's per-session fit through zero instead, n x sum(n x value) / sum(n²), the least
+ * squares line through zero; where a group's sessions are all the same that fit is its mean, and the mean's own
+ * arithmetic is kept.
  */
 function pooled(groups: readonly (readonly number[])[], sessions?: readonly (readonly number[])[]): { variance: number; df: number } | null {
   let squares = 0;
@@ -290,8 +293,8 @@ function pooled(groups: readonly (readonly number[])[], sessions?: readonly (rea
         const d = value - n[i] * rate;
         squares += d * d;
       }
-    // Readings all the same add nothing: the average of five 1/9s is not exactly 1/9.
     } else if (!group.every((value) => value === group[0])) {
+      // Readings all the same add nothing: the average of five 1/9s is not exactly 1/9.
       const centre = mean(group);
       for (const value of group) {
         const d = value - centre;
