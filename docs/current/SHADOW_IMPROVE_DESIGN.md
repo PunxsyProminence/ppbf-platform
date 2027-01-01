@@ -176,6 +176,8 @@ An unusable episode is listed with its reason and used for nothing else.
 
 A cost that is missing or zero reads "not known", and nothing is divided by it.
 
+A coach's report counts only where the coaches were checked, by the lesson path's rule (`patterns/lessonCalibration.ts`). That check reaches back 84 gym days from the last session before the work, the lessons' own window. A report from before then is listed with its day and that reason. This sets no limit on how old a reading may be. (Added in slice 8 as a named exception to its lane brief: App Overwatch, #3005 comments 8281437526 and 8281476448.)
+
 Until section 8 passes, the screen lists the five readings before and the five after with their dates, and the costs, side by side. It shows no change, no average and no rate, because a signed change is "higher" or "lower" in another form. The starting point is the one exception, after its own simulation (section 8.1). It applies no time limit either, since only the simulation may set one: the dates show the coach how old a reading is. The last five readings before the first session are listed even when rule 2 makes the episode unusable, with that reason beside them.
 
 **The ratio problem.** Dividing change by cost is fair only if change grows in a straight line from zero cost [U6]. If early sessions bring more gain than later ones (INFERRED; no source is claimed), a short episode looks "efficient" only because it was short. So a rate never decides an order.

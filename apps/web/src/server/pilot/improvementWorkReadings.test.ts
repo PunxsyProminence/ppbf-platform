@@ -1,0 +1,222 @@
+/**
+ * Readings around each piece of work (improvementWorkReadings.ts): whose reports count for each piece, one run for each, rule 3
+ * across the runs, and what a piece shows. Every id and reading is made up.
+ */
+
+import { gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
+import { APPROVED_OBSERVER_CALIBRATION_V1 } from './learningPolicyApprovedV1';
+import { pieceOfWork, workEpisodes, type KeptPiece, type WorkExecution, type WorkRecord } from './improvementWorkReadings';
+import type { WorkCosts } from './improvementRawFacts';
+import type { BehaviourObservation } from './patterns/types';
+
+const ORG = 'org-1';
+const ATHLETE = 'athlete-1';
+const KEY = 'steps_out_after_the_cross';
+const AS_OF = '2026-06-30T23:00:00.000Z';
+
+let serial = 0;
+/** One report of one chance, at 15:00 on the gym's clock on `day`. */
+function report(day: string, overrides: Partial<BehaviourObservation> = {}): BehaviourObservation {
+  serial += 1;
+  return {
+    observationId: `obs-${String(serial).padStart(5, '0')}`, organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY,
+    sessionId: `s-${day}`, taskContextKey: 'task-mitts', taskConstraint: 'controlled', fatigueContext: 'unknown',
+    observedAt: parseInstantAsGymTime(`${day}T15:00:00`)!.toISOString(), opportunityKey: `chance-${serial}`,
+    source: { type: 'coach_tag', quality: 'moderate', referenceId: `ref-${serial}` },
+    observerAccountId: 'coach-a', interpretation: 'human_observed', polarity: serial % 2 ? 'occurrence' : 'counterexample',
+    attribution: { target: 'athlete', certainty: 'probable' }, ...overrides,
+  };
+}
+
+let pairs = 0;
+/** Another athlete's session that both coaches coded alike, `chances` chances. */
+function paired(day: string, first: string, second: string, chances = 1): BehaviourObservation[] {
+  return Array.from({ length: chances }, (_, index) => {
+    pairs += 1;
+    // Both read it alike; a third of the chances go the other way, so agreement beyond chance can be measured (kappa).
+    const polarity = pairs % 3 === 0 ? 'counterexample' as const : 'occurrence' as const;
+    const shared = { athleteId: 'athlete-2', sessionId: `pair-${first}-${second}-${day}`, opportunityKey: `pair-${day}-${index}`, polarity };
+    return [report(day, { ...shared, observerAccountId: first }), report(day, { ...shared, observerAccountId: second })];
+  }).flat();
+}
+
+const addDays = (day: string, days: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+/** Coach-a and coach-b code one session of another athlete together every week: always checked. */
+const weeklyPair = (): BehaviourObservation[] => Array.from({ length: 40 }, (_, week) => paired(addDays('2025-10-06', week * 7), 'coach-a', 'coach-b', 1)).flat();
+
+function work(id: string, sessionDays: string[], recordedDay: string, overrides: Partial<WorkExecution> = {}): WorkExecution {
+  return {
+    id, adherence: 'delivered_as_planned', startDay: sessionDays[0] ?? null, recordedDay, acceptance: null, confounded: false,
+    option: { kind: 'drill', lineage: `drill-${id}`, version: 1, demandLevel: 'B' }, sessionDays,
+    trainedSettingKey: null, actualExposure: null, plannedExposure: null, ...overrides,
+  };
+}
+
+function record(reports: BehaviourObservation[], executions: WorkExecution[], overrides: Partial<WorkRecord> = {}): WorkRecord {
+  const own = reports.filter((each) => each.athleteId === ATHLETE);
+  return {
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, asOf: AS_OF,
+    target: { kind: 'behaviour', better: 'decrease', chosenDay: null, askDays: [], trigger: null },
+    reports: own, gymReports: reports, calibration: APPROVED_OBSERVER_CALIBRATION_V1, executions, ...overrides,
+  };
+}
+
+const read = (input: WorkRecord) => {
+  const result = workEpisodes(input);
+  if (result.state !== 'read') throw new Error(`unreadable: ${result.reasons.join(', ')}`);
+  return result;
+};
+const days = (piece: KeptPiece, phase: 'before' | 'after') => piece.episode[phase].map((i) => piece.readings[i].day);
+
+/** Five readings before one piece of work (sessions on 03-12 and 03-14) and five after, all by coach-a. */
+const BEFORE = ['2026-03-02', '2026-03-04', '2026-03-06', '2026-03-08', '2026-03-10'];
+const AFTER = ['2026-03-16', '2026-03-18', '2026-03-20', '2026-03-22', '2026-03-24'];
+const onePiece = () => [...weeklyPair(), ...[...BEFORE, ...AFTER].map((day) => report(day))];
+const ONE = work('w1', ['2026-03-12', '2026-03-14'], '2026-03-01');
+
+describe('whose reports count: the lesson path\'s rule, for each piece of work', () => {
+  test('a checked coach\'s readings give a usable piece, five before and five after', () => {
+    const [piece] = read(record(onePiece(), [ONE])).pieces;
+    expect(piece.episode).toMatchObject({ usable: true, reasons: [] });
+    expect(days(piece, 'before')).toEqual(BEFORE);
+    expect(days(piece, 'after')).toEqual(AFTER);
+    expect(piece.uncounted).toEqual([]);
+  });
+
+  test('with no bar in force nothing counts, and each session says why', () => {
+    const [piece] = read(record(onePiece(), [ONE], { calibration: null })).pieces;
+    expect(piece.episode.usable).toBe(false);
+    expect(piece.readings).toEqual([]);
+    expect(piece.uncounted).toHaveLength(10);
+    expect(new Set(piece.uncounted.flatMap((session) => session.reasons))).toEqual(new Set(['NO_CHECK_IN_FORCE']));
+  });
+
+  test('a coach in no checked pair adds to no share: the session is listed, and the piece is short', () => {
+    const reports = onePiece().map((each) => (gymDayIso(each.observedAt) === '2026-03-10' ? { ...each, observerAccountId: 'coach-c' } : each));
+    const [piece] = read(record(reports, [ONE])).pieces;
+    expect(piece.episode.reasons).toContain('TOO_FEW_BEFORE');
+    expect(piece.uncounted).toEqual([{ sessionId: 's-2026-03-10', days: ['2026-03-10'], reasons: ['COACHES_NOT_CHECKED'] }]);
+  });
+
+  test('a report that does not count still blocks: on another day it puts its session on two days', () => {
+    const reports = [...onePiece(), report('2026-03-05', { sessionId: 's-2026-03-04', observerAccountId: 'coach-c' })];
+    const [piece] = read(record(reports, [ONE])).pieces;
+    expect(piece.episode.reasons).toContain('SESSION_ON_TWO_DAYS');
+    expect(piece.uncounted).toContainEqual({ sessionId: 's-2026-03-04', days: ['2026-03-04', '2026-03-05'], reasons: ['ON_TWO_DAYS'] });
+  });
+
+  test('a held attempt adds to no share', () => {
+    // Coach-c, in no checked pair, reads coach-a's chance the other way: the attempt is held.
+    const reports = onePiece();
+    const chance = reports.find((each) => gymDayIso(each.observedAt) === '2026-03-08')!;
+    const other = report('2026-03-08', { opportunityKey: chance.opportunityKey, observerAccountId: 'coach-c', polarity: chance.polarity === 'occurrence' ? 'counterexample' : 'occurrence' });
+    const [piece] = read(record([...reports, other], [ONE])).pieces;
+    expect(days(piece, 'before')).not.toContain('2026-03-08');
+    expect(piece.uncounted).toEqual([{ sessionId: 's-2026-03-08', days: ['2026-03-08'], reasons: ['ATTEMPT_HELD', 'COACHES_NOT_CHECKED'] }]);
+  });
+
+  test('a report older than the check\'s 84 days is listed with that reason, not as too old', () => {
+    const old = report('2025-11-20');
+    const [piece] = read(record([...onePiece(), old], [ONE])).pieces;
+    // The last session before the work is 03-10, so the check reaches back to 2025-12-16.
+    expect(piece.uncounted).toEqual([{ sessionId: 's-2025-11-20', days: ['2025-11-20'], reasons: ['BEFORE_CHECK_WINDOW'] }]);
+    expect(piece.episode.usable).toBe(true);
+  });
+
+  test('with no session before the work the coaches cannot be checked for it', () => {
+    const reports = [...weeklyPair(), ...AFTER.map((day) => report(day))];
+    const [piece] = read(record(reports, [ONE])).pieces;
+    expect(new Set(piece.uncounted.flatMap((session) => session.reasons))).toEqual(new Set(['NO_SESSION_BEFORE_WORK']));
+  });
+});
+
+describe('one run for each piece, and rule 3 across the runs (8281437526)', () => {
+  // P: five readings in January by coach-a, a session on 01-15, five after. Q: recorded 01-18, a session on 04-12. Q's five
+  // before are P's last four after and one on 04-10 by coach-e, who is checked for Q but not for P. Q's start is so late that
+  // its check reaches back only to 01-16, so P's January readings do not count for Q.
+  const P_BEFORE = ['2026-01-05', '2026-01-07', '2026-01-09', '2026-01-11', '2026-01-13'];
+  const P_AFTER = ['2026-01-17', '2026-01-19', '2026-01-21', '2026-01-23', '2026-01-25'];
+  const Q_AFTER = ['2026-04-14', '2026-04-16', '2026-04-18', '2026-04-20', '2026-04-22'];
+  const P = work('p', ['2026-01-15'], '2026-01-04');
+  const Q = work('q', ['2026-04-12'], '2026-01-18');
+  const reports = () => [
+    ...weeklyPair(),
+    // Coach-e with coach-f: checked together in February and May, and alone once in December, inside P's check.
+    report('2025-12-10', { athleteId: 'athlete-3', sessionId: 'e-alone', observerAccountId: 'coach-e' }),
+    ...['2026-02-02', '2026-02-09', '2026-02-16'].flatMap((day) => paired(day, 'coach-e', 'coach-f', 10)),
+    ...['2026-05-04', '2026-05-11'].flatMap((day) => paired(day, 'coach-e', 'coach-f', 2)),
+    ...[...P_BEFORE, ...P_AFTER].map((day) => report(day)),
+    report('2026-04-10', { observerAccountId: 'coach-e' }),
+    report(Q_AFTER[0], { observerAccountId: 'coach-e' }),
+    ...Q_AFTER.slice(1).map((day) => report(day)),
+  ];
+
+  test('no run sees the shared readings twice, and the kept episodes are compared: both are unusable', () => {
+    const result = read(record(reports(), [P, Q]));
+    const [p, q] = result.pieces;
+    expect(days(p, 'after')).toEqual(P_AFTER);
+    expect(days(q, 'before')).toEqual([...P_AFTER.slice(1), '2026-04-10']);
+    expect(p.episode).toMatchObject({ usable: false, reasons: ['READING_SHARED'] });
+    expect(q.episode).toMatchObject({ usable: false, reasons: ['READING_SHARED'] });
+  });
+
+  test('each run alone: P is usable in its own, Q in its own', () => {
+    const result = read(record(reports(), [P]));
+    expect(result.pieces[0].episode.usable).toBe(true);
+    const alone = read(record(reports(), [Q]));
+    expect(alone.pieces[0].episode.usable).toBe(true);
+  });
+
+});
+
+describe('rule 4 across the runs', () => {
+  test('rule 4\'s count is read from the kept episodes, not summed over the runs', () => {
+    // Two pieces apart in time, each complete in both runs: a sum over the runs would count the confounded one twice.
+    const later = ['2026-04-02', '2026-04-04', '2026-04-06', '2026-04-08', '2026-04-10', '2026-04-16', '2026-04-18', '2026-04-20', '2026-04-22', '2026-04-24'];
+    const two = work('w2', ['2026-04-12', '2026-04-14'], '2026-04-01');
+    const result = read(record([...onePiece(), ...later.map((day) => report(day))], [{ ...ONE, confounded: true }, two]));
+    expect(result.pieces.map((piece) => piece.episode.reasons)).toEqual([['CONFOUNDED'], []]);
+    expect(result.removedByRule4).toBe(1);
+  });
+});
+
+describe('what a piece shows', () => {
+  const costs = { sessions: { known: true, value: 2 } } as unknown as WorkCosts;
+  const facts = (overrides = {}) => ({ optionName: 'Slip line', costs, setting: null, holds: [], restrictions: [], ...overrides });
+
+  test('no change, average or rate; dates, values and chances only', () => {
+    const [piece] = read(record(onePiece(), [ONE])).pieces;
+    const shown = pieceOfWork(piece, facts());
+    expect(JSON.stringify(shown)).not.toMatch(/change|startingLevel|average|rate/i);
+    expect(shown.before[0]).toEqual({ day: BEFORE[0], value: expect.any(Number), chances: 1, shown: expect.any(Number) });
+    expect(shown).toMatchObject({ execution_id: 'w1', usable: true, session_days: ['2026-03-12', '2026-03-14'], option: { name: 'Slip line', version: 1, demand_level: 'B' } });
+  });
+
+  test('holds by kind and days and restrictions by days, only those that overlap the days read around', () => {
+    const [piece] = read(record(onePiece(), [ONE])).pieces;
+    const shown = pieceOfWork(piece, facts({
+      holds: [
+        { kind: 'contact_only', fromDay: '2026-03-20', toDay: null },
+        { kind: 'all_training', fromDay: '2026-01-01', toDay: '2026-03-01' },
+      ],
+      restrictions: [{ fromDay: '2026-03-24', toDay: '2026-04-30' }, { fromDay: '2026-03-25', toDay: null }],
+    }));
+    expect(shown.holds).toEqual([{ kind: 'contact_only', from_day: '2026-03-20', to_day: null }]);
+    expect(shown.restrictions).toEqual([{ from_day: '2026-03-24', to_day: '2026-04-30' }]);
+  });
+
+  test('a session with reports but no reading is listed in its phase', () => {
+    const reports = onePiece().map((each) => (gymDayIso(each.observedAt) === '2026-03-18' ? { ...each, observerAccountId: 'coach-c' } : each));
+    const [piece] = read(record(reports, [ONE])).pieces;
+    expect(pieceOfWork(piece, facts()).sessions_without_reading)
+      .toEqual([{ days: ['2026-03-18'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] }]);
+  });
+
+  test('an acceptance counts only for its own option, accepted no later than the first session (rule 2 of 4.1)', () => {
+    const option = ONE.option!;
+    const at = (day: string, version = 1) => read(record(onePiece(), [{ ...ONE, acceptance: { option: { ...option, version }, day } }])).pieces[0];
+    expect(pieceOfWork(at('2026-03-01'), facts()).chosen_through_options).toBe(true);
+    expect(pieceOfWork(at('2026-03-13'), facts()).chosen_through_options).toBe(false);
+    expect(pieceOfWork(at('2026-03-01', 2), facts()).chosen_through_options).toBe(false);
+  });
+});
