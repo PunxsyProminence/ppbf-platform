@@ -40,8 +40,9 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
   const [day, setDay] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [said, setSaid] = useState<{ id: string; about: string; words: string; done?: boolean } | null>(null);
-  // A record as its save answered, until the list's read moves past the version the form opened on (The Work shows the saved row).
-  const [saved, setSaved] = useState<Record<string, { from?: string; record: ConsoleRecord }>>({});
+  // A record as its last save answered, while the list's read still holds a version that save stood on, or one before it (The
+  // Work shows the saved row).
+  const [saved, setSaved] = useState<Record<string, { older: (string | undefined)[]; record: ConsoleRecord }>>({});
   const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; words: string }>>([]);
   const [drills, setDrills] = useState<Record<string, DrillRead>>({});
   const [busy, setBusy] = useState(false);
@@ -67,7 +68,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     .flatMap((step) => (step.drill_id ? [{ drill_id: step.drill_id, level: step.scale_level }] : []));
   const ids = [...new Set(steps.map((step) => step.drill_id))];
   const found = Object.values(drills).flatMap((one) => (typeof one === 'object' ? [one.item] : []));
-  const offers = new Map<string, { label: string; option: DeliveryOption }>();
+  const offers = new Map<string, { label: string; option: DeliveryOption; item: LibraryItem }>();
   const cannot = new Set<string>();
   for (const step of steps) {
     const drill = drills[step.drill_id];
@@ -79,7 +80,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
     if (recordable.length === 0) cannot.add(step.drill_id);
     for (const level of recordable) {
       if (!offers.has(`${step.drill_id} ${level}`)) {
-        offers.set(`${step.drill_id} ${level}`, { label: `${nameOf(drill.item, found)}, version ${drill.item.version}, level ${level}`, option: optionOf(drill.item, level) });
+        offers.set(`${step.drill_id} ${level}`, { label: `${nameOf(drill.item, found)}, version ${drill.item.version}, level ${level}`, option: optionOf(drill.item, level), item: drill.item });
       }
     }
   }
@@ -138,9 +139,10 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
       if (answer.kind === 'saved') {
         say('Recorded.', true);
         const item = answer.item as ConsoleRecord | undefined;
-        if (item?.execution_id === id) setSaved((all) => ({ ...all, [id]: { from: at.row_version, record: item } }));
+        if (item?.execution_id === id) setSaved((all) => ({ ...all, [id]: { older: [...(all[id]?.older ?? []), at.row_version], record: item } }));
       } else {
-        const sent = recordSentLine(body.option, added, pick?.named === 'library' ? library.items : pick?.named ?? []);
+        // A plan pick by its own drill first, then tonight's drills as read now, for a name two of them share.
+        const sent = recordSentLine(body.option, added, pick?.named === 'library' ? library.items : [...(pick?.named ?? []), ...found]);
         if (refused) say(notSavedWords(refusalOf(refused), sent));
         else setNotes((all) => [...all, { key: ++noteKey.current, id, about, words: notKnownWords(sent) }]);
       }
@@ -179,14 +181,14 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
                   <div className="flex flex-wrap gap-[var(--s2)]">
                     {[...offers].map(([key, offer]) => (
                       <button key={key} type="button" className={chosen(offer.option) ? 'btn' : 'btn btn--ghost'} aria-pressed={chosen(offer.option)}
-                        onClick={() => setPick(chosen(offer.option) ? undefined : { option: offer.option, named: found })}>{offer.label}</button>
+                        onClick={() => setPick(chosen(offer.option) ? undefined : { option: offer.option, named: [offer.item] })}>{offer.label}</button>
                     ))}
                   </div>
                 </fieldset>
               )}
               {ids.some((id) => drills[id] === 'reading') && <p className="t-body">Reading the drills in tonight&apos;s plan…</p>}
               {unread.length > 0 && (
-                <Unread words={`${unread.length === 1 ? 'A drill' : `${unread.length} drills`} in tonight's plan could not be read, or has no levels in the library.`} again="Read it again"
+                <Unread words={unread.length === 1 ? "A drill in tonight's plan could not be read, or has no levels in the library." : `${unread.length} drills in tonight's plan could not be read, or have no levels in the library.`} again="Read it again"
                   busy={busy} retry={() => readPlanDrills(unread)} />
               )}
               {cannot.size > 0 && <p className="t-body">{cannot.size === 1 ? 'A drill' : `${cannot.size} drills`} in tonight&apos;s plan cannot be recorded from here.</p>}
@@ -214,7 +216,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread 
       if (!listed) return null;
       const id = listed.execution_id;
       const kept = saved[id];
-      const item = kept && kept.from === listed.row_version ? kept.record : listed;
+      const item = kept && kept.older.includes(listed.row_version) ? kept.record : listed;
       const openHere = base?.execution_id === id ? base : null;
       // Closed work, or nothing left that the console could add: no button.
       const offered = item.status === 'in_progress'

@@ -173,25 +173,38 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
   });
 
   it("the closed line of finished work shows only what it shows today; the record's facts only inside an opened form (8284766810)", async () => {
-    // Finished work with nothing recorded: only its status keeps the button off its line.
-    mockFetch({ runLogs: () => json({ items: [{ ...RECORD, option: JAB_B }, CLOSED] }) });
+    const line = (title: string, athlete: string) => '<span class="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>'
+      + `<span class="t-body text-[color:var(--bone-200)]">${title}</span><span class="t-data">${athlete}</span>`;
+    const other = (n: number, athlete: string) => ({ execution_id: `exec-${n}`, lineage_id: `exec-${n}`, athlete_id: `ath-${n}`, athlete_name: athlete });
+    mockFetch({ runLogs: () => json({ items: [
+      // Work in progress with its drill recorded, and with this class recorded.
+      { ...RECORD, option: JAB_B },
+      { ...RECORD, ...other(3, 'Ria T.'), delivered_session_days: [CLASS_DAY] },
+      // Finished work with nothing recorded (only its status keeps the button off), and with both recorded.
+      CLOSED,
+      { ...CLOSED, ...other(4, 'Lee M.'), option: JAB_B, delivered_session_days: [CLASS_DAY] },
+    ] }) });
     await act(async () => {
       render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
       await jest.advanceTimersByTimeAsync(0);
     });
     await tap('Log an intervention...');
     await flush();
-    // The line exactly as the log panel draws it without this console part.
-    expect(itemOf('Sam Q.').innerHTML).toBe(
-      '<span class="badge badge--cleared"><i aria-hidden="true">✓</i>logged</span>'
-      + '<span class="t-body text-[color:var(--bone-200)]">Hands home</span><span class="t-data">Sam Q.</span>',
-    );
+    // Each line of finished work exactly as the log panel draws it without this console part.
+    expect(itemOf('Sam Q.').innerHTML).toBe(line('Hands home', 'Sam Q.'));
+    expect(itemOf('Lee M.').innerHTML).toBe(line('Hands home', 'Lee M.'));
     // Work in progress adds one button to its line, and nothing said until it is tapped.
-    expect(Array.from(itemOf('Jordan P.').children).map((child) => child.textContent)).toEqual(['✓logged', 'Round-3 endurance block', 'Jordan P.', 'Drill and day']);
+    for (const athlete of ['Jordan P.', 'Ria T.']) {
+      expect(Array.from(itemOf(athlete).children).map((child) => child.textContent)).toEqual(['✓logged', 'Round-3 endurance block', athlete, 'Drill and day']);
+    }
     expect(screen.queryByText(/is recorded\./)).toBeNull();
     await tap('Drill and day', itemOf('Jordan P.'));
     await flush();
     expect(within(itemOf('Jordan P.')).getByText('A drill or workout is recorded. Change it with Correct record on The Work.')).toBeInTheDocument();
+    await tap('Cancel');
+    await tap('Drill and day', itemOf('Ria T.'));
+    await flush();
+    expect(within(itemOf('Ria T.')).getByText('This class is recorded.')).toBeInTheDocument();
     await tap('Cancel');
     expect(screen.queryByText(/is recorded\./)).toBeNull();
   });
@@ -265,6 +278,40 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     // Both are recorded now: nothing is left to add here, whatever the list last read.
     expect(within(itemOf('Jordan P.')).queryByRole('button', { name: 'Drill and day' })).toBeNull();
     expect(within(itemOf('Jordan P.')).getByRole('status')).toHaveTextContent('Recorded.');
+  });
+
+  it('two saves in a row, the list unread since: offers from the last save, and the second is sent on the first one\'s version', async () => {
+    let failing = false;
+    let saves = 0;
+    const fetchMock = await openForm({
+      patch: () => {
+        failing = true;
+        saves += 1;
+        return json({ item: saves === 1 ? { ...RECORD, row_version: '80', option: JAB_B } : { ...RECORD, row_version: '81', option: JAB_B, delivered_session_days: [CLASS_DAY] }, unchanged: false });
+      },
+      runLogs: () => (failing ? json({ error: 'Server error.' }, 500) : json({ items: [RECORD] })),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    await tap('Drill and day', itemOf('Jordan P.'));
+    await flush();
+    expect(screen.getByText('A drill or workout is recorded. Change it with Correct record on The Work.')).toBeInTheDocument();
+    await tap(THIS_CLASS);
+    await tap('Record');
+    expect(patches(fetchMock).map((body) => body.expected_row_version)).toEqual(['77', '80']);
+    // Both are recorded: nothing is left to add, though the list last read the record before either save.
+    expect(within(itemOf('Jordan P.')).queryByRole('button', { name: 'Drill and day' })).toBeNull();
+  });
+
+  it("names an older version of a drill by its own name when tonight's plan also names a newer one", async () => {
+    await openForm({
+      patch: () => { throw new TypeError('Failed to fetch'); },
+      // Read after the newer version of its lineage.
+      drill: (id) => json(id === 'drl-roll-1' ? drillRow(id, 'lin-jab', 2, 'Old jab ladder', ['A']) : DRILLS[id]),
+    });
+    await tap('Old jab ladder, version 2, level A');
+    await tap('Record');
+    expect(screen.getByText(/Not known whether this was saved/)).toHaveTextContent('You sent: Drill: Old jab ladder, version 2, level A.');
   });
 
   it("offers nothing the server's own check refuses: a blank lineage is not offered, and that is said", async () => {
