@@ -34,6 +34,8 @@ import { useRoomLook } from '@/components/look/roomLook';
 import FrontDeskRoom from './FrontDeskRoom';
 import s from './FrontDesk.module.css';
 
+import WaitingInvitations from './WaitingInvitations';
+
 /**
  * AS10-2b (lane AS-10; app scrub OFF-05; plan #2018 Q4 A, Q19 A). The office pages that the
  * Capabilities header used to launch, grouped by the admin's job sections (AS-4,
@@ -555,6 +557,8 @@ function PeopleConsoleContent({
 
   // Invite staff form
   const [inviteEmail, setInviteEmail] = useState('');
+  /** Goes up when someone was asked to join, so the list of open questions is read again. */
+  const [askedCount, setAskedCount] = useState(0);
   const [inviteRole, setInviteRole] = useState(inviteRoleFromAddress);
 
   // Guardian half of a parent invite. The server refuses the parent role
@@ -1174,6 +1178,7 @@ function PeopleConsoleContent({
       if (payload.invited) {
         setNotice(`${email} already has a login, so they have been asked to join your gym as a ${roleLabel(inviteRole)}. They are not in your gym until they accept. Tell them to sign in and press the gym's name at the top of the page.`);
         setInviteEmail('');
+        setAskedCount((count) => count + 1);
         return;
       }
 
@@ -2862,6 +2867,7 @@ function PeopleConsoleContent({
                 {busy ? 'Adding...' : 'Add To My Gym'}
               </button>
             )}
+            <WaitingInvitations asked={askedCount} onTooLate={() => void load()} />
           </form>
         )}
 
