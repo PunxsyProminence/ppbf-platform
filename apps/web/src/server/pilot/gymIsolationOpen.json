@@ -1,31 +1,16 @@
 {
   "read": {
     "young people's records, queries read by hand": [
-      "/api/pilot/admin/portrait-review/photo/[accountId]",
       "/api/pilot/athlete/assessments",
       "/api/pilot/coach/barrier-attendance",
       "/api/pilot/coach/cards",
       "/api/pilot/profile/card/coach-photo",
-      "/api/pilot/profile/photo/[accountId]",
       "/api/pilot/shadow/family-reply-draft",
       "/api/pilot/shadow/video-analysis",
-      "/api/pilot/teach-shadow/footage/[videoId]/stream",
-      "/api/pilot/video/refused-team-clips"
-    ],
-    "young people's records": [
-      "/api/pilot/admin/track-assignments",
-      "/api/pilot/calibration/gold",
-      "/api/pilot/coach/behaviour-drafts",
-      "/api/pilot/coach/behaviour-drafts/[draftId]",
-      "/api/pilot/coach/session-block-links",
-      "/api/pilot/coach/session-objective-links",
-      "/api/pilot/nutrition-information",
-      "/api/pilot/progression/suggestions",
-      "/api/pilot/tv/session"
+      "/api/pilot/teach-shadow/footage/[videoId]/stream"
     ],
     "gym settings and staff": [
       "/api/pilot/admin/capabilities",
-      "/api/pilot/admin/credentials",
       "/api/pilot/admin/gym-capabilities",
       "/api/pilot/admin/gym-photos",
       "/api/pilot/email-alerts/gym",
@@ -58,6 +43,29 @@
       "/api/pilot/platform/overview",
       "/api/pilot/platform/staff",
       "/api/pilot/shadow/models"
+    ]
+  },
+  "readViews": {
+    "answered with gym B's rows, the same ones as the first view": [
+      "/api/pilot/shadow/film-study/proposals?state=pending",
+      "/api/pilot/shadow/library/sources?general_research=false",
+      "/api/pilot/shadow/reviews?list=review",
+      "/api/pilot/teach-shadow/released?scope=gym",
+      "/api/pilot/video/list?scope=film_study"
+    ],
+    "young people's records, queries read by hand": [
+      "/api/pilot/session-scripts/runs?finish_answer=latest",
+      "/api/pilot/training-holds?past=1"
+    ],
+    "gym settings, library and tools": [
+      "/api/pilot/admin/citation-checks?view=queue",
+      "/api/pilot/admin/retraction-checks?view=queue",
+      "/api/pilot/shadow/library/sources?general_research=true"
+    ],
+    "no gym's records": [
+      "/api/pilot/coach/development-block-objectives?domains=options",
+      "/api/pilot/payments/connect/start?lane=giving",
+      "/api/pilot/payments/connect/start?lane=program"
     ]
   },
   "write": {
