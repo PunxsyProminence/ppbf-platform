@@ -1011,7 +1011,8 @@ describe('the add-athlete form', () => {
     await waitFor(() => expect(bodies).toEqual([{ account_id: 'alex-login', athlete_id: 'ath-1' }]));
     expect(await screen.findByText('CDEF-3456-GHJK')).toBeTruthy();
     // The new login is not on the member list yet: the roster names it.
-    expect(screen.getByRole('heading', { name: 'Activation code for Alex Johnson' })).toBeTruthy();
+    // The button can be far down the page and the code is shown once: the slip gets the focus, and so comes into sight.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Activation code for Alex Johnson' }));
   });
 
   // F-102, Jason: "B: Change the guidance (Recommended)". The sign-in ID
@@ -1358,7 +1359,7 @@ describe('the reload after a successful add', () => {
  * all. It told you to go and do it somewhere else.
  */
 describe('the roster is a ruled register', () => {
-  test('renders as a .ledger table, not a list', async () => {
+  test('renders as a table, not a list', async () => {
     global.fetch = fetchMock({
       members: [guardianMember({ account_id: 'coach@example.com', login_email: 'coach@example.com', role: 'coach' })],
       roster: ROSTER,
@@ -1367,7 +1368,7 @@ describe('the roster is a ruled register', () => {
     const { container } = render(<PeopleConsolePage />);
 
     await screen.findByText('Coach, name not recorded');
-    const table = container.querySelector('table.ledger');
+    const table = container.querySelector('table');
     expect(table).not.toBeNull();
     expect(table?.querySelector('caption')?.textContent).toBe('Everyone in this gym');
     expect(screen.getByText('Coach, name not recorded').closest('tr')).not.toBeNull();

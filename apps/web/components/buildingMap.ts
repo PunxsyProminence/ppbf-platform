@@ -389,7 +389,7 @@ export const BUILDING: readonly Door[] = [
   { href: '/', label: 'Public Page', room: 'office', roles: OPEN,
     keywords: 'enrollment join intake public onboarding' },
   { href: '/help', label: 'Help', room: 'office', roles: SIGNED_IN_GATE, keywords: 'support docs how-to faq' },
-  { href: '/store', label: 'Equipment Store', room: 'office', roles: OPEN,
+  { href: '/store', label: 'Gear Store', room: 'office', roles: OPEN,
     keywords: 'shop store gear equipment gloves wraps buy price',
     hint: 'Gyms with a store, and what they sell.' },
   /* The office, not the board room: no door in the board room is visible below

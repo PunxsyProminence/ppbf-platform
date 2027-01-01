@@ -1,13 +1,16 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { formatGymDateShort, formatGymDateTimeShort, formatGymDayShort, gymDayIso } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
+
+import s from './SignInSheet.module.css';
 
 interface AttendanceAthleteSummary {
   athlete_id: string;
@@ -101,7 +104,7 @@ function defaultReportPeriod(): { from: string; to: string } {
  * class was on in gym time. The download asks the server for the file; a
  * refused or failed one says so here and saves nothing.
  */
-function AttendanceReportDownload() {
+function AttendanceReportDownload({ book }: { book: boolean }) {
   const [period, setPeriod] = useState(defaultReportPeriod);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -147,8 +150,8 @@ function AttendanceReportDownload() {
   }
 
   return (
-    <section aria-label="Attendance report" className="mt-[var(--s5)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
-      <p className="t-eyebrow">Report by athlete</p>
+    <section aria-label="Attendance report" className={book ? s.slip : 'mt-[var(--s5)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]'} data-paper={book ? true : undefined}>
+      <p className={book ? s.named : 't-eyebrow'}>Report by athlete</p>
       <p className="t-body mt-[var(--s2)]">
         Present, absent and excused counts for each athlete, by the day each class was on. The rate leaves out
         excused marks, and is blank when there is nothing to count.
@@ -186,6 +189,11 @@ function AttendanceReportDownload() {
   );
 }
 
+/** The paper on its stand, in the new look: it slides sideways where the window is narrower than it is, and the stand does not. */
+function Sheet({ book, children }: { book: boolean; children: ReactNode }) {
+  return book ? <div className={s.paper} data-paper>{children}</div> : <>{children}</>;
+}
+
 function ratePercent(rate: number | null): string {
   return rate === null ? '—' : `${Math.round(rate * 1000) / 10}%`;
 }
@@ -198,7 +206,7 @@ function ratePercent(rate: number | null): string {
  * names stay in each class's roster. Show reads it on screen; Download CSV
  * saves the same rows.
  */
-function ClassAttendanceReport() {
+function ClassAttendanceReport({ book }: { book: boolean }) {
   const [period, setPeriod] = useState(defaultReportPeriod);
   const [shown, setShown] = useState<{ period: { from: string; to: string }; classes: ClassReportRow[]; totals: ClassReportTotals } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -269,8 +277,8 @@ function ClassAttendanceReport() {
   }
 
   return (
-    <section aria-label="Class attendance report" className="mt-[var(--s5)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
-      <p className="t-eyebrow">Report by class</p>
+    <section aria-label="Class attendance report" className={book ? `${s.slip} ${s.long}` : 'mt-[var(--s5)] border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]'} data-paper={book ? true : undefined}>
+      <p className={book ? s.named : 't-eyebrow'}>Report by class</p>
       <p className="t-body mt-[var(--s2)]">
         Each class in the period, by the day it was on: registered athletes, and how many were marked present, absent,
         excused, or not marked at all. Not marked is not counted as absent, and the rate leaves out excused marks; a
@@ -313,8 +321,8 @@ function ClassAttendanceReport() {
         shown.classes.length === 0 ? (
           <p className="t-muted mt-[var(--s3)]">No classes from {shown.period.from} to {shown.period.to}.</p>
         ) : (
-          <div className="mt-[var(--s3)] overflow-x-auto">
-            <table className="w-full text-left">
+          <div className={book ? s.scroll : 'mt-[var(--s3)] overflow-x-auto'}>
+            <table className={book ? s.classes : 'w-full text-left'}>
               <caption className="t-label text-left">
                 Classes from {shown.period.from} to {shown.period.to} (gym days)
               </caption>
@@ -371,6 +379,7 @@ function ClassAttendanceReport() {
 }
 
 export default function AttendanceDashboardPage() {
+  const book = useRoomLook('attendanceBook') === 'new';
   const [items, setItems] = useState<AttendanceAthleteSummary[] | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   // Best-effort and independent of the summary above: a trend that fails to
@@ -449,8 +458,8 @@ export default function AttendanceDashboardPage() {
   return (
     <RoleSessionGate allowedRoles={['admin', 'coach']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+        <div className={book ? s.room : 'mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
+          <header className={book ? s.top : 'mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
             <p className="t-eyebrow">Classes &amp; floor</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Attendance</h1>
             <p className="t-body mt-[var(--s3)] max-w-4xl">
@@ -466,22 +475,22 @@ export default function AttendanceDashboardPage() {
             ) : null}
           </header>
 
-          <section className="mt-[var(--s5)] grid gap-[var(--s4)] md:grid-cols-3">
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
-              <p className="t-eyebrow">Athletes tracked</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
+          <section className={book ? s.counters : 'mt-[var(--s5)] grid gap-[var(--s4)] md:grid-cols-3'}>
+            <article className={book ? s.counter : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]'}>
+              <p className={book ? s.says : 't-eyebrow'}>Athletes tracked</p>
+              <p className={book ? s.wheels : 'mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]'}>
                 {kpisUnknown ? '—' : kpis.totalAthletes}
               </p>
             </article>
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
-              <p className="t-eyebrow">Never marked</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
+            <article className={book ? s.counter : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]'}>
+              <p className={book ? s.says : 't-eyebrow'}>Never marked</p>
+              <p className={book ? s.wheels : 'mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]'}>
                 {kpisUnknown ? '—' : kpis.neverMarked}
               </p>
             </article>
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
-              <p className="t-eyebrow">Average rate (marked athletes)</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
+            <article className={book ? s.counter : 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]'}>
+              <p className={book ? s.says : 't-eyebrow'}>Average rate (marked athletes)</p>
+              <p className={book ? s.wheels : 'mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]'}>
                 {kpisUnknown ? '—' : formatRate(kpis.averageRate)}
               </p>
             </article>
@@ -489,9 +498,9 @@ export default function AttendanceDashboardPage() {
 
           {/* The server sends every week of the window, empty ones included. */}
           {trend && trend.some((week) => week.total_marked > 0) ? (
-            <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-              <p className="t-eyebrow">Weekly trend (last {TREND_WEEKS} weeks)</p>
-              <div className="mt-[var(--s3)] flex items-end gap-[var(--s2)]" style={{ height: '72px' }}>
+            <section className={book ? s.graph : 'mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]'} data-paper={book ? true : undefined}>
+              <p className={book ? s.named : 't-eyebrow'}>Weekly trend (last {TREND_WEEKS} weeks)</p>
+              <div className={book ? s.bars : 'mt-[var(--s3)] flex items-end gap-[var(--s2)]'} style={book ? undefined : { height: '72px' }}>
                 {trend.map((week) => {
                   const empty = week.total_marked === 0;
                   const heightPercent = week.attendance_rate === null ? 4 : Math.max(4, Math.round(week.attendance_rate * 100));
@@ -507,11 +516,11 @@ export default function AttendanceDashboardPage() {
                         className={
                           empty
                             ? 'w-full rounded-t-[var(--r-sm)] border border-dashed border-[color:var(--bone-500)] bg-transparent opacity-40'
-                            : 'w-full rounded-t-[var(--r-sm)] bg-[var(--brass-500)]'
+                            : book ? s.crayon : 'w-full rounded-t-[var(--r-sm)] bg-[var(--brass-500)]'
                         }
                         style={{ height: `${heightPercent}%`, minHeight: '4px' }}
                       />
-                      <p className="t-data text-[length:var(--t-xs)] text-[color:var(--bone-400)]">{formatWeekLabel(week.week_start)}</p>
+                      <p className={book ? s.week : 't-data text-[length:var(--t-xs)] text-[color:var(--bone-400)]'}>{formatWeekLabel(week.week_start)}</p>
                     </div>
                   );
                 })}
@@ -520,20 +529,20 @@ export default function AttendanceDashboardPage() {
           ) : null}
 
           {isLoading ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={book ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">Loading attendance…</div>
             </div>
           ) : errorMessage ? (
             // Same rule as the escalations page: a failed load is not an
             // empty roster, and must not read as one.
-            <div className="empty mt-[var(--s5)]">
+            <div className={book ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">✕</div>
               <div className="empty-title">Attendance could not be loaded</div>
               <div className="empty-msg">The summary is unavailable, not empty. Reload to retry.</div>
             </div>
           ) : sorted.length === 0 ? (
-            <div className="empty mt-[var(--s5)]">
+            <div className={book ? 'empty' : 'empty mt-[var(--s5)]'}>
               <div className="empty-glyph" aria-hidden="true">◌</div>
               <div className="empty-title">No active athletes in scope yet</div>
               <div className="empty-msg">
@@ -545,9 +554,10 @@ export default function AttendanceDashboardPage() {
                 furniture -- rules, head rule, and the mono voice Law 4 gives
                 anything auditable -- so every hand-rolled px/py/border on the
                 rows below is gone with it. */
-            <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger">
-                <caption className="text-left">Attendance</caption>
+            <section className={book ? s.stand : 'mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]'}>
+              <Sheet book={book}>
+              <table className={book ? s.sheet : 'ledger'}>
+                <caption className={book ? undefined : 'text-left'}>Attendance</caption>
                 <thead>
                   <tr>
                     <th scope="col">Athlete</th>
@@ -578,14 +588,15 @@ export default function AttendanceDashboardPage() {
                   ))}
                 </tbody>
               </table>
+              </Sheet>
             </section>
           )}
 
           {/* The two report blocks sit below the summary and the ledger, not above them (lane AS-10, OFF-20). */}
-          <AttendanceReportDownload />
-          <ClassAttendanceReport />
+          <AttendanceReportDownload book={book} />
+          <ClassAttendanceReport book={book} />
 
-          <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
+          <div className={book ? s.links : 'mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]'}>
             <Link href="/schedule" className="btn btn--ghost">
               Go to Schedule (mark attendance)
             </Link>

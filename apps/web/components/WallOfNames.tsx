@@ -6,8 +6,10 @@ import { flushSync } from 'react-dom';
 
 import { apiBase } from '@/lib/apiBase';
 import { useOrganizationProfile } from '@/components/OrganizationProfileProvider';
+import { useRoomLook } from '@/components/look/roomLook';
 import { sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
 
+import HonoursBoard from './HonoursBoard';
 
 /**
  * THE WALL OF NAMES.
@@ -44,7 +46,7 @@ interface WallYear {
   entries: WallEntry[];
 }
 
-interface WallBoard {
+export interface WallBoard {
   generated_at: string;
   name_mode: 'off' | 'initials' | 'consent';
   total_people: number;
@@ -55,7 +57,7 @@ interface WallBoard {
   truncated: boolean;
 }
 
-type LoadState = 'loading' | 'ready' | 'failed';
+export type LoadState = 'loading' | 'ready' | 'failed';
 
 /**
  * Whether this window can be told of a session change at all: the same two
@@ -81,6 +83,7 @@ function canHearSessionChanges(): boolean {
 }
 
 export default function WallOfNames() {
+  const newLook = useRoomLook('wallNames') === 'new';
   const gym = useOrganizationProfile();
   const [board, setBoard] = useState<WallBoard | null>(null);
   const [state, setState] = useState<LoadState>('loading');
@@ -169,6 +172,9 @@ export default function WallOfNames() {
       ? String(board.first_year)
       : `${board.first_year}–${board.last_year}`
     : null;
+
+  // The new look: the same wall as a walnut honours board. What is up, and when it comes down, is decided above.
+  if (newLook) return <HonoursBoard page={page} heldHeight={heldHeight} gymBrand={gym?.brand ?? null} state={state} board={board} span={span} />;
 
   return (
     <main className="wall-names room room--floor min-h-screen">

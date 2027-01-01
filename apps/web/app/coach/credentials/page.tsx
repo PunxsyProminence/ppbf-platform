@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import BackHome from '@/components/BackHome';
+
+import s from './Licences.module.css';
 
 // Self-upload for staff credentials (SafeSport, USA Boxing coach cert,
 // background check, CPR/First Aid, ...). Uploading always lands as
@@ -42,6 +45,12 @@ function bandBadge(band: string) {
 }
 
 export default function StaffCredentialsUploadPage() {
+  // One page, two drawings. In the new look each credential is a licence card in a stitched leather wallet, with the
+  // envelope its document goes in under it. Every card is drawn the same, whatever its standing: the tag says that. The
+  // reads, the upload and the words are the same lines below.
+  const newLook = useRoomLook('myPapers') === 'new';
+  const draw = (old: string, card: string, paper = false) =>
+    newLook ? { className: card, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
   const [items, setItems] = useState<CredentialItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyTypeId, setBusyTypeId] = useState<string | null>(null);
@@ -52,6 +61,15 @@ export default function StaffCredentialsUploadPage() {
   const [credentialsUnreadable, setCredentialsUnreadable] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // What an upload came to is said at the top of the page, and the cards run a long way down a phone: the new look
+  // brings that word into sight, each time.
+  const [said, setSaid] = useState(0);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (newLook && said > 0) (errorRef.current ?? noticeRef.current)?.scrollIntoView?.({ block: 'center' });
+  }, [newLook, said]);
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/coach/credentials`, { credentials: 'include', signal });
@@ -82,6 +100,7 @@ export default function StaffCredentialsUploadPage() {
     const file = input?.files?.[0];
     if (!file) {
       setErrorMessage('Choose a file (PDF, JPG, or PNG) before uploading.');
+      setSaid((count) => count + 1);
       return;
     }
 
@@ -111,16 +130,17 @@ export default function StaffCredentialsUploadPage() {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to upload the document.');
     } finally {
       setBusyTypeId(null);
+      setSaid((count) => count + 1);
     }
   };
 
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin', 'staff', 'volunteer']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...draw('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...draw('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>My Credentials</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>My Credentials</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Upload your own certification documents -- SafeSport, USA Boxing coach certification,
               background check, CPR/First Aid. An upload sets your status to &ldquo;awaiting review&rdquo;;
@@ -131,7 +151,7 @@ export default function StaffCredentialsUploadPage() {
           </header>
 
           {errorMessage && (
-            <div className="alert alert--warning" role="alert">
+            <div ref={errorRef} className="alert alert--warning" role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">Failed</p>
@@ -141,7 +161,7 @@ export default function StaffCredentialsUploadPage() {
           )}
 
           {notice && (
-            <div className="alert alert--success" role="status">
+            <div ref={noticeRef} className="alert alert--success" role="status">
               <span className="alert-icon" aria-hidden="true">✓</span>
               <div className="alert-body">
                 <p className="alert-title">Uploaded</p>
@@ -151,7 +171,7 @@ export default function StaffCredentialsUploadPage() {
           )}
 
           {loading ? (
-            <div className="flex justify-center py-[var(--s6)]">
+            <div {...draw('flex justify-center py-[var(--s6)]', s.word, true)}>
               <span className="working">Loading your credentials...</span>
             </div>
           ) : credentialsUnreadable ? (
@@ -160,42 +180,42 @@ export default function StaffCredentialsUploadPage() {
                chase a non-existent admin task instead of retrying -- while
                their SafeSport, CPR and background-check state stayed
                unknown. */
-            <p className="t-body text-[var(--restricted-ink)]">
+            <p {...draw('t-body text-[var(--restricted-ink)]', `${s.word} ${s.unread}`, true)}>
               Your credentials could not be read. This is not a statement that none are set up,
               and not a statement that yours are current.
             </p>
           ) : items.length === 0 ? (
-            <p className="t-body">
+            <p {...draw('t-body', s.word, true)}>
               No credential types are set up for this organization yet. Ask an administrator.
             </p>
           ) : (
-            <ul className="space-y-[var(--s3)]">
+            <ul {...draw('space-y-[var(--s3)]', s.wallet)}>
               {items.map((item) => {
                 const badge = bandBadge(item.band);
                 const busy = busyTypeId === item.clearance_type_id;
                 return (
-                  <li key={item.clearance_type_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                    <div className="flex flex-wrap items-baseline gap-[var(--s3)]">
-                      <span className="t-body font-semibold text-[color:var(--bone-100)]">{item.name}</span>
+                  <li key={item.clearance_type_id} {...draw('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.card, true)}>
+                    <div {...draw('flex flex-wrap items-baseline gap-[var(--s3)]', s.face)}>
+                      <span {...draw('t-body font-semibold text-[color:var(--bone-100)]', s.name)}>{item.name}</span>
                       <span className={`badge ${badge.className}`}>
                         <i aria-hidden="true">▣</i>{badge.label}
                       </span>
-                      <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>{item.issuing_authority}</span>
+                      <span {...draw('t-data', s.from)} style={newLook ? undefined : { fontSize: 'var(--t-xs)' }}>{item.issuing_authority}</span>
                     </div>
 
                     {item.expires_on && (item.band === 'current' || item.band === 'expiring_soon' || item.band === 'expired') && (
-                      <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+                      <p {...draw('t-body mt-[var(--s2)]', s.line)} style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>
                         {item.band === 'expired' ? 'Expired' : 'Expires'} {formatCalendarDay(item.expires_on.slice(0, 10))}
                       </p>
                     )}
 
                     {item.verification_note && (
-                      <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+                      <p {...draw('t-body mt-[var(--s2)]', `${s.line} ${s.note}`)} style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>
                         Note from the office: {item.verification_note}
                       </p>
                     )}
 
-                    <div className="field mt-[var(--s3)]">
+                    <div {...draw('field mt-[var(--s3)]', `field ${s.envelope}`)}>
                       <label className="t-label" htmlFor={`file-${item.clearance_type_id}`}>
                         {item.has_document ? 'Replace document (PDF, JPG, or PNG)' : 'Upload document (PDF, JPG, or PNG)'}
                       </label>
@@ -207,7 +227,7 @@ export default function StaffCredentialsUploadPage() {
                         ref={(node) => { fileInputRefs.current[item.clearance_type_id] = node; }}
                       />
                     </div>
-                    <div className="mt-[var(--s3)]">
+                    <div {...draw('mt-[var(--s3)]', s.send)}>
                       <button
                         type="button"
                         className="btn"
@@ -223,7 +243,7 @@ export default function StaffCredentialsUploadPage() {
             </ul>
           )}
 
-          <div className="mt-[var(--s5)]">
+          <div {...draw('mt-[var(--s5)]', s.door)}>
             <BackHome />
           </div>
         </div>

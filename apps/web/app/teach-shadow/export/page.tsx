@@ -8,6 +8,9 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDate, formatGymDateShort } from '@/lib/gymTime';
 
+import { Laid, Pulled, useBench } from '../bench';
+import s from '../TapeBench.module.css';
+
 /*
  * TRAINING EXPORT (PUNCH-1 8c; item 8 design comment 7412497158 on #2390, 8-Q3 A,
  * GO 7412772776). The organization admin's page: Export saves the manifest
@@ -103,6 +106,8 @@ function Said({ message, focus }: { readonly message: Message | null; readonly f
 }
 
 function ExportDesk() {
+  // The page's own drawing in the new look: the wrapping bench (../bench.tsx). One page, two drawings.
+  const { newLook, lay, sized } = useBench('trainingExport');
   const [exports, setExports] = useState<ExportRow[] | null>(null);
   const [heldOut, setHeldOut] = useState<HeldOut[] | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -204,27 +209,35 @@ function ExportDesk() {
 
   return (
     <main data-surface="kiosk" className="min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <div className="mx-auto w-full max-w-3xl px-[var(--s5)] py-[var(--s6)]">
-        <p className="t-eyebrow">Teach Shadow</p>
-        <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Training Export</h1>
+      <div {...lay('mx-auto w-full max-w-3xl px-[var(--s5)] py-[var(--s6)]', s.room)}>
+        <Laid on={newLook} className={s.bench}>
+        <Laid on={newLook} className={s.wide}>
+        <p {...lay('t-eyebrow', s.eyebrow)}>Teach Shadow</p>
+        <Pulled on={newLook}>
+        <h1 {...lay('t-command mt-[var(--s3)]', undefined)} style={sized('var(--t-xl)')}>Training Export</h1>
+        </Pulled>
+        </Laid>
+        </Laid>
 
-        <section className={PANEL} aria-labelledby="export">
-          <h2 id="export" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Export</h2>
+        <Laid on={newLook} className={s.counted}>
+
+        <section {...lay(PANEL, s.sheet, true)} aria-labelledby="export">
+          <h2 id="export" {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Export</h2>
           <button type="button" className={`${BUTTON} mt-[var(--s3)]`} disabled={busy} onClick={() => void runExport()}>
             Export
           </button>
           <Said message={exported} />
         </section>
 
-        <section className={PANEL} aria-labelledby="exports">
-          <h2 id="exports" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Exports</h2>
+        <section {...lay(PANEL, s.carton, true)} aria-labelledby="exports">
+          <h2 id="exports" {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Exports</h2>
           {loaded ? <Said message={listError} /> : <p className="t-body mt-[var(--s3)]">Loading…</p>}
           {exports && exports.length === 0 ? <p className="t-body mt-[var(--s3)]">No export yet.</p> : null}
           {exports && exports.length > 0 ? (
-            <ul className="mt-[var(--s3)] space-y-[var(--s3)]" aria-label="Exports">
+            <ul {...lay('mt-[var(--s3)] space-y-[var(--s3)]', s.parcels)} aria-label="Exports">
               {exports.map((row) => (
-                <li key={row.export_id} className="t-body">
-                  <p><strong>{day(row.exported_at)}</strong></p>
+                <li key={row.export_id} {...lay('t-body', s.take, true)}>
+                  <p {...lay(undefined, s.tag)}><strong>{day(row.exported_at)}</strong></p>
                   <p>{`Label versions: ${row.ontology_versions.join(', ')}`}</p>
                   <p>{`Files: ${row.files_by_split.train} train, ${row.files_by_split.validation} validation, ${row.files_by_split.test} test`}</p>
                   <p>{`Footage withdrawn since: ${yesNo(row.footage_withdrawn_since)}`}</p>
@@ -237,8 +250,8 @@ function ExportDesk() {
           ) : null}
         </section>
 
-        <section className={PANEL} aria-labelledby="held-out">
-          <h2 id="held-out" className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Held-out boxers</h2>
+        <section {...lay(PANEL, s.sheet, true)} aria-labelledby="held-out">
+          <h2 id="held-out" {...lay('t-command', s.name)} style={sized('var(--t-lg)')}>Held-out boxers</h2>
           {loaded ? <Said message={heldError} /> : <p className="t-body mt-[var(--s3)]">Loading…</p>}
           {heldOut && heldOut.length === 0 ? <p className="t-body mt-[var(--s3)]">No boxer is held out.</p> : null}
           {heldOut && heldOut.length > 0 ? (
@@ -249,7 +262,7 @@ function ExportDesk() {
 
           {boxers ? (
             <>
-              <label className="t-eyebrow mt-[var(--s4)] block" htmlFor="boxer">Boxer</label>
+              <label {...lay('t-eyebrow mt-[var(--s4)] block', undefined)} htmlFor="boxer">Boxer</label>
               <select
                 id="boxer"
                 className="input input--kiosk"
@@ -272,7 +285,7 @@ function ExportDesk() {
                   <p ref={confirmRef} tabIndex={-1} className="t-body">
                     {`Hold out ${chosenLabel}? ${chosenLabel}'s takes then go to testing only, never to training, and a hold-out cannot be undone.`}
                   </p>
-                  <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+                  <div {...lay('mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]', s.presses)}>
                     <button type="button" className={BUTTON} disabled={busy || !chosenLabel} onClick={() => void holdOut()}>
                       {`Yes, hold out ${chosenLabel}`}
                     </button>
@@ -298,8 +311,9 @@ function ExportDesk() {
           ) : null}
           <Said message={held} focus={heldRef} />
         </section>
+        </Laid>
 
-        <div className="mt-[var(--s6)]">
+        <div {...lay('mt-[var(--s6)]', s.doors)}>
           <BackHome />
         </div>
       </div>

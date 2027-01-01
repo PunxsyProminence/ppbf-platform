@@ -2528,7 +2528,7 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
 
   /** The card an assignment renders in, found from its name. */
   function cardOf(name: string): HTMLElement {
-    const card = screen.getByText(name).closest('.mat-leather');
+    const card = screen.getByText(name).closest('.mat-leather, .bag');
     if (!(card instanceof HTMLElement)) throw new Error(`no card for ${name}`);
     return card;
   }
@@ -3497,11 +3497,11 @@ describe('recovery homework on the coach page', () => {
     // It names the work and promises no one: an adult's guardian link has
     // ended, and some athletes have no linked guardian.
     expect(tags[0].textContent).toBe('Recovery homework');
-    const recoveryCard = tags[0].closest('.mat-leather') as HTMLElement;
+    const recoveryCard = tags[0].closest('.mat-leather, .bag') as HTMLElement;
     expect(within(recoveryCard).getByText('Breathing walk')).toBeTruthy();
     await waitFor(() => expect(within(recoveryCard).getByText('Completions')).toBeTruthy());
 
-    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather') as HTMLElement;
+    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(otherCard).queryByTestId('coach-recovery-homework')).toBeNull();
   });
 
@@ -3546,11 +3546,11 @@ describe('recovery homework on the coach page', () => {
     const tags = screen.getAllByTestId('coach-life-skill-homework');
     expect(tags).toHaveLength(1);
     expect(tags[0].textContent).toBe('Life-skill homework');
-    const lifeCard = tags[0].closest('.mat-leather') as HTMLElement;
+    const lifeCard = tags[0].closest('.mat-leather, .bag') as HTMLElement;
     expect(within(lifeCard).getByText('Reset breath')).toBeTruthy();
     expect(within(lifeCard).queryByTestId('coach-recovery-homework')).toBeNull();
     for (const name of ['Breathing walk', 'Pivot drill']) {
-      const card = screen.getByText(name).closest('.mat-leather') as HTMLElement;
+      const card = screen.getByText(name).closest('.mat-leather, .bag') as HTMLElement;
       expect(within(card).queryByTestId('coach-life-skill-homework')).toBeNull();
     }
   });
@@ -3858,7 +3858,7 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
   test('a disputed completion offers Verify only; the press goes through the same call and the row then reads Verified', async () => {
     const { posts } = start([row('c-disp', 'disputed', 5)]);
     await open();
-    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(card).queryByRole('button', { name: 'Dispute' })).toBeNull();
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Verify' })); });
     await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-disp', athlete_id: 'athlete-001', verify: true, verified: true }]));
@@ -3876,7 +3876,7 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
   test('a wrong Verify is taken back: Dispute on a verified row posts verified:false and the row reads Disputed (22C-F2)', async () => {
     const { posts } = start([row('c-v', 'verified', 4)]);
     await open();
-    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather, .bag') as HTMLElement;
     expect(within(card).queryByRole('button', { name: 'Verify' })).toBeNull();
     await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Dispute' })); });
     await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-v', athlete_id: 'athlete-001', verify: true, verified: false }]));

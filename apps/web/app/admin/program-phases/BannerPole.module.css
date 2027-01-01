@@ -1,0 +1,113 @@
+/* PROGRAM PHASES: canvas banners, one for each block of the season. How a banner hangs says how the phase stands, beside
+   the word for it: let down to its full length on its pole is the current one; one still rolled at the foot and tied waits
+   for its day; one taken off its pole and folded away is closed, and its dates stay on it. A new one is lettered on the
+   canvas tacked to the stretcher. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 44px; max-width: 1480px; margin: 0 auto; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select), .failed { scroll-margin-block: min(280px, 60vh) min(110px, 20vh); }
+.name, .line { overflow-wrap: anywhere; }
+
+@media screen {
+  .top > p:first-child { font-size: 20px; }
+  .top > p:last-child { max-width: 78ch; font-size: 20px; line-height: 1.45; }
+  .failed.failed { max-width: 900px; margin: 0; }
+  .failed p { font-size: 19.5px; line-height: 1.35; }
+  .stretched > .failed { margin-top: 24px; }
+  .banner > .failed { order: 4; flex: 1 1 100%; }
+  .wait { padding: 40px 0; text-align: center; font-size: 22px; }
+
+  /* The next one, tacked to a stretcher, with the lines snapped for its lettering. */
+  .stretched.stretched {
+    --weave: repeating-linear-gradient(0deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px);
+    position: relative; padding: 34px 34px 38px; border: 18px solid; border-color: #9b6d40 #6b4526 #4d2f18 #83582f;
+    background: radial-gradient(circle, #f4f0e2 0 1.5px, #6f6a5c 2px 4px, transparent 5px) 0 0 / 74px 20px repeat-x, radial-gradient(circle, #f4f0e2 0 1.5px, #6f6a5c 2px 4px, transparent 5px) 0 100% / 74px 20px repeat-x, var(--weave), #e9dfc2 url('/look/bone.webp') 0 0 / 512px;
+    box-shadow: inset 0 0 0 2px #2a180b, inset 0 6px 16px rgb(60 34 10 / .45), 0 0 0 3px #1d1008, 0 18px 24px rgb(0 0 0 / .6);
+  }
+  .chalked { margin: 0 0 24px; padding: 9px 0 8px; border-block: 3px dotted #3f6787; font-size: 32px; }
+  .asked { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 20px 26px; align-items: start; }
+  .asked > div { min-width: 0; }
+  .asked p, .ask > p { font-size: 19.5px; line-height: 1.4; }
+  .asked > .wide { grid-column: 1 / -1; }
+  .room.room label { font-size: 19.5px; }
+  .room :is(input, select) { width: 100%; min-width: 0; font-size: 19.5px; }
+
+  .pole { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 390px), 1fr)); gap: 40px 34px; align-items: start; margin: 0; padding: 0; list-style: none; }
+
+  /* The cloth is drawn behind the words, so it can sag and crease while they stay straight. */
+  .banner.banner { --cloth: #ece2c6; --band: #a3211a; position: relative; isolation: isolate; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 16px; min-width: 0; padding: 124px 30px 58px; filter: drop-shadow(0 12px 10px rgb(0 0 0 / .55)); }
+  .banner::before {
+    content: ''; position: absolute; z-index: -1; inset: 62px 8px 0;
+    background:
+      linear-gradient(var(--band) 0 0) 0 30px / 100% 9px no-repeat, linear-gradient(#17100b 0 0) 0 43px / 100% 3px no-repeat,
+      linear-gradient(90deg, rgb(74 46 14 / .32), transparent 9% 30%, rgb(255 255 255 / .22) 38%, transparent 47% 66%, rgb(74 46 14 / .17) 74%, transparent 83%, rgb(74 46 14 / .3)),
+      repeating-linear-gradient(0deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px),
+      var(--cloth) url('/look/bone.webp') 0 0 / 512px;
+  }
+  /* The pole, its two end knobs, and the cord up to a nail. */
+  .banner::after {
+    content: ''; position: absolute; z-index: -1; inset: 0 0 auto; height: 78px;
+    background:
+      radial-gradient(circle at 9px 63px, #c79a62 0 3px, #7b4f27 6px 10px, transparent 11px), radial-gradient(circle at calc(100% - 9px) 63px, #c79a62 0 3px, #7b4f27 6px 10px, transparent 11px),
+      linear-gradient(#4b2e15, #b98850 35%, #7b4f27 62%, #331d0c) 0 54px / 100% 18px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 62' preserveAspectRatio='none'%3E%3Cpath d='M14 60L150 9L286 60' fill='none' stroke='%231d1008' stroke-width='7' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M14 60L150 9L286 60' fill='none' stroke='%23d9c79b' stroke-width='4' stroke-dasharray='7 2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") 0 0 / 100% 62px no-repeat;
+  }
+  .painted { display: contents; }
+  .painted > span:first-child { font-size: 19.5px; }
+  .name { flex: 1 1 100%; min-width: 0; font: 400 34px/1.12 var(--head); letter-spacing: .01em; }
+  .days { flex: 1 1 100%; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .line.line { order: 1; flex: 1 1 100%; margin: 0; padding-top: 12px; border-top: 2px solid rgb(23 16 11 / .45); font-size: 20px; line-height: 1.4; }
+  .painted > button { order: 2; margin-top: 6px; }
+  .ask { order: 3; display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: end; gap: 14px; min-width: 0; margin-top: 6px; padding: 18px; border: 3px solid #17100b; background: #fbf6e8; }
+  .ask > :is(p, div) { flex: 1 1 100%; min-width: 0; }
+
+  /* Let down: a weighted hem, and what the room has left on it. */
+  .up::before { background: linear-gradient(var(--band) 0 0) 0 30px / 100% 9px no-repeat, linear-gradient(#17100b 0 0) 0 43px / 100% 3px no-repeat, linear-gradient(transparent, rgb(60 34 10 / .4)) 0 100% / 100% 16px no-repeat, linear-gradient(rgb(60 34 10 / .5) 0 0) 0 calc(100% - 17px) / 100% 2px no-repeat, url('/look/dirt.webp') 0 100% / 900px 74px repeat-x, linear-gradient(90deg, rgb(74 46 14 / .32), transparent 9% 30%, rgb(255 255 255 / .22) 38%, transparent 47% 66%, rgb(74 46 14 / .17) 74%, transparent 83%, rgb(74 46 14 / .3)), repeating-linear-gradient(0deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px), var(--cloth) url('/look/bone.webp') 0 0 / 512px; }
+
+  /* Still rolled at the foot, and tied. */
+  .rolled.rolled { --band: #6b5a3c; padding-bottom: 92px; }
+  .rolled::before {
+    background:
+      linear-gradient(90deg, transparent 46px, #1d1008 46px 48px, #d9c79b 48px 55px, #1d1008 55px 57px, transparent 57px calc(100% - 57px), #1d1008 calc(100% - 57px) calc(100% - 55px), #d9c79b calc(100% - 55px) calc(100% - 48px), #1d1008 calc(100% - 48px) calc(100% - 46px), transparent calc(100% - 46px)) 0 100% / 100% 62px no-repeat,
+      linear-gradient(#5c4727 0, #d8c9a0 12%, #f3ead0 34%, #b9a578 66%, #4a3718) 0 100% / 100% 58px no-repeat,
+      linear-gradient(transparent, rgb(40 22 6 / .5)) 0 calc(100% - 58px) / 100% 14px no-repeat,
+      linear-gradient(var(--band) 0 0) 0 30px / 100% 9px no-repeat, linear-gradient(#17100b 0 0) 0 43px / 100% 3px no-repeat,
+      repeating-linear-gradient(0deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px),
+      var(--cloth) url('/look/bone.webp') 0 0 / 512px;
+  }
+
+  /* Off its pole and folded: the creases, the empty eyelets, the paint gone dull. */
+  .down.down { padding-block: 84px 66px; }
+  .down::before {
+    inset-block-start: 14px;
+    background:
+      radial-gradient(circle at 26px 24px, #17100b 0 5px, #8f7f58 6px 10px, transparent 11px), radial-gradient(circle at calc(100% - 26px) 24px, #17100b 0 5px, #8f7f58 6px 10px, transparent 11px),
+      linear-gradient(90deg, transparent calc(50% - 2px), rgb(60 40 14 / .2) 50%, rgb(255 255 255 / .3) calc(50% + 2px), transparent calc(50% + 5px)),
+      linear-gradient(transparent calc(100% - 40px), rgb(60 40 14 / .34) calc(100% - 38px), rgb(255 255 255 / .4) calc(100% - 36px), transparent calc(100% - 33px)),
+      linear-gradient(rgb(122 90 66 / .75) 0 0) 0 44px / 100% 7px no-repeat,
+      repeating-linear-gradient(0deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, rgb(94 70 34 / .1) 0 1px, transparent 1px 4px),
+      #cbbf9e url('/look/news.webp') 0 0 / 512px;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 51% 100%, 50% calc(100% - 7px), 49% 100%, 0 100%);
+  }
+  .down::after { content: none; }
+
+  /* No phase: a card tacked to the wall where they hang. It is no banner, or it would wear how a phase stands. */
+  .blank.blank { justify-self: start; max-width: 720px; padding: 30px 18px 18px; background: radial-gradient(circle at 50% 14px, #f4f0e2 0 2px, #6f6a5c 3px 6px, transparent 7px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 9px 12px rgb(0 0 0 / .55); }
+  .blank > div { padding: 24px 28px 22px; }
+  .blank > div > div { font-size: 28px; }
+  .blank > div > p { margin-bottom: 0; font-size: 20px; }
+
+  .doors { display: flex; flex-wrap: wrap; gap: 16px; }
+
+  @media (max-width: 620px) {
+    .stretched.stretched { padding: 28px 16px 32px; border-width: 11px; }
+    .banner.banner { padding-inline: 22px; }
+    .banner::before { inset-inline: 4px; }
+    .name { font-size: 30px; }
+    .painted > button, .ask > button { flex: 1 1 100%; justify-content: center; }
+    .ask { padding: 14px; }
+  }
+}
+@media (forced-colors: active) { .banner.banner, .blank.blank, .stretched.stretched { border: 2px solid; } }
+/* On paper: one phase after another, ruled off. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .banner { padding: 10px 0; border-top: 1px solid #000; break-inside: avoid; } .painted { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .name { font-weight: 700; } }

@@ -4,7 +4,8 @@
  * no writes. The mapping itself is pure and lives in `patterns/fromLedger.ts`,
  * and the review's match state in `lessonPolicyConverter.ts`. The standing
  * review comes from the existing reader's selection (`getActiveReview`), joined
- * in the same statement. Nothing calls this yet.
+ * in the same statement. The lesson evaluator reads each of an athlete's lessons
+ * through it (lessonEvaluator.ts), inside its own transaction.
  */
 
 import { queryOne } from './db';

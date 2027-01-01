@@ -5,6 +5,9 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../AwayDays.module.css';
 
 // Wrestling league minimal skeleton (owner decision 2026-08-15: build both
 // competition skeletons deliberately skeletal). Season, event, and roster
@@ -70,6 +73,12 @@ const SEASON_ACTIONS: Record<string, Array<{ status: string; label: string }>> =
 };
 
 export default function WrestlingLeagueManagementPage() {
+  // The page's own drawing in the new look: tickets under the strap of the van's sun visor. One page, two drawings: the
+  // reads, the writes, the refusals and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('awayDays') === 'new';
+  const hang = (old: string, van: string, paper = false) =>
+    newLook ? { className: van, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const sized = (fontSize: string) => (newLook ? undefined : { fontSize });
   const [seasons, setSeasons] = useState<SeasonRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -373,7 +382,7 @@ export default function WrestlingLeagueManagementPage() {
   // never sends an athlete the picker does not show.
   const pickedAthleteId = pickableAthletes.some((athlete) => athlete.athlete_id === rosterAthleteId) ? rosterAthleteId : '';
   const detailUnknownLine = (
-    <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Unable to load the season detail.</p>
+    <p className="t-body mt-[var(--s2)]" style={sized('var(--t-sm)')}>Unable to load the season detail.</p>
   );
 
   return (
@@ -381,10 +390,10 @@ export default function WrestlingLeagueManagementPage() {
       {/* Front office: seasons, events and rosters written down. Roster work
           is named in the office's purpose; nothing here is coached. */}
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="space-y-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s6)]">
+        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header {...hang('space-y-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s6)]', s.top)}>
             <p className="t-eyebrow tracking-[0.18em]">Operations Workspace</p>
-            <h1 className="t-command" style={{ fontSize: 'var(--t-2xl)' }}>Wrestling League</h1>
+            <h1 className="t-command" style={sized('var(--t-2xl)')}>Wrestling League</h1>
             <p className="t-body max-w-[80ch]">
               Minimal skeleton by owner decision: season, event, and roster records only.
               Match cards, brackets, weigh-ins, scoring, and scheduling stay unbuilt until a real
@@ -402,16 +411,16 @@ export default function WrestlingLeagueManagementPage() {
             </div>
           )}
 
-          <section className="mt-[var(--s6)]">
-            <div className="flex flex-wrap items-center gap-[var(--s3)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Seasons</h2>
+          <section {...hang('mt-[var(--s6)]', s.trips)}>
+            <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.visor)}>
+              <h2 {...hang('t-command', s.name)} style={sized('var(--t-lg)')}>Seasons</h2>
               <button type="button" className="btn" onClick={() => setShowSeasonForm((current) => !current)}>
                 {showSeasonForm ? 'Close form' : 'Add season'}
               </button>
             </div>
 
             {showSeasonForm && (
-              <div className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]">
+              <div {...hang('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]', s.blank, true)}>
                 <div className="grid gap-[var(--s3)] md:grid-cols-3">
                   <div className="field">
                     <label className="t-label" htmlFor="season-name">Season name</label>
@@ -446,23 +455,23 @@ export default function WrestlingLeagueManagementPage() {
                  look, so the page does not say the league has no seasons. */
               null
             ) : seasons.length === 0 ? (
-              <div className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)]">
+              <div {...hang('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)]', s.none, true)}>
                 <div className="empty">
                   <div className="empty-title">No seasons on record</div>
                   <p className="empty-msg mx-auto">When a league season is planned, it gets filed here.</p>
                 </div>
               </div>
             ) : (
-              <ul className="mt-[var(--s4)] space-y-[var(--s3)]">
+              <ul {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.tickets)}>
                 {seasons.map((season) => {
                   const badge = SEASON_BADGE[season.status] ?? SEASON_BADGE.planned;
                   const selected = season.season_id === selectedSeasonId;
                   return (
-                    <li key={season.season_id} className={`mat-leather rounded-[var(--r-lg)] p-[var(--s4)]${selected ? ' mat-leather--raised' : ''}`}>
-                      <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                        <span className="t-body font-semibold text-[color:var(--bone-100)]">{season.season_name}</span>
+                    <li key={season.season_id} {...hang(`mat-leather rounded-[var(--r-lg)] p-[var(--s4)]${selected ? ' mat-leather--raised' : ''}`, s.ticket, true)}>
+                      <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.face)}>
+                        <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.what)}>{season.season_name}</span>
                         <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{season.status}</span>
-                        <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                        <span {...hang('t-data', s.when)} style={sized('var(--t-xs)')}>
                           {formatGymDateNumeric(season.starts_on)}
                           {season.ends_on ? ` – ${formatGymDateNumeric(season.ends_on)}` : ''}
                         </span>
@@ -486,15 +495,15 @@ export default function WrestlingLeagueManagementPage() {
                         detailLoading ? (
                           <div className="mt-[var(--s4)]"><span className="working">Loading season detail...</span></div>
                         ) : (
-                        <div className="mt-[var(--s4)] grid gap-[var(--s4)] lg:grid-cols-2">
-                          <section>
-                            <h3 className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Events</h3>
+                        <div {...hang('mt-[var(--s4)] grid gap-[var(--s4)] lg:grid-cols-2', s.lists)}>
+                          <section className={newLook ? s.list : undefined}>
+                            <h3 className="t-command" style={sized('var(--t-sm)')}>Events</h3>
                             {!detailKnown ? detailUnknownLine : detail.events.length === 0 ? (
-                              <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>No events filed for this season.</p>
+                              <p className="t-body mt-[var(--s2)]" style={sized('var(--t-sm)')}>No events filed for this season.</p>
                             ) : (
                               <ul className="mt-[var(--s2)] space-y-[var(--s2)]">
                                 {detail.events.map((event) => (
-                                  <li key={event.event_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                  <li key={event.event_id} className="t-body" style={sized('var(--t-sm)')}>
                                     {formatGymDateNumeric(event.event_date)} — {event.event_name}
                                     {event.location ? ` (${event.location})` : ''} · {event.status}
                                   </li>
@@ -525,16 +534,16 @@ export default function WrestlingLeagueManagementPage() {
                             </div>
                           </section>
 
-                          <section>
-                            <h3 id="roster-heading" className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Roster</h3>
+                          <section className={newLook ? s.list : undefined}>
+                            <h3 id="roster-heading" className="t-command" style={sized('var(--t-sm)')}>Roster</h3>
                             {/* Active members and the inactive ones apart (N8-03-Q1 A): an inactive
                                 member is history, not a current competitor, and stays listed as such. */}
                             {!detailKnown ? detailUnknownLine : activeRoster.length === 0 ? (
-                              <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>No active athletes on this season roster.</p>
+                              <p className="t-body mt-[var(--s2)]" style={sized('var(--t-sm)')}>No active athletes on this season roster.</p>
                             ) : (
                               <ul className="mt-[var(--s2)] space-y-[var(--s2)]" aria-labelledby="roster-heading">
                                 {activeRoster.map((entry) => (
-                                  <li key={entry.entry_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                  <li key={entry.entry_id} className="t-body" style={sized('var(--t-sm)')}>
                                     <span className="inline-flex flex-wrap items-center gap-[var(--s2)]">
                                       {entry.athlete_name} · {entry.status}
                                       <button type="button" className="btn btn--ghost" disabled={busy}
@@ -548,10 +557,10 @@ export default function WrestlingLeagueManagementPage() {
                             )}
                             {detailKnown && inactiveRoster.length > 0 && (
                               <div className="mt-[var(--s3)]">
-                                <h4 id="roster-inactive-heading" className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Inactive</h4>
+                                <h4 id="roster-inactive-heading" className="t-command" style={sized('var(--t-sm)')}>Inactive</h4>
                                 <ul className="mt-[var(--s2)] space-y-[var(--s2)]" aria-labelledby="roster-inactive-heading">
                                   {inactiveRoster.map((entry) => (
-                                    <li key={entry.entry_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                    <li key={entry.entry_id} className="t-body" style={sized('var(--t-sm)')}>
                                       <span className="inline-flex flex-wrap items-center gap-[var(--s2)]">
                                         {entry.athlete_name} · inactive
                                         <button type="button" className="btn btn--ghost" disabled={busy}

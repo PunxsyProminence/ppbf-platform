@@ -5,6 +5,9 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../AwayDays.module.css';
 
 // External competition minimal skeleton (owner decision 2026-08-15: build
 // both competition skeletons deliberately skeletal). Competition and entry
@@ -86,6 +89,12 @@ function formForEntry(entry: EntryRow) {
 }
 
 export default function ExternalCompetitionPlatformPage() {
+  // The page's own drawing in the new look: tickets under the strap of the van's sun visor. One page, two drawings: the
+  // reads, the writes, the refusals and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('awayDays') === 'new';
+  const hang = (old: string, van: string, paper = false) =>
+    newLook ? { className: van, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const sized = (fontSize: string) => (newLook ? undefined : { fontSize });
   const [competitions, setCompetitions] = useState<CompetitionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -372,10 +381,10 @@ export default function ExternalCompetitionPlatformPage() {
           athletes and who is entered. Records and roster work, which is the
           office's stated purpose -- the training itself is the floor's. */}
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="space-y-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s6)]">
+        <div {...hang('mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', s.room)}>
+          <header {...hang('space-y-[var(--s4)] border-b-2 border-[color:var(--brass-700)] pb-[var(--s6)]', s.top)}>
             <p className="t-eyebrow tracking-[0.18em]">Operations Workspace</p>
-            <h1 className="t-command" style={{ fontSize: 'var(--t-2xl)' }}>External Competition</h1>
+            <h1 className="t-command" style={sized('var(--t-2xl)')}>External Competition</h1>
             <p className="t-body max-w-[80ch]">
               Minimal skeleton by owner decision: competition and entry records only.
               Federation integration, result sync, brackets, travel, and compliance checklists
@@ -394,16 +403,16 @@ export default function ExternalCompetitionPlatformPage() {
             </div>
           )}
 
-          <section className="mt-[var(--s6)]">
-            <div className="flex flex-wrap items-center gap-[var(--s3)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Competitions</h2>
+          <section {...hang('mt-[var(--s6)]', s.trips)}>
+            <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.visor)}>
+              <h2 {...hang('t-command', s.name)} style={sized('var(--t-lg)')}>Competitions</h2>
               <button type="button" className="btn" onClick={() => setShowForm((current) => !current)}>
                 {showForm ? 'Close form' : 'Add competition'}
               </button>
             </div>
 
             {showForm && (
-              <div className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]">
+              <div {...hang('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]', s.blank, true)}>
                 <div className="grid gap-[var(--s3)] md:grid-cols-2">
                   <div className="field">
                     <label className="t-label" htmlFor="competition-name">Competition name</label>
@@ -439,30 +448,30 @@ export default function ExternalCompetitionPlatformPage() {
                 <span className="working">Loading competitions...</span>
               </div>
             ) : competitionsFailed ? (
-              <div className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)]">
+              <div {...hang('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)]', s.none, true)}>
                 <div className="empty">
                   <div className="empty-title">Could not load competitions</div>
                   <p className="empty-msg mx-auto">The list could not be read just now. Reload to try again.</p>
                 </div>
               </div>
             ) : competitions.length === 0 ? (
-              <div className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)]">
+              <div {...hang('mat-leather mt-[var(--s4)] rounded-[var(--r-lg)]', s.none, true)}>
                 <div className="empty">
                   <div className="empty-title">No competitions on record</div>
                   <p className="empty-msg mx-auto">When the gym enters an outside meet or tournament, it gets filed here.</p>
                 </div>
               </div>
             ) : (
-              <ul className="mt-[var(--s4)] space-y-[var(--s3)]">
+              <ul {...hang('mt-[var(--s4)] space-y-[var(--s3)]', s.tickets)}>
                 {competitions.map((competition) => {
                   const badge = COMPETITION_BADGE[competition.status] ?? COMPETITION_BADGE.planned;
                   const selected = competition.competition_id === selectedCompetitionId;
                   return (
-                    <li key={competition.competition_id} className={`mat-leather rounded-[var(--r-lg)] p-[var(--s4)]${selected ? ' mat-leather--raised' : ''}`}>
-                      <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                        <span className="t-body font-semibold text-[color:var(--bone-100)]">{competition.competition_name}</span>
+                    <li key={competition.competition_id} {...hang(`mat-leather rounded-[var(--r-lg)] p-[var(--s4)]${selected ? ' mat-leather--raised' : ''}`, s.ticket, true)}>
+                      <div {...hang('flex flex-wrap items-center gap-[var(--s3)]', s.face)}>
+                        <span {...hang('t-body font-semibold text-[color:var(--bone-100)]', s.what)}>{competition.competition_name}</span>
                         <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{competition.status}</span>
-                        <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
+                        <span {...hang('t-data', s.when)} style={sized('var(--t-xs)')}>
                           {formatGymDateNumeric(competition.competition_date)}
                           {competition.location ? ` · ${competition.location}` : ''}
                           {competition.sanctioning_body ? ` · ${competition.sanctioning_body}` : ''}
@@ -495,16 +504,16 @@ export default function ExternalCompetitionPlatformPage() {
                         entriesLoading ? (
                           <div className="mt-[var(--s4)]"><span className="working">Loading entries...</span></div>
                         ) : (
-                          <div className="mt-[var(--s4)]">
-                            <h3 id="entries-heading" className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Entries</h3>
+                          <div {...hang('mt-[var(--s4)]', s.list)}>
+                            <h3 id="entries-heading" className="t-command" style={sized('var(--t-sm)')}>Entries</h3>
                             {entriesFailed ? (
-                              <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>The entry list could not be loaded just now.</p>
+                              <p className="t-body mt-[var(--s2)]" style={sized('var(--t-sm)')}>The entry list could not be loaded just now.</p>
                             ) : enteredEntries.length === 0 ? (
-                              <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>No athletes entered.</p>
+                              <p className="t-body mt-[var(--s2)]" style={sized('var(--t-sm)')}>No athletes entered.</p>
                             ) : (
                               <ul className="mt-[var(--s2)] space-y-[var(--s2)]" aria-labelledby="entries-heading">
                                 {enteredEntries.map((entry) => (
-                                  <li key={entry.entry_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                  <li key={entry.entry_id} className="t-body" style={sized('var(--t-sm)')}>
                                     <span className="inline-flex flex-wrap items-center gap-[var(--s2)]">
                                       {entry.athlete_name} · {entry.status}
                                       {entry.result && (
@@ -534,7 +543,7 @@ export default function ExternalCompetitionPlatformPage() {
                                     {resultFor === entry.entry_id && (
                                       <span className="mt-[var(--s2)] grid gap-[var(--s2)] md:max-w-md">
                                         {resultForm.result === '' && (
-                                          <span role="alert" className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                          <span role="alert" className="t-body" style={sized('var(--t-sm)')}>
                                             The stored result could not be read, so it can&apos;t be corrected here.
                                           </span>
                                         )}
@@ -576,10 +585,10 @@ export default function ExternalCompetitionPlatformPage() {
                                 the entry, and the server clears that result and lesson when it does. */}
                             {!entriesFailed && withdrawnEntries.length > 0 && (
                               <div className="mt-[var(--s3)]">
-                                <h3 id="withdrawn-heading" className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Withdrawn</h3>
+                                <h3 id="withdrawn-heading" className="t-command" style={sized('var(--t-sm)')}>Withdrawn</h3>
                                 <ul className="mt-[var(--s2)] space-y-[var(--s2)]" aria-labelledby="withdrawn-heading">
                                   {withdrawnEntries.map((entry) => (
-                                    <li key={entry.entry_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                    <li key={entry.entry_id} className="t-body" style={sized('var(--t-sm)')}>
                                       <span className="inline-flex flex-wrap items-center gap-[var(--s2)]">
                                         {entry.athlete_name} · withdrawn
                                         {entry.result && (

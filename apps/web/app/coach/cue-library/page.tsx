@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
+
+import s from './CueBoxes.module.css';
 
 // The cue library (register module 114, owner decision 2026-08-16): the
 // cues coaches already wrote into drill records, browsable as a library
@@ -26,6 +29,8 @@ interface CueRow {
 const FOCUS_TYPES = ['external', 'internal', 'analogy', 'constraint', 'unspecified'] as const;
 
 export default function CueLibraryPage() {
+  // The new look (CueBoxes.module.css) is the same page in other clothes: a card box for each family of cues.
+  const newLook = useRoomLook('bookshelf') === 'new';
   const [cues, setCues] = useState<CueRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -74,17 +79,17 @@ export default function CueLibraryPage() {
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
+        <div className={newLook ? s.room : 'mx-auto w-full max-w-4xl'}>
           <header className="mb-[var(--s5)]">
-            <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Cue Library</h1>
+            {newLook ? null : <p className="t-eyebrow">Coach Workspace</p>}
+            <h1 className={newLook ? undefined : 't-command mt-[var(--s3)]'} style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Cue Library</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Every coaching cue written into the active drill library, searchable in one place.
               Read-only: cues are authored on their drills, where the cue-family discipline lives.
             </p>
           </header>
 
-          <div className="mb-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2">
+          <div {...(newLook ? { className: s.find, 'data-paper': true } : { className: 'mb-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2' })}>
             <div className="field">
               <label className="t-label" htmlFor="cue-search">Search</label>
               <input id="cue-search" className="input" value={search} placeholder="Cue text, family, or drill name…"
@@ -127,13 +132,13 @@ export default function CueLibraryPage() {
               </div>
             </div>
           ) : (
-            <div className="space-y-[var(--s4)]">
+            <div className={newLook ? s.boxes : 'space-y-[var(--s4)]'}>
               {families.map(([family, familyCues]) => (
-                <section key={family} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{family}</h2>
-                  <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
+                <section key={family} className={newLook ? s.box : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]'}>
+                  <h2 {...(newLook ? { className: s.label, 'data-paper': true } : { className: 't-command', style: { fontSize: 'var(--t-md)' } })}>{family}</h2>
+                  <ul className={newLook ? s.cards : 'mt-[var(--s3)] space-y-[var(--s3)]'}>
                     {familyCues.map((cue) => (
-                      <li key={cue.cue_id}>
+                      <li key={cue.cue_id} {...(newLook ? { className: s.card, 'data-paper': true } : {})}>
                         <p className="t-body font-semibold text-[color:var(--bone-100)]">&ldquo;{cue.cue_text}&rdquo;</p>
                         {/* The drill's name opens that drill in the Drill Library
                             (lane AS-11, app scrub CF-23; Q6 = A). Until

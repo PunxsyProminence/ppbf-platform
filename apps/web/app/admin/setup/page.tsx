@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
 import GymTvPanel from '@/components/GymTvPanel';
+import RoomSwitch from '@/components/look/RoomSwitch';
 import { readGymSetupStatus, type SetupLineState } from '@/src/server/pilot/gymSetupStatus';
 import { requirePageRole } from '@/src/server/pilot/pageGuard';
 
@@ -39,8 +40,10 @@ export default async function GymSetupPage() {
   const lines = await readGymSetupStatus(principal.organizationId);
   const left = lines.filter((line) => line.state === 'to_do' || line.state === 'unavailable').length;
 
-  return (
-    <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
+  /* The same page twice. In the new look its words and controls are the size the gym floor's are (data-surface="kiosk"),
+     and a step's name stays larger than what is said under it. */
+  const draw = (large: boolean) => (
+    <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]" data-surface={large ? 'kiosk' : undefined}>
       <div className="mx-auto w-full max-w-4xl space-y-[var(--s5)] px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
         <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
           <p className="t-eyebrow">Gym Setup</p>
@@ -61,7 +64,7 @@ export default async function GymSetupPage() {
             >
               <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                 <div className="max-w-2xl">
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{line.title}</h2>
+                  <h2 className="t-command" style={{ fontSize: large ? 'var(--t-lg)' : 'var(--t-md)' }}>{line.title}</h2>
                   <p className="t-body mt-[var(--s2)]">{line.detail}</p>
                 </div>
                 <span className={STATE_STAMP[line.state]}>{STATE_LABEL[line.state]}</span>
@@ -86,4 +89,6 @@ export default async function GymSetupPage() {
       </div>
     </main>
   );
+
+  return <RoomSwitch room="house" old={draw(false)} rebuilt={draw(true)} />;
 }

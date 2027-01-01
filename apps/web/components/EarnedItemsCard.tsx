@@ -14,6 +14,7 @@ import {
   readRecognitionPage,
   type RecognitionCursor,
 } from './recognitionPages';
+import b from './KitBench.module.css';
 
 /**
  * ONE ATHLETE'S EARNED PAGE, AS A CARD (lane FLOORCARD, FC-1b; plan
@@ -150,11 +151,89 @@ const CONTROL =
 const TICK = 'h-[28px] w-[28px] shrink-0 accent-[color:var(--brass-600)]';
 
 /**
+ * WHAT EACH PART OF THE CARD WEARS. One card, two drawings: the words, the controls and what they send are the same
+ * lines below. PLAIN is the card on its own; STALL is the Locker pages' changing-room stall (KitBench.module.css),
+ * lined with the finish, where what is out hangs from the rail and what is in the bag hangs there in a kit bag.
+ */
+interface Wear {
+  readonly card: (finish: LockerFinish) => string;
+  readonly part: string;
+  readonly partHeading: string;
+  readonly section: string;
+  readonly heading: string;
+  readonly list: string;
+  readonly item: (out: boolean | undefined) => string;
+  readonly detail: string;
+  readonly state: string;
+  readonly control: string;
+  readonly tick: string;
+  readonly finish: string;
+  readonly pinned: string;
+  readonly finishes?: string;
+  readonly choice: (finish: LockerFinish) => string;
+  readonly radio: string;
+  readonly small: string;
+  readonly pin: string;
+  readonly slip: string;
+  readonly blank: string;
+  /** Paper of the room's own: dark ink on it (app/house-look.css). */
+  readonly paper?: true;
+}
+
+const PLAIN: Wear = {
+  card: () => 'space-y-[var(--s5)]',
+  part: SECTION,
+  partHeading: HEADING,
+  section: SECTION,
+  heading: HEADING,
+  list: 'space-y-[var(--s2)]',
+  item: () => ITEM,
+  detail: DETAIL,
+  state: DETAIL,
+  control: CONTROL,
+  tick: TICK,
+  finish: DETAIL,
+  pinned: DETAIL,
+  choice: () => CONTROL,
+  radio: TICK,
+  small: HEADING,
+  pin: 'mt-[var(--s2)] block min-h-[var(--tap)] w-full rounded-[var(--r-md)] bg-[rgba(0,0,0,.3)] px-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]',
+  slip: DETAIL,
+  blank: 'text-[length:var(--t-md)] text-[color:var(--bone-300)]',
+};
+
+const LINING: Readonly<Record<LockerFinish, string>> = { plank: b.plank, canvas: b.canvas, hide: b.hide, brass: b.brass };
+const STALL: Wear = {
+  card: (finish) => `${b.stall} ${LINING[finish]}`,
+  part: b.card,
+  partHeading: b.cardName,
+  section: b.rail,
+  heading: b.board,
+  list: b.pegs,
+  item: (out) => `${b.thing} ${out === undefined ? b.older : out ? b.out : b.bagged}`,
+  detail: b.detail,
+  state: b.state,
+  control: b.control,
+  tick: b.switch,
+  finish: b.finish,
+  pinned: b.pinned,
+  finishes: b.finishes,
+  choice: (finish) => `${b.swatch} ${LINING[finish]}`,
+  radio: b.dot,
+  small: b.small,
+  pin: `select ${b.pin}`,
+  slip: b.slip,
+  blank: b.slip,
+  paper: true,
+};
+
+/**
  * An item with its choice. `out` undefined means the item takes no choice (an
  * older recognition read by "Show older": the read gives choices to the newest
  * page only), so it says neither.
  */
-function ChosenItem({ out, onFlip, recognitionId, children }: {
+function ChosenItem({ wear, out, onFlip, recognitionId, children }: {
+  readonly wear: Wear;
   readonly out: boolean | undefined;
   readonly onFlip?: (out: boolean) => void;
   readonly recognitionId?: string;
@@ -162,15 +241,15 @@ function ChosenItem({ out, onFlip, recognitionId, children }: {
 }) {
   const id = useId();
   return (
-    <li className={ITEM} data-recognition-id={recognitionId} tabIndex={recognitionId ? -1 : undefined}>
+    <li className={wear.item(out)} data-paper={wear.paper} data-recognition-id={recognitionId} tabIndex={recognitionId ? -1 : undefined}>
       <span id={`${id}-what`}>{children}</span>
-      {out === undefined ? null : <span className={DETAIL}>{out ? 'Out' : 'In the bag'}</span>}
+      {out === undefined ? null : <span className={wear.state}>{out ? 'Out' : 'In the bag'}</span>}
       {out !== undefined && onFlip ? (
-        <label className={CONTROL}>
+        <label className={wear.control}>
           <input
             type="checkbox"
             role="switch"
-            className={TICK}
+            className={wear.tick}
             checked={out}
             aria-labelledby={`${id}-what ${id}-switch`}
             onChange={() => onFlip(!out)}
@@ -183,7 +262,8 @@ function ChosenItem({ out, onFlip, recognitionId, children }: {
 }
 
 /** The finish and the pin, for every reader; with `choices`, the athlete's pickers. Words PROPOSED. */
-function LockerPart({ earned, isFamily, choices }: {
+function LockerPart({ wear, earned, isFamily, choices }: {
+  readonly wear: Wear;
   readonly earned: EarnedItemsPayload;
   readonly isFamily: boolean;
   readonly choices?: LockerChoiceControls;
@@ -195,23 +275,23 @@ function LockerPart({ earned, isFamily, choices }: {
   const pinOptions = pinnable && pin && !pinnable.some((goal) => goal.goal_id === pin.goal_id) ? [...pinnable, pin] : pinnable ?? [];
   const byName = [...(earned.finishes_unlocked ?? ['plank'])].sort((a, b) => FINISH_NAMES[a].localeCompare(FINISH_NAMES[b]));
   return (
-    <section className={SECTION} aria-labelledby={`${id}-locker`}>
-      <h2 id={`${id}-locker`} className={HEADING}>{isFamily ? 'Their Locker' : 'Your Locker'}</h2>
-      <p className={DETAIL}>{`Locker finish: ${FINISH_NAMES[finish]}`}</p>
-      {pin ? <p className={DETAIL}>{`${pin.reached ? 'Pinned goal' : 'Working toward'}: ${pin.title}`}</p> : null}
+    <section className={wear.part} data-paper={wear.paper} aria-labelledby={`${id}-locker`}>
+      <h2 id={`${id}-locker`} className={wear.partHeading}>{isFamily ? 'Their Locker' : 'Your Locker'}</h2>
+      <p className={wear.finish}>{`Locker finish: ${FINISH_NAMES[finish]}`}</p>
+      {pin ? <p className={wear.pinned}>{`${pin.reached ? 'Pinned goal' : 'Working toward'}: ${pin.title}`}</p> : null}
       {choices ? (
         <>
-          <p className={DETAIL}>
+          <p className={wear.detail}>
             These change only how your Locker looks. Everything you earned stays here, and anyone who can open your
             Locker sees it the same way.
           </p>
-          <fieldset role="radiogroup" aria-labelledby={`${id}-finish`} aria-describedby={earned.finish_waiting ? `${id}-waiting` : undefined}>
-            <legend id={`${id}-finish`} className={HEADING}>Locker finish</legend>
+          <fieldset className={wear.finishes} role="radiogroup" aria-labelledby={`${id}-finish`} aria-describedby={earned.finish_waiting ? `${id}-waiting` : undefined}>
+            <legend id={`${id}-finish`} className={wear.small}>Locker finish</legend>
             {byName.map((option) => (
-              <label key={option} className={CONTROL}>
+              <label key={option} className={wear.choice(option)}>
                 <input
                   type="radio"
-                  className={TICK}
+                  className={wear.radio}
                   name={`${id}-finish-choice`}
                   value={option}
                   checked={finish === option}
@@ -224,16 +304,16 @@ function LockerPart({ earned, isFamily, choices }: {
                 {FINISH_NAMES[option]}
               </label>
             ))}
-            {earned.finish_waiting ? <p id={`${id}-waiting`} className={DETAIL}>Comes back if the award it needs is restored.</p> : null}
+            {earned.finish_waiting ? <p id={`${id}-waiting`} className={wear.detail}>Comes back if the award it needs is restored.</p> : null}
           </fieldset>
           {pinnable === null ? null : pinOptions.length === 0 ? (
-            <p className={DETAIL}>No goal in your own words to pin yet.</p>
+            <p className={wear.detail}>No goal in your own words to pin yet.</p>
           ) : (
             <div>
-              <label htmlFor={`${id}-pin`} className={HEADING}>Pinned goal</label>
+              <label htmlFor={`${id}-pin`} className={wear.small}>Pinned goal</label>
               <select
                 id={`${id}-pin`}
-                className="mt-[var(--s2)] block min-h-[var(--tap)] w-full rounded-[var(--r-md)] bg-[rgba(0,0,0,.3)] px-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]"
+                className={wear.pin}
                 value={pin?.goal_id ?? ''}
                 aria-describedby={`${id}-pin-seen`}
                 onChange={(event) => choices.onPin(event.target.value || null)}
@@ -242,7 +322,7 @@ function LockerPart({ earned, isFamily, choices }: {
                 {pinOptions.map((goal) => <option key={goal.goal_id} value={goal.goal_id}>{goal.title}</option>)}
               </select>
               {/* App Overwatch's words (PR 2943, comment 7897710523): who can see the pinned words. */}
-              <p id={`${id}-pin-seen`} className={DETAIL}>Your coaches and a linked parent can see a pinned goal.</p>
+              <p id={`${id}-pin-seen`} className={wear.detail}>Your coaches and a linked parent can see a pinned goal.</p>
             </div>
           )}
         </>
@@ -306,6 +386,7 @@ export default function EarnedItemsCard({
   audience,
   onRefused,
   choices,
+  stall = false,
 }: {
   readonly earned: EarnedItemsPayload;
   readonly audience: EarnedAudience;
@@ -317,7 +398,10 @@ export default function EarnedItemsCard({
    * removed meanwhile must not keep the child's card), as it does for its own refused read.
    */
   readonly onRefused?: () => void;
+  /** Drawn as the Locker pages' changing-room stall. The page chooses its look; the card says and does the same in both. */
+  readonly stall?: boolean;
 }) {
+  const wear = stall ? STALL : PLAIN;
   const isFamily = audience === 'family';
   const milestones = listedMilestones(earned.milestones);
 
@@ -404,42 +488,43 @@ export default function EarnedItemsCard({
 
   if (nothingYet) {
     const line = (
-      <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+      <p className={wear.blank} data-paper={wear.paper}>
         {/* PROPOSED wording. */}
         {isFamily ? 'Nothing here yet.' : 'Nothing here yet. What you earn in this gym shows up here.'}
       </p>
     );
     return (
-      <div className="space-y-[var(--s5)]">
-        <LockerPart earned={earned} isFamily={isFamily} choices={choices} />
+      <div className={wear.card(earned.finish ?? 'plank')}>
+        <LockerPart wear={wear} earned={earned} isFamily={isFamily} choices={choices} />
         {line}
       </div>
     );
   }
 
   return (
-    <div className="space-y-[var(--s5)]">
-      <LockerPart earned={earned} isFamily={isFamily} choices={choices} />
+    <div className={wear.card(earned.finish ?? 'plank')}>
+      <LockerPart wear={wear} earned={earned} isFamily={isFamily} choices={choices} />
       {view.items.length > 0 && (
-        <section className={SECTION} aria-labelledby="earned-recognitions">
+        <section className={wear.section} aria-labelledby="earned-recognitions">
           {/* What a coach said comes first: the one thing here a person said to them (AthleteAchievements). */}
           {/* The panel's own heading and signature (AthleteAchievements.tsx). */}
-          <h2 id="earned-recognitions" className={HEADING}>
+          <h2 id="earned-recognitions" className={wear.heading}>
             {isFamily ? 'What the coaches have said' : 'What your coaches have said'}
           </h2>
-          <ul ref={wallRef} className="space-y-[var(--s2)]" role="list">
+          <ul ref={wallRef} className={wear.list} role="list">
             {view.items.map((recognition) => {
               const phrase = recognitionPhrase(recognition.kind);
               return (
                 <ChosenItem
+                  wear={wear}
                   key={recognition.recognition_id}
                   recognitionId={recognition.recognition_id}
                   out={outById.get(recognition.recognition_id)}
                   onFlip={flip('recognition', recognition.recognition_id)}
                 >
                   {isFamily ? phrase?.family ?? recognition.kind : phrase?.said ?? recognition.kind}
-                  {recognition.note ? <span className={DETAIL}>“{recognition.note}”</span> : null}
-                  <span className={DETAIL}>
+                  {recognition.note ? <span className={wear.detail}>“{recognition.note}”</span> : null}
+                  <span className={wear.detail}>
                     — {recognition.coach_display_name}, {instantDay(recognition.created_at)}
                   </span>
                 </ChosenItem>
@@ -448,11 +533,11 @@ export default function EarnedItemsCard({
           </ul>
           {wallNext && (
             <>
-              <p className={DETAIL}>
+              <p className={wear.slip} data-paper={wear.paper}>
                 {/* PROPOSED wording. */}
                 The newest are shown here. Older ones are still kept.
               </p>
-              {olderState === 'failed' && <p className={DETAIL}>Older ones could not be read just now.</p>}
+              {olderState === 'failed' && <p className={wear.slip} data-paper={wear.paper}>Older ones could not be read just now.</p>}
               <button
                 type="button"
                 className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
@@ -463,18 +548,18 @@ export default function EarnedItemsCard({
               </button>
             </>
           )}
-          {olderShown && !restarted ? <p role="status" className={DETAIL}>Older ones are shown.</p> : null}
+          {olderShown && !restarted ? <p role="status" className={wear.slip} data-paper={wear.paper}>Older ones are shown.</p> : null}
         </section>
       )}
 
       {earned.one_percent_club.length > 0 && (
-        <section className={SECTION} aria-labelledby="earned-one-percent">
-          <h2 id="earned-one-percent" className={HEADING}>1% Club</h2>
-          <ul className="space-y-[var(--s2)]" role="list">
+        <section className={wear.section} aria-labelledby="earned-one-percent">
+          <h2 id="earned-one-percent" className={wear.heading}>1% Club</h2>
+          <ul className={wear.list} role="list">
             {earned.one_percent_club.map((membership) => (
-              <ChosenItem key={membership.nomination_id} out={membership.out ?? true} onFlip={flip('one_percent_club', membership.nomination_id)}>
+              <ChosenItem wear={wear} key={membership.nomination_id} out={membership.out ?? true} onFlip={flip('one_percent_club', membership.nomination_id)}>
                 1% Club
-                <span className={DETAIL}>
+                <span className={wear.detail}>
                   {joined(
                     SOURCE_WORDS[membership.source],
                     membership.milestone_key ? milestoneWords(membership.milestone_key, audience) : null,
@@ -488,14 +573,14 @@ export default function EarnedItemsCard({
       )}
 
       {earned.goals_reached.length > 0 && (
-        <section className={SECTION} aria-labelledby="earned-goals">
-          <h2 id="earned-goals" className={HEADING}>Goals reached</h2>
-          <ul className="space-y-[var(--s2)]" role="list">
+        <section className={wear.section} aria-labelledby="earned-goals">
+          <h2 id="earned-goals" className={wear.heading}>Goals reached</h2>
+          <ul className={wear.list} role="list">
             {earned.goals_reached.map((goal) => (
-              <ChosenItem key={goal.goal_id} out={goal.out ?? true} onFlip={flip('goal', goal.goal_id)}>
+              <ChosenItem wear={wear} key={goal.goal_id} out={goal.out ?? true} onFlip={flip('goal', goal.goal_id)}>
                 {goal.title}
-                {goal.why_it_matters ? <span className={DETAIL}>{goal.why_it_matters}</span> : null}
-                <span className={DETAIL}>{instantDay(goal.reached_at)}</span>
+                {goal.why_it_matters ? <span className={wear.detail}>{goal.why_it_matters}</span> : null}
+                <span className={wear.detail}>{instantDay(goal.reached_at)}</span>
               </ChosenItem>
             ))}
           </ul>
@@ -503,14 +588,14 @@ export default function EarnedItemsCard({
       )}
 
       {milestones.length > 0 && (
-        <section className={SECTION} aria-labelledby="earned-milestones">
-          <h2 id="earned-milestones" className={HEADING}>Milestones</h2>
-          <ul className="space-y-[var(--s2)]" role="list">
+        <section className={wear.section} aria-labelledby="earned-milestones">
+          <h2 id="earned-milestones" className={wear.heading}>Milestones</h2>
+          <ul className={wear.list} role="list">
             {milestones.map((milestone) => (
-              <ChosenItem key={milestone.milestone_key} out={milestone.out ?? true} onFlip={flip('milestone', milestone.milestone_key)}>
+              <ChosenItem wear={wear} key={milestone.milestone_key} out={milestone.out ?? true} onFlip={flip('milestone', milestone.milestone_key)}>
                 {milestoneWords(milestone.milestone_key, audience)}
-                {milestone.note ? <span className={DETAIL}>“{milestone.note}”</span> : null}
-                <span className={DETAIL}>
+                {milestone.note ? <span className={wear.detail}>“{milestone.note}”</span> : null}
+                <span className={wear.detail}>
                   {joined(
                     markedBy(milestone.awarded_by_role, milestone.coach_display_name, audience),
                     instantDay(milestone.awarded_at),
@@ -523,13 +608,13 @@ export default function EarnedItemsCard({
       )}
 
       {earned.session_seals.length > 0 && (
-        <section className={SECTION} aria-labelledby="earned-sessions">
-          <h2 id="earned-sessions" className={HEADING}>Sessions</h2>
-          <ul className="space-y-[var(--s2)]" role="list">
+        <section className={wear.section} aria-labelledby="earned-sessions">
+          <h2 id="earned-sessions" className={wear.heading}>Sessions</h2>
+          <ul className={wear.list} role="list">
             {earned.session_seals.map((seal) => (
-              <ChosenItem key={seal.sessions} out={seal.out ?? true} onFlip={flip('session_seal', String(seal.sessions))}>
+              <ChosenItem wear={wear} key={seal.sessions} out={seal.out ?? true} onFlip={flip('session_seal', String(seal.sessions))}>
                 {sealWords(seal.sessions, audience)}
-                <span className={DETAIL}>{formatCalendarDay(seal.earned_on)}</span>
+                <span className={wear.detail}>{formatCalendarDay(seal.earned_on)}</span>
               </ChosenItem>
             ))}
           </ul>

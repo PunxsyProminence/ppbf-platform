@@ -1,0 +1,109 @@
+/* LOAD GYM CONTENT: a crate being unpacked. How to have a workout packed is the card nailed to its lid, the files go in on
+   the crate's own shipping label, and what is in them is checked off on the packing list before anything is put away.
+   A PLAN AND WHAT WAS LOADED ARE NEVER ON THE SAME PAPER: the list is a dashed flimsy until it is applied, and a clean
+   sheet under a green plate after. The parts of the list draw themselves the same in both looks (UnitList, NewIds), so
+   they are found here by where they stand. Drawn here; no photograph, no logo, no count that is not the page's. Buttons,
+   fields, tags and stamps are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 56px 40px; max-width: 1360px; margin: 0 auto; padding: 32px clamp(14px, 3vw, 40px) 56px; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, textarea, summary) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
+.lid, .label, .list { overflow-wrap: anywhere; }
+
+@media screen {
+  .top { display: grid; gap: 14px; }
+  .top.top > p { max-width: 900px; margin: 0; font-size: 20px; line-height: 1.5; }
+  :is(.said, .receipt, .lid p) { scroll-margin-block: min(280px, 60vh) min(110px, 22vh); }
+  /* The page itself already keeps the foot bar's height clear. */
+  .room textarea { scroll-margin-block-end: 14px; }
+  @media (max-height: 560px) { .room textarea { scroll-margin-block: 215px 14px; } }
+  .room.room :is(.lid, .label, .list) :is(p, li, label, summary, div, a) { font-size: 20px; line-height: 1.45; }
+  .room.room :is(.lid, .label, .list) :is(p, li, label, summary, a) > span { font-size: 1em; }
+
+  /* The lid, prised off and laid over the crate, whose files its card says are chosen below: two battens across the boards, and a card nailed on. */
+  .lid { position: relative; isolation: isolate; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 18px; margin: 34px 22px 30px; padding: 30px 30px 34px; }
+  .lid::before { content: ''; position: absolute; inset: -34px -22px -30px; z-index: -1; background: radial-gradient(circle, #1d130b 0 3px, #cfcabd 3px 5px, transparent 6px) 11px 6px / calc(100% - 22px) 100% repeat-x, linear-gradient(#a97b4b, #7d5230) 0 0 / 100% 24px no-repeat, linear-gradient(#a97b4b, #7d5230) 0 100% / 100% 22px no-repeat, linear-gradient(rgb(255 214 150 / .3), rgb(255 214 150 / .2)), #8a5c37 url('/class-board/wood-wall.webp') center / 700px; background-size: 78px 12px, 100% 24px, 100% 22px, auto, 700px; background-repeat: repeat-x, no-repeat, no-repeat, repeat, repeat; box-shadow: 0 0 0 3px #1d1008, 0 16px 22px rgb(0 0 0 / .65); }
+  .lid::after { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 16px 16px, #1d130b 0 2px, #a9ad9d 3px 6px, transparent 7px), radial-gradient(circle at calc(100% - 16px) 16px, #1d130b 0 2px, #a9ad9d 3px 6px, transparent 7px), radial-gradient(circle at 16px calc(100% - 16px), #1d130b 0 2px, #a9ad9d 3px 6px, transparent 7px), radial-gradient(circle at calc(100% - 16px) calc(100% - 16px), #1d130b 0 2px, #a9ad9d 3px 6px, transparent 7px), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .26), 0 5px 9px rgb(0 0 0 / .5); }
+  .lid > :is(h2, p, ol) { max-width: 100%; margin: 0; }
+  .lid > h2 { padding: 6px 0 0; font-size: 28px; }
+  .lid > ol { display: grid; gap: 8px; padding-left: 30px; }
+  .lid > ol > li::marker { font-family: var(--head); font-size: 24px; }
+  .lid > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; }
+  .lid textarea { width: 100%; height: min(300px, 33vh); padding: 12px 14px; font: 400 19.5px/1.4 var(--typed); }
+
+  /* The crate: rough boards between two corner posts, wood wool spilling over the top, and its label pasted on. */
+  .crate { position: relative; align-self: start; margin-top: 40px; padding: 62px 44px 46px; background: radial-gradient(circle at 50% 50%, #cfcabd 0 3px, #1d130b 4px 5px, transparent 6px) 0 0 / 30px 72px repeat-y, radial-gradient(circle at 50% 50%, #cfcabd 0 3px, #1d130b 4px 5px, transparent 6px) 100% 0 / 30px 72px repeat-y, linear-gradient(90deg, #a97b4b, #7d5230 26px, #3a2213 29px, transparent 30px calc(100% - 30px), #3a2213 calc(100% - 29px), #7d5230 calc(100% - 26px), #a97b4b), repeating-linear-gradient(transparent 0 92px, #1d1008 92px 98px), linear-gradient(rgb(255 214 150 / .26), rgb(255 214 150 / .12)), #7d5230 url('/class-board/wood-wall.webp') center / 900px; box-shadow: 0 0 0 3px #1d1008, 0 20px 26px rgb(0 0 0 / .7); }
+  .crate::before { content: ''; position: absolute; inset: -34px 26px auto; height: 58px; background: repeating-radial-gradient(ellipse 44px 30px at 22px 34px, transparent 0 14px, rgb(110 74 24 / .8) 15px 16px, rgb(255 242 196 / .9) 17px 19px, transparent 20px 23px) 0 0 / 67px 100%, repeating-radial-gradient(ellipse 60px 26px at 58px 6px, transparent 0 11px, rgb(120 84 30 / .75) 12px 13px, rgb(248 224 156 / .9) 14px 16px, transparent 17px 21px) 13px 0 / 91px 100%, repeating-radial-gradient(ellipse 30px 40px at 10px 50px, transparent 0 9px, rgb(120 84 30 / .6) 10px, rgb(250 230 170 / .8) 11px 13px, transparent 14px 18px) 29px 0 / 53px 100%, linear-gradient(#e0c17c, #b98f48); clip-path: polygon(0 66%, 1.5% 48%, 4% 52%, 5% 34%, 8% 38%, 10% 22%, 13% 30%, 15% 14%, 19% 20%, 21% 8%, 25% 22%, 28% 12%, 31% 26%, 34% 16%, 37% 20%, 40% 4%, 44% 16%, 47% 10%, 50% 22%, 53% 12%, 57% 18%, 60% 6%, 64% 20%, 67% 12%, 70% 24%, 73% 10%, 77% 18%, 80% 14%, 83% 30%, 86% 20%, 89% 34%, 92% 28%, 94% 46%, 97% 42%, 100% 66%, 99% 84%, 95% 78%, 92% 92%, 88% 84%, 83% 97%, 78% 86%, 72% 98%, 67% 88%, 61% 96%, 55% 87%, 49% 99%, 43% 88%, 37% 96%, 31% 86%, 25% 98%, 19% 87%, 13% 95%, 8% 84%, 3% 90%); }
+  .label { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 22px; padding: 26px 26px 30px; border: 5px solid #17100b; outline: 6px solid #f6f2e6; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 0 0 6px #f6f2e6, 0 8px 12px 6px rgb(0 0 0 / .45); }
+  .label > :is(div, ul, section, p) { width: 100%; margin: 0; }
+  .label > div:first-child { display: grid; gap: 10px; }
+  .room.room .label > div:first-child > label { font: 400 26px/1.2 var(--head); letter-spacing: .02em; }
+  .label input { width: 100%; height: auto; min-height: 68px; padding: 6px; font: 700 19.5px/1.3 var(--font-body); }
+  .label input::file-selector-button { min-height: 55px; margin-right: 12px; padding: 0 16px; border: 0; background: #17100b; color: #fff4d9; font: 400 20px/1 var(--head); letter-spacing: .02em; }
+  .label ul { display: grid; gap: 0; padding: 0; list-style: none; }
+  .label li { margin: 0; padding: 11px 0 9px; border: 0; border-bottom: 2px solid rgb(23 16 11 / .4); }
+  .label li > span:first-child { font-family: var(--typed); }
+  .label section { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 14px; padding: 20px; border: 4px solid #1c5230; background: #e6f0de; }
+  .label section > ul { width: 100%; }
+  .label li > a { display: inline-flex; align-items: center; min-height: 55px; }
+  .said { padding: 16px 18px; border: 3px solid #17100b; border-left: 14px solid #6b2a04; background: #ffe2bf; }
+
+  /* The packing list. */
+  .list { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; padding: 40px clamp(16px, 3vw, 40px) 44px; box-shadow: 0 18px 24px rgb(0 0 0 / .6); }
+  .list > *, .list section > * { margin-block: 0; }
+  .plan { border: 5px dashed #574937; background: #e9dfc6 url('/look/news.webp') 0 0 / 512px; }
+  .done { border: 5px solid #17100b; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
+  .list > h2 { position: relative; isolation: isolate; justify-self: start; padding: 12px 24px 11px; font-size: 32px; scroll-margin-block: min(280px, 60vh) min(46vh, 380px); }
+  .list > h2::before { content: ''; position: absolute; inset: 0; z-index: -1; border: 4px dashed #574937; background: #f6efdc; }
+  .done > h2 { --ink: #fff8e6; }
+  .done > h2::before { border: 4px solid #0c2616; outline: 3px solid #dcefd9; background: #1c5230; }
+  .list section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+  .list h3 { padding-bottom: 8px; border-bottom: 4px solid #17100b; font-size: 26px; }
+  .list section > p { max-width: 980px; }
+  .list ul { margin: 0; padding: 0; list-style: none; }
+  .counts { display: grid; }
+  .room.room .counts > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 20px; margin: 0; padding: 12px 4px 10px; border: 0; border-bottom: 2px solid rgb(23 16 11 / .45); }
+  .counts strong { font: 400 24px/1.25 var(--head); letter-spacing: .01em; }
+  .room.room .counts span { font-family: var(--typed); font-size: 20px; }
+  .list section > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr)); gap: 14px 20px; }
+  .list section > ul > li { min-width: 0; margin: 0; padding: 14px 16px; border: 2px solid #17100b; background: rgb(255 253 244 / .62); }
+  .list section > ul > li > ul { margin-top: 10px; padding: 10px 0 0; border-top: 2px dashed rgb(23 16 11 / .5); }
+  .list section > ul > li > ul ul { padding-left: 18px; }
+  .room .list :is(.blocked, .warned) > ul > li { border-left: 14px solid #6b2a04; }
+  .blocked { padding: 20px; border: 5px solid #6b2a04; background: #ffe2bf; }
+  .room .list .warned > ul > li { border-left-color: #574937; }
+  .list section > ul > li > span:first-child { margin-right: 6px; }
+  .list summary { display: flex; align-items: center; min-height: 58px; padding: 8px 16px; border: 3px solid #17100b; background: #fff8e6; cursor: pointer; font-weight: 700; }
+  .list summary::before { content: ''; flex: none; width: 0; height: 0; margin-right: 14px; border: 9px solid transparent; border-left: 13px solid #a3211a; border-right: 0; }
+  .list details[open] > summary::before { rotate: 90deg; }
+  .list details > section { margin-top: 18px; }
+  .apply { display: grid; justify-items: start; gap: 16px; padding-top: 26px; border-top: 5px solid #17100b; }
+  .apply > button { min-height: 66px; padding-inline: 30px; font-size: 26px; }
+  .receipt { display: grid; gap: 10px; padding: 20px 22px; border: 5px double #1c5230; background: #e6f0de; }
+
+  @media (min-width: 1100px) {
+    .lid > :is(p, ol) { max-width: 980px; }
+    .room.room .counts > li { grid-template-columns: 260px minmax(0, 1fr); align-items: baseline; }
+  }
+  @media (max-width: 620px) {
+    .lid { margin: 26px 8px 24px; padding: 28px 16px 26px; }
+    .lid::before { inset: -26px -14px -24px; }
+    .crate { margin-inline: -6px; padding: 48px 20px 34px; background-size: 14px 72px, 14px 72px, auto, auto, auto, 900px; }
+    .label { padding: 20px 14px 22px; }
+    .label > button, .apply > button { width: 100%; }
+    .list > h2 { padding-inline: 14px; font-size: 26px; }
+    .list section > ul > li { padding-inline: 12px; }
+    .blocked { padding: 14px 10px; }
+    .room .list .blocked > ul > li { border-left-width: 8px; }
+  }
+  /* The narrowest phones: room for the words beside the file button. */
+  @media (max-width: 400px) {
+    .crate { padding-inline: 16px; }
+    .label { padding-inline: 8px; }
+    .label input { padding: 4px; }
+    .label input::file-selector-button { margin-right: 8px; padding: 0 7px; font-size: 19.5px; }
+  }
+}
+@media (forced-colors: active) { .lid, .crate, .label, .list, .said, .receipt { border: 2px solid; } .plan { border-style: dashed; } }
+/* On paper the packing list is a plain list, and a plan is still dashed. */
+@media print { .room { display: block; } .room > * + *, .list > * + * { margin-top: 18px; } .list { padding: 12px; border: 2px solid #000; } .plan { border-style: dashed; } .list li { margin-top: 6px; } .lid textarea { width: 100%; } }

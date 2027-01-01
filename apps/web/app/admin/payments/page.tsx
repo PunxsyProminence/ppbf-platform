@@ -5,6 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from './Envelopes.module.css';
 
 // Payments settings: the "Connect Stripe account" button
 // (docs/PAYMENT_SERVICE_SLOT.md -- "Connecting an account is a button, not a
@@ -55,6 +58,10 @@ const CONNECT_OUTCOMES: Record<string, string> = {
 };
 
 function PaymentsSettings() {
+  // The new look (Envelopes.module.css) is the same page in other clothes.
+  const newLook = useRoomLook('backOffice') === 'new';
+  /** The old drawing's letter sizes; the new look's are in its own sheet. */
+  const size = (fontSize: string) => (newLook ? undefined : { fontSize });
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
@@ -95,10 +102,10 @@ function PaymentsSettings() {
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
+        <div className={newLook ? s.room : 'mx-auto w-full max-w-4xl'}>
           <header className="mb-[var(--s5)]">
-            <p className="t-eyebrow">Revenue</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Payment Accounts</h1>
+            {newLook ? null : <p className="t-eyebrow">Revenue</p>}
+            <h1 className={newLook ? undefined : 't-command mt-[var(--s3)]'} style={size('var(--t-xl)')}>Payment Accounts</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Each lane connects its own Stripe account. Connecting happens on Stripe&rsquo;s side —
               this platform stores only the returned account id, never a key. Nothing charges until
@@ -141,14 +148,14 @@ function PaymentsSettings() {
             </div>
           ) : (
             <>
-              <div className="grid gap-[var(--s4)] md:grid-cols-2">
+              <div className={newLook ? s.pair : 'grid gap-[var(--s4)] md:grid-cols-2'}>
                 {LANES.map(({ lane, label, description }) => {
                   const row = accountFor(lane);
                   const connected = row?.status === 'connected';
                   return (
-                    <section key={lane} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+                    <section key={lane} {...(newLook ? { className: s.envelope, 'data-paper': true } : { className: 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]' })}>
                       <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                        <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>{label}</h2>
+                        <h2 className="t-command" style={size('var(--t-md)')}>{label}</h2>
                         {connected ? (
                           <span className="badge badge--cleared"><i aria-hidden="true">✓</i>connected</span>
                         ) : row?.status === 'disconnected' ? (
@@ -157,9 +164,9 @@ function PaymentsSettings() {
                           <span className="badge badge--monitor"><i aria-hidden="true">◉</i>not connected</span>
                         )}
                       </div>
-                      <p className="t-body mt-[var(--s3)]" style={{ fontSize: 'var(--t-sm)' }}>{description}</p>
+                      <p className="t-body mt-[var(--s3)]" style={size('var(--t-sm)')}>{description}</p>
                       {row && (
-                        <p className="t-data mt-[var(--s3)]" style={{ fontSize: 'var(--t-xs)' }}>
+                        <p className={newLook ? `t-data ${s.account}` : 't-data mt-[var(--s3)]'} style={size('var(--t-xs)')}>
                           Account {row.stripe_account_id}
                           {row.status === 'disconnected' ? ' — revoked from the Stripe dashboard; connect again to resume.' : ''}
                         </p>
@@ -178,9 +185,9 @@ function PaymentsSettings() {
               </div>
 
               {setup && setup.remainingSteps.length > 0 && (
-                <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Remaining setup</h2>
-                  <ol className="t-body mt-[var(--s3)] list-decimal space-y-[var(--s2)] pl-[var(--s5)]" style={{ fontSize: 'var(--t-sm)' }}>
+                <section {...(newLook ? { className: s.slip, 'data-paper': true } : { className: 'mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]' })}>
+                  <h2 className="t-command" style={size('var(--t-sm)')}>Remaining setup</h2>
+                  <ol className="t-body mt-[var(--s3)] list-decimal space-y-[var(--s2)] pl-[var(--s5)]" style={size('var(--t-sm)')}>
                     {setup.remainingSteps.map((step) => (
                       <li key={step}>{step}</li>
                     ))}
@@ -192,7 +199,7 @@ function PaymentsSettings() {
                   secrets) are the platform owner's: they are on System's platform view
                   (lane BT, BOA-13). A gym admin sees only the Remaining setup list. */}
 
-              <p className="t-body mt-[var(--s4)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>
+              <p className="t-body mt-[var(--s4)] text-[color:var(--bone-300)]" style={size('var(--t-sm)')}>
                 To disconnect, use the gym&rsquo;s own Stripe dashboard; the platform is notified and
                 marks the account disconnected. Reconnecting or swapping is this page&rsquo;s button.
               </p>
