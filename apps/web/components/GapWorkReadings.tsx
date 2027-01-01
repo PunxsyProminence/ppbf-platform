@@ -19,7 +19,8 @@ import type { NotCountedReason, PieceOfWork } from '@/src/server/pilot/improveme
 const ROUTE = '/api/pilot/progression/work-readings';
 const TITLE = 'Readings around each piece of work';
 const WINDOW = 'Before: the last 5 readings before the work’s first session. After: the first 5 after its last session. “Readings before and after” counts from the start day instead.';
-const COUNTS = 'A coach’s report counts only where two coaches have marked the same chances often enough, checked over the 84 days before the work.';
+// Why the same session can read differently on the two cards, once and with no number beside it (8282555892).
+const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than in “Readings before and after”.';
 const NO_CHECK = ' This gym has not switched that check on yet, so no report counts.';
 const LEFT_OUT = 'A reading marked “left out” is on or before the latest day this work was chosen, asked for, accepted or recorded, so it is not used.';
 const READ_FAILED = 'The readings around each piece of work could not be read. Close and open to try again.';
@@ -81,7 +82,8 @@ export function pieceWords(piece: PieceOfWork): { title: string; lines: string[]
     ? `${option.name ?? 'An option no longer in the library'}, version ${option.version}${option.demand_level ? `, level ${option.demand_level}` : ''}`
     : 'Option not recorded';
   const without = piece.sessions_without_reading.map((session) => `${days(session.days)}, ${session.phase} the work: no reading, because ${session.reasons.map((reason) => NO_READING[reason]).join(' and ')}`);
-  const sightings = setting?.standing === 'shown_elsewhere' ? setting.sightings.map((each) => `${settingLabel(each.setting)}, on ${day(each.day)}`) : [];
+  // One phrase for both directions: the answer carries no direction, and 7.2 lists none for this route (8282555892).
+  const sightings = setting?.standing === 'shown_elsewhere' ? setting.sightings.map((each) => `in ${settingLabel(each.setting)}, on ${day(each.day)}`) : [];
   return {
     title,
     lines: [
@@ -94,7 +96,7 @@ export function pieceWords(piece: PieceOfWork): { title: string; lines: string[]
       `Sessions counted: ${cost(costs.sessions)}. Minutes recorded: ${cost(costs.minutes)}${costs.minutes.planned === null ? '' : ` (planned ${costs.minutes.planned}, not used)`}.`,
       setting === null ? 'Setting: not known.'
         : setting.standing === 'practice_only' ? 'Setting: in practice only. Not shown the wanted way in another setting on the 2nd to the 6th day after the last session.'
-          : setting.standing === 'shown_elsewhere' ? listed('Setting: shown the wanted way in another setting too', sightings) : 'Setting: not known.',
+          : setting.standing === 'shown_elsewhere' ? `Setting: shown the wanted way ${sightings.join('; ')}.` : 'Setting: not known.',
       ...(piece.holds.length > 0 ? [listed('Training holds', piece.holds.map((hold) => `${HOLD_KINDS[hold.kind ?? ''] ?? 'a hold'}, ${until(hold.from_day, hold.to_day)}`))] : []),
       ...(piece.restrictions.length > 0 ? [listed('Restrictions in force', piece.restrictions.map((each) => until(each.from_day, each.to_day)))] : []),
     ],

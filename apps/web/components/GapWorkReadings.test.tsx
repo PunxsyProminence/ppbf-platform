@@ -101,12 +101,12 @@ describe('the words', () => {
     const { title, lines } = pieceWords(piece({
       chosen_through_options: true,
       option: { kind: 'drill', lineage: 'lin-made-up', version: 1, demand_level: null, name: null },
-      setting: { standing: 'shown_elsewhere', sightings: [{ day: '2026-03-17', setting: 'context:open_floor' }] },
+      setting: { standing: 'shown_elsewhere', sightings: [{ day: '2026-03-17', setting: 'context:open_floor' }, { day: '2026-03-18', setting: 'context:technical_sparring' }] },
       holds: [], restrictions: [], sessions_without_reading: [],
     }));
     expect(title).toBe('An option no longer in the library, version 1');
     expect(lines).toContain('Chosen through “Show options”.');
-    expect(lines).toContain('Setting: shown the wanted way in another setting too: Open floor, on March 17, 2026.');
+    expect(lines).toContain('Setting: shown the wanted way in Open floor, on March 17, 2026; in Technical sparring, on March 18, 2026.');
     expect(lines.some((line) => /hold|Restriction|no reading/.test(line))).toBe(false);
   });
 
@@ -143,9 +143,15 @@ describe('the card', () => {
     expect(text).toContain('Not usable. Fewer than 5 readings after it so far.');
   });
 
-  test('what makes a report count, and that the gym has not switched its check on, in one line', async () => {
+  const COUNTS = 'This card counts a coach’s report only where two coaches have marked the same chances often enough, so a session can read differently here than in “Readings before and after”.';
+  test('why a session can read differently on the two cards, said once with no number beside it, and that the gym has not switched its check on', async () => {
     const lines = await opened(read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_CHECK_IN_FORCE'] }] })));
-    expect(lines).toContain('A coach’s report counts only where two coaches have marked the same chances often enough, checked over the 84 days before the work. This gym has not switched that check on yet, so no report counts.');
+    expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
+    expect(COUNTS).not.toMatch(/\d/);
+  });
+
+  test('with a check in force, the line says why and nothing more', async () => {
+    expect((await opened(read(piece()))).filter((line) => line.includes('read differently'))).toEqual([COUNTS]);
   });
 
   test('load is under its own heading, after the drill\'s costs', async () => {
