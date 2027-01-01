@@ -42,7 +42,9 @@ describe('readDrill: one drill version by its id, with its levels', () => {
     await expect(readDrill('d-jab-4')).rejects.toThrow();
     answering(200, { drill: { drill_id: 'd-jab-4', lineage_id: 'lin-jab', version: 4, name: 'Jab ladder' } });
     await expect(readDrill('d-jab-4')).rejects.toThrow();
-    answering(200, { drill: { drill_id: 'd-jab-4', version: 4, scale_levels: [] } });
+    answering(200, { drill: { drill_id: 'd-jab-4', lineage_id: 'lin-jab', version: 4, name: 'Jab ladder', scale_levels: [] } });
+    await expect(readDrill('d-jab-4')).rejects.toThrow();
+    answering(200, { drill: { drill_id: 'd-jab-4', version: 4, name: 'Jab ladder', scale_levels: [{ scale_level: 'B', is_starting_point: true }] } });
     await expect(readDrill('d-jab-4')).rejects.toThrow();
   });
 });
@@ -59,7 +61,10 @@ test("the note a lost save leaves: its fixed words and record, named by its key,
   const { rerender } = render(<NotKnownNote noteKey={7} about="Hands home (v2) · Jordan P." words="Not known whether this was saved." busy={false} onChecked={checked} />);
   const note = screen.getByRole('alert');
   expect(note.id).toBe('not-known-7');
-  expect(note.textContent).toBe('▲Not knownHands home (v2) · Jordan P.Not known whether this was saved.I\'ve checked it');
+  // The markup The Work drew before the move, element for element.
+  expect(note.outerHTML).toBe('<div id="not-known-7" class="alert alert--warning" role="alert"><span class="alert-icon" aria-hidden="true">▲</span>'
+    + '<div class="alert-body"><p class="alert-title">Not known</p><p class="alert-msg">Hands home (v2) · Jordan P.</p>'
+    + '<p class="alert-msg">Not known whether this was saved.</p><button type="button" class="btn btn--ghost">I\'ve checked it</button></div></div>');
   fireEvent.click(screen.getByRole('button', { name: "I've checked it" }));
   expect(checked).toHaveBeenCalledTimes(1);
   rerender(<NotKnownNote noteKey={7} about="Hands home (v2) · Jordan P." words="Not known whether this was saved." busy onChecked={checked} />);

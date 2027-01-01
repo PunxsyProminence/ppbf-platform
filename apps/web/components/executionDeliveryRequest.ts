@@ -87,7 +87,7 @@ export async function readSaveAnswer(response: Response | null): Promise<SaveAns
 // from The Work's page, so the live console says exactly what The Work says (Overwatch 8281217451).
 
 /** Record's refusals that close its form (Overwatch 8258238934, 3). Each speaks only of the send it answers. */
-export const CLOSES_ON = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
+export const CLOSES_ON: readonly string[] = ['INTERVENTION_RECORD_CHANGED', 'INTERVENTION_EXECUTION_CLOSED', 'INTERVENTION_EXECUTION_OPTION_RECORDED'];
 export const UNFINISHED_PICK = 'Finish the pick first (a drill needs the level it was done at), or press Pick another.';
 
 /** What Record asks for when the form holds nothing to send. */

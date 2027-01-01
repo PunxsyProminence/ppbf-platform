@@ -141,6 +141,7 @@ describe('the words a save leaves, one set for every screen (moved from The Work
 
   test('a form holding nothing to send, and a drill picked without its level', () => {
     expect(nothingToSend({ option: JAB_B })).toBe('Add a day first.');
+    expect(nothingToSend({ option: JAB_B, adherence: 'not_delivered' })).toBe('Add a day first.');
     expect(nothingToSend({ option: null, adherence: 'not_delivered' })).toBe('Pick a drill or workout first.');
     expect(nothingToSend({ option: null, adherence: 'delivered_as_planned' })).toBe('Pick a drill or workout, or add a day, first.');
     expect(UNFINISHED_PICK).toBe('Finish the pick first (a drill needs the level it was done at), or press Pick another.');

@@ -54,7 +54,11 @@ export const optionOf = (item: LibraryItem, level?: DeliveryLevel): DeliveryOpti
  * Throws when it cannot be read, or carries no levels. */
 export async function readDrill(drillId: string): Promise<{ item: LibraryItem; levels: Level[] }> {
   const payload = await read(detailPath('drill', drillId));
-  return { item: itemOf('drill', payload.drill as Row), levels: levelsOf(payload.drill) };
+  const item = itemOf('drill', payload.drill as Row);
+  // None is not a drill that can be recorded; the picker says so of its own pick, but a screen offering one must not.
+  const levels = levelsOf(payload.drill);
+  if (levels.length === 0) throw new Error('no levels read');
+  return { item, levels };
 }
 
 /**
