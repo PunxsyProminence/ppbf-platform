@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2027-01-01-003 | 2027-01-01 | Some athletes will do both boxing and wrestling | PRIMARY |  | yes |
 | OD-2027-01-01-001 | 2027-01-01 | The wrestling gym starts with Jason, one coach and athletes; parents need no sign-in there | PRIMARY |  | yes |
 | OD-2026-12-31-002 | 2026-12-31 | Someone the platform owner adds to a second gym must accept too | PRIMARY |  | yes |
 | OD-2026-12-31-001 | 2026-12-31 | A person must accept before a gym's admin adds them to that gym | PRIMARY |  | yes |
@@ -838,6 +839,23 @@ and should not try to.
 
 ---
 
+## OD-2027-01-01-003 -- Some athletes will do both boxing and wrestling
+
+**Provenance: PRIMARY.** Jason's typed message on 2027-01-01 in the claude.ai chat session that built PR #3248, read directly in that session at about 12:35 UTC.
+
+Asked two questions: what the wrestling gym is called, and *"Will any kids do both boxing and wrestling? If so, I recommend a separate record and sign-in for each gym to start. One athlete login can't be in both today."*
+
+Jason, whole message: *"1 suggest names 2 yes"*
+
+**Ruling:** some athletes will be in both gyms.
+
+**Applied as:** the recommendation put to him with the question: one record and one sign-in in each gym to start, and no work on one athlete login for two gyms before the wrestling gym opens. He did not speak to that part. A sign-in ID is one person's across every gym, so the second one must differ. The two records are not linked: a hold, a weight or training load in one gym is not seen in the other.
+
+**Not ruled here:** the gym's name. Names were suggested in that session.
+
+**Status:** recorded 2027-01-01 by PR. Number -002 is left for App Overwatch, who asked for it on PR #3248.
+
+---
 ## OD-2027-01-01-001 -- The wrestling gym starts with Jason, one coach and athletes; parents need no sign-in there
 
 **Provenance: PRIMARY.** Jason's typed messages on 2027-01-01 in the claude.ai chat session that built PR #3245, read directly in that session at about 06:40 UTC and a few minutes later.

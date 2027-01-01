@@ -8,7 +8,7 @@ One app, one schema, one set of safety rules. The wrestling gym is an ordinary o
 
 No real member's record goes into the second gym until step 1 is done, 1a's open routes included.
 
-**Who it starts with (OD-2027-01-01-001): Jason, one coach and the athletes.** Nobody there signs in as a parent, so a parent's login in two gyms is not needed to open it. An athlete under 18 still has a guardian on the gym's record, by name and relationship, without a login.
+**Who it starts with (OD-2027-01-01-001): Jason, one coach and the athletes.** Nobody there signs in as a parent, so a parent's login in two gyms is not needed to open it. An athlete under 18 still has a guardian on the gym's record, by name and relationship, without a login. Some athletes will be in both gyms (OD-2027-01-01-003): to start, as two people to the app, with a record and a sign-in ID in each, and nothing carried between them.
 
 | PR | What | State |
 |---|---|---|
