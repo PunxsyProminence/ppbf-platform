@@ -495,6 +495,47 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     expect(screen.getAllByText(refused)).toHaveLength(1);
   });
 
+  it('no answer that lands after the finish has, before the console is taken away, is on the list once (review of 147e22d8)', async () => {
+    let release: () => void = () => {};
+    let finish: () => void = () => {};
+    await openOnPage({
+      patch: () => new Promise<Response>((_resolve, reject) => { release = () => reject(new TypeError('Failed to fetch')); }),
+      runPatch: () => new Promise<Response>((resolve) => { finish = () => resolve(ENDED() as Response); }),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    await tap('Record as completed');
+    await act(async () => { finish(); await jest.advanceTimersByTimeAsync(0); release(); await jest.advanceTimersByTimeAsync(0); });
+    await flush();
+    expect(console_()).toBeNull();
+    expect(within(screen.getByRole('alert')).getByText(NOTE)).toBeInTheDocument();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
+  it('no answer, then a read finding the class ended, before the note is drawn: the console stays, with the note once (review of 147e22d8)', async () => {
+    let release: () => void = () => {};
+    let gone: () => void = () => {};
+    let ended = false;
+    await openOnPage({
+      patch: () => new Promise<Response>((_resolve, reject) => { release = () => reject(new TypeError('Failed to fetch')); }),
+      runs: () => (ended ? new Promise<Response>((resolve) => { gone = () => resolve(json({ run: null }) as Response); }) : json({ run: liveRun() })),
+    });
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    ended = true;
+    await act(async () => {
+      jest.setSystemTime(Date.now() + 5_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => { release(); await jest.advanceTimersByTimeAsync(0); gone(); await jest.advanceTimersByTimeAsync(0); });
+    await flush();
+    expect(console_()).not.toBeNull();
+    expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
   it('a refusal that lands after the class ended elsewhere, the panel closed, is on the list, and stays once when the screen is closed (Codex 5118272924)', async () => {
     let ended = false;
     let release: () => void = () => {};

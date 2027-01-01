@@ -67,6 +67,8 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread,
   // A save on its way, or a note not yet checked, keeps the console as typed words do (the save model, 8258238934).
   const notesNow = useRef(notes);
   useLayoutEffect(() => { notesNow.current = notes; }, [notes]);
+  // Changed at once, not at the next draw: a console that goes before then, or is read as holding nothing, would lose it.
+  const putNotes = useCallback((next: typeof notes) => { notesNow.current = next; setNotes(next); }, []);
   const holds = useCallback(() => sending.current || notesNow.current.length > 0, []);
   // Once the console has gone (the class ended, here or elsewhere, or the screen was closed), its notes, and any answer that
   // lands after, are said in the page's list (8287661779; 8287751562).
@@ -171,7 +173,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread,
         if (item?.execution_id === id) setSaved((all) => ({ ...all, [id]: { older: [...(all[id]?.older ?? []), at.row_version], record: item } }));
       } else if (!off) {
         if (refused) say(notSavedWords(refusalOf(refused), sent()));
-        else setNotes((all) => [...all, { key: ++noteKey.current, id, about, label, sentIn, words: notKnownWords(sent()) }]);
+        else putNotes([...notesNow.current, { key: ++noteKey.current, id, about, label, sentIn, words: notKnownWords(sent()) }]);
       }
       // Read once; a list that cannot be read says so in the panel, as it always has.
       reread();
@@ -183,7 +185,7 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread,
 
   const noteOf = (one: (typeof notes)[number]) => (
     <NotKnownNote key={one.key} noteKey={one.key} about={one.about} words={one.words} busy={busy}
-      onChecked={() => setNotes((all) => all.filter((other) => other.key !== one.key))} />
+      onChecked={() => putNotes(notesNow.current.filter((other) => other.key !== one.key))} />
   );
   const saidOf = (words: NonNullable<typeof said>, named = false) => (
     <p role={words.done ? 'status' : 'alert'} className="t-body">{named ? `${words.about}: ${words.words}` : words.words}</p>
