@@ -12,7 +12,9 @@ import {
 import { apiBase } from '@/lib/apiBase';
 import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import { roleWords } from '@/src/shared/roleWords';
+import { useRoomLook } from "./look/roomLook";
 import { isRefusalSurface } from "./buildingMap";
+import BarSlides from "./BarSlides";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
 import { canUseOperationsHub } from "./operationsAccess";
@@ -27,6 +29,7 @@ import SoundToggle from "./SoundToggle";
 import { openInPlaceOnClick } from "./useTabParam";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
+import { keepWear } from "@/src/lib/keptWear";
 import { announceRedirectSignInEnd } from "@/src/lib/sessionChanged";
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
@@ -84,6 +87,7 @@ export default function GlobalRoleHeader() {
   const router = useRouter();
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  const house = useRoomLook("house");
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
   /* Held against the signed-in stretch it was pressed in. The stretch ends
      whenever the cache goes empty (a sign-out, the idle sign-out), so a later
@@ -164,6 +168,8 @@ export default function GlobalRoleHeader() {
           // starts a fresh idle clock, and older tabs leave. An error proves
           // nothing and marks nothing.
           markSessionBoundary();
+          // And how worn the last athlete's own phone was (keptWear.ts).
+          keepWear(null);
         }
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -326,9 +332,12 @@ export default function GlobalRoleHeader() {
             signed in), which is what gives the corridor the width, and the group
             may wrap, so a long role name moves the corridor to a row of its own
             rather than clipping it. The caption is `hidden` on its own element,
-            which has no competing display class. PROPOSED. */}
+            which has no competing display class. PROPOSED.
+            2026-12-29: in the new look it steps off tablets and laptops too, for the same
+            reason. It was the 150px that broke an administrator's bar onto a
+            second row at 1280. */}
         <div className="flex flex-wrap items-center gap-[var(--s4)]">
-          <span className={`${EYEBROW} hidden sm:inline`}>Session active</span>
+          <span className={`${EYEBROW} hidden ${house === "new" ? "min-[1600px]:inline" : "sm:inline"}`}>Session active</span>
           {/* An engraved plate, not a painted one. This badge was
               .mat-brass--patina with ink type, which reads fine in a mockup and
               fails in pixels: patina is a mottled material, and its gradient
@@ -460,6 +469,7 @@ export default function GlobalRoleHeader() {
           Only on this full branch: a signed-out, /login or refusal screen
           gets no bar, and JobBar checks the same itself. */}
       <JobBar variant="rail" />
+      <BarSlides />
     </header>
   );
 }

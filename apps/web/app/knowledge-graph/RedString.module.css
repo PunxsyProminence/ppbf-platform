@@ -1,0 +1,130 @@
+/* THE WALL OF CARDS AND RED STRING: /knowledge-graph and /rabbit-holes, one room. Cards pinned to green baize in an oak
+   frame. A RED STRING IS DRAWN ONLY WHERE THE PAGE ITSELF SAYS TWO THINGS BELONG TOGETHER: how one athlete's one
+   behaviour stands (KnowledgeLadderCard), and a lesson with the term it is attached to. A retired lesson renders nowhere,
+   and its string is cut. The four streams of the projection are four lists, side by side, with no string between them.
+   While a list is on its way, or could not be read, a dust sheet hangs over the board, so that nobody takes it for an
+   empty one, and the page says in words which of the two it is. Drawn here: no photograph, no logo. Buttons, fields, tags and plaques are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; max-width: 1480px; margin: 0 auto; padding: 24px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button, input, select, textarea), .masthead a { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.slip, .card, .tied, .term, .unread, .title, .concept, .homework, .by, .said, .failed { overflow-wrap: anywhere; }
+
+@media screen {
+  .room > section > span { font-size: 19.2px; line-height: 1.2; }
+  .masthead { padding: 28px clamp(12px, 3vw, 40px) 0; }
+  .top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 22px 34px; max-width: 1400px; margin: 0 auto; }
+  .top > div { min-width: 0; }
+  .top > div > p:last-child { max-width: 760px; margin-top: 12px; font-size: 20px; line-height: 1.45; }
+  :is(.wide, .top > div) > p:first-child { font-size: 19.5px; }
+  .lead { max-width: 860px; margin: 18px 0 0; font: 600 20px/1.5 var(--font-body); }
+  .window { max-width: 860px; font: 600 20px/1.5 var(--font-body); }
+
+  /* A word from the page itself, typed on a slip. */
+  .slip.slip, .unread.unread, .failed.failed { justify-self: start; min-width: 0; max-width: 860px; margin: 0; padding: 15px 20px 14px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 8px 11px rgb(0 0 0 / .55); color: #17120e; font: 400 20px/1.45 var(--typed); }
+  .wide > .slip { margin-top: 22px; }
+  .unread.unread, .failed.failed { border-left: 14px solid #6b2a04; background: #ffe2bf; }
+  .wide > .failed { margin-top: 22px; }
+  .failed > p { margin: 10px 0 0; font: 600 20px/1.4 var(--font-body); color: #17120e; }
+  /* The word for how a card stands, as big as the words beside it. */
+  :is(.says, .tied, .loose, .failed) > span:has(> i) { font-size: 19.5px; line-height: 1.25; }
+  :is(.says, .tied, .loose, .failed) > span > i { font-size: 1em; }
+  .slip > span { font-size: 19.5px; }
+  .kind { margin: 0 0 6px; font: 800 19.5px/1.3 var(--font-body); }
+
+  /* The board. */
+  .board {
+    position: relative; min-width: 0; border: 18px solid; border-color: #8a5f35 #5f3d1e #43290f #744d29; padding: 34px 26px 40px;
+    background: repeating-linear-gradient(90deg, rgb(255 255 255 / .035) 0 1px, transparent 1px 4px), repeating-linear-gradient(rgb(0 0 0 / .1) 0 1px, transparent 1px 4px), radial-gradient(120% 90% at 40% 0, #3a6347, #1f3d2b 78%);
+    box-shadow: inset 0 0 0 3px #1d1008, inset 0 14px 26px rgb(0 0 0 / .55), 0 0 0 3px #1d1008, 0 20px 26px rgb(0 0 0 / .65); text-shadow: none;
+  }
+  /* The dust sheet: folds of old canvas, tacked along the top. */
+  .covered { background: radial-gradient(circle at 50% 12px, #4d4638 0 5px, transparent 6px) 0 0 / 118px 24px repeat-x, repeating-linear-gradient(92deg, rgb(70 50 20 / .3) 0, transparent 34px, rgb(255 255 255 / .16) 62px, transparent 80px, rgb(70 50 20 / .3) 118px), #a89a79; min-height: 170px; }
+  .streams { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 44px 26px; align-items: start; }
+  .stream { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; }
+  .lessons { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; align-content: start; }
+  .pinned { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  /* What a list is called: a strip of tape across the baize. */
+  .tape { position: relative; isolation: isolate; justify-self: start; max-width: 100%; padding: 12px 34px 11px; font-size: 27px; }
+  .tape::before { content: ''; position: absolute; inset: 0; z-index: -1; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; rotate: -1deg; }
+
+  /* A card and its pin. */
+  .card { position: relative; min-width: 0; padding: 34px 18px 18px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 24px rgb(120 84 40 / .2), 0 9px 12px rgb(0 0 0 / .55); }
+  .pin { position: absolute; z-index: 2; top: 8px; left: calc(50% - 10px); width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #fff 0 2px, #cfcabd 5px, #7d776a 10px); box-shadow: 2px 5px 4px rgb(0 0 0 / .5); }
+  .says { display: grid; justify-items: start; gap: 12px; }
+  .title { margin: 0; font: 400 22px/1.32 var(--typed); }
+  .line { margin: 12px 0 0; font: 600 19.5px/1.4 var(--font-body); }
+
+  /* One string, and what is tied on it: all of it is about the one thing the page names. */
+  .strung { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; padding-left: 34px; }
+  .strung::before { content: ''; position: absolute; z-index: 1; left: 12px; top: 14px; bottom: 20px; width: 4px; background: repeating-linear-gradient(155deg, #e23a2a 0 4px, #8d1610 4px 7px); box-shadow: 3px 3px 3px rgb(0 0 0 / .45); }
+  .strung > .pin { top: 4px; left: 4px; }
+  .tied { position: relative; min-width: 0; margin: 0; padding: 13px 16px 14px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .55); font: 600 19.5px/1.4 var(--font-body); }
+  .strung .tied::before { content: ''; position: absolute; top: 22px; left: -23px; width: 34px; height: 4px; background: repeating-linear-gradient(65deg, #e23a2a 0 4px, #8d1610 4px 7px); box-shadow: 2px 3px 3px rgb(0 0 0 / .4); rotate: 5deg; }
+  .tied.title { font: 400 22px/1.32 var(--typed); }
+
+  /* The desk of whoever writes a lesson: two sheets of paper, and beside the picker a small piece of the same board. */
+  .writing { grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); align-items: start; }
+  .wide { grid-column: 1 / -1; min-width: 0; }
+  .sheet.sheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; padding: 26px 26px 30px 54px; background: linear-gradient(90deg, transparent 35px, rgb(163 33 26 / .55) 35px 37px, transparent 37px 40px, rgb(163 33 26 / .55) 40px 42px, transparent 42px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 30px rgb(120 84 40 / .2), 0 14px 18px rgb(0 0 0 / .6); }
+  .sheet > p { margin: 0; font-size: 20px; line-height: 1.45; }
+  .head { font-size: 30px; }
+  .sheet label { min-width: 0; font-size: 19.5px; }
+  .sheet label > span { font-size: 19.5px; }
+  .sheet label > :is(input, select, textarea) { width: 100%; min-width: 0; font-size: 20px; }
+  .sheet > button { justify-self: start; min-width: 180px; justify-content: center; }
+  .said.said { justify-self: start; margin: 0; padding: 12px 16px; border: 3px solid #17100b; background: #fffdf4; color: #17120e; font: 700 20px/1.4 var(--font-body); }
+  .already { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: start; min-width: 0; padding: 20px 18px 24px; border: 9px solid; border-color: #8a5f35 #5f3d1e #43290f #744d29; background: repeating-linear-gradient(90deg, rgb(255 255 255 / .035) 0 1px, transparent 1px 4px), #2a4f38; box-shadow: inset 0 0 0 2px #1d1008, inset 0 9px 16px rgb(0 0 0 / .5); }
+  .already.strung .term::after { content: ''; position: absolute; top: calc(50% - 2px); left: -25px; width: 44px; height: 4px; background: repeating-linear-gradient(65deg, #e23a2a 0 4px, #8d1610 4px 7px); box-shadow: 2px 3px 3px rgb(0 0 0 / .4); rotate: 3deg; }
+  .already.covered { min-height: 0; background: repeating-linear-gradient(92deg, rgb(70 50 20 / .3) 0, transparent 34px, rgb(255 255 255 / .16) 62px, transparent 80px, rgb(70 50 20 / .3) 118px), #a89a79; }
+  .already.strung { padding-left: 46px; }
+  .already.strung::before { left: 20px; top: 40px; bottom: 44px; }
+  .here { display: grid; gap: 16px; width: 100%; margin: 0; padding: 0; list-style: none; }
+
+  /* The term: a manila tag with an eyelet. */
+  .term { position: relative; min-width: 0; margin: 0; padding: 13px 20px 13px 46px; background: radial-gradient(circle at 24px 50%, #17100b 0 5px, #b98a55 6px 10px, transparent 11px), #dec48e url('/look/manila.webp') 0 0 / 512px; clip-path: polygon(15px 0, 100% 0, 100% 100%, 15px 100%, 0 calc(100% - 15px), 0 15px); color: #17120e; font: 400 22px/1.25 var(--head); letter-spacing: .015em; }
+  /* As a heading its ground is drawn behind it: a heading has none of its own here. */
+  .already .term { isolation: isolate; clip-path: none; }
+  .already .term::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 24px 50%, #17100b 0 5px, #b98a55 6px 10px, transparent 11px), #dec48e url('/look/manila.webp') 0 0 / 512px; clip-path: polygon(15px 0, 100% 0, 100% 100%, 15px 100%, 0 calc(100% - 15px), 0 15px); }
+
+  /* A lesson: the term on the left, the string, and the card it is attached to. */
+  .lesson { display: grid; grid-template-columns: minmax(0, 270px) 92px minmax(0, 1fr); min-width: 0; }
+  .loose { display: contents; }
+  .lesson::before { content: ''; grid-area: 3 / 3 / 11 / 4; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .2), 0 10px 13px rgb(0 0 0 / .55); }
+  .lesson::after { content: ''; z-index: 1; grid-area: 3 / 2 / 11 / 3; width: 132px; height: 84px; margin: 14px -20px 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='132' height='84' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 20C40 76 92 74 122 22' transform='translate(3 5)' stroke='%23000' stroke-opacity='.45' stroke-width='4'/%3E%3Cpath d='M10 20C40 76 92 74 122 22' stroke='%238d1610' stroke-width='5'/%3E%3Cpath d='M10 20C40 76 92 74 122 22' stroke='%23ee4a38' stroke-width='3' stroke-dasharray='5 4'/%3E%3Cg fill='%23cfcabd' stroke='%23403b30' stroke-width='2'%3E%3Ccircle cx='10' cy='18' r='8'/%3E%3Ccircle cx='122' cy='20' r='8'/%3E%3C/g%3E%3C/svg%3E") no-repeat; }
+  /* Cut: an end hangs from each pin. */
+  .lesson.cut::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='132' height='84' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 20C16 40 8 52 20 74M122 22C116 40 126 50 112 66' transform='translate(3 5)' stroke='%23000' stroke-opacity='.45' stroke-width='4'/%3E%3Cpath d='M10 20C16 40 8 52 20 74M122 22C116 40 126 50 112 66' stroke='%238d1610' stroke-width='5'/%3E%3Cpath d='M10 20C16 40 8 52 20 74M122 22C116 40 126 50 112 66' stroke='%23ee4a38' stroke-width='3' stroke-dasharray='5 4'/%3E%3Cg fill='%23cfcabd' stroke='%23403b30' stroke-width='2'%3E%3Ccircle cx='10' cy='18' r='8'/%3E%3Ccircle cx='122' cy='20' r='8'/%3E%3C/g%3E%3C/svg%3E"); }
+  .lesson .term { grid-area: 3 / 1 / 11 / 2; align-self: start; margin-top: 8px; padding-right: 34px; }
+  .lesson .loose > :not(.term, .loose), .lesson > :is(button, p) { grid-column: 3; justify-self: start; margin: 0 24px 0 40px; }
+  .lesson .loose > .loose > span:first-child { grid-row: 3; margin-top: 24px; }
+  .lesson .loose > .reader { grid-row: 4; margin-top: 12px; font: 800 19.5px/1.3 var(--font-body); }
+  .lesson .loose > .title { grid-row: 5; margin-top: 12px; font: 400 24px/1.3 var(--typed); }
+  .lesson .loose > .concept { grid-row: 6; margin-top: 10px; max-width: 74ch; font: 500 20px/1.5 var(--font-body); }
+  .lesson .loose > .homework { grid-row: 7; margin-top: 14px; padding-left: 14px; border-left: 5px solid #a3211a; max-width: 72ch; font: 500 20px/1.5 var(--font-body); }
+  .lesson .loose > .by { grid-row: 8; margin-top: 14px; margin-bottom: 22px; font: 600 19.5px/1.4 var(--font-body); }
+  .lesson > .act { grid-row: 9; min-width: 130px; margin-bottom: 26px; justify-content: center; }
+  .lesson > .answer.answer { grid-row: 10; margin: 0 24px 26px 40px; }
+
+  @media (max-width: 1180px) { .streams { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 900px) {
+    .lesson { grid-template-columns: minmax(0, 1fr); }
+    .lesson .term { grid-area: 1 / 1; justify-self: start; margin: 0; padding-right: 20px; }
+    .lesson::before { grid-area: 3 / 1 / 11 / 2; }
+    .lesson::after { grid-area: 2 / 1; width: 44px; height: 88px; margin: -14px 0 -24px 8px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='88' fill='none' stroke-linecap='round'%3E%3Cpath d='M22 12C40 34 6 50 22 76' stroke='%238d1610' stroke-width='5'/%3E%3Cpath d='M22 12C40 34 6 50 22 76' stroke='%23ee4a38' stroke-width='3' stroke-dasharray='5 4'/%3E%3Cg fill='%23cfcabd' stroke='%23403b30' stroke-width='2'%3E%3Ccircle cx='22' cy='10' r='8'/%3E%3Ccircle cx='22' cy='76' r='8'/%3E%3C/g%3E%3C/svg%3E") no-repeat; }
+    .lesson.cut::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='88' fill='none' stroke-linecap='round'%3E%3Cpath d='M22 12C32 24 26 30 34 38M22 76C16 66 10 66 8 56' stroke='%238d1610' stroke-width='5'/%3E%3Cpath d='M22 12C32 24 26 30 34 38M22 76C16 66 10 66 8 56' stroke='%23ee4a38' stroke-width='3' stroke-dasharray='5 4'/%3E%3Cg fill='%23cfcabd' stroke='%23403b30' stroke-width='2'%3E%3Ccircle cx='22' cy='10' r='8'/%3E%3Ccircle cx='22' cy='76' r='8'/%3E%3C/g%3E%3C/svg%3E"); }
+    .lesson .loose > :not(.term, .loose), .lesson > :is(button, p) { grid-column: 1; margin-inline: 18px; }
+    .lesson .loose > .loose > span:first-child { margin: 38px 18px 0; }
+    .lesson > .answer.answer { margin: 0 18px 24px; }
+  }
+  @media (max-width: 620px) {
+    .streams { grid-template-columns: minmax(0, 1fr); }
+    .board { margin-inline: -4px; padding: 26px 12px 30px; border-width: 10px; }
+    .tape { padding-inline: 24px; font-size: 24px; }
+    .sheet.sheet { padding: 22px 14px 26px 30px; background: linear-gradient(90deg, transparent 13px, rgb(163 33 26 / .55) 13px 15px, transparent 15px 18px, rgb(163 33 26 / .55) 18px 20px, transparent 20px), #f6f2e6 url('/look/white.webp') 0 0 / 512px; }
+    .already { padding-inline: 12px; }
+    .already.strung { padding-left: 38px; }
+    .already.strung::before { left: 14px; }
+  }
+}
+@media (forced-colors: active) { .board, .card, .tied, .slip.slip, .unread.unread, .failed.failed, .sheet.sheet, .lesson, .term { border: 2px solid; } }
+/* On paper the cards are ruled blocks, one under another. */
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .card, .strung, .lesson { margin-top: 10px; padding: 8px 10px; border: 1px solid #000; break-inside: avoid; } }

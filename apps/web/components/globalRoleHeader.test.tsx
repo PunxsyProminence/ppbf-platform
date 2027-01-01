@@ -14,7 +14,10 @@ import { usePathname } from 'next/navigation';
 
 import GlobalRoleHeader from './GlobalRoleHeader';
 import { BUILDING } from './buildingMap';
+import WallWear from './look/WallWear';
+import { landed } from './look/wear/marks';
 import { getRoleSessionSnapshot, loadAuthoritativeRoleSession, persistAuthoritativeRoleSession } from './roleSession';
+import { keepWear } from '@/src/lib/keptWear';
 
 const mockUsePathname = usePathname as jest.MockedFunction<typeof usePathname>;
 
@@ -530,7 +533,15 @@ describe('the phone bar keeps the whole room name', () => {
     renderAs('parent');
 
     const caption = screen.getByText('Session active');
-    expect(classesOf(caption)).toEqual(expect.arrayContaining(['hidden', 'sm:inline']));
+    // In the new look it steps off tablets and laptops too: only a wide desk has the room for it.
+    expect(classesOf(caption)).toEqual(expect.arrayContaining(['hidden', 'min-[1600px]:inline']));
+    cleanup();
+    window.localStorage.setItem('ppbf.look', 'old');
+    renderAs('parent');
+    expect(classesOf(screen.getByText('Session active'))).toEqual(expect.arrayContaining(['hidden', 'sm:inline']));
+    cleanup();
+    window.localStorage.removeItem('ppbf.look');
+    renderAs('parent');
 
     // AS-4 (U2-4c): the plate names Search's room for the page, from the Room Map.
     const trigger = screen.getByRole('button', { name: /where you are: the family room/i });
@@ -575,6 +586,26 @@ describe('the gym tablet idle watcher rides every signed-in bar', () => {
       await Promise.resolve();
     });
     expect(window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt')).not.toBeNull();
+  });
+
+  // An athlete's own phone keeps how worn it is between page loads (keptWear.ts). On a public page this bar is the one
+  // that hears that the athlete's session is over.
+  it.each([
+    ['the server answers that nobody is signed in', () => mockLoadAuthoritative.mockResolvedValueOnce({ ok: false, reason: 'unauthenticated', signedOut: true } as never), null, 0.5],
+    ['the server has an error', () => mockLoadAuthoritative.mockResolvedValueOnce({ ok: false, reason: 'server_error', statusCode: 503 } as never), '0.9', 0.9],
+    ['nobody answers', () => mockLoadAuthoritative.mockRejectedValueOnce(new Error('offline')), '0.9', 0.9],
+    ['the answer does not say so', () => mockLoadAuthoritative.mockResolvedValueOnce({ ok: false, reason: 'unauthenticated' } as never), '0.9', 0.9],
+  ])("the last athlete's wear, when %s", async (_what, arrange, left, drawn) => {
+    window.localStorage.clear();
+    keepWear(null);
+    keepWear(0.9);
+    mockUsePathname.mockReturnValue('/');
+    mockSnapshot.mockReturnValue(null);
+    arrange();
+    const { container } = render(<><GlobalRoleHeader /><WallWear gym={0.5} /></>);
+    await waitFor(() => expect(container.querySelector('.wear-wall')?.getAttribute('data-landed')).toBe(String(landed(drawn))));
+    expect(window.localStorage.getItem('ppbf.wear.own')).toBe(left);
+    keepWear(null);
   });
 
   it('is on the signed-in bar, with its plate', () => {

@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { parseInstantAsGymTime } from '../../lib/gymTime';
+import { formatGymClock24, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_ATHLETE_LESSON_V1, APPROVED_PATTERN_FORMATION_V1 } from './learningPolicyApprovedV1';
 import {
-  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionsSinceTier, type CodedReading,
+  busiestWeek, lastDaysTogether, LESSON_TESTED_RANGE, lessonBaselineWindows, lessonLook, lessonRangeBlockers, sessionDatedAcrossStart, sessionDatedDaysApart, sessionsSinceTier, timesOnOneDay,
+  timingRestsOnOneReport, type CodedReading,
 } from './lessonTestedRange';
+import { seriesTimingBlockers } from './patterns/lessons';
 import { patternWindowPhase } from './patterns/tiers';
+import type { BehaviourObservation } from './patterns/types';
 
 // Made-up times only.
 
@@ -162,6 +165,28 @@ describe('the baseline window', () => {
     // From the first moment of that day to its last.
     expect(dated(at(103, '00:00:00'), at(103))).toBe(false);
     expect(dated(at(103, '17:59:00'), new Date(Date.parse(at(104, '00:00:00')) - 1).toISOString())).toBe(false);
+  });
+
+  test('a session with readings on two gym days that are not next to each other, one of them from the window\'s start on', () => {
+    const dated = (...times: string[]) => sessionDatedDaysApart([...on(16, 97, 110), ...session('one', ...times)], at(90, '00:00:00'));
+    expect(dated(at(100))).toBe(false);
+    // Two days in a row, by a minute or by nearly two days; then a day between them, by just over one day.
+    expect(dated(at(100, '23:59:00'), at(101, '00:00:00'))).toBe(false);
+    expect(dated(at(100, '00:00:00'), at(101, '23:59:00'))).toBe(false);
+    expect(dated(at(100, '23:59:00'), at(102, '00:00:00'))).toBe(true);
+    // Three days in a row: the first and the last are not next to each other. Whatever the order.
+    expect(dated(at(102), at(100), at(101))).toBe(true);
+    expect(dated(at(100), at(100), at(-300))).toBe(true);
+    // A year below 1000 gives a day that cannot be counted, whichever chance has it (8230344996).
+    expect(dated(at(100), '0026-09-09T22:00:00.000Z')).toBe(true);
+    expect(dated(at(100, '09:00:00'), at(100), '0999-09-09T22:00:00.000Z')).toBe(true);
+    // Read from the window's first moment on; a session wholly before it is not.
+    expect(dated(at(80), at(90, '00:00:00'))).toBe(true);
+    expect(dated(at(80), new Date(Date.parse(at(90, '00:00:00')) - 1).toISOString())).toBe(false);
+    // The clocks go back on 1 November 2026: a day of 25 hours is still one day.
+    const [saturday, sunday, monday] = ['2026-10-31T23:59:00', '2026-11-01T23:59:00', '2026-11-02T00:00:00'].map((time) => parseInstantAsGymTime(time)!.toISOString());
+    const across = (...times: string[]) => sessionDatedDaysApart(session('one', ...times), at(0));
+    expect([across(saturday, sunday), across(sunday, monday), across(saturday, monday)]).toEqual([false, false, true]);
   });
 
   describe('the days several lessons are judged on together', () => {
@@ -487,5 +512,91 @@ describe('the limits', () => {
   test('a time that cannot be read is refused, not passed over', () => {
     expect(() => lessonBaselineWindow(session('s', 'not a time'), at(1))).toThrow('readable times');
     expect(() => lessonBaselineWindow(on(0), 'not a time')).toThrow('readable times');
+  });
+});
+
+describe('every session on one day', () => {
+  /** The readings' times under each middle, in the order given. */
+  const put = (readings: readonly CodedReading[]) => timesOnOneDay(readings).map((timeOf) => readings.map(timeOf));
+  const inYear = (year: string, time: string) => `${year}${time.slice(4)}`;
+
+  test('a reading on another day than the middle one is put on that day, at its own time', () => {
+    const rest = [at(10), at(10, '18:01:00'), at(10, '18:02:00')];
+    for (const stray of [at(9, '18:03:00'), at(11, '18:03:00'), at(40, '18:03:00'), at(-400, '18:03:00')]) {
+      expect(put([...session('s', stray, ...rest), ...on(12)])).toEqual([[at(10, '18:03:00'), ...rest, at(12), at(12, '18:30:00')]]);
+    }
+    expect(put(session('s', at(11, '00:00:00'), ...rest))).toEqual([[at(10, '00:00:00'), ...rest]]);
+    // Nothing smaller than a second is lost: a revision is told by its moment.
+    expect(put(session('s', at(11, '18:00:07').replace('.000Z', '.250Z'), ...rest))).toEqual([[at(10, '18:00:07').replace('.000Z', '.250Z'), ...rest]]);
+  });
+
+  test('however near it is: a session past midnight too, but not the classes of one day', () => {
+    expect(put(session('late', at(3, '23:50:00'), at(3, '23:55:00'), at(4, '00:20:00')))).toEqual([[at(3, '23:50:00'), at(3, '23:55:00'), at(3, '00:20:00')]]);
+    expect(put(session('early', at(6, '06:00:00'), at(6, '06:02:00'), at(5, '19:00:00')))).toEqual([[at(6, '06:00:00'), at(6, '06:02:00'), at(6, '19:00:00')]]);
+    expect(put(session('a day', at(6, '00:05:00'), at(6, '05:30:00'), at(6, '18:00:00'), at(6, '23:55:00')))).toEqual([]);
+  });
+
+  test('with as many readings on two days each is tried, and sessions are told apart by their id', () => {
+    const [here, there] = [at(5), at(9, '18:01:00')];
+    expect(put(session('s', here, there))).toEqual([[here, at(5, '18:01:00')], [at(9), there]]);
+    expect(put([...session('one', here), ...session('other', there)])).toEqual([]);
+  });
+
+  test('a year below 1000 is never the middle, however many readings have it', () => {
+    // The gym's clock was 56 minutes off today's then, so the time of day is only near.
+    const far = [at(10), at(10, '18:01:00'), at(10, '18:02:00')].map((time) => inYear('0026', time));
+    const [[first, ...others]] = put(session('s', ...far, at(10, '18:03:00')));
+    expect(first.slice(0, 10)).toBe('2026-06-11');
+    expect(Math.abs(Date.parse(first) - Date.parse(at(10)))).toBeLessThan(3_600_000);
+    expect(others.at(-1)).toBe(at(10, '18:03:00'));
+    expect(put(session('s', ...far))).toEqual([]);
+  });
+
+  test('across a clock change the time of day stays', () => {
+    const [before, after] = ['2026-10-30', '2026-11-03'].map((day) => (clock: string) => gym(`${day}T${clock}`));
+    expect(put(session('s', before('18:00:00'), before('18:01:00'), after('18:02:00')))).toEqual([[before('18:00:00'), before('18:01:00'), before('18:02:00')]]);
+    expect(put(session('s', after('00:10:00'), after('00:11:00'), before('00:12:00')))).toEqual([[after('00:10:00'), after('00:11:00'), after('00:12:00')]]);
+  });
+});
+
+describe('the hour the clocks skip or repeat', () => {
+  const put = (...times: string[]) => timesOnOneDay(session('s', ...times)).map((timeOf) => session('s', ...times).map(timeOf));
+
+  test('a time in the hour that is skipped comes out an hour earlier, on the right day (R3235-03)', () => {
+    // Half past two on 7 March, put on 8 March, when the clocks went from two to three.
+    const rest = ['2026-03-08T07:30:00.000Z', '2026-03-08T07:31:00.000Z'];
+    const [[moved]] = put('2026-03-07T07:30:00.250Z', ...rest);
+    expect([moved, gymDayIso(moved), formatGymClock24(moved)]).toEqual(['2026-03-08T06:30:00.250Z', '2026-03-08', '01:30']);
+  });
+
+  test('a time in the hour that comes twice is taken as the first', () => {
+    const rest = ['2026-11-01T16:00:00.000Z', '2026-11-01T16:01:00.000Z'];
+    const [[moved]] = put('2026-10-31T05:30:00.250Z', ...rest);
+    expect([moved, gymDayIso(moved), formatGymClock24(moved)]).toEqual(['2026-11-01T05:30:00.250Z', '2026-11-01', '01:30']);
+  });
+});
+
+describe('a timing rule that rests on one report', () => {
+  const reports = (...clocks: string[]) => clocks.map((clock, index) => ({ observationId: `${clock}/${index}`, observedAt: at(index, clock) }) as BehaviourObservation);
+
+  test('leaving out the earliest and the latest of each side says the same as leaving out each one in turn', () => {
+    let seed = 5;
+    const next = (below: number): number => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * below); };
+    const side = () => reports(...Array.from({ length: 2 + next(7) }, () => `${16 + next(3)}:${10 + next(50)}:${10 + next(50)}`));
+    const seen = { holds: 0, rests: 0 };
+    for (let tried = 0; tried < 500; tried += 1) {
+      const [before, after] = [side(), side()];
+      if (seriesTimingBlockers(before, after).length > 0) continue;
+      const rests = before.some((one) => seriesTimingBlockers(before.filter((each) => each !== one), after).length > 0)
+        || after.some((one) => seriesTimingBlockers(before, after.filter((each) => each !== one)).length > 0);
+      expect(timingRestsOnOneReport(before, after)).toBe(rests);
+      seen[rests ? 'rests' : 'holds'] += 1;
+    }
+    expect(Math.min(seen.holds, seen.rests)).toBeGreaterThan(20);
+  });
+
+  test('a side with one report rests on it', () => {
+    expect(timingRestsOnOneReport(reports('18:00:00'), reports('18:00:00', '18:00:00'))).toBe(true);
+    expect(timingRestsOnOneReport(reports('18:00:00', '18:00:00'), reports('18:00:00', '18:00:00'))).toBe(false);
   });
 });

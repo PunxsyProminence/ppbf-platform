@@ -320,9 +320,10 @@ test.describe('Athlete journey', () => {
     expect(sent.filter((r) => r.path === '/api/pilot/progression/completions')).toEqual([]);
 
     /* ...and logging is where it always was, doing exactly what it did. Two
-       cards, two Log completion buttons: this one is the linked card's. */
+       cards, two Log completion buttons: this one is the linked card's -- a
+       leather panel in the old look, a bag in the new. */
     const linkedCard = page
-      .locator('div.mat-leather')
+      .locator('div.mat-leather, [data-bag]')
       .filter({ has: page.getByRole('heading', { level: 3, name: LINKED_ASSIGNMENT.drill_name, exact: true }) });
     await linkedCard.getByRole('button', { name: 'Log completion' }).click();
     await page.getByLabel('Reps completed (optional)').fill('20');

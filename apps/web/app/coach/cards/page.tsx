@@ -507,7 +507,7 @@ export default function CoachCardsPage() {
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/cards" allowedRoles={['coach']} room="floor" showShellHeader={false}>
-      <div className={newLook ? s.desk : 'space-y-[var(--s5)]'}>
+      <div className={newLook ? s.desk : 'space-y-[var(--s5)]'} data-surface={newLook ? 'kiosk' : undefined}>
         <header className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           <p className="t-eyebrow">Coach Cards</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Coach Cards</h1>
@@ -760,7 +760,7 @@ export default function CoachCardsPage() {
 
         {/* Group issuance report, verbatim */}
         {report && (
-          <section {...sheet(s.report, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')} aria-label="Issuance report">
+          <section data-kept="" {...sheet(s.report, 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]')} aria-label="Issuance report">
             <h2 className="t-command text-[length:var(--t-lg)]">Issued to {report.program_name}</h2>
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
               {report.issued.length} issued,{' '}

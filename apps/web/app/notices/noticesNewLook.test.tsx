@@ -71,7 +71,7 @@ function told(box: HTMLElement) {
     one.tagName, one.id, one.getAttribute('aria-label') ?? one.textContent, one.getAttribute('href'), one.getAttribute('placeholder'), (one as HTMLInputElement).value, (one as HTMLInputElement).disabled,
   ].join('|'));
   const notices = [...box.querySelectorAll('.badge, .empty, [role="alert"], [role="status"]')].map((one) => `${one.getAttribute('role')} ${one.textContent}`);
-  const rows = screen.queryAllByRole('row').map((row) => within(row).queryAllByRole(/^(cell|columnheader)$/ as unknown as 'cell').map((cell) => cell.textContent));
+  const rows = screen.queryAllByRole('row').map((row) => [...within(row).queryAllByRole('columnheader'), ...within(row).queryAllByRole('cell')].map((cell) => cell.textContent));
   return { words, offers, notices, rows, asked: [...asked] };
 }
 async function bothWays(server: Server, then: () => Promise<void> | void = () => {}) {
@@ -102,6 +102,12 @@ describe('says, offers and asks for what the old look does', () => {
     const seen = await bothWays(server);
     expect(seen.words).toContain(says);
     expect(seen.asked).toEqual(['POST /api/pilot/announcements/get {"view":"authoring","limit":25}']);
+  });
+
+  it('has a row, with every cell in it, for each notice on the board', async () => {
+    const { rows } = await bothWays({});
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.every((row) => row.length > 1 && row.some(Boolean))).toBe(true);
   });
 
   it('with somebody else\'s notice among them: no button on it', async () => {

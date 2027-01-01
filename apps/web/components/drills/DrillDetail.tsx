@@ -324,7 +324,7 @@ function FullDrill({ view, audience, actions, reviewActions, looksRight, chosenS
   const equipmentKey: DrillMarkedField = !view.equipment.trim() && setup === null && view.setup.trim() ? 'standard_setup' : 'equipment_needed';
 
   return (
-    <article aria-labelledby={headingId} className="mat-leather--raised space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
+    <article data-kept="" aria-labelledby={headingId} className="mat-leather--raised space-y-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
       <header className="space-y-[var(--s2)]">
         <div className="flex flex-wrap items-baseline justify-between gap-[var(--s3)]">
           <div className="flex flex-wrap items-baseline gap-[var(--s2)]">
@@ -468,6 +468,8 @@ const FIELD_LABEL: Record<DrillMarkedField, string | null> = {
   what_good_looks_like: 'What good looks like', what_bad_looks_like: 'What to avoid', corrections: 'Corrections',
   common_errors: 'Common errors', exit_condition: 'Move on when', correction_path: 'If it breaks',
   target_behavior: 'Target behaviour', transfer: 'Transfer',
+  // drillLibraryEdit.ts NOT_EDITABLE_DRILL_LIBRARY_KEYS: the form cannot change it, so the mark alone (R3190-01).
+  skill_id: null,
 };
 
 /** The 6e mark and words (sessionScriptWords.ts), beside one field: a draft, or not checked; nothing when not a draft. */
@@ -582,6 +584,7 @@ function CoachContext({ view, field }: { view: DrillDetailView; field: (key: Dri
           <dt className="font-semibold text-[color:var(--bone-200)] in-[.ge-drillcase]:text-[color:inherit]">Skill</dt>
           <dd>
             {coach.skillId || 'Not recorded'}
+            {field('skill_id')}
             {coach.secondarySkills.length > 0 ? ` (also ${coach.secondarySkills.join(', ')})` : ''}
           </dd>
         </dl>

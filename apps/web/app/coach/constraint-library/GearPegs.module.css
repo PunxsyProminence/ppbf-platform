@@ -1,0 +1,90 @@
+/* THE GEAR PEGS: the Constraint Library and the Regression Library. The wall of odd things a coach reaches for to change a
+   drill: strike pads and shields, no two alike, each hung over its own outline painted on the peg board. What is written on
+   a pad is what the page says; the card tucked behind it says where it is used. For one drill, the pad has its name, and
+   two leather balls hang under it, a heavy one and a lighter one. Drawn here; no photograph, no logo. The words are the
+   page's own, and so are capitals and spaces. Buttons, fields, tags and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1480px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; overflow-wrap: anywhere; }
+.room > * { min-width: 0; }
+.room :is(a, button, input, select, textarea) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.asWritten { white-space: pre-wrap; }
+
+@media screen {
+  .top > p { max-width: 900px; margin-top: 12px; font-size: 20px; line-height: 1.45; }
+
+  /* The rail along the bench: where a coach looks something up. */
+  .find.find { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; padding: 16px 22px 20px; border-block: 4px solid #17100b; background: linear-gradient(rgb(255 226 170 / .22) 0 3px, transparent 3px calc(100% - 9px), rgb(0 0 0 / .5) calc(100% - 9px)), linear-gradient(rgb(18 12 7 / .34), rgb(18 12 7 / .5)), #3c2312 url('/class-board/wood-wall.webp') center / max(100%, 720px); box-shadow: 0 14px 18px rgb(0 0 0 / .6); }
+  .find > label { color: #fff4d9; font-size: 21px; text-shadow: 0 1px 2px #120c07; }
+  .find > input { width: 100%; min-width: 0; max-width: 760px; font-size: 21px; }
+
+  /* The peg board, in a rough frame. */
+  .pegs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr)); gap: 60px 44px; align-items: start; min-width: 0; margin: 0; padding: 62px clamp(26px, 3vw, 46px) 48px; border: 14px solid; border-color: #6d4627 #3d2413 #2a170b #54331b; background: linear-gradient(rgb(20 13 7 / .3), rgb(20 13 7 / .46)), #6f5234 url('/look/wall-peg.webp') center top / max(100%, 1100px); box-shadow: inset 0 0 0 3px #17100b, inset 0 12px 24px rgb(0 0 0 / .6), 0 0 0 3px #17100b, 0 20px 26px rgb(0 0 0 / .65); list-style: none; text-shadow: none; }
+  .bench { grid-template-columns: minmax(0, 1fr); gap: 46px; }
+
+  .tool { isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+
+  /* A pad on its two hooks. Behind it, the outline somebody painted so that it goes back where it belongs. */
+  .pad { --hide: #7a2b19; --word: #fff4d9; --thread: #e9c98a; --round: 20px; position: relative; isolation: isolate; min-width: 0; padding: 32px 30px 28px; border-radius: var(--round); color: var(--word); }
+  .pad::before { content: ''; position: absolute; inset: -13px -15px -15px -13px; z-index: -2; border: 5px solid #f3e6c4; border-radius: calc(var(--round) + 13px); opacity: .85; rotate: .8deg; }
+  .pad::after { content: ''; position: absolute; inset: 0; z-index: -1; border: 3px solid #17100b; border-radius: var(--round); outline: 3px dashed var(--thread); outline-offset: -14px; background: radial-gradient(ellipse at 30% 0, rgb(255 236 200 / .24), transparent 58%), radial-gradient(ellipse at 80% 110%, rgb(0 0 0 / .42), transparent 60%), repeating-linear-gradient(63deg, rgb(0 0 0 / .07) 0 2px, transparent 2px 7px), repeating-linear-gradient(-28deg, rgb(255 255 255 / .04) 0 1px, transparent 1px 6px), var(--hide); box-shadow: inset 0 -9px 0 rgb(0 0 0 / .3), 0 12px 14px rgb(0 0 0 / .6); }
+  .tool:nth-child(4n + 2) > .pad { --hide: #d8c598; --word: #17120e; --thread: #7a2b19; --round: 5px; }
+  .tool:nth-child(4n + 3) > .pad { --hide: #2b2723; --thread: #c9beaa; --round: 40px 40px 12px 12px; }
+  .tool:nth-child(4n) > .pad { --hide: #1f3d5c; --round: 12px 12px 34px 34px; }
+  .tool:nth-child(4n + 3) > .pad::before { border-radius: 53px 53px 25px 25px; }
+  .tool:nth-child(4n) > .pad::before { border-radius: 25px 25px 47px 47px; }
+  .tool:nth-child(3n + 2) > .pad::before { rotate: -.7deg; }
+  /* Its two loops of webbing, over the hooks. */
+  .loops { position: absolute; inset: -40px 13% auto; height: 48px; background: radial-gradient(circle at 50% 9px, #f4f0e4 0 2px, #8f8b80 3px 6px, #17100b 7px 8px, transparent 9px) 0 0 / 34px 100% no-repeat, radial-gradient(circle at 50% 9px, #f4f0e4 0 2px, #8f8b80 3px 6px, #17100b 7px 8px, transparent 9px) 100% 0 / 34px 100% no-repeat, linear-gradient(90deg, transparent 5px, #17100b 5px 7px, #cbb98f 7px 12px, #17100b 12px 14px, transparent 14px 20px, #17100b 20px 22px, #a8966c 22px 27px, #17100b 27px 29px, transparent 29px) 0 9px / 34px 100% no-repeat, linear-gradient(90deg, transparent 5px, #17100b 5px 7px, #cbb98f 7px 12px, #17100b 12px 14px, transparent 14px 20px, #17100b 20px 22px, #a8966c 22px 27px, #17100b 27px 29px, transparent 29px) 100% 9px / 34px 100% no-repeat; pointer-events: none; }
+  .says.says { margin: 0; color: var(--word); font: 800 clamp(23px, 2.1vw, 28px)/1.24 var(--font-body); letter-spacing: 0; }
+  .also.also { margin: 12px 0 0; color: var(--word); font: 600 20px/1.4 var(--font-body); }
+
+  /* The card tucked behind it. */
+  .uses.uses { display: grid; grid-template-columns: minmax(0, 1fr); margin: -10px 14px 0; padding: 26px 18px 12px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: inset 0 14px 12px -8px rgb(0 0 0 / .5), 0 9px 12px rgb(0 0 0 / .5); color: #17120e; list-style: none; z-index: -1; }
+  .use.use { padding: 7px 0 11px; color: #17120e; font: 600 20px/1.42 var(--font-body); }
+  .use + .use { border-top: 2px solid rgb(23 16 11 / .5); }
+  .drill.drill { display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 55px; padding: 4px 0; color: #6b120c; font-size: 23px; font-weight: 800; line-height: 1.2; text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 4px; }
+  .drill.drill:hover { color: #17120e; }
+  .unsure { font-size: 20px; font-weight: 700; }
+  .use > .unsure { color: #17120e; }
+
+  /* One drill: its name on the pad, and what is easier on the pegs under it. */
+  .drillName.drillName { margin: 0; color: var(--word); font: 400 clamp(28px, 3.4vw, 46px)/1.1 var(--head); letter-spacing: .01em; }
+  .drillName > .drill.drill, .drillName > .drill.drill:hover { color: var(--word); font-size: 1em; font-weight: 400; line-height: 1.1; }
+  .card.card { position: relative; min-width: 0; padding: 22px 24px 24px; background: linear-gradient(rgb(255 255 255 / .16), transparent 50%), #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: inset 0 0 0 3px #17100b, inset 0 0 34px rgb(120 84 40 / .26), 0 14px 18px rgb(0 0 0 / .6); }
+  .title.title { padding-bottom: 9px; border-bottom: 4px solid #17100b; font-size: clamp(23px, 2.1vw, 28px); }
+  .inside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 14px; }
+  .inside > p { font-size: 20px; font-weight: 600; line-height: 1.42; }
+  .sub.sub { font-size: 23px; }
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
+  .row.row { display: block; padding: 11px 0 14px; font-size: 20px; font-weight: 600; line-height: 1.42; }
+  .row + .row { border-top: 2px solid rgb(23 16 11 / .5); }
+  .row > p { margin: 8px 0; font-size: 20px; line-height: 1.42; }
+  .row > button { max-width: 100%; text-align: left; }
+  .add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: start; margin-top: 8px; padding-top: 16px; border-top: 4px double #17100b; }
+  .add > div { width: 100%; min-width: 0; }
+  .add label { font-size: 20px; }
+  .add :is(select, textarea) { width: 100%; min-width: 0; font-size: 20px; }
+  .add textarea { min-height: 96px; }
+  .refused.refused { padding: 12px 16px; border: 3px solid #17100b; border-left: 14px solid #6b2a04; background: #ffe2bf; color: #4a1c02; font-weight: 800; }
+  .found { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; margin: -14px 0 0; padding: 0 22px; list-style: none; }
+  .found button { max-width: 100%; text-align: left; text-transform: none; }
+
+  /* The two leather balls, each over its painted ring: the one for the level as designed is the bigger. */
+  .heavy.heavy, .light.light { --ball: 138px; margin-top: 104px; padding-top: 62px; }
+  .light.light { --ball: 98px; }
+  .heavy::before, .light::before { content: ''; position: absolute; top: calc(44px - var(--ball)); left: 32px; width: var(--ball); height: var(--ball); border-radius: 50%; background: radial-gradient(circle at 32% 26%, rgb(255 232 196 / .5), transparent 34%), radial-gradient(circle at -34% 50%, transparent 58.5%, #2a1208 59% 60.5%, rgb(240 200 150 / .5) 61% 61.6%, transparent 62%), radial-gradient(circle at 134% 50%, transparent 58.5%, #2a1208 59% 60.5%, rgb(240 200 150 / .5) 61% 61.6%, transparent 62%), linear-gradient(90deg, transparent 49%, #2a1208 49.2% 50.8%, transparent 51%), radial-gradient(circle at 38% 30%, #b0693a, #7c4220 46%, #38190a 88%); box-shadow: 0 0 0 3px #17100b, 6px -5px 0 9px #6b4a2c, 6px -5px 0 14px #f3e6c4, 0 12px 14px 4px rgb(0 0 0 / .6); }
+
+  .slip.slip { justify-self: start; max-width: 100%; padding: 14px 20px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 7px 10px rgb(0 0 0 / .5); font: 400 21px/1.42 var(--typed); }
+  .bare { padding: 34px 26px; }
+
+  @media (min-width: 980px) { .bench { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bench > :is(.pad, .card:last-child, div) { grid-column: 1 / -1; } }
+  @media (max-width: 620px) {
+    .card.card { margin-inline: -8px; padding-inline: 16px; }
+    .found { padding: 0; }
+    .pegs { gap: 58px 0; margin-inline: -4px; padding: 56px 20px 36px; border-width: 9px; }
+    .pad { padding: 28px 24px 26px; }
+    .uses.uses { margin-inline: 6px; padding-inline: 14px; }
+  }
+}
+@media (forced-colors: active) { .pad, .uses.uses { border: 2px solid; } }
+@media print { .room { display: block; } .room > * + *, .tool + .tool, .card { margin-top: 20px; } .tool, .card { break-inside: avoid; } }

@@ -587,7 +587,7 @@ export default function AthleteCheckInPanel({
   if (loadError && !onRetry) {
     // Nothing to read (no athlete record): said, with no form to send.
     return (
-      <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s3)]`}>
+      <div data-kept="" className={`${PANEL_RAISED_CLASS} space-y-[var(--s3)]`}>
         <h3 className="t-label">How I feel today</h3>
         <p className="t-data">{loadError}</p>
       </div>
@@ -597,7 +597,7 @@ export default function AthleteCheckInPanel({
   // Shown whether or not the athlete has checked in today: the history is
   // already loaded, and it is the athlete's own.
   const sleepTrend = recent.length > 0 && (
-    <div className={PANEL_RAISED_CLASS}>
+    <div data-kept="" className={PANEL_RAISED_CLASS}>
       <SleepTrend
         heading="Your sleep on recent days"
         items={recent.slice(0, 14).map((record) => ({
@@ -612,7 +612,7 @@ export default function AthleteCheckInPanel({
     return (
       <div className="space-y-6 panel-settle">
         {readFailed}
-        <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s4)]`}>
+        <div data-kept="" className={`${PANEL_RAISED_CLASS} space-y-[var(--s4)]`}>
           <h3 className="t-label">Saved for today</h3>
           <p className="t-data" style={{ fontSize: 'var(--t-md)' }}>
             You said how you feel on {formatCalendarDay(today.checked_in_on)}. Your workout and tasks are open.
@@ -880,7 +880,7 @@ export default function AthleteCheckInPanel({
     <div className="space-y-6 panel-settle">
       {readFailed}
       <div className={`locker-controls ${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>
-        <h3 ref={headingRef} tabIndex={-1} className="t-label">How I feel today</h3>
+        <h3 ref={headingRef} data-kept="" tabIndex={-1} className="t-label">How I feel today</h3>
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-300)' }}>
           Tell your coach how you feel. Every question is optional — you can save without
           answering any of them.

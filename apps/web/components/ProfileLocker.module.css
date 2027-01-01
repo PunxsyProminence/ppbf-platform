@@ -34,7 +34,7 @@
 /* A picture held by its corners. */
 .picture { background: linear-gradient(135deg, #17100b 20px, transparent 20px) 0 0 / 28px 28px no-repeat, linear-gradient(225deg, #17100b 20px, transparent 20px) 100% 0 / 28px 28px no-repeat, linear-gradient(45deg, #17100b 20px, transparent 20px) 0 100% / 28px 28px no-repeat, linear-gradient(315deg, #17100b 20px, transparent 20px) 100% 100% / 28px 28px no-repeat, #f6f2e6 url('/look/white.webp') 0 0 / 512px; padding: 30px 32px; }
 /* The name on a strip of tape, in marker. */
-.ring > label { width: min(100%, 560px); padding: 16px 26px; background: url('/look/tape.webp') center / 100% 100% no-repeat; }
+.ring > label { width: min(100%, 560px); padding: 16px 26px; background: url('/look/tape.webp') center / 100% 100% no-repeat, linear-gradient(#b5a288 0 0) 50% 46% / 84% 54% no-repeat; }
 .ring > label > input { width: 100%; font: 700 34px/1.2 var(--marker); }
 /* A ticket with its stub. */
 .program { padding-left: 62px; background: radial-gradient(circle at 22px 50%, #24302f 0 9px, #8a6a34 10px 12px, transparent 13px), linear-gradient(90deg, transparent 43px, #7a5a26 43px 45px, transparent 45px), #dec48e url('/look/manila.webp') 0 0 / 512px; }

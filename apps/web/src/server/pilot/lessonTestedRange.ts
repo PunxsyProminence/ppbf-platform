@@ -1,4 +1,5 @@
-import { gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
+import { formatGymClock24, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
+import { seriesTimingBlockers } from './patterns/lessons';
 import type { BehaviourObservation } from './patterns/types';
 
 // The range the v2 lesson values were tested in (docs/current/SHADOW_LESSON_BAR_V2.md section 9, points 1 to 3), for the
@@ -51,10 +52,12 @@ function gymDayOf(instant: number): number {
   return day === null ? Number.NaN : Date.parse(`${day}T00:00:00Z`) / MS_PER_DAY;
 }
 
-/** The gym's midnight that begins a day. Solved on the gym's clock: a day is not always 24 hours. */
-function beginningOf(day: number): number {
-  return parseInstantAsGymTime(`${new Date(day * MS_PER_DAY).toISOString().slice(0, 10)}T00:00:00`)?.getTime() ?? Number.NaN;
+/** A time of day on a gym day. Solved on the gym's clock: a day is not always 24 hours. */
+function onDay(day: number, clock: string): number {
+  return parseInstantAsGymTime(`${new Date(day * MS_PER_DAY).toISOString().slice(0, 10)}T${clock}`)?.getTime() ?? Number.NaN;
 }
+/** The gym's midnight that begins a day. */
+const beginningOf = (day: number): number => onDay(day, '00:00:00');
 
 const endOf = (day: number): number => beginningOf(day + 1) - 1;
 const iso = (instant: number): string => new Date(instant).toISOString();
@@ -280,8 +283,63 @@ export function sessionDatedAcrossStart(readings: readonly CodedReading[], start
   ));
 }
 
+/**
+ * Whether a session the lesson reads has readings on two gym days that are not next to each other. One session was not held on
+ * both, so one of its dates is wrong, and nothing shows which. Two days in a row are no contradiction: it can have run past
+ * midnight. The lesson reads every session with a reading from its baseline window's start on: in the window, up to its look, or
+ * any session coded after it. A session wholly before the window does not count against it (8187870826). A day that cannot be
+ * told from the next, as in a year below 1000, is a contradiction too (8230344996).
+ */
+export function sessionDatedDaysApart(readings: readonly CodedReading[], baselineFrom: string): boolean {
+  const from = instant(baselineFrom);
+  return sessionsOf(readings).some(({ last, day }) => last >= from && !(gymDayOf(last) - day <= 1));
+}
+
+/**
+ * The readings' times if every session had been held on one gym day: that of its middle reading, each reading at its own time of
+ * day. That day is not known to be the right one, and a session past midnight has two, so whoever judges the record judges it as it
+ * is dated as well and takes the stricter answer (8243876119). There is one answer for each middle: two when half of a session is
+ * on another day, and none when nothing moves. A date the gym's calendar cannot place (a year below 1000) is never the middle.
+ * A reading keeps its time of day, but in one hour a year. Put on the day the clocks skip an hour, a time in that hour does not
+ * exist and comes out an hour earlier, on the right day. On the day an hour comes twice, a time in it is taken as the first of the
+ * two (8250802210).
+ */
+export function timesOnOneDay(readings: readonly CodedReading[]): readonly ((reading: CodedReading) => string)[] {
+  const days = new Map<string, number[]>();
+  for (const { sessionId, observedAt } of readings) {
+    const day = gymDayOf(instant(observedAt));
+    if (!Number.isNaN(day)) days.set(sessionId, [...(days.get(sessionId) ?? []), day]);
+  }
+  const inOrder = new Map([...days].map(([sessionId, on]) => [sessionId, on.sort((left, right) => left - right)]));
+  const onTheMiddle = (middleOf: (count: number) => number) => ({ sessionId, observedAt }: CodedReading): string => {
+    const on = inOrder.get(sessionId);
+    const day = on?.[middleOf(on.length)];
+    const time = instant(observedAt);
+    if (day === undefined || day === gymDayOf(time)) return observedAt;
+    return iso(onDay(day, formatGymClock24(observedAt, { seconds: true })!) + new Date(time).getUTCMilliseconds());
+  };
+  const [lower, upper] = [onTheMiddle((count) => (count - 1) >> 1), onTheMiddle((count) => count >> 1)];
+  const moved = [lower, upper].filter((timeOf) => readings.some((reading) => timeOf(reading) !== reading.observedAt));
+  return moved.length === 2 && readings.every((reading) => lower(reading) === upper(reading)) ? [lower] : moved;
+}
+
+/**
+ * Whether the timing rule (patterns/lessons.ts) holds only because of one coach's report: with it left out, the rule fails. It is
+ * given the very reports the engine timed. The earliest and the latest report of each side are enough to ask about. Leaving out any
+ * other moves a side's middle no further, and its range not at all.
+ */
+export function timingRestsOnOneReport(before: readonly BehaviourObservation[], after: readonly BehaviourObservation[]): boolean {
+  const withoutAnEnd = (side: readonly BehaviourObservation[]): readonly (readonly BehaviourObservation[])[] => {
+    const inOrder = side.map((reading) => ({ reading, clock: formatGymClock24(reading.observedAt, { seconds: true }) ?? '' }))
+      .sort((left, right) => left.clock.localeCompare(right.clock)).map(({ reading }) => reading);
+    return [inOrder.slice(1), inOrder.slice(0, -1)];
+  };
+  return withoutAnEnd(before).some((side) => seriesTimingBlockers(side, after).length > 0)
+    || withoutAnEnd(after).some((side) => seriesTimingBlockers(before, side).length > 0);
+}
+
 /** Why the judging gives a lesson no label whatever its numbers are: the record contradicts itself. */
-export type LessonRecordBlocker = 'SESSION_DATED_ACROSS_START';
+export type LessonRecordBlocker = 'SESSION_DATED_ACROSS_START' | 'SESSION_DATED_DAYS_APART';
 
 export type LessonRangeBlocker =
   | 'TIER_FIRST_REACHED_UNKNOWN'

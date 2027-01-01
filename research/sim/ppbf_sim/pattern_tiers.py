@@ -19,9 +19,11 @@ Not copied:
   stand. A revision keeps the time of the report it revises, so ``as_of`` does not hide it: a caller
   that replays day by day must hold back each revision until the day it was written.
 
-Ids: readings at one instant are ordered by id, here by code point and in the app by
-``localeCompare``. Use uuids, or zero-padded lower-case letters, digits and hyphens. Other ids
-(``a1_5`` beside ``a10_2``) can order differently and change a tier.
+Ids: in the collapse, readings at one instant are ordered by episode key, then by id, here by code
+point and in the app by UTF-16 unit, which differ only above U+FFFF. Admission still orders by the
+text ``observedAt|observationId``, here by code point and in the app by ``localeCompare``. Use uuids,
+or zero-padded lower-case letters, digits and hyphens: other ids (``a1_5`` beside ``a10_2``) can
+order differently there.
 Times: whole ISO instants to the millisecond, from 2007 on. A time that starts like a date but is
 written another way (six decimals, no ``T``) is refused, though the app may read it. The refusal is
 in ``observation_from_stored``, so build every reading with it. ``24:00:00`` is refused before Python 3.14
@@ -59,6 +61,12 @@ def _key(*parts) -> str:
 
 def _sort_key(reading):
     return f"{reading['observedAt']}|{reading['observationId']}"
+
+
+def _instant(at: str) -> float:
+    """``instantOf`` (episodes.ts): a time that cannot be read goes last."""
+    ms = _ms(at)
+    return math.inf if math.isnan(ms) else ms
 
 
 def _by_human(reading) -> bool:
@@ -184,7 +192,7 @@ def _merged_attribution(readings) -> dict:
 def _collapse_to_episodes(readings):
     """(episodes, every reading of each by its representative's id, disputed episode keys)."""
     groups: dict = {}
-    for r in sorted(readings, key=_sort_key):
+    for r in sorted(readings, key=lambda r: (_instant(r["observedAt"]), _episode_key(r), r["observationId"])):
         groups.setdefault(_episode_key(r), []).append(r)
     episodes, readings_of, disputed = [], {}, []
     for key, group in groups.items():
@@ -359,7 +367,7 @@ def _has_calibrated_group(coaches, size, pairs, chosen=()) -> bool:
 
 def _coded_chances(episodes, readings_of) -> list:
     return sorted((e for e in episodes if any(_by_human(r) for r in readings_of[e["observationId"]])),
-                  key=lambda e: _ms(e["observedAt"]))
+                  key=lambda e: _instant(e["observedAt"]))
 
 
 def pattern_window_phase(bar, as_of) -> list:
@@ -390,16 +398,24 @@ def judged_pairs(organization_id, behaviour_key, readings, bar, calibration, as_
 SHORTFALLS = ("sessions", "coded_chances", "share", "contexts", "span", "observers", "lapsed")
 
 
-def chance_counts(shown, sessions, days) -> dict:
+def chance_counts(shown, sessions, days, at=None) -> dict:
     """The counts of a tier that need only the chances. lesson_series.py uses them too.
 
     ``shown``: every counted chance in time order, True where the fault showed. ``sessions``: how many
-    sessions they came from. ``days``: the day numbers they fell on, in any order.
+    sessions they came from. ``days``: the day numbers they fell on, in any order. ``at``: their
+    instants; left out, each chance has its own. The trailing misses go an instant at a time, and an
+    instant that holds a hit ends them.
     """
     occurrences = shown.count(True)
-    trailing = 0
-    while trailing < len(shown) and not shown[-1 - trailing]:
-        trailing += 1
+    at = range(len(shown)) if at is None else at
+    trailing, end = 0, len(shown)
+    while end > 0 and not shown[end - 1]:
+        start = end - 1
+        while start > 0 and at[start - 1] == at[end - 1]:
+            start -= 1
+        if any(shown[start:end]):
+            break
+        trailing, end = trailing + end - start, start
     return {"sessions": sessions, "codedChances": len(shown), "occurrences": occurrences,
             "share": occurrences / len(shown) if shown else None,
             "spanDays": max(days) - min(days) if days else None, "trailingMisses": trailing}
@@ -480,7 +496,7 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
     double_coded = {e["sessionId"] for e in episodes if len(_observers_of(readings_of[e["observationId"]])) >= 2}
     counts = {
         **chance_counts([e["polarity"] == "occurrence" for e in episodes], len(sessions),
-                        [_gym_day_number(e["observedAt"]) for e in episodes]),
+                        [_gym_day_number(e["observedAt"]) for e in episodes], [_instant(e["observedAt"]) for e in episodes]),
         "contexts": len({e["taskContextKey"] for e in occurrences}),
         "coaches": len(coaches),
         "doubleCodedShare": len(double_coded) / len(sessions) if sessions else None,

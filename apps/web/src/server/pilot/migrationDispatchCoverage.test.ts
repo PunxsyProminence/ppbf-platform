@@ -590,5 +590,17 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // drill library; its SQL refuses to run without either table.
     expect(at('training-attempt-drill')).toBeGreaterThan(at('training-attempts'));
     expect(at('training-attempt-drill')).toBeGreaterThan(at('drill-library-v3'));
+    // intervention-execution-option-sessions adds columns and checks to the executions table,
+    // and its not-delivered check reads the adherence column that table already has.
+    expect(at('intervention-execution-option-sessions')).toBeGreaterThan(at('intervention-executions'));
+    expect(at('intervention-execution-option-sessions')).toBeGreaterThan(at('intervention-execution-request-key'));
+    // improvement-drafts keys onto the behaviour keys, the gaps' scoped index and the decisions' scoped index,
+    // and its guard reads the drill library's levels and the templates' versions; its SQL refuses to run without them.
+    for (const prerequisite of [
+      'learning-loop', 'drill-library-v3', 'workout-templates-v2', 'progression-gap-start-day', 'intervention-executions', 'shadow-decision-loop',
+    ]) {
+      expect(at(prerequisite)).toBeGreaterThan(-1);
+      expect(at('improvement-drafts')).toBeGreaterThan(at(prerequisite));
+    }
   });
 });

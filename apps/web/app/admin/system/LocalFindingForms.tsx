@@ -1,9 +1,12 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from 'react';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
+
+import s from './BoilerRoom.module.css';
 
 // SYS-2 (MISSING_WORK_MEASUREMENT_2026-12-03 part c; OD-2026-10-06-025 Q7 "Build all", re-answered by
 // OD-2026-10-08-013): the raise and advance forms for admin/local-findings, on the gym's /admin/system.
@@ -63,10 +66,24 @@ function instant(local: string): string {
   return Number.isNaN(parsed.getTime()) ? local : parsed.toISOString();
 }
 
+/**
+ * A browser brings only the caret of a tall box, or the first part of a date box, into sight, without the margin the
+ * sheet gives the whole box: in the new look the whole box comes clear of the bars.
+ */
+function intoSight(event: FocusEvent<HTMLElement>) {
+  if (event.target.matches('textarea, [type="datetime-local"]')) event.target.scrollIntoView?.({ block: 'nearest' });
+}
+
 function Message({ result }: { result: Result }) {
+  // The new look brings the server's answer into sight: the button can be the last thing on the screen.
+  const newLook = useRoomLook('boilerRoom') === 'new';
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (newLook && result) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, result]);
   if (!result) return null;
   return (
-    <p className="t-body mt-[var(--s3)]" role={result.kind === 'refused' ? 'alert' : 'status'}>
+    <p ref={ref} className="t-body mt-[var(--s3)]" role={result.kind === 'refused' ? 'alert' : 'status'}>
       {result.text}
     </p>
   );
@@ -83,6 +100,7 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 
 export function RaiseFindingForm() {
   const router = useRouter();
+  const newLook = useRoomLook('boilerRoom') === 'new';
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
 
@@ -110,8 +128,8 @@ export function RaiseFindingForm() {
   }
 
   return (
-    <form aria-label="Raise a finding" onSubmit={submit} className="mt-[var(--s3)]">
-      <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Raise a finding</h3>
+    <form aria-label="Raise a finding" onSubmit={submit} onFocus={newLook ? intoSight : undefined} className={newLook ? s.write : 'mt-[var(--s3)]'}>
+      <h3 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>Raise a finding</h3>
       <p className="t-body mt-[var(--s2)]">A new finding starts at observation.</p>
       <Field id="raise-title" label="Title"><input id="raise-title" name="title" className="input" required /></Field>
       <Field id="raise-statement" label="What you found">
@@ -146,6 +164,7 @@ export function RaiseFindingForm() {
 
 export function AdvanceFindingForm({ findings }: { findings: FindingChoice[] }) {
   const router = useRouter();
+  const newLook = useRoomLook('boilerRoom') === 'new';
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
   const [toTier, setToTier] = useState<string>('repeated_observation');
@@ -182,8 +201,8 @@ export function AdvanceFindingForm({ findings }: { findings: FindingChoice[] }) 
   }
 
   return (
-    <form aria-label="Advance a finding" onSubmit={submit} className="mt-[var(--s5)]">
-      <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>Advance a finding</h3>
+    <form aria-label="Advance a finding" onSubmit={submit} onFocus={newLook ? intoSight : undefined} className={newLook ? s.write : 'mt-[var(--s5)]'}>
+      <h3 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>Advance a finding</h3>
       <Field id="advance-finding" label="Finding">
         <select id="advance-finding" name="finding_id" className="select" defaultValue={findings[0].id}>
           {findings.map((item) => <option key={item.id} value={item.id}>{item.title} ({words(item.tier)})</option>)}
