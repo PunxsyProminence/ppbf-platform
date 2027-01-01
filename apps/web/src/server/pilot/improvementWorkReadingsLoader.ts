@@ -37,7 +37,7 @@ export type WorkReadingsSubject = { readonly gapId: string } | { readonly behavi
 type TargetName = { readonly kind: 'behaviour'; readonly behaviour_key: string } | { readonly kind: 'energy' };
 export type TargetAnswer = { readonly target: TargetName } & (
   | { readonly state: 'read'; readonly check_in_force: boolean; readonly pieces: readonly PieceOfWork[]; readonly removed_by_rule_4: number }
-  | { readonly state: 'unreadable'; readonly reasons: readonly string[] }
+  | { readonly state: 'unreadable'; readonly check_in_force: boolean; readonly reasons: readonly string[] }
   | { readonly state: 'work_not_identified' });
 export type WorkReadingsAnswer = { readonly state: 'not_measured' } | { readonly state: 'read'; readonly targets: readonly TargetAnswer[] };
 
@@ -125,7 +125,7 @@ async function behaviourTarget(client: Client, org: string, athleteId: string, b
     },
   };
   const read = workEpisodes(record);
-  if (read.state !== 'read') return { target, state: 'unreadable', reasons: [...read.reasons] };
+  if (read.state !== 'read') return { target, state: 'unreadable', check_in_force: read.checkInForce, reasons: [...read.reasons] };
 
   const holds: DaySpan[] = (await readHolds(org, athleteId, '0001-01-01', '9999-12-31'))
     .map((hold) => ({ kind: hold.scope, fromDay: hold.placed_day, toDay: hold.end_day }));

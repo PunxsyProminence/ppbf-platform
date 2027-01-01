@@ -419,7 +419,7 @@ describe('the read', () => {
     expect(piece).toMatchObject({ usable: true, reasons: [] });
   });
 
-  test('a session on two days gives no setting sighting through the route, and is listed with both days (8284867659 points 1, 3)', async () => {
+  test('a session on two days gives no setting sighting through the route, and is listed with both days (8284867659 point 1)', async () => {
     const SPLIT = 'ath-wr-split';
     await athlete(GYM, SPLIT);
     for (const day of [...BEFORE, ...AFTER]) await reading(SPLIT, day);
@@ -450,6 +450,22 @@ describe('the read', () => {
     as('coach', OTHER_GYM);
     expect(await answer(`?athlete_id=${ELSEWHERE}&behaviour_key=${KEY}`)).toEqual({
       state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: KEY }, state: 'read', check_in_force: false, pieces: [], removed_by_rule_4: 0 }],
+    });
+  });
+
+  test('an unreadable target says so too: a session keyed to a day that does not exist, in the gym with no check', async () => {
+    const BAD = 'ath-wr-bad-day';
+    await athlete(OTHER_GYM, BAD);
+    await db.query(
+      `insert into pilot.behaviour_observations
+         (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity,
+          attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
+       values ($1, $2, $3, 'attempt:bad-day', 'day:2026-02-30', 'context:mitts', 'controlled', 'occurrence', 'athlete', 'probable', 'coach_tag', 'moderate', $4, 'coach', $5)`,
+      [OTHER_GYM, BAD, KEY, COACH(OTHER_GYM), parseInstantAsGymTime('2026-03-02T15:00:00')!.toISOString()],
+    );
+    as('coach', OTHER_GYM);
+    expect(await answer(`?athlete_id=${BAD}&behaviour_key=${KEY}`)).toEqual({
+      state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: KEY }, state: 'unreadable', check_in_force: false, reasons: ['UNREADABLE_DAY'] }],
     });
   });
 

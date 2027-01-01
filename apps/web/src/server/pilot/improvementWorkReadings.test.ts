@@ -347,5 +347,24 @@ describe('the answer is true about the sessions it leaves out (8284867659)', () 
     const result = read(record(everySplit, [ONE], { calibration: null }));
     expect(new Set(result.pieces[0].uncounted.flatMap((session) => session.reasons))).toEqual(new Set(['ON_TWO_DAYS']));
     expect(result.checkInForce).toBe(false);
+    // And on a target whose readings cannot be read at all.
+    const unreadable = (calibration: WorkRecord['calibration']) => workEpisodes(record([...onePiece(), report('2026-03-09', { sessionId: 'day:2026-02-30' })], [ONE], { calibration }));
+    expect(unreadable(null)).toMatchObject({ state: 'unreadable', checkInForce: false });
+    expect(unreadable(APPROVED_OBSERVER_CALIBRATION_V1)).toMatchObject({ state: 'unreadable', checkInForce: true });
+  });
+
+  test('2. a session of failed captures only is listed inside the days read around and never narrows them', () => {
+    // Coach-c's sessions on 03-02 and 03-04 leave "before" short; a full reading would reach back to 03-02, and a hold on 03-03.
+    const reports = onePiece().map((each) => (['2026-03-02', '2026-03-04'].includes(gymDayIso(each.observedAt) ?? '') ? { ...each, observerAccountId: 'coach-c' } : each));
+    const failed = (day: string) => report(day, { sessionId: `s-failed-${day}`, source: { type: 'coach_tag', quality: 'failed', referenceId: `ref-${day}` } });
+    const [piece] = read(record([...reports, failed('2026-03-07'), failed('2026-03-09')], [ONE])).pieces;
+    const shown = pieceOfWork(piece, { ...facts, holds: [{ kind: 'all_training', fromDay: '2026-03-03', toDay: '2026-03-03' }] });
+    expect(shown.sessions_without_reading).toEqual([
+      { days: ['2026-03-02'], phase: 'before', reasons: ['COACHES_NOT_CHECKED'] },
+      { days: ['2026-03-04'], phase: 'before', reasons: ['COACHES_NOT_CHECKED'] },
+      { days: ['2026-03-07'], phase: 'before', reasons: ['CAPTURE_FAILED'] },
+      { days: ['2026-03-09'], phase: 'before', reasons: ['CAPTURE_FAILED'] },
+    ]);
+    expect(shown.holds).toEqual([{ kind: 'all_training', from_day: '2026-03-03', to_day: '2026-03-03' }]);
   });
 });

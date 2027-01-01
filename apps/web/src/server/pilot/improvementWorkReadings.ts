@@ -97,7 +97,7 @@ export type WorkEpisodes =
     readonly pieces: readonly KeptPiece[];
     readonly removedByRule4: number;
   }
-  | { readonly state: 'unreadable'; readonly reasons: readonly (TargetReason | ReadingReason)[] };
+  | { readonly state: 'unreadable'; readonly checkInForce: boolean; readonly reasons: readonly (TargetReason | ReadingReason)[] };
 
 const firstDay = (days: readonly string[]): string | null => [...days].sort()[0] ?? null;
 
@@ -142,7 +142,8 @@ const asEpisodeExecution = (execution: WorkExecution): EpisodeExecution => ({
 export function workEpisodes(record: WorkRecord): WorkEpisodes {
   const { organizationId, athleteId, behaviourKey, asOf } = record;
   const full = behaviourReadings({ organizationId, athleteId, behaviourKey, reports: record.reports, asOf });
-  if (full.state !== 'read') return Object.freeze({ state: 'unreadable' as const, reasons: full.reasons });
+  const checkInForce = record.calibration !== null;
+  if (full.state !== 'read') return Object.freeze({ state: 'unreadable' as const, checkInForce, reasons: full.reasons });
   const split = new Set(full.splitSessions.map((session) => session.sessionId));
   const executions = record.executions.map(asEpisodeExecution);
   const withDay = [
@@ -150,8 +151,9 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
     ...full.allDisputedSessions.map((session) => [session.sessionId, session.day] as const),
   ];
   const splitReports = record.reports.filter((report) => split.has(report.sessionId));
-  // A session with reports of which none was admitted because each is a failed capture (patterns/evidence.ts), listed by
-  // the days of those reports. Every admitted session is a reading, on two days or all disputed.
+  // A session with a failed capture (patterns/evidence.ts SOURCE_QUALITY_FAIL) and no admitted report, listed by the days of
+  // its failed captures. Every admitted session is a reading, on two days or all disputed. Through the loader the rest of
+  // such a session can only be more failed captures: liveRows drops a replaced row, and every stored row is a person's.
   const placed = new Set([...withDay.map(([sessionId]) => sessionId), ...split]);
   const failed = new Set(full.leftOut.filter((entry) => entry.reason === 'SOURCE_QUALITY_FAIL').map((entry) => entry.observationId));
   const failedDays = new Map<string, Set<string>>();
@@ -197,7 +199,7 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
     return { unreadable: null, piece: { execution, episode: run.episodes[index], readings, uncounted, counted: reports, settingReports } };
   });
   const unreadable = [...new Set(runs.flatMap((run) => run.unreadable ?? []))];
-  if (unreadable.length > 0) return Object.freeze({ state: 'unreadable' as const, reasons: unreadable });
+  if (unreadable.length > 0) return Object.freeze({ state: 'unreadable' as const, checkInForce, reasons: unreadable });
 
   // Rule 3 across the kept episodes only (8281437526). Each run also applied it against the other pieces as that run saw them;
   // an episode it marked READING_SHARED was otherwise usable there, so it is judged again here. No level or change is kept.
@@ -215,7 +217,7 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
   const rule4: readonly EpisodeReason[] = ['OTHER_WORK_NOT_PLACED', 'OTHER_WORK_IN_SPAN', 'CONFOUNDED'];
   return Object.freeze({
     state: 'read' as const,
-    checkInForce: record.calibration !== null,
+    checkInForce,
     pieces: Object.freeze(pieces),
     removedByRule4: pieces.filter(({ episode }) => episode.before.length === APPROVED_ATHLETE_LESSON_V1.baselinePoints
       && episode.after.length === APPROVED_ATHLETE_LESSON_V1.afterPoints && episode.reasons.some((reason) => rule4.includes(reason))).length,
@@ -242,13 +244,15 @@ const listedBefore = (episode: Episode): number[] => [...new Set([...episode.las
 
 /**
  * The days the piece is read around: from its first reading listed, or the fifth session before it with a day, counted or
- * not, to the last such after it. A session that does not count is listed where a full reading would have reached.
+ * not, to the last such after it. A session that does not count is listed where a full reading would have reached. A
+ * session of failed captures only could never be a reading: it is listed inside these days and never sets them.
  */
 export function pieceDays({ episode, readings, uncounted }: KeptPiece): { readonly fromDay: string; readonly toDay: string } | null {
   const first = episode.firstSessionDay;
   const last = episode.lastSessionDay;
   if (first === null || last === null) return null;
-  const sessions = [...readings.map((reading) => [reading.day]), ...uncounted.map((session) => [...session.days].sort())];
+  const sessions = [...readings.map((reading) => [reading.day]), ...uncounted
+    .filter((session) => !session.reasons.includes('CAPTURE_FAILED')).map((session) => [...session.days].sort())];
   const before = sessions.map((days) => days[days.length - 1]).filter((day) => day < first).sort().slice(-APPROVED_ATHLETE_LESSON_V1.baselinePoints);
   const after = sessions.map((days) => days[0]).filter((day) => day > last).sort().slice(0, APPROVED_ATHLETE_LESSON_V1.afterPoints);
   const days = [first, last, ...before, ...after, ...[...listedBefore(episode), ...episode.after].map((i) => readings[i].day)].sort();
