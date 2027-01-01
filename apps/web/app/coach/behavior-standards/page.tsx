@@ -386,7 +386,7 @@ export default function BehaviorStandardsPage() {
                 </div>
               </section>
 
-              <section {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.clipboard, true)}>
+              <section data-kept="" {...hang('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', s.clipboard, true)}>
                 <h2 {...hang('t-label mb-[var(--s2)]', s.title)}>Raise a concern</h2>
                 <p {...hang('t-body mb-[var(--s3)]', s.goes)}>
                   This goes to the safeguarding queue, not into a file on the athlete. An org admin

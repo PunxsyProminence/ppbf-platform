@@ -3,7 +3,8 @@
 import { useCallback, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { gymDayIso } from '@/src/lib/gymTime';
 import { INTAKE_COACH_NOTE_MAX, INTAKE_NOTE_MAX } from '@/src/shared/nutritionLogLimits';
 import {
   BODY_MASS_NOTE_LABEL,
@@ -162,7 +163,7 @@ function SavedDay({ day }: { day: IntakeDay }) {
     <div className="space-y-[var(--s2)]">
       {day.written_by === 'staff' ? (
         <p className="t-label" data-testid="corrected-by-coach">
-          {correctedByCoachLine(formatGymDateNumeric(wroteOn ?? '') ?? wroteOn ?? '')}
+          {correctedByCoachLine(formatCalendarDay(wroteOn))}
         </p>
       ) : null}
       <Words words={day} />
@@ -248,7 +249,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
   }
   if (read.state === 'failed') {
     return (
-      <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s3)]`}>
+      <div data-kept="" className={`${PANEL_RAISED_CLASS} space-y-[var(--s3)]`}>
         <h3 className="t-label">{NUTRITION_CARD_TITLE}</h3>
         <p className="t-data" role="status">{LOAD_FAILED_LINE}</p>
         {/* The accessible name says WHICH read: the workspace has other "Try again" buttons on the same page. */}
@@ -409,7 +410,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
   );
 
   return (
-    <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`} data-testid="nutrition-log-card">
+    <div data-kept="" className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`} data-testid="nutrition-log-card">
       <h3 className="t-label">{NUTRITION_CARD_TITLE}</h3>
       <div className="space-y-[var(--s4)]">
         <h4 className="t-label">{FOOD_LOG_HEADING}</h4>
@@ -438,7 +439,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
                   aria-expanded={viewing === day.intake_id}
                   onClick={() => setViewing(viewing === day.intake_id ? null : day.intake_id)}
                 >
-                  {formatGymDateNumeric(day.logged_on) ?? day.logged_on}
+                  {formatCalendarDay(day.logged_on)}
                 </button>
               </li>
             ))}
@@ -448,7 +449,7 @@ export default function AthleteNutritionLog({ isAdult, isAdultKnown = true }: { 
           ) : null}
           {fixingEarlier && target ? (
             <div className="space-y-[var(--s3)]" data-testid="fix-earlier-day">
-              <h4 className="t-label">{formatGymDateNumeric(target.logged_on) ?? target.logged_on}</h4>
+              <h4 className="t-label">{formatCalendarDay(target.logged_on)}</h4>
               {form}
             </div>
           ) : viewedRow ? (

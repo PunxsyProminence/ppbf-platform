@@ -1822,7 +1822,7 @@ export default function CoachCalibrationPage() {
         />
       ) : null;
     const eventForm = draft && clip && canEdit ? (
-        <section {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.sheet} ${t.form}`, true)}>
+        <section data-kept="" {...lay('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.sheet} ${t.form}`, true)}>
           <h2 {...lay('t-eyebrow', s.name)}>
             {draft.replacingEventId ? (editsInPlace ? 'Edit event' : 'Replace event') : `New ${label(draft.eventClass)}`}
           </h2>

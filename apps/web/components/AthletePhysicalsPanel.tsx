@@ -256,7 +256,7 @@ export default function AthletePhysicalsPanel({ athleteId, athleteName, locked =
   ].filter((line): line is string => !!line) : [];
 
   return (
-    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-label={`Physicals: ${athleteName}`}
+    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" data-kept="" aria-label={`Physicals: ${athleteName}`}
       data-testid="physicals">
       {readError ? (
         <div className="space-y-[var(--s2)]">

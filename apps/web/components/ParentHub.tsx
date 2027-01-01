@@ -1521,7 +1521,7 @@ export default function ParentHub() {
      the top of the Progress tab with the other record pages
      (FAM-07). */
   const safetyCard = (
-    <section className={fridge ? undefined : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'} data-testid="parent-safety-card">
+    <section className={fridge ? undefined : 'mat-paper rounded-[var(--r-lg)] p-[var(--s4)]'} data-testid="parent-safety-card" data-kept="">
       {fridge ? <h2>Safety &amp; Consent</h2> : <h3 className="t-label">Safety &amp; Consent</h3>}
       {safetySummary && safetySentences.length > 0 ? (
         <p className="t-body mt-[var(--s2)]" data-testid="parent-safety-line">

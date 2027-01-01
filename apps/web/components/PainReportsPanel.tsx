@@ -185,7 +185,7 @@ export default function PainReportsPanel({
   // and never shows the "no athlete has reported pain" line; the rows it could draw still show.
   const failedWords = read.error || (read.unreadRows > 0 ? PAIN_READ_FAILED : '');
   return (
-    <section id="coach-dashboard-details" aria-live="polite" className="mat-leather rounded-[var(--r-lg)] border-2 border-[color:var(--restricted)] p-[var(--s4)] space-y-[var(--s3)]">
+    <section id="coach-dashboard-details" data-kept="" aria-live="polite" className="mat-leather rounded-[var(--r-lg)] border-2 border-[color:var(--restricted)] p-[var(--s4)] space-y-[var(--s3)]">
       <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
         <h2 className="font-mono text-[length:var(--t-md)] font-bold uppercase tracking-[0.12em] text-[var(--restricted-ink)]">
           Athlete Pain Reports

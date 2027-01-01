@@ -146,6 +146,7 @@ function SimpleRefusalStampMark({ kind, detail, className }: SimpleRefusalStampP
       role={kind === 'medically_not_allowed' ? 'alert' : 'status'}
       className={className}
       data-refusal-stamp={kind}
+      data-kept=""
     >
       <span className={stampClass}>
         <i aria-hidden="true">{copy.glyph}</i>
@@ -180,7 +181,7 @@ function TrainingHoldStamp({ coachExplanation, coachName, endsWhen, className }:
   }
 
   return (
-    <div role="status" className={className} data-refusal-stamp="training_hold">
+    <div role="status" className={className} data-refusal-stamp="training_hold" data-kept="">
       <span className="stamp stamp--brass stamp--flat stamp--kiosk">
         <i aria-hidden="true">{TRAINING_HOLD_GLYPH}</i>
         <span>{TRAINING_HOLD_LABEL}</span>

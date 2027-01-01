@@ -226,7 +226,7 @@ export default function CoachPassbookPage() {
       showShellHeader={false}
     >
       <div className={newLook ? s.desk : 'space-y-[var(--s5)]'}>
-        <header className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+        <header data-kept="" className={newLook ? s.top : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
           {newLook ? null : <p className="t-eyebrow">Records</p>}
           <h1 className={newLook ? s.title : 't-command mt-[var(--s3)] text-[length:var(--t-xl)]'}>Passbook</h1>
           <div className={newLook ? undefined : 'mt-[var(--s3)]'}><BackHome /></div>
@@ -295,7 +295,7 @@ export default function CoachPassbookPage() {
               ]}
               left={(
                 <>
-            <section className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
+            <section data-kept="" className={newLook ? undefined : 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)]'}>
               <h2 id="passbook-athlete-name" className={newLook ? s.name : 't-command text-[length:var(--t-lg)]'}>{book.athlete.full_name}</h2>
               <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
                 {book.athlete.weight_class || 'No weight class recorded'} · {humanize(book.athlete.gym_status)}
