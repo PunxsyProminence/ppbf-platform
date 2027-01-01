@@ -21,7 +21,7 @@ async function postJson(path: string, body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string; organization_id?: string; invited?: boolean };
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; organization_id?: string; invited?: boolean; login_off?: boolean };
   if (!response.ok) {
     throw new Error(payload.error || `Request failed: ${path}`);
   }
@@ -129,7 +129,8 @@ export default function SetupWizard() {
     });
     if (answer.invited === true) {
       setAskedEmail(email);
-      return `${email} belongs to another gym, so they have been asked to be this gym’s admin. They are not in it until they accept.`;
+      return `${email} belongs to another gym, so they have been asked to be this gym’s admin. They are not in it until they accept.`
+        + (answer.login_off === true ? ' Their login is switched off, so they cannot answer until you restore it on the platform page.' : '');
     }
 
     return `${email} is now the gym admin. If they are outside your Microsoft tenant, invite them as an Entra guest before they try to sign in.`;

@@ -232,7 +232,8 @@ describe('Gym Membership', () => {
 
   test.each([
     ['On', { this_gym_only: true }, 'acct-7 is Coach in Punxsy Prominence, membership on. They were signed out of it. Their other gym is unchanged.'],
-    ['Off', { this_gym_only: true }, 'acct-7 is off in Punxsy Prominence and was signed out of it. They stay on in their other gym.'],
+    ['Off', { this_gym_only: true }, 'acct-7 is off in Punxsy Prominence and was signed out of it. Their other gym is unchanged.'],
+    ['Off', { this_gym_only: true, login_off: true }, 'Their other gym is unchanged. Their login is switched off, so they cannot sign in to either until you restore it.'],
     ['Off', { question_taken_back: true }, 'The question to acct-7 is taken back. They are not in Punxsy Prominence.'],
   ])('membership %s, answered %j: says what came of it and no more', async (way, answer, said) => {
     mountDesk(() => jsonResponse({ ok: true, ...answer }));
@@ -241,7 +242,7 @@ describe('Gym Membership', () => {
     fireEvent.click(membership().getByRole('button', { name: `Set Role, Membership ${way}` }));
     fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
     expect((await screen.findByRole('status')).textContent).toContain(said);
-    expect(screen.getByRole('status')).not.toHaveTextContent(/every device|cannot sign in/);
+    if (!('login_off' in answer)) expect(screen.getByRole('status')).not.toHaveTextContent(/every device|cannot sign in/);
   });
 
   test('nothing can be pressed before a gym is chosen', async () => {
@@ -450,7 +451,7 @@ describe('a field edit here drops only its own section\'s armed write', () => {
     await chooseGym();
     fireEvent.change(section('Account Status').getByPlaceholderText('account-id'), { target: { value: 'acct-7' } });
     fireEvent.click(screen.getByRole('button', { name: 'Disable Account' }));
-    const armedDisable = { name: 'Press again: disable acct-7 in Punxsy Prominence' };
+    const armedDisable = { name: 'Press again: disable acct-7 in Punxsy Prominence and any other gym they are in' };
     expect(screen.getByRole('button', armedDisable)).toBeInTheDocument();
 
     fillMembership('acct-8', 'staff');
