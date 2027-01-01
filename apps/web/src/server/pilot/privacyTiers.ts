@@ -502,11 +502,17 @@ export const IMPROVEMENT_DRAFT_COLUMNS = [
 ] as const;
 const IMPROVEMENT_DRAFT_TIER: FieldTierEntry = {
   tier: 'organization',
-  enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+  enforcedBy: [
+    'wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts', 'improvementDrafts.ts#reaches', 'access.ts#assertActorCanAccessAthlete',
+    'improvementDrafts.pg.test.ts',
+  ],
   note:
     'A coach\'s list of options for one athlete, and its outcome (SHADOW_IMPROVE_DESIGN.md 7.2): ids, versions, levels, '
-    + 'days and codes; its checks refuse the known name and word keys, limit row ids under their known keys and any text with a '
-    + 'space in it. STAFF ONLY (7.2). Nothing reads or writes it yet: the slices that add one name it here. The purge gives it '
+    + 'days and codes, and the asker\'s request key; its checks refuse, in the list and the confirmations, the known name and '
+    + 'word keys, limit row ids under their known keys and any text with a space in it. The request key is the asker\'s own '
+    + 'text: the read never returns it and the purge empties it. STAFF ONLY (7.2). Its first row is written and read by improvementDrafts.ts (slice 12), which nothing in the '
+    + 'app calls yet, behind DECISION_LOOP_ROLES, an active staff seat and the athlete chokepoint, on the athlete stored on the '
+    + 'row; the slices that add an outcome or a route name them here. The purge gives it '
     + 'the token of the person\'s reports, empties limit_rows, request_key, gap_id and decision_id, and cuts created_at to the day.',
 };
 

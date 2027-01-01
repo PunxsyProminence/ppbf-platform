@@ -390,8 +390,23 @@ The lists of options a coach asked for (`pilot.improvement_drafts`, ALGO-IMPROVE
 anonymous code as the athlete's reports. The cleanup also empties the limit rows, whose ids the audit log keeps
 beside the athlete's, the request key, and the links to the gap and the decision. It cuts the time each list
 was made to the day, because an outcome can be written at the same moment as its decision's audit row, which
-leads to the athlete. The table refuses the known name and word keys, limit row ids under their known keys, and
-any text with a space in it, so there is nothing to scrub. A purged list keeps the gym, the maker, the target,
+leads to the athlete. The writer (`improvementDrafts.ts`) builds each list from fixed key names, so it holds no
+name, stop rule or step typed in words, and the table refuses the known name and word keys, limit row ids under
+their known keys, and any text with a space in it, in the list and the confirmations (not in its other columns),
+so there is nothing to scrub in a list. A list names each drill and workout by its version, and a reader takes
+the name from that version. So the cleanup scrubs the person's name, across the gym, from three columns where a
+person typed it in the app, in that version and the ones after it: library drill names
+(`drill_library.name`), workout names (`workout_templates.name`) and steps named in words
+(`workout_template_items.free_text_drill`). It leaves the values the content import wrote as they are, also in a
+version where a coach edited something else, because their words are often surnames and nothing checks an import
+for a member's name. A value counts as typed when an in-app edit's audit row names its version and no imported
+version of its lineage holds the same value; so any change to an imported name, a letter's case or a word added,
+makes it typed, a value changed back to one an imported version holds is left, and with no audit table every match
+is scrubbed. A scrubbed current name that would equal another current name takes its own row's id. This step
+leaves: a part of the name under 3 letters, or a particle (de, van, of ...), standing alone (the whole name still
+goes as a phrase); a template step's coach note; a gym drill's own name (`pilot.drills`), an adopted copy of a
+library drill included; and a workout's name as copied when it is issued, into the issued workout
+(`pilot.workout_issues`) and its audit row. A purged list keeps the gym, the maker, the target,
 its days, whether the athlete was a minor, what the limits check recorded (a limit's own value only where an
 option went past it), counts of earlier work, the options and the outcome. The maker, the day and the option can
 still lead to the athlete's id through the audit log, which keeps the decision's medical status entry, so slice

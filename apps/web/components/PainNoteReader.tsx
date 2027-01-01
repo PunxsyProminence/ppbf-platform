@@ -68,7 +68,7 @@ export default function PainNoteReader({ nearMissId }: { readonly nearMissId: st
 
   if (state.kind === 'shown') {
     return (
-      <div className="mt-[var(--s2)]">
+      <div className="mt-[var(--s2)]" data-kept="">
         <p className="font-mono uppercase tracking-[0.08em] text-[length:var(--t-md)] text-[color:var(--brass-300)]">
           Athlete&apos;s note
         </p>
@@ -97,7 +97,7 @@ export default function PainNoteReader({ nearMissId }: { readonly nearMissId: st
   }
 
   return (
-    <div className="mt-[var(--s2)] flex flex-col items-start gap-[var(--s2)]">
+    <div className="mt-[var(--s2)] flex flex-col items-start gap-[var(--s2)]" data-kept="">
       <button type="button" className="btn btn--ghost" disabled={state.kind === 'loading'} onClick={() => void read()}>
         {state.kind === 'loading' ? 'Loading the note…' : 'Read the note'}
       </button>

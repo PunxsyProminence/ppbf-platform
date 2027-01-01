@@ -548,7 +548,7 @@ export default function FeedbackTriagePage() {
               light 233px, centred, so 8% alone put the light past a phone's
               screen and widened the page (#1482 item 5). Unchanged above ~900px. */}
           {newLook ? null : <i aria-hidden="true" className="lamp lamp--green right-[max(8%,73px)]" />}
-          <header
+          <header data-kept=""
             {...draw('mat-wood space-y-[var(--s3)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.box)}
             {...(newLook ? { 'data-own': true, 'data-lid': lid } : {})}
           >

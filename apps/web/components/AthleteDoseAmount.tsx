@@ -3,7 +3,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { gymDayIso } from '@/src/lib/gymTime';
 import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
 import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
@@ -256,7 +257,7 @@ function DoseShown({ dose }: { dose: Dose }) {
   const wroteOn = dose.written_by === 'staff' ? gymDayIso(new Date(dose.written_at)) : null;
   return (
     <div className="space-y-[var(--s2)]">
-      {dose.written_by === 'staff' ? <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(formatGymDateNumeric(wroteOn ?? '') ?? wroteOn ?? '')}</p> : null}
+      {dose.written_by === 'staff' ? <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(formatCalendarDay(wroteOn))}</p> : null}
       <p className="t-data" style={BODY}>
         {DOSE_AMOUNT_LABEL}: {dose.amount} {DOSE_UNIT_WORDS[dose.unit]} {DOSE_PER_WORDS[dose.per].toLowerCase()}{dose.split ? `, ${SPLIT_DOSE_LABEL.toLowerCase()}` : ''}
       </p>
