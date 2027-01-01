@@ -5,7 +5,7 @@
 import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-import { useState } from 'react';
+import { Activity, useState } from 'react';
 import SessionScriptLiveDelivery, { RUN_NOT_LIVE } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS } from './SaveQueueNotice';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
@@ -155,6 +155,17 @@ function Page() {
     </>
   );
 }
+// The page as RoleSessionGate draws it: hidden by an Activity, which keeps state, at a session-change notice (8288889977).
+function GatedPage() {
+  const [hidden, setHidden] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setHidden((now) => !now)}>Hide or show the page</button>
+      <Activity mode={hidden ? 'hidden' : 'visible'}><Page /></Activity>
+    </>
+  );
+}
+const hideOrShow = () => tap('Hide or show the page');
 async function openOnPage(handlers: Handlers) {
   mockFetch(handlers);
   await act(async () => {
@@ -533,6 +544,28 @@ describe.each(['new', 'old'] as const)('the live console in the %s look: Drill a
     await flush();
     expect(console_()).not.toBeNull();
     expect(screen.getByTestId('run-not-live-here')).toHaveTextContent(RUN_NOT_LIVE);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
+  it('the page hidden by the gate and shown again, same account: the note is on the page once, and ending adds nothing (8288889977)', async () => {
+    mockFetch({ patch: () => Promise.reject(new TypeError('Failed to fetch')) });
+    await act(async () => {
+      render(<GatedPage />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await tap('Log an intervention...');
+    await tap('Drill and day', itemOf('Jordan P.'));
+    await tap('Jab ladder, version 3, level B');
+    await tap('Record');
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    await hideOrShow();
+    await hideOrShow();
+    await flush();
+    expect(console_()).not.toBeNull();
+    expect(within(screen.getByRole('alert')).getByText(NOTE)).toBeInTheDocument();
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    await endHere();
+    expect(console_()).toBeNull();
     expect(screen.getAllByText(NOTE)).toHaveLength(1);
   });
 

@@ -78,8 +78,10 @@ export function useConsoleDelivery({ account, plan, currentId, classDay, reread,
     return () => {
       onPage.current = false;
       for (const one of notesNow.current) sayOnPage({ label: one.label, words: one.words, known: false, note: true }, one.sentIn);
+      // The hand-off takes them: a page hidden, not removed (RoleSessionGate's Activity), keeps its state (8288889977).
+      putNotes([]);
     };
-  }, []);
+  }, [putNotes]);
   const noteKey = useRef(0);
   const library = useDeliveryLibrary([]);
 
