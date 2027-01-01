@@ -1700,6 +1700,9 @@ export async function setAccountActiveStatus(
   organizationId: string,
   activeFlag: boolean,
   caller?: 'platform',
+  // Written with the switch, not after it: whether the platform owner switched
+  // a login off is read from this row (switchInGym.ts, platformSwitchedOff).
+  audit?: PilotAuditEvent,
 ): Promise<void> {
   await withTransaction(async (client) => {
     if (caller === 'platform') {
@@ -1799,6 +1802,7 @@ export async function setAccountActiveStatus(
     if (!activeFlag || pinLogin) {
       await revokeAllSessionsForAccountTx(client, accountId);
     }
+    if (audit) await writePilotAuditEvent(audit, client);
   });
 }
 
@@ -1825,7 +1829,14 @@ async function refuseIfAthleteLogin(client: PoolClient, accountId: string, organ
   }
 }
 
-export async function upsertOrganizationMembership(accountId: string, organizationId: string, role: PilotRole, activeFlag: boolean): Promise<void> {
+export async function upsertOrganizationMembership(
+  accountId: string,
+  organizationId: string,
+  role: PilotRole,
+  activeFlag: boolean,
+  // With the change, as in setAccountActiveStatus.
+  audit?: PilotAuditEvent,
+): Promise<void> {
   await withTransaction(async (client) => {
     // LOCK ORDER: THE ACCOUNT ROW, THEN ITS MEMBERSHIP -- the order
     // activation-code redemption, deactivation and every other membership
@@ -1927,6 +1938,7 @@ export async function upsertOrganizationMembership(accountId: string, organizati
     // organization A must never be able to inherit a role or organization
     // assigned here.
     await revokeAllSessionsForAccountTx(client, accountId);
+    if (audit) await writePilotAuditEvent(audit, client);
   });
 }
 
