@@ -2872,7 +2872,7 @@ function PeopleConsoleContent({
         )}
 
         {tab === 'add-athlete' && (
-          <form onSubmit={addAthlete} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <form data-kept="" onSubmit={addAthlete} className="mat-leather space-y-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
             <div>
               <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Add an athlete</h2>
               <p className="t-body mt-[var(--s3)]">

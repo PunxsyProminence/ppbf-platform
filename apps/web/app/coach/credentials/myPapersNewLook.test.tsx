@@ -34,7 +34,7 @@ const STAFF = [
 ];
 
 type How = 'fails' | 'lost' | 'waiting';
-interface Server { list?: unknown[] | How; write?: 'saved' | 'refused' | 'lost' | 'waiting'; again?: 'fails' }
+interface Server { list?: unknown[] | How; write?: 'saved' | 'refused' | 'fails' | 'lost' | 'waiting'; again?: 'fails' }
 let asked: string[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
 
@@ -116,7 +116,8 @@ describe('My Credentials says, offers and asks for what the old look does', () =
   it.each([
     ['saved', 'alert alert--success ✓UploadedUploaded. An administrator verifies it before it shows as current.'],
     ['refused', 'alert alert--warning ▲FailedThat file is too big.'],
-    ['lost', 'alert alert--warning ▲FailedFailed to fetch'],
+    ['fails', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card. A card that was awaiting review already looks the same either way: upload it again then, the newest one counts.'],
+    ['lost', 'alert alert--warning ▲Not knownIt is not known whether that document arrived. Reload the page and look at its card. A card that was awaiting review already looks the same either way: upload it again then, the newest one counts.'],
     ['waiting', undefined],
   ] as const)('with an upload that is %s', async (how, says) => {
     const seen = await mine({ write: how }, async () => { choose(); await press(6); });
@@ -130,7 +131,9 @@ describe('My Credentials says, offers and asks for what the old look does', () =
     expect(none.words).toContain('Choose a file (PDF, JPG, or PNG) before uploading.');
     expect(none.asked).toHaveLength(1);
     const after = await mine({ again: 'fails' }, async () => { choose(); await press(6); });
-    expect(after.words).toContain('Unable to load your credentials.');
+    // The document is in: never "Failed".
+    expect(after.words).toContain('Uploaded. An administrator verifies it before it shows as current. The list could not be read again: reload the page to see it there.');
+    expect(after.words).not.toContain('Failed');
   });
 
   it('and the new look brings the answer into sight, each time', async () => {

@@ -342,6 +342,41 @@ describe('what the desk sends', () => {
     expect(screen.queryByText(/is on the record/)).not.toBeInTheDocument();
   });
 
+  test('a decision that went out and was never answered is not called "Not recorded": it may be on the record', async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => (
+      init?.method === 'POST' ? Promise.reject(new TypeError('Failed to fetch')) : respondWith(DESK)
+    ));
+
+    render(<CalibrationAdjudicationPage />);
+    await screen.findByText('Clip C-01');
+    fireEvent.change(screen.getByLabelText('What was concluded'), { target: { value: 'agreement' } });
+    fireEvent.click(screen.getByText('Record this decision'));
+
+    expect(await screen.findByText(/^It is not known whether this decision was recorded\./)).toBeInTheDocument();
+    expect(screen.getByText('Not known')).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded')).not.toBeInTheDocument();
+    expect(screen.queryByText(/is on the record/)).not.toBeInTheDocument();
+  });
+
+  test('and a refusal after it is a refusal again: "Not recorded", in the server\'s words', async () => {
+    let post = 0;
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return respondWith(DESK);
+      post += 1;
+      return post === 1 ? Promise.reject(new TypeError('Failed to fetch')) : respondWith({ error: 'Not this one.' }, false, 400);
+    });
+
+    render(<CalibrationAdjudicationPage />);
+    await screen.findByText('Clip C-01');
+    fireEvent.change(screen.getByLabelText('What was concluded'), { target: { value: 'agreement' } });
+    fireEvent.click(screen.getByText('Record this decision'));
+    expect(await screen.findByText('Not known')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Record this decision'));
+    expect(await screen.findByText('Not this one.')).toBeInTheDocument();
+    expect(screen.getByText('Not recorded')).toBeInTheDocument();
+    expect(screen.queryByText('Not known')).not.toBeInTheDocument();
+  });
+
   test('a recorded decision is confirmed by id and the clip is re-read', async () => {
     // Re-read rather than patched in locally: the settled list must show what
     // the server actually holds, not the page's optimistic idea of it.

@@ -59,8 +59,8 @@ test('the current phase and closed history both render, history keeping its date
   expect(await screen.findByText('current')).toBeTruthy();
   expect(screen.getByText('closed')).toBeTruthy();
   expect(screen.getByText(/Youth Boxing — Competition prep/)).toBeTruthy();
-  expect(screen.getByText(/2026-01-01 → 2026-02-28/)).toBeTruthy();
-  expect(screen.getByText(/2026-03-01 → open/)).toBeTruthy();
+  expect(screen.getByText(/Jan 1, 2026 → Feb 28, 2026/)).toBeTruthy();
+  expect(screen.getByText(/Mar 1, 2026 → open/)).toBeTruthy();
 });
 
 test('starting a phase posts the declared facts; an incomplete declaration never leaves the page', async () => {
@@ -141,7 +141,8 @@ test('an upcoming phase is not badged current, and the running one stays current
   expect(within(running).getByText('current')).toBeTruthy();
   expect(within(next).getByText('upcoming')).toBeTruthy();
   expect(within(next).queryByText('current')).toBeNull();
-  expect(within(running).queryByRole('button', { name: 'End phase' })).toBeNull();
+  expect(within(running).getByRole('button', { name: 'Change the last day' })).toBeTruthy();
+  expect(within(next).getByRole('button', { name: 'Set the last day' })).toBeTruthy();
 });
 
 test('only an upcoming phase can be cancelled, and only after a confirm', async () => {

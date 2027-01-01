@@ -1643,7 +1643,7 @@ export default function DecisionLoopReviewPage() {
           ) : (
             <div className={desk ? s.desk : 'mt-[var(--s5)] grid gap-[var(--s5)] xl:grid-cols-2'}>
               {/* Medical Administrative Status */}
-              <section {...drawn(s.chart)}>
+              <section data-kept="" {...drawn(s.chart)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Medical Administrative Status</h2>
                 {medicalStatus && !statusUnread ? (
                   <div className="mt-[var(--s3)] space-y-[var(--s2)] text-[length:var(--t-sm)]">
@@ -1739,7 +1739,7 @@ export default function DecisionLoopReviewPage() {
               )}
 
               {/* Decisions */}
-              <section {...drawn(s.blotter, { paper: false })}>
+              <section data-kept="" {...drawn(s.blotter, { paper: false })}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Decisions</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   A decision always requires a human. It may reference a still-live recommendation, or be logged directly.
@@ -1843,7 +1843,7 @@ export default function DecisionLoopReviewPage() {
               {desk && outcomes}
 
               {/* Near-Misses */}
-              <section {...drawn(`${s.pad} ${s.close}`)}>
+              <section data-kept="" {...drawn(`${s.pad} ${s.close}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Near-Misses</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   Human-flagged only. Use this when something almost went wrong that a Decision didn&apos;t already cover.
@@ -1911,7 +1911,7 @@ export default function DecisionLoopReviewPage() {
               </section>
 
               {/* Report Incident */}
-              <section {...drawn(`${s.pad} ${s.incident}`)}>
+              <section data-kept="" {...drawn(`${s.pad} ${s.incident}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Report Incident</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   Use this when something actually happened -- an injury, a broken rule with a real
@@ -1959,7 +1959,7 @@ export default function DecisionLoopReviewPage() {
               </section>
 
               {/* Behavior & Habit Note */}
-              <section {...drawn(`${s.pad} ${s.habit}`)}>
+              <section data-kept="" {...drawn(`${s.pad} ${s.habit}`)}>
                 <h2 className="t-command text-[length:var(--t-lg)]">Behavior &amp; Habit Note</h2>
                 <p className="t-muted mt-[var(--s2)]">
                   A quick note on behavior, discipline, or a habit you noticed -- not a safety concern (use

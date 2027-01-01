@@ -30,3 +30,8 @@ export function plannedContactWords(storedLabel: string, blockLevels: readonly s
   const highest = withContact.reduce((top, level) => (LADDER.indexOf(level) > LADDER.indexOf(top) ? level : top));
   return `${humanizeContactLevel(highest)} in ${withContact.length} of ${levels.length} blocks`;
 }
+
+/** Whether a plan holds any contact, by its stored label or by any of its blocks. A label nobody knows counts as one. */
+export function plansContact(storedLabel: string, blockLevels: readonly string[] | null | undefined): boolean {
+  return !['non_contact', 'observation_only'].includes(storedLabel) || (blockLevels ?? []).some((level) => level !== 'none');
+}

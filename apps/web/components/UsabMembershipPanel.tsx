@@ -221,7 +221,7 @@ export default function UsabMembershipPanel({ athleteId, athleteName, locked = f
   const message = refusal === STALE || refusal === NOT_KNOWN ? `${refusal} ${readError ? NOT_REREAD : REREAD}` : refusal;
 
   return (
-    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-label={`USA Boxing membership: ${athleteName}`}
+    <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" data-kept="" aria-label={`USA Boxing membership: ${athleteName}`}
       data-testid="usab-membership">
       <p className="t-body">
         PPBF is a registered USA Boxing club: USA Boxing members spar only with USA Boxing members. Source: PPBF owner rule

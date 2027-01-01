@@ -507,7 +507,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, segmentsCu
   const segmentWords = (s: IncidentSegment) => `${day(s.sparring_day)} · segment ${s.segment_number}`;
 
   return (
-    <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" aria-label="Sparring incidents"
+    <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" data-kept="" aria-label="Sparring incidents"
       data-testid="spar-incidents">
       <h2 className="t-eyebrow">Hard incidents</h2>
       <p className="t-body text-[color:var(--bone-300)]">

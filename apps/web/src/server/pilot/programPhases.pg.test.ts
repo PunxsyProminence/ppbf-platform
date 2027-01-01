@@ -32,6 +32,8 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+import { formatCalendarDay } from '@/lib/calendarDay';
+
 let activeClient: Client | null = null;
 
 jest.mock('./db', () => ({
@@ -707,6 +709,30 @@ describe('a phase that starts later, today, or in the past', () => {
       // The blank name breaks the table's own check, after the update has run.
       await expect(start('   ', fromToday(10))).rejects.toMatchObject({ code: '23514' });
       await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+    });
+  });
+
+  test('a last day that is ahead can be moved, until it has passed', async () => {
+    await withRunningPhase('phases_move_end', async () => {
+      await endByHand('ph-running', fromToday(30));
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(30)]]);
+      await endByHand('ph-running', fromToday(80));
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(80)]]);
+      await endByHand('ph-running', today);
+      await expect(states()).resolves.toEqual([['Running', 'current', today]]);
+      await activeClient!.query(`update pilot.program_phases set ended_on = $1::date where phase_id = 'ph-running'`, [fromToday(-1)]);
+      await expect(endPhase({ organizationId: ORG_ID, phaseId: 'ph-running', endedOn: fromToday(5), record })).resolves.toBeNull();
+      await expect(states()).resolves.toEqual([['Running', 'closed', fromToday(-1)]]);
+    });
+  });
+
+  test('but never into the phase that comes after it, and that one keeps its place', async () => {
+    await withRunningPhase('phases_move_end_next', async () => {
+      await start('Next', fromToday(10));
+      await expect(endByHand('ph-running', fromToday(10))).rejects.toThrow(`The next phase of this program starts on ${formatCalendarDay(fromToday(10))}.`);
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(9)], ['Next', 'upcoming', null]]);
+      await endByHand('ph-running', fromToday(7));
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(7)], ['Next', 'upcoming', null]]);
     });
   });
 

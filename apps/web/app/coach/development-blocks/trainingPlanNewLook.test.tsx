@@ -34,13 +34,13 @@ const OUTCOME = { outcome_id: 'out-1', run_id: 'run-1', objective_id: 'obj-1', b
 const GAP = { gap_id: 'gap-1', gap_type: 'technique', gap_description: 'Drops the right hand after the jab.', severity: 'medium', status: 'identified', created_at: '2026-09-10T16:00:00.000Z' };
 const TEMPLATE = { id: 'power', name: 'Power', title: 'Power block', emphasis: 'Strength into speed.', evidence: [{ tag: 'PS', text: 'A strike can happen in under 300 ms.' }] };
 
-type Answered = 'saved' | 'refused' | 'lost' | 'waiting';
+type Answered = 'saved' | 'refused' | 'lost' | 'waiting' | 'broken';
 interface Server { write?: Answered; fails?: RegExp; waits?: RegExp; failsAfterWrite?: boolean; empty?: boolean; noBlocks?: boolean; adult?: boolean; arrives?: object; roster?: object[]; blocks?: object[] }
 let server: Server = {};
 let asked: string[] = [];
 let answerNow: () => void = () => {};
 /** The writes still out (a server that is 'waiting'), oldest first, and the same for the reads it holds back. */
-let writesOut: ((how: 'saved' | 'refused' | 'lost') => void)[] = [];
+let writesOut: ((how: 'saved' | 'refused' | 'lost' | 'broken') => void)[] = [];
 let readsOut: (() => void)[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); });
 
@@ -62,8 +62,9 @@ async function open(look: 'old' | 'new', now: Server, pick = 'ath-1') {
       wrote = true;
       if (server.write === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
       if (server.write === 'refused') return answer({ error: 'The server says no.' }, 400);
+      if (server.write === 'broken') return answer({ error: 'Internal error.' }, 500);
       if (server.write === 'waiting') return new Promise((resolve, reject) => {
-        const as = (how: 'saved' | 'refused' | 'lost') => (how === 'lost' ? reject(new TypeError('Failed to fetch')) : resolve(how === 'saved' ? answer({ ok: true }) : answer({ error: 'The server says no.' }, 400)));
+        const as = (how: 'saved' | 'refused' | 'lost' | 'broken') => (how === 'lost' ? reject(new TypeError('Failed to fetch')) : how === 'broken' ? resolve(answer({ error: 'Internal error.' }, 500)) : resolve(how === 'saved' ? answer({ ok: true }) : answer({ error: 'The server says no.' }, 400)));
         writesOut.push(as);
         answerNow = () => as('saved');
       });
@@ -99,7 +100,7 @@ const sheet = (title: string) => within([...document.querySelectorAll('li')].fin
 const press = async (name: string | RegExp, on = sheet('Winter technical block')) => { fireEvent.click(on.getAllByRole('button', { name })[0]); await settle(); };
 const type = (label: string | RegExp, value: string, nth = 0) => fireEvent.change(screen.getAllByLabelText(label)[nth], { target: { value } });
 async function choose(label: string | RegExp, value: string, nth = 0) { type(label, value, nth); await settle(); }
-const answerOldest = async (how: 'saved' | 'refused' | 'lost') => { await act(async () => { writesOut.shift()?.(how); }); await settle(); };
+const answerOldest = async (how: 'saved' | 'refused' | 'lost' | 'broken') => { await act(async () => { writesOut.shift()?.(how); }); await settle(); };
 const all = within(document.body);
 const openAll = async () => { for (const panel of ['Sessions', 'Plan vs actual', 'Edit block', 'Objectives']) await press(panel); };
 const newPlan = () => { type('Title', 'Spring block'); type('Training emphasis', 'Feet first.'); type('Starts on', '2027-03-01'); type('Ends on', '2027-04-01'); };
@@ -186,6 +187,7 @@ const WRITES: [string, string, () => Promise<void>][] = [
   ['a proposed objective', 'route', async () => { await choose('Domain for this objective', 'mental'); await press('Apply: add draft objective'); }],
 ];
 
+const MAY_BE_IN = ['an edit', 'an event chosen', 'an event cleared', 'a proposed end date', 'a proposed objective'];
 describe.each(WRITES)('%s', (what, _where, send) => {
   it.each([
     ['saved', { write: 'saved' }], ['refused', { write: 'refused' }], ['not answered', { write: 'lost' }],
@@ -198,7 +200,15 @@ describe.each(WRITES)('%s', (what, _where, send) => {
     const typed = { 'a new plan': '|Spring block|', 'an edit': '|Winter block|', 'a review': '|Snow again.|', 'a new objective': '|Breathes out.|' }[what];
     if (typed && !how.startsWith('saved')) expect(seen.controls.join()).toContain(typed);
     if (how === 'refused') expect(seen.answered).toEqual(['The server says no.']);
-    if (how.startsWith('not answered')) expect(seen.answered[0]).toMatch(/reply was lost|could not be saved/);
+    if (how.startsWith('not answered')) expect(seen.answered[0]).toMatch(MAY_BE_IN.includes(what) ? /^It is not known whether that was saved\./ : /reply was lost|could not be saved/);
+  });
+  // The server can fail after it has saved, so its error says no more than no answer does, and the page looks as it does then.
+  // An outcome is saved by a part of its own (components/SessionObjectiveOutcomes.tsx), which still says the server's words.
+  if (what !== 'an outcome') it('met with a server error: the same words and the same reads as with no answer at all', async () => {
+    const broken = await bothWays({ write: 'broken' }, send);
+    const lost = await bothWays({ write: 'lost' }, send);
+    expect([broken.answered, broken.asked]).toEqual([lost.answered, lost.asked]);
+    expect(broken.words.join()).not.toContain('Internal error.');
   });
 });
 
@@ -342,7 +352,7 @@ describe('the new table', () => {
 describe.each(['old', 'new'] as const)('an answer that comes late, in the %s look', (look) => {
   const edit = (title: string) => sheet(title).getAllByRole('button').filter((one) => /^(Save changes|Saving…)$/.test(one.textContent ?? ''));
   const box = (id: string) => document.getElementById(id) as HTMLInputElement;
-  const RULED = 'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+  const ONE_BEFORE = 'It is not known whether something you submitted for the athlete you were on before was saved. Go back to them and check before you send it again.';
 
   it('an edit left open is shut by a change of athlete, so it cannot put an old end date back', async () => {
     await open(look, { write: 'waiting' });
@@ -356,10 +366,33 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     await press('Edit block');
     expect(box('edit-end-blk-1').value).toBe('2026-10-20');
     await press('Save changes');
-    expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => /"ends_on":"([^"]+)"/.exec(one)?.[1])).toEqual(['2026-10-20', '2026-10-20']);
+    expect(asked.filter((one) => one.startsWith('PATCH')).map((one) => /"ends_on":"([^"]+)"/.exec(one)?.[1])).toEqual(['2026-10-20', undefined]);
   });
 
-  it('an edit that is open while another coach completes the block sends what was typed in it, and the rest as it is now', async () => {
+  it('a save sends what was typed and nothing else, so what another coach has changed since this page last read the block stays', async () => {
+    // Another coach completes it, and nothing on this page has read the list again: the form still says it is active.
+    await open(look, {});
+    await press('Edit block');
+    type('Title', 'Typed here', 1);
+    asked = [];
+    await press('Save changes');
+    expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', title: 'Typed here' });
+  });
+
+  it('a value put back after a save nobody answered is sent, for the block may hold the other one', async () => {
+    await open(look, { write: 'lost' });
+    await press('Edit block');
+    fireEvent.change(box('edit-status-blk-1'), { target: { value: 'completed' } });
+    await press('Save changes');
+    expect(answered()).toEqual(['It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
+    server = { write: 'saved' };
+    fireEvent.change(box('edit-status-blk-1'), { target: { value: 'active' } });
+    asked = [];
+    await press('Save changes');
+    expect(JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '))).toEqual({ block_id: 'blk-1', status: 'active' });
+  });
+
+  it('an edit that is open while another coach completes the block shows the rest as it is now, and sends only what was typed in it', async () => {
     await open(look, {});
     await press('Edit block');
     type('Title', 'Typed here', 1);
@@ -371,7 +404,7 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     asked = [];
     await press('Save changes');
     const sent = JSON.parse(asked.find((one) => one.startsWith('PATCH'))!.split(' ').slice(2).join(' '));
-    expect(sent).toMatchObject({ block_id: 'blk-1', title: 'Typed here', training_emphasis: 'Words of another coach.', status: 'completed' });
+    expect(sent).toEqual({ block_id: 'blk-1', title: 'Typed here' });
   });
   it('nor the words and the status another coach has changed meanwhile', async () => {
     await open(look, {});
@@ -384,14 +417,29 @@ describe.each(['old', 'new'] as const)('an answer that comes late, in the %s loo
     expect([box('edit-status-blk-1').value, box('edit-emphasis-blk-1').value]).toEqual(['completed', 'Words of another coach.']);
   });
 
-  it.each(['ath-2', 'ath-1'])('a proposed change with no answer after the coach moved on, now on %s: said of the athlete before, and never of the wrong one', async (then) => {
+  it.each([
+    ['ath-2', 'lost'], ['ath-1', 'lost'], ['ath-2', 'broken'], ['ath-1', 'broken'],
+  ] as const)('a proposed change with no answer after the coach moved on, now on %s (%s): said of the athlete before, and never of the wrong one', async (then, how) => {
     const page = await open(look, { write: 'waiting' });
     await press('Apply: change end date');
     await choose('Which athlete', 'ath-2');
     if (then === 'ath-1') await choose('Which athlete', 'ath-1');
-    await answerOldest('lost');
-    expect(answered()).toEqual([then === 'ath-2' ? RULED : 'That change could not be saved. The block is unchanged.']);
-    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|The block is unchanged/);
+    await answerOldest(how);
+    expect(answered()).toEqual([then === 'ath-2' ? ONE_BEFORE : 'It is not known whether that was saved. Reload the page and look at this block before you send it again.']);
+    if (then === 'ath-2') expect(page.textContent).not.toMatch(/Winter technical block|did not go through|look at this block/);
+  });
+
+  it.each(['ath-2', 'ath-1'] as const)('a proposed change that is refused after the coach moved on, now on %s: said, and never of the wrong one', async (then) => {
+    const page = await open(look, { write: 'waiting' });
+    await press('Apply: change end date');
+    await choose('Which athlete', 'ath-2');
+    if (then === 'ath-1') await choose('Which athlete', 'ath-1');
+    await answerOldest('refused');
+    expect(answered()).toHaveLength(1);
+    if (then === 'ath-2') {
+      expect(answered()).toEqual(['Something you submitted for the athlete you were on before did not go through. Go back to them and check.']);
+      expect(page.textContent).not.toMatch(/Winter technical block|not known whether/);
+    } else expect(answered()[0]).not.toMatch(/did not go through|not known whether/);
   });
 
   it('an objective that is sent says so on its own block, and on no other', async () => {
