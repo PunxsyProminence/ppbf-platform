@@ -275,6 +275,68 @@ describe('the tag is there before anyone taps', () => {
     expect(tag('Ben Sample')).toBeInTheDocument();
   });
 
+  test('while the read for someone who just joined is out, the line says "Checking" and known tags stay; if it fails, the alert speaks', async () => {
+    const checking = () => screen.queryByText('Checking training holds and medical restrictions…');
+    const reread = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Read the class register again' }));
+      await settle();
+    };
+    server.tags = { held: ['a1'], restricted: [] };
+    await show();
+    // The ordinary re-read, with nobody new, leaves the time of the last one up.
+    const before = tagReads();
+    server.tags = 'hangs';
+    await settle(30_000);
+    expect(tagReads()).toBeGreaterThan(before);
+    expect(screen.getByText(CHECKED)).toBeInTheDocument();
+    let land!: (response: Response) => void;
+    server.tags = new Promise<Response>((resolve) => { land = resolve; });
+    server.register = { a3: 'walk_in' };
+    await reread();
+    expect(row('Cy Sample')).toHaveTextContent('via walk-in');
+    expect(checking()).toBeInTheDocument();
+    expect(screen.queryByText(/checked at/)).toBeNull();
+    expect(tag('Ada Sample')).toBeInTheDocument();
+    land(answer({ held: ['a1', 'a3'], restricted: [] }));
+    await settle();
+    expect(checking()).toBeNull();
+    expect(screen.getByText(CHECKED)).toBeInTheDocument();
+    expect(tag('Cy Sample')).toBeInTheDocument();
+
+    server.tags = 'refused';
+    server.register = { a3: 'walk_in', a2: 'self' };
+    await reread();
+    expect(checking()).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(NOT_CHECKED);
+    // Someone else joins while the alert is up: it stays up until a read answers.
+    server.tags = 'hangs';
+    server.register = { ...server.register, a1: 'parent' };
+    await reread();
+    expect(checking()).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(NOT_CHECKED);
+  });
+
+  test('another class and back again before its answer: "Checking" until this class is read again, its known tags staying', async () => {
+    const checking = () => screen.queryByText('Checking training holds and medical restrictions…');
+    server.tags = { held: ['a1'], restricted: [] };
+    const view = await show('class-1');
+    server.tags = 'hangs';
+    view.rerender(list('class-2'));
+    await settle();
+    expect(tag('Ada Sample')).toBeNull();
+    let land!: (response: Response) => void;
+    server.tags = new Promise<Response>((resolve) => { land = resolve; });
+    view.rerender(list('class-1'));
+    await settle();
+    expect(checking()).toBeInTheDocument();
+    expect(screen.queryByText(/checked at/)).toBeNull();
+    expect(tag('Ada Sample')).toBeInTheDocument();
+    land(answer({ held: [], restricted: [] }));
+    await settle();
+    expect(screen.getByText(CHECKED)).toBeInTheDocument();
+    expect(tag('Ada Sample')).toBeNull();
+  });
+
   test('another class whose first read fails: none of the old class\'s tags or time, and "Check before contact"', async () => {
     server.tags = { held: ['a1'], restricted: [] };
     const view = await show('class-1');

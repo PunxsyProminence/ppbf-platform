@@ -21,6 +21,7 @@ import { saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 // A LIST NOT READ NEVER LOOKS LIKE NOBODY. Each list fails on its own; the last good one stays, and the
 // screen says it could not be checked and, once one has been read, how old the tags are. An answer that
 // takes too long is a failure. One for another run or class is not this one's: until its own, "Checking".
+// So too while the read for someone who just joined, or for a class just changed, is out; known tags stay.
 
 /** How often the open class screen checks again, as it reads the class register (REREAD-2). */
 const TAGS_REREAD_MS = 30_000;
@@ -62,7 +63,7 @@ const NOT_CHECKED: Record<Unread, string> = {
   both: 'Holds and medical restrictions could not be checked just now.',
 };
 
-function lineFrom(held: ListRead, restricted: ListRead, unread: Unread | null, tied: boolean): SafetyTags['line'] {
+function lineFrom(held: ListRead, restricted: ListRead, unread: Unread | null, waiting: boolean, tied: boolean): SafetyTags['line'] {
   if (unread) {
     const failed = [held, restricted].filter((list) => list.failed);
     const oldest = failed.every((list) => list.readAt !== null)
@@ -73,7 +74,7 @@ function lineFrom(held: ListRead, restricted: ListRead, unread: Unread | null, t
       text: `${NOT_CHECKED[unread]} That does not mean nobody is on one. ${oldest ? `The tags here are from ${oldest}.` : `${W.checkFirst}.`}`,
     };
   }
-  if (held.readAt === null) return { failed: false, text: 'Checking training holds and medical restrictions…' };
+  if (waiting || held.readAt === null) return { failed: false, text: 'Checking training holds and medical restrictions…' };
   const at = formatGymTimeOfDay(held.readAt) ?? 'a time that could not be shown';
   return {
     failed: false,
@@ -84,6 +85,13 @@ function lineFrom(held: ListRead, restricted: ListRead, unread: Unread | null, t
 /** `listed`: everyone marked here or Present on the class register, a stable list while nobody changes. */
 export function useSafetyTags(runId: string, classId: string | null, listed: readonly string[]): SafetyTags {
   const [state, setState] = useState<{ runId: string; classId: string | null; held: ListRead; restricted: ListRead } | null>(null);
+  // Someone joined, or the run or class changed, and no answer has landed or failed since.
+  const [waiting, setWaiting] = useState(false);
+  const [asked, setAsked] = useState({ runId, classId });
+  if (asked.runId !== runId || asked.classId !== classId) {
+    setAsked({ runId, classId });
+    setWaiting(true);
+  }
 
   const read = useCallback(async (signal: AbortSignal) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -101,6 +109,7 @@ export function useSafetyTags(runId: string, classId: string | null, listed: rea
       clearTimeout(timer);
     }
     if (signal.aborted) return;
+    setWaiting(false);
     setState((current) => {
       const last = current?.runId === runId && current.classId === classId ? current : { held: NEVER, restricted: NEVER };
       return { runId, classId, held: listFrom(answer?.held, last.held), restricted: listFrom(answer?.restricted, last.restricted) };
@@ -113,7 +122,9 @@ export function useSafetyTags(runId: string, classId: string | null, listed: rea
   useEffect(() => {
     const before = seen.current;
     seen.current = new Set(listed);
-    if (listed.some((id) => !before.has(id))) recheck();
+    if (!listed.some((id) => !before.has(id))) return;
+    setWaiting(true);
+    recheck();
   }, [listed, recheck]);
 
   // Any drop of the save queue (a sign-out, another account, a 401) takes the tags off this shared screen
@@ -132,7 +143,7 @@ export function useSafetyTags(runId: string, classId: string | null, listed: rea
     const { held, restricted } = state?.runId === runId && state.classId === classId ? state : { held: NEVER, restricted: NEVER };
     const unread: Unread | null = held.failed && restricted.failed ? 'both' : held.failed ? 'holds' : restricted.failed ? 'restrictions' : null;
     return {
-      line: lineFrom(held, restricted, unread, classId !== null),
+      line: lineFrom(held, restricted, unread, waiting, classId !== null),
       rowTags: (athleteId, here) => {
         const isHeld = held.ids?.has(athleteId) ?? false;
         const isRestricted = restricted.ids?.has(athleteId) ?? false;
@@ -142,5 +153,5 @@ export function useSafetyTags(runId: string, classId: string | null, listed: rea
           : null;
       },
     };
-  }, [classId, runId, state]);
+  }, [classId, runId, state, waiting]);
 }
