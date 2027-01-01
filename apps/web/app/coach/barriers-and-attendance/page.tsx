@@ -5,9 +5,12 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import RefusalStamp from '@/components/RefusalStamp';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { gymDayIso } from '@/src/lib/gymTime';
+
+import s from './BusTimetable.module.css';
 
 // BARRIERS AND ATTENDANCE -- the page over `/api/pilot/coach/barrier-attendance`
 // (lane BARRIER-1b, CAP-AD-006; OVERWATCH: GO on #2518).
@@ -92,40 +95,45 @@ function isBarrierAttendance(value: unknown): value is BarrierAttendance {
         && kind.reported === null && kind.not_reported === null));
 }
 
-function GroupColumn({ title, group }: { title: string; group: GroupFigures }) {
+/** One page, two drawings: the reads, the figures and the words are the same lines, and only what they are drawn on is chosen. */
+const drawnFor = (newLook: boolean) => (old: string, timetable: string) => ({ className: newLook ? timetable : old });
+
+function GroupColumn({ title, group, newLook }: { title: string; group: GroupFigures; newLook: boolean }) {
+  const draw = drawnFor(newLook);
   return (
-    <div>
-      <h3 className="t-eyebrow">{title}</h3>
-      <dl className="mt-[var(--s3)] space-y-[var(--s3)]">
+    <div {...(newLook ? { className: s.group } : {})}>
+      <h3 {...draw('t-eyebrow', s.who)}>{title}</h3>
+      <dl {...draw('mt-[var(--s3)] space-y-[var(--s3)]', s.line)}>
         <div>
-          <dt className="t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]">Athletes</dt>
-          <dd className="t-data t-data--lg">{group.athletes}</dd>
+          <dt {...draw('t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.what)}>Athletes</dt>
+          <dd {...draw('t-data t-data--lg', s.figure)}>{group.athletes}</dd>
         </div>
         <div>
-          <dt className="t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]">Days present per athlete</dt>
-          <dd className="t-data t-data--lg">{group.days_present_per_athlete.toFixed(1)}</dd>
+          <dt {...draw('t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.what)}>Days present per athlete</dt>
+          <dd {...draw('t-data t-data--lg', s.figure)}>{group.days_present_per_athlete.toFixed(1)}</dd>
         </div>
         <div>
-          <dt className="t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]">Present on marked days</dt>
-          <dd className="t-data t-data--lg">{Math.round(group.present_share * 100)}%</dd>
+          <dt {...draw('t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.what)}>Present on marked days</dt>
+          <dd {...draw('t-data t-data--lg', s.figure)}>{Math.round(group.present_share * 100)}%</dd>
         </div>
       </dl>
     </div>
   );
 }
 
-function KindCard({ figures, minimum }: { figures: KindFigures; minimum: number }) {
+function KindCard({ figures, minimum, newLook }: { figures: KindFigures; minimum: number; newLook: boolean }) {
   const name = KIND_WORDS[figures.kind];
+  const draw = drawnFor(newLook);
   return (
-    <li className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-      <h2 className="font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]">{name}</h2>
+    <li {...draw('mat-leather rounded-[var(--r-lg)] p-[var(--s5)]', s.route)}>
+      <h2 {...draw('font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]', s.blind)}>{newLook ? <span>{name}</span> : name}</h2>
       {figures.status === 'available' && figures.reported && figures.not_reported ? (
-        <div className="mt-[var(--s4)] grid gap-[var(--s5)] sm:grid-cols-2">
-          <GroupColumn title="Family reported it" group={figures.reported} />
-          <GroupColumn title="Did not report it" group={figures.not_reported} />
+        <div {...draw('mt-[var(--s4)] grid gap-[var(--s5)] sm:grid-cols-2', s.groups)}>
+          <GroupColumn title="Family reported it" group={figures.reported} newLook={newLook} />
+          <GroupColumn title="Did not report it" group={figures.not_reported} newLook={newLook} />
         </div>
       ) : (
-        <p className="t-body mt-[var(--s4)] text-[length:var(--t-md)]">
+        <p {...draw('t-body mt-[var(--s4)] text-[length:var(--t-md)]', s.pasted)}>
           {figures.status === 'unavailable'
             ? 'No athlete has a present or absent day in this quarter.'
             : `Fewer than ${minimum} athletes in a group, so no figures are shown for this barrier.`}
@@ -136,6 +144,9 @@ function KindCard({ figures, minimum }: { figures: KindFigures; minimum: number 
 }
 
 export default function BarriersAndAttendancePage() {
+  // In the new look this is the timetable from the bus stop, in its steel case, with the road map behind it.
+  const newLook = useRoomLook('gettingHere') === 'new';
+  const draw = drawnFor(newLook);
   // Read once, when the page opens: the gym's day decides which quarters are complete.
   const [quarters] = useState(() => completePastQuarters(gymDayIso() ?? new Date().toISOString().slice(0, 10), QUARTERS_OFFERED));
   const [quarter, setQuarter] = useState(quarters[0]);
@@ -167,79 +178,85 @@ export default function BarriersAndAttendancePage() {
     return () => controller.abort();
   }, [quarter]);
 
+  const timetable = (
+    <>
+      <label {...draw('t-body block text-[length:var(--t-md)]', s.when)} htmlFor="barrier-quarter">Quarter</label>
+      <select
+        id="barrier-quarter"
+        {...draw('select input--kiosk mt-[var(--s2)] mb-[var(--s5)] min-h-[var(--tap)] text-[length:var(--t-md)]', `select input--kiosk ${s.pick}`)}
+        value={quarter}
+        onChange={(event) => {
+          setAnswer(null);
+          setFailed(false);
+          setQuarter(event.target.value);
+        }}
+      >
+        {quarters.map((option) => <option key={option} value={option}>{option.replace('-', ' ')}</option>)}
+      </select>
+
+      {refused ? (
+        <RefusalStamp
+          kind={refused}
+          detail={refused === 'signed_out'
+            ? 'sign in again to read barriers and attendance'
+            : 'barriers and attendance are read by a coach or the gym admin of this gym'}
+          className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]"
+        />
+      ) : failed ? (
+        <div className="alert alert--warning" role="alert">
+          <span className="alert-icon" aria-hidden="true">▲</span>
+          <div className="alert-body">
+            <p className="alert-title">Failed</p>
+            <p className="alert-msg">Could not read barriers and attendance, so no figures are shown.</p>
+          </div>
+        </div>
+      ) : !answer || answer.quarter !== quarter ? (
+        <div className="flex justify-center py-[var(--s7)]">
+          <span className="working">Reading the attendance record...</span>
+        </div>
+      ) : (
+        <>
+          <p {...draw('t-body mb-[var(--s4)] text-[length:var(--t-md)]', s.valid)}>
+            Calendar quarter: {formatCalendarDay(answer.from)} to {formatCalendarDay(answer.to)}.
+          </p>
+          <ul {...draw('space-y-[var(--s4)]', s.routes)}>
+            {answer.kinds.map((figures) => (
+              <KindCard key={figures.kind} figures={figures} minimum={answer.minimum_group_size} newLook={newLook} />
+            ))}
+          </ul>
+        </>
+      )}
+
+      <p {...draw('t-body mt-[var(--s5)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.small)}>
+        This shows what went together, not what caused what. It names no one and changes no plan.
+        Counted: athletes with at least one present or absent day in the quarter in the gym&rsquo;s
+        attendance record; excused days are left out, and open-gym &ldquo;here&rdquo; taps are not counted
+        here (they count as coming on Stopped Coming only). &ldquo;Present on marked days&rdquo; is the group&rsquo;s present days over all its present and
+        absent days together. A family&rsquo;s report counts in the quarter it was sent; a barrier note staff
+        wrote is left out, though an older one saved before the app recorded who wrote a note cannot be told
+        apart and counts. An athlete whose family reported a
+        barrier but who has no present or absent day in the quarter is in neither group.
+      </p>
+    </>
+  );
+
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
       <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...draw('mx-auto w-full max-w-4xl', s.room)}>
+          <header {...draw('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Coach Workspace</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Barriers and attendance</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Barriers and attendance</h1>
             <ClusterNav cluster="who-needs-me" />
-            <p className="t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+            <p {...draw('t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]', s.says)}>
               For the whole gym, one quarter at a time: attendance of athletes whose family reported a barrier
               that quarter, beside athletes whose family did not.
             </p>
           </header>
 
-          <label className="t-body block text-[length:var(--t-md)]" htmlFor="barrier-quarter">Quarter</label>
-          <select
-            id="barrier-quarter"
-            className="select input--kiosk mt-[var(--s2)] mb-[var(--s5)] min-h-[var(--tap)] text-[length:var(--t-md)]"
-            value={quarter}
-            onChange={(event) => {
-              setAnswer(null);
-              setFailed(false);
-              setQuarter(event.target.value);
-            }}
-          >
-            {quarters.map((option) => <option key={option} value={option}>{option.replace('-', ' ')}</option>)}
-          </select>
+          {newLook ? <div className={s.stand} data-paper>{timetable}</div> : timetable}
 
-          {refused ? (
-            <RefusalStamp
-              kind={refused}
-              detail={refused === 'signed_out'
-                ? 'sign in again to read barriers and attendance'
-                : 'barriers and attendance are read by a coach or the gym admin of this gym'}
-              className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]"
-            />
-          ) : failed ? (
-            <div className="alert alert--warning" role="alert">
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                <p className="alert-title">Failed</p>
-                <p className="alert-msg">Could not read barriers and attendance, so no figures are shown.</p>
-              </div>
-            </div>
-          ) : !answer || answer.quarter !== quarter ? (
-            <div className="flex justify-center py-[var(--s7)]">
-              <span className="working">Reading the attendance record...</span>
-            </div>
-          ) : (
-            <>
-              <p className="t-body mb-[var(--s4)] text-[length:var(--t-md)]">
-                Calendar quarter: {formatCalendarDay(answer.from)} to {formatCalendarDay(answer.to)}.
-              </p>
-              <ul className="space-y-[var(--s4)]">
-                {answer.kinds.map((figures) => (
-                  <KindCard key={figures.kind} figures={figures} minimum={answer.minimum_group_size} />
-                ))}
-              </ul>
-            </>
-          )}
-
-          <p className="t-body mt-[var(--s5)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-            This shows what went together, not what caused what. It names no one and changes no plan.
-            Counted: athletes with at least one present or absent day in the quarter in the gym&rsquo;s
-            attendance record; excused days are left out, and open-gym &ldquo;here&rdquo; taps are not counted
-            here (they count as coming on Stopped Coming only). &ldquo;Present on marked days&rdquo; is the group&rsquo;s present days over all its present and
-            absent days together. A family&rsquo;s report counts in the quarter it was sent; a barrier note staff
-            wrote is left out, though an older one saved before the app recorded who wrote a note cannot be told
-            apart and counts. An athlete whose family reported a
-            barrier but who has no present or absent day in the quarter is in neither group.
-          </p>
-
-          <div className="mt-[var(--s5)]">
+          <div className={newLook ? undefined : 'mt-[var(--s5)]'}>
             <BackHome className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)]" />
           </div>
         </div>

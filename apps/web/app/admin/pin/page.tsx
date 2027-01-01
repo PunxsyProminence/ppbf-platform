@@ -1,11 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot } from '@/components/roleSession';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
+
+import { useCodeInSight } from '../codeInSight';
+import s from '../KeyBoard.module.css';
 
 interface AthletePinItem {
   athlete_id: string;
@@ -33,7 +37,22 @@ interface AthletePinItem {
    The page now does what the route does: it issues a code and shows it once. */
 type IssuedCode = { code: string; expiresAt: string | null; athleteName: string };
 
+/** How an athlete's key hangs, beside the words that say it: whole, taped over, not cut yet, or only the hook. */
+const KEYS: Record<string, string> = { Active: s.cut, Inactive: s.taped, 'No PIN': s.uncut, 'No account': s.bare };
+
+/** The board slides back to the athlete who is picked, unless they are in sight on it already. The page itself never moves. */
+function toThePicked(list: HTMLUListElement | null) {
+  const picked = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
+  if (!list || !picked) return;
+  const top = picked.offsetTop - list.offsetTop;
+  if (top < list.scrollTop || top + picked.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - 12;
+}
+
 function PinManagementPageContent() {
+  // The page's own drawing in the new look: the board of keys behind the front desk. One page, two drawings: the reads,
+  // the actions and the words are the same lines below, and only what they are drawn on is chosen here.
+  const newLook = useRoomLook('keyBoard') === 'new';
+  const hang = (old: string, drawn: string, marks: object = {}) => (newLook ? { className: drawn, ...marks } : { className: old });
   const [items, setItems] = useState<AthletePinItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -46,6 +65,12 @@ function PinManagementPageContent() {
   const [createError, setCreateError] = useState('');
   const [createSuccess, setCreateSuccess] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
+  const [issuedRef, codeRef] = useCodeInSight(newLook, issued, saving);
+  // The list is drawn again after every press at the bench, and the board can be slid away from the athlete who is picked:
+  // it goes back to them each time, and whenever the bench is touched, because the first slip there does not name them.
+  const board = useRef<HTMLUListElement | null>(null);
+  const hungUp = useCallback((list: HTMLUListElement | null) => { board.current = list; toThePicked(list); }, []);
+  const whoIsPicked = newLook ? () => toThePicked(board.current) : undefined;
 
   const selectedItem = useMemo(
     () => items.find((item) => item.athlete_id === selectedAthleteId) ?? null,
@@ -201,8 +226,8 @@ function PinManagementPageContent() {
 
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s4)] py-[var(--s5)] text-[color:var(--bone-200)] sm:px-[var(--s5)]">
-      <div className="mx-auto w-full max-w-4xl space-y-[var(--s5)]">
-        <header className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-4xl space-y-[var(--s5)]', s.room)}>
+        <header {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Gym Admin Credential Control</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Reset Athlete Sign-In</h1>
           <p className="t-body mt-[var(--s3)]">
@@ -217,18 +242,18 @@ function PinManagementPageContent() {
           </p>
         </header>
 
-        <div className="grid gap-[var(--s5)] lg:grid-cols-[1.618fr_1fr]">
-          <section className="frame">
+        <div {...hang('grid gap-[var(--s5)] lg:grid-cols-[1.618fr_1fr]', s.sides)}>
+          <section {...hang('frame', s.board)}>
             <span className="rivet rivet--tl" />
             <span className="rivet rivet--tr" />
             <span className="rivet rivet--bl" />
             <span className="rivet rivet--br" />
-            <div className="frame-in mat-leather p-[var(--s4)]">
-            <h2 className="t-eyebrow">Athlete / User List</h2>
+            <div {...hang('frame-in mat-leather p-[var(--s4)]', s.painted)}>
+            <h2 {...hang('t-eyebrow', s.sign)}>Athlete / User List</h2>
             {loading ? (
-              <p className="t-body mt-[var(--s4)]">Loading athletes...</p>
+              <p {...hang('t-body mt-[var(--s4)]', s.note, { 'data-paper': true })}>Loading athletes...</p>
             ) : (
-              <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
+              <ul {...hang('mt-[var(--s3)] space-y-[var(--s2)]', `${s.hooks} ${s.within}`, { 'data-own': true })} ref={newLook ? hungUp : undefined}>
                 {items.map((item) => {
                   const selected = selectedAthleteId === item.athlete_id;
                   const statusLabel = !item.account_id
@@ -243,16 +268,16 @@ function PinManagementPageContent() {
                       <button
                         type="button"
                         onClick={() => setSelectedAthleteId(item.athlete_id)}
-                        className={`w-full rounded-[var(--r-md)] border px-[var(--s3)] py-[var(--s3)] text-left transition ${
+                        {...hang(`w-full rounded-[var(--r-md)] border px-[var(--s3)] py-[var(--s3)] text-left transition ${
                           selected
                             ? 'mat-leather--raised border-[color:var(--brass-400)] bg-[rgb(var(--brass-400-rgb)_/_.07)]'
                             : 'mat-leather border-[color:var(--hide-700)] hover:border-[color:var(--brass-700)]'
-                        }`}
+                        }`, `${s.plate} ${KEYS[statusLabel]}`, { 'aria-pressed': selected })}
                       >
-                        <p className="text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]">{item.full_name}</p>
-                        <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">Athlete ID: {item.athlete_id}</p>
-                        <p className="t-data mt-[var(--s1)] text-[color:var(--bone-400)]">Account ID: {item.account_id ?? 'Unlinked'}</p>
-                        <p className="mt-[var(--s2)]">
+                        <p {...hang('text-[length:var(--t-sm)] font-semibold text-[color:var(--bone-100)]', s.whose)}>{item.full_name}</p>
+                        <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-400)]', s.line)}>Athlete ID: {item.athlete_id}</p>
+                        <p {...hang('t-data mt-[var(--s1)] text-[color:var(--bone-400)]', s.line)}>Account ID: {item.account_id ?? 'Unlinked'}</p>
+                        <p {...hang('mt-[var(--s2)]', s.how)}>
                           {/* Credential states ride the badge ladder: a key
                               that works is cleared; a pending, missing or
                               switched-off key is restricted (an account state is
@@ -272,7 +297,7 @@ function PinManagementPageContent() {
                 })}
                 {/* A failed read is not an empty organization: say it could not be read. */}
                 {items.length === 0 && (
-                  <li className="t-body">
+                  <li {...hang('t-body', s.note, { 'data-paper': true })}>
                     {loadFailed
                       ? 'The athlete list could not be loaded, so this is not a list of who is in this organization.'
                       : 'No athletes found in this organization.'}
@@ -283,9 +308,9 @@ function PinManagementPageContent() {
             </div>
           </section>
 
-          <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
-            <h2 className="t-eyebrow">PIN Action</h2>
-            <form className="mt-[var(--s3)] space-y-[var(--s3)] border-b border-[color:var(--hide-600)] pb-[var(--s4)]" onSubmit={submitCreateAccount}>
+          <section {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]', s.bench, { 'data-paper': true })} onFocus={whoIsPicked} onPointerDown={whoIsPicked}>
+            <h2 {...hang('t-eyebrow', s.head)}>PIN Action</h2>
+            <form {...hang('mt-[var(--s3)] space-y-[var(--s3)] border-b border-[color:var(--hide-600)] pb-[var(--s4)]', `${s.slip} ${s.torn}`)} onSubmit={submitCreateAccount}>
               <h3 className="t-command" style={{ fontSize: 'var(--t-sm)' }}>Create Athlete Account</h3>
               <p className="t-muted">Creates a pending account for the selected athlete. Then press Issue Activation Code below.</p>
               <div className="field">
@@ -333,7 +358,7 @@ function PinManagementPageContent() {
               </button>
             </form>
 
-            <form className="mt-[var(--s3)] space-y-[var(--s3)]" onSubmit={submitPinAction}>
+            <form {...hang('mt-[var(--s3)] space-y-[var(--s3)]', s.slip)} onSubmit={submitPinAction}>
               <p className="t-body">
                 Issues a one-time activation code for{' '}
                 <strong>{selectedItem?.full_name ?? 'the selected athlete'}</strong>. This
@@ -370,24 +395,25 @@ function PinManagementPageContent() {
                   announcement is the only way they learn it is on screen. */}
               {issued && (
                 <div
+                  ref={issuedRef}
                   role="status"
                   aria-live="polite"
-                  className="mat-leather--raised rounded-[var(--r-md)] border border-[color:var(--brass-400)] p-[var(--s4)]"
+                  {...hang('mat-leather--raised rounded-[var(--r-md)] border border-[color:var(--brass-400)] p-[var(--s4)]', s.issued)}
                 >
-                  <p className="t-eyebrow">One-time code for {issued.athleteName}</p>
-                  <p className="t-data mt-[var(--s3)] select-all break-all text-[color:var(--bone-100)]" style={{ fontSize: 'var(--t-lg)' }}>
+                  <p {...hang('t-eyebrow', s.done)}>One-time code for {issued.athleteName}</p>
+                  <p ref={codeRef} {...hang('t-data mt-[var(--s3)] select-all break-all text-[color:var(--bone-100)]', `${s.fob} ${s.code} select-all`, { 'data-own': true })} style={newLook ? undefined : { fontSize: 'var(--t-lg)' }}>
                     {issued.code}
                   </p>
-                  <p className="t-body mt-[var(--s3)]">
+                  <p {...hang('t-body mt-[var(--s3)]', s.once)}>
                     Write it down or hand it over now. It is shown once, it works once, and it
                     cannot be read back from anywhere.
                   </p>
                   {issued.expiresAt && (
-                    <p className="t-data mt-[var(--s2)] text-[color:var(--bone-400)]">
+                    <p {...hang('t-data mt-[var(--s2)] text-[color:var(--bone-400)]', s.line)}>
                       Expires {issued.expiresAt}
                     </p>
                   )}
-                  <p className="t-body mt-[var(--s3)]">
+                  <p {...hang('t-body mt-[var(--s3)]', s.after)}>
                     The athlete redeems it at <strong>/activate</strong> and chooses their own PIN.
                     Until they do, they cannot sign in.
                   </p>

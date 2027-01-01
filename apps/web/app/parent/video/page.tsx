@@ -3,9 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import BackHome from '@/components/BackHome';
 import FamilyChildPicker, { openingChild } from '@/components/FamilyChildPicker';
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymStamp } from '@/src/lib/gymTime';
+
+import s from './FilmBox.module.css';
 
 /*
  * A GUARDIAN'S VIEW OF THEIR CHILD'S FILM.
@@ -75,7 +78,13 @@ async function openVideoRefusal(response: Response): Promise<string> {
   }
 }
 
+const intoSight = (what: HTMLElement | null) => what?.scrollIntoView?.({ block: 'nearest' });
+
 export default function ParentVideoPage() {
+  // The box of home movies, or the page as it was: one page and one set of reads and presses, dressed two ways.
+  const rebuilt = useRoomLook('familyFilm') === 'new';
+  const wear = (old: string, dressed?: string) => (rebuilt ? dressed : old);
+  const paper = rebuilt ? '' : undefined;
   const [children, setChildren] = useState<LinkedChild[]>([]);
   const [childrenLoading, setChildrenLoading] = useState(true);
   const [childrenFailed, setChildrenFailed] = useState(false);
@@ -200,6 +209,12 @@ export default function ParentVideoPage() {
     }
   };
 
+  // A round opens above the box it was picked from, which can be a long way up a phone's page.
+  const screenRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (rebuilt && activeVideo) screenRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [rebuilt, activeVideo]);
+
   const activeChild = children.find((child) => child.athlete_id === activeChildId);
   // Drawn only under the child it was opened for: the render right after a
   // switch shows B's name before the child effect clears the player
@@ -210,14 +225,14 @@ export default function ParentVideoPage() {
   return (
     <RoleStandaloneView roleLabel="Parent Hub" routeLabel="/parent/video" allowedRoles={['parent']} showShellHeader={false}>
       {/* Family-facing surface -- warm canvas ground (Law 6), paper panels on it. */}
-      <div className="on-canvas min-h-full rounded-[var(--r-lg)] p-[var(--s5)] md:p-[var(--s6)]">
-        <div className="mx-auto w-full max-w-[1080px] space-y-[var(--s6)]">
-          <header className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]">
-            <p className="t-eyebrow">Film</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+      <div className={wear('on-canvas min-h-full rounded-[var(--r-lg)] p-[var(--s5)] md:p-[var(--s6)]', s.room)}>
+        <div className={wear('mx-auto w-full max-w-[1080px] space-y-[var(--s6)]', s.things)}>
+          <header className={wear('mat-paper rounded-[var(--r-lg)] p-[var(--s5)]', s.lid)} data-paper={paper} data-own={paper}>
+            <p className={wear('t-eyebrow', s.kind)}>Film</p>
+            <h1 className={wear('t-command mt-[var(--s3)]', s.whose)} style={rebuilt ? undefined : { fontSize: 'var(--t-xl)' }}>
               {activeChild ? `${activeChild.full_name || 'Your Athlete'}'s Film` : 'Your Athlete’s Film'}
             </h1>
-            <p className="t-body mt-[var(--s3)]">
+            <p className={wear('t-body mt-[var(--s3)]')}>
               Rounds a coach has put up for your child to watch back, and the notes the coach wrote on them.
               This view is read-only.
             </p>
@@ -229,22 +244,22 @@ export default function ParentVideoPage() {
             linked={children}
             activeId={activeChildId}
             onChoose={setActiveChildId}
-            className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]"
+            className={wear('mat-paper rounded-[var(--r-lg)] p-[var(--s4)]', `mat-paper ${s.which}`)}
           />
 
           {childrenLoading ? (
-            <div className="mat-paper flex justify-center rounded-[var(--r-lg)] py-[var(--s7)]">
+            <div className={wear('mat-paper flex justify-center rounded-[var(--r-lg)] py-[var(--s7)]', s.note)} data-paper={paper}>
               <span className="working">Loading your linked athletes...</span>
             </div>
           ) : childrenFailed ? (
-            <div className="mat-paper rounded-[var(--r-lg)]">
+            <div className={wear('mat-paper rounded-[var(--r-lg)]', s.note)} data-paper={paper}>
               <div className="empty">
                 <div className="empty-title">Could not load your linked athletes</div>
                 <p className="empty-msg mx-auto">This is a loading problem, not your account. Reload to try again.</p>
               </div>
             </div>
           ) : children.length === 0 ? (
-            <div className="mat-paper rounded-[var(--r-lg)]">
+            <div className={wear('mat-paper rounded-[var(--r-lg)]', s.note)} data-paper={paper}>
               <div className="empty">
                 <div className="empty-title">No linked athletes</div>
                 <p className="empty-msg mx-auto">
@@ -257,28 +272,28 @@ export default function ParentVideoPage() {
                asks, and nothing here says "No film yet" for nobody. */
             <>
               {shownVideo ? (
-                <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s4)]">
-                  <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-                    <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>{shownVideo.title}</h2>
+                <section ref={screenRef} className={wear('mat-paper rounded-[var(--r-lg)] p-[var(--s4)]', s.screen)} data-paper={paper}>
+                  <div className={wear('flex flex-wrap items-center justify-between gap-[var(--s3)]', s.title)}>
+                    <h2 className={wear('t-command m-0')} style={rebuilt ? undefined : { fontSize: 'var(--t-md)' }}>{shownVideo.title}</h2>
                     <button onClick={closeVideo} className="btn btn--ghost min-h-[var(--tap)]">
                       Close
                     </button>
                   </div>
-                  <video className="mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]" src={shownVideo.url} controls>
+                  <video className={wear('mt-[var(--s4)] max-h-[480px] w-full rounded-[var(--r-md)] bg-[var(--hide-950)]', s.picture)} src={shownVideo.url} controls>
                     <track kind="captions" />
                   </video>
                   {/* Read-only. What a coach wrote on this round, signed with the
                       coach's name and dated (OD-2026-10-06-025 ruling 1). */}
-                  <section aria-labelledby="coach-notes-heading" className="mt-[var(--s4)]">
-                    <h3 id="coach-notes-heading" className="t-label m-0">Coach notes</h3>
+                  <section aria-labelledby="coach-notes-heading" className={wear('mt-[var(--s4)]', s.notes)}>
+                    <h3 id="coach-notes-heading" className={wear('t-label m-0')}>Coach notes</h3>
                     {shownVideo.coachNotes.length === 0 ? (
-                      <p className="t-muted mt-[var(--s2)]">No coach notes on this round.</p>
+                      <p className={wear('t-muted mt-[var(--s2)]')}>No coach notes on this round.</p>
                     ) : (
-                      <ul className="mt-[var(--s2)] list-none space-y-[var(--s3)] p-0">
+                      <ul className={wear('mt-[var(--s2)] list-none space-y-[var(--s3)] p-0')}>
                         {shownVideo.coachNotes.map((note, index) => (
-                          <li key={index} className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
-                            <p className="t-body whitespace-pre-wrap">{note.text}</p>
-                            <p className="t-muted mt-[var(--s2)]">
+                          <li key={index} className={wear('mat-paper rounded-[var(--r-md)] p-[var(--s4)]')}>
+                            <p className={wear('t-body whitespace-pre-wrap', s.said)}>{note.text}</p>
+                            <p className={wear('t-muted mt-[var(--s2)]')}>
                               {[note.coach_name, formatGymStamp(note.noted_at)].filter(Boolean).join(' · ')}
                             </p>
                           </li>
@@ -289,12 +304,12 @@ export default function ParentVideoPage() {
                 </section>
               ) : null}
 
-              <section className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]">
-                <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>
+              <section className={wear('mat-paper rounded-[var(--r-lg)] p-[var(--s5)]', s.box)} data-paper={paper}>
+                <h2 className={wear('t-command m-0', s.end)} style={rebuilt ? undefined : { fontSize: 'var(--t-md)' }}>
                   {activeChild ? `${activeChild.full_name || 'Your athlete'}'s rounds` : 'Rounds'}
                 </h2>
                 {shownError ? (
-                  <div className="alert alert--warning mt-[var(--s4)]" role="alert">
+                  <div ref={rebuilt && videos.length > 0 ? intoSight : undefined} className={wear('alert alert--warning mt-[var(--s4)]', `alert alert--warning ${s.refused}`)} role="alert">
                     <span className="alert-icon" aria-hidden="true">▲</span>
                     <div className="alert-body">
                       <p className="alert-title">Failed</p>
@@ -303,17 +318,17 @@ export default function ParentVideoPage() {
                   </div>
                 ) : null}
                 {videosLoading || videosFor !== activeChildId ? (
-                  <p className="t-muted mt-[var(--s4)]">Loading film...</p>
+                  <p className={wear('t-muted mt-[var(--s4)]', s.slip)}>Loading film...</p>
                 ) : !shownError && videos.length === 0 ? (
-                  <p className="t-body mt-[var(--s4)]">No film yet. It shows up here when a coach puts some up.</p>
+                  <p className={wear('t-body mt-[var(--s4)]', s.slip)}>No film yet. It shows up here when a coach puts some up.</p>
                 ) : (
-                  <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+                  <div className={wear('mt-[var(--s4)] space-y-[var(--s3)]', s.reels)}>
                     {videos.map((v) => (
-                      <div key={v.video_session_id} className="mat-paper flex items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]">
+                      <div key={v.video_session_id} className={wear('mat-paper flex items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]', s.carton)}>
                         <div>
-                          <p className="t-body font-semibold">{v.title}</p>
-                          <p className="t-muted mt-[var(--s1)]">{v.file_name} · {formatBytes(v.file_size_bytes)}</p>
-                          <p className="t-data mt-[var(--s1)]" style={{ fontSize: 'var(--t-xs)' }}>{formatGymStamp(v.created_at)}</p>
+                          <p className={wear('t-body font-semibold', s.name)}>{v.title}</p>
+                          <p className={wear('t-muted mt-[var(--s1)]')}>{v.file_name} · {formatBytes(v.file_size_bytes)}</p>
+                          <p className={wear('t-data mt-[var(--s1)]')} style={rebuilt ? undefined : { fontSize: 'var(--t-xs)' }}>{formatGymStamp(v.created_at)}</p>
                         </div>
                         <button
                           onClick={() => { if (activeChildId) void openVideo(v.video_session_id, activeChildId); }}

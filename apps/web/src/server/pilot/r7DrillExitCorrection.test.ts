@@ -310,7 +310,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
       drl_5c075cf813c4d8: 'If heads clash during the level change, coach stops the drill immediately and routes through the concussion protocol before resuming.',
       drl_e1f757f0c3e703: 'Stop the drill outright and reset both athletes to neutral before any contact work is allowed to start or continue.',
       drl_acf2fe66e284ff: 'Coach stops the pair on the spot and resets both to standing still, hands down.',
-      drl_93b8eac77911a2: 'Coach stops the session on sight of any head-blow stoppage criteria and does not resume without ringside medical input. Coach removes a suspended boxer from all sparring for the full suspension period',
+      drl_93b8eac77911a2: 'Coach stops the session on sight of any head-blow stoppage criteria. Any sign of a head injury ends training for the day, and that boxer returns only through the medical return steps. Coach removes a suspended boxer from all sparring for the full suspension period',
     };
     const byId = new Map(rows.map((row) => [row.drill_id, row]));
     for (const [id, sentence] of Object.entries(HEAD_CONTACT_DRILLS)) {

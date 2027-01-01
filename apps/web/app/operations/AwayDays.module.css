@@ -1,0 +1,74 @@
+/* AWAY DAYS: the wrestling league and the outside competitions, one room. The sun visor of the gym's van, with its cracked
+   vinyl, its stitching and the elastic strap, and tucked under the strap a ticket for every place the gym is going. The
+   open one has its passenger list clipped to it. How a trip stands, and how a bout came out, is said by the page's own tags
+   and by nothing here. Drawn here; no photograph, no logo. Buttons, fields, tags and notices are the house look's. */
+
+.room { --t-xs: 19.5px; --t-sm: 19.5px; display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1280px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 40px) 60px; }
+.room :is(a, button, input, select) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+/* A date is three small boxes and a button to the browser, and going backwards it is one of those that is brought into view. */
+.room input::-webkit-calendar-picker-indicator, .room input::-webkit-datetime-edit-year-field, .room input::-webkit-datetime-edit-day-field, .room input::-webkit-datetime-edit-month-field { scroll-margin-block: min(310px, 64vh) min(110px, 20vh); }
+/* A phone on its side: the top bar can take most of the window, and stays there while a safety flag hangs on it. */
+@media (max-height: 560px) {
+  .room :is(a, button, input, select) { scroll-margin-block: 281px 20px; }
+  .room input::-webkit-calendar-picker-indicator, .room input::-webkit-datetime-edit-year-field, .room input::-webkit-datetime-edit-day-field, .room input::-webkit-datetime-edit-month-field { scroll-margin-block: 290px 20px; }
+}
+.trips, .ticket, .list { min-width: 0; overflow-wrap: anywhere; }
+
+@media screen {
+  .top { display: grid; justify-items: start; gap: 12px; }
+  .top > p { max-width: 860px; font-size: 20px; line-height: 1.45; }
+
+  .trips { position: relative; isolation: isolate; margin-top: 46px; }
+  /* The visor: a steel rod in two brackets, a padded board in brown vinyl, and the strap that holds the tickets. */
+  .visor { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; padding: 30px clamp(20px, 4vw, 48px) 58px; border-radius: 8px 8px 20px 20px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='130' fill='none' stroke='%23140a04' stroke-width='2'%3E%3Cpath d='M18 0l9 21-6 13 19 22-4 17 15 14-3 43M40 56l31 6 14 15 26 2M51 87l-24 11-11 17' stroke-opacity='.8'/%3E%3Cpath d='M21 0l9 21-6 13 19 22' stroke='%23c79a66' stroke-opacity='.45'/%3E%3C/svg%3E") 62% 0 no-repeat, radial-gradient(90% 130% at 40% 0, rgb(255 226 176 / .24), transparent 62%), linear-gradient(#7b5636, #573820 62%, #3b2412); box-shadow: inset 0 0 0 3px #1d1008, inset 0 3px 0 4px rgb(255 226 176 / .2), 0 16px 20px rgb(0 0 0 / .6); text-shadow: none; }
+  .visor > * { position: relative; }
+  .visor::before { content: ''; position: absolute; inset: -17px 0 0; pointer-events: none; background: linear-gradient(90deg, #17100b 0 4px, #b9b4a6 4px 9px, #8f8b80 14px, #5c584f 40px, #17100b 40px 44px, transparent 44px) 8% 0 / 44px 30px no-repeat, linear-gradient(90deg, #17100b 0 4px, #b9b4a6 4px 9px, #8f8b80 14px, #5c584f 40px, #17100b 40px 44px, transparent 44px) 92% 0 / 44px 30px no-repeat, linear-gradient(#17100b 0 2px, #f1efe8 2px 4px, #8f8b80 4px 9px, #3a3733 9px 11px, transparent 11px) 0 0 / 100% 12px no-repeat; }
+  .visor::after { content: ''; position: absolute; inset: auto -5px 14px; height: 26px; background: repeating-linear-gradient(90deg, rgb(255 255 255 / .1) 0 2px, transparent 2px 5px), linear-gradient(#3a3733, #17140f 30% 70%, #000); box-shadow: 0 5px 7px rgb(0 0 0 / .6), inset 0 0 0 1px #000; }
+  .name.name { margin: 0; color: #fff4d9; font: 400 clamp(30px, 4vw, 46px)/1.05 var(--slab); text-transform: uppercase; text-shadow: 0 2px 0 #17100b; }
+
+  .tickets { display: grid; gap: 26px; margin: 0; padding: 0; list-style: none; }
+  .trips > :is(.blank, .none, .tickets) { margin: 30px clamp(6px, 2.2vw, 30px) 0; }
+  .trips > :is(.blank, .none, .tickets):nth-child(2) { margin-top: -20px; }
+
+  /* A ticket: manila card, bitten along both ends where it was torn off the roll. Drawn behind the words. */
+  .ticket, .blank { position: relative; isolation: isolate; padding: 30px clamp(26px, 4vw, 46px) 28px; color: #17120e; filter: drop-shadow(0 9px 8px rgb(0 0 0 / .55)); text-shadow: none; }
+  :is(.blank, .tickets):nth-child(2) > .ticket:first-child, .blank:nth-child(2) { padding-top: 44px; }
+  .ticket::before, .blank::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 0 50%, transparent 7px, #dec48e 8px) 0 0 / 51% 22px repeat-y, radial-gradient(circle at 100% 50%, transparent 7px, #dec48e 8px) 100% 0 / 51% 22px repeat-y; }
+  .ticket::after, .blank::after { content: ''; position: absolute; inset: 0 14px; z-index: -1; background: linear-gradient(94deg, transparent 71.8%, rgb(90 60 24 / .3) 72%, transparent 72.5%), linear-gradient(rgb(255 255 255 / .22), transparent 30%, rgb(110 70 26 / .16)), url('/look/manila.webp') 0 0 / 512px; border-inline: 2px dashed rgb(23 16 11 / .4); }
+  .blank::before { background: radial-gradient(circle at 0 50%, transparent 7px, #ece2c6 8px) 0 0 / 51% 22px repeat-y, radial-gradient(circle at 100% 50%, transparent 7px, #ece2c6 8px) 100% 0 / 51% 22px repeat-y; }
+  .blank::after { background: url('/look/bone.webp') 0 0 / 512px; }
+  .blank label { font-size: 20px; }
+  .none.none { position: relative; padding: 32px clamp(16px, 3vw, 30px) 24px; background: #ece2c6 url('/look/bone.webp') 0 0 / 512px; box-shadow: 0 10px 16px rgb(0 0 0 / .55); }
+  .none div > div { font-size: 28px; line-height: 1.15; }
+  .none p { font-size: 20px; }
+
+  /* The trip is called the way a fight poster calls it. */
+  .face { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; }
+  .what { flex: 1 1 100%; padding-bottom: 12px; border-bottom: 6px double #a3211a; color: #17120e; font: 400 clamp(26px, 3.6vw, 44px)/1.08 var(--slab); text-transform: uppercase; }
+  .when { flex: 1 1 260px; color: #17120e; font: 400 22px/1.3 var(--typed); }
+
+  /* The passenger list: ruled paper, held on the ticket by a black clip. */
+  .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 44px 26px; align-items: start; }
+  .list { position: relative; margin-top: 40px; padding: 38px clamp(16px, 3vw, 30px) 28px; background: linear-gradient(90deg, transparent 8px, rgb(163 33 26 / .6) 8px 10px, transparent 10px), #f3eee0 url('/look/white.webp') 0 0 / 512px; box-shadow: inset 0 0 26px rgb(120 84 40 / .24), 0 7px 11px rgb(0 0 0 / .5); }
+  .list::before { content: ''; position: absolute; top: -27px; left: 30px; width: 76px; height: 50px; background: radial-gradient(circle at 50% 10px, transparent 5px, #b9b4a6 6px 8px, transparent 9px) 0 0 / 100% 22px no-repeat, linear-gradient(#4b4640, #17140f 34%, #000) 0 18px / 100% 32px no-repeat; clip-path: polygon(34% 0, 66% 0, 66% 38%, 86% 38%, 100% 100%, 0 100%, 14% 38%, 34% 38%); }
+  .lists > .list { margin-top: 0; }
+  .lists { margin-top: 46px; }
+  .list :is(h3, h4) { margin: 0; font-size: 28px; }
+  .list h4 { margin-top: 10px; font-size: 24px; }
+  .list :is(p, label) { font-size: 20px; line-height: 1.4; }
+  .list > div { gap: 12px; margin-top: 24px; }
+  .list li > span { gap: 9px 12px; }
+  .list ul { margin: 10px 0 0; padding: 0; list-style: none; }
+  .list li { margin: 0; padding: 10px 0 11px; border-bottom: 2px solid rgb(31 61 92 / .45); font-size: 20px; line-height: 1.4; }
+  .list li > span:nth-child(2) { margin-top: 4px; }
+  .list :is(input, select), .blank input { width: 100%; min-width: 0; font-size: 20px; }
+
+  @media (max-width: 620px) {
+    .visor { padding: 26px 18px 54px; }
+    .trips > :is(.blank, .none, .tickets) { margin-inline: 0; }
+    .ticket, .blank { padding-inline: 24px; }
+    .list { margin-inline: -10px; }
+  }
+}
+@media (forced-colors: active) { .visor, .ticket, .blank, .list { border: 2px solid; } }
+@media print { .room { display: block; } .top h1 { font-size: 34px; } .name { font-size: 24px; } .face { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .what { font-weight: 700; } .tickets > * { margin-top: 18px; } .list { margin-top: 10px; } .list li { break-inside: avoid; } }

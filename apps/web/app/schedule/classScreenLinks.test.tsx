@@ -136,7 +136,7 @@ describe.each(['coach', 'admin', 'organization_admin'] as const)('a %s on /sched
     install(role);
     await renderPage();
     for (const title of ['Called Off Tonight', 'Next Week Sparring']) {
-      const row = screen.getAllByText(title).map((node) => node.closest('div.mat-leather--raised')).find(Boolean) as HTMLElement;
+      const row = screen.getAllByText(title).map((node) => node.closest('[data-class-row]')).find(Boolean) as HTMLElement;
       expect(row).toBeTruthy();
       expect(within(row).queryByRole('link', { name: /^Open class screen/ })).toBeNull();
     }

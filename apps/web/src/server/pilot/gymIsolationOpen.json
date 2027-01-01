@@ -256,6 +256,7 @@
     "PATCH /api/pilot/coach/doctrine action=edit",
     "PATCH /api/pilot/coach/doctrine action=retire",
     "PATCH /api/pilot/coach/family-goals action=done",
+    "PATCH /api/pilot/coach/intervention-executions action=record_delivery",
     "PATCH /api/pilot/coach/parent-resources action=archive",
     "PATCH /api/pilot/coach/parent-resources action=edit",
     "PATCH /api/pilot/coach/parent-resources action=publish",
