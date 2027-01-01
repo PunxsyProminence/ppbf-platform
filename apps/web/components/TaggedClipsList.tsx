@@ -72,7 +72,7 @@ export default function TaggedClipsList({
   const nameOf = (id: string) => athleteName(athletes, id);
 
   return (
-    <section aria-label="Tagged clips" className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+    <section data-kept="" aria-label="Tagged clips" className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
       <h2 className="t-eyebrow">Tagged Clips</h2>
       <div className="field mt-[var(--s3)]">
         <label htmlFor="tagged-clips-athlete" className="t-label">Show clips for</label>
