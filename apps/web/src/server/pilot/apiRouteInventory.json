@@ -2277,6 +2277,62 @@
     }
   },
   {
+    "id": "app/api/pilot/admin/staff/invitations/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/admin/staff/invitations",
+    "gate": "requireMicrosoftOrAttestedLocalPinPrincipal + requireRole(['organization_admin']) ('admin' by alias); organization from the session",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The people this gym has asked to join and who have not answered: the address its admin typed, the role, when. Nothing else about the person.",
+    "mechanical": {
+      "sessionGates": [
+        "requireMicrosoftOrAttestedLocalPinPrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/admin/staff/invitations/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/admin/staff/invitations",
+    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole(['organization_admin']) ('admin' by alias); organization from the session",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Takes back this gym's own open question to an address. Another gym's is a 404. Audited.",
+    "mechanical": {
+      "sessionGates": [
+        "requireMicrosoftAuthenticatedPrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/admin/staff/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/admin/staff",
@@ -3497,6 +3553,29 @@
     }
   },
   {
+    "id": "app/api/pilot/auth/gyms/invitations/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/auth/gyms/invitations",
+    "gate": "requirePrincipal, then answerInvitation: an open question put to this account at its present address, in the role named; yes also needs that role's sign-in",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The caller's own answer to a gym that asked them to join (OD-2026-12-31-001). Yes writes their membership there, in the role asked for; either answer closes the question. Anything else is one 404. Takes no account id. Audit in the asking gym.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/auth/gyms/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/auth/gyms",
@@ -3510,7 +3589,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "The gyms this login has an active membership in (gymSwitch.ts listOwnGyms, by principal.accountId): id, gym name, own role there. Takes no account id. Crosses gyms by design, and only the caller's own.",
+    "notes": "The gyms this login has an active membership in (gymSwitch.ts listOwnGyms, by principal.accountId): id, gym name, own role there. And the gyms that have asked this account to join: id, name, role asked (gymInvitations.ts). Takes no account id. Crosses gyms by design, and only the caller's own.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

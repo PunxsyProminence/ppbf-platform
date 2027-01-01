@@ -168,6 +168,7 @@
       "POST /api/pilot/workout-templates/issue"
     ],
     "gym settings, library and tools": [
+      "DELETE /api/pilot/admin/staff/invitations",
       "POST /api/pilot/admin/accounts/microsoft-unbind",
       "POST /api/pilot/admin/accounts/repair-auth-provider",
       "POST /api/pilot/admin/accounts/revoke",
@@ -219,6 +220,7 @@
       "POST /api/pilot/auth/activate",
       "POST /api/pilot/auth/change-pin",
       "POST /api/pilot/auth/dev-sign-in",
+      "POST /api/pilot/auth/gyms/invitations",
       "POST /api/pilot/auth/gyms",
       "POST /api/pilot/auth/login",
       "POST /api/pilot/auth/logout-all",

@@ -401,7 +401,16 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
   [
     'app/api/pilot/auth/gyms/route.ts#GET',
     'SELF-SCOPED. Lists the gyms principal.accountId has an active membership '
-      + 'in, with the caller\'s own role in each. Takes no parameter.',
+      + 'in, with the caller\'s own role in each, and the gyms that have asked '
+      + 'that account to join. Takes no parameter.',
+  ],
+  [
+    'app/api/pilot/auth/gyms/invitations/route.ts#POST',
+    'SELF-SCOPED. Answers a question a gym put to principal.accountId '
+      + '(gymInvitations.ts answerInvitation): the row is found by that account, '
+      + 'its present address, the gym and the role named, or it is a 404. Yes '
+      + 'also needs the sign-in the role needs. No role gate: who may be asked '
+      + 'is decided when the gym asks.',
   ],
   [
     'app/api/pilot/auth/gyms/route.ts#POST',

@@ -59,15 +59,15 @@ export function gymOpensTo(login: LoginFacts, method: SignInMethod | null | unde
   return homeFits && signedInWell ? { opens: true } : { opens: false, needs: needed, signingInAgainHelps: homeFits };
 }
 
-/** Said only about a gym the caller is an active member of. */
-function refusal(verdict: Verdict): ForbiddenError {
+/** Said only about a gym the caller is an active member of, or has been asked to join. */
+export function gymRefusal(verdict: Verdict, then: 'switch' | 'accept' = 'switch'): ForbiddenError {
   if (verdict.opens || !verdict.needs) return new ForbiddenError(GYM_NOT_OPEN);
   if (verdict.needs === 'magic_link') {
-    return new ForbiddenError('Your role at that gym needs the emailed sign-in link. Sign in again with it, then switch.', 'GYM_NEEDS_EMAIL_LINK');
+    return new ForbiddenError(`Your role at that gym needs the emailed sign-in link. Sign in again with it, then ${then}.`, 'GYM_NEEDS_EMAIL_LINK');
   }
   return new ForbiddenError(
     verdict.signingInAgainHelps
-      ? 'Your role at that gym needs a Microsoft sign-in. Sign in again with Microsoft, then switch.'
+      ? `Your role at that gym needs a Microsoft sign-in. Sign in again with Microsoft, then ${then}.`
       // Signing in again would not help: every sign-in is judged by the home role, and this one's is an email role.
       : 'Your role at that gym needs a Microsoft sign-in, and this login cannot use one there yet. Ask that gym\'s administrator.',
     'GYM_NEEDS_MICROSOFT',
@@ -150,7 +150,7 @@ export async function switchGym(principal: PilotPrincipal, organizationId: strin
     }
     const verdict = gymOpensTo(login, ended.rows[0].sign_in_method, role);
     if (!verdict.opens) {
-      throw refusal(verdict);
+      throw gymRefusal(verdict);
     }
 
     const minted = await client.query<{ seconds_left: number }>(

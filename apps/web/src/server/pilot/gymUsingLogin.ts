@@ -43,6 +43,15 @@ export async function otherGymUsingLogin(
 }
 
 /**
+ * Whether login $1 is a guardian's in a gym other than $2. Such a login joins no
+ * second gym yet (GYM2_PLAN.md, 1c, says what that waits for).
+ */
+export const GUARDIAN_IN_ANOTHER_GYM_SQL = `(
+  exists (select 1 from pilot.organization_memberships
+           where account_id = $1 and organization_id <> $2 and role = 'parent' and active_flag)
+  or exists (select 1 from pilot.parents where account_id = $1 and organization_id <> $2))`;
+
+/**
  * Moves the login's home to the gym that still uses it, when this gym is its
  * home. A sign-in opens the home gym, and the home role is that gym's; so is
  * whether the login is switched off.

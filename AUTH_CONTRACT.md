@@ -22,6 +22,7 @@ Route handlers under `apps/web/app/api/pilot/auth/`:
 | `/api/pilot/auth/change-pin` | `POST` | no -- read the route |
 | `/api/pilot/auth/logout-all` | `POST` | no -- read the route |
 | `/api/pilot/auth/gyms` | `GET`, `POST` | no -- read the route |
+| `/api/pilot/auth/gyms/invitations` | `POST` | no -- read the route |
 | `/api/pilot/auth/magic-link/request` | `POST` | no -- read the route |
 | `/api/pilot/auth/magic-link/consume` | `GET`, `POST` | no -- read the route |
 | `/api/pilot/auth/microsoft/start` | `GET` | no -- read the route |

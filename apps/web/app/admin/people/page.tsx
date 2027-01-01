@@ -1159,6 +1159,7 @@ function PeopleConsoleContent({
         error?: string;
         code?: string;
         current_role?: string;
+        invited?: boolean;
       };
       // The server found a role change this page did not know about: name it, send nothing more.
       if (response.status === 409 && payload.code === 'ROLE_CHANGE_UNCONFIRMED' && payload.current_role) {
@@ -1167,6 +1168,13 @@ function PeopleConsoleContent({
       }
       if (!response.ok || !payload.ok) {
         throw new Error(payload.error || 'Could not add that person');
+      }
+
+      // They have a login at another gym: asked, not added (OD-2026-12-31-001).
+      if (payload.invited) {
+        setNotice(`${email} already has a login, so they have been asked to join your gym as a ${roleLabel(inviteRole)}. They are not in your gym until they accept. Tell them to sign in and press the gym's name at the top of the page.`);
+        setInviteEmail('');
+        return;
       }
 
       // Naming the child back is the check on the one mistake this form can
