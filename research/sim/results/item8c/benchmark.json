@@ -1,0 +1,10 @@
+{
+ "item": "8c",
+ "pins": {"head":"226e83d334300712029353cbba808846ba816ba7","twin_single_case_last_commit":"7f2af5318bf448d6a3aff7704df2ebda0ad82f21","twin_single_case_blob":"cbcad7edc95e21cd930bfa270b4bc8993cad651c","parity_suite":"1434 passed in 96.88s (0:01:36)","machine":{"logical_cpus":12,"python":"3.14.6","platform":"Windows-11-10.0.26300-SP0","processor":"Intel64 Family 6 Model 165 Stepping 2, GenuineIntel"},"started_utc":"2026-12-28T12:44:25+00:00","code":["1cbeda3ef73c4828813ae6d0c9e84cd4e3edc969","ebc5fdb8ae1bec89a686aa37b039b943ade6eb59","dc4cbf78a63b8443c799e49f137467d6c301cc24","6dc2915b0b253dd6c2159ba312e6e3e947f9c24e"]},
+ "master_seed": 2026122700,
+ "results": [
+  {"processes":1,"projected_minutes":47.0},
+  {"processes":6,"projected_minutes":19.2},
+  {"processes":12,"projected_minutes":16.8}
+ ]
+}

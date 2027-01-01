@@ -120,7 +120,7 @@ function recordRow(line: string): HTMLElement {
 
 function classRow(title: string): HTMLElement {
   for (const element of screen.getAllByText(title)) {
-    const row = element.closest('.mat-leather--raised');
+    const row = element.closest('[data-class-row]');
     if (row) return row as HTMLElement;
   }
   throw new Error(`no class row for ${title}`);

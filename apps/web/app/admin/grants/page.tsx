@@ -1,10 +1,26 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type FocusEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, GYM_TIME_ZONE } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+
+import s from './StrongBox.module.css';
+
+/**
+ * One page, two drawings. In the new look it is the gym's cash book and, under it, an iron strongbox with the lid up:
+ * each promise to a funder is a ticket in it, its due day on the stub. The reads, the writes and the words are the
+ * same lines below, and only what they are drawn on is chosen here.
+ */
+const dress = (newLook: boolean) => (old: string, iron: string, paper = false) =>
+  newLook ? { className: iron, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+
+/** The strongbox itself, round what is filed in it. The old look has no such part. */
+function StrongBox({ drawn, children }: { readonly drawn: boolean; readonly children: ReactNode }) {
+  return drawn ? <div className={s.box}>{children}</div> : <>{children}</>;
+}
 
 // The grant-obligation ledger (owner decision 2026-08-15: internal half
 // only). Deadlines first: the soonest-due open work leads, overdue is
@@ -68,7 +84,13 @@ const SETTLED = new Set(['submitted', 'complete', 'waived']);
  * section; Download CSV asks the server for the same rows as a dated file
  * (no notes). Overdue is a display fact, as on the list below.
  */
-function GrantReport({ items }: Readonly<{ items: readonly ObligationRow[] }>) {
+function GrantReport({ items, newLook }: Readonly<{ items: readonly ObligationRow[]; newLook: boolean }>) {
+  const draw = dress(newLook);
+  // A row that folds up on a phone is still a row: some browsers drop a table's parts when they are laid out as anything else.
+  const part = (role: string) => (newLook ? { role } : {});
+  /** One figure in the book, its column's name beside it for a phone, where the head of the table is not drawn. */
+  const cell = (label: string, cls = '') =>
+    newLook ? { role: 'cell', className: cls, 'data-label': label } : { className: 'py-[var(--s2)]' };
   const [state, setState] = useState<ReportState>('all');
   const [dueFrom, setDueFrom] = useState('');
   const [dueTo, setDueTo] = useState('');
@@ -148,15 +170,15 @@ function GrantReport({ items }: Readonly<{ items: readonly ObligationRow[] }>) {
   }
 
   return (
-    <section aria-label="Obligations report" className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-      <p className="t-eyebrow">Report</p>
-      <p className="t-body mt-[var(--s2)]">
+    <section aria-label="Obligations report" {...draw('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.book, true)}>
+      <p {...draw('t-eyebrow', s.label)}>Report</p>
+      <p {...draw('t-body mt-[var(--s2)]', s.line)}>
         By grant and funder, as of {gymToday()} (gym day). Overdue means open or in progress past its due date.
       </p>
-      <p className="t-body mt-[var(--s2)] font-semibold">
+      <p {...draw('t-body mt-[var(--s2)] font-semibold', `${s.line} ${s.scope}`)}>
         Showing: {STATE_WORDS[state]}, due {dueFrom || 'any date'} to {dueTo || 'any date'}.
       </p>
-      <div className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)] print:hidden">
+      <div {...draw('mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s3)] print:hidden', `${s.pick} print:hidden`)}>
         <label className="field">
           <span className="t-label">Show</span>
           <select className="select" value={state} onChange={(event) => { setFailure(''); setState(event.target.value as ReportState); }}>
@@ -188,28 +210,28 @@ function GrantReport({ items }: Readonly<{ items: readonly ObligationRow[] }>) {
         </div>
       ) : null}
       {groups.length === 0 ? (
-        <p className="t-muted mt-[var(--s3)]">{reversed ? RANGE_SENTENCE : 'No obligations match.'}</p>
+        <p {...draw('t-muted mt-[var(--s3)]', s.none)}>{reversed ? RANGE_SENTENCE : 'No obligations match.'}</p>
       ) : (
-        <table className="mt-[var(--s3)] w-full text-left">
-          <thead>
-            <tr className="t-eyebrow">
-              <th scope="col" className="py-[var(--s2)]">Grant</th>
-              <th scope="col" className="py-[var(--s2)]">Funder</th>
-              <th scope="col" className="py-[var(--s2)]">Obligations</th>
-              <th scope="col" className="py-[var(--s2)]">Open</th>
-              <th scope="col" className="py-[var(--s2)]">Settled</th>
-              <th scope="col" className="py-[var(--s2)]">Overdue</th>
+        <table {...draw('mt-[var(--s3)] w-full text-left', s.columns)} {...part('table')}>
+          <thead {...part('rowgroup')}>
+            <tr {...draw('t-eyebrow', '')} {...part('row')}>
+              <th scope="col" {...draw('py-[var(--s2)]', '')} {...part('columnheader')}>Grant</th>
+              <th scope="col" {...draw('py-[var(--s2)]', '')} {...part('columnheader')}>Funder</th>
+              <th scope="col" {...draw('py-[var(--s2)]', '')} {...part('columnheader')}>Obligations</th>
+              <th scope="col" {...draw('py-[var(--s2)]', '')} {...part('columnheader')}>Open</th>
+              <th scope="col" {...draw('py-[var(--s2)]', '')} {...part('columnheader')}>Settled</th>
+              <th scope="col" {...draw('py-[var(--s2)]', '')} {...part('columnheader')}>Overdue</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody {...part('rowgroup')}>
             {groups.map((group) => (
-              <tr key={group.key} className="t-body">
-                <td className="py-[var(--s2)]">{group.grant}</td>
-                <td className="py-[var(--s2)]">{group.funder || '—'}</td>
-                <td className="py-[var(--s2)]">{group.total}</td>
-                <td className="py-[var(--s2)]">{group.open}</td>
-                <td className="py-[var(--s2)]">{group.settled}</td>
-                <td className="py-[var(--s2)]">{group.overdue}</td>
+              <tr key={group.key} {...draw('t-body', '')} {...part('row')}>
+                <td {...cell('Grant', s.words)}>{group.grant}</td>
+                <td {...cell('Funder', s.words)}>{group.funder || '—'}</td>
+                <td {...cell('Obligations')}>{group.total}</td>
+                <td {...cell('Open')}>{group.open}</td>
+                <td {...cell('Settled')}>{group.settled}</td>
+                <td {...cell('Overdue', group.overdue > 0 ? s.owing : '')}>{group.overdue}</td>
               </tr>
             ))}
           </tbody>
@@ -220,6 +242,8 @@ function GrantReport({ items }: Readonly<{ items: readonly ObligationRow[] }>) {
 }
 
 export default function GrantObligationsPage() {
+  const newLook = useRoomLook('grants') === 'new';
+  const draw = dress(newLook);
   const [items, setItems] = useState<ObligationRow[]>([]);
   const [loading, setLoading] = useState(true);
   // True once a read of the list has come back. Until then an empty list is
@@ -236,6 +260,25 @@ export default function GrantObligationsPage() {
     due_date: '',
     notes: '',
   });
+
+  // A press far down the box that fails says so at the top of the page: the new look brings that word into sight.
+  const [failures, setFailures] = useState(0);
+  const failedRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (newLook && failures > 0) failedRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [newLook, failures]);
+
+  // A date and a typing box scroll to what is inside them when the keyboard gets there, which can leave them half under
+  // the app's bar: their own margins count once the box itself is brought into sight. Never for a press, which would
+  // move the box out from under the finger.
+  const byKey = useRef(false);
+  const keepInSight = newLook ? {
+    onKeyDown: () => { byKey.current = true; },
+    onPointerDown: () => { byKey.current = false; },
+    onFocus: ({ target }: FocusEvent<HTMLElement>) => {
+      if (byKey.current && target.matches('input[type="date"], textarea')) target.scrollIntoView?.({ block: 'nearest' });
+    },
+  } : {};
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -292,6 +335,7 @@ export default function GrantObligationsPage() {
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to create the obligation.');
+      setFailures((count) => count + 1);
     } finally {
       setBusyId(null);
     }
@@ -314,6 +358,7 @@ export default function GrantObligationsPage() {
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to update the obligation.');
+      setFailures((count) => count + 1);
     } finally {
       setBusyId(null);
     }
@@ -322,10 +367,10 @@ export default function GrantObligationsPage() {
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="mb-[var(--s5)]">
+        <div {...draw('mx-auto w-full max-w-4xl', s.room)} {...keepInSight}>
+          <header {...draw('mb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Grant Compliance</p>
-            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Grant Obligations</h1>
+            <h1 className="t-command mt-[var(--s3)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>Grant Obligations</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)] print:hidden">
               The organization&rsquo;s commitments to funders — reports, deliverables, renewals, filings —
               soonest due first. Internal records only: nothing here reads or discloses athlete data.
@@ -333,7 +378,7 @@ export default function GrantObligationsPage() {
           </header>
 
           {errorMessage && (
-            <div className="alert alert--warning print:hidden" role="alert">
+            <div ref={failedRef} {...draw('alert alert--warning print:hidden', `alert alert--warning print:hidden ${s.failed}`)} role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">Failed</p>
@@ -342,16 +387,17 @@ export default function GrantObligationsPage() {
             </div>
           )}
 
-          {listRead && items.length > 0 ? <GrantReport items={items} /> : null}
+          {listRead && items.length > 0 ? <GrantReport items={items} newLook={newLook} /> : null}
 
-          <div className="mb-[var(--s4)] print:hidden">
+          <StrongBox drawn={newLook}>
+          <div {...draw('mb-[var(--s4)] print:hidden', `${s.add} print:hidden`)}>
             <button type="button" className="btn" onClick={() => setShowForm((current) => !current)}>
               {showForm ? 'Close form' : 'Add obligation'}
             </button>
           </div>
 
           {showForm && (
-            <section className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)] print:hidden">
+            <section {...draw('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)] print:hidden', `${s.blank} print:hidden`, true)}>
               <div className="grid gap-[var(--s3)] md:grid-cols-2">
                 <div className="field">
                   <label className="t-label" htmlFor="grant-name">Grant</label>
@@ -392,41 +438,47 @@ export default function GrantObligationsPage() {
           )}
 
           {loading ? (
-            <div className="flex justify-center py-[var(--s7)]">
+            <div {...draw('flex justify-center py-[var(--s7)]', s.slip, true)}>
               <span className="working">Loading obligations...</span>
             </div>
           ) : !listRead && items.length === 0 ? (
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div {...draw('mat-leather rounded-[var(--r-lg)]', s.slip, true)}>
               <div className="empty">
                 <div className="empty-title">Obligations could not be read</div>
                 <p className="empty-msg mx-auto">This is not a record of none. Reload the page to try again.</p>
               </div>
             </div>
           ) : items.length === 0 ? (
-            <div className="mat-leather rounded-[var(--r-lg)]">
+            <div {...draw('mat-leather rounded-[var(--r-lg)]', s.slip, true)}>
               <div className="empty">
                 <div className="empty-title">No obligations on record</div>
                 <p className="empty-msg mx-auto">When the gym takes a grant, its deadlines get filed here.</p>
               </div>
             </div>
           ) : (
-            <ul className="space-y-[var(--s3)] print:hidden">
+            <ul {...draw('space-y-[var(--s3)] print:hidden', `${s.tray} print:hidden`)}>
               {items.map((row) => {
                 const badge = STATUS_BADGE[row.status] ?? STATUS_BADGE.open;
                 const overdue = isOverdue(row);
+                const marks = (
+                  <>
+                    <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{row.status.replaceAll('_', ' ')}</span>
+                    {overdue ? <span className="badge badge--restricted"><i aria-hidden="true">▲</i>overdue</span> : null}
+                  </>
+                );
+                const day = formatGymDateNumeric(row.due_date);
                 return (
-                  <li key={row.obligation_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                    <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                      <span className="t-body font-semibold text-[color:var(--bone-100)]">{row.grant_name}</span>
-                      {row.funder_name ? <span className="t-label">{row.funder_name}</span> : null}
-                      <span className={badge.className}><i aria-hidden="true">{badge.glyph}</i>{row.status.replaceAll('_', ' ')}</span>
-                      {overdue ? <span className="badge badge--restricted"><i aria-hidden="true">▲</i>overdue</span> : null}
-                      <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
-                        {row.obligation_type} due {formatGymDateNumeric(row.due_date)}
+                  <li key={row.obligation_id} {...draw('mat-leather rounded-[var(--r-lg)] p-[var(--s4)]', `${s.ticket} ${SETTLED.has(row.status) ? s.punched : ''} ${overdue ? s.late : ''}`, true)}>
+                    <div {...draw('flex flex-wrap items-center gap-[var(--s3)]', s.facts)}>
+                      <span {...draw('t-body font-semibold text-[color:var(--bone-100)]', s.grant)}>{row.grant_name}</span>
+                      {row.funder_name ? <span {...draw('t-label', s.funder)}>{row.funder_name}</span> : null}
+                      {newLook ? <span className={s.marks}>{marks}</span> : marks}
+                      <span {...draw('t-data', s.stub)} style={newLook ? undefined : { fontSize: 'var(--t-xs)' }}>
+                        {row.obligation_type} due {newLook ? <b>{day}</b> : day}
                       </span>
                     </div>
-                    <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{row.description}</p>
-                    <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
+                    <p {...draw('t-body mt-[var(--s2)]', s.owed)} style={newLook ? undefined : { fontSize: 'var(--t-sm)' }}>{row.description}</p>
+                    <div {...draw('mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]', s.presses)}>
                       {(NEXT_ACTIONS[row.status] ?? []).map((action) => (
                         <button
                           key={action.status}
@@ -444,8 +496,9 @@ export default function GrantObligationsPage() {
               })}
             </ul>
           )}
+          </StrongBox>
 
-          <div className="mt-[var(--s5)]">
+          <div {...draw('mt-[var(--s5)]', s.door)}>
             <BackHome />
           </div>
         </div>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useSaidInSight } from './useSaidInSight';
 import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { leftRightDifferences, type LeftRightLine } from '@/src/lib/mobilityDifference';
@@ -91,11 +92,13 @@ function newKey(): string {
 const SIDE_LABEL = { left: 'Left', right: 'Right', none: 'No side' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
-export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: {
+export default function MobilityTestsPanel({ athleteId, athleteName, onSaved, atTheTable = false }: {
   athleteId: string;
   athleteName: string;
   /** Told when a test is saved (before its own list reloads), so a sibling panel can read again. */
   onSaved?: () => void;
+  /** On the judges' table of the new look: what a save answered is brought into sight. */
+  atTheTable?: boolean;
 }) {
   const [data, setData] = useState<MobilityPayload | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
@@ -112,6 +115,8 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
   const [newHow, setNewHow] = useState('');
   const [newEquipment, setNewEquipment] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  // A refusal of the gym's own list, further down, is worth the way up to here; its success shows on the list itself.
+  const said = useSaidInSight(atTheTable, message, message?.tone === 'error' ? 'div' : 'section');
   const [saving, setSaving] = useState(false);
   // What is chosen now, read when a save finishes.
   const live = useRef({ testId, unit });
@@ -331,7 +336,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
       <section className={box}>
         <h2 className="t-eyebrow">{heading('Mobility tests')}</h2>
         {message && (
-          <p role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
+          <p ref={said} role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
             {message.text}
           </p>
         )}

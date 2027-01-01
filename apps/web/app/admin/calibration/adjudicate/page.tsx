@@ -9,6 +9,9 @@ import { apiBase } from '@/lib/apiBase';
 import { formatDurationMs, formatMediaOffset } from '@/src/lib/clipTime';
 import { fighterLabel } from '@/src/server/pilot/calibration/ontology';
 import BackHome from '@/components/BackHome';
+import { bringIntoSight } from '@/components/look/bringIntoSight';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from '@/components/TaleOfTheTape.module.css';
 
 /**
  * SETTLING A DISAGREEMENT. One clip, one decision at a time.
@@ -209,14 +212,16 @@ function readingText(event: AnnotationEvent): string {
 function ReadingTable({
   caption,
   events,
+  newLook,
 }: {
+  readonly newLook: boolean;
   readonly caption: string;
   readonly events: AnnotationEvent[];
 }) {
   return (
-    <section className="mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s4)]">
-      <table className="ledger">
-        <caption className="text-left">{caption}</caption>
+    <section {...(newLook ? { className: s.marked, 'data-paper': true } : { className: 'mat-paper overflow-x-auto rounded-[var(--r-lg)] p-[var(--s4)]' })}>
+      <table className={newLook ? s.ruled : 'ledger'}>
+        <caption className={newLook ? s.head : 'text-left'}>{caption}</caption>
         <thead>
           <tr>
             <th scope="col">Mark</th>
@@ -233,7 +238,7 @@ function ReadingTable({
         </tbody>
       </table>
       {events.length === 0 && (
-        <p className="t-body mt-[var(--s3)]">
+        <p className={newLook ? `t-body ${s.none}` : 't-body mt-[var(--s3)]'}>
           This coach submitted and marked nothing on this clip.
         </p>
       )}
@@ -242,6 +247,15 @@ function ReadingTable({
 }
 
 function AdjudicationDesk() {
+  // One page, two drawings: the read, the decision and the words are the same lines, and only what they are drawn on is chosen here. In
+  // the new look, the tale of the tape: one coach's reading on either side of a tailor's tape.
+  const newLook = useRoomLook('calibrationDesk') === 'new';
+  const hang = (old: string, tape: string, paper = false) =>
+    newLook ? { className: tape, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  // A row drawn as a card is still a row: some browsers drop a table's parts when they are laid out as anything else.
+  const part = (role: string) => (newLook ? { role } : {});
+  /** One fact on a card. Its column's name is written beside it, because the head of the table is not drawn. */
+  const cell = (label: string, tape: string) => (newLook ? { role: 'cell', className: tape, 'data-label': label } : {});
   const searchParams = useSearchParams();
   const clipId = searchParams.get('calibration_clip_id')?.trim() ?? '';
   const selectedA = searchParams.get('set_a')?.trim() ?? '';
@@ -314,6 +328,7 @@ function AdjudicationDesk() {
   const events = payload?.events;
   const clip = payload?.clip;
   const currentRevisions = shownRevisions(payload?.adjudications ?? []);
+  const standsNow = (one: Adjudication) => one.revision === currentRevisions.get(disagreementKey(one));
 
   function addField() {
     setFields((current) => [
@@ -403,7 +418,8 @@ function AdjudicationDesk() {
           })),
         }),
       });
-      const body = (await response.json()) as {
+      // An answer whose words cannot be read is still an answer: a decision that is in is never called "Not recorded".
+      const body = (await response.json().catch(() => ({}))) as {
         error?: string;
         code?: string;
         adjudication?: Adjudication;
@@ -420,12 +436,16 @@ function AdjudicationDesk() {
           await load().catch(() => {});
         }
       } else {
-        setRecordedId(body.adjudication?.adjudication_id ?? null);
+        setRecordedId(body.adjudication?.adjudication_id ?? '');
         setFields([]);
         setNotes('');
         // Re-read, so the settled list below shows the decision that was just
-        // made rather than the page's own optimistic idea of it.
-        await load();
+        // made rather than the page's own optimistic idea of it. The decision
+        // is on the record whatever comes of that: a read that fails now is
+        // said where reads are, never as "Not recorded" under this one.
+        await load().catch((error: unknown) => {
+          setErrorMessage(error instanceof Error ? error.message : 'This clip could not be loaded.');
+        });
       }
     } catch (error) {
       setSubmitError(
@@ -435,6 +455,30 @@ function AdjudicationDesk() {
       setSubmitting(false);
     }
   }
+
+  /** What came of the last decision: over the button that sent it, or on the wall when the form is gone with its clip. */
+  const outcome = (
+    <>
+      {submitError && (
+        <div {...hang('alert alert--warning mt-[var(--s4)]', `alert alert--warning ${s.note}`)} role="alert" ref={newLook ? bringIntoSight : undefined}>
+          <span className="alert-icon" aria-hidden="true">▲</span>
+          <div className="alert-body">
+            <p className="alert-title">Not recorded</p>
+            <p className="alert-msg">{submitError}</p>
+          </div>
+        </div>
+      )}
+
+      {recordedId !== null && (
+        <div {...hang('alert alert--info mt-[var(--s4)]', `alert alert--info ${s.note}`)} role="status" ref={newLook ? bringIntoSight : undefined}>
+          <div className="alert-body">
+            <p className="alert-title">Recorded</p>
+            <p className="alert-msg">{recordedId ? `Decision ${recordedId}` : 'This decision'} is on the record.</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   return (
     <main className="min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
@@ -446,13 +490,13 @@ function AdjudicationDesk() {
           so the class name is simply not used here. The door in
           buildingMap.ts still files this surface under 'office' as structural
           metadata, which is the half of the taxonomy that decision kept. */}
-      <div className="mx-auto w-full max-w-5xl">
-        <header className="mb-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-5xl', s.room)}>
+        <header {...hang('mb-[var(--s5)]', s.top)}>
           <p className="t-eyebrow">Front Office · Calibration</p>
-          <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
+          <h1 {...(newLook ? { className: 't-command' } : { className: 't-command mt-[var(--s3)]', style: { fontSize: 'var(--t-xl)' } })}>
             Calibration Adjudication
           </h1>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+          <p {...hang('t-body mt-[var(--s3)] text-[color:var(--bone-300)]', `t-body ${s.lead}`)}>
             Record what a disagreement between the two coaches actually was. Neither reading is
             changed by anything here — an adjudication is a new record of a decision, carrying who
             made it, when, and under which vocabulary. Unresolvable is a real answer.
@@ -471,7 +515,7 @@ function AdjudicationDesk() {
             signal that has to keep meaning what it says. Red itself is not
             reserved (OD-2026-09-29-001); the --locked meaning is kept. */}
         {errorMessage && (
-          <div className="alert alert--warning" role="alert">
+          <div {...hang('alert alert--warning', `alert alert--warning ${s.note}`)} role="alert">
             <span className="alert-icon" aria-hidden="true">▲</span>
             <div className="alert-body">
               <p className="alert-title">Not shown</p>
@@ -480,8 +524,10 @@ function AdjudicationDesk() {
           </div>
         )}
 
+        {!(clip && sets && events && vocabularies) ? outcome : null}
+
         {loading && !errorMessage && (
-          <div className="flex justify-center py-[var(--s7)]">
+          <div {...hang('flex justify-center py-[var(--s7)]', s.wait, true)}>
             <span className="working">Loading both readings…</span>
           </div>
         )}
@@ -489,11 +535,11 @@ function AdjudicationDesk() {
         {pairSelectionRequired && (
           <section
             data-testid="pair-selection"
-            className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]"
+            {...hang('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.which, true)}
           >
             {/* alert--warning, not the safeguarding red: a clip waiting on a
                 choice is not a person who may not participate. */}
-            <div className="alert alert--warning" role="alert">
+            <div {...hang('alert alert--warning', `alert alert--warning ${s.note}`)} role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
               <div className="alert-body">
                 <p className="alert-title">Which two readings?</p>
@@ -504,11 +550,11 @@ function AdjudicationDesk() {
                 </p>
               </div>
             </div>
-            <ul className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+            <ul {...hang('mt-[var(--s3)] flex flex-col gap-[var(--s2)]', s.pairs)}>
               {candidatePairs(candidates).map(([a, b]) => (
                 <li key={`${a.annotation_set_id}:${b.annotation_set_id}`}>
                   <a
-                    className="underline"
+                    {...hang('underline', s.pair)}
                     href={`/admin/calibration/adjudicate?calibration_clip_id=${encodeURIComponent(clipId)}`
                       + `&set_a=${encodeURIComponent(a.annotation_set_id)}`
                       + `&set_b=${encodeURIComponent(b.annotation_set_id)}`}
@@ -523,30 +569,30 @@ function AdjudicationDesk() {
 
         {clip && sets && events && vocabularies && (
           <>
-            <section className="mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+            <section {...hang('mat-leather mb-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.bill, true)}>
+              <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>
                 Clip {clip.clip_code}
               </h2>
-              <p className="t-data mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
+              <p {...(newLook ? { className: s.facts } : { className: 't-data mt-[var(--s2)]', style: { fontSize: 'var(--t-xs)' } })}>
                 {formatDurationMs(clip.end_ms - clip.start_ms)} · sampled for{' '}
                 {clip.primary_sampling_reason} · vocabulary {sets.a.ontology_version}
               </p>
-              <p className="t-data mt-[var(--s3)]" style={{ fontSize: 'var(--t-xs)' }}>
+              <p {...(newLook ? { className: s.corners } : { className: 't-data mt-[var(--s3)]', style: { fontSize: 'var(--t-xs)' } })}>
                 A: {sets.a.annotator_account_id} · B: {sets.b.annotator_account_id}
               </p>
             </section>
 
-            <div className="grid gap-[var(--s4)] md:grid-cols-2">
-              <ReadingTable caption="Coach A marked" events={events.a} />
-              <ReadingTable caption="Coach B marked" events={events.b} />
+            <div {...hang('grid gap-[var(--s4)] md:grid-cols-2', s.both)}>
+              <ReadingTable caption="Coach A marked" events={events.a} newLook={newLook} />
+              <ReadingTable caption="Coach B marked" events={events.b} newLook={newLook} />
             </div>
 
-            <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]">
-              <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
+            <section {...hang('mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]', s.pad, true)}>
+              <h2 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-md)' }}>
                 Record a decision
               </h2>
 
-              <div className="mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2">
+              <div {...hang('mt-[var(--s4)] grid gap-[var(--s3)] md:grid-cols-2', s.asks)}>
                 <div className="field">
                   <label className="t-label" htmlFor="source-a">Coach A&apos;s mark</label>
                   <select
@@ -609,7 +655,7 @@ function AdjudicationDesk() {
                       <option key={value} value={value}>{value}</option>
                     ))}
                   </select>
-                  <p className="t-muted mt-[var(--s2)]">
+                  <p {...hang('t-muted mt-[var(--s2)]', s.hint)}>
                     Only for a mark one coach recorded and the other did not. Two coaches may each
                     have seen a real, different action — that is what both_distinct records, and it
                     is there so a true observation is never deleted to tidy a disagreement.
@@ -617,9 +663,9 @@ function AdjudicationDesk() {
                 </div>
               </div>
 
-              <div className="mt-[var(--s4)]">
-                <h3 className="t-label">Field decisions</h3>
-                <p className="t-muted mt-[var(--s2)]">
+              <div {...hang('mt-[var(--s4)]', s.fields)}>
+                <h3 {...hang('t-label', s.sub)}>Field decisions</h3>
+                <p {...hang('t-muted mt-[var(--s2)]', s.hint)}>
                   One row per field. Two coaches who agree about everything except the target zone
                   should not force a whole-event choice — that would manufacture agreement on every
                   field nobody actually considered.
@@ -628,7 +674,7 @@ function AdjudicationDesk() {
                 {fields.map((field) => (
                   <div
                     key={field.key}
-                    className="mt-[var(--s3)] grid gap-[var(--s2)] md:grid-cols-2"
+                    {...hang('mt-[var(--s3)] grid gap-[var(--s2)] md:grid-cols-2', `${s.asks} ${s.strip}`)}
                   >
                     <div className="field">
                       <label className="t-label" htmlFor={`field-name-${field.key}`}>
@@ -638,6 +684,7 @@ function AdjudicationDesk() {
                         id={`field-name-${field.key}`}
                         className="input w-full"
                         value={field.fieldName}
+                        readOnly={newLook && submitting}
                         onChange={(e) => updateField(field.key, { fieldName: e.target.value })}
                       />
                     </div>
@@ -682,10 +729,11 @@ function AdjudicationDesk() {
                         id={`field-value-${field.key}`}
                         className="input w-full"
                         value={field.resolvedValue}
+                        readOnly={newLook && submitting}
                         disabled={field.unresolved}
                         onChange={(e) => updateField(field.key, { resolvedValue: e.target.value })}
                       />
-                      <label className="t-label mt-[var(--s2)] flex items-center gap-[var(--s2)]">
+                      <label {...hang('t-label mt-[var(--s2)] flex items-center gap-[var(--s2)]', `t-label ${s.tick}`)}>
                         <input
                           type="checkbox"
                           checked={field.unresolved}
@@ -701,7 +749,7 @@ function AdjudicationDesk() {
                       </label>
                       <button
                         type="button"
-                        className="btn btn--ghost mt-[var(--s2)]"
+                        {...hang('btn btn--ghost mt-[var(--s2)]', `btn btn--ghost ${s.off}`)}
                         onClick={() => removeField(field.key)}
                       >
                         Remove this field
@@ -710,44 +758,28 @@ function AdjudicationDesk() {
                   </div>
                 ))}
 
-                <button type="button" className="btn btn--ghost mt-[var(--s3)]" onClick={addField}>
+                <button type="button" {...hang('btn btn--ghost mt-[var(--s3)]', `btn btn--ghost ${s.add}`)} onClick={addField}>
                   Add a field decision
                 </button>
               </div>
 
-              <div className="field mt-[var(--s4)]">
+              <div {...hang('field mt-[var(--s4)]', `field ${s.notes}`)}>
                 <label className="t-label" htmlFor="notes">Notes</label>
                 <textarea
                   id="notes"
                   className="textarea w-full"
                   rows={3}
                   value={notes}
+                  readOnly={newLook && submitting}
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </div>
 
-              {submitError && (
-                <div className="alert alert--warning mt-[var(--s4)]" role="alert">
-                  <span className="alert-icon" aria-hidden="true">▲</span>
-                  <div className="alert-body">
-                    <p className="alert-title">Not recorded</p>
-                    <p className="alert-msg">{submitError}</p>
-                  </div>
-                </div>
-              )}
-
-              {recordedId && (
-                <div className="alert alert--info mt-[var(--s4)]" role="status">
-                  <div className="alert-body">
-                    <p className="alert-title">Recorded</p>
-                    <p className="alert-msg">Decision {recordedId} is on the record.</p>
-                  </div>
-                </div>
-              )}
+              {outcome}
 
               <button
                 type="button"
-                className="btn mt-[var(--s4)]"
+                {...hang('btn mt-[var(--s4)]', `btn ${s.record}`)}
                 disabled={submitting}
                 onClick={() => void submit()}
               >
@@ -755,24 +787,27 @@ function AdjudicationDesk() {
               </button>
             </section>
 
-            <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]">
-              <table className="ledger">
-                <caption className="text-left">
+            <section {...hang('mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]', s.tale)}>
+              <table {...hang('ledger', s.rounds)} {...part('table')}>
+                <caption {...hang('text-left', s.caption)}>
                   Already settled on this clip
                 </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Between</th>
-                    <th scope="col">Revision</th>
-                    <th scope="col">Concluded</th>
-                    <th scope="col">Field decisions</th>
-                    <th scope="col">Recorded by</th>
+                <thead {...part('rowgroup')}>
+                  <tr {...part('row')}>
+                    <th scope="col" {...part('columnheader')}>Between</th>
+                    <th scope="col" {...part('columnheader')}>Revision</th>
+                    <th scope="col" {...part('columnheader')}>Concluded</th>
+                    <th scope="col" {...part('columnheader')}>Field decisions</th>
+                    <th scope="col" {...part('columnheader')}>Recorded by</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody {...part('rowgroup')}>
                   {(payload?.adjudications ?? []).map((adjudication) => (
-                    <tr key={adjudication.adjudication_id}>
-                      <td>
+                    <tr
+                      key={adjudication.adjudication_id}
+                      {...(newLook ? { role: 'row', className: `${s.settled} ${standsNow(adjudication) ? '' : s.before}`, 'data-paper': true } : {})}
+                    >
+                      <td {...cell('Between', s.fact)}>
                         {adjudication.source_event_id_a ?? 'nothing from A'} /{' '}
                         {adjudication.source_event_id_b ?? 'nothing from B'}
                         {/* The list is the whole clip's. On a clip with three
@@ -787,20 +822,20 @@ function AdjudicationDesk() {
                           ? ' (between another pair of readings)'
                           : ''}
                       </td>
-                      <td>
+                      <td {...cell('Revision', `${s.fact} ${s.stands}`)}>
                         {adjudication.revision}
                         {' · '}
-                        {adjudication.revision === currentRevisions.get(disagreementKey(adjudication))
+                        {standsNow(adjudication)
                           ? 'current'
                           : 'superseded'}
                       </td>
-                      <td>
+                      <td {...cell('Concluded', s.fact)}>
                         {adjudication.resolution_type}
                         {adjudication.missed_event_verdict
                           ? ` · ${adjudication.missed_event_verdict}`
                           : ''}
                       </td>
-                      <td>
+                      <td {...cell('Field decisions', s.fact)}>
                         {(adjudication.fields ?? []).length === 0 ? (
                           'None'
                         ) : (
@@ -815,14 +850,14 @@ function AdjudicationDesk() {
                           </ul>
                         )}
                       </td>
-                      <td>{adjudication.adjudicator_account_id}</td>
+                      <td {...cell('Recorded by', s.fact)}>{adjudication.adjudicator_account_id}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
 
               {(payload?.adjudications ?? []).length === 0 && (
-                <p className="t-body mt-[var(--s3)]">
+                <p {...hang('t-body mt-[var(--s3)]', `t-body ${s.none}`, true)}>
                   Nothing has been settled on this clip yet.
                 </p>
               )}
@@ -834,7 +869,7 @@ function AdjudicationDesk() {
                   Whether a screen should show only the current answer is an
                   open owner question, and this one does not answer it by
                   hiding either. */}
-              <p className="t-muted mt-[var(--s3)]">
+              <p {...hang('t-muted mt-[var(--s3)]', `t-body ${s.last}`)}>
                 A decision is never edited or removed. Recording a second one about the same pair
                 of marks is a correction: it becomes the current answer, and the earlier one stays
                 here marked superseded.
@@ -843,12 +878,21 @@ function AdjudicationDesk() {
           </>
         )}
 
-        <div className="mt-[var(--s6)]">
+        <div {...hang('mt-[var(--s6)]', s.doors)}>
           <BackHome />
         </div>
       </div>
     </main>
   );
+}
+
+/**
+ * One clip, and one pair of readings, at a time: another address starts the page over. Nothing of the clip before stays
+ * on it while the next is read, nor a decision begun on it.
+ */
+function DeskAtThisAddress() {
+  const at = useSearchParams();
+  return <AdjudicationDesk key={['calibration_clip_id', 'set_a', 'set_b'].map((one) => at.get(one) ?? '').join(' ')} />;
 }
 
 export default function CalibrationAdjudicationPage() {
@@ -868,7 +912,7 @@ export default function CalibrationAdjudicationPage() {
           </main>
         )}
       >
-        <AdjudicationDesk />
+        <DeskAtThisAddress />
       </Suspense>
     </RoleSessionGate>
   );

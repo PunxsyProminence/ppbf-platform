@@ -1,0 +1,62 @@
+/* A DESK ROOM. SET UP THE GYM: numbered tags on hooks over the pegboard, and each part of the page a leaf of the gym's
+   shop manual with the same number down its red spine. The numbers are the page's order and nothing else. Drawn here;
+   no photograph, no logo. The sheets, buttons, fields, tags, notices and chalkboards are the house look's. */
+
+.room { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 34px 26px; align-items: start; padding-inline: max(16px, calc(50% - 700px)); counter-reset: part; }
+.room > * { grid-column: 1 / -1; min-width: 0; }
+/* What a tag jumps to, and what is reached by keyboard, stops clear of the app's bars. */
+.room :is(a, button, input, select, textarea, h2) { scroll-margin-block: 280px 110px; }
+.top > p { max-width: 76ch; margin-top: 14px; font-size: 18px; line-height: 1.4; }
+
+/* The tags: a hook, a hole, a number, and where it leads. */
+.tags { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 22px 16px; margin-top: 30px; counter-reset: tag; }
+.tag.tag { position: relative; isolation: isolate; display: grid; align-content: start; gap: 4px; min-height: 132px; padding: 44px 12px 12px; background: none; color: #17120e; font: 400 20px/1.15 var(--head); letter-spacing: .02em; text-align: center; text-decoration: none; text-transform: uppercase; overflow-wrap: anywhere; }
+.tag.tag:hover { background: none; color: #17120e; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+/* The card itself lies behind the words, so that its cut corners do not cut off the ring of the keyboard's focus. */
+.tag::after { content: ''; position: absolute; z-index: -1; inset: 0; background: radial-gradient(circle at 50% 22px, #17100b 0 8px, #8a7a5c 9px 12px, transparent 13px), #d8bf86 url('/look/manila.webp') 0 0 / 512px; clip-path: polygon(16% 0, 84% 0, 100% 24px, 100% 100%, 0 100%, 0 24px); }
+.tag:hover::after { background: radial-gradient(circle at 50% 22px, #17100b 0 8px, #8a7a5c 9px 12px, transparent 13px), #fff8e6; }
+.tag[href^='#']::before { counter-increment: tag; content: counter(tag); content: counter(tag) / ''; font: 400 44px/1 var(--head); color: #8f1610; }
+
+/* A leaf: its spine, with its number, is drawn from its heading. */
+.part { position: relative; counter-increment: part; padding: 26px 28px 30px 88px; overflow-wrap: anywhere; }
+.part > h2 { font-size: 34px; }
+.part > h2::before { content: counter(part); content: counter(part) / ''; position: absolute; inset: 0 auto 0 0; width: 60px; padding-top: 24px; background: linear-gradient(90deg, transparent 0 54px, #5d100c 54px), #a3211a; color: #fff8e6; font: 400 40px/1 var(--head); text-align: center; }
+.part > p { max-width: 80ch; }
+.part h3 { font-size: 25px; }
+/* The panels were drawn small; here they are read at arm's length. The boards keep their chalk. */
+.part > p, .part > div:not(.boards) :is(p, label, label > span, legend, li) { font-size: 18px; line-height: 1.4; }
+
+.part :is(input, select, textarea) { font-size: 18px; }
+.part li > label { gap: 14px; }
+.part input[type='checkbox'] { flex: none; }
+
+/* The pictures, two or three across: a wooden frame each, with its plate under it. */
+.photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 24px; margin-top: 24px; }
+.photo { min-width: 0; padding: 18px; }
+.print { margin-top: 14px; border: 14px solid #7b5a38; border-color: #8a6640 #6a4a2b #5c3f24 #7b5a38; min-height: 190px; background: #17100b; box-shadow: 0 6px 10px rgb(0 0 0 / .45); color: #fff4d9; }
+.photo input { max-width: 100%; }
+.photo span { font-size: 16px; }
+
+/* The four boards, two across; what is said over each is as large as the rest. */
+.boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 30px 24px; margin-top: 24px; }
+.boards > section { min-width: 0; }
+.boards h2 { font-size: 18px; letter-spacing: 0; overflow-wrap: normal; }
+/* A slate stands on paper here, so it says again what a word's colour is on something dark. */
+.boards > section > :last-child { --mark: #ffd98c; --ink: #fff4d9; --ink-soft: #f0e2c0; --chalk-dim: #c3cbbd; }
+.boards > section > p { max-width: none; margin: 0 0 4px; font-size: 18px; line-height: 1.35; }
+.boards > section > p:first-child { font: 400 23px/1.15 var(--head); letter-spacing: .01em; text-transform: uppercase; }
+
+@media (min-width: 1100px) {
+  .room > .half { grid-column: span 1; align-self: stretch; }
+}
+@media (max-width: 620px) {
+  .tags { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
+  .part { padding: 20px 14px 22px 54px; }
+  .part > h2 { font-size: 28px; }
+  .part > h2::before { width: 40px; padding-top: 20px; background: linear-gradient(90deg, transparent 0 36px, #5d100c 36px), #a3211a; font-size: 30px; }
+  .photo { padding: 12px; }
+  .print { min-height: 130px; border-width: 9px; }
+  .boards h2 { font-size: 16px; }
+}
+/* Colours the reader's own: every tag and leaf keeps an edge. */
+@media (forced-colors: active) { .tag.tag { border: 2px solid; } .part { border: 2px solid; } .part > h2::before { border-right: 2px solid; } }

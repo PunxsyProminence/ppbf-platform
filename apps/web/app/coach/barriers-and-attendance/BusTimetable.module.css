@@ -1,0 +1,60 @@
+/* BARRIERS AND ATTENDANCE: the timetable off the bus stop, in its green steel case, with the road map pinned up behind it.
+   The quarter is picked on the plate along the top; each barrier is a route with its name on a destination blind, and its
+   two groups run side by side on lines drawn exactly alike, so neither looks like the better one. A barrier with no figures
+   has a strip pasted across it that says why. The small print stays at the foot, as it does on a timetable. The map has no
+   words and shows no real place. Drawn here; no photograph, no logo. Buttons, fields and notices are the house look's. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 1160px; margin: 0 auto; padding-bottom: 40px; }
+.room :is(a, select) { scroll-margin-block: min(280px, 60vh) min(96px, 20vh); }
+.stand { overflow-wrap: anywhere; }
+
+@media screen {
+  .top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: start; }
+  .says.says { max-width: 860px; margin: 0; font-size: 20px; line-height: 1.45; }
+
+  /* The case: a sheet of cream paper behind a riveted steel frame. */
+  .stand { position: relative; isolation: isolate; min-width: 0; margin: 118px 20px 20px; padding: 0 34px 40px; text-shadow: none; }
+  .stand::before { --rivet: radial-gradient(circle, #d6ddd3 0 2px, #6d7a70 3px 5px, #0b1511 6px 7px, transparent 8px) no-repeat border-box; content: ''; position: absolute; inset: -22px; z-index: -1; padding: 22px; background: var(--rivet) 3px 3px / 16px 16px, var(--rivet) calc(100% - 3px) 3px / 16px 16px, var(--rivet) 3px calc(100% - 3px) / 16px 16px, var(--rivet) calc(100% - 3px) calc(100% - 3px) / 16px 16px, linear-gradient(rgb(255 250 230 / .25), transparent 30%, rgb(120 84 40 / .16)) content-box, url('/look/bone.webp') 0 0 / 512px content-box, linear-gradient(150deg, #34705a, #1f4436 40%, #17352a 70%, #0f241c); box-shadow: inset 0 0 0 2px #0b1511, inset 0 5px 0 rgb(190 230 205 / .25), 0 0 0 2px #0b1511, 0 22px 28px rgb(0 0 0 / .7); }
+  /* The road map, unfolded and pinned to the wall: only its top edge shows over the case. */
+  .stand::after { content: ''; position: absolute; z-index: -2; top: -112px; right: 3%; width: min(560px, 86%); height: 190px; rotate: 1.6deg; box-shadow: 0 10px 14px rgb(0 0 0 / .6); background: radial-gradient(circle, #ffb3a4 0 2px, #d8372a 5px, #8d1610 9px, transparent 10px) 10px 8px / 24px 24px no-repeat, radial-gradient(circle, #ffb3a4 0 2px, #d8372a 5px, #8d1610 9px, transparent 10px) calc(100% - 10px) 8px / 24px 24px no-repeat, repeating-linear-gradient(90deg, rgb(60 40 10 / .3) 0 1px, rgb(255 255 255 / .35) 1px 3px, transparent 3px 93px), linear-gradient(90deg, rgb(90 60 20 / .14), transparent 30%, rgb(90 60 20 / .18) 60%, transparent), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 560 190' preserveAspectRatio='xMidYMin slice'%3E%3Crect width='560' height='190' fill='%23e8dfbd'/%3E%3Cpath d='M0 40Q90 10 150 60T330 70T560 20V0H0Z' fill='%23c4d2a0'/%3E%3Cpath d='M-10 150C80 90 120 150 210 118S330 20 420 48S520 130 580 96' fill='none' stroke='%2388b2c4' stroke-width='13'/%3E%3Cg fill='none' stroke='%23a99b76' stroke-width='2'%3E%3Cpath d='M30 0V190M74 0V190M118 0V190M0 34H190M0 76H180M0 116H240M300 0L340 190M356 0L396 190M412 0L452 190M280 60L560 22M290 108L560 72M300 150L560 118'/%3E%3C/g%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M-10 96C120 80 200 30 300 84S470 120 580 60' stroke='%23705c3a' stroke-width='11'/%3E%3Cpath d='M-10 96C120 80 200 30 300 84S470 120 580 60' stroke='%23e2b13c' stroke-width='7'/%3E%3Cpath d='M230-10C250 60 200 110 260 200' stroke='%23501a12' stroke-width='10'/%3E%3Cpath d='M230-10C250 60 200 110 260 200' stroke='%23bf4030' stroke-width='6'/%3E%3C/g%3E%3C/svg%3E") center / cover; }
+
+  /* The plate along the top, where the quarter is picked. */
+  .when.when { display: inline-block; margin: 24px 14px 0 0; vertical-align: middle; font: 400 25px/1.1 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+  .pick { width: 210px; max-width: 100%; min-height: 58px; margin: 24px 0 0; font-size: 22px; vertical-align: middle; }
+  .valid.valid { margin: 20px 0 0; padding: 11px 0 9px; border-block: 5px double #17100b; font: 400 21px/1.35 var(--typed); }
+
+  .routes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; margin: 26px 0 0; padding: 0; list-style: none; }
+  .route { min-width: 0; }
+  /* The blind in its window: black cloth on a roller, pale letters. */
+  .blind.blind { margin: 0; padding: 9px; border: 0; box-shadow: inset 0 0 0 9px #6a665b, inset 0 3px 0 9px #8b867a, 0 0 0 2px #0c0a08, 0 7px 10px rgb(0 0 0 / .45); }
+  .blind > span { display: block; padding: 10px 18px 11px; background: linear-gradient(rgb(255 255 255 / .1), transparent 16% 80%, rgb(0 0 0 / .55)), #11100d; box-shadow: inset 0 0 0 2px #000; color: #ffe08a; font: 400 clamp(26px, 3.4vw, 36px)/1.1 var(--head); letter-spacing: .05em; text-transform: uppercase; }
+
+  .groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-top: 18px; border: 3px solid #17100b; background: rgb(255 253 244 / .5); }
+  .group { min-width: 0; }
+  .group + .group { border-left: 3px solid #17100b; }
+  .who.who { margin: 0; padding: 11px 18px 10px; border-bottom: 3px solid #17100b; background: rgb(23 16 11 / .1); font: 400 22px/1.2 var(--head); letter-spacing: .01em; text-transform: none; }
+  /* The line and its three stops. The same ink for both groups. */
+  .line { position: relative; margin: 0; padding: 10px 18px 12px; }
+  .line::before { content: ''; position: absolute; inset: 38px auto 38px 29px; width: 7px; background: #17100b; }
+  .line > div { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 14px; min-height: 62px; padding-left: 46px; }
+  .line > div + div { border-top: 1px solid rgb(23 16 11 / .35); }
+  .line > div::before { content: ''; position: absolute; top: calc(50% - 13px); left: 2px; width: 26px; height: 26px; border: 6px solid #17100b; border-radius: 50%; background: #fffaec; }
+  .what.what { font: 600 20px/1.25 var(--font-body); }
+  .figure.figure { margin: 0; font: 400 34px/1 var(--head); letter-spacing: .02em; }
+
+  .pasted.pasted { position: relative; margin: 18px 10px 4px; padding: 16px 20px 15px; background: #f6f2e6 url('/look/white.webp') 0 0 / 512px; box-shadow: 0 4px 7px rgb(0 0 0 / .45); rotate: -.35deg; font: 400 21px/1.4 var(--typed); }
+  .small.small { margin: 34px 0 0; padding-top: 16px; border-top: 5px double #17100b; font: 500 19.5px/1.5 var(--font-body); }
+
+  @media (max-width: 720px) {
+    .stand { margin: 92px 4px 12px; padding-inline: 14px; }
+    .stand::before { inset: -14px; padding: 14px; background-position: 0 0, 100% 0, 0 100%, 100% 100%, 0 0, 0 0, 0 0; }
+    .stand::after { top: -88px; height: 150px; }
+    .groups { grid-template-columns: minmax(0, 1fr); }
+    .group + .group { border-top: 3px solid #17100b; border-left: 0; }
+    .line { padding-inline: 12px; }
+    .line::before { left: 23px; }
+    .line > div { padding-left: 42px; }
+  }
+}
+@media (forced-colors: active) { .stand, .blind.blind, .pasted.pasted { border: 2px solid; } }
+@media print { .room { display: block; } .room > * + * { margin-top: 20px; } .route { margin-top: 14px; padding-top: 10px; border-top: 1px solid; list-style: none; break-inside: avoid; } .groups { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; } .small, .valid { margin-top: 14px; } }

@@ -1,6 +1,9 @@
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
+import RoomSwitch from '@/components/look/RoomSwitch';
 import ShadowChatButton from '@/components/ShadowChatButton';
+
+import s from './TableTopRing.module.css';
 
 /* This page used to print seven hard-coded physiological predictions --
    "Short-term adaptation spike with increased fatigue checkpoints.", "Higher
@@ -42,13 +45,95 @@ const stats = [
 ];
 
 export default function ScenarioSimulatorPage() {
+  return <RoomSwitch room="simulator" old={<Sandbox />} rebuilt={<Sandbox newLook />} />;
+}
+
+/** One page, two drawings: the words are the same lines below, and only what they are drawn on is chosen here. In the new
+    look it is a model ring on a table top. Nothing has been run, so nothing stands in the ring but the note that says so. */
+function Sandbox({ newLook = false }: { readonly newLook?: boolean }) {
+  const hang = (old: string, table: string, paper = false) =>
+    newLook ? { className: table, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const heading = newLook ? { className: 't-command' } : { className: 't-command', style: { fontSize: 'var(--t-md)' } };
+
+  const status = (
+    <section aria-label="Simulator status" className="flex flex-wrap gap-[var(--s3)]">
+      {stats.map((item) => (
+        <span key={item.label} className="plaque">
+          {item.label.toUpperCase()}: {item.value.toUpperCase()}
+        </span>
+      ))}
+    </section>
+  );
+
+  /* The room's own empty-archive pattern, the same one /audit uses for
+     a ledger with nothing in it: a torn note on paper, stating the
+     absence rather than filling the space with something invented. */
+  const note = (
+    <section {...hang('mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]', s.note, true)}>
+      <p {...hang('font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.13em] text-[color:var(--hide-600)]', s.kind)}>
+        Empty State
+      </p>
+      <p {...hang('t-typed mt-[var(--s2)] text-[length:var(--t-sm)] leading-relaxed', s.typed)}>
+        No scenario has been run or recorded for your organization, and none can be: this page reads no record,
+        runs no model, and writes nothing. Any figure or outcome shown here would have been written by hand into
+        the page itself.
+      </p>
+    </section>
+  );
+
+  const scopeHead = (
+    <>
+      <div {...hang('flex flex-wrap items-center justify-between gap-[var(--s3)]', s.says)}>
+        <h2 {...heading}>
+          Intended Scope
+        </h2>
+        {/* Law 7: what this stage cannot do is pressed in ink once, not
+            narrated card by card. */}
+        <span className="stamp stamp--flat">Not Built</span>
+      </div>
+      <p {...hang('t-body mt-[var(--s3)] max-w-[64ch]', s.typed)}>
+        The question types this stage is meant to answer once something evaluates them. Each is a heading with
+        nothing behind it — no input, no method, and no result.
+      </p>
+    </>
+  );
+
+  const scope = (
+    <ul {...hang('mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2 lg:grid-cols-3', s.row)}>
+      {scenarioScope.map((title) => {
+        const says = (
+          <>
+            <p {...hang('t-typed text-[length:var(--t-sm)] font-bold', s.name)}>{title}</p>
+            {/* badge--filed is the sheet's administrative rung. The four
+                saturated rungs above it are reserved for a safety state or
+                a queue outcome, and this is neither. */}
+            <span className={newLook ? 'badge badge--filed' : 'badge badge--filed mt-[var(--s3)]'}>
+              <i aria-hidden="true">◌</i>
+              Not Evaluated
+            </span>
+          </>
+        );
+        return newLook ? (
+          <li key={title} className={s.boxer}>
+            <div className={s.block} data-paper>{says}</div>
+          </li>
+        ) : (
+          <li key={title} className="relative mat-paper rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s5)]">
+            <span className="pin pin--brass" aria-hidden="true" />
+            {says}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <main className="room room--file min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-      <header className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]">
+      <header {...hang('mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s5)]', s.masthead)}>
+        <div {...hang('mx-auto flex w-full max-w-[1200px] flex-wrap items-end justify-between gap-[var(--s4)]', s.top)}>
           <div>
             <p className="t-eyebrow">Scenario Simulator</p>
-            <h1 className="t-command mt-[var(--s2)]" style={{ fontSize: 'var(--t-xl)' }}>
+            <h1 className="t-command mt-[var(--s2)]" style={newLook ? undefined : { fontSize: 'var(--t-xl)' }}>
               Validation Sandbox
             </h1>
             <p className="t-body mt-[var(--s3)] max-w-[64ch]">
@@ -68,64 +153,36 @@ export default function ScenarioSimulatorPage() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]">
+      <div {...hang('mx-auto w-full max-w-[1200px] space-y-[var(--s5)] p-[var(--s5)]', s.room)}>
         <DevelopmentPipelineBanner currentStage="simulator" />
 
-        <section aria-label="Simulator status" className="flex flex-wrap gap-[var(--s3)]">
-          {stats.map((item) => (
-            <span key={item.label} className="plaque">
-              {item.label.toUpperCase()}: {item.value.toUpperCase()}
-            </span>
-          ))}
-        </section>
+        {status}
 
-        {/* The room's own empty-archive pattern, the same one /audit uses for
-            a ledger with nothing in it: a torn note on paper, stating the
-            absence rather than filling the space with something invented. */}
-        <section className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
-          <p className="font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.13em] text-[color:var(--hide-600)]">
-            Empty State
-          </p>
-          <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)] leading-relaxed">
-            No scenario has been run or recorded for your organization, and none can be: this page reads no record,
-            runs no model, and writes nothing. Any figure or outcome shown here would have been written by hand into
-            the page itself.
-          </p>
-        </section>
-
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
-              Intended Scope
-            </h2>
-            {/* Law 7: what this stage cannot do is pressed in ink once, not
-                narrated card by card. */}
-            <span className="stamp stamp--flat">Not Built</span>
+        {newLook ? (
+          <div className={s.table}>
+            <div className={s.ring}>
+              <span className={s.boards} aria-hidden="true" />
+              {note}
+            </div>
+            <section className={s.scope}>
+              <div className={s.card} data-paper>{scopeHead}</div>
+              {scope}
+            </section>
           </div>
-          <p className="t-body mt-[var(--s3)] max-w-[64ch]">
-            The question types this stage is meant to answer once something evaluates them. Each is a heading with
-            nothing behind it — no input, no method, and no result.
-          </p>
-          <ul className="mt-[var(--s4)] grid gap-[var(--s3)] sm:grid-cols-2 lg:grid-cols-3">
-            {scenarioScope.map((title) => (
-              <li key={title} className="relative mat-paper rounded-[var(--r-sm)] px-[var(--s4)] py-[var(--s5)]">
-                <span className="pin pin--brass" aria-hidden="true" />
-                <p className="t-typed text-[length:var(--t-sm)] font-bold">{title}</p>
-                {/* badge--filed is the sheet's administrative rung. The four
-                    saturated rungs above it are reserved for a safety state or
-                    a queue outcome, and this is neither. */}
-                <span className="badge badge--filed mt-[var(--s3)]">
-                  <i aria-hidden="true">◌</i>
-                  Not Evaluated
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        ) : (
+          <>
+            {note}
 
-        <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
-          <p className="t-eyebrow">Flow Direction</p>
-          <p className="t-body mt-[var(--s3)]">
+            <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+              {scopeHead}
+              {scope}
+            </section>
+          </>
+        )}
+
+        <div {...hang('mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]', `${s.card} ${s.last}`, true)}>
+          <p {...hang('t-eyebrow', s.kind)}>Flow Direction</p>
+          <p {...hang('t-body mt-[var(--s3)]', s.typed)}>
             In the pipeline order, Audit Trace follows this stage. Nothing is validated here and nothing is handed on:
             the two pages are neighbours in the banner above, not a flow.
           </p>

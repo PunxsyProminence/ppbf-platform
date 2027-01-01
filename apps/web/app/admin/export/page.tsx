@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { ROSTER_EXPORT_COLUMNS } from '@/app/api/pilot/admin/export/roster/csv';
 import BackHome from '@/components/BackHome';
+import { useRoomLook } from '@/components/look/roomLook';
+
+import s from '../import/MailRoom.module.css';
 
 /**
  * The screen where a gym takes its own roster out of the platform.
@@ -38,6 +41,17 @@ export default function RosterExportPage() {
   const [isWorking, setIsWorking] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  // In the new look this is the wrapping bench of the mail room (MailRoom.module.css): the same words, button and request.
+  const newLook = useRoomLook('paperwork') === 'new';
+  const hang = (old: string, made?: string, paper = false) =>
+    newLook ? { className: made, ...(paper ? { 'data-paper': true } : {}) } : { className: old };
+  const title = newLook ? {} : { className: 't-command', style: { fontSize: 'var(--t-lg)' } };
+
+  // What came of the press is brought into sight.
+  const answer = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (newLook && (result || errorMessage)) answer.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [newLook, result, errorMessage]);
 
   async function handleDownload() {
     setIsWorking(true);
@@ -91,23 +105,27 @@ export default function RosterExportPage() {
   return (
     <RoleSessionGate allowedRoles={['admin']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-        <div className="mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
-          <header className="space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+        <div {...hang('mx-auto w-full max-w-4xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]', `${s.room} ${s.bench}`)}>
+          <header {...hang('space-y-[var(--s3)] border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]', s.top)}>
             <p className="t-eyebrow">Office</p>
-            <h1 className="t-command" style={{ fontSize: 'var(--t-2xl)' }}>Take Your Roster With You</h1>
-            <p className="t-body max-w-3xl">
+            <h1 className="t-command" style={newLook ? undefined : { fontSize: 'var(--t-2xl)' }}>Take Your Roster With You</h1>
+            <p {...hang('t-body max-w-3xl', s.says)}>
               Downloads every athlete in your gym as a spreadsheet file. It is the gym&apos;s own record,
               readable without this platform. It holds every family&apos;s details at once, so it is not
               the copy you hand one family who asks for their own information back.
             </p>
           </header>
 
-          <section className="frame mt-[var(--s6)]">
-            <span className="rivet rivet--tl" />
-            <span className="rivet rivet--tr" />
-            <span className="rivet rivet--bl" />
-            <span className="rivet rivet--br" />
-            <div className="frame-in mat-leather p-[var(--s5)]">
+          <section {...hang('frame mt-[var(--s6)]', s.roll)}>
+            {newLook ? null : (
+              <>
+                <span className="rivet rivet--tl" />
+                <span className="rivet rivet--tr" />
+                <span className="rivet rivet--bl" />
+                <span className="rivet rivet--br" />
+              </>
+            )}
+            <div {...hang('frame-in mat-leather p-[var(--s5)]', s.wrap, true)}>
             <button
               type="button"
               disabled={isWorking}
@@ -120,14 +138,14 @@ export default function RosterExportPage() {
             </button>
 
             {errorMessage ? (
-              <p className="mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--restricted-ink)]">
+              <p ref={answer} {...hang('mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:var(--brass-700)] bg-[var(--rust-900)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--restricted-ink)]', s.refused)}>
                 ▲ Nothing was downloaded. {errorMessage}
               </p>
             ) : null}
 
             {result ? (
-              <p className="mat-leather--raised mt-[var(--s4)] rounded-[var(--r-md)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-200)]">
-                ✓ Saved <span className="t-data text-[color:var(--bone-100)]">{result.filename}</span>
+              <p ref={answer} {...hang('mat-leather--raised mt-[var(--s4)] rounded-[var(--r-md)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-sm)] leading-6 text-[color:var(--bone-200)]', s.handed)}>
+                ✓ Saved <span {...hang('t-data text-[color:var(--bone-100)]')}>{result.filename}</span>
                 {result.rowCount === null
                   ? '. The file downloaded, but the server did not report how many athletes it holds.'
                   : ` with ${result.rowCount} ${result.rowCount === 1 ? 'athlete' : 'athletes'}.`}
@@ -136,28 +154,28 @@ export default function RosterExportPage() {
             </div>
           </section>
 
-          <section className="mt-[var(--s6)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>What is in the file</h2>
-            <p className="t-body mt-[var(--s3)]">
+          <section {...hang('mt-[var(--s6)]', s.packing, true)}>
+            <h2 {...title}>What is in the file</h2>
+            <p {...hang('t-body mt-[var(--s3)]')}>
               One row per athlete in your gym, and no other gym is ever included.
             </p>
-            <ul className="mt-[var(--s3)] grid gap-[var(--s1)] sm:grid-cols-2">
+            <ul {...hang('mt-[var(--s3)] grid gap-[var(--s1)] sm:grid-cols-2')}>
               {ROSTER_EXPORT_COLUMNS.map((column) => (
-                <li key={column.key} className="t-data border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)] leading-6">
+                <li key={column.key} {...hang('t-data border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)] leading-6')}>
                   {column.header}
                 </li>
               ))}
             </ul>
           </section>
 
-          <section className="mt-[var(--s6)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>What is not in the file</h2>
-            <ul className="t-body mt-[var(--s3)] space-y-[var(--s2)]">
-              <li className="border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)]">
+          <section {...hang('mt-[var(--s6)]', s.left, true)}>
+            <h2 {...title}>What is not in the file</h2>
+            <ul {...hang('t-body mt-[var(--s3)] space-y-[var(--s2)]')}>
+              <li {...hang('border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)]')}>
                 No PINs, no stored password hashes, and no sign-in tokens. The athlete sign-in ID is
                 included because you need it to rebuild a roster; the credential on it is not.
               </li>
-              <li className="border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)]">
+              <li {...hang('border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)]')}>
                 No medical intake, waivers, attendance, session records, coach reviews or pain
                 reports. Those are held in the database and there is no screen that exports them
                 today.
@@ -165,18 +183,18 @@ export default function RosterExportPage() {
             </ul>
           </section>
 
-          <section className="mt-[var(--s6)]">
-            <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Before you open it</h2>
-            <ul className="t-body mt-[var(--s3)] space-y-[var(--s2)]">
-              <li className="border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]">
+          <section {...hang('mt-[var(--s6)]', s.care, true)}>
+            <h2 {...title}>Before you open it</h2>
+            <ul {...hang('t-body mt-[var(--s3)] space-y-[var(--s2)]')}>
+              <li {...hang('border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]')}>
                 Every download is recorded: which account asked, when, and how many athletes the file
                 held. Somebody can be told later who took a copy.
               </li>
-              <li className="border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]">
+              <li {...hang('border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]')}>
                 The file is not encrypted and it names minors, their guardians and their emergency
                 contacts. Keep it the way you would keep the paper roster.
               </li>
-              <li className="border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]">
+              <li {...hang('border-l-2 border-[color:var(--hide-600)] pl-[var(--s3)]')}>
                 Any value starting with <span className="t-data">=</span>,{' '}
                 <span className="t-data">+</span>, <span className="t-data">-</span> or{' '}
                 <span className="t-data">@</span> is written with a leading apostrophe so a
@@ -186,7 +204,7 @@ export default function RosterExportPage() {
             </ul>
           </section>
 
-          <div className="mt-[var(--s6)]">
+          <div {...hang('mt-[var(--s6)]', s.doors)}>
             <BackHome />
           </div>
         </div>

@@ -182,27 +182,27 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const INSTANT = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /** A real calendar day: 2026-02-30 is not one. */
-function isDay(day: unknown): day is string {
+export function isDay(day: unknown): day is string {
   if (typeof day !== 'string' || !DAY.test(day)) return false;
   const at = new Date(`${day}T00:00:00Z`);
   return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day;
 }
 
-function daysBefore(day: string, count: number): string {
+export function daysBefore(day: string, count: number): string {
   const at = new Date(`${day}T00:00:00Z`);
   at.setUTCDate(at.getUTCDate() - count);
   return at.toISOString().slice(0, 10);
 }
 
 /** The reading's gym day, or null when it cannot be placed. */
-function gymDayOf(observedAt: string): string | null {
+export function gymDayOf(observedAt: string): string | null {
   // A bare date is already a gym day; reading it as UTC midnight would move it back one.
   if (isDay(observedAt)) return observedAt;
   const written = INSTANT.exec(observedAt)?.[1];
   return isDay(written) && Number.isFinite(Date.parse(observedAt)) ? gymDayIso(observedAt) ?? null : null;
 }
 
-function isEnergy(value: number): boolean {
+export function isEnergy(value: number): boolean {
   return Number.isInteger(value) && value >= WELLNESS_SCALE_MIN && value <= WELLNESS_SCALE_MAX;
 }
 

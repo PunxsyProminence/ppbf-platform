@@ -7,6 +7,7 @@ import ShadowDataDeletionQueue from '@/components/ShadowDataDeletionQueue';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymStamp } from '@/src/lib/gymTime';
 import { useDialogFocusTrap } from '@/src/lib/useDialogFocusTrap';
+import AboveTheBars from '@/components/AboveTheBars';
 import BackHome from '@/components/BackHome';
 
 interface ComplianceViolation {
@@ -855,13 +856,14 @@ export default function AdminComplianceCenterPage() {
             room's own cabinetry carries it instead, and the dialog now matches
             the closing dialog below it rather than out-dressing it. */}
         {selectedViolation && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-[var(--s4)]">
+          <AboveTheBars>
+          <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
             <div
               ref={escalateModalRef}
               role="dialog"
               aria-modal="true"
               aria-labelledby="escalate-violation-heading"
-              className="mat-wood w-full max-w-sm rounded-[var(--r-lg)] border border-[color:var(--brass-700)]"
+              className="m-auto mat-wood w-full max-w-sm rounded-[var(--r-lg)] border border-[color:var(--brass-700)]"
             >
               <div className="p-[var(--s5)]">
                 <h3 id="escalate-violation-heading" className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>Escalate Violation</h3>
@@ -913,18 +915,20 @@ export default function AdminComplianceCenterPage() {
               </div>
             </div>
           </div>
+          </AboveTheBars>
         )}
 
         {/* Resolving or dismissing a violation on a child's record: the durable
             reason, collected in the room instead of in browser chrome. */}
         {closing ? (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-[var(--s4)]">
+          <AboveTheBars>
+          <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/70 p-[var(--s4)]">
             <div
               ref={closeDialogRef}
               role="dialog"
               aria-modal="true"
               aria-labelledby="close-violation-heading"
-              className="mat-wood w-full max-w-lg rounded-[var(--r-lg)] border border-[color:var(--brass-700)] p-[var(--s5)]"
+              className="m-auto mat-wood w-full max-w-lg rounded-[var(--r-lg)] border border-[color:var(--brass-700)] p-[var(--s5)]"
             >
               <p className="t-eyebrow text-[color:var(--brass-200)]">
                 {closing.violation.severity} &middot; {ruleLabel(closing.violation)} &middot; {athleteLabel(closing.violation)}
@@ -986,6 +990,7 @@ export default function AdminComplianceCenterPage() {
               </div>
             </div>
           </div>
+          </AboveTheBars>
         ) : null}
 
         <div className="flex flex-wrap gap-[var(--s4)]">
