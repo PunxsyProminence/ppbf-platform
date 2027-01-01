@@ -107,6 +107,8 @@ export async function PATCH(request: NextRequest) {
       organizationId: principal.organizationId,
       phaseId: requireText(body.phase_id, 'phase_id'),
       endedOn: requireDate(body.ended_on, 'ended_on'),
+      // The day the page showed. A page that sends none was only ever shown a phase without one.
+      wasEndedOn: body.was_ended_on == null ? null : requireDate(body.was_ended_on, 'was_ended_on'),
       // On the update's transaction: Cancel reads this end date back.
       record: (client, ended) => audit(principal, ended.phase_id, {
         action: 'end_phase', program_name: ended.program_name, ended_on: ended.ended_on,

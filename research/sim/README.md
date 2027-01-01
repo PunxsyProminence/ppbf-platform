@@ -62,8 +62,10 @@ uses the twins, at the commit the run pins.
 Twin rules learned the hard way (ChatGPT review of #2925):
 
 - Write squares as `d * d`. V8's `d ** 2` equals `d * d`; CPython's `d ** 2`
-  can differ in the last bit, which flips a point that sits on a criterion
-  line. Never add an epsilon to a comparison: that changes the algorithm.
+  can differ in the last bit, which flipped a point that sits on a criterion
+  line until the app got its tie band (`tieBand` in `recurrence.ts`,
+  `_tie_band` here). Never add an epsilon the app does not have: that changes
+  the algorithm.
 - Sum with explicit left-to-right loops, never `sum()` (compensated in 3.12+).
 - Treat whole floats (`3.0`) as integers, as JavaScript does.
 
@@ -242,7 +244,8 @@ with the size of the posterior, prior pseudo-counts and trials together. Use the
 together; `recurrence.py` says what happens beyond. The verdict counts a boundary as reached within `TIE_BAND` (1e-9,
 times the boundary where that is above 1), in the app and in the twin, so an exact tie does not hang on the last bit of
 a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
-library or is retired is open (OD-2026-12-20-004, D1).
+library or is retired is open (OD-2026-12-20-004, D1). The conservative dual criterion, which the app does use, takes
+the same band for its lines from `recurrence.ts`, so the band has to stay if the model goes.
 
 ## Golden vectors for the limits of the improvement options (item 21, slice 3a)
 
