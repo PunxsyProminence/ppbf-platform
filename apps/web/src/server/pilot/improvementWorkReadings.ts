@@ -246,7 +246,8 @@ export function pieceOfWork(piece: KeptPiece, facts: PieceFacts) {
     usable: episode.usable,
     reasons: [...episode.reasons],
     session_days: [...execution.sessionDays].sort(),
-    before: listedBefore(episode).map((i) => ({ ...dated(i), left_out_by_rule_2: !episode.before.includes(i) })),
+    // Null where rule 2 had no day to apply (NO_START_DAY): it left nothing out, and nothing was kept.
+    before: listedBefore(episode).map((i) => ({ ...dated(i), left_out_by_rule_2: episode.reasons.includes('NO_START_DAY') ? null : !episode.before.includes(i) })),
     after: episode.after.map(dated),
     sessions_without_reading: days === null ? [] : piece.uncounted
       .filter((session) => session.days.some((day) => day >= days.fromDay && day <= days.toDay))

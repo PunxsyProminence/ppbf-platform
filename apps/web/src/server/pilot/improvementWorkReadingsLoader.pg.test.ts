@@ -278,7 +278,8 @@ beforeAll(async () => {
   await db.query(
     `insert into pilot.medical_restrictions (organization_id, restriction_id, athlete_id, source, loss_of_consciousness, start_date, minimum_end_date,
        release_signed_on, release_recorded_by_account_id, release_recorded_by_role, release_recorded_at, recorded_by_account_id, recorded_by_role)
-     values ($1, gen_random_uuid(), $2, 'other', 'none', '2026-03-01', '2026-03-03', '2026-03-09', $3, 'coach', now(), $3, 'coach')`,
+     values ($1, gen_random_uuid(), $2, 'other', 'none', '2026-03-01', '2026-03-03', '2026-03-09', $3, 'coach', now(), $3, 'coach'),
+            ($1, gen_random_uuid(), $2, 'other', 'none', '2026-03-10', '2026-03-13', '2026-03-11', $3, 'coach', now(), $3, 'coach')`,
     [GYM, ATHLETE, COACH(GYM)],
   );
   await db.query(
@@ -364,8 +365,11 @@ describe('the read', () => {
     expect(piece.costs.sessions).toEqual({ known: true, value: 2 });
     // Kind and days only: no reason, explanation, note or source.
     expect(piece.holds).toEqual([{ kind: 'all_training', from_day: '2026-03-05', to_day: '2026-03-07' }, { kind: 'contact_only', from_day: '2026-03-19', to_day: null }]);
-    // Released on 03-09, past its minimum end: in force to the day before.
-    expect(piece.restrictions).toEqual([{ from_day: '2026-03-01', to_day: '2026-03-08' }, { from_day: '2026-03-23', to_day: null }]);
+    // Released on 03-09, past its minimum end: in force to the day before. Released on 03-11, before its minimum end of 03-13:
+    // in force to that end.
+    expect(piece.restrictions).toEqual([
+      { from_day: '2026-03-01', to_day: '2026-03-08' }, { from_day: '2026-03-10', to_day: '2026-03-13' }, { from_day: '2026-03-23', to_day: null },
+    ]);
     // The setting reads only the reports that count: the unchecked coach's on 03-17 is listed, and is no sighting.
     expect(piece.setting).toMatchObject({ standing: 'not_known' });
     expect(piece.sessions_without_reading).toEqual([{ days: ['2026-03-17'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] }]);

@@ -115,12 +115,17 @@ describe('whose reports count: the lesson path\'s rule, for each piece of work',
     expect(piece.uncounted).toEqual([{ sessionId: 's-2026-03-08', days: ['2026-03-08'], reasons: ['ATTEMPT_HELD', 'COACHES_NOT_CHECKED'] }]);
   });
 
-  test('a report older than the check\'s 84 days is listed with that reason, not as too old', () => {
-    const old = report('2025-11-20');
-    const [piece] = read(record([...onePiece(), old], [ONE])).pieces;
+  test('a report older than the check\'s 84 days is listed with its day and that reason, not as too old', () => {
+    const shown = (piece: KeptPiece) => pieceOfWork(piece, { optionName: null, costs: {} as WorkCosts, setting: null, holds: [], restrictions: [] });
     // The last session before the work is 03-10, so the check reaches back to 2025-12-16.
-    expect(piece.uncounted).toEqual([{ sessionId: 's-2025-11-20', days: ['2025-11-20'], reasons: ['BEFORE_CHECK_WINDOW'] }]);
-    expect(piece.episode.usable).toBe(true);
+    const [behind] = read(record([...onePiece(), report('2025-11-20')], [ONE])).pieces;
+    expect(behind.uncounted).toEqual([{ sessionId: 's-2025-11-20', days: ['2025-11-20'], reasons: ['BEFORE_CHECK_WINDOW'] }]);
+    expect(behind.episode.usable).toBe(true);
+    // Five counted sessions lie between it and the work, so it is past where a reading would reach, and is not listed.
+    expect(shown(behind).sessions_without_reading).toEqual([]);
+    // Among the five nearest, it is listed with its day and that reason.
+    const [near] = read(record([...weeklyPair(), ...['2025-11-20', ...BEFORE.slice(2), ...AFTER].map((day) => report(day))], [ONE])).pieces;
+    expect(shown(near).sessions_without_reading).toEqual([{ days: ['2025-11-20'], phase: 'before', reasons: ['BEFORE_CHECK_WINDOW'] }]);
   });
 
   test('with no session before the work the coaches cannot be checked for it', () => {
@@ -253,6 +258,10 @@ describe('what a piece shows', () => {
     expect(piece.episode.reasons).toContain('TOO_FEW_BEFORE');
     expect(pieceOfWork(piece, facts()).before.map((each) => [each.day, each.left_out_by_rule_2])).toEqual(BEFORE.map((day) => [day, day < '2026-03-07']));
     expect(piece.counted).toHaveLength(10);
+    // With no day for rule 2 to apply it left nothing out, and kept nothing: the flag is null, not "left out".
+    const [none] = read(record(onePiece(), [work('w1', ['2026-03-12', '2026-03-14'], '2026-03-01', { recordedDay: null })])).pieces;
+    expect(none.episode.reasons).toEqual(expect.arrayContaining(['OPTION_NOT_RECORDED', 'NO_START_DAY']));
+    expect(pieceOfWork(none, facts()).before.map((each) => [each.day, each.left_out_by_rule_2])).toEqual(BEFORE.map((day) => [day, null]));
   });
 
   test('a session with reports but no reading is listed in its phase', () => {
