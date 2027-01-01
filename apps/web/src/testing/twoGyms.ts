@@ -28,6 +28,7 @@ import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
+import { GYM_TV_DEVICE_COOKIE, GYM_TV_DEVICE_COOKIE_PATH } from '@/src/server/pilot/gymTvs';
 
 export const WEB_ROOT = path.resolve(__dirname, '../..');
 const DATA_DIR = path.join(os.tmpdir(), `ppbf-two-gyms-pg-test-${process.pid}-${Date.now()}`);
@@ -91,6 +92,51 @@ const REAL_VALUES: Record<string, (words: string, extra: number, gym: Gym) => un
   'video_sessions.capture_take_id': (_, extra, gym) => (extra === 0 ? null : keyValue('capture_take_id', 'uuid', gym, extra)),
 };
 
+/**
+ * Whole rows a reader knows only by several columns at once: laid over the
+ * filler row with that number. Both gyms hold them, so a reader that forgets
+ * the gym finds two where it expects one, or takes the other gym's.
+ */
+const REAL_ROWS: Record<string, Record<number, (words: string, gym: Gym) => Record<string, unknown>>> = {
+  admin_track_assignments: { 0: (words) => ({ assignments: JSON.stringify({ [ATHLETE]: [words] }) }) },
+  // The nutrition page: one current track that cites LR-160, and the two texts it keeps elsewhere.
+  training_tracks: {
+    0: (words) => ({
+      active: true, superseded_at: null, sources: ['LR-160'],
+      details: JSON.stringify({ groups: [
+        { order: 1, heading: words, source: 'LR-160', blocks: [{ type: 'text', text: words }] },
+        { order: 2, heading: words, source: 'LR-160', blocks: [{ type: 'table', rows: [{
+          Supplement: 'Creatine', Evidence: words, 'Boxing relevance': words, Dosing: '3 to 5 g daily', 'Practical notes': words }] }] },
+      ] }),
+    }),
+    5: () => ({ active: true, superseded_at: null }),
+  },
+  pathway_stage_defaults: {
+    1: (words) => ({ default_key: 'supplement_anti_doping_practice', active_flag: true, sources: ['LR-160'], display_text: words }),
+    2: (words) => ({ default_key: 'supplement_evidence_information', active_flag: true, sources: ['LR-160'], display_text: `${words} / | Supplement | Evidence |` }),
+  },
+  // One drill a week past its day, and one lost bout: what two of the suggestion rules speak for.
+  drill_assignments: { 2: () => ({ status: 'assigned', due_date: gymDay(-7 * 86_400_000), completion_percentage: 0 }) },
+  external_competition_entries: { 3: () => ({ status: 'entered', result: 'lost' }) },
+  // A paired TV with a live session on it. Its key is its own: the gym is the TV's, whoever stands before it.
+  gym_tvs: { 0: (_, gym) => ({ device_key_hash: sha256(tvKey(gym)), paired_at: new Date().toISOString(), current_run_id: keyValue('run_id', 'text', gym, 2) }) },
+  // A class that ran last week, with one child's mark: the week-over-week view leaves this week out.
+  scheduler_classes: { 4: () => ({ start_at: new Date(Date.now() - 7 * 86_400_000).toISOString(), end_at: new Date(Date.now() - 7 * 86_400_000 + 3_600_000).toISOString(), status: 'open' }) },
+  scheduler_registrations: { 4: () => ({ status: 'registered' }) },
+  scheduler_attendance: { 4: () => ({ status: 'present' }) },
+  // Views beside the first one: an escalation that is no pain note, a review past the hourly allowance, a
+  // video a person blocked and a team clip nobody has decided, a quote on show, and a track with no blocks.
+  safety_escalations: { 2: (words) => ({ metadata: JSON.stringify({ channel: 'coach_report', note: words }) }) },
+  shadow_human_review_queue: { 0: () => ({ status: 'open', review_allowance: 'within' }), 6: () => ({ status: 'open', review_allowance: 'overflow' }) },
+  video_sessions: {
+    4: (words) => ({ athlete_id: null, status: 'quarantined', scan_state: 'blocked', scan_detail: JSON.stringify({ note: words }) }),
+    8: (words) => ({ status: 'quarantined', scan_state: 'blocked', scan_detail: JSON.stringify({ human_review: { decision: 'block', reviewed_by_account_id: 'coach-both', reviewed_at: new Date().toISOString(), notes: words } }) }),
+  },
+  org_quotes: { 0: () => ({ active: true }) },
+  track_blocks: { 5: (_, gym) => ({ track_id: keyValue('track_id', 'text', gym, 4) }) },
+  session_script_runs: { 2: () => ({ run_state: 'in_progress', show_on_wall: true, paused_at: null }) },
+};
+
 /** Request parameters named differently from the column they are matched against. */
 export const PARAMETER_COLUMNS: Record<string, string> = { video_id: 'video_session_id', session_run_id: 'run_id' };
 
@@ -127,6 +173,11 @@ export const sessionToken = (role: string, gym: Gym) => `sweep-${role}-${gym}`;
 export const isKey = (name: string) => /(^|_)(id|key|code|slug|slot)$/.test(name);
 /** The gym's calendar day, not UTC's: after 7 pm in Pennsylvania they differ, and "today" would find nothing. */
 export const gymDay = (ahead = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.now() + ahead));
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+/** The key a gym's paired TV holds, in place of a person's session. */
+const tvKey = (gym: Gym) => `sweep-tv-${gym}`;
+/** Ids kept in text columns that their routes accept only as a uuid. */
+const UUID_IN_TEXT = new Set(['calibration_project_id']);
 const uuidOf = (text: string) => createHash('md5').update(text).digest('hex')
   .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 
@@ -148,7 +199,7 @@ export function keyValue(name: string, type: string, gym: Gym, extra = 0, shared
   const suffix = extra === 0 ? '' : `-${extra}`;
   if (/athlete_id$/.test(name)) return extra >= SHARED_ATHLETE_FROM ? ATHLETE : `${ATHLETE}${suffix}`;
   const text = `${shared ? 'shared' : gym}-${name}${suffix}`;
-  return type === 'uuid' ? uuidOf(text) : text;
+  return type === 'uuid' || UUID_IN_TEXT.has(name) ? uuidOf(text) : text;
 }
 
 function valueFor(table: string, column: Column, choices: Map<string, string[]>, gym: Gym, extra: number, flags: readonly string[]): unknown {
@@ -220,6 +271,11 @@ async function seedTable(table: string, dropRule: DropRule): Promise<void> {
   const flags = columns.filter((column) => column.type === 'boolean').map((column) => column.name);
   for (const [gym, extra] of rows) {
     const row = new Map(columns.map((column) => [column.name, valueFor(table, column, choices, gym, extra, flags)]));
+    const real = Object.entries(REAL_ROWS[table]?.[extra]?.(gym === GYM_B ? `${MARK}:${table}.row` : `gym a ${table}.row`, gym) ?? {});
+    for (const [name, value] of real) {
+      if (!row.has(name)) throw new Error(`${table} has no column ${name}`);
+      row.set(name, value);
+    }
     for (let attempt = 0; ; attempt += 1) {
       const names = [...row.keys()];
       try {
@@ -270,7 +326,7 @@ async function seedTwoGyms(dropRule: DropRule): Promise<void> {
       await db.query(
         `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
          values ($1, $2, $3, now() + interval '1 day', 'microsoft')`,
-        [createHash('sha256').update(sessionToken(role, gym)).digest('hex'), account, gym],
+        [sha256(sessionToken(role, gym)), account, gym],
       );
     }
   }
@@ -362,7 +418,7 @@ export async function call(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      cookie: `${PILOT_SESSION_COOKIE}=${sessionToken(role, gym)}`,
+      cookie: `${PILOT_SESSION_COOKIE}=${sessionToken(role, gym)}${route.path.startsWith(GYM_TV_DEVICE_COOKIE_PATH) ? `; ${GYM_TV_DEVICE_COOKIE}=${tvKey(gym)}` : ''}`,
       // Its own address each time, or the public routes' per-IP budget answers instead of the route.
       'x-forwarded-for': `10.${(asked >> 16) & 255}.${(asked >> 8) & 255}.${asked & 255}`,
     },

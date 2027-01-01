@@ -14,26 +14,30 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 
 | PR | What | State |
 |---|---|---|
-| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
-| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 208 of 383 proven, 175 open (below) |
+| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 283 of 320 proven on 2027-01-01, 1 public by design, 36 open (below). None of the nine listed as young people's records is left |
+| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | PR #3142. 210 of 386 proven on 2027-01-01, 176 open (below) |
 | 1c-1 | A gym removes a guardian only from itself (`loginLeavesGym.ts`) | PR #3162. OD-2026-12-28-002 |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
 | 1d | Each gym's own name on its own screens | Signed-in screens built; the paired TV, sign-in email and SHADOW are open, listed below |
 
 ### What is still open, by name
 
-`apps/web/src/server/pilot/gymIsolationOpen.json` names every route the two suites do not prove, and every action they know of and did not see work. Both suites fail on one that is not in it, so a new route is proven or listed. An action hidden in a helper, which neither the route's text nor its refusal names, is not listed. Measured 2026-12-28:
+`apps/web/src/server/pilot/gymIsolationOpen.json` names every route the two suites do not prove, and every action they know of and did not see work. Both suites fail on one that is not in it, so a new route is proven or listed. An action hidden in a helper, which neither the route's text nor its refusal names, is not listed. Measured 2027-01-01, on this branch:
 
 | List | Reads (GET) | Writes |
 |---|---|---|
-| Young people's records | 9 | 104 |
-| Young people's records, queries read by hand | 10 | |
-| Gym settings, staff, library and tools | 16 | 44 |
+| Young people's records | 0 | 102 |
+| Young people's records, queries read by hand | 7 | |
+| Gym settings, staff, library and tools | 15 | 45 |
 | Always the operating gym, signed in or not (1d) | 3 | |
-| Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
-| **Total** | **49** | **175** |
+| Sign-in, platform owner, signed out, or no gym's records | 11 | 29 |
+| **Total** | **36** | **176** |
 
-`writeActions` holds 118 more: a thing a route can be asked to do that was not seen to work in both gyms, 53 of them on proven routes. Some are only a status the code compares.
+**A screen's other views are proven by name too, since 2027-01-01.** Many GET routes answer a second question when one word is added: `?past=1`, `?scope=organization`, `?finished=true`. The first version of the read sweep never added one, so a route counted as proven on its first view alone. 50 such views are asked now: 37 are proven, and 13 are listed by name in `readViews` with why. Two of the 13 are young people's records, each read by hand: `training-holds?past=1` answers an adult athlete only, and the made-up one is a child; `session-scripts/runs?finish_answer=latest` needs a class that was finished with its answers. A view asked for in a way the sweep does not recognise (`modesIn`) is not listed.
+
+**Deliberate breaks, 2027-01-01:** the gym filter taken out of 18 reads, 8 behind the nine screens and 10 behind other views. The sweep as it was before reported none of them; it reports every one now.
+
+`writeActions` holds 119 more: a thing a route can be asked to do that was not seen to work in both gyms, 54 of them on proven routes. Some are only a status the code compares.
 
 Not proven is not leaking: every route was asked from gym A, and no answer showed gym B's text and no request changed a gym B row. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
 
@@ -41,7 +45,7 @@ Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes th
 
 ### 1a: athlete tables no GET answer showed
 
-Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were there. These 24 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `behaviour_observations_drafts`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`). Step 1 is not done until each of the 24 is shown in an answer, or its readers are read by hand and noted here.
+Measured 2027-01-01: of 119 tables that name an athlete, 96 changed an answer when gym B's rows were there. These 23 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `capture_participants`, `improvement_drafts`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`). Step 1 is not done until each of the 23 is shown in an answer, or its readers are read by hand and noted here.
 
 ### 1b: what the write sweep does, and what it found
 

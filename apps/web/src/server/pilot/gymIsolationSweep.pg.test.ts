@@ -25,12 +25,16 @@
 // a time: listFamilyInjuries, listInjuriesForAthlete, listPainReportsForAthletes,
 // listParentMessages, listFamilyThreadsForStaff, listRecentCheckIns,
 // listLeagueSeasons and the board's planned-season count. The first two passed
-// unnoticed until rows were seeded with their columns' own defaults.
+// unnoticed until rows were seeded with their columns' own defaults. 2027-01-01:
+// 18 more at once, all reported. Before a route's other views were asked for
+// (modesIn) and the rows its readers need were seeded, none of them was.
 //
 // BLIND SPOTS. Reads only, not writes. Proof is per route, not per query: a
 // figure withheld under five people can hide one leaking count behind another.
 // A route that needs storage, an outside service or an id this file cannot
-// guess is not proven. platform_owner is cross-gym by design and is not swept.
+// guess is not proven. A view asked for in a way modesIn does not recognise is
+// not asked for, or listed. One switch is stood in for, on two routes
+// (STAGING_ONLY). platform_owner is cross-gym by design and is not swept.
 // docs/current/GYM2_PLAN.md lists the routes and tables still open.
 //
 // Test data only. It NEVER connects to production or staging.
@@ -41,18 +45,36 @@ import path from 'node:path';
 import type { Client } from 'pg';
 
 import {
-  ATHLETE, GYM_A, GYM_B, MARK, NUMBERED_IDS, PARAMETER_COLUMNS, PEOPLE, WEB_ROOT, athleteTables, call, isKey, keyValue,
+  ATHLETE, GYM_A, GYM_B, MARK, NUMBERED_IDS, PARAMETER_COLUMNS, PEOPLE, WEB_ROOT, athleteTables, call, gymDay, isKey, keyValue,
   seededTables, snake, startTwoGyms, stopTwoGyms, type DropRule, type Gym, type Handler, type Route,
 } from '@/src/testing/twoGyms';
 
 import inventory from './apiRouteInventory.json';
 import openRoutes from './gymIsolationOpen.json';
+import { resetGymTvReadBudget } from './gymTvs';
 import { clearOrganizationProfileCache } from './organizationProfileStore';
 
 jest.setTimeout(900_000);
 
-/** The part of an answer that is the time of asking, from the database's own clock. */
-const TIME_OF_ASKING: Record<string, RegExp> = { '/api/pilot/shadow/medical-status': /"evaluatedAt":"[^"]*"/ };
+/** The parts of an answer that are the time of asking, from the database's own clock. */
+const TIME_OF_ASKING: Record<string, RegExp> = {
+  '/api/pilot/shadow/medical-status': /"evaluatedAt":"[^"]*"/,
+  // The TV's own reads move this stamp.
+  '/api/pilot/gym-tvs': /"last_seen_at":"[^"]*"/g,
+  '/api/pilot/tv/session': /"(?:server_time":"[^"]*"|elapsed_seconds":\d+)/g,
+};
+
+/**
+ * Routes that answer on the staging server only, whatever the gym. That one
+ * switch is opened for them alone: nothing about who is asking, or from which
+ * gym, is stood in for. Production answers 403 before it reads a row.
+ */
+const STAGING_ONLY = /^\/api\/pilot\/coach\/behaviour-drafts/;
+let onStaging = false;
+jest.mock('./devSignIn', () => {
+  const actual = jest.requireActual<typeof import('./devSignIn')>('./devSignIn');
+  return { ...actual, isStagingRuntime: (env: NodeJS.ProcessEnv) => onStaging || actual.isStagingRuntime(env) };
+});
 
 /** Routes any visitor may read for any gym. Each needs its reason. */
 const PUBLIC_BY_DESIGN: Record<string, string> = {
@@ -69,6 +91,8 @@ const OWN_GYMS = ['coach', 'parent', 'volunteer', 'board'].map((role) => `/api/p
 
 /** What is not proven yet, by name. A new route is proven or added here. */
 const OPEN: Record<string, string[]> = openRoutes.read;
+/** The same for a route's other views, each by the word that asks for it. */
+const OPEN_VIEWS: Record<string, string[]> = openRoutes.readViews;
 
 /** Athlete tables whose answers hold no text, only numbers and dates: shown to be read by emptying them alone. */
 const NUMBERS_ONLY = ['sparring_symptom_reports', 'family_message_reads'];
@@ -92,11 +116,36 @@ let db: Client;
 beforeAll(async () => { db = await startTwoGyms(dropRule); });
 afterAll(stopTwoGyms);
 
-/** Every id a route reads, asked for as gym B holds it: none, the athlete alone, each alone, then all. */
+/** How a route reads one field of the address. */
+const FIELD = String.raw`(?:\.get\(|trimmedParam\(request,)\s*['"](\w+)['"]\s*\)`;
+
+/** The other views a route offers: a field it compares with a fixed word, at once or through a name. */
+function modesIn(source: string): Array<readonly [string, string]> {
+  const word = String.raw`\s*[!=]==\s*'(\w+)'`;
+  const atOnce = [...source.matchAll(new RegExp(`${FIELD}(?:\\??\\.\\w+\\(\\))*${word}`, 'g'))].map((match) => [match[1], match[2]] as const);
+  const named = [...source.matchAll(new RegExp(String.raw`const (\w+) = [^;\n]*?${FIELD}`, 'g'))]
+    .flatMap(([, name, field]) => [...source.matchAll(new RegExp(String.raw`\b${name}${word}`, 'g'))].map((match) => [field, match[1]] as const));
+  return [...new Map([...atOnce, ...named].map((mode) => [mode.join('='), mode])).values()];
+}
+
+/** Lists read from a given point on, which no id or word alone asks for. */
+const CURSORS: Record<string, ReadonlyArray<ReadonlyArray<readonly [string, string]>>> = {
+  '/api/pilot/admin/video-compliance': ['waiting', 'drafts'].map((list) => [['list', list], ['after_at', '2000-01-01'], ['after_id', '0']] as const),
+};
+
+/** A route's own GET code: what its other methods compare is not a view of it. */
+function readCode(route: Route): string {
+  const source = fs.readFileSync(path.join(WEB_ROOT, route.file), 'utf8');
+  const parts = source.split(/^(?=export async function [A-Z]+\()/m);
+  return parts.filter((part, index) => index === 0 || part.startsWith('export async function GET(')).join('');
+}
+
+/** Every id a route reads, asked for as gym B holds it: none, the athlete alone, each alone, then all; and each other view it offers. */
 function requestsFor(route: Route): string[] {
   const source = fs.readFileSync(path.join(WEB_ROOT, route.file), 'utf8');
-  const names = [...new Set([...source.matchAll(/\.get\(\s*['"](\w+)['"]\s*\)/g)].map((match) => match[1]))]
+  const names = [...new Set([...source.matchAll(new RegExp(FIELD, 'g'))].map((match) => match[1]))]
     .filter((name) => isKey(snake(name)));
+  const modes = modesIn(readCode(route));
   const values = names.flatMap((name) => {
     const columns = [snake(name), PARAMETER_COLUMNS[snake(name)]].filter((column) => column !== undefined);
     const asked = columns.flatMap((column) => [
@@ -109,7 +158,16 @@ function requestsFor(route: Route): string[] {
     const options = values.filter(([other]) => other === name);
     return [name, (options[pick] ?? options[0])[1]] as const;
   });
-  const queries = [[], athlete, ...values.map((pair) => [...athlete.filter(([name]) => name !== pair[0]), pair]), all(0), all(1)];
+  const days = [...new Set([...readCode(route).matchAll(new RegExp(FIELD, 'g'))].map((match) => match[1]))]
+    .filter((name) => /^(from|to|date|day)$/.test(name)).map((name) => [name, gymDay()] as const);
+  const queries = [
+    [], athlete, ...values.map((pair) => [...athlete.filter(([name]) => name !== pair[0]), pair]), all(0), all(1),
+    ...modes.flatMap((mode) => [[mode], [...athlete, mode], [...all(0), mode]]),
+    // A view that needs a period, or another view's word beside its own.
+    ...(days.length > 0 ? [days, ...modes.map((mode) => [...days, mode])] : []),
+    ...modes.flatMap((mode, index) => modes.slice(index + 1).filter(([field]) => field !== mode[0]).map((other) => [...days, mode, other])),
+    ...(CURSORS[route.path] ?? []),
+  ];
   return [...new Set(queries.map((pairs) => new URLSearchParams(pairs.map(([name, value]) => [name, value])).toString()))];
 }
 
@@ -119,10 +177,13 @@ type Answers = Map<string, string>;
 async function askAll(routes: readonly Route[], gym: Gym, people: ReadonlyArray<{ role: string }> = PEOPLE): Promise<Map<string, Answers>> {
   // A gym's profile is held for a minute (organizationProfileStore.ts): kept, it would outlive the rows it came from.
   clearOrganizationProfileCache();
+  // The clock stands still, so a TV's minute of reads would never end.
+  resetGymTvReadBudget();
   const byRoute = new Map<string, Answers>();
   for (const route of routes) {
     const handler = ((await import(path.join(WEB_ROOT, route.file))) as { GET: Handler }).GET;
     const answers: Answers = new Map();
+    onStaging = STAGING_ONLY.test(route.path);
     for (const search of requestsFor(route)) {
       for (const uuidPath of route.path.includes('[') ? [false, true] : [false]) {
         for (const { role } of people) {
@@ -133,6 +194,7 @@ async function askAll(routes: readonly Route[], gym: Gym, people: ReadonlyArray<
     }
     byRoute.set(route.path, answers);
   }
+  onStaging = false;
   return byRoute;
 }
 
@@ -238,7 +300,10 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     const noisy: string[] = [];
     /** Not proven only because gym B, asked twice, was answered two ways. */
     const varied: string[] = [];
-    for (const { path: route } of routes) {
+    /** Other views of a route that showed gym B none of its rows, whatever the route's first view showed. */
+    const unprovenViews: string[] = [];
+    const views: string[] = [];
+    for (const { path: route, id, file } of routes) {
       const unstable = new Set(differences(before.get(route)!, again.get(route)!));
       const marked = [...before.get(route)!].filter(([, answer]) => answer.includes(MARK)).map(([key]) => key);
       const moved = differences(again.get(route)!, after.get(route)!).filter((key) => !unstable.has(key));
@@ -253,10 +318,19 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
       if (marked.length + moved.length > 0) continue;
       (sensitive.length > 0 ? proven : unproven).push(route);
       if (sensitive.length === 0 && varies.get(route)!.size > 0) varied.push(route);
+      for (const [field, word] of modesIn(readCode({ path: route, id, file }))) {
+        views.push(`${route}?${field}=${word}`);
+        // Made of gym B's rows, and not merely the first view's answer with the word ignored.
+        const shown = sensitive.some((key) => {
+          const plain = key.replace(new RegExp(`([?&])${field}=${word}(?:&|(?= |$))`), '$1').replace(/&(?= |$)/, '');
+          return plain !== key && bFull.get(route)!.get(key) !== bFull.get(route)!.get(plain);
+        });
+        if (!shown) unprovenViews.push(`${route}?${field}=${word}`);
+      }
     }
 
     if (process.env.PPBF_ISOLATION_REPORT) {
-      fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, noisy, varied, surfaced: [...surfaced].sort(), athleteTables, unread }, null, 1));
+      fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({ seededTables, leaks, proven, unproven, views, unprovenViews, noisy, varied, surfaced: [...surfaced].sort(), athleteTables, unread }, null, 1));
     }
     expect([...leaks].sort()).toEqual([...OWN_GYMS].sort());
     expect(MUST_SURFACE.filter((table) => !surfaced.has(table))).toEqual([]);
@@ -264,5 +338,8 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     const listed = new Set(Object.values(OPEN).flat());
     expect(unproven.filter((route) => !listed.has(route))).toEqual([]);
     expect([...listed].filter((route) => !routes.some(({ path: known }) => known === route))).toEqual([]);
+    const listedViews = Object.values(OPEN_VIEWS).flat();
+    expect(unprovenViews.filter((view) => !listedViews.includes(view))).toEqual([]);
+    expect(listedViews.filter((view) => !views.includes(view))).toEqual([]);
   });
 });
