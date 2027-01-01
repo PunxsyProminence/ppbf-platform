@@ -88,13 +88,13 @@ const addDays = (day: string, days: number): string => new Date(Date.parse(`${da
 
 let pairs = 0;
 /** One coach's report of one chance, at 15:00 on the gym's clock. */
-async function observe(athlete: string, day: string, coach: string, session: string, chance: string, polarity: string, setting = 'context:mitts'): Promise<void> {
+async function observe(athlete: string, day: string, coach: string, session: string, chance: string, polarity: string, setting = 'context:mitts', quality = 'moderate'): Promise<void> {
   await db.query(
     `insert into pilot.behaviour_observations
        (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity,
         attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
-     values ($1, $2, $3, $4, $5, $9, 'controlled', $6, 'athlete', 'probable', 'coach_tag', 'moderate', $7, 'coach', $8)`,
-    [GYM, athlete, KEY, `attempt:${chance}`, `run:${session}`, polarity, coach, parseInstantAsGymTime(`${day}T15:00:00`)!.toISOString(), setting],
+     values ($1, $2, $3, $4, $5, $9, 'controlled', $6, 'athlete', 'probable', 'coach_tag', $10, $7, 'coach', $8)`,
+    [GYM, athlete, KEY, `attempt:${chance}`, `run:${session}`, polarity, coach, parseInstantAsGymTime(`${day}T15:00:00`)!.toISOString(), setting, quality],
   );
 }
 
@@ -353,7 +353,7 @@ describe('the read', () => {
     const read = await answer(`?athlete_id=${ATHLETE}&gap_id=gap-wr-1`);
     expect(read.state).toBe('read');
     const [target] = read.targets;
-    expect(target).toMatchObject({ target: { kind: 'behaviour', behaviour_key: KEY }, state: 'read', removed_by_rule_4: 0 });
+    expect(target).toMatchObject({ target: { kind: 'behaviour', behaviour_key: KEY }, state: 'read', check_in_force: true, removed_by_rule_4: 0 });
     expect(target.pieces).toHaveLength(1);
     const [piece] = target.pieces;
     expect(piece).toMatchObject({
@@ -417,6 +417,40 @@ describe('the read', () => {
     const [piece] = (await answer(`?athlete_id=${FAILED}&behaviour_key=${KEY}`)).targets[0].pieces;
     expect(piece.before.map((each: { day: string }) => each.day)).toEqual(BEFORE);
     expect(piece).toMatchObject({ usable: true, reasons: [] });
+  });
+
+  test('a session on two days gives no setting sighting through the route, and is listed with both days (8284867659 points 1, 3)', async () => {
+    const SPLIT = 'ath-wr-split';
+    await athlete(GYM, SPLIT);
+    for (const day of [...BEFORE, ...AFTER]) await reading(SPLIT, day);
+    await work(SPLIT, 'exe-wr-split', ['2026-03-12', '2026-03-14'], '2026-03-01', { trained: 'context:drill_assignment' });
+    // A checked coach sees the wanted side in Open floor on 03-17; a coach in no checked pair files the same session on 03-21.
+    await observe(SPLIT, '2026-03-17', 'acct-wr-coach-a', `${SPLIT}-two`, `${SPLIT}-two-1`, 'counterexample', 'context:open_floor');
+    await observe(SPLIT, '2026-03-21', COACH(GYM), `${SPLIT}-two`, `${SPLIT}-two-2`, 'occurrence', 'context:drill_assignment');
+    const [piece] = (await answer(`?athlete_id=${SPLIT}&behaviour_key=${KEY}`)).targets[0].pieces;
+    expect(piece.reasons).toContain('SESSION_ON_TWO_DAYS');
+    expect(piece.setting.standing).toBe('not_known');
+    expect(piece.setting.reasons).toContain('SESSION_ON_TWO_DAYS');
+    expect(piece.sessions_without_reading).toContainEqual({ days: ['2026-03-17', '2026-03-21'], phase: 'after', reasons: ['ON_TWO_DAYS'] });
+  });
+
+  test('a session whose only report is a failed capture is listed with its day and its own code (8284867659 point 2)', async () => {
+    const CAPTURE = 'ath-wr-capture';
+    await athlete(GYM, CAPTURE);
+    for (const day of [...BEFORE, ...AFTER]) await reading(CAPTURE, day);
+    await work(CAPTURE, 'exe-wr-capture', ['2026-03-12', '2026-03-14'], '2026-03-01');
+    await observe(CAPTURE, '2026-03-09', 'acct-wr-coach-a', `${CAPTURE}-failed`, `${CAPTURE}-failed`, 'occurrence', 'context:mitts', 'failed');
+    const [piece] = (await answer(`?athlete_id=${CAPTURE}&behaviour_key=${KEY}`)).targets[0].pieces;
+    expect(piece).toMatchObject({ usable: true, reasons: [] });
+    expect(piece.before.map((each: { day: string }) => each.day)).toEqual(BEFORE);
+    expect(piece.sessions_without_reading).toEqual([{ days: ['2026-03-09'], phase: 'before', reasons: ['CAPTURE_FAILED'] }]);
+  });
+
+  test('the target says whether the gym\'s check is in force: the other gym has none (8284867659 point 4)', async () => {
+    as('coach', OTHER_GYM);
+    expect(await answer(`?athlete_id=${ELSEWHERE}&behaviour_key=${KEY}`)).toEqual({
+      state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: KEY }, state: 'read', check_in_force: false, pieces: [], removed_by_rule_4: 0 }],
+    });
   });
 
   test('a gap with no target is not measured by the app; a rule gap on energy is work that cannot be identified', async () => {

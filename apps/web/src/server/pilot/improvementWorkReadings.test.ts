@@ -6,7 +6,7 @@
 import { gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import { APPROVED_OBSERVER_CALIBRATION_V1 } from './learningPolicyApprovedV1';
 import { pieceOfWork, workEpisodes, type KeptPiece, type WorkExecution, type WorkRecord } from './improvementWorkReadings';
-import type { WorkCosts } from './improvementRawFacts';
+import { settingStanding, type WorkCosts } from './improvementRawFacts';
 import type { BehaviourObservation } from './patterns/types';
 
 const ORG = 'org-1';
@@ -281,5 +281,71 @@ describe('what a piece shows', () => {
     expect(pieceOfWork(at('2026-03-01'), facts()).chosen_through_options).toBe(true);
     expect(pieceOfWork(at('2026-03-13'), facts()).chosen_through_options).toBe(false);
     expect(pieceOfWork(at('2026-03-01', 2), facts()).chosen_through_options).toBe(false);
+  });
+});
+
+describe('the answer is true about the sessions it leaves out (8284867659)', () => {
+  const facts = { optionName: null, costs: {} as WorkCosts, setting: null, holds: [], restrictions: [] };
+
+  test('1. a session on two days gives no setting sighting, and its absence does not make the work practice only', () => {
+    // Every reading is in the trained setting, and the window after the work (03-16 to 03-20) shows the wanted side there.
+    const trained = 'context:drill_assignment';
+    const base = onePiece().map((each) => (each.athleteId === ATHLETE ? { ...each, taskContextKey: trained, polarity: 'counterexample' as const } : each));
+    const piece = (reports: BehaviourObservation[]) => read(record(reports, [{ ...ONE, trainedSettingKey: trained }])).pieces[0];
+    const standing = (kept: KeptPiece, from: 'settingReports' | 'counted') => settingStanding({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, direction: 'decrease', trainedSettingKey: trained,
+      lastSessionDay: kept.episode.lastSessionDay, reports: kept[from], asOf: AS_OF,
+    });
+    expect(standing(piece(base), 'settingReports').standing).toBe('practice_only');
+    // A checked coach sees it in Open floor on 03-17; a coach in no checked pair files the same session on 03-21.
+    const split = [
+      report('2026-03-17', { sessionId: 's-split', taskContextKey: 'context:open_floor', polarity: 'counterexample' }),
+      report('2026-03-21', { sessionId: 's-split', taskContextKey: trained, observerAccountId: 'coach-c' }),
+    ];
+    const kept = piece([...base, ...split]);
+    expect(kept.counted.map((each) => each.observationId)).toContain(split[0].observationId);
+    // The counted reports alone would see the session on one day, and a sighting in it.
+    expect(standing(kept, 'counted')).toMatchObject({ standing: 'shown_elsewhere', sightings: [{ day: '2026-03-17', setting: 'context:open_floor' }] });
+    expect(standing(kept, 'settingReports')).toMatchObject({ standing: 'not_known', reasons: ['SESSION_ON_TWO_DAYS'] });
+  });
+
+  test('2. a session with only failed captures is listed with its day and its own code, and adds nothing', () => {
+    const failed = report('2026-03-09', { sessionId: 's-failed', source: { type: 'coach_tag', quality: 'failed', referenceId: 'ref-failed' } });
+    const [piece] = read(record([...onePiece(), failed], [ONE])).pieces;
+    expect(piece.episode).toMatchObject({ usable: true, reasons: [] });
+    expect(days(piece, 'before')).toEqual(BEFORE);
+    expect(piece.counted.map((each) => each.observationId)).not.toContain(failed.observationId);
+    expect(piece.uncounted).toEqual([{ sessionId: 's-failed', days: ['2026-03-09'], reasons: ['CAPTURE_FAILED'] }]);
+    expect(pieceOfWork(piece, facts).sessions_without_reading).toEqual([{ days: ['2026-03-09'], phase: 'before', reasons: ['CAPTURE_FAILED'] }]);
+    // A failed capture in a session that has a reading is not a session of its own.
+    const [same] = read(record([...onePiece(), report('2026-03-08', { sessionId: 's-2026-03-08', source: { type: 'coach_tag', quality: 'failed', referenceId: 'r' } })], [ONE])).pieces;
+    expect(same.uncounted).toEqual([]);
+  });
+
+  test('3. a session on two days that refuses the piece is listed with both days, wherever it falls', () => {
+    // Four readings after the work, then a coach in no checked pair on 03-23: the fifth session after the work. "After" is
+    // short, so a session on two days any later refuses the piece, though it is past the days read around.
+    const reports = [...onePiece().filter((each) => gymDayIso(each.observedAt) !== '2026-03-24'), report('2026-03-23', { observerAccountId: 'coach-c' })];
+    const far = [report('2026-04-20', { sessionId: 's-far' }), report('2026-04-21', { sessionId: 's-far' })];
+    const [piece] = read(record([...reports, ...far], [ONE])).pieces;
+    expect(piece.episode.reasons).toEqual(expect.arrayContaining(['TOO_FEW_AFTER', 'SESSION_ON_TWO_DAYS']));
+    expect(pieceOfWork(piece, facts).sessions_without_reading).toEqual([
+      { days: ['2026-04-20', '2026-04-21'], phase: 'after', reasons: ['ON_TWO_DAYS'] },
+      { days: ['2026-03-23'], phase: 'after', reasons: ['COACHES_NOT_CHECKED'] },
+    ]);
+    // With five readings after, the same session is past the last of them, refuses nothing, and is past the days read around.
+    const [full] = read(record([...onePiece(), ...far], [ONE])).pieces;
+    expect(full.episode).toMatchObject({ usable: true, reasons: [] });
+    expect(pieceOfWork(full, facts).sessions_without_reading).toEqual([]);
+  });
+
+  test('4. whether a check is in force is said whatever the sessions say', () => {
+    expect(read(record(onePiece(), [ONE])).checkInForce).toBe(true);
+    // No bar in force and every session on two days: no session says NO_CHECK_IN_FORCE, and the field still does.
+    const everySplit = onePiece().flatMap((each) => (each.athleteId === ATHLETE
+      ? [each, report(addDays(gymDayIso(each.observedAt)!, 1), { sessionId: each.sessionId })] : [each]));
+    const result = read(record(everySplit, [ONE], { calibration: null }));
+    expect(new Set(result.pieces[0].uncounted.flatMap((session) => session.reasons))).toEqual(new Set(['ON_TWO_DAYS']));
+    expect(result.checkInForce).toBe(false);
   });
 });

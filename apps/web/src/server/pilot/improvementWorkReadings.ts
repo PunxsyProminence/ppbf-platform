@@ -8,7 +8,8 @@
  * from the last session wholly before the start (lessonBaselineWindows). A report counts for a piece only when it counts in
  * every window the record leaves open, is in no session begun before the window, and is in no held attempt. With no bar in
  * force nothing counts. A report that does not count still blocks: a session it puts on two days gives no reading. It never
- * adds to a share, and its session is listed with its day and the reason.
+ * adds to a share, and its session is listed with its day and the reason. So is a session whose only reports are failed
+ * captures, which is no evidence at all. A session on two days gives no setting sighting either (8284867659).
  *
  * ONE RUN FOR EACH PIECE (8281437526). Each piece's episode comes from a buildEpisodes run on the reports that count for it,
  * and the other work enters every run. After the runs the kept episodes are compared. A session that two otherwise usable
@@ -18,7 +19,7 @@
  * not copied. The option is named by the gym's own library, and nothing says which option is better.
  */
 
-import { parseInstantAsGymTime } from '../../lib/gymTime';
+import { gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import {
   buildEpisodes, type Episode, type EpisodeExecution, type EpisodeReason, type EpisodeRules, type EpisodeTarget, type TargetReason,
 } from './improvementEpisodes';
@@ -42,6 +43,7 @@ export const NOT_COUNTED_REASONS = [
   'ATTEMPT_HELD', // a coach whose reports do not count disagreed
   'ALL_DISPUTED', // the coaches who count disagree on every chance
   'ON_TWO_DAYS', // its reports are on two gym days
+  'CAPTURE_FAILED', // every report of it was saved as a failed capture: it is no evidence, and is only listed (8284867659)
 ] as const;
 export type NotCountedReason = (typeof NOT_COUNTED_REASONS)[number];
 
@@ -78,12 +80,23 @@ export interface KeptPiece {
   /** The readings of this piece's own run: the episode's indexes point into them. */
   readonly readings: readonly ImprovementReading[];
   readonly uncounted: readonly UncountedSession[];
-  /** The reports that count for this piece: the setting is read from these only. */
+  /** The reports that count for this piece. */
   readonly counted: readonly BehaviourObservation[];
+  /**
+   * What the setting is read from: the reports that count, and every report of a session on two days. settingStanding then
+   * sees such a session as it is, gives no sighting from it, and keeps the standing from `practice_only` (8284867659 point 1).
+   */
+  readonly settingReports: readonly BehaviourObservation[];
 }
 
 export type WorkEpisodes =
-  | { readonly state: 'read'; readonly pieces: readonly KeptPiece[]; readonly removedByRule4: number }
+  | {
+    readonly state: 'read';
+    /** Whether the gym's check of the coaches is in force: said whatever the sessions say (8284867659 point 4). */
+    readonly checkInForce: boolean;
+    readonly pieces: readonly KeptPiece[];
+    readonly removedByRule4: number;
+  }
   | { readonly state: 'unreadable'; readonly reasons: readonly (TargetReason | ReadingReason)[] };
 
 const firstDay = (days: readonly string[]): string | null => [...days].sort()[0] ?? null;
@@ -136,6 +149,19 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
     ...full.readings.map((reading) => [reading.sessionId as string, reading.day] as const),
     ...full.allDisputedSessions.map((session) => [session.sessionId, session.day] as const),
   ];
+  const splitReports = record.reports.filter((report) => split.has(report.sessionId));
+  // A session with reports of which none was admitted because each is a failed capture (patterns/evidence.ts), listed by
+  // the days of those reports. Every admitted session is a reading, on two days or all disputed.
+  const placed = new Set([...withDay.map(([sessionId]) => sessionId), ...split]);
+  const failed = new Set(full.leftOut.filter((entry) => entry.reason === 'SOURCE_QUALITY_FAIL').map((entry) => entry.observationId));
+  const failedDays = new Map<string, Set<string>>();
+  for (const report of record.reports) {
+    const day = gymDayIso(report.observedAt);
+    if (!failed.has(report.observationId) || placed.has(report.sessionId) || day === null) continue;
+    failedDays.set(report.sessionId, (failedDays.get(report.sessionId) ?? new Set()).add(day));
+  }
+  const failedOnly = [...failedDays].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([sessionId, days]) => ({ sessionId, days: [...days].sort(), reasons: ['CAPTURE_FAILED' as const] }));
 
   const runs = record.executions.map((execution, index) => {
     const start = firstDay(execution.sessionDays);
@@ -165,8 +191,10 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
     const uncounted: UncountedSession[] = why === null ? [] : [
       ...full.splitSessions.map((session) => ({ sessionId: session.sessionId, days: [...session.days], reasons: ['ON_TWO_DAYS' as const] })),
       ...withDay.filter(([sessionId]) => !shown.has(sessionId)).map(([sessionId, day]) => ({ sessionId, days: [day], reasons: reasonsOf(sessionId) })),
+      ...failedOnly,
     ];
-    return { unreadable: null, piece: { execution, episode: run.episodes[index], readings, uncounted, counted: reports } };
+    const settingReports = [...reports.filter((report) => !split.has(report.sessionId)), ...splitReports];
+    return { unreadable: null, piece: { execution, episode: run.episodes[index], readings, uncounted, counted: reports, settingReports } };
   });
   const unreadable = [...new Set(runs.flatMap((run) => run.unreadable ?? []))];
   if (unreadable.length > 0) return Object.freeze({ state: 'unreadable' as const, reasons: unreadable });
@@ -187,6 +215,7 @@ export function workEpisodes(record: WorkRecord): WorkEpisodes {
   const rule4: readonly EpisodeReason[] = ['OTHER_WORK_NOT_PLACED', 'OTHER_WORK_IN_SPAN', 'CONFOUNDED'];
   return Object.freeze({
     state: 'read' as const,
+    checkInForce: record.calibration !== null,
     pieces: Object.freeze(pieces),
     removedByRule4: pieces.filter(({ episode }) => episode.before.length === APPROVED_ATHLETE_LESSON_V1.baselinePoints
       && episode.after.length === APPROVED_ATHLETE_LESSON_V1.afterPoints && episode.reasons.some((reason) => rule4.includes(reason))).length,
@@ -228,10 +257,24 @@ export function pieceDays({ episode, readings, uncounted }: KeptPiece): { readon
 
 const overlaps = (span: DaySpan, days: { fromDay: string; toDay: string }): boolean => span.fromDay <= days.toDay && (span.toDay === null || span.toDay >= days.fromDay);
 
+/**
+ * The sessions on two days that refused the piece (SESSION_ON_TWO_DAYS), listed wherever they fall (8284867659 point 3).
+ * improvementEpisodes.ts refuses an episode for one with a day in its candidate span: from its first "before" reading, or
+ * from any day when "before" is short, to its last "after" reading, or, with no time limit on "after" (WORK_READING_RULES),
+ * to any day when "after" is short. So a piece not refused has none in its span, and this is empty for it.
+ */
+function refusedBy({ episode, readings, uncounted }: KeptPiece): ReadonlySet<UncountedSession> {
+  const from = episode.before.length === APPROVED_ATHLETE_LESSON_V1.baselinePoints ? readings[episode.before[0]].day : null;
+  const to = episode.after.length === APPROVED_ATHLETE_LESSON_V1.afterPoints ? readings[episode.after[episode.after.length - 1]].day : null;
+  return new Set(uncounted.filter((session) => session.reasons.includes('ON_TWO_DAYS')
+    && session.days.some((day) => (from === null || day >= from) && (to === null || day <= to))));
+}
+
 /** One piece of work as the route gives it: only the listed fields. */
 export function pieceOfWork(piece: KeptPiece, facts: PieceFacts) {
   const { execution, episode, readings } = piece;
   const days = pieceDays(piece);
+  const refusing = refusedBy(piece);
   const dated = (i: number) => ({ day: readings[i].day, value: readings[i].value, chances: readings[i].chances, shown: readings[i].shown });
   const phaseOf = (sessionDays: readonly string[]) => (sessionDays.every((day) => day < episode.firstSessionDay!) ? 'before'
     : sessionDays.every((day) => day > episode.lastSessionDay!) ? 'after' : 'during');
@@ -250,7 +293,7 @@ export function pieceOfWork(piece: KeptPiece, facts: PieceFacts) {
     before: listedBefore(episode).map((i) => ({ ...dated(i), left_out_by_rule_2: episode.reasons.includes('NO_START_DAY') ? null : !episode.before.includes(i) })),
     after: episode.after.map(dated),
     sessions_without_reading: days === null ? [] : piece.uncounted
-      .filter((session) => session.days.some((day) => day >= days.fromDay && day <= days.toDay))
+      .filter((session) => refusing.has(session) || session.days.some((day) => day >= days.fromDay && day <= days.toDay))
       .map((session) => ({ days: [...session.days], phase: phaseOf(session.days), reasons: [...session.reasons] })),
     costs: facts.costs,
     setting: setting && (setting.standing === 'shown_elsewhere' ? { standing: setting.standing, sightings: setting.sightings.map((s) => ({ ...s })) }

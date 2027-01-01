@@ -36,7 +36,7 @@ export type WorkReadingsSubject = { readonly gapId: string } | { readonly behavi
 
 type TargetName = { readonly kind: 'behaviour'; readonly behaviour_key: string } | { readonly kind: 'energy' };
 export type TargetAnswer = { readonly target: TargetName } & (
-  | { readonly state: 'read'; readonly pieces: readonly PieceOfWork[]; readonly removed_by_rule_4: number }
+  | { readonly state: 'read'; readonly check_in_force: boolean; readonly pieces: readonly PieceOfWork[]; readonly removed_by_rule_4: number }
   | { readonly state: 'unreadable'; readonly reasons: readonly string[] }
   | { readonly state: 'work_not_identified' });
 export type WorkReadingsAnswer = { readonly state: 'not_measured' } | { readonly state: 'read'; readonly targets: readonly TargetAnswer[] };
@@ -147,11 +147,11 @@ async function behaviourTarget(client: Client, org: string, athleteId: string, b
     });
     const setting = settingStanding({
       organizationId: org, athleteId, behaviourKey, direction: key.improvement_direction, trainedSettingKey: execution.trainedSettingKey,
-      lastSessionDay: episode.lastSessionDay, reports: piece.counted, asOf,
+      lastSessionDay: episode.lastSessionDay, reports: piece.settingReports, asOf,
     });
     pieces.push(pieceOfWork(piece, { optionName: await optionName(org, execution), costs, setting, holds, restrictions }));
   }
-  return { target, state: 'read', pieces, removed_by_rule_4: read.removedByRule4 };
+  return { target, state: 'read', check_in_force: read.checkInForce, pieces, removed_by_rule_4: read.removedByRule4 };
 }
 
 /** The standing work on the behaviour, with its acceptance and the coach's `confounded`. */
