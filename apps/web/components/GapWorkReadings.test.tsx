@@ -36,7 +36,7 @@ const piece = (over: Partial<PieceOfWork> = {}): PieceOfWork => ({
   restrictions: [{ from_day: '2026-03-01', to_day: '2026-03-08' }],
   ...over,
 } as PieceOfWork);
-const read = (...pieces: PieceOfWork[]) => ({ state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', pieces, removed_by_rule_4: 0 }] });
+const read = (...pieces: PieceOfWork[]) => ({ state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', check_in_force: true, pieces, removed_by_rule_4: 0 }] });
 
 let replies: { status: number; body: unknown }[];
 let asked: string[];
@@ -158,6 +158,8 @@ describe('the words', () => {
     ['a state it does not know', { state: 'read', targets: [{ target: { kind: 'energy' }, state: 'guessed' }] }],
     ['no target named', { state: 'read', targets: [{ state: 'work_not_identified' }] }],
     ['a target kind it does not know', target({ target: { kind: 'wellness' } })],
+    ['no word on whether the check is in force', target({ check_in_force: undefined })],
+    ['a check in force that is not yes or no', target({ check_in_force: 'no' })],
     ['no targets', { state: 'read', targets: [] }],
     ['an unusable reason it does not know', read(piece({ usable: false, reasons: ['A_NEW_REASON' as never] }))],
     ['a reason on a piece called usable', read(piece({ reasons: ['TOO_FEW_AFTER'] }))],
@@ -208,14 +210,35 @@ describe('the card', () => {
     expect(text).toContain('Not usable. Fewer than 5 readings after it so far.');
   });
 
+  const noCheck = (over: Partial<PieceOfWork>) => ({ state: 'read', targets: [{ ...read(piece(over)).targets[0], check_in_force: false }] });
   test('why a session can read differently on the two cards, said once with no number beside it, and that the gym has not switched its check on', async () => {
-    const lines = await opened(read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_CHECK_IN_FORCE'] }] })));
+    const lines = await opened(noCheck({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_CHECK_IN_FORCE'] }] }));
     expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
     expect(COUNTS).not.toMatch(/\d/);
   });
 
+  test('the target\'s own field says the check is not on, though every session listed is on two days (OVERWATCH 8284867659 point 4)', async () => {
+    const lines = await opened(noCheck({ sessions_without_reading: [{ days: ['2026-03-09', '2026-03-10'], phase: 'before', reasons: ['ON_TWO_DAYS'] }] }));
+    expect(lines.filter((line) => line.includes('read differently'))).toEqual([`${COUNTS} This gym has not switched that check on yet, so no report counts.`]);
+  });
+
   test('with a check in force, the line says why and nothing more', async () => {
     expect((await opened(read(piece()))).filter((line) => line.includes('read differently'))).toEqual([COUNTS]);
+  });
+
+  test('with a check in force, a session\'s reason does not say it is off: the target\'s field does', async () => {
+    const stale = read(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['NO_CHECK_IN_FORCE'] }] }));
+    expect((await opened(stale)).filter((line) => line.includes('read differently'))).toEqual([COUNTS]);
+  });
+
+  test('a session on two days is listed with both days, though it is past the readings shown (OVERWATCH 8284867659 point 3)', () => {
+    const { lines } = pieceWords(piece({ usable: false, reasons: ['SESSION_ON_TWO_DAYS'], sessions_without_reading: [{ days: ['2026-04-20', '2026-04-21'], phase: 'after', reasons: ['ON_TWO_DAYS'] }] }));
+    expect(lines).toContain('Sessions with reports but no reading: April 20, 2026, April 21, 2026, after the work: no reading, because its reports are on two days.');
+  });
+
+  test('a session with only failed captures says so (OVERWATCH 8284867659 point 2)', () => {
+    const { lines } = pieceWords(piece({ sessions_without_reading: [{ days: ['2026-03-09'], phase: 'before', reasons: ['CAPTURE_FAILED'] }] }));
+    expect(lines).toContain('Sessions with reports but no reading: March 9, 2026, before the work: no reading, because its reports were all saved as failed captures.');
   });
 
   test('load is under its own heading, after the drill\'s costs', async () => {
@@ -229,7 +252,7 @@ describe('the card', () => {
     ['a gap with no target', { state: 'not_measured' }, ['Not measured by the app.', 'No target has been chosen for this gap through “Show options”.']],
     ['energy', { state: 'read', targets: [{ target: { kind: 'energy' }, state: 'work_not_identified' }] }, ['Energy', 'Which work was done for it cannot be identified, so nothing is listed.']],
     ['readings that cannot be read', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'unreadable', reasons: ['DUPLICATE_SESSION'] }] }, ['Behaviour slip', 'Its readings could not be read cleanly, so nothing is listed.']],
-    ['no work', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', pieces: [], removed_by_rule_4: 0 }] }, ['Behaviour slip', 'No recorded work on it.']],
+    ['no work', { state: 'read', targets: [{ target: { kind: 'behaviour', behaviour_key: 'slip' }, state: 'read', check_in_force: true, pieces: [], removed_by_rule_4: 0 }] }, ['Behaviour slip', 'No recorded work on it.']],
   ])('%s says so plainly, never as an empty list', async (_name, body, expected) => {
     const lines = await opened(body);
     expect(lines.slice(0, 2)).toEqual(['Readings around each piece of work', WINDOW]);

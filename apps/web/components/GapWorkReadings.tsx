@@ -32,7 +32,7 @@ const NOT_FOUND = 'This gap could not be found for this athlete, or your access 
 
 type Target = { kind: 'behaviour'; behaviour_key: string } | { kind: 'energy' };
 type TargetAnswer = { target: Target } & (
-  | { state: 'read'; pieces: PieceOfWork[]; removed_by_rule_4: number }
+  | { state: 'read'; check_in_force: boolean; pieces: PieceOfWork[]; removed_by_rule_4: number }
   | { state: 'unreadable'; reasons: string[] }
   | { state: 'work_not_identified' });
 /** The route's answer (improvementWorkReadingsLoader.ts), declared here: no screen imports the loader. */
@@ -67,6 +67,7 @@ const NO_READING: Readonly<Record<NotCountedReason, string>> = {
   ATTEMPT_HELD: 'a coach whose reports do not count also marked a chance in it',
   ALL_DISPUTED: 'the coaches disagree on every chance',
   ON_TWO_DAYS: 'its reports are on two days',
+  CAPTURE_FAILED: 'its reports were all saved as failed captures',
 };
 /** A hold by what it stops, never by a reason. `conditioning_only` pauses conditioning (trainingHolds.ts). */
 const HOLD_KINDS: Readonly<Record<string, string>> = { all_training: 'no training', contact_only: 'no contact', conditioning_only: 'no conditioning' };
@@ -145,7 +146,7 @@ function isTarget(each: TargetAnswer): boolean {
   const { target } = each;
   const named = target?.kind === 'energy' || (target?.kind === 'behaviour' && typeof target.behaviour_key === 'string' && target.behaviour_key !== '');
   return named && (each.state === 'work_not_identified' || (each.state === 'unreadable' && Array.isArray(each.reasons))
-    || (each.state === 'read' && isCount(each.removed_by_rule_4) && each.pieces.every(isPiece)));
+    || (each.state === 'read' && typeof each.check_in_force === 'boolean' && isCount(each.removed_by_rule_4) && each.pieces.every(isPiece)));
 }
 
 /** The answer, or null for one this screen does not know: it is then never drawn as readings. */
@@ -196,8 +197,8 @@ export function GapWorkReadings({ athleteId, gapId, gapName }: Readonly<{ athlet
   if (athleteId === '') return null;
   const action = `${open ? 'Hide' : 'Show'} the readings around each piece of work`;
   const targets = read.phase === 'done' && read.answer.state === 'read' ? read.answer.targets : [];
-  const uncheckedGym = targets.some((each) => each.state === 'read'
-    && each.pieces.some((piece) => piece.sessions_without_reading.some((session) => session.reasons.includes('NO_CHECK_IN_FORCE'))));
+  // The route says it on each target, whatever the sessions say (OVERWATCH 8284867659 point 4).
+  const uncheckedGym = targets.some((each) => each.state === 'read' && !each.check_in_force);
   const line = (text: string, index = 0) => <p key={index} className="t-body text-[color:var(--bone-200)]">{text}</p>;
   return (
     <div data-surface="kiosk" data-testid={`gap-work-readings-${gapId}`}>
