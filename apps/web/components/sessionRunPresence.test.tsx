@@ -11,6 +11,12 @@ import { ANSWER_WAIT_MS, RESEND_MS, prepareSaveQueue, resetSaveQueueForTests } f
 import { unknownOffPage } from './SessionRunClass';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
+// The hold and restriction tags have their own suite (sessionSafetyTags.test.tsx): a quiet read here.
+jest.mock('@/components/useSafetyTags', () => {
+  const quiet = { line: { failed: false, text: '' }, rowTags: () => null, recheck: () => undefined };
+  return { useSafetyTags: () => quiet };
+});
+
 // "Who is here" on the live session screen (audit finding F-067). The server decides who may be
 // marked and by whom (sessionRunAthletes.pg.test.ts); this suite asserts what the screen does with
 // its answers: which route it calls with what, what it shows, and that it never says more than it

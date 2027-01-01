@@ -7,7 +7,9 @@ import BehaviourSampleWindow from '@/components/BehaviourSampleWindow';
 import SessionStaffNotesPanel from '@/components/SessionStaffNotesPanel';
 import { unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import { keepSave, saveQueueAccountConfirmed, saveQueueGeneration, subscribeSaveQueue, type KeptSave } from '@/src/lib/saveQueue';
+import { SafetyTag } from '@/components/class-board/SafetyTag';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
+import { useSafetyTags } from '@/components/useSafetyTags';
 import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { attendanceMethodWords } from '@/src/shared/attendanceMethodWords';
 import { checkInRestrictionFrom, checkInRestrictionWords, type CheckInRestriction } from '@/src/lib/checkInRestriction';
@@ -50,6 +52,10 @@ import { checkInRestrictionFrom, checkInRestrictionWords, type CheckInRestrictio
 // is read when the section opens, after each tap, and when the coach asks; the line says when.
 // A failed read is "could not be read", never "nobody". A register mark for an athlete who is not
 // on this gym's list is counted, not named. Wording PROPOSED.
+//
+// HOLDS AND RESTRICTIONS, BEFORE A TAP (OPEN-1). Everyone signed up, checked in (by themselves or a
+// parent too) or marked here who is on a training hold or a medical restriction carries the class
+// board's own tag on their row (useSafetyTags.ts). The tag says that, never why. It blocks nothing.
 
 interface Athlete {
   athlete_id: string;
@@ -282,6 +288,7 @@ export default function SessionRunPresence({
   // A register read is on its way: its button says so, so a press is never met with silence.
   const [registerBusy, setRegisterBusy] = useState(false);
   const latestRegisterRead = useRef(0);
+  const { line: tagsLine, rowTags, recheck: recheckTags } = useSafetyTags(runId, registerClassId);
 
   // An answer for another run is not this run's: until this run's read lands, it is loading.
   const reading: Reading | { state: 'loading' } = useMemo(
@@ -495,6 +502,7 @@ export default function SessionRunPresence({
           return { ...current, present: next };
         });
         void readRegister();
+        recheckTags();
         return reread || pendingRead.current !== null ? read() : undefined;
       };
       return {
@@ -641,7 +649,7 @@ export default function SessionRunPresence({
         },
       };
     },
-    [forgetRefusal, isFinishWaiting, onRunNotLive, read, readRegister, runId, tied],
+    [forgetRefusal, isFinishWaiting, onRunNotLive, read, readRegister, recheckTags, runId, tied],
   );
 
   // The marks as read: what onPresentCount reports, and what the "marked here" line shows.
@@ -746,6 +754,7 @@ export default function SessionRunPresence({
           if (pendingRead.current !== null) void read();
           // A tap on a tied session writes the class register too: what it now has is read again.
           void readRegister();
+          recheckTags();
           return;
         }
         const payload = (await response.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
@@ -761,7 +770,7 @@ export default function SessionRunPresence({
         setBusy(null);
       }
     },
-    [busy, forgetRefusal, keptTap, onRunNotLive, read, readRegister, runId],
+    [busy, forgetRefusal, keptTap, onRunNotLive, read, readRegister, recheckTags, runId],
   );
 
   const needle = filter.trim().toLowerCase();
@@ -793,12 +802,13 @@ export default function SessionRunPresence({
     const rest = matching.filter((athlete) => !isMarked(athlete.athlete_id) && !registerOnly.named.has(athlete.athlete_id));
     // A large gym's list also keeps in view an athlete whose refused note's words it holds, so the
     // alert's "back in the box when this athlete's notes are next opened" can be done there (round 21,
-    // reviewer B). For the confirmed account only, as the panel itself is.
+    // reviewer B). For the confirmed account only, as the panel itself is. And anyone signed up who has a
+    // tag, so the coach sees it before they come in (OPEN-1).
     const holdsWords = (athleteId: string) => accountConfirmed && wordsHeldFor.has(athleteId);
     return collapsed
-      ? [...marked, ...fromRegister, ...rest.filter((athlete) => holdsWords(athlete.athlete_id))]
+      ? [...marked, ...fromRegister, ...rest.filter(({ athlete_id }) => holdsWords(athlete_id) || rowTags(athlete_id, false) !== null)]
       : [...marked, ...fromRegister, ...rest];
-  }, [accountConfirmed, asked, collapsed, needle, reading, registerOnly, wordsHeldFor]);
+  }, [accountConfirmed, asked, collapsed, needle, reading, registerOnly, rowTags, wordsHeldFor]);
   // How many athletes' taps are asked and not saved yet, for the list's own status line.
   // With no list read, every asked tap is counted as waiting.
   const waitingCount = reading.state === 'loaded'
@@ -924,6 +934,10 @@ export default function SessionRunPresence({
                     : `Show all ${reading.gym.length} athletes`}
                 </button>
               ) : null}
+              {/* Just over the names, so a list with no tags is never read as "checked" when it was not (OPEN-1). */}
+              {tagsLine.failed
+                ? <p role="alert" className={ALERT}>{tagsLine.text}</p>
+                : <p className="t-body mt-[var(--s3)]">{tagsLine.text}</p>}
               {shown.length === 0 ? (
                 <p className="t-body mt-[var(--s3)]">
                   {needle !== ''
@@ -939,6 +953,10 @@ export default function SessionRunPresence({
                     const waiting = askedNow !== undefined && askedNow !== reading.present.has(athlete.athlete_id);
                     const fromRegister = registerOnly.named.has(athlete.athlete_id);
                     const registerSource = fromRegister ? onRegister?.get(athlete.athlete_id) ?? null : null;
+                    const tags = rowTags(athlete.athlete_id, here || fromRegister);
+                    // The button is described by both, so the tag is heard before the tap.
+                    const describedBy = [waiting ? 'waiting' : '', tags ? 'tags' : ''].filter(Boolean)
+                      .map((part) => `${headingId}-${part}-${athlete.athlete_id}`).join(' ');
                     return (
                       <li key={athlete.athlete_id}>
                         <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
@@ -947,7 +965,7 @@ export default function SessionRunPresence({
                             type="button"
                             className={here ? 'btn' : 'btn btn--ghost'}
                             aria-pressed={here}
-                            aria-describedby={waiting ? `${headingId}-waiting-${athlete.athlete_id}` : undefined}
+                            aria-describedby={describedBy || undefined}
                             disabled={busy !== null}
                             aria-busy={busy === athlete.athlete_id}
                             onClick={() => void mark(athlete, !here)}
@@ -956,11 +974,22 @@ export default function SessionRunPresence({
                             <span className="sr-only">{athlete.full_name}</span>
                           </button>
                         </div>
+                        {tags ? (
+                          <div id={`${headingId}-tags-${athlete.athlete_id}`} className="mt-[var(--s2)]">
+                            {tags.held || tags.restricted ? (
+                              <div className="cb flex flex-wrap gap-[var(--s2)]">
+                                {tags.restricted ? <SafetyTag kind="restriction" names={[athlete.full_name]} /> : null}
+                                {tags.held ? <SafetyTag kind="hold" names={[athlete.full_name]} /> : null}
+                              </div>
+                            ) : null}
+                            {tags.notRead ? <p className="t-body">{tags.notRead}</p> : null}
+                          </div>
+                        ) : null}
                         {waiting ? (
                           <p id={`${headingId}-waiting-${athlete.athlete_id}`} className="t-body mt-[var(--s1)] text-[color:var(--brass-300)]">
-                            {/* CLASSLINE-1 (33A-F1): the hold and the restriction are read only when a tap marking
-                                an athlete here lands, so a waiting one says so. It warns and blocks nothing
-                                (OD-2026-10-06-024 Q1); once it saves, the real answer shows as before. */}
+                            {/* CLASSLINE-1 (33A-F1): a tap's own hold and restriction answer comes when it lands, so a
+                                waiting one says so; someone not signed up has no tag until then (OPEN-1). It warns
+                                and blocks nothing (OD-2026-10-06-024 Q1); once it saves, the real answer shows. */}
                             {`${here ? 'Marked here' : 'Unmarked here'}: not saved yet. This page keeps sending it while it stays open.${here ? ` ${HOLDS_CHECKED_ON_SAVE}` : ''}`}
                           </p>
                         ) : null}

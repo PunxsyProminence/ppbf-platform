@@ -94,7 +94,7 @@ import { gymDayIso } from '../../lib/gymTime';
 import type { ActorIdentity } from './access';
 import type { PilotRole } from './contracts';
 import { ATTENDANCE_UPSERT_SQL, FAMILY_ATTENDANCE_UPSERT_SQL, attendanceUpsertParams } from './schedulerDb';
-import { setRunAthletePresent } from './sessionRunAthletes';
+import { athletesToCheckInOwnRun, setRunAthletePresent } from './sessionRunAthletes';
 import { createRunStaffNote } from './sessionStaffNotes';
 import { describeRunClass, listTieableClasses, markSessionNoShowsAbsent, setSessionRunClass } from './sessionRunClass';
 import { setSessionScriptRetired } from './sessionScriptAuthoring';
@@ -2155,5 +2155,70 @@ describe('a kept staff note refused as not present is looked up again by its key
     await tap(gym.coach, runId, gym.ada, false);
     await expect(createRunStaffNote({ actor: gym.coach, runId, athleteId: gym.ada, note: 'Wrist taped.', requestKey: 'key-none' }))
       .rejects.toMatchObject({ code: 'SESSION_STAFF_NOTE_ATHLETE_NOT_PRESENT' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// WHO THE CLASS SCREEN CHECKS FOR A HOLD OR A RESTRICTION (OPEN-1)
+// ---------------------------------------------------------------------------
+
+describe('who a live session checks for a hold or a restriction before a tap', () => {
+  const who = async (by: ActorIdentity, runId: string) => (await athletesToCheckInOwnRun(by, runId)).sort();
+  const setRegistration = (gym: Gym, athleteId: string, status: string) => client.query(
+    `update pilot.scheduler_registrations set status = $3 where organization_id = $1 and athlete_id = $2`,
+    [gym.organizationId, athleteId, status],
+  );
+
+  test('those signed up, then an athlete who checks in by themselves, then a walk-in marked here', async () => {
+    const gym = await newGym('tags-who');
+    const { run_id: runId } = await start(gym, gym.coach);
+    expect(await who(gym.coach, runId)).toEqual([gym.ada, gym.ben]);
+    await setRegistration(gym, gym.ada, 'waitlisted');
+    await setRegistration(gym, gym.ben, 'cancelled');
+    expect(await who(gym.coach, runId)).toEqual([]);
+    await staffMark(gym, gym.ada, 'present', 'self');
+    await staffMark(gym, gym.ben, 'absent');
+    await tap(gym.coach, runId, gym.cy);
+    expect(await who(gym.coach, runId)).toEqual([gym.ada, gym.cy]);
+    await tap(gym.coach, runId, gym.cy, false);
+    expect(await who(gym.coach, runId)).toEqual([gym.ada]);
+  });
+
+  test('a session tied to no class: those marked here only', async () => {
+    const gym = await newGym('tags-untied');
+    const { run_id: runId } = await start(gym, gym.coach, null);
+    expect(await who(gym.coach, runId)).toEqual([]);
+    await tap(gym.coach, runId, gym.cy);
+    expect(await who(gym.coach, runId)).toEqual([gym.cy]);
+  });
+
+  test('a deleted athlete is never in it, marked here or signed up', async () => {
+    const gym = await newGym('tags-deleted');
+    const { run_id: runId } = await start(gym, gym.coach);
+    await tap(gym.coach, runId, gym.ada);
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = any($2::text[])`, [gym.organizationId, [gym.ada, gym.ben]]);
+    expect(await who(gym.coach, runId)).toEqual([]);
+  });
+
+  // Both gyms use the same class and athlete ids: only the gym tells their rows apart.
+  test("another gym's sign-ups and marks never count", async () => {
+    const gym = await newGym('tags-gym-a');
+    const other = await newGym('tags-gym-b');
+    const { run_id: runId } = await start(gym, gym.coach);
+    await start(other, other.coach);
+    await staffMark(other, other.cy, 'present', 'self');
+    await setRegistration(gym, gym.ben, 'cancelled');
+    expect(await who(gym.coach, runId)).toEqual([gym.ada]);
+  });
+
+  test("another coach, an admin, another gym's coach and a run that is over are refused, never answered with nobody", async () => {
+    const gym = await newGym('tags-refused');
+    const other = await newGym('tags-refused-b');
+    const { run_id: runId } = await start(gym, gym.coach);
+    for (const by of [gym.otherCoach, gym.admin, other.coach, { ...gym.coach, role: 'parent' as const }]) {
+      expect(await refusal(athletesToCheckInOwnRun(by, runId))).toMatchObject({ message: 'SESSION_RUN_NOT_FOUND', status: 404 });
+    }
+    await client.query(`update pilot.session_script_runs set run_state = 'completed', ended_at = now() where organization_id = $1 and run_id = $2`, [gym.organizationId, runId]);
+    expect(await refusal(athletesToCheckInOwnRun(gym.coach, runId))).toMatchObject({ message: 'SESSION_RUN_NOT_LIVE', status: 409 });
   });
 });

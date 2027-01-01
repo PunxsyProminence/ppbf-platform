@@ -18,6 +18,12 @@ import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValida
 
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
+// The hold and restriction tags have their own suite (sessionSafetyTags.test.tsx): a quiet read here.
+jest.mock('@/components/useSafetyTags', () => {
+  const quiet = { line: { failed: false, text: '' }, rowTags: () => null, recheck: () => undefined };
+  return { useSafetyTags: () => quiet };
+});
+
 // SP-14 (lane SP14): the real levels panel, with what each draw of it was given kept, so a test can
 // see every render, including one an effect replaces before any tap could land in jsdom.
 const mockLevelsPanelDraws: Array<{ marked: unknown; onChoices: unknown }> = [];

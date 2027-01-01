@@ -57,7 +57,7 @@ const ALL_SOURCE = ['app', 'components', 'lib', 'src'].flatMap((dir) => filesUnd
 /** What reaches the records: the presence module (either quote style, with or without a file
  *  ending, so `export * from './sessionRunAthletes.js'` is seen; F1), and each read or writer by name. */
 const REACHES =
-  /sessionRunAthletes(\.[cm]?[jt]sx?)?['"]|\b(setRunAthletePresent|listPresentAthletes|staffPermittedAthleteIds|staffPermittedAthletes|listRunStaffNotes|createRunStaffNote|listSettledRunsForOrganization|isSessionRunningForAthleteToday|setSessionRunClass|markSessionNoShowsAbsent|describeRunClass|listStoppedComing|listOnTheFloorForStaff|setStoppedComingReachedOut|onTheFloorForFamily)\b/;
+  /sessionRunAthletes(\.[cm]?[jt]sx?)?['"]|\b(setRunAthletePresent|listPresentAthletes|staffPermittedAthleteIds|staffPermittedAthletes|listRunStaffNotes|createRunStaffNote|listSettledRunsForOrganization|isSessionRunningForAthleteToday|setSessionRunClass|markSessionNoShowsAbsent|describeRunClass|listStoppedComing|listOnTheFloorForStaff|setStoppedComingReachedOut|onTheFloorForFamily|athletesToCheckInOwnRun)\b/;
 
 /** Either table, named in a file's own text (inline SQL included). */
 const NAMES_A_TABLE = /session_run_athletes|session_staff_notes/;
@@ -75,6 +75,8 @@ const STAFF_ROUTES = [
   'app/api/pilot/session-scripts/runs/[runId]/athletes/route.ts',
   // tie_class and mark_no_shows (D4): a tie answers which of the run's marked athletes it copied.
   'app/api/pilot/session-scripts/runs/[runId]/route.ts',
+  // Ids of those in the run, or signed up for or Present in its class, on a hold or restriction (OPEN-1).
+  'app/api/pilot/session-scripts/runs/[runId]/safety-tags/route.ts',
   'app/api/pilot/session-scripts/runs/route.ts',
 ];
 
@@ -245,7 +247,7 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     expect(VALUE_IMPORT.test("import type { RunAthlete } from '@/src/server/pilot/sessionRunAthletes';")).toBe(false);
   });
 
-  it('exactly the three staff routes, the defining modules, the session-note read, the stopped-coming read and the on-the-floor read reach them, anywhere in the app', () => {
+  it('exactly the staff routes, the defining modules, the session-note read, the stopped-coming read and the on-the-floor read reach them, anywhere in the app', () => {
     expect(ALL_SOURCE.filter((file) => REACHES.test(source(file))).map(relative).sort())
       .toEqual([...STAFF_ROUTES, ...DEFINING_MODULES, ...SESSION_NOTE_READERS, ...STOPPED_COMING_READERS, ...ON_THE_FLOOR_READERS].sort());
   });
