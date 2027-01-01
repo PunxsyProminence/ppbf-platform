@@ -42,6 +42,7 @@ export const NOT_CLEARABLE: Record<string, readonly string[]> = {
   family_thread_reads: ['reader_account_id'],
   frustration_responses: ['author_account_id', 'removed_by_account_id'],
   goal_links: ['created_by_account_id', 'updated_by_account_id'],
+  improvement_drafts: ['created_by_account_id'],
   independent_executions: ['marked_by_account_id', 'withdrawn_by_account_id'],
   organization_video_policy: ['set_by_account_id'],
   parent_resources: ['created_by_account_id', 'updated_by_account_id'],
