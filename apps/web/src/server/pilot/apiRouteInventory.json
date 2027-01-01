@@ -13680,6 +13680,36 @@
     }
   },
   {
+    "id": "app/api/pilot/progression/work-readings/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/progression/work-readings",
+    "gate": "requirePrincipal + requireRole(DECISION_LOOP_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff-only readings around each piece of work on one athlete's gap or target (ALGO-IMPROVE slice 8, SHADOW_IMPROVE_DESIGN 4.1-4.2). Fields checked first; a gap is read in the signed-in gym and must be the named athlete's; then the reach check; another gym's, a deleted or an unknown athlete, or another athlete's gap, gets one 404. One read-only REPEATABLE READ snapshot; the gym's other athletes' reports judge the coach pairs only and are never returned. Dates, values and chances only: no change, average or rate. DECISION_LOOP_ROLES = coach, organization_admin, admin (shadowRoleSets.ts).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/public-interest/review/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/public-interest/review",

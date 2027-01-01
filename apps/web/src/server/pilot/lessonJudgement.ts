@@ -180,7 +180,7 @@ function strictest(answers: readonly LessonAnswer[]): LessonAnswer & Pick<Judged
  * The readings that are live. Only a coach's own revision replaces one: the same coach's, of the same athlete's same moment, and not a
  * failed capture, which has no standing to remove evidence. The write path holds a revision to most of this; the judging does not rest on it.
  */
-function liveRows(rows: readonly StoredBehaviourReading[]): readonly StoredBehaviourReading[] {
+export function liveRows(rows: readonly StoredBehaviourReading[]): readonly StoredBehaviourReading[] {
   const replaces = (id: string | null, row: StoredBehaviourReading): string => JSON.stringify([
     id, row.organization_id, row.athlete_id, row.behaviour_key, row.observer_account_id, new Date(row.observed_at).getTime(),
   ]);

@@ -179,6 +179,8 @@ const TABLE_FILES = [
 // improvementRawFacts2.ts (SHADOW_IMPROVE slice 7) takes only the writer's pure pieces, to read saved snapshots its caller
 // passes in: the evaluation check and its refusal, the review point, and two types. It reads nothing, files nothing and
 // opens no window, and nothing may import it until its caller is declared here (see its case below).
+// improvementWorkReadingsLoader.ts (SHADOW_IMPROVE slice 8) takes the lesson evaluator's one read of the reports, for the readings around
+// each piece of work; it files nothing and opens no window, and only the staff work-readings route imports it (its case below).
 const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows|Drafts)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-double-read/route.ts',
@@ -195,6 +197,7 @@ const WRITER_MODULES = [
   'src/server/pilot/behaviourDrafts.ts',
   'src/server/pilot/behaviourSampleWindows.ts',
   'src/server/pilot/improvementRawFacts2.ts',
+  'src/server/pilot/improvementWorkReadingsLoader.ts',
   'src/server/pilot/knowledgeLadderSweep.ts',
   'src/server/pilot/knowledgeLadderWriter.ts',
   'src/server/pilot/lessonEvaluator.ts',
@@ -518,6 +521,30 @@ describe('who was in a session, and notes on a run, are reached only from staff 
     const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
       ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
     expect(everywhere.filter((file) => /\bimprovementRawFacts2(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([]);
+  });
+
+  it('the work readings loader takes one read of the reports, and only the staff work-readings route imports it (SHADOW_IMPROVE slice 8)', () => {
+    const text = source(path.join(PILOT_DIR, 'improvementWorkReadingsLoader.ts'));
+    expect(text.split('\n').filter((line) => WRITER_IMPORT.test(line))).toEqual(["import { readBehaviourReadingsWithReplaced } from './behaviourObservations';"]);
+    expect(text).not.toMatch(/\b(?:import|require)\s*\(/);
+    // Every export but a type: these two, and nothing passed on from the writer.
+    const exports = Array.from(text.matchAll(/^\s*export\b(?!\s+(?:interface|type)\s).*$/gm), (match) => match[0].trim());
+    expect(exports).toEqual([
+      'export async function gapAthleteId(organizationId: string, gapId: string): Promise<string | null> {',
+      'export async function readWorkReadings(organizationId: string, athleteId: string, subject: WorkReadingsSubject): Promise<WorkReadingsAnswer | null> {',
+    ]);
+    // Its one importer anywhere, scripts and root files included, is the route; its one handler holds one role gate, the three staff roles.
+    const everywhere = [...ALL_SOURCE, ...filesUnder(path.join(WEB_DIR, 'scripts'), isSource),
+      ...fs.readdirSync(WEB_DIR).map((name) => path.join(WEB_DIR, name)).filter((file) => fs.statSync(file).isFile() && isSource(file))];
+    const route = 'app/api/pilot/progression/work-readings/route.ts';
+    expect(everywhere.filter((file) => /\bimprovementWorkReadingsLoader(\.[cm]?[jt]sx?)?['"`]/.test(source(file))).map(relative)).toEqual([route]);
+    const handler = source(path.join(WEB_DIR, route));
+    expect(handler).not.toMatch(/^export\s*(\{|\*)/m);
+    expect(Array.from(handler.matchAll(HANDLER), (match) => match[1])).toEqual(['GET']);
+    expect(Array.from(handler.matchAll(/requireRole\(\s*principal\s*,\s*\[\.\.\.([A-Z_]+)\]\s*\)/g), (match) => match[1])).toEqual(['DECISION_LOOP_ROLES']);
+    expect(handler).toContain("import { DECISION_LOOP_ROLES } from '@/src/server/pilot/shadowRoleSets';");
+    expect(source(path.join(PILOT_DIR, 'shadowRoleSets.ts')))
+      .toContain("export const DECISION_LOOP_ROLES: readonly PilotRole[] = [\n  'coach',\n  'organization_admin',\n  'admin',\n];");
   });
 
   it('the lesson evaluator takes one read of the reports from the behaviour writer, and nothing imports the evaluator', () => {
