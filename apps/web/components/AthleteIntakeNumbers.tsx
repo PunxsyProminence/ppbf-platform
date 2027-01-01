@@ -3,7 +3,8 @@
 import { useCallback, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
+import { formatCalendarDay } from '@/lib/calendarDay';
+import { gymDayIso } from '@/src/lib/gymTime';
 import { typedNumberOrText } from '@/src/shared/typedNumber';
 import {
   CANCEL_LABEL,
@@ -100,7 +101,7 @@ function Saved({ amount, targetBeside }: { amount: Amount; targetBeside: (key: N
   const wroteOn = amount.written_by === 'staff' ? gymDayIso(new Date(amount.written_at)) : null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="saved-numbers">
-      {amount.written_by === 'staff' ? <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(formatGymDateNumeric(wroteOn ?? '') ?? wroteOn ?? '')}</p> : null}
+      {amount.written_by === 'staff' ? <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(formatCalendarDay(wroteOn))}</p> : null}
       {NUMBER_BOX_KEYS.map((key) => (
         <div key={key} className="space-y-[var(--s1)]">
           <p className="t-data" style={BODY}>{NUMBER_BOX_LABELS[key]}: {amount[key] === null ? NOT_REPORTED : amount[key]}</p>
