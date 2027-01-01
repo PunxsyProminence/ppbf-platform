@@ -2,7 +2,6 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
 import { upsertOrganizationMembership } from '@/src/server/pilot/auth';
-import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
 
@@ -54,9 +53,7 @@ export async function POST(request: NextRequest) {
       throw new Error('Unsupported role');
     }
 
-    await upsertOrganizationMembership(accountId, organizationId, role, activeFlag);
-
-    await writePilotAuditEvent({
+    await upsertOrganizationMembership(accountId, organizationId, role, activeFlag, {
       event_type: 'update',
       actor_account_id: principal.accountId,
       actor_role: principal.role,
