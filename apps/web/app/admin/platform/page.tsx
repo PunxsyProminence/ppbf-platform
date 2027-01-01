@@ -605,7 +605,7 @@ export default function PlatformConsole() {
         'success',
         activeFlag
           ? `${accountId} is ${roleLabel} in ${gym}, membership on. They were signed out on every device.`
-          : `${accountId} is ${roleLabel} in ${gym}, membership off. They were signed out on every device and`
+          : `${accountId} is off in ${gym}. They were signed out on every device and`
             + ' cannot sign in until it is switched back on.',
       );
     } catch (error) {
@@ -697,8 +697,8 @@ export default function PlatformConsole() {
         const set = `Press again: set ${membershipAccountId.trim()} as ${roleLabel} in ${gym}`;
         return action === 'memberOn'
           ? `${set}, membership on, and sign them out`
-          : `${set}, membership off, and sign them out; if no other gym has them, they cannot sign in until it is`
-            + ' switched back on';
+          : `Press again: switch ${membershipAccountId.trim()} off in ${gym}, and sign them out; if no other gym has`
+            + ' them, they cannot sign in until it is switched back on';
       }
       case 'unbind':
         return `Press again: if ${unbindAccountId.trim()} has a Microsoft account linked, unlink it and sign`
@@ -1280,11 +1280,10 @@ export default function PlatformConsole() {
         <section {...sheet(onTheLine)}>
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Membership</h2>
           <p className="t-body mt-[var(--s3)]">
-            Sets one account&apos;s role in the selected gym and switches its membership on or off. When no other
-            gym has them, the account&apos;s own role and gym become these, it is switched on or off with them, and
-            they are signed out on every device. When another gym has them, only this gym&apos;s side changes, and
-            someone not in this gym yet is asked: nothing changes until they accept. Membership Off takes that
-            question back.
+            On sets one account&apos;s role in the selected gym and switches its membership on; Off changes no role.
+            When no other gym has them, this is their own gym and role, their login goes on or off with it, and they
+            are signed out on every device. When another gym has them, only this gym&apos;s side changes, and someone
+            not in this gym yet is asked: nothing changes until they accept. Membership Off takes that question back.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             <label className="field">
@@ -1334,7 +1333,7 @@ export default function PlatformConsole() {
                 onClick={(event) => pressToWrite(event, 'memberOff', () => changeMembership(false))}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {buttonLabel('memberOff', 'Set Role, Membership Off')}
+                {buttonLabel('memberOff', 'Membership Off')}
               </button>
             </div>
           </div>

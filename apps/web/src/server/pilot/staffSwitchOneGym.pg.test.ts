@@ -208,7 +208,7 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect((await db.query(`select organization_id from pilot.audit_events where entity_id = $1 and details->>'action' = 'disable_user'`, [COACH])).rows).toEqual([{ organization_id: home }]);
     const { setAccountActiveStatus } = await import('./auth');
     const visited = other(home as Gym);
-    await expect(setAccountActiveStatus(COACH, visited, true, 'platform')).rejects.toMatchObject({ code: 'RESTORE_AT_HOME_GYM' });
+    await expect(setAccountActiveStatus(COACH, visited, true, 'platform')).rejects.toMatchObject({ code: 'USE_HOME_GYM_PAGE' });
     expect((await login()).active_flag).toBe(false);
     await setAccountActiveStatus(COACH, home, true, 'platform');
     expect([(await login()).active_flag, await member(GYM_A), await member(GYM_B)]).toEqual([true, true, true]);
@@ -222,10 +222,10 @@ describe.each(BOTH)('switched off by %s', (_, gym) => {
     expect(was.slice(1)).toEqual([false, false]);
     const away = other((await login()).organization_id as Gym);
     const { setAccountActiveStatus } = await import('./auth');
-    await expect(setAccountActiveStatus(COACH, away, true, 'platform')).rejects.toThrow(/Restore it from that gym's page\. Nothing was changed/);
-    // Nor is a login cut off from the page of a gym that has let them go.
+    await expect(setAccountActiveStatus(COACH, away, true, 'platform')).rejects.toThrow(/Restore it from that gym's page, or use Gym Membership to put them in this one\. Nothing was changed/);
+    // Nor is a login cut off from the page of a gym that has let them go; he is told where.
     await flip(gym, COACH, true);
-    await expect(setAccountActiveStatus(COACH, other(gym), false, 'platform')).rejects.toThrow('Missing account_id or organization_id');
+    await expect(setAccountActiveStatus(COACH, other(gym), false, 'platform')).rejects.toThrow(/home gym is .*Disable it from that gym's page\. Nothing was changed/);
     expect([(await login()).active_flag, await member(gym), await member(other(gym))]).toEqual([true, true, false]);
   });
 
