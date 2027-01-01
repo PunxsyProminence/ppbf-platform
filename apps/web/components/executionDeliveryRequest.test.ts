@@ -61,6 +61,11 @@ describe('a correction sends only the part the coach changed', () => {
     expect(correctionDeliveryFields(stored, JAB_B, [])).toEqual({ delivered_session_days: null });
   });
 
+  test('a day swapped for another, as many as before, is a change and is sent (Overwatch 8275857099)', () => {
+    expect(correctionDeliveryFields(stored, JAB_B, ['2026-12-02', '2026-12-05'])).toEqual({ delivered_session_days: ['2026-12-02', '2026-12-05'] });
+    expect(correctionDeliveryFields(stored, JAB_B, ['2026-12-02', '2026-12-02'])).toEqual({ delivered_session_days: ['2026-12-02', '2026-12-02'] });
+  });
+
   test('on a record with neither, nothing is sent until something is picked', () => {
     expect(correctionDeliveryFields(RECORD, null, [])).toEqual({});
     expect(correctionDeliveryFields(RECORD, JAB_B, ['2026-12-31'])).toEqual({ option: JAB_B, delivered_session_days: ['2026-12-31'] });

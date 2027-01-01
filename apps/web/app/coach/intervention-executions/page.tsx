@@ -204,6 +204,15 @@ export default function InterventionExecutionsPage() {
   // never judged, reworded or matched with the record, until the coach says it is checked. One for each such save.
   const [notes, setNotes] = useState<Array<{ key: number; id: string; about: string; words: string }>>([]);
   const noteKey = useRef(0);
+  // The newest note is brought into sight once it is drawn, as it may stand above a long open form; a note taken
+  // away moves nothing (Overwatch 8275857099, 2).
+  const noteInSight = useRef(0);
+  useEffect(() => {
+    const newest = notes.length > 0 ? notes[notes.length - 1].key : 0;
+    if (newest <= noteInSight.current) return;
+    noteInSight.current = newest;
+    document.getElementById(`not-known-${newest}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [notes]);
   const slotRef = useRef<HTMLButtonElement>(null);
   const library = useDeliveryLibrary(executions.flatMap((row) => (row.option ? [`${row.option.kind} ${row.option.lineage_id}`] : [])));
 
@@ -365,9 +374,8 @@ export default function InterventionExecutionsPage() {
           // The earlier try did land, before these answers were changed. Its key is spent; a second
           // run is not made for the coach, who may only have meant to change the first.
           startKeysRef.current.delete(pair);
-          const read = await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then(() => true, () => false);
-          if (read) setErrorMessage(null);
-          else fail(NOT_REFRESHED);
+          // A read a newer one replaced clears nothing: the newer one speaks (Overwatch 8275857099, 1).
+          await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then((applied) => { if (applied) setErrorMessage(null); }, () => fail(NOT_REFRESHED));
           tell(START_ANSWERS_CHANGED);
           return;
         }
@@ -762,7 +770,7 @@ export default function InterventionExecutionsPage() {
   );
   // Fixed words (Overwatch 8258238934, 2): with its record while it is listed, over the page when it is not.
   const noteOf = (one: (typeof notes)[number]) => (
-    <div key={one.key} className="alert alert--warning" role="alert">
+    <div key={one.key} id={`not-known-${one.key}`} className="alert alert--warning" role="alert">
       <span className="alert-icon" aria-hidden="true">▲</span>
       <div className="alert-body">
         <p className="alert-title">Not known</p>
@@ -977,6 +985,8 @@ export default function InterventionExecutionsPage() {
                         <div className={slips ? s.writing : 'mt-[var(--s3)] border-t border-[color:var(--hide-800)] pt-[var(--s3)]'}>
                           {noticeHere(open) && news}
                           {failureHere(open) && failure}
+                          {/* Nothing is typed while a save is on its way (Overwatch 8258238934, 6; 8275857099, 3). */}
+                          <fieldset disabled={busy} className={slips ? s.held : 'm-0 min-w-0 border-0 p-0'}>
                           {correcting === row.execution_id && (
                             <div className={slips ? 'field' : 'field mb-[var(--s2)]'}>
                               <label className="t-label" htmlFor={`correct-reason-${row.execution_id}`}>What was wrong? (required)</label>
@@ -1083,6 +1093,7 @@ export default function InterventionExecutionsPage() {
                               )}
                             </div>
                           )}
+                          </fieldset>
                           <div className={slips ? s.acts : 'mt-[var(--s2)] flex gap-[var(--s2)]'}>
                             {correcting === row.execution_id ? (
                               <button type="button" className="btn" disabled={busy}

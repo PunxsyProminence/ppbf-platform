@@ -145,6 +145,10 @@ export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = fals
   const grab = (which: 'picked' | 'find' | 'older') => (el: HTMLElement | null) => {
     if (el && focusTo.current === which) { focusTo.current = null; el.focus(); }
   };
+  // A picker drawn anew shows no pick, so it holds none: a pick made on one drawn before is never sent from it
+  // (Overwatch 8275857099, 4).
+  const pickedFirst = useRef(onPick);
+  useEffect(() => { pickedFirst.current(undefined); }, []);
 
   const readLevels = (item: LibraryItem) => {
     const ask = ++asking.current;
@@ -197,12 +201,14 @@ export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = fals
       <div className="field">
         <label className="t-label" htmlFor={`${idPrefix}-find`}>Find a drill or workout (part of its name)</label>
         <input id={`${idPrefix}-find`} ref={grab('find')} className="input" disabled={busy} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="flex flex-wrap gap-[var(--s2)]">
         {matches.slice(0, MOST_SHOWN).map((item) => (
           <button key={`${item.kind} ${item.id}`} type="button" className="btn btn--ghost" disabled={busy}
             onClick={() => { askingOlder.current += 1; focusTo.current = 'picked'; setHead(item); setOlder(null); choose(item); }}>
             {nameOf(item, library.items)} ({item.kind})
           </button>
         ))}
+        </div>
         {matches.length > MOST_SHOWN && <p className="t-body">{matches.length - MOST_SHOWN} more match: type more of the name.</p>}
         {words && matches.length === 0 && <p className="t-body">No current drill or workout of this gym has that in its name.</p>}
       </div>
@@ -237,12 +243,14 @@ export function OptionPicker({ idPrefix, library, onPick, busy, focusFind = fals
             : (
               <fieldset>
                 <legend className="t-label">Level it was done at</legend>
+                <div className="flex flex-wrap gap-[var(--s2)]">
                 {levels.map((one) => (
                   <button key={one.scale_level} type="button" className={level === one.scale_level ? 'btn' : 'btn btn--ghost'} aria-pressed={level === one.scale_level} disabled={busy}
                     onClick={() => { setLevel(one.scale_level); onPick(optionOf(chosen, one.scale_level)); }}>
                     Level {one.scale_level}{one.is_starting_point ? ' (its starting level)' : ''}
                   </button>
                 ))}
+                </div>
               </fieldset>
             ))}
     </div>

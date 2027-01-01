@@ -65,6 +65,8 @@ interface Server {
   /** Hold the first drill list read, and the nth read of the executions after the first write, until `release()`. */
   holdFirstList?: boolean;
   holdListAfterWrite?: number | readonly number[];
+  /** A protocol to start, a start that is saved, and the executions each read gives, the last kept. */
+  lists?: object[][];
 }
 const held: Array<() => void> = [];
 const release = () => { for (const go of held.splice(0)) go(); };
@@ -86,6 +88,7 @@ async function open(look: 'old' | 'new', server: Server = {}) {
   let listReads = 0;
   let readsAfter = 0;
   let executionReads = 0;
+  const lists = server.lists && [...server.lists];
   global.fetch = jest.fn((input: unknown, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '');
     asked.push(`${init?.method ?? 'GET'} ${url} ${String(init?.body ?? '')}`);
@@ -96,6 +99,9 @@ async function open(look: 'old' | 'new', server: Server = {}) {
       if (next === 'held') return new Promise((resolve) => { held.push(() => resolve(answer({ item: run(1) }))); });
       return next === 'lost' ? Promise.reject(new TypeError('Failed to fetch')) : answer(next.body ?? {}, next.status);
     }
+    if (lists && init?.method === 'POST') return answer({ item: run(9) });
+    if (lists && url.includes('/intervention-executions')) return answer({ items: lists.length > 1 ? lists.shift()! : lists[0] });
+    if (lists && url.includes('/intervention-protocols')) return answer({ items: [{ protocol_id: 'p-1', title: 'Hands home', version: 2, athlete_id: null, status: 'active' }] });
     if (url.includes('/intervention-executions')) {
       executionReads += 1;
       const later = server.runsFrom && executionReads >= server.runsFrom.read ? server.runsFrom.rows : undefined;
@@ -1169,5 +1175,68 @@ describe('a save not known, a refusal, and Retry (Overwatch 8258238934)', () => 
       await press('Today, Dec 31, 2026'); await record();
       expect(patches[1]).toEqual({ action: 'record_delivery', execution_id: 'e-1', athlete_id: 'ath-1', expected_row_version: 'v-1b', delivered_session_days: ['2026-12-31', '2026-12-31'] });
     }
+  });
+
+  describe('the round of Overwatch 8275857099', () => {
+    const shut = [run(2, { status: 'completed', option: JAB_4_B, option_recorded_on: '2026-12-20', delivered_session_days: ['2026-12-21'] })];
+    const wasScroll = Element.prototype.scrollIntoView;
+    let inSight: Array<{ el: Element; how: unknown }> = [];
+    beforeEach(() => {
+      inSight = [];
+      Element.prototype.scrollIntoView = function scrolled(this: Element, how?: unknown) { inSight.push({ el: this, how }); };
+    });
+    afterEach(() => { Element.prototype.scrollIntoView = wasScroll; });
+    const notesInSight = () => inSight.filter((one) => one.el.id.startsWith('not-known-'));
+
+    it.each(['old', 'new'] as const)('(%s) the newest note is brought into sight when it is added; one taken away moves nothing', async (look) => {
+      await open(look, { runs: shut, writes: ['lost'] });
+      await press('Correct record'); await type('correct-reason-e-2', 'wrong one'); await press('Record correction');
+      expect(notesInSight().map((one) => [one.el.textContent, one.how])).toEqual([[expect.stringContaining('Not known whether this correction was saved.'), { block: 'nearest' }]]);
+      await press('Record correction');
+      expect(notes()).toHaveLength(2);
+      expect(notesInSight().map((one) => one.el)).toEqual([notes()[0].closest('[role="alert"]'), notes()[1].closest('[role="alert"]')]);
+      await press("I've checked it", 1);
+      await press("I've checked it");
+      expect(notes()).toHaveLength(0);
+      expect(notesInSight()).toHaveLength(2);
+    });
+
+    it.each(['old', 'new'] as const)("(%s) a lost Record's note is brought into sight too", async (look) => {
+      await open(look, { writes: ['lost'] });
+      await send();
+      expect(notesInSight().map((one) => one.el)).toEqual([notes()[0].closest('[role="alert"]')]);
+    });
+
+    it.each(['old', 'new'] as const)('(%s) nothing can be typed in a correction or a close-out while its save is on its way', async (look) => {
+      const fields = (prefix: string) => [...document.querySelectorAll<HTMLElement>(`input[id^="${prefix}"], select[id^="${prefix}"]`)];
+      await open(look, { writes: ['held'] });
+      await press('Correct record', 1); await type('correct-reason-e-2', 'wrong one');
+      expect(fields('correct-').length + fields('close-').length).toBeGreaterThan(8);
+      expect([...fields('correct-'), ...fields('close-')].filter((one) => one.matches(':disabled'))).toEqual([]);
+      await press('Record correction');
+      expect([...fields('correct-'), ...fields('close-')].filter((one) => !one.matches(':disabled'))).toEqual([]);
+      release(); await settle();
+      await press('Close out');
+      expect(fields('close-').filter((one) => one.matches(':disabled'))).toEqual([]);
+      await press('Record close-out');
+      expect(patches.map((one) => one.action)).toEqual(['correct', 'close']);
+      expect(fields('close-').length).toBeGreaterThan(5);
+      expect(fields('close-').filter((one) => !one.matches(':disabled'))).toEqual([]);
+      release(); await settle();
+    });
+
+    it.each(['old', 'new'] as const)('(%s) a record that leaves the list and comes back with its form open: the picker drawn anew holds no pick, and none is sent', async (look) => {
+      const started = async () => { await type('exec-athlete', 'ath-1'); await type('exec-protocol', 'p-1'); await press('Start execution'); };
+      await open(look, { lists: [RUNS, [RUNS[1]], RUNS] });
+      await jabB();
+      expect(screen.getByRole('button', { name: 'Pick another' })).toBeTruthy();
+      await started();
+      expect(text()).toContain('The record whose form was open is no longer on this list');
+      await started();
+      expect(document.getElementById('deliver-e-1-find')).not.toBeNull();
+      expect(screen.queryByRole('button', { name: 'Pick another' })).toBeNull();
+      await press('Today, Dec 31, 2026'); await record();
+      expect(patches).toEqual([{ action: 'record_delivery', execution_id: 'e-1', athlete_id: 'ath-1', expected_row_version: 'v-1', delivered_session_days: ['2026-12-31'] }]);
+    });
   });
 });
