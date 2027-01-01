@@ -847,9 +847,9 @@ Jason, whole message: *"Go with your recommendations, then list the steps we nee
 
 **Ruling:** the platform owner's own add waits for the person's yes, as a gym admin's does (OD-2026-12-31-001).
 
-**Applied as:** the owner's two forms, invite by email and set a membership, ask anyone who is active in another gym. Someone no gym has, or whose login is off, is set straight away as before: they could not answer. So is a role change inside a gym they are already in. That line is the lane's, not the ruling's. `GYM2_PLAN.md`, 1c.
+**Applied as:** the owner's two forms, invite by email and set a membership, ask anyone who is active in another open gym, their login switched off or not. Someone no open gym has is set straight away as before. So is a role change inside a gym they are already in. Switching off someone who is only asked takes the question back; someone in both gyms is switched off in that gym alone, as in OD-2026-12-30-001 (the whole login has its own switch). Those lines are the lane's, not the ruling's. `GYM2_PLAN.md`, 1c.
 
-**Not ruled here:** how long an unanswered invitation lasts; whether a gym is told that someone said no.
+**Not ruled here:** how long an unanswered invitation lasts; whether a gym is told that someone said no; whether a gym that had switched someone off, asked them back and was told no may still switch them on.
 
 **Status:** recorded 2026-12-31 by PR.
 
