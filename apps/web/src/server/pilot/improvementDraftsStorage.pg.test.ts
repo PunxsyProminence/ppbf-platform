@@ -1232,7 +1232,7 @@ describe('when the athlete goes', () => {
     const entry = async (org: string, kind: string, id: string, by: string, state: unknown) => (await db.query<{ id: string }>(
       `insert into pilot.shadow_audit_entries (organization_id, entity_type, entity_id, action, actor_account_id, actor_role, after_state)
        values ($1, $2, $3, 'fixture', $4, 'coach', $5::jsonb) returning audit_entry_id::text as id`,
-      [org, kind, id, by, JSON.stringify(state)])).rows[0].id;
+      [org, kind, id, by, state === null ? null : JSON.stringify(state)])).rows[0].id;
     const onFile = { medicalStatusOnFile: null, medicalStatusId: null, medicalStatusExpiresAt: null };
     // A decision with its entry (shadowDecisions.ts; no status on file, so only its id finds it), its outcome's
     // (shadowDecisionOutcomes.ts) and a staff near miss naming it (shadowNearMisses.ts); and the intervention record's
@@ -1284,11 +1284,11 @@ describe('when the athlete goes', () => {
     } });
 
     const mine = await decided(athlete);
-    // Their decisions' entries with nothing else to take out: one from before the status spread, and one whose state
-    // is not an object. Each takes a fresh id and keeps its state, and is counted.
-    const bare = [await addDecision(athlete), await addDecision(athlete)];
+    // Their decisions' entries with nothing else to take out: one from before the status spread, one whose state is
+    // not an object, and one with no state (SQL null). Each takes a fresh id and keeps its state, and is counted.
+    const bare = [await addDecision(athlete), await addDecision(athlete), await addDecision(athlete)];
     const bareIds = [await entry(ORG, 'decision', bare[0], COACH, { recommendationId: null, status: 'recorded' }),
-      await entry(ORG, 'decision', bare[1], COACH, ['not an object'])];
+      await entry(ORG, 'decision', bare[1], COACH, ['not an object']), await entry(ORG, 'decision', bare[2], COACH, null)];
     await decided(neighbour);
     await decided(athlete, OTHER_ORG);
     // The other gym's entry naming this gym's decision is that gym's, and stays.
@@ -1321,10 +1321,10 @@ describe('when the athlete goes', () => {
     expect(legalBefore).toHaveLength(3);
 
     await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, athlete]);
-    expect(await runCleanup(false)).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_shadow_audit_entries: 6 }));
+    expect(await runCleanup(false)).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_shadow_audit_entries: 7 }));
     expect(await entries()).toEqual(before);
     expect(await runCleanup(true)).toEqual(expect.objectContaining({
-      event: 'retention.cleanup.completed', shadow_audit_entries_deidentified: 6, subject_library_documents_held: 1,
+      event: 'retention.cleanup.completed', shadow_audit_entries_deidentified: 7, subject_library_documents_held: 1,
     }));
     // The held chunk still names the athlete, and no entry leads to it, or to the athlete by a decision.
     expect((await db.query('select subject_id from pilot.shadow_library_chunks where chunk_id = $1', [citation.chunkId])).rows).toEqual([{ subject_id: athlete }]);

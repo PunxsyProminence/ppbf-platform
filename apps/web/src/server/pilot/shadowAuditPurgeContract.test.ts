@@ -13,8 +13,9 @@
  * (nested object literals by their own keys, a `.map()` by the keys of the
  * object it returns, a spread by its name) and the expressions it takes its
  * entity id, actor and actor's role from; readMedicalStatusOnFile's returned keys,
- * which are spread into entries as `onFile`; and every literal that inserts
- * into, updates or deletes from the table. The helper is found by its name,
+ * which are spread into entries as `onFile`; every literal that inserts
+ * into, updates or deletes from the table; and what an update there sets,
+ * so the purge's fresh id for a decision entry stays random (8283870291). The helper is found by its name,
  * called alone or as a property (`mod.writeShadowAuditEntry`); an import of it
  * under another name fails the test. A call that passes its state in a
  * variable is recorded as that variable's name, which would have to be added
@@ -74,6 +75,7 @@ function scan(file: string, text: string) {
   const entries: string[] = [];
   const onFile: string[] = [];
   const writes: string[] = [];
+  const sets: string[] = [];
   const aliases: string[] = [];
   const visit = (node: ts.Node) => {
     const callee = ts.isCallExpression(node) ? node.expression : null;
@@ -108,11 +110,14 @@ function scan(file: string, text: string) {
       for (const match of node.text.matchAll(/\b(insert\s+into|update|delete\s+from)\s+pilot\.shadow_audit_entries\b/gi)) {
         writes.push(`${path.relative(WEB_ROOT, file)}: ${match[1].toLowerCase().replace(/\s+/g, ' ')}`);
       }
+      for (const match of node.text.matchAll(/\bupdate\s+pilot\.shadow_audit_entries\b[\s\S]*?\bset\b([\s\S]*?)(?:\bfrom\b|\bwhere\b|$)/gi)) {
+        sets.push(`${path.relative(WEB_ROOT, file)}: ${match[1].trim().replace(/\s+/g, ' ')}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(parseSource(file, text));
-  return { entries, onFile, writes, aliases };
+  return { entries, onFile, writes, sets, aliases };
 }
 
 const F2 = '{draftId, generatedBy, modelUsed, requestedByAccountId, sourceFormulaResultId, sourceComputedAt, inputObservationIds, '
@@ -174,6 +179,7 @@ describe("what SHADOW's decision log keeps, for the purge", () => {
     expect(scan('g.ts', "writeShadowAuditEntry(c, { entityId: row.id, actorRole: who.role, afterState: { e: xs.map(({ f }) => ({ f, g: 1 })), h: xs.map((x) => x.i) } });").entries)
       .toEqual(['entityId row.id; actorRole who.role; afterState {e: [{f, g}], h: [x.i]}']);
     expect(scan('f.ts', "import { writeShadowAuditEntry as log } from './shadowAuditEntries';").aliases).toEqual(['writeShadowAuditEntry as log']);
+    expect(scan('h.mjs', "q(`update pilot.shadow_audit_entries e\n  set a = 1,\n  b = f(x) from t where y`);").sets).toEqual(['h.mjs: a = 1, b = f(x)']);
   });
 
   test(`each writer keeps what the purge knows; if this fails, ${CHECK}`, () => {
@@ -193,5 +199,11 @@ describe("what SHADOW's decision log keeps, for the purge", () => {
       'src/server/pilot/shadowAuditEntries.ts: insert into',
     ]);
     expect(found.flatMap((row) => row.aliases)).toEqual([]);
+  });
+
+  test(`the purge sets only the kept state and, for a decision entry, a random id; if this fails, ${CHECK}`, () => {
+    expect(found.flatMap((row) => row.sets)).toEqual([
+      'scripts/pilot-cleanup-deleted-data.mjs: after_state = t.kept, entity_id = case when t.renamed then gen_random_uuid()::text else e.entity_id end',
+    ]);
   });
 });
