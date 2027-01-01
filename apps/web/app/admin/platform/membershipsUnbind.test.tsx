@@ -163,9 +163,9 @@ describe('Gym Membership', () => {
   test('the section says what the write does, including what it leaves alone, and nothing more', async () => {
     mountDesk();
     await chooseGym();
-    expect(membership().getByText(/^Sets one account/).textContent).toBe(
-      'Sets one account\'s role in the selected gym and switches its membership on or off. When no other gym has'
-        + ' them, the account\'s own role and gym become these, it is switched on or off with them, and they are signed'
+    expect(membership().getByText(/^On sets one account/).textContent).toBe(
+      'On sets one account\'s role in the selected gym and switches its membership on; Off changes no role. When no'
+        + ' other gym has them, this is their own gym and role, their login goes on or off with it, and they are signed'
         + ' out on every device. When another gym has them, only this gym\'s side changes, and someone not in this gym'
         + ' yet is asked: nothing changes until they accept. Membership Off takes that question back.',
     );
@@ -239,8 +239,8 @@ describe('Gym Membership', () => {
     mountDesk(() => jsonResponse({ ok: true, ...answer }));
     await chooseGym();
     fillMembership('acct-7');
-    fireEvent.click(membership().getByRole('button', { name: `Set Role, Membership ${way}` }));
-    fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
+    fireEvent.click(membership().getByRole('button', { name: way === 'On' ? 'Set Role, Membership On' : 'Membership Off' }));
+    fireEvent.click(membership().getByRole('button', { name: /^Press again: (set|switch) acct-7/ }));
     expect((await screen.findByRole('status')).textContent).toContain(said);
     if (!('login_off' in answer)) expect(screen.getByRole('status')).not.toHaveTextContent(/every device|cannot sign in/);
   });
@@ -251,7 +251,7 @@ describe('Gym Membership', () => {
     fillMembership('acct-7');
 
     expect(membership().getByRole('button', { name: 'Set Role, Membership On' })).toBeDisabled();
-    expect(membership().getByRole('button', { name: 'Set Role, Membership Off' })).toBeDisabled();
+    expect(membership().getByRole('button', { name: 'Membership Off' })).toBeDisabled();
   });
 
   test('with no account ID a press arms nothing and sends nothing', async () => {
@@ -275,13 +275,13 @@ describe('Gym Membership', () => {
         'acct-7 is Coach in Punxsy Prominence, membership on. They were signed out on every device.',
     },
     {
-      button: 'Set Role, Membership Off',
+      button: 'Membership Off',
       armed:
-        'Press again: set acct-7 as Coach in Punxsy Prominence, membership off, and sign them out;'
+        'Press again: switch acct-7 off in Punxsy Prominence, and sign them out;'
         + ' if no other gym has them, they cannot sign in until it is switched back on',
       sent: { organization_id: 'org-punxsy', account_id: 'acct-7', role: 'coach', active_flag: false },
       done:
-        'acct-7 is Coach in Punxsy Prominence, membership off. They were signed out on every device and cannot'
+        'acct-7 is off in Punxsy Prominence. They were signed out on every device and cannot'
         + ' sign in until it is switched back on.',
     },
   ];
@@ -369,11 +369,11 @@ describe('Gym Membership', () => {
     const { posts } = mountDesk();
     await chooseGym();
     fillMembership('acct-7', 'coach');
-    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership Off' }));
+    fireEvent.click(membership().getByRole('button', { name: 'Membership Off' }));
 
     fillMembership('acct-8');
 
-    expect(membership().getByRole('button', { name: 'Set Role, Membership Off' })).toBeInTheDocument();
+    expect(membership().getByRole('button', { name: 'Membership Off' })).toBeInTheDocument();
     expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(0);
   });
 
@@ -400,12 +400,12 @@ describe('Gym Membership', () => {
     await chooseGym();
     fillMembership('acct-7', 'coach');
     fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
-    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership Off' }));
+    fireEvent.click(membership().getByRole('button', { name: 'Membership Off' }));
 
     expect(membership().getByRole('button', { name: 'Set Role, Membership On' })).toBeInTheDocument();
     expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(0);
 
-    fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7 as Coach in Punxsy Prominence, membership off/ }));
+    fireEvent.click(membership().getByRole('button', { name: /^Press again: switch acct-7 off in Punxsy Prominence/ }));
     await waitFor(() => expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(1));
     expect(postsTo(posts, MEMBERSHIPS)[0].body).toEqual(expect.objectContaining({ active_flag: false }));
   });

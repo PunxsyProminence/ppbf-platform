@@ -198,7 +198,7 @@ export async function setMembershipOrAsk(
     });
     if (activeFlag && role === 'volunteer') {
       await withTransaction(async (client) => {
-        const login = await client.query<{ login_email: string | null }>('select lower(login_email) as login_email from pilot.accounts where account_id = $1', [accountId]);
+        const login = await client.query<{ login_email: string | null }>('select lower(login_email) as login_email from pilot.accounts where account_id = $1 for no key update', [accountId]);
         await putOnVolunteerRoster(client, organizationId, accountId, login.rows[0]?.login_email ?? accountId);
       });
     }

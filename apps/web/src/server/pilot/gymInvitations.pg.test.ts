@@ -601,15 +601,41 @@ describe('the platform owner adds someone another gym has (OD-2026-12-31-002)', 
       expect([await seat(COACH, GYM_A), await login()]).toEqual([{ role: 'coach', active_flag: false }, { role: 'staff', organization_id: GYM_B, active_flag: true }]);
     });
 
-    test('in the only gym they have, switches the login off, as before', async () => {
-      expect(await off({ organization_id: GYM_A })).toMatchObject({ status: 200, body: { this_gym_only: false } });
-      expect(await login()).toEqual({ ...AT_HOME, active_flag: false });
+    test('in the only gym they have, switches the login off, and nothing else', async () => {
+      await signIn(COACH, 'microsoft');
+      // The form's role is not taken: back on with Account Status, they would return to it.
+      expect(await off({ organization_id: GYM_A, role: 'organization_admin' })).toMatchObject({ status: 200, body: { this_gym_only: false, login_off: true } });
+      expect([await login(), await seat(COACH, GYM_A)]).toEqual([{ ...AT_HOME, active_flag: false }, { role: 'coach', active_flag: false }]);
+      // Ended, not only shut: switched back on, an old device is not signed in again.
+      expect((await db.query('select 1 from pilot.session_tokens where account_id = $1 and revoked_at is null', [COACH])).rows).toEqual([]);
+    });
+
+    test('does not move the home gym to the one being ended', async () => {
+      const { setAccountActiveStatus } = await import('./auth');
+      await given(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'organization_admin', true)`, [COACH, GYM_B]);
+      await setAccountActiveStatus(COACH, GYM_A, false, 'platform');
+      expect(await off()).toMatchObject({ status: 200, body: { this_gym_only: false } });
+      expect([await login(), (await seat())?.active_flag]).toEqual([{ ...AT_HOME, active_flag: false }, false]);
+      // So restoring puts them back in their own gym, and in no other.
+      await setAccountActiveStatus(COACH, GYM_A, true, 'platform');
+      expect([await login(), (await seat())?.active_flag]).toEqual([AT_HOME, false]);
     });
   });
 
   test.each([['by email', byEmail], ['by login', byLogin]])('%s: a volunteer no open gym has is added with their line on the roster, once', async (_how, add) => {
     await given('update pilot.organization_memberships set active_flag = false where account_id = $1', [COACH]);
-    for (let round = 0; round < 2; round += 1) expect((await add('volunteer')).status).toBe(200);
+    // Twice at once, both held just before the line is written, and then again.
+    const token = await owner();
+    await db.query('begin');
+    await db.query('lock table pilot.volunteers in share mode');
+    const both = Promise.all([add('volunteer', {}, token), add('volunteer', {}, token)]);
+    for (let waiting = 0, tries = 0; waiting < 2 && tries < 200; tries += 1) {
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      waiting = (await db.query(`select 1 from pg_stat_activity where wait_event_type = 'Lock'`)).rowCount ?? 0;
+    }
+    await db.query('commit');
+    expect((await both).map(({ status }) => status)).toEqual([200, 200]);
+    expect((await add('volunteer')).status).toBe(200);
     expect((await db.query('select full_name, status, active_flag from pilot.volunteers where account_id = $1 and organization_id = $2', [COACH, GYM_B])).rows)
       .toEqual([{ full_name: EMAIL, status: 'pending', active_flag: false }]);
   });

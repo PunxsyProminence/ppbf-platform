@@ -1723,21 +1723,26 @@ export async function setAccountActiveStatus(
       // pressed at their home only: it switches the seat there on as well, and
       // from another page that would be a seat nobody pressed, in a gym that
       // may have switched them off itself.
-      const account = await client.query<{ role: PilotRole; organization_id: string }>(
-        `select role, organization_id from pilot.accounts
-          where account_id = $1 and (organization_id = $2
-             or exists (select 1 from pilot.organization_memberships where account_id = $1 and organization_id = $2 and (active_flag or $3::boolean)))
-            for no key update`,
-        [accountId, pressedIn, activeFlag],
+      const account = await client.query<{ role: PilotRole; organization_id: string; on_here: boolean }>(
+        `select a.role, a.organization_id,
+                exists (select 1 from pilot.organization_memberships m
+                         where m.account_id = a.account_id and m.organization_id = $2 and m.active_flag) as on_here
+           from pilot.accounts a
+          where a.account_id = $1 and (a.organization_id = $2
+             or exists (select 1 from pilot.organization_memberships m where m.account_id = a.account_id and m.organization_id = $2))
+            for no key update of a`,
+        [accountId, pressedIn],
       );
       organizationId = account.rows[0]?.organization_id ?? pressedIn;
-      if (activeFlag && organizationId !== pressedIn) {
+      if (organizationId !== pressedIn && (activeFlag || !account.rows[0].on_here)) {
         const home = await client.query<{ organization_name: string }>(
           'select organization_name from pilot.organizations where organization_id = $1', [organizationId],
         );
         throw new ConflictError(
-          `Conflict: this login's home gym is ${home.rows[0]?.organization_name ?? organizationId}. Restore it from that gym's page. Nothing was changed.`,
-          'RESTORE_AT_HOME_GYM',
+          `Conflict: this login's home gym is ${home.rows[0]?.organization_name ?? organizationId}. ${activeFlag
+            ? 'Restore it from that gym\'s page, or use Gym Membership to put them in this one.'
+            : 'Disable it from that gym\'s page.'} Nothing was changed.`,
+          'USE_HOME_GYM_PAGE',
         );
       }
       const membership = await client.query<{ role: PilotRole }>(
@@ -1963,7 +1968,6 @@ export async function upsertOrganizationMembership(
             [accountId, organizationId],
           );
         } else {
-          // Their role here stays as it was: it is what they had, for the record and for a way back.
           await leaveHomeGym(client, accountId, organizationId, elsewhere);
           await endUseOfGym(client, accountId, organizationId);
         }
@@ -1971,6 +1975,28 @@ export async function upsertOrganizationMembership(
         if (audit) await writePilotAuditEvent({ ...audit, details: { ...audit.details, this_gym_only: true } }, client);
         return { thisGymOnly: true, loginOff: !seat.login_on };
       }
+    }
+
+    if (!activeFlag) {
+      // Nobody else has them, so the login goes off with the place. Nothing but
+      // on and off: not the role, which they would come back to, nor the home
+      // gym, which is where the login is restored from.
+      await client.query(
+        'update pilot.organization_memberships set active_flag = false, updated_at = now() where account_id = $1 and organization_id = $2',
+        [accountId, organizationId],
+      );
+      const off = await client.query(
+        `update pilot.accounts a set active_flag = false, updated_at = now()
+          where account_id = $1 and not ${accountDeletedSql('a')} returning account_id`,
+        [accountId],
+      );
+      if (off.rows.length === 0) {
+        await refuseIfLoginDeleted(client, accountId, null);
+        throw new Error('Missing account_id');
+      }
+      await revokeAllSessionsForAccountTx(client, accountId);
+      if (audit) await writePilotAuditEvent(audit, client);
+      return { thisGymOnly: false, loginOff: true };
     }
 
     await client.query(
@@ -2018,7 +2044,7 @@ export async function upsertOrganizationMembership(
     // assigned here.
     await revokeAllSessionsForAccountTx(client, accountId);
     if (audit) await writePilotAuditEvent(audit, client);
-    return { thisGymOnly: false, loginOff: !activeFlag };
+    return { thisGymOnly: false, loginOff: false };
   });
 }
 
