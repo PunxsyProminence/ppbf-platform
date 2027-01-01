@@ -379,12 +379,60 @@ function namePattern(names, gymWide = false) {
   return `\\m(${[...parts].sort((a, b) => b.length - a.length).join('|')})\\M`;
 }
 
-async function deleteShadowOperationalRows(client, tables, accountIds) {
+/**
+ * The login one gym's closed side came from (loginLeavesGym.ts closedSideOfSql),
+ * or null for an ordinary login, or once that login is gone. Refused when the
+ * person is in that gym again: what they wrote before and since cannot be told apart.
+ */
+async function loginThatLivesOn(client, accountId, organizationId) {
+  const found = (await client.query(
+    `select o.account_id,
+            exists (select 1 from pilot.organization_memberships m where m.account_id = o.account_id and m.organization_id = $2)
+              or exists (select 1 from pilot.parents p where p.account_id = o.account_id and p.organization_id = $2) as here_again
+       from pilot.accounts o where $1 like 'closed-' || md5(o.account_id) || '-%'`,
+    [accountId, organizationId],
+  )).rows[0];
+  if (found?.here_again) throw Object.assign(new Error('the person is in this gym again'), { constraint: 'person_here_again' });
+  return found?.account_id ?? null;
+}
+
+/**
+ * What deleting an account row does to the rows that name it, done to one gym's
+ * rows for a login that lives on: each foreign key's own rule, read from the
+ * catalog, so a new table is covered on the day it is added. A rule that would
+ * have refused the ordinary deletion refuses here too, and the caller's savepoint
+ * puts everything back.
+ */
+async function purgeOneGymsSide(client, accountId, organizationId) {
+  const rules = (await client.query(
+    `select c.conname, format('%I.%I', n.nspname, r.relname) as "table", format('%I', a.attname) as "column", c.confdeltype as rule
+       from pg_constraint c
+       join pg_class r on r.oid = c.conrelid
+       join pg_namespace n on n.oid = r.relnamespace
+       join lateral unnest(c.conkey, c.confkey) as k(here, there) on true
+       join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.here
+       join pg_attribute f on f.attrelid = c.confrelid and f.attnum = k.there and f.attname = 'account_id'
+      where c.contype = 'f' and c.confrelid = 'pilot.accounts'::regclass
+        and exists (select 1 from pg_attribute o where o.attrelid = c.conrelid and o.attname = 'organization_id' and not o.attisdropped)
+      order by c.confdeltype = 'n', r.relname, a.attname`,
+  )).rows;
+  for (const { conname, table, column, rule } of rules) {
+    const theirs = `where organization_id = $1 and ${column} = $2`;
+    const params = [organizationId, accountId];
+    if (rule === 'c') await client.query(`delete from ${table} ${theirs}`, params);
+    else if (rule === 'n') await client.query(`update ${table} set ${column} = null ${theirs}`, params);
+    else if ((await client.query(`select 1 from ${table} ${theirs} limit 1`, params)).rowCount) {
+      throw Object.assign(new Error('a row of that gym still names the login'), { constraint: conname });
+    }
+  }
+}
+
+async function deleteShadowOperationalRows(client, tables, accountIds, organizationId = null) {
   const counts = { shadowProfiles: 0, shadowJobs: 0, shadowBuckets: 0, shadowSnapshots: 0 };
   if (accountIds.length === 0) return counts;
   for (const [table, key] of SHADOW_OPERATIONAL_TABLES) {
     if (!tables[key]) continue;
-    const deleted = await client.query(`delete from pilot.${table} where account_id = any($1::text[])`, [accountIds]);
+    const deleted = await client.query(`delete from pilot.${table} where account_id = any($1::text[]) and ($2::text is null or organization_id = $2)`, [accountIds, organizationId]);
     counts[key] += deleted.rowCount ?? 0;
   }
   return counts;
@@ -1310,7 +1358,7 @@ async function deidentifyShadowChatAudit(client, tables, people) {
   const subjects = new Map();
   for (const person of people) {
     for (const accountId of person.accountIds) {
-      const entry = logins.get(accountId) ?? { accountId, token: person.token, names: [] };
+      const entry = logins.get(accountId) ?? { accountId, token: person.token, names: [], onlyGym: person.onlyGym ?? null };
       entry.names.push(...person.names);
       logins.set(accountId, entry);
     }
@@ -1335,10 +1383,12 @@ async function deidentifyShadowChatAudit(client, tables, people) {
     subjectRows.map((row) => row.athleteId),
     subjectRows.map((row) => row.token),
     subjectRows.map((row) => row.pattern),
+    loginRows.map((row) => row.onlyGym),
   ];
   const matched = `
     from pilot.shadow_chat_audit a2
-    left join unnest($1::text[], $2::text[], $3::text[]) as l(account_id, token, pattern) on l.account_id = a2.user_id
+    left join unnest($1::text[], $2::text[], $3::text[], $8::text[]) as l(account_id, token, pattern, only_gym)
+      on l.account_id = a2.user_id and (l.only_gym is null or l.only_gym = a2.organization_id)
     left join unnest($4::text[], $5::text[], $6::text[], $7::text[]) as s(organization_id, athlete_id, token, pattern)
       on s.organization_id = a2.organization_id and s.athlete_id = a2.athlete_id
     where l.account_id is not null
@@ -2158,6 +2208,12 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
   for (const accountId of accountIds) {
     await client.query('savepoint purge_account');
     try {
+      // Its closed side in another gym is purged first (the order above); if that
+      // one was refused, this login waits: its email is still to be cleared there.
+      const closedSide = await client.query(
+        `select 1 from pilot.accounts c where c.account_id like 'closed-' || md5($1) || '-%' limit 1`, [accountId],
+      );
+      if (closedSide.rowCount) throw Object.assign(new Error('its closed side in another gym was not purged'), { constraint: 'closed_side_remains' });
       // Read before the guardian record and its links go (SHADOW_OPERATIONAL_TABLES):
       // the guardian's names, and the children whose turns those names must leave.
       const guardianNames = tables.shadowChatAudit || tables.deidentifyKeys || tables.behaviourObservations
@@ -2165,6 +2221,14 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
           `select full_name as name from pilot.parents where account_id = $1
            union all
            select login_email from pilot.accounts where account_id = $1 and login_email is not null
+           union all
+           -- One gym's closed side of a login another gym still uses holds no
+           -- email (loginLeavesGym.ts closedSideOfSql): that login's, and the record's.
+           select o.login_email from pilot.accounts o
+            where $1 like 'closed-' || md5(o.account_id) || '-%' and o.login_email is not null
+           union all
+           select p.email from pilot.parents p
+            where p.account_id = $1 and $1 ~ '^closed-[0-9a-f]{32}-' and p.email is not null
            ${tables.profiles ? `union all
            select display_nickname from pilot.account_profiles
             where account_id = $1 and display_nickname is not null` : ''}`,
@@ -2173,6 +2237,11 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
         : [];
       const guardianGym = (await client.query('select organization_id from pilot.accounts where account_id = $1', [accountId]))
         .rows[0]?.organization_id ?? null;
+      // One gym's closed side: what the person wrote or read in that gym names the
+      // login that lives on, so both ids are purged, in that gym only.
+      const livesOn = await loginThatLivesOn(client, accountId, guardianGym);
+      const logins = livesOn ? [accountId, livesOn] : [accountId];
+      const onlyGym = livesOn ? guardianGym : null;
       // Their guardian record ids, while the record exists (deleteShadowEvents).
       // `par-<account>` is how a guardian record id is minted, but a record
       // moved to a new login keeps its id (guardianLoginMove.ts): then it is
@@ -2275,15 +2344,19 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       // The guardian's SHADOW memory corrections: deleted here rather than left
       // to the account foreign key's cascade, so the audit row can count them.
       const corrections = tables.corrections
-        ? await client.query('delete from pilot.shadow_chat_memory_corrections where account_id = $1', [accountId])
+        ? await client.query(
+          'delete from pilot.shadow_chat_memory_corrections where account_id = any($1::text[]) and ($2::text is null or organization_id = $2)',
+          [logins, onlyGym],
+        )
         : { rowCount: 0 };
       // The guardian's SHADOW rows (SHADOW_OPERATIONAL_TABLES): their own turns
       // only; a turn about their child is tokened by the child's purge.
-      const shadowHere = await deleteShadowOperationalRows(client, tables, [accountId]);
+      const shadowHere = await deleteShadowOperationalRows(client, tables, logins, onlyGym);
       Object.assign(shadowHere, await deidentifyShadowChatAudit(client, tables, [{
         organizationId: guardianGym,
         token: anonymousToken(),
-        accountIds: [accountId],
+        accountIds: logins,
+        onlyGym,
         subjects: guardianChildren.map((child) => ({ ...child, token: null })),
         names: guardianNames,
       }]));
@@ -2293,11 +2366,11 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const feedbackToken = anonymousToken();
       const receiptToken = anonymousToken();
       Object.assign(shadowHere, await deidentifyFlaggedConversations(
-        client, tables, [accountId], null, receiptToken, guardianNames,
+        client, tables, logins, onlyGym, receiptToken, guardianNames,
       ));
-      Object.assign(shadowHere, await deidentifyFeedbackNotes(client, tables, [accountId], feedbackToken, null));
+      Object.assign(shadowHere, await deidentifyFeedbackNotes(client, tables, logins, feedbackToken, onlyGym));
       Object.assign(shadowHere, await deidentifyLoginShadowRows(
-        client, tables, [accountId], feedbackToken, receiptToken, null,
+        client, tables, logins, feedbackToken, receiptToken, onlyGym,
       ));
       // The guardian's own unanswered SHADOW questions (F-054), by the account
       // that filed them: a parent's words about their child are the parent's
@@ -2307,16 +2380,17 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
           `delete from pilot.shadow_research_requirements
             where source_event_name = 'shadow_unanswered_question'
               and source_entity_type = 'shadow_asker_question'
-              and created_by_account_id = $1`,
-          [accountId],
+              and created_by_account_id = any($1::text[]) and ($2::text is null or organization_id = $2)`,
+          [logins, onlyGym],
         )
         : { rowCount: 0 };
       Object.assign(shadowHere, await scrubGymNotes(client, tables, guardianGym, guardianNames));
       const guardianRefs = {
-        organizationId: null, accountIds: [accountId], athleteId: null, parentIds: guardianParentIds, recordIds: [],
+        organizationId: onlyGym, accountIds: logins, athleteId: null, parentIds: guardianParentIds, recordIds: [],
       };
       shadowHere.shadowEventsDeleted = await deleteShadowEvents(client, tables, guardianRefs);
       shadowHere.shadowTelemetryDeleted = await deleteShadowTelemetry(client, tables, guardianRefs);
+      if (livesOn) await purgeOneGymsSide(client, livesOn, onlyGym);
       await client.query('delete from pilot.accounts where account_id = $1', [accountId]);
       await client.query('release savepoint purge_account');
       accountsDeleted += 1;
@@ -2442,13 +2516,20 @@ async function main() {
       `select to_regclass('pilot.shadow_human_review_queue') is not null as present`,
     )).rows[0].present;
     const flaggedGuardianSql = reviewQueue
-      ? `exists (select 1 from pilot.shadow_human_review_queue q where q.account_id = a.account_id)`
+      // Or, for one gym's closed side of a login another gym still uses, a flag
+      // from this gym on that login (loginLeavesGym.ts closedSideOfSql).
+      ? `exists (select 1 from pilot.shadow_human_review_queue q
+                  where q.account_id = a.account_id
+                     or (q.organization_id = a.organization_id and a.account_id like 'closed-' || md5(q.account_id) || '-%'))`
       : 'false';
     const expiredAccounts = await client.query(
       `select a.account_id from pilot.accounts a
         where a.deleted_at is not null and a.deleted_at < (now() - ${ACCOUNT_RETENTION})
           and a.role = 'parent'
-          and (a.deleted_at < (now() - ${SAFEGUARDING_CHAT_RETENTION}) or not ${flaggedGuardianSql})`,
+          and (a.deleted_at < (now() - ${SAFEGUARDING_CHAT_RETENTION}) or not ${flaggedGuardianSql})
+        -- One gym's closed side first: its name scrub reads the email of the
+        -- login it came from, which can be due in the same run.
+        order by a.account_id ~ '^closed-[0-9a-f]{32}-' desc, a.account_id`,
     );
     // Reported in every mode so a held guardian is never invisible: due by the
     // one-year window, not removed, and why.

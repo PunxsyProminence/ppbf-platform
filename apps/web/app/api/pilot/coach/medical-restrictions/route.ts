@@ -215,8 +215,10 @@ export async function POST(request: NextRequest) {
         actorRole,
         requestKey,
       });
+      // Saved without an incident that is not this gym's, and said so.
+      const dropped = linkedIncidentId && !row.linked_incident_id ? { dropped: ['linked_incident_id'] } : {};
       return NextResponse.json(
-        { ok: true, restriction: withState(row, today), ...(replayed ? { replayed: true } : {}) },
+        { ok: true, restriction: withState(row, today), ...dropped, ...(replayed ? { replayed: true } : {}) },
         { status: 201, headers: NO_STORE },
       );
     }

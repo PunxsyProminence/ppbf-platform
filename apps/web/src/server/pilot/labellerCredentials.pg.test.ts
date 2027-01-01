@@ -455,15 +455,20 @@ describe('clearing a labelling PIN', () => {
     const accountId = await seedAccount('coach');
     await setOwnLabellerCredential({ organizationId: ORG_ID, accountId, displayName: `Admin-cleared ${accountId}`, pin: '2580' });
 
-    // A coach at home signs in with a magic link, which does not fit an admin
-    // session: resolvePrincipal resolves that session here to nobody.
+    // A coach at home may run this gym on a Microsoft sign-in (auth.ts
+    // visitingSessionFits), and then clears like any other admin of it. Not a
+    // login that has no such sign-in.
     const coachHomeAdminHere = await seedAccount('coach', OTHER_ORG_ID);
     await client.query(
       `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'organization_admin', true)`,
       [coachHomeAdminHere, ORG_ID],
     );
+    await client.query(`update pilot.accounts set auth_provider = 'ppbf_local' where account_id = $1`, [coachHomeAdminHere]);
     expect(await codeOf(clearLabellerCredential({ organizationId: ORG_ID, actorAccountId: coachHomeAdminHere, accountId })))
       .toBe('LABELLER_CLEAR_NOT_ALLOWED');
+    await client.query(`update pilot.accounts set auth_provider = 'microsoft' where account_id = $1`, [coachHomeAdminHere]);
+    expect(await clearLabellerCredential({ organizationId: ORG_ID, actorAccountId: coachHomeAdminHere, accountId })).toBe(true);
+    await setOwnLabellerCredential({ organizationId: ORG_ID, accountId, displayName: `Admin-cleared ${accountId}`, pin: '2580' });
 
     // A board member at home signs in with Microsoft, which does.
     const boardHomeAdminHere = await seedAccount('board', OTHER_ORG_ID);
@@ -475,13 +480,17 @@ describe('clearing a labelling PIN', () => {
     expect(await getOwnLabellerCredential(ORG_ID, accountId)).toBeNull();
   });
 
-  it('a coach at home who is an admin here cannot set one here: the credential does not fit the membership', async () => {
+  it('a coach at home who is an admin here sets one here, like any admin of this gym; a coach whose seat in their own home gym says admin does not', async () => {
     const accountId = await seedAccount('coach', OTHER_ORG_ID);
     await client.query(
       `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'organization_admin', true)`,
       [accountId, ORG_ID],
     );
-    expect(await codeOf(setOwnLabellerCredential({ organizationId: ORG_ID, accountId, displayName: `Admin here ${accountId}`, pin: '2580' })))
+    await setOwnLabellerCredential({ organizationId: ORG_ID, accountId, displayName: `Admin here ${accountId}`, pin: '2580' });
+    expect(await getOwnLabellerCredential(ORG_ID, accountId)).not.toBeNull();
+    const mismatched = await seedAccount('coach');
+    await client.query(`update pilot.organization_memberships set role = 'organization_admin' where account_id = $1`, [mismatched]);
+    expect(await codeOf(setOwnLabellerCredential({ organizationId: ORG_ID, accountId: mismatched, displayName: `Not here ${mismatched}`, pin: '2580' })))
       .toBe('LABELLER_NOT_ELIGIBLE');
   });
 

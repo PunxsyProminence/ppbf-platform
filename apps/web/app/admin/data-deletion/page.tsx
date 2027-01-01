@@ -104,8 +104,11 @@ function count(value: number | undefined): string {
   return typeof value === 'number' ? String(value) : NOT_REPORTED;
 }
 
+// "This gym": a guardian's login that another gym uses goes on working there
+// (OD-2026-12-28-002). The screen says the same either way, so it does not
+// tell this gym about the other.
 function loginLine(accounts: number | undefined): string {
-  if (accounts === 1) return 'closed and signed out everywhere';
+  if (accounts === 1) return 'closed for this gym, and signed out of it';
   if (accounts === 0) return 'had no login';
   return NOT_REPORTED;
 }
@@ -257,9 +260,9 @@ function DataDeletionScreen() {
           <p className="t-eyebrow">Members &amp; staff</p>
           <h1 className="t-command" style={{ fontSize: 'var(--t-2xl)' }}>Data Deletion</h1>
           <p className="t-body max-w-3xl">
-            Marks one athlete or one guardian account in your gym deleted. Their login closes and
-            anyone signed in as them is signed out at once. Nothing is permanently removed from this
-            screen.
+            Marks one athlete or one guardian account in your gym deleted. Their login
+            closes for this gym and anyone signed in to it as them is signed out at once. Nothing is
+            permanently removed from this screen.
           </p>
         </header>
 
@@ -381,8 +384,9 @@ function DataDeletionScreen() {
                   ) : (
                     <>
                       <li className="border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)]">
-                        The guardian account is marked deleted, their login is closed, and anyone
-                        signed in as them is signed out.
+                        The guardian is marked deleted in this gym, their login no longer opens it, and
+                        anyone signed in to it as them is signed out. If another gym uses the same login,
+                        it goes on working there.
                       </li>
                       <li className="border-l-2 border-[color:var(--brass-700)] pl-[var(--s3)]">
                         Any linked child with no other guardian is withdrawn at the same moment: the

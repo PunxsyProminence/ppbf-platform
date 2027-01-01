@@ -20,6 +20,8 @@ jest.mock('@/src/server/pilot/entities', () => ({
   getSessionAthleteId: jest.fn(),
   upsertCoachReview: jest.fn(),
 }));
+// Proven on a real database in gymReferences.pg.test.ts and gymWriteIsolation.pg.test.ts.
+jest.mock('@/src/server/pilot/gymReferences', () => ({ assertCoachOfGym: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/src/server/pilot/validation', () => ({ validateCoachReviewPayload: jest.fn() }));
 

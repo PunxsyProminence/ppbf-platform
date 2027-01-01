@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne, withTransaction } from './db';
+import { assertRecordsOfGym } from './gymReferences';
 
 // pilot.local_findings, pilot.local_finding_tier_history and
 // pilot.v_evidence_combined are owned by
@@ -127,6 +128,9 @@ export interface RaiseLocalFindingInput {
  * advanceLocalFindingTier's job, never this function's.
  */
 export async function raiseLocalFinding(input: RaiseLocalFindingInput): Promise<LocalFindingRow> {
+  await assertRecordsOfGym(input.organizationId, 'an activity', input.supportingActivityIds ?? [], 'supporting_activity_ids');
+  await assertRecordsOfGym(input.organizationId, 'an assessment', input.supportingAssessmentIds ?? [], 'supporting_assessment_ids');
+
   const findingId = randomUUID();
   const row = await queryOne<LocalFindingRow>(
     `insert into pilot.local_findings
