@@ -1896,17 +1896,17 @@ export async function upsertOrganizationMembership(accountId: string, organizati
     // yes, by the platform owner either (OD-2026-12-31-002). Someone no other
     // gym uses, or whose login is off, could not answer: added as before.
     if (activeFlag) {
-      const asking = await client.query(
-        `select 1 from pilot.accounts a
+      const asking = await client.query<{ must_accept: boolean }>(
+        `select exists (select 1 from pilot.accounts a
           where a.account_id = $1 and a.organization_id <> $2 and a.active_flag and not ${accountDeletedSql('a')}
             and not exists (select 1 from pilot.organization_memberships
                              where account_id = $1 and organization_id = $2 and active_flag)
             and exists (select 1 from pilot.organization_memberships om
                           join pilot.organizations o on o.organization_id = om.organization_id and o.status = 'active'
-                         where om.account_id = $1 and om.organization_id <> $2 and om.active_flag)`,
+                         where om.account_id = $1 and om.organization_id <> $2 and om.active_flag)) as must_accept`,
         [accountId, organizationId],
       );
-      if (asking.rows.length > 0) {
+      if (asking.rows[0]?.must_accept) {
         throw new ConflictError(
           'Conflict: this person belongs to another gym, so they join this one only by accepting, and this login cannot be asked. Nothing was changed.',
           MUST_ACCEPT_FIRST,
