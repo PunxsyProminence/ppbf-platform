@@ -184,6 +184,14 @@ describe('role gates in source', () => {
       reason: "list names both 'organization_admin' and 'admin'",
     },
     {
+      // The improvement draft writer and read (ALGO-IMPROVE slice 12). The exact check refuses a claim outside the
+      // decision loop; an active membership in that set, then assertActorCanAccessAthlete, are the gate.
+      file: 'src/server/pilot/improvementDrafts.ts',
+      expression: 'DECISION_LOOP_ROLES',
+      reason:
+        "shadowRoleSets.ts list names both 'organization_admin' and 'admin'; membership-role check before assertActorCanAccessAthlete",
+    },
+    {
       // Coach-entered standing height (L60 PR C1, OD-2026-10-17-026 (b)).
       file: 'src/server/pilot/athleteHeights.ts',
       expression: 'HEIGHT_ROLES',
